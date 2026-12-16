@@ -1,28 +1,28 @@
-//! Play-In-Editor, come in Unreal: Play fa partire la simulazione dalle camere
-//! del gioco; Stop la ferma e rimette la scena esattamente com'era prima del
-//! Play (entità create o distrutte giocando comprese). Pausa resta
+//! Play-In-Editor, as in Unreal: Play starts the simulation from the game's
+//! cameras; Stop halts it and puts the scene back exactly as it was before
+//! Play (entities created or destroyed while playing included). Pause stays
 //! `oxide.simulation.set`.
 //!
-//! Lo snapshot è in memoria, non nel formato delle scene salvate: un
-//! `DynamicWorld` con tutti i componenti riflessi delle entità della scena,
-//! handle di asset compresi. Al salvataggio su disco molte cose si perdono
-//! (mesh e materiali creati dal gioco, scene glTF spawnate da `WorldAssetRoot`,
-//! le mesh che Facet ha preso in carico): per questo lo Stop non ricarica la
-//! scena da capo ma la ripristina sul posto.
+//! The snapshot is in memory, not in the saved scene format: a
+//! `DynamicWorld` with all the reflected components of the scene's entities,
+//! asset handles included. When saving to disk many things are lost
+//! (meshes and materials created by the game, glTF scenes spawned by `WorldAssetRoot`,
+//! the meshes that Facet has taken over): for this reason Stop does not reload the
+//! scene from scratch but restores it in place.
 //!
-//! Allo Stop:
-//! - le entità che esistevano al Play e ci sono ancora tengono il loro id, i
-//!   figli e lo stato interno (istanze glTF, Facet, proxy RT di Patina); si
-//!   rimettono i componenti di authoring (quelli che una scena salva: i
-//!   nostri e quelli di Bevy in [`scene::is_authoring`]) e il genitore, e si
-//!   tolgono quelli di authoring aggiunti giocando;
-//! - le entità create giocando si eliminano, tranne il contenuto che una scena
-//!   glTF ancora in caricamento al Play ha spawnato dopo (è della scena);
-//! - le entità distrutte giocando si ricreano con tutti i loro componenti (non
-//!   i pezzi di un glTF distrutto: li rispawna la sua radice).
+//! On Stop:
+//! - the entities that existed at Play and are still there keep their id, their
+//!   children and internal state (glTF instances, Facet, Patina RT proxies); the
+//!   authoring components are put back (those a scene saves: ours
+//!   and Bevy's in [`scene::is_authoring`]) and the parent, and the
+//!   authoring ones added while playing are removed;
+//! - the entities created while playing are deleted, except the content that a glTF
+//!   scene still loading at Play spawned afterwards (it belongs to the scene);
+//! - the entities destroyed while playing are recreated with all their components (not
+//!   the pieces of a destroyed glTF: its root respawns them).
 //!
-//! L'editor sa da `play_revision` che la scena è cambiata; lo Stop restituisce
-//! gli id delle entità ricreate, con cui aggiorna annulla e selezione.
+//! The editor knows from `play_revision` that the scene changed; Stop returns
+//! the ids of the recreated entities, with which it updates undo and selection.
 
 use crate::scene;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
@@ -67,7 +67,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
-/// Restituisce i nuovi id delle entità distrutte giocando e ricreate.
+/// Returns the new ids of the entities destroyed while playing and recreated.
 pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
     let Some(PlaySnapshot(snapshot, selection, level)) = world.remove_resource::<PlaySnapshot>() else {
         return Err("not playing".to_owned());
@@ -104,7 +104,7 @@ fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(recovered).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Tutte le entità della scena con tutti i componenti riflessi.
+/// All the entities of the scene with all their reflected components.
 fn snapshot(world: &mut World) -> DynamicWorld {
     let entities = scene::scene_entities(world);
     let registry = world.resource::<AppTypeRegistry>().clone();
@@ -126,8 +126,8 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     let before: EntityHashSet = snapshot.entities.iter().map(|e| e.entity).collect();
     let alive = |world: &World, entity: Entity| world.get_entity(entity).is_ok();
 
-    // 1. Le entità nate giocando. Il contenuto spawnato tardi da una scena
-    //    glTF che c'era già al Play resta: è della scena, non del gioco.
+    // 1. The entities born while playing. The content spawned late by a glTF
+    //    scene that was already there at Play stays: it belongs to the scene, not to the game.
     let spawned: Vec<Entity> = scene::scene_entities(world).into_iter().filter(|e| !before.contains(e)).collect();
     let mut removed = 0;
     for entity in spawned {
@@ -138,7 +138,7 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
         removed += 1;
     }
 
-    // 2. Separa le entità rimaste da quelle distrutte giocando.
+    // 2. Separates the entities that remained from those destroyed while playing.
     let has_root = |entity: &DynamicEntity| entity.components.iter().any(|c| c.represents::<WorldAssetRoot>());
     let mut kept = Vec::new();
     let mut dead = Vec::new();
@@ -157,8 +157,8 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
         }
     }
 
-    // 3. Le entità rimaste: componenti di authoring rimessi sul posto, quelli
-    //    aggiunti giocando tolti, genitore rimesso con gli hook di Bevy.
+    // 3. The entities that remained: authoring components put back in place, those
+    //    added while playing removed, parent put back with Bevy's hooks.
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut identity: EntityHashMap<Entity> = kept.iter().map(|e| (e.entity, e.entity)).collect();
@@ -177,9 +177,9 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     let kept_count = kept_world.entities.len();
     kept_world.write_to_world_with(world, &mut identity, &registry).map_err(|err| err.to_string())?;
 
-    // 4. Le entità distrutte: si ricreano con tutto. `Children` resta fuori e
-    //    si ricostruisce da `ChildOf` con gli hook (scrivendo un `DynamicWorld`
-    //    Bevy li salta).
+    // 4. The destroyed entities: they are recreated with everything. `Children` stays out and
+    //    is rebuilt from `ChildOf` with the hooks (writing a Bevy `DynamicWorld`
+    //    skips them).
     let mut dead_world = DynamicWorld::default();
     for mut entity in dead {
         hierarchy.push((entity.entity, parents.get(&entity.entity).copied().flatten()));
@@ -194,7 +194,7 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     dead_world.write_to_world_with(world, &mut map, &registry).map_err(|err| err.to_string())?;
     drop(registry);
 
-    // 5. La gerarchia, con gli hook: aggiorna anche i `Children` dei genitori.
+    // 5. The hierarchy, with the hooks: it also updates the `Children` of the parents.
     for (entity, parent) in hierarchy {
         let entity = map.get(&entity).copied().unwrap_or(entity);
         let parent = parent.map(|p| map.get(&p).copied().unwrap_or(p)).filter(|p| alive(world, *p));
@@ -216,18 +216,18 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
     Ok((Restored { kept: kept_count, removed, recreated }, renamed))
 }
 
-/// Il genitore di un'entità serializzata.
+/// The parent of a serialized entity.
 pub(crate) fn parent_of(entity: &DynamicEntity) -> Option<Entity> {
     entity.components.iter().find(|c| c.reflect_type_path() == scene::CHILD_OF).and_then(|c| {
         c.try_downcast_ref::<ChildOf>().map(|c| c.parent()).or_else(|| {
-            // Componente dinamico: il campo 0 è il genitore.
+            // Dynamic component: field 0 is the parent.
             c.reflect_ref().as_tuple_struct().ok()?.field(0)?.try_downcast_ref::<Entity>().copied()
         })
     })
 }
 
-/// L'entità sta sotto una radice di scena glTF (`WorldAssetRoot`) che esisteva
-/// già al Play: è il contenuto della scena caricato dopo.
+/// The entity is under a glTF scene root (`WorldAssetRoot`) that already existed
+/// at Play: it is the scene content loaded afterwards.
 pub(crate) fn inside_scene_instance(world: &World, entity: Entity, before: &EntityHashSet) -> bool {
     let mut current = entity;
     while let Some(parent) = world.get::<ChildOf>(current).map(ChildOf::parent) {
@@ -239,7 +239,7 @@ pub(crate) fn inside_scene_instance(world: &World, entity: Entity, before: &Enti
     false
 }
 
-/// `entity` discende da una delle `roots` (gerarchia dello snapshot).
+/// `entity` descends from one of the `roots` (snapshot hierarchy).
 pub(crate) fn below(entity: Entity, roots: &EntityHashSet, parents: &EntityHashMap<Option<Entity>>) -> bool {
     let mut current = parents.get(&entity).copied().flatten();
     let mut steps = 0;
@@ -256,7 +256,7 @@ pub(crate) fn below(entity: Entity, roots: &EntityHashSet, parents: &EntityHashM
     false
 }
 
-/// Toglie da `entity` i componenti di authoring che al Play non aveva.
+/// Removes from `entity` the authoring components it did not have at Play.
 pub(crate) fn remove_added_components(world: &mut World, entity: Entity, had: &[String], registry: &bevy::reflect::TypeRegistry) {
     let Ok(entity_ref) = world.get_entity(entity) else { return };
     let mut to_remove = Vec::new();
@@ -289,8 +289,8 @@ mod tests {
     #[reflect(Component, Default)]
     struct PowerUp;
 
-    /// Componente che non si salva nelle scene (come un handle creato a
-    /// runtime): con lo snapshot in memoria deve restare.
+    /// Component that is not saved in scenes (like a handle created at
+    /// runtime): with the in-memory snapshot it must stay.
     #[derive(Component, Default)]
     struct RuntimeOnly;
 
@@ -311,15 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn stop_rimette_la_scena_sul_posto() {
+    fn stop_puts_the_scene_back_in_place() {
         let mut world = world();
         let player = world.spawn((Name::new("Player"), Transform::default(), Health(100.0), RuntimeOnly)).id();
         let crate_ = world.spawn((Name::new("Crate"), Transform::from_xyz(1.0, 0.0, 0.0), Health(5.0))).id();
         let child = world.spawn((Name::new("Hat"), Transform::default(), ChildOf(player))).id();
         let snapshot = snapshot(&mut world);
 
-        // Si gioca: il giocatore si muove e si fa male, prende un potenziamento,
-        // la cassa viene distrutta, nasce un proiettile.
+        // We play: the player moves and gets hurt, takes a power-up,
+        // the crate is destroyed, a projectile is born.
         world.entity_mut(player).insert((Transform::from_xyz(9.0, 0.0, 0.0), Health(10.0), PowerUp));
         world.entity_mut(crate_).despawn();
         let bullet = world.spawn((Name::new("Bullet"), Transform::default())).id();
@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn i_figli_spostati_tornano_al_genitore() {
+    fn moved_children_return_to_the_parent() {
         let mut world = world();
         let a = world.spawn((Name::new("A"), Transform::default())).id();
         let b = world.spawn((Name::new("B"), Transform::default())).id();

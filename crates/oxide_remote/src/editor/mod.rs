@@ -1,15 +1,15 @@
-//! Strumenti dell'editor che vivono nel mondo di gioco: camera a volo libero,
-//! selezione (anche multipla) e picking, gizmo con snapping, griglia, modi di
-//! vista e statistiche. Attivi solo quando il gioco gira dentro l'editor.
+//! Editor tools that live in the game world: free-flying camera,
+//! selection (also multiple) and picking, gizmos with snapping, grid, view
+//! modes and statistics. Active only when the game runs inside the editor.
 //!
-//! Il viewport è una finestra nativa di questo processo, quindi i click e i
-//! tasti premuti sopra il viewport arrivano a Bevy, non all'editor. Per
-//! questo il picking e il gizmo stanno qui; l'editor scopre cosa è successo
-//! con `oxide.editor.poll`.
+//! The viewport is a native window of this process, so clicks and
+//! key presses over the viewport reach Bevy, not the editor. For
+//! this reason picking and the gizmo live here; the editor finds out what happened
+//! with `oxide.editor.poll`.
 //!
-//! Durante il Play-In-Editor (`playing`) la scena si guarda dalle camere del
-//! gioco e gli strumenti (gizmo, picking, griglia) tacciono. Il salvataggio e
-//! il ripristino della scena li fa `oxide_runtime`, che conosce il formato.
+//! During Play-In-Editor (`playing`) the scene is seen from the game's
+//! cameras and the tools (gizmo, picking, grid) stay silent. Saving and
+//! restoring the scene is done by `oxide_runtime`, which knows the format.
 
 use bevy::diagnostic::{DiagnosticsStore, EntityCountDiagnosticsPlugin, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -32,71 +32,71 @@ pub use gizmo::EditorGizmos;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub use picking::SurfaceRaycasts;
 
-/// Entità dell'editor (camera, aiuti visivi): l'outliner non le mostra e le
-/// scene non le salvano.
+/// Editor entity (camera, visual helpers): the outliner does not show them and
+/// scenes do not save them.
 #[derive(Component, Reflect, Default, Clone, Copy)]
 #[reflect(Component, Default)]
 pub struct EditorOnly;
 
-/// Layer di render dei gizmo e della griglia dell'editor: li vede solo la
-/// camera dell'editor, non quelle del gioco né le camere interne del
-/// renderer (bake delle reflection probe, cattura delle card).
+/// Render layer of the editor's gizmos and grid: only the editor
+/// camera sees it, not the game's nor the renderer's internal cameras
+/// (reflection probe bakes, card capture).
 pub const EDITOR_RENDER_LAYER: usize = 31;
 
-/// Entità create da un'istanza di asset (i nodi di un glTF): appartengono
-/// all'asset, non alla scena. L'outliner non le mostra, le scene non le
-/// salvano (le ricrea l'istanza) e un click nel viewport seleziona l'istanza.
+/// Entities created by an asset instance (the nodes of a glTF): they belong
+/// to the asset, not to the scene. The outliner does not show them, scenes do not
+/// save them (the instance recreates them) and a click in the viewport selects the instance.
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
 pub struct AssetPart {
     pub instance: Entity,
 }
 
-/// Un pezzo di un'entità che non è fra i suoi figli (i chunk di un terreno):
-/// Frame Selected inquadra anche questo.
+/// A piece of an entity that is not among its children (the chunks of a terrain):
+/// Frame Selected frames this too.
 #[derive(Component, Clone, Copy)]
 pub struct FramedWith(pub Entity);
 
-/// Stato dell'editor lato runtime.
+/// Editor state on the runtime side.
 #[derive(Resource, Default)]
 pub struct EditorState {
-    /// La selezione; l'ultima è la principale (gizmo, pannello Details).
+    /// The selection; the last one is the main one (gizmo, Details panel).
     pub selection: Vec<Entity>,
     pub selection_revision: u64,
     pub gizmo_mode: GizmoMode,
     pub snap: Snap,
     pub view_mode: ViewMode,
-    /// Come si disegna la vista dell'editor (la applica il renderer).
+    /// How the editor view is drawn (the renderer applies it).
     pub quality: ViewQuality,
-    /// Modifiche fatte col gizmo che l'editor non ha ancora letto.
+    /// Changes made with the gizmo that the editor has not read yet.
     pub pending_edits: Vec<TransformEdit>,
     pub world_revision: u64,
-    /// Play-In-Editor in corso.
+    /// Play-In-Editor in progress.
     pub playing: bool,
     pub play_revision: u64,
-    /// In Play ma staccati dalla camera del gioco (F8).
+    /// In Play but detached from the game camera (F8).
     pub ejected: bool,
-    /// In Play con il mouse libero (Shift+F1): l'input non va al gioco.
+    /// In Play with the mouse free (Shift+F1): input does not go to the game.
     pub mouse_released: bool,
-    /// Dov'era la camera dell'editor prima di staccarsi: ci torna allo Stop.
+    /// Where the editor camera was before detaching: it goes back there on Stop.
     pub camera_before_eject: Option<Transform>,
     pub show: ShowFlags,
-    /// Un pennello usa il tasto sinistro: gizmo e selezione col click tacciono.
+    /// A brush uses the left button: gizmo and click selection stay silent.
     pub brush_active: bool,
-    /// Pennellate sul terreno che l'editor non ha ancora letto.
+    /// Brush strokes on the terrain that the editor has not read yet.
     pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
-    /// Scorciatoie premute nel viewport che l'editor non ha ancora letto.
+    /// Shortcuts pressed in the viewport that the editor has not read yet.
     pub keystrokes: Vec<String>,
 }
 
 impl EditorState {
-    /// Si guarda la scena dalla camera del gioco: gli strumenti dell'editor
-    /// stanno fermi.
+    /// The scene is seen from the game camera: the editor tools
+    /// stay still.
     pub fn viewing_game(&self) -> bool {
         self.playing && !self.ejected
     }
 
-    /// In Play, ma tastiera e mouse non vanno al gioco.
+    /// In Play, but keyboard and mouse do not go to the game.
     pub fn input_is_for_editor(&self) -> bool {
         self.playing && (self.ejected || self.mouse_released)
     }
@@ -105,7 +105,7 @@ impl EditorState {
         self.selection.last().copied()
     }
 
-    /// Selezione fatta nel viewport: l'editor la scopre con il poll.
+    /// Selection made in the viewport: the editor finds out with the poll.
     pub fn select(&mut self, selection: Vec<Entity>) {
         if self.selection != selection {
             self.selection = selection;
@@ -113,7 +113,7 @@ impl EditorState {
         }
     }
 
-    /// Ctrl+click: aggiunge o toglie un'entità.
+    /// Ctrl+click: adds or removes an entity.
     pub fn toggle(&mut self, entity: Entity) {
         let mut selection = self.selection.clone();
         match selection.iter().position(|selected| *selected == entity) {
@@ -156,7 +156,7 @@ impl Plugin for EditorToolsPlugin {
     }
 }
 
-/// Nell'editor il gioco parte fermo, come in Unreal: si preme Play per farlo girare.
+/// In the editor the game starts paused, as in Unreal: Play is pressed to make it run.
 fn pause_simulation(mut time: ResMut<Time<Virtual>>) {
     time.pause();
 }
@@ -168,7 +168,7 @@ fn drop_dead_selection(mut state: ResMut<EditorState>, entities: Query<(), With<
     }
 }
 
-/// L'editor rilegge l'outliner solo quando questo contatore cambia.
+/// The editor reads the outliner again only when this counter changes.
 fn track_world_revision(
     mut state: ResMut<EditorState>,
     added: Query<(), (Added<Transform>, Without<EditorOnly>)>,
@@ -242,8 +242,8 @@ fn select(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>, ent
         .filter_map(Entity::try_from_bits)
         .filter(|entity| entities.get(*entity).is_ok())
         .collect();
-    // La selezione che arriva dall'editor non incrementa la revisione: l'editor
-    // la conosce già, e così non la rimbalza indietro.
+    // The selection that comes from the editor does not increment the revision: the editor
+    // already knows it, and this way it does not bounce it back.
     state.selection = selected;
     Ok(Value::Null)
 }
@@ -320,7 +320,7 @@ fn stats(In(_): In<Option<Value>>, diagnostics: Res<DiagnosticsStore>, scene: Qu
         fps: value(&FrameTimeDiagnosticsPlugin::FPS),
         frame_time: value(&FrameTimeDiagnosticsPlugin::FRAME_TIME),
         entities: scene.iter().count() as u64,
-        // Bevy 0.20 non espone le draw call del frame come diagnostica.
+        // Bevy 0.20 does not expose the frame's draw calls as a diagnostic.
         draw_calls: None,
     })
 }

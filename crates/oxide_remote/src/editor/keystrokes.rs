@@ -1,16 +1,16 @@
-//! Le scorciatoie dell'editor premute con il viewport a fuoco.
+//! The editor shortcuts pressed with the viewport in focus.
 //!
-//! Dopo un click nel viewport la tastiera è della finestra del gioco: senza
-//! questo passaggio Ctrl+Z, Canc o Ctrl+S non arriverebbero mai all'editor.
-//! Qui si raccolgono i tasti nella sintassi delle scorciatoie; l'editor li
-//! legge con il poll e li traduce nei suoi comandi (anche personalizzati).
+//! After a click in the viewport the keyboard belongs to the game window: without
+//! this step Ctrl+Z, Del or Ctrl+S would never reach the editor.
+//! Here the keys are collected in the shortcut syntax; the editor
+//! reads them with the poll and translates them into its commands (also customized ones).
 
 use super::EditorState;
 use super::gizmo::GizmoDrag;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 
-/// Oltre questo numero di tasti non letti l'editor è fermo: si smette di accumulare.
+/// Past this number of unread keys the editor is stalled: accumulating stops.
 const MAX_PENDING: usize = 32;
 
 pub fn collect(
@@ -19,8 +19,8 @@ pub fn collect(
     drag: Res<GizmoDrag>,
     mut state: ResMut<EditorState>,
 ) {
-    // In volo WASD muovono la camera, durante un trascinamento Esc annulla.
-    // Nel gioco il tasto destro è suo: le scorciatoie del Play valgono lo stesso.
+    // In flight WASD move the camera, during a drag Esc cancels.
+    // In the game the right button is its own: Play shortcuts still apply.
     if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() {
         pressed.clear();
         return;
@@ -38,10 +38,10 @@ pub fn collect(
     }
 }
 
-/// Il tasto nella sintassi delle scorciatoie dell'editor (`ctrl-shift-z`).
+/// The key in the editor's shortcut syntax (`ctrl-shift-z`).
 fn keystroke(code: KeyCode, logical: &Key, ctrl: bool, alt: bool, shift: bool) -> Option<String> {
-    // Le lettere seguono il layout della tastiera; con Ctrl o Alt il carattere
-    // può mancare o essere un altro, e allora vale la posizione del tasto.
+    // Letters follow the keyboard layout; with Ctrl or Alt the character
+    // may be missing or be another one, and then the key position counts.
     let typed = match logical {
         Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphanumeric() => Some(text.to_lowercase()),
         _ => None,
@@ -97,7 +97,7 @@ mod tests {
         assert_eq!(keystroke(KeyCode::Delete, &Key::Delete, false, false, false).as_deref(), Some("delete"));
         assert_eq!(keystroke(KeyCode::F2, &Key::F2, false, false, false).as_deref(), Some("f2"));
         assert_eq!(keystroke(KeyCode::Digit4, &Key::Character("4".into()), false, true, false).as_deref(), Some("alt-4"));
-        // AZERTY: la lettera scritta, non la posizione.
+        // AZERTY: the letter written, not the position.
         assert_eq!(keystroke(KeyCode::KeyQ, &Key::Character("a".into()), true, false, false).as_deref(), Some("ctrl-a"));
         assert_eq!(keystroke(KeyCode::ControlLeft, &Key::Control, true, false, false), None);
     }

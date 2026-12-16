@@ -1,13 +1,13 @@
-// Composite di Patina (cap. 01 §1.5): l'irradianza indiretta del final gather,
-// moltiplicata per il colore diffuso del G-buffer, si somma alla scena dopo la
-// luce diretta (`final = sceneColour + indirect`, R01-23).
+// Patina composite (ch. 01 §1.5): the indirect irradiance of the final gather,
+// multiplied by the diffuse colour of the G-buffer, is added to the scene after the
+// direct light (`final = sceneColour + indirect`, R01-23).
 
 import bevy_render::view::View;
 
 struct CompositeParams {
-    // x: 1 = split screen (metà sinistra senza Patina).
+    // x: 1 = split screen (left half without Patina).
     flags: vec4<u32>,
-    // x: pre-esposizione della cache.
+    // x: pre-exposure of the cache.
     values: vec4<f32>,
 };
 
@@ -27,8 +27,8 @@ fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
-// BRDF ambientale approssimata (Karis): riflettanza speculare media per F0,
-// roughness e N·V.
+// Approximate ambient BRDF (Karis): average specular reflectance for F0,
+// roughness and N·V.
 fn env_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
     let c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
     let c1 = vec4(1.0, 0.0425, 1.04, -0.04);
@@ -54,7 +54,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         return vec4(0.0);
     }
     let g = textureLoad(gbuffer, pixel, 0);
-    // Materiali unlit: nessuna luce indiretta.
+    // Unlit materials: no indirect light.
     if (((g.w >> 24u) & 0xFFu) & 1u) != 0u {
         return vec4(0.0);
     }
@@ -66,8 +66,8 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let occlusion = props.z;
     let diffuse = base * (1.0 - metallic);
     let e = textureLoad(irradiance, pixel, 0).rgb;
-    // Speculare: riflessioni tracciate sotto la roughness massima, sopra la
-    // speculare ruvida approssimata con l'irradianza; dissolvenza su 0,1 (R08-01).
+    // Specular: reflections traced below the maximum roughness, above it the
+    // rough specular approximated with the irradiance; fade over 0.1 (R08-01).
     let reflectance = props.x;
     let f0 = mix(vec3(0.16 * reflectance * reflectance), base, metallic);
     let depth = textureLoad(depth_buffer, pixel, 0);
@@ -81,7 +81,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let rough_specular = e / 3.14159265;
     let reflected = textureLoad(reflections, pixel, 0).rgb;
     let specular = mix(rough_specular, reflected, traced) * env_brdf(f0, roughness, n_dot_v);
-    // Dalla pre-esposizione fissa della cache all'esposizione della vista.
+    // From the fixed pre-exposure of the cache to the exposure of the view.
     let radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
     return vec4(radiance, 0.0);
 }

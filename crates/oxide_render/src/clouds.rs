@@ -1,32 +1,31 @@
-//! Nuvole volumetriche (`RenderSettings::clouds`), come le Volumetric Clouds
-//! di Unreal.
+//! Volumetric clouds (`RenderSettings::clouds`), like Unreal's Volumetric Clouds.
 //!
-//! - **Strato**: fra `bottom_altitude` e `bottom_altitude + thickness`, su
-//!   sfere concentriche alla Terra dell'atmosfera (centro a −6360 km su Y):
-//!   all'orizzonte lo strato scende come nel cielo vero.
-//! - **Forma**: una texture 3D di rumore Perlin-Worley e Worley
-//!   ([`crate::clouds_noise`]), generata sulla CPU in un thread la prima volta
-//!   che una scena accende le nuvole. Una fetta del rumore a scala larga fa da
-//!   mappa della copertura; la forma si arrotonda in basso e si assottiglia in
-//!   alto; i dettagli erodono i bordi.
-//! - **Luce**: il primo sole, con l'ombra delle nuvole stesse (sei campioni
-//!   verso il sole) e la fase a due lobi; la diffusione multipla come luce
-//!   quasi uniforme che penetra di più (`multiple_scattering`); il cielo come
-//!   luce uniforme del suo colore, in frazione del sole. Niente sole, nuvole
-//!   scure.
-//! - **Come si disegna**: un pass a schermo intero dopo la luce e prima della
-//!   nebbia d'altezza (che le copre se è più vicina), in una texture propria.
-//!   Il punto di partenza cambia a ogni frame; `cloud_resolve.wesl` mescola il
-//!   frame con la storia riproiettata (accumulo temporale) e mette il
-//!   risultato sopra il cielo e la geometria più lontana delle nuvole.
+//! - **Layer**: between `bottom_altitude` and `bottom_altitude + thickness`, on
+//!   spheres concentric with the Earth of the atmosphere (centre at −6360 km on Z):
+//!   at the horizon the layer descends as in the real sky.
+//! - **Shape**: a 3D texture of Perlin-Worley and Worley noise
+//!   ([`crate::clouds_noise`]), generated on the CPU in a thread the first time
+//!   a scene turns the clouds on. A large-scale slice of the noise serves as the
+//!   coverage map; the shape is rounded at the bottom and thinned at the
+//!   top; the details erode the edges.
+//! - **Light**: the first sun, with the shadow of the clouds themselves (six samples
+//!   towards the sun) and the two-lobe phase; multiple scattering as almost
+//!   uniform light that penetrates more (`multiple_scattering`); the sky as
+//!   uniform light of its color, as a fraction of the sun. No sun, dark
+//!   clouds.
+//! - **How it is drawn**: a full-screen pass after the light and before the
+//!   height fog (which covers them if it is nearer), in a texture of its own.
+//!   The starting point changes on every frame; `cloud_resolve.wesl` blends the
+//!   frame with the reprojected history (temporal accumulation) and puts the
+//!   result over the sky and the geometry farther than the clouds.
 //!
-//! - **Ombre a terra**: ogni frame una mappa d'ombra 512² attorno alla camera
-//!   (20 km di lato), vista dal sole, con la stessa densità; dopo la luce
-//!   deferred `cloud_shadows.wesl` toglie dai pixel la parte di sole che le
-//!   nuvole fermano (una "light function" di Unreal). Solo camere deferred.
+//! - **Ground shadows**: every frame a 512² shadow map around the camera
+//!   (20 km per side), seen from the sun, with the same density; after the
+//!   deferred light `cloud_shadows.wesl` removes from the pixels the part of the sun that the
+//!   clouds stop (an Unreal "light function"). Deferred cameras only.
 //!
-//! Le impostazioni si risolvono per camera nell'estrazione, come la nebbia
-//! d'altezza.
+//! The settings are resolved per camera in the extraction, like the height
+//! fog.
 
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -91,19 +90,19 @@ impl Plugin for CloudsPlugin {
     }
 }
 
-/// La texture del rumore, quando è pronta.
+/// The noise texture, when it is ready.
 #[derive(Resource, Clone, Default, ExtractResource)]
 #[extract_app(RenderApp)]
 struct CloudNoise {
     image: Option<Handle<Image>>,
 }
 
-/// La generazione in corso.
+/// The generation in progress.
 #[derive(Default)]
 struct NoiseTask(Option<Task<Vec<u8>>>);
 
-/// La prima volta che una scena vuole le nuvole, il rumore si genera in un
-/// thread (un secondo circa); finché non c'è le nuvole non si disegnano.
+/// The first time a scene wants the clouds, the noise is generated in a
+/// thread (about a second); until it is there the clouds are not drawn.
 fn generate_noise(
     mut noise: ResMut<CloudNoise>,
     mut task: Local<NoiseTask>,
@@ -116,7 +115,7 @@ fn generate_noise(
     }
     match task.0.as_mut() {
         None => {
-            // Anche il meteo di un cielo del livello può accenderle.
+            // The weather of a level sky can turn them on too.
             let from_sky = layer.and_then(|layer| layer.0).is_some_and(|state| state.weather.cloud_coverage > 0.01);
             if from_sky || settings.iter().any(|s| s.clouds.enabled) {
                 let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1));
@@ -153,7 +152,7 @@ fn noise_image(data: Vec<u8>) -> Image {
     image
 }
 
-/// Le nuvole di una vista, nei valori dello shader.
+/// The clouds of a view, in the shader's values.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ViewClouds(pub(crate) GpuClouds);
 
@@ -161,23 +160,23 @@ pub(crate) struct ViewClouds(pub(crate) GpuClouds);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
 pub(crate) struct GpuClouds {
-    /// Colore (albedo), w = densità (estinzione per metro).
+    /// Color (albedo), w = density (extinction per metre).
     color: [f32; 4],
-    /// Quota della base, spessore, copertura, distanza massima.
+    /// Base height, thickness, coverage, maximum distance.
     layer: [f32; 4],
-    /// 1 / grandezza delle forme, 1 / grandezza dei dettagli, forza dei dettagli, campioni.
+    /// 1 / size of the shapes, 1 / size of the details, strength of the details, samples.
     shape: [f32; 4],
-    /// Vento in m/s (x, z), intensità del sole, forza della diffusione multipla.
+    /// Wind in m/s (x, z), sun intensity, strength of the multiple scattering.
     lighting: [f32; 4],
-    /// Colore del cielo per la sua intensità (in frazione del sole), w libero.
+    /// Color of the sky for its intensity (as a fraction of the sun), w free.
     ambient: [f32; 4],
-    /// Lato della mappa d'ombra in metri, forza delle ombre a terra, zw liberi.
+    /// Side of the shadow map in metres, strength of the ground shadows, zw free.
     pub(crate) shadow: [f32; 4],
 }
 
-/// Lato in texel della mappa d'ombra delle nuvole (`SHADOW_MAP_SIZE` negli shader).
+/// Side in texels of the cloud shadow map (`SHADOW_MAP_SIZE` in the shaders).
 const SHADOW_MAP_SIZE: u32 = 512;
-/// Lato in metri della mappa d'ombra, centrata sulla camera.
+/// Side in metres of the shadow map, centred on the camera.
 const SHADOW_MAP_EXTENT: f32 = 20_000.0;
 
 impl GpuClouds {
@@ -218,7 +217,7 @@ fn extract_clouds(
         });
         match wanted {
             Some(settings) => {
-                // `r.clouds.*`: passi al massimo e ombre a terra.
+                // `r.clouds.*`: maximum steps and ground shadows.
                 let clouds = match scalability.as_deref() {
                     Some(scalability) => scalability.clouds(&settings.clouds),
                     None => settings.clouds.clone(),
@@ -235,36 +234,36 @@ fn extract_clouds(
 #[derive(Resource)]
 struct CloudShader {
     mesh_view_layouts: MeshPipelineViewLayouts,
-    /// Il gruppo 1, senza e con MSAA.
+    /// Group 1, without and with MSAA.
     layouts: [BindGroupLayoutDescriptor; 2],
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
-    /// Il gruppo 1 di `cloud_shadows.wesl`: parametri, mappa, campionatore, scena.
+    /// Group 1 of `cloud_shadows.wesl`: parameters, map, sampler, scene.
     shadow_layout: BindGroupLayoutDescriptor,
     shadow_shader: Handle<Shader>,
     shadow_sampler: Sampler,
-    /// Il gruppo 1 di `cloud_resolve.wesl`: parametri, frame nuovo, storia, campionatore.
+    /// Group 1 of `cloud_resolve.wesl`: parameters, new frame, history, sampler.
     resolve_layout: BindGroupLayoutDescriptor,
     resolve_shader: Handle<Shader>,
 }
 
-/// Le nuvole e la composizione con la storia, per vista e formato della scena.
+/// The clouds and the composition with the history, per view and scene format.
 #[derive(Resource, Default)]
 struct CloudPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), (CachedRenderPipelineId, CachedRenderPipelineId)>);
 
-/// Il formato del frame delle nuvole e della loro storia (colore premoltiplicato, copertura).
+/// The format of the cloud frame and of their history (premultiplied color, coverage).
 const CLOUD_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-/// Quanto della storia resta a ogni frame.
+/// How much of the history is left on each frame.
 const HISTORY_WEIGHT: f32 = 0.9;
 
-/// Il frame nuovo delle nuvole e le due storie (una si legge, l'altra si scrive).
+/// The new cloud frame and the two histories (one is read, the other is written).
 #[derive(Component)]
 struct ViewCloudTextures {
     current: CachedTexture,
     history: [CachedTexture; 2],
 }
 
-/// Per ogni vista: dove guardava la camera nel frame prima e quale storia è buona.
+/// For each view: where the camera looked in the previous frame and which history is good.
 #[derive(Resource, Default)]
 struct CloudHistory(HashMap<RetainedViewEntity, HistoryState>);
 
@@ -272,9 +271,9 @@ struct CloudHistory(HashMap<RetainedViewEntity, HistoryState>);
 struct HistoryState {
     clip_from_world: Mat4,
     size: UVec2,
-    /// La storia da leggere: 0 o 1.
+    /// The history to read: 0 or 1.
     read: usize,
-    /// L'ultimo frame in cui la vista ha disegnato le nuvole.
+    /// The last frame in which the view drew the clouds.
     frame: u64,
 }
 
@@ -377,7 +376,7 @@ fn init_clouds(
     });
 }
 
-/// Le nuvole nel loro frame, poi mescolate con la storia e messe sopra la scena.
+/// The clouds in their frame, then blended with the history and put over the scene.
 #[allow(clippy::too_many_arguments)]
 fn clouds(
     view: ViewQuery<(
@@ -411,7 +410,7 @@ fn clouds(
         if multisampled {
             defs.push("MULTISAMPLED".into());
         }
-        // Con l'atmosfera di Bevy il sole sulle nuvole ne attraversa la trasmittanza.
+        // With Bevy's atmosphere the sun on the clouds goes through its transmittance.
         if view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
             defs.push("ATMOSPHERE".into());
         }
@@ -423,7 +422,7 @@ fn clouds(
             fragment: Some(FragmentState {
                 shader: shader.shader.clone(),
                 shader_defs: defs,
-                // `clouds.wesl` ha anche `shadow_map`.
+                // `clouds.wesl` also has `shadow_map`.
                 entry_point: Some("fragment".into()),
                 targets: vec![Some(ColorTargetState { format: CLOUD_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
                 ..default()
@@ -437,9 +436,9 @@ fn clouds(
             fragment: Some(FragmentState {
                 shader: shader.resolve_shader.clone(),
                 targets: vec![
-                    // La nuova storia.
+                    // The new history.
                     Some(ColorTargetState { format: CLOUD_FORMAT, blend: None, write_mask: ColorWrites::ALL }),
-                    // Sopra la scena: colore premoltiplicato, alpha = quanto le nuvole coprono.
+                    // Over the scene: premultiplied color, alpha = how much the clouds cover.
                     Some(ColorTargetState {
                         format,
                         blend: Some(BlendState {
@@ -464,8 +463,8 @@ fn clouds(
     };
     let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
 
-    // La storia vale se la vista ha disegnato le nuvole anche nel frame prima,
-    // alla stessa grandezza.
+    // The history is good if the view drew the clouds in the previous frame too,
+    // at the same size.
     let clip_from_world =
         extracted.clip_from_world.unwrap_or_else(|| extracted.clip_from_view * extracted.world_from_view.to_matrix().inverse());
     let size = extracted.viewport.zw();
@@ -552,16 +551,16 @@ fn clouds(
     pass.draw(0..3, 0..1);
 }
 
-/// La mappa d'ombra delle nuvole di una vista deferred (R16F, quanta luce del
-/// sole passa), rigenerata a ogni frame.
+/// The cloud shadow map of a deferred view (R16F, how much of the
+/// sun light passes), regenerated on every frame.
 #[derive(Component)]
 pub(crate) struct ViewCloudShadowMap(pub(crate) CachedTexture);
 
-/// Le pipeline della mappa e della sottrazione, per vista e formato della scena.
+/// The pipelines of the map and of the subtraction, per view and scene format.
 #[derive(Resource, Default)]
 struct CloudShadowPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), (CachedRenderPipelineId, CachedRenderPipelineId)>);
 
-/// Solo le viste deferred con nuvole e ombre accese hanno la mappa.
+/// Only deferred views with clouds and shadows on have the map.
 fn prepare_shadow_maps(
     mut commands: Commands,
     views: Query<(Entity, Option<&ViewClouds>, Has<DeferredPrepass>, Has<ViewCloudShadowMap>), With<ExtractedView>>,
@@ -593,8 +592,8 @@ fn prepare_shadow_maps(
     }
 }
 
-/// La mappa d'ombra vista dal sole, poi la sottrazione del sole coperto dalla
-/// scena illuminata (prima delle mesh forward, che hanno la loro luce).
+/// The shadow map seen from the sun, then the subtraction of the sun covered by the
+/// lit scene (before the forward meshes, which have their own light).
 #[allow(clippy::too_many_arguments)]
 fn cloud_shadows(
     view: ViewQuery<(
@@ -618,7 +617,7 @@ fn cloud_shadows(
     let Some(noise) = noise.as_ref().and_then(|n| n.image.as_ref()).and_then(|handle| images.get(handle)) else { return };
     let Some(mesh_key) = view_keys.get(&extracted.retained_view_entity) else { return };
     let view_key = MeshPipelineViewLayoutKey::from(*mesh_key);
-    // Il G-buffer serve per ricalcolare il sole; senza MSAA (deferred).
+    // The G-buffer is needed to recompute the sun; without MSAA (deferred).
     if !view_key.contains(MeshPipelineViewLayoutKey::DEFERRED_PREPASS) || view_key.contains(MeshPipelineViewLayoutKey::MULTISAMPLED) {
         return;
     }
@@ -660,7 +659,7 @@ fn cloud_shadows(
         usage: BufferUsages::UNIFORM,
     });
 
-    // 1. La mappa: stesso gruppo 1 delle nuvole.
+    // 1. The map: same group 1 as the clouds.
     let map_bind_group = device.create_bind_group(
         "cloud_shadow_map",
         &pipeline_cache.get_bind_group_layout(&shader.layouts[0]),
@@ -686,7 +685,7 @@ fn cloud_shadows(
         pass.draw(0..3, 0..1);
     }
 
-    // 2. La scena meno il sole coperto: si legge la scena e se ne scrive una nuova.
+    // 2. The scene minus the covered sun: the scene is read and a new one is written.
     let post = target.post_process_write();
     let apply_bind_group = device.create_bind_group(
         "cloud_shadows",
@@ -723,7 +722,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn i_valori_dello_shader_restano_nei_limiti() {
+    fn shader_values_stay_in_range() {
         let settings = CloudsSettings {
             coverage: 3.0,
             thickness: 0.0,
@@ -742,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn i_sistemi_hanno_accessi_compatibili() {
+    fn systems_have_compatible_access() {
         let mut world = World::new();
         world.insert_resource(bevy::render::MainWorld::default());
         let mut system = IntoSystem::into_system(extract_clouds);

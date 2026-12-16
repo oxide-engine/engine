@@ -48,7 +48,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::settings::{HeightFogSettings, RenderInternal, RenderSettings, SceneCapture};
 
-/// Sotto la quota di base la densità cresce al più di tanto.
+/// Below the base height the density grows by at most this much.
 pub const MAX_GROWTH: f32 = 8.0;
 
 pub struct HeightFogPlugin;
@@ -65,7 +65,7 @@ impl Plugin for HeightFogPlugin {
     }
 }
 
-/// La nebbia d'altezza di una vista, già nei valori dello shader.
+/// The height fog of a view, already in the shader's values.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ViewHeightFog(GpuHeightFog);
 
@@ -73,9 +73,9 @@ pub(crate) struct ViewHeightFog(GpuHeightFog);
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
 pub(crate) struct GpuHeightFog {
-    /// Colore della diffusione (albedo), w libero.
+    /// Color of the scattering (albedo), w free.
     color: [f32; 4],
-    /// Luce ambiente: colore per illuminamento in lux, w libero.
+    /// Ambient light: color per illuminance in lux, w free.
     ambient: [f32; 4],
     /// density, base_height, falloff, one free.
     shape: [f32; 4],
@@ -101,8 +101,8 @@ impl GpuHeightFog {
     }
 }
 
-/// Le camere 3D del gioco con la nebbia d'altezza accesa, nelle impostazioni
-/// proprie o in quelle globali (come `settings::resolved`).
+/// The game's 3D cameras with the height fog on, in their own settings
+/// or in the global ones (like `settings::resolved`).
 fn extract_height_fog(
     mut commands: Commands,
     cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
@@ -133,7 +133,7 @@ fn extract_height_fog(
 #[derive(Resource)]
 pub(crate) struct HeightFogShader {
     mesh_view_layouts: MeshPipelineViewLayouts,
-    /// Il gruppo 1, senza e con MSAA.
+    /// Group 1, without and with MSAA.
     layouts: [BindGroupLayoutDescriptor; 2],
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
@@ -220,7 +220,7 @@ pub(crate) fn height_fog(
                 shader_defs: defs,
                 targets: vec![Some(ColorTargetState {
                     format,
-                    // Sopra la scena: colore premoltiplicato, alpha = quanto la nebbia copre.
+                    // Over the scene: premultiplied color, alpha = how much the fog covers.
                     blend: Some(BlendState {
                         color: BlendComponent {
                             src_factor: BlendFactor::One,
@@ -288,7 +288,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn i_valori_dello_shader_restano_nei_limiti() {
+    fn shader_values_stay_in_range() {
         let settings = HeightFogSettings { falloff: 0.0, steps: 1000, anisotropy: 2.0, ..default() };
         let gpu = GpuHeightFog::from_settings(&settings);
         assert!(gpu.shape[2] > 0.0, "falloff cannot be zero: the shader divides by it");
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn l_estrazione_ha_accessi_compatibili() {
+    fn extraction_has_compatible_access() {
         let mut world = World::new();
         world.insert_resource(bevy::render::MainWorld::default());
         let mut system = IntoSystem::into_system(extract_height_fog);

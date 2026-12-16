@@ -1,4 +1,4 @@
-//! Import (ed export) di heightmap: PNG a 8 o 16 bit e R16 grezzi.
+//! Import (and export) of heightmaps: 8- or 16-bit PNG and raw R16.
 
 use bevy::math::{UVec2, Vec2};
 use oxide_protocol::terrain::{CHUNK_QUADS, MAX_CHUNKS};
@@ -10,8 +10,8 @@ pub struct Heightmap {
 }
 
 impl Heightmap {
-    /// Legge un file dal suo nome: `.png`, `.r16` o `.raw` (R16 quadrato,
-    /// little-endian, come lo esportano World Machine, Gaea e Unreal).
+    /// Reads a file by its name: `.png`, `.r16` or `.raw` (square R16,
+    /// little-endian, as World Machine, Gaea and Unreal export it).
     pub fn read(name: &str, bytes: &[u8]) -> Result<Self, String> {
         let lower = name.to_ascii_lowercase();
         if lower.ends_with(".png") {
@@ -37,18 +37,18 @@ impl Heightmap {
         Ok(Self { size, values })
     }
 
-    /// I chunk che tengono la heightmap senza perdere campioni.
+    /// The chunks that hold the heightmap without losing samples.
     pub fn chunks(&self) -> [u32; 2] {
         self.size.to_array().map(|v| (v - 1).div_ceil(CHUNK_QUADS).clamp(1, MAX_CHUNKS))
     }
 
-    /// La heightmap ricampionata alla griglia del terreno.
+    /// The heightmap resampled to the terrain grid.
     pub fn resampled(&self, size: UVec2) -> Vec<u16> {
         if size == self.size {
             return self.values.clone();
         }
-        // Una potenza di due esatta (1024 contro 1025) non si stira: si
-        // prolunga l'ultimo campione.
+        // An exact power of two (1024 against 1025) is not stretched: the
+        // last sample is extended.
         let padded = self.size + UVec2::ONE == size;
         let ratio = if padded { Vec2::ONE } else { (self.size - UVec2::ONE).as_vec2() / (size - UVec2::ONE).as_vec2() };
         let last = self.size - UVec2::ONE;

@@ -1,10 +1,10 @@
-//! Il viewport: la finestra nativa del gioco incastrata nel pannello, con
-//! sopra la barra di Play/Pausa, modalità del gizmo e stato del gioco.
+//! The viewport: the game's native window embedded in the panel, with the
+//! bar above it for Play/Pause, gizmo mode and game state.
 //!
-//! GPUI su Windows disegna con DirectX e non sa comporre viste native: nulla
-//! dell'editor può comparire sopra la finestra di gioco. Per questo, durante
-//! un trascinamento di schede o con un menu aperto, la finestra di gioco si
-//! nasconde e al suo posto resta un segnaposto.
+//! GPUI on Windows draws with DirectX and cannot compose native views:
+//! nothing of the editor can appear over the game window. For this reason,
+//! during a tab drag or with a menu open, the game window is hidden and a
+//! placeholder stays in its place.
 
 use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -24,26 +24,26 @@ use oxide_protocol::editing::{CameraSpeed, QualityLevel, Snap, ViewAntiAliasing,
 pub struct ViewportPanel {
     focus: FocusHandle,
     active: bool,
-    /// Dove sta la finestra del gioco (coordinate della finestra dell'editor):
-    /// serve a tradurre il punto di rilascio di un asset.
+    /// Where the game window is (editor window coordinates):
+    /// used to translate the drop point of an asset.
     game_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Quanto è stretta la barra: si ricalcola quando cambia la larghezza.
+    /// How narrow the bar is: recomputed when the width changes.
     density: Rc<Cell<Density>>,
-    /// Lo slider della velocità della camera: in scala logaritmica, come la rotellina.
+    /// The camera speed slider: on a logarithmic scale, like the wheel.
     speed_slider: Entity<SliderState>,
     speed_open: bool,
 }
 
-/// La barra sta sempre su una riga: meno spazio c'è, più si comprime.
+/// The bar always stays on one row: the less room there is, the more it compresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Density {
-    /// Icone ed etichette.
+    /// Icons and labels.
     Full,
-    /// Solo icone per modi di vista, menu e Restart.
+    /// Icons only for view modes, menus and Restart.
     Icons,
-    /// Via anche le statistiche e i passi dello snap.
+    /// The statistics and the snap steps go away too.
     Tight,
-    /// Snap, modi di vista e Restart nel menu "⋯".
+    /// Snap, view modes and Restart in the "⋯" menu.
     Overflow,
 }
 
@@ -82,8 +82,8 @@ impl ViewportPanel {
         }
     }
 
-    /// La velocità della camera: il valore nella barra, lo slider nel menu. La
-    /// rotellina durante il volo muove lo stesso valore.
+    /// The camera speed: the value in the bar, the slider in the menu. The
+    /// wheel during flight moves the same value.
     fn speed_control(&self, density: Density, cx: &mut Context<Self>) -> impl IntoElement {
         use gpui_component::Sizable;
         use gpui_component::button::Button;
@@ -143,8 +143,8 @@ impl ViewportPanel {
             format!("{fps} · {frame} · {} ent{draws}", stats.entities)
         });
 
-        // Gizmo: solo l'icona con gli assi colorati; nome e scorciatoia in vigore
-        // (anche se personalizzata) nel tooltip.
+        // Gizmo: only the icon with the coloured axes; name and current shortcut
+        // (even if customised) in the tooltip.
         let mode_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
             let tip = crate::actions::tip(&tr(label), command, cx);
@@ -160,7 +160,7 @@ impl ViewportPanel {
             })
             .tooltip(ui::tooltip(tr(label)))
         };
-        // Snap come in Unreal: un click accende o spegne, la freccia cambia passo.
+        // Snap as in Unreal: a click turns it on or off, the arrow changes the step.
         let snap_control = |id: &'static str, icon: &'static str, tip: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
             let current = value.unwrap_or(steps[steps.len() / 2]);
             let text: SharedString = format!("{}{unit}", trim_number(current)).into();
@@ -198,7 +198,7 @@ impl ViewportPanel {
             .bg(rgb(if playing { 0x2a3a24 } else { ui::HEADER_BG }))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
-            // Play / Pausa / Stop, come la barra di Unreal.
+            // Play / Pause / Stop, like Unreal's bar.
             .child({
                 let session = session.clone();
                 let (icon, label) = match (playing, paused) {
@@ -259,7 +259,7 @@ impl ViewportPanel {
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
             .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
-            // Il bordo colorato lo dice già: la targhetta solo se c'è posto.
+            // The coloured border already says it: the badge only if there is room.
             .when(playing && density == Density::Full, |this| {
                 this.child(
                     div()
@@ -275,7 +275,7 @@ impl ViewportPanel {
     }
 }
 
-/// "Compile": l'icona dice se il codice è aggiornato, cambiato o con errori.
+/// "Compile": the icon tells whether the code is up to date, changed or has errors.
 fn compile_button(session: gpui::Entity<Session>, density: Density, cx: &gpui::App) -> impl IntoElement {
     use crate::session::Code;
     let (icon, color, tip) = match session.read(cx).level().code {
@@ -300,7 +300,7 @@ fn compile_button(session: gpui::Entity<Session>, density: Density, cx: &gpui::A
     .tooltip(ui::tooltip(tip))
 }
 
-/// Un avviso sottile sopra il viewport, con i suoi pulsanti.
+/// A thin notice above the viewport, with its buttons.
 fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::Notice) -> gpui::AnyElement {
     use crate::session::level::Notice;
     let recovery = *notice == Notice::Recovery;
@@ -334,7 +334,7 @@ fn notice_bar(session: gpui::Entity<Session>, notice: &crate::session::level::No
         .into_any_element()
 }
 
-/// Il progetto usa un'altra versione dell'engine: si può aggiornare da qui.
+/// The project uses another engine version: it can be updated from here.
 fn other_version(session: gpui::Entity<Session>, title: SharedString) -> gpui::AnyElement {
     div()
         .flex()
@@ -353,7 +353,7 @@ fn other_version(session: gpui::Entity<Session>, title: SharedString) -> gpui::A
         .into_any_element()
 }
 
-/// Il livello non si può mostrare: perché, con le ultime righe del log.
+/// The level cannot be shown: why, with the last lines of the log.
 fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyElement {
     let state = session.read(cx);
     if matches!(state.state, GameState::Incompatible(_)) {
@@ -391,19 +391,19 @@ fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyEle
         .into_any_element()
 }
 
-/// Passi dello snap, come i menu di Unreal (metri, gradi, scala).
+/// Snap steps, like Unreal's menus (metres, degrees, scale).
 const TRANSLATE_STEPS: [f32; 7] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0];
 const ROTATE_STEPS: [f32; 7] = [1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
 const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
-/// Colore del bordo del viewport durante il Play-In-Editor.
+/// Colour of the viewport border during Play-In-Editor.
 const PLAYING_COLOR: u32 = 0x7fc84a;
-/// E quando si è staccati dalla camera del gioco.
+/// And when detached from the game's camera.
 const EJECTED_COLOR: u32 = 0x4aa8ff;
-/// Spessore del bordo: la finestra del gioco si rimpicciolisce di tanto per
-/// lasciarlo vedere.
+/// Border thickness: the game window shrinks by that much to
+/// let it show.
 const PLAYING_BORDER: f32 = 3.;
 
-/// Il bottone della qualità quando la risoluzione è ridotta.
+/// The quality button when the resolution is reduced.
 const REDUCED_COLOR: u32 = 0xe8c14a;
 
 
@@ -439,12 +439,12 @@ impl BasePanel for ViewportPanel {
 impl Render for ViewportPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = Session::global(cx);
-        // Un click nel gioco non passa dall'editor, ma gli toglie la tastiera:
-        // i menu aperti si chiudono come con un click fuori.
+        // A click in the game does not go through the editor, but takes the keyboard from it:
+        // open menus close as with a click outside.
         if !window.is_window_active() {
             self.speed_open = false;
-            // A disegno finito: il tasto rilegge il pannello, e al primo disegno
-            // di una finestra GPUI non ha ancora contesti e va in panico.
+            // After drawing: the key re-reads the panel, and at the first paint
+            // of a window GPUI has no contexts yet and panics.
             window.defer(cx, |window, cx| {
                 let menu_open = window.context_stack().iter().any(|context| context.contains("PopupMenu"));
                 if menu_open && let Ok(escape) = gpui::Keystroke::parse("escape") {
@@ -452,7 +452,7 @@ impl Render for ViewportPanel {
                 }
             });
         }
-        // La rotellina muove anche lo slider.
+        // The wheel also moves the slider.
         let speed = session.read(cx).camera_speed.log2();
         if (self.speed_slider.read(cx).value().start() - speed).abs() > 0.03 {
             self.speed_slider.update(cx, |slider, cx| slider.set_value(speed, window, cx));
@@ -497,7 +497,7 @@ impl Render for ViewportPanel {
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
-                    // Durante il Play il viewport ha un bordo colorato, come in Unreal.
+                    // During Play the viewport has a coloured border, as in Unreal.
                     .when(playing, |this| {
                         this.child(div().absolute().top_0().left_0().size_full().border_3().border_color(rgb(border)))
                     })
@@ -508,8 +508,8 @@ impl Render for ViewportPanel {
                     .text_sm()
                     .child(placeholder)
                     .when(problem, |this| this.child(level_problem(session.clone(), cx)))
-                    // Un asset del Content Browser rilasciato qui entra nella scena
-                    // nel punto sotto il cursore.
+                    // A Content Browser asset dropped here enters the scene
+                    // at the point under the cursor.
                     .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
                     .on_drop(move |asset: &DraggedAsset, window, cx| {
                         let point = drop_bounds.get().map(|bounds| {
@@ -519,12 +519,12 @@ impl Render for ViewportPanel {
                             [x.clamp(0., 1.), y.clamp(0., 1.)]
                         });
                         let path = asset.path.clone();
-                        // I glTF diventano istanze, i suoni Audio Emitter, i splat Gaussian Splat.
+                        // glTFs become instances, sounds Audio Emitters, splats Gaussian Splats.
                         let placeable = matches!(
                             asset.kind,
                             oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui | oxide_project::AssetKind::Splat
                         );
-                        // Un materiale a grafo va sulla mesh sotto il cursore.
+                        // A graph material goes onto the mesh under the cursor.
                         if matches!(asset.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance) {
                             match point {
                                 Some(point) => crate::material::assign_at(path, point, cx),
@@ -550,18 +550,18 @@ impl Render for ViewportPanel {
                             move |bounds, window, cx| {
                                 let Some(hwnd) = win32::hwnd_of(window) else { return };
                                 let window_id = window.window_handle().window_id();
-                                // Lo stato va ricalcolato a ogni disegno: il
-                                // pannello può essere appena passato in un'altra
-                                // finestra, o un trascinamento può essere appena finito.
-                                // Trascinare lo slider della velocità non è portare un
-                                // asset: il gioco resta in vista.
+                                // The state must be recomputed at every paint: the
+                                // panel may have just moved to another
+                                // window, or a drag may have just ended.
+                                // Dragging the speed slider is not carrying an
+                                // asset: the game stays in view.
                                 let dragging = cx.has_active_drag() && !speed_open;
                                 let visible = active && connected && !dragging && !Workspace::viewport_hidden(window_id, cx);
                                 Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
                                 let wanted = Density::for_width(bounds.size.width.into());
                                 if density.replace(wanted) != wanted {
-                                    // Non si può ridisegnare mentre si disegna.
+                                    // Cannot redraw while drawing.
                                     let panel = panel.clone();
                                     window.on_next_frame(move |_, cx| {
                                         panel.update(cx, |_, cx| cx.notify()).ok();
@@ -575,9 +575,9 @@ impl Render for ViewportPanel {
                                     bounds.size.width = (bounds.size.width - inset * 2.).max(px(1.));
                                     bounds.size.height = (bounds.size.height - inset * 2.).max(px(1.));
                                 }
-                                // Il cassetto dell'Output Log scorre sopra il viewport, come
-                                // in Unreal: il gioco tiene la sua dimensione e viene solo
-                                // ritagliato dove c'è il cassetto.
+                                // The Output Log drawer slides over the viewport, as
+                                // in Unreal: the game keeps its size and is only
+                                // clipped where the drawer is.
                                 let clip = crate::workspace::OutputDrawer::cover_top(window, cx).filter(|top| *top < bounds.bottom());
                                 viewport.update(hwnd, bounds, window.scale_factor(), visible, clip);
                             },
@@ -592,12 +592,12 @@ impl Render for ViewportPanel {
     }
 }
 
-/// L'etichetta di un menu della barra: senza spazio resta solo la freccia.
+/// The label of a bar menu: without room only the arrow is left.
 fn menu_label(label: &'static str, density: Density) -> SharedString {
     if density == Density::Full { tr(label) } else { "▾".into() }
 }
 
-/// Il menu "Show": aiuti visivi sopra la scena, come in Unreal.
+/// The "Show" menu: visual aids over the scene, as in Unreal.
 fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use crate::session::ShowItem;
     use gpui_component::Sizable;
@@ -627,8 +627,8 @@ fn speed_text(speed: f32) -> String {
     if speed < 10. { format!("{speed:.1}") } else { format!("{speed:.0}") }
 }
 
-/// Come si disegna il viewport: antialiasing, qualità e risoluzione. Con la
-/// risoluzione ridotta il bottone è giallo: l'immagine sgranata è una scelta.
+/// How the viewport is drawn: anti-aliasing, quality and resolution. With a
+/// reduced resolution the button is yellow: the grainy image is a choice.
 fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
@@ -649,7 +649,7 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
         ("Effects", |quality| &mut quality.effects),
     ];
 
-    /// Una voce spuntata se è quella in vigore.
+    /// An entry checked if it is the current one.
     fn choice(menu: PopupMenu, label: SharedString, session: &Entity<Session>, current: ViewQuality, wanted: ViewQuality) -> PopupMenu {
         let session = session.clone();
         menu.item(
@@ -705,7 +705,7 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     ui::with_tooltip("view-quality-tip", button, tr("Viewport rendering: anti-aliasing, quality and resolution"))
 }
 
-/// Il menu "⋯" di un viewport molto stretto: quello che non sta nella barra.
+/// The "⋯" menu of a very narrow viewport: what does not fit in the bar.
 fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     use gpui_component::Sizable;
     use gpui_component::button::Button;
@@ -737,8 +737,8 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     ui::with_tooltip("view-more-tip", button, tr("More"))
 }
 
-/// Il menu "Stats": l'overlay delle statistiche nel viewport, come
-/// `stat unit` e `stat gpu` di Unreal; il dettaglio sta nel pannello Profiler.
+/// The "Stats" menu: the statistics overlay in the viewport, like
+/// Unreal's `stat unit` and `stat gpu`; the detail is in the Profiler panel.
 fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -767,11 +767,11 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
     ui::with_tooltip("view-stats-tip", button, tr("Statistics overlay in the viewport"))
 }
 
-/// Il menu "Visualize": prima Lit/Unlit/Wireframe, poi un sottomenu per
-/// sottosistema ("Facet ›", "Patina ›") con dentro i suoi gruppi
-/// ("G-Buffer ›", "Surface Cache ›"…), costruiti dai gruppi che il gioco
-/// dichiara con `oxide.view.modes` ("Patina / Surface Cache"). Le voci attive
-/// sono spuntate e i sottomenu che le contengono hanno un pallino.
+/// The "Visualize" menu: first Lit/Unlit/Wireframe, then a submenu per
+/// subsystem ("Facet ›", "Patina ›") with its groups inside
+/// ("G-Buffer ›", "Surface Cache ›"…), built from the groups the game
+/// declares with `oxide.view.modes` ("Patina / Surface Cache"). Active entries
+/// are checked and the submenus that contain them have a dot.
 fn visualize_menu(
     session: gpui::Entity<Session>,
     view_mode: ViewMode,
@@ -801,7 +801,7 @@ fn visualize_menu(
             for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
                 let session = session.clone();
                 menu = menu.item(
-                    // La voce attiva mostra la spunta al posto dell'icona.
+                    // The active entry shows the check mark instead of the icon.
                     PopupMenuItem::new(tr(label))
                         .when(current != mode, |item| item.icon(crate::icons::component(icon)))
                         .checked(current == mode)
@@ -815,8 +815,8 @@ fn visualize_menu(
         })
 }
 
-/// Un livello del menu Visualize: le voci dirette e i sottomenu, in ordine
-/// di dichiarazione.
+/// A level of the Visualize menu: the direct entries and the submenus, in
+/// declaration order.
 #[derive(Default)]
 struct VisualizeNode {
     items: Vec<(SharedString, ViewMode)>,
@@ -870,7 +870,7 @@ impl VisualizeNode {
             let label = if child.contains(current) { format!("● {name}") } else { name.clone() };
             let node = self.clone();
             let session = session.clone();
-            // Icone dei sottosistemi e dei gruppi principali.
+            // Icons of the subsystems and of the main groups.
             let icon = match name.as_str() {
                 "Facet" => Some("facet"),
                 "Patina" => Some("patina"),

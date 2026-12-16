@@ -1,15 +1,15 @@
-//! Import Settings: le impostazioni d'import dell'asset selezionato nel
-//! Content Browser, quelle che `oxide_import` supporta.
+//! Import Settings: the import settings of the asset selected in the
+//! Content Browser, the ones `oxide_import` supports.
 //!
-//! - Texture: ruolo (che decide BC7 sRGB, BC7 con alpha, BC5 per le normal,
-//!   BC7 lineare) e lato massimo.
-//! - glTF: accorpamento delle luci puntiformi e il loro budget.
+//! - Texture: role (which decides BC7 sRGB, BC7 with alpha, BC5 for normals,
+//!   linear BC7) and maximum side.
+//! - glTF: merging of point lights and their budget.
 //! - Gaussian splat: up axis of the source and spherical harmonics kept.
-//! - Progetto (file `.oxideprj`): qualità della compressione, lato massimo delle
-//!   texture, budget delle luci.
+//! - Project (`.oxideprj` file): compression quality, maximum side of the
+//!   textures, light budget.
 //!
-//! Le impostazioni dell'asset vanno nel registro degli asset (`Content/.oxassets`); ogni modifica fa
-//! partire un reimport, e Reimport rifà i processati anche se la cache è valida.
+//! The asset settings go into the asset registry (`Content/.oxassets`); every change starts
+//! a reimport, and Reimport redoes the processed ones even if the cache is valid.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -47,8 +47,8 @@ pub(crate) fn row(label: SharedString, control: impl IntoElement) -> impl IntoEl
     ui::property_row(ui::property_label(label, 0), div().flex().flex_wrap().gap_1().flex_1().min_w(px(0.)).child(control))
 }
 
-/// Una riga di sola lettura. Un valore lungo (GUID, percorsi) finisce con
-/// "…", mostra tutto nel tooltip e si copia con il tasto destro.
+/// A read-only row. A long value (GUID, paths) ends with
+/// "…", shows everything in the tooltip and is copied with a right click.
 pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
     let id = SharedString::from(format!("info-{label}"));
     let tip = value.clone();
@@ -77,7 +77,7 @@ pub(crate) fn info(label: SharedString, value: String) -> impl IntoElement {
     )
 }
 
-/// Cambia le impostazioni dell'asset nel registro e reimporta; un errore finisce nell'Output Log.
+/// Changes the asset settings in the registry and reimports; an error goes to the Output Log.
 fn change_meta(path: String, change: impl FnOnce(&mut AssetMeta) + 'static, cx: &mut App) {
     let state = ProjectState::global(cx);
     let result = state.update(cx, |state, cx| state.update_settings(&path, change, cx));

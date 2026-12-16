@@ -1,10 +1,10 @@
-//! Le modifiche a una macchina a stati (`.oxanim`) fatte dall'interfaccia:
-//! creare, rinominare e cancellare stati, transizioni e parametri tenendo
-//! coerenti i riferimenti. Solo dati, niente interfaccia.
+//! The edits to a state machine (`.oxanim`) made from the interface:
+//! creating, renaming and deleting states, transitions and parameters while keeping
+//! the references consistent. Data only, no interface.
 
 use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, ClipDef, Condition, LayerDef, Motion, ParamDef, ParamValue, StateDef, Test, TransitionDef};
 
-/// `base`, o `base 2`, `base 3`… se il nome è già preso.
+/// `base`, or `base 2`, `base 3`… if the name is already taken.
 fn unique<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> String {
     if !taken.clone().any(|name| name == base) {
         return base.to_owned();
@@ -12,8 +12,8 @@ fn unique<'a>(base: &str, taken: impl Iterator<Item = &'a str> + Clone) -> Strin
     (2..).map(|n| format!("{base} {n}")).find(|name| !taken.clone().any(|t| t == name)).expect("the series is infinite")
 }
 
-/// Una macchina a stati nuova per un personaggio: tutte le sue animazioni, e
-/// uno stato che mostra la prima.
+/// A new state machine for a character: all its animations, and
+/// a state that shows the first one.
 pub fn new_graph(character: &str, animations: &[String]) -> anyhow::Result<String> {
     let mut def = AnimGraphDef {
         model: character.to_owned(),
@@ -28,7 +28,7 @@ pub fn new_graph(character: &str, animations: &[String]) -> anyhow::Result<Strin
     super::anim_document::to_ron(&def).map_err(anyhow::Error::msg)
 }
 
-/// Il test sensato per un parametro appena scelto in una condizione.
+/// The sensible test for a parameter just chosen in a condition.
 pub fn default_test(value: ParamValue) -> Test {
     match value {
         ParamValue::Float(_) => Test::Greater(0.5),
@@ -37,7 +37,7 @@ pub fn default_test(value: ParamValue) -> Test {
     }
 }
 
-/// I test possibili per un parametro.
+/// The possible tests for a parameter.
 pub fn tests_for(value: ParamValue) -> Vec<Test> {
     match value {
         ParamValue::Float(_) => vec![Test::Greater(0.5), Test::Less(0.5)],
@@ -46,10 +46,10 @@ pub fn tests_for(value: ParamValue) -> Vec<Test> {
     }
 }
 
-// ---- Stati ------------------------------------------------------------------
+// ---- States -----------------------------------------------------------------
 
-/// Uno stato nuovo, con la prima clip del grafo. Il primo di un layer è lo
-/// stato di partenza.
+/// A new state, with the first clip of the graph. The first one of a layer is the
+/// starting state.
 pub fn add_state(def: &mut AnimGraphDef, layer: usize) -> usize {
     let clip = def.clips.first().map(|clip| clip.name.clone()).unwrap_or_default();
     let layer = &mut def.layers[layer];
@@ -84,8 +84,8 @@ pub fn rename_state(def: &mut AnimGraphDef, layer: usize, state: usize, name: &s
     Ok(())
 }
 
-/// Toglie lo stato e le transizioni che lo toccano. L'ultimo non si toglie:
-/// un layer senza stati non è valido.
+/// Removes the state and the transitions that touch it. The last one is not removed:
+/// a layer without states is not valid.
 pub fn remove_state(def: &mut AnimGraphDef, layer: usize, state: usize) -> Result<(), String> {
     let layer = &mut def.layers[layer];
     if layer.states.len() <= 1 {
@@ -99,9 +99,9 @@ pub fn remove_state(def: &mut AnimGraphDef, layer: usize, state: usize) -> Resul
     Ok(())
 }
 
-// ---- Transizioni ------------------------------------------------------------
+// ---- Transitions ------------------------------------------------------------
 
-/// Una transizione dallo stato dato al successivo, alla fine della clip.
+/// A transition from the given state to the next one, at the end of the clip.
 pub fn add_transition(def: &mut AnimGraphDef, layer: usize, from: Option<usize>) -> Result<usize, String> {
     let layer = &mut def.layers[layer];
     if layer.states.len() < 2 {
@@ -118,20 +118,20 @@ pub fn add_transition(def: &mut AnimGraphDef, layer: usize, from: Option<usize>)
     Ok(layer.transitions.len() - 1)
 }
 
-/// Toglie una condizione. Una transizione senza condizioni scatta a fine stato.
+/// Removes a condition. A transition without conditions fires at the end of the state.
 pub fn remove_condition(transition: &mut TransitionDef, condition: usize) {
     transition.when.remove(condition);
     ensure_fires(transition);
 }
 
-/// Una transizione senza condizioni né `exit_time` non è valida.
+/// A transition without conditions and without `exit_time` is not valid.
 pub fn ensure_fires(transition: &mut TransitionDef) {
     if transition.when.is_empty() && transition.exit_time.is_none() {
         transition.exit_time = Some(0.9);
     }
 }
 
-// ---- Parametri --------------------------------------------------------------
+// ---- Parameters -------------------------------------------------------------
 
 pub fn add_param(def: &mut AnimGraphDef, value: ParamValue) -> usize {
     let name = unique(value.kind(), def.parameters.iter().map(|param| param.name.as_str()));
@@ -173,8 +173,8 @@ pub fn rename_param(def: &mut AnimGraphDef, param: usize, name: &str) -> Result<
     Ok(())
 }
 
-/// Toglie il parametro e le condizioni che lo usano. Se lo legge un blend
-/// space si rifiuta: non c'è un valore sensato da mettere al suo posto.
+/// Removes the parameter and the conditions that use it. If a blend
+/// space reads it, it is refused: there is no sensible value to put in its place.
 pub fn remove_param(def: &mut AnimGraphDef, param: usize) -> Result<(), String> {
     let name = def.parameters[param].name.clone();
     for layer in &def.layers {

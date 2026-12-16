@@ -1,10 +1,10 @@
-//! Gioco di prova: un cubo che ruota. Serve a esercitare editor e runtime.
+//! Test game: a spinning cube. It is used to exercise the editor and the runtime.
 
 use bevy::prelude::*;
 use oxide_runtime::axes::UP;
 use oxide_runtime::{BaseColor, OxidePlugins, Shape};
 
-/// Rotazione continua attorno a Y, in radianti al secondo.
+/// Continuous rotation around Y, in radians per second.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default)]
 struct Spin(f32);

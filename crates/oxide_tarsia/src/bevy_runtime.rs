@@ -1,8 +1,8 @@
-//! Integrazione Bevy 0.20.1 per Tarsia:
+//! Bevy 0.20.1 integration for Tarsia:
 //! - `TarsiaPlugin`, `TarsiaScript`, `TarsiaRegistry`
-//! - caricamento multi-file da `Content/` + hot-reload con migrazione campi
-//! - isolamento di fase su `FixedUpdate`: lettura su snapshot, consegna deterministica `send`/`ask`/`spawn`/`despawn`
-//! - ring-buffer di 600 tick per Time-Travel (`rewind`)
+//! - multi-file loading from `Content/` + hot-reload with field migration
+//! - phase isolation on `FixedUpdate`: reads on a snapshot, deterministic delivery of `send`/`ask`/`spawn`/`despawn`
+//! - ring buffer of 600 ticks for Time-Travel (`rewind`)
 
 use std::alloc::Layout;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -26,23 +26,23 @@ use crate::vm::{HostBridge, TarsiaFnBinding, TaskInstance, Value, Vm};
 
 const MAX_HISTORY_TICKS: usize = 600;
 
-/// Valore di override serializzabile (RON/JSON/Details) per un campo di uno script `.ox`.
+/// Serializable override value (RON/JSON/Details) for a field of an `.ox` script.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Reflect)]
 pub struct TarsiaFieldOverride {
     pub name: String,
     pub value: String,
 }
 
-/// Componente Bevy che collega un'entità a uno script `.ox` di Tarsia.
+/// Bevy component that links an entity to a Tarsia `.ox` script.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default)]
 pub struct TarsiaScript {
-    /// Percorso relativo in `Content/` (es. `"scripts/hunter.ox"`).
+    /// Path relative to `Content/` (e.g. `"scripts/hunter.ox"`).
     pub script: String,
-    /// Nome del `component` definito nello script (se vuoto usa il primo).
+    /// Name of the `component` defined in the script (if empty it uses the first).
     pub component: String,
     pub enabled: bool,
-    /// Override per-istanza modificabili da Details e salvati nelle scene `.scn.ron`.
+    /// Per-instance overrides editable from Details and saved in `.scn.ron` scenes.
     pub overrides: Vec<TarsiaFieldOverride>,
 }
 
@@ -57,7 +57,7 @@ impl Default for TarsiaScript {
     }
 }
 
-/// Parametri runtime di Tarsia esposti tramite `oxide_cvar` (`tarsia.*`).
+/// Tarsia runtime parameters exposed through `oxide_cvar` (`tarsia.*`).
 #[derive(Resource, Reflect, Clone, Debug)]
 #[reflect(Resource)]
 pub struct TarsiaCvarSettings {
@@ -79,13 +79,13 @@ impl Default for TarsiaCvarSettings {
     }
 }
 
-/// Snapshot di inizio tick delle console variables non-`DEV` accessibili dagli script `.ox`.
+/// Tick-start snapshot of the non-`DEV` console variables accessible from `.ox` scripts.
 #[derive(Resource, Default, Clone)]
 pub struct TarsiaCvarSnapshot {
     pub values: HashMap<String, Value>,
 }
 
-/// Collider AABB leggero usato dal fallback di `Physics.raycast_any` quando non è attivo un hook fisico esterno.
+/// Lightweight AABB collider used by the fallback of `Physics.raycast_any` when no external physics hook is active.
 #[derive(Component, Reflect, Clone, Copy, Debug)]
 #[reflect(Component, Default)]
 pub struct TarsiaCollider {
@@ -100,7 +100,7 @@ impl Default for TarsiaCollider {
     }
 }
 
-/// Comando di navigazione emesso da `NavAgent.move_to` / `NavAgent.follow`.
+/// Navigation command emitted by `NavAgent.move_to` / `NavAgent.follow`.
 #[derive(Clone, Copy, Debug)]
 pub struct TarsiaNavIntent {
     pub entity: Entity,
@@ -113,22 +113,22 @@ pub struct TarsiaNavIntent {
 /// (`None` if the function does not exist).
 pub type NativeHook = Arc<dyn Fn(&str, &[Value]) -> Option<Value> + Send + Sync>;
 
-/// Hook estendibili dall'host (es. `oxide_runtime` con `PhysicsQuery`/collider e `NavAgent`).
+/// Hooks the host can extend (e.g. `oxide_runtime` with `PhysicsQuery`/colliders and `NavAgent`).
 #[derive(Resource, Default, Clone)]
 pub struct TarsiaNativeHooks {
     /// Native namespaces served by other crates (`audio`, `clock`, `music`,
     /// `level`, `midi`, `osc`), by namespace name. Read at the fixed tick.
     pub natives: HashMap<String, NativeHook>,
     pub raycast_any: Option<Arc<dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync>>,
-    /// Entità dotate di `NavAgent` esterno (`oxide_gameplay`): i comandi di navigazione
-    /// emettono `pending_nav` senza muovere direttamente `Transform` nel fallback cinematico.
+    /// Entities with an external `NavAgent` (`oxide_gameplay`): navigation commands
+    /// emit `pending_nav` without directly moving `Transform` in the kinematic fallback.
     pub external_nav_entities: HashSet<Entity>,
-    /// Stato di arrivo `(arrived, goal)` letto da `NavPath` esterno per ogni entità.
+    /// Arrival state `(arrived, goal)` read from an external `NavPath` for each entity.
     pub external_nav_status: HashMap<Entity, (bool, [f32; 3])>,
     pub pending_nav: Vec<TarsiaNavIntent>,
 }
 
-/// Dati memorizzati nelle colonne ECS dinamiche (`ComponentDescriptor::new_with_layout`).
+/// Data stored in the dynamic ECS columns (`ComponentDescriptor::new_with_layout`).
 #[derive(Clone, Debug)]
 pub struct DynamicTarsiaData {
     pub component: String,
@@ -136,13 +136,13 @@ pub struct DynamicTarsiaData {
 }
 
 unsafe fn drop_dynamic_tarsia_data(ptr: OwningPtr<'_>) {
-    // Safety: registrato con `Layout::new::<DynamicTarsiaData>()` e allocato tramite `OwningPtr::make`.
+    // Safety: registered with `Layout::new::<DynamicTarsiaData>()` and allocated through `OwningPtr::make`.
     unsafe {
         ptr.drop_as::<DynamicTarsiaData>();
     }
 }
 
-/// Registro parallelo al `TypeRegistry` di Bevy con gli schemi di tutti i componenti `.ox`.
+/// Registry parallel to Bevy's `TypeRegistry` with the schemas of all `.ox` components.
 #[derive(Resource, Default, Clone, Debug, Serialize, Deserialize)]
 pub struct TarsiaRegistry {
     pub components: HashMap<String, ComponentSchema>,
@@ -215,7 +215,7 @@ impl TarsiaRegistry {
         }
     }
 
-    /// Ricostruisce gli schemi dai metadati salvati in `.oxbc` (per build pacchettizzate senza `.ox`).
+    /// Rebuilds the schemas from the metadata saved in `.oxbc` (for packaged builds without `.ox`).
     pub fn update_from_units(&mut self, units: &HashMap<String, CompiledUnit>) {
         self.components.clear();
         self.systems.clear();
@@ -325,13 +325,13 @@ impl Default for TarsiaRuntime {
 }
 
 impl TarsiaRuntime {
-    /// Registra una funzione Rust annotata con `#[tarsia_fn]` nello schema e nella VM.
+    /// Registers a Rust function annotated with `#[tarsia_fn]` in the schema and in the VM.
     pub fn register_tarsia_fn(&mut self, binding: TarsiaFnBinding) {
         self.schema.register_tarsia_fn(binding);
         self.vm.custom_fns.register(binding);
     }
 
-    /// Registra o restituisce l'ID della colonna ECS dinamica associata a un componente `.ox`.
+    /// Registers or returns the ID of the dynamic ECS column associated with an `.ox` component.
     pub fn ensure_dynamic_component_id(
         &mut self,
         world: &mut World,
@@ -357,7 +357,7 @@ impl TarsiaRuntime {
         id
     }
 
-    /// Legge i dati della colonna ECS dinamica per un componente `.ox` su una data entità.
+    /// Reads the data of the dynamic ECS column for an `.ox` component on a given entity.
     pub fn read_dynamic_component<'w>(
         &self,
         world: &'w World,
@@ -366,11 +366,11 @@ impl TarsiaRuntime {
     ) -> Option<&'w DynamicTarsiaData> {
         let &comp_id = self.dynamic_components.get(component_name)?;
         let ptr = world.get_entity(entity).ok()?.get_by_id(comp_id).ok()?;
-        // Safety: `comp_id` è stato registrato esattamente con `Layout::new::<DynamicTarsiaData>()`.
+        // Safety: `comp_id` was registered exactly with `Layout::new::<DynamicTarsiaData>()`.
         Some(unsafe { ptr.deref::<DynamicTarsiaData>() })
     }
 
-    /// Scansiona una cartella `Content/` e compila tutti gli script `.ox`.
+    /// Scans a `Content/` folder and compiles all `.ox` scripts.
     pub fn load_content_dir(&mut self, content_dir: &Path) -> Result<usize, Vec<String>> {
         if let Err(e) = self.project.load_dir(content_dir) {
             return Err(vec![e.to_string()]);
@@ -378,13 +378,13 @@ impl TarsiaRuntime {
         self.rebuild_project()
     }
 
-    /// Compila e ricarica a caldo uno script `.ox`, preservando i campi esistenti delle entità attive.
+    /// Compiles and hot-reloads an `.ox` script, preserving the existing fields of the active entities.
     pub fn reload_source(&mut self, script_path: &str, source: &str) -> Result<usize, Vec<String>> {
         self.project.add_or_update(script_path, source);
         self.rebuild_project()
     }
 
-    /// Carica bytecode precompilato `.oxbc` (usato nelle build pacchettizzate senza sorgenti `.ox`).
+    /// Loads precompiled `.oxbc` bytecode (used in packaged builds without `.ox` sources).
     pub fn load_oxbc_bytes(&mut self, bytes: &[u8]) -> Result<usize, String> {
         let module = BytecodeModule::from_oxbc_bytes(bytes)?;
         let count = module.units.len();
@@ -476,7 +476,7 @@ impl TarsiaRuntime {
             };
             migrate_fields(&mut inst.fields, unit, old_defaults.get(&unit.name));
         }
-        // Inizializzazione / migrazione dei `system` singleton
+        // Initialization / migration of the singleton `system`s
         self.system_instances.retain(|name, _| {
             self.units.get(name).is_some_and(|u| u.is_system)
         });
@@ -513,7 +513,7 @@ impl TarsiaRuntime {
         self.script_components.get(&script_key(script)).map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// Ripristina un'istanza scripted al suo stato iniziale preservando o re-inizializzando i campi.
+    /// Restores a scripted instance to its initial state, preserving or re-initializing the fields.
     pub fn reset_entity_instance(&mut self, entity: Entity, script: &str, component: &str) {
         if let Some(unit) = self.resolve_unit(script, component).cloned() {
             self.instances.insert(entity, TaskInstance::from_unit(&unit));
@@ -521,7 +521,7 @@ impl TarsiaRuntime {
         }
     }
 
-    /// Ripristina tutte le istanze a `ticks_ago` tick indietro (Time-Travel).
+    /// Restores all instances to `ticks_ago` ticks back (Time-Travel).
     pub fn rewind(&mut self, ticks_ago: usize) -> bool {
         let idx = self.history.len().saturating_sub(1 + ticks_ago);
         if let Some(snapshot) = self.history.get(idx).cloned() {
@@ -718,7 +718,7 @@ fn missing_component_message(who: &str, script: &str, component: &str, declared:
     }
 }
 
-/// Registra in `oxide_cvar::CvarRegistry` tutti i campi `.ox` annotati con `@cvar("nome")`.
+/// Registers in `oxide_cvar::CvarRegistry` all `.ox` fields annotated with `@cvar("name")`.
 pub fn register_tarsia_cvars(world: &mut World) {
     let mut to_register: Vec<(CvarDesc, TarsiaFieldCvarAccess)> = Vec::new();
     {
@@ -765,7 +765,7 @@ pub fn register_tarsia_cvars(world: &mut World) {
     world.resource_mut::<TarsiaRuntime>().cvar_generation = cur_gen;
 }
 
-/// Sincronizza `TarsiaCvarSettings` ed esporta le console variables non-`DEV` nello snapshot del tick.
+/// Synchronizes `TarsiaCvarSettings` and exports the non-`DEV` console variables into the tick snapshot.
 fn sync_tarsia_cvars(world: &mut World) {
     let needs_reg = {
         let rt = world.resource::<TarsiaRuntime>();
@@ -810,7 +810,7 @@ fn sync_tarsia_cvars(world: &mut World) {
     world.resource_mut::<TarsiaCvarSnapshot>().values = snap;
 }
 
-/// Aggiorna le colonne ECS dinamiche (`ComponentDescriptor::new_with_layout`) per tutte le entità scripted.
+/// Updates the dynamic ECS columns (`ComponentDescriptor::new_with_layout`) for all scripted entities.
 fn sync_dynamic_ecs_columns(world: &mut World) {
     let mut entries: Vec<(Entity, String, Vec<(String, Value)>)> = Vec::new();
     {
@@ -1236,7 +1236,7 @@ fn step_tarsia_scripts(
     let external_nav = hooks.external_nav_entities.clone();
     let external_nav_status = hooks.external_nav_status.clone();
 
-    // Fase 0: costruisce lo snapshot coerente di inizio tick
+    // Phase 0: builds the consistent tick-start snapshot
     let mut snapshot: HashMap<u64, EntitySnapshot> = HashMap::new();
     let mut colliders: Vec<(u64, [f32; 3], [f32; 3])> = Vec::new();
     let mut script_entities: Vec<(Entity, String, String, Vec<TarsiaFieldOverride>)> = Vec::new();
@@ -1275,13 +1275,13 @@ fn step_tarsia_scripts(
         }
     }
 
-    // Ordine deterministico per ID entità
+    // Deterministic order by entity ID
     script_entities.sort_by_key(|(e, _, _, _)| e.to_bits());
 
     runtime.instances.retain(|e, _| alive_set.contains(e));
     runtime.instance_units.retain(|e, _| alive_set.contains(e));
 
-    // Fase 1: esecuzione dei task/stati con isolamento (scritture solo su self, letture su snapshot)
+    // Phase 1: execution of tasks/states with isolation (writes only on self, reads on the snapshot)
     let mut all_sends: Vec<PendingSend> = Vec::new();
     let mut all_asks: Vec<PendingAsk> = Vec::new();
     let mut all_spawns: Vec<PendingSpawn> = Vec::new();
@@ -1395,7 +1395,7 @@ fn step_tarsia_scripts(
         all_despawns.extend(despawns);
     }
 
-    // Fase 1b: esecuzione dei `system` (Regista / Batch singleton)
+    // Phase 1b: execution of the `system`s (Director / Batch singleton)
     let mut system_names: Vec<String> = runtime
         .units
         .iter()
@@ -1482,7 +1482,7 @@ fn step_tarsia_scripts(
         }
     }
 
-    // Fase 2: consegna deterministica ordinata per (mittente, progressivo)
+    // Phase 2: deterministic delivery ordered by (sender, sequence number)
     all_sends.sort_by_key(|s| (s.sender, s.seq));
     all_asks.sort_by_key(|a| (a.sender, a.seq));
 
@@ -1600,7 +1600,7 @@ fn step_tarsia_scripts(
         commands.entity(e).despawn();
     }
 
-    // Snapshot per Time-Travel (controllato da `tarsia.time_travel` e `tarsia.time_travel_ticks`)
+    // Snapshot for Time-Travel (controlled by `tarsia.time_travel` and `tarsia.time_travel_ticks`)
     if runtime.time_travel_enabled && runtime.max_history_ticks > 0 {
         while runtime.history.len() >= runtime.max_history_ticks {
             runtime.history.pop_front();

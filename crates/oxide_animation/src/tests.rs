@@ -1,5 +1,5 @@
-//! Prove con l'app di Bevy: scheletro costruito come lo costruirebbe il loader
-//! glTF (stessi `AnimationTargetId`), grafo compilato, sistemi veri.
+//! Tests with the Bevy app: skeleton built as the glTF loader would build it
+//! (same `AnimationTargetId`s), compiled graph, real systems.
 
 use crate::compile::{Sources, compile};
 use crate::curves::TransformFields;
@@ -76,8 +76,8 @@ fn def() -> AnimGraphDef {
     }
 }
 
-/// Una clip con: traslazione dell'osso radice da `root_from` a `root_to`,
-/// rotazione della schiena e (facoltativa) della testa.
+/// A clip with: translation of the root bone from `root_from` to `root_to`,
+/// rotation of the spine and (optionally) of the head.
 fn clip(fields: &TransformFields, root_to: Vec3, spine: Quat, head: Option<Quat>) -> AnimationClip {
     let mut clip = AnimationClip::default();
     clip.add_variable_curve_to_target(target(1), fields.translation_curve(vec![(0.0, Vec3::ZERO), (1.0, root_to)]).unwrap());
@@ -183,7 +183,7 @@ fn rotation(app: &App, e: Entity) -> Quat {
 }
 
 #[test]
-fn blend_space_root_motion_maschere_ed_eventi() {
+fn blend_space_root_motion_masks_and_events() {
     let (mut app, character, bones) = app();
     for _ in 0..4 {
         app.update();

@@ -1,5 +1,5 @@
 //! The musical clock of the game: tempo, position in beats and bars, phase,
-//! transport (`docs/live.md`, "Clock e transport").
+//! transport (`docs/live.md`, "Clock").
 //!
 //! It is one resource for the whole game, not per level: changing level does
 //! not restart time, so visuals stay on the beat. Sources:

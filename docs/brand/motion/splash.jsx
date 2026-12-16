@@ -1,12 +1,12 @@
-// Splash dell'editor: fondo astratto in loop perfetto di 4 s a 60 fps.
-// Scie arancioni attraversano lo schermo come le feritoie della E, dietro a un grande segno
-// fantasma e a un bagliore che respira; il logo resta fermo. Versione, stato e barra del
-// caricamento non stanno nell'immagine: li disegna l'editor (docs/brand/README.md, Splash).
+// Editor splash: abstract background in a perfect 4 s loop at 60 fps.
+// Orange streaks cross the screen like the slots of the E, behind a large ghost mark
+// and a breathing glow; the logo stays still. Version, status and loading bar
+// are not in the image: the editor draws them (docs/brand/README.md, Splash).
 //
-// Oltre alla comp "Splash" (il video) ci sono i livelli separati che l'editor compone da sé,
-// animando bagliore e scie: "Splash Background", "Splash Glow", "Splash Logo".
-// Le scie dell'editor (crates/oxide_editor/src/splash.rs) rifanno gli stessi numeri: stesso
-// generatore, stesso seme, stesso ordine di estrazione. Se cambi qui, cambia anche là.
+// Besides the "Splash" comp (the video) there are the separate layers the editor composes itself,
+// animating glow and streaks: "Splash Background", "Splash Glow", "Splash Logo".
+// The editor's streaks (crates/oxide_editor/src/splash.rs) reproduce the same numbers: same
+// generator, same seed, same draw order. If you change it here, change it there too.
 var LOOP = 4;
 var BG = [18 / 255, 17 / 255, 16 / 255];
 
@@ -21,7 +21,7 @@ function addBackground(comp) {
     addSvg(comp, 'splash-ghost', 'Ghost Mark');
 }
 
-// Bagliore: un'ellisse arancione molto sfocata sopra al segno fantasma.
+// Glow: a very blurred orange ellipse over the ghost mark.
 function addGlow(comp, breathing) {
     app.run('edit.pasteSvg', { comp: comp.id, name: 'Glow', svg:
         '<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">' +
@@ -31,13 +31,13 @@ function addGlow(comp, breathing) {
     if (breathing) tr(glow, 'Opacity').expression = '10 + 4 * Math.sin(2 * Math.PI * time / ' + LOOP + ')';
 }
 
-// Scie: ognuna percorre W pixel in LOOP/n secondi, quindi a fine loop torna esattamente al via.
-// Disegnate appena fuori dal bordo sinistro, si spostano verso destra con un'espressione.
+// Streaks: each one covers W pixels in LOOP/n seconds, so at the end of the loop it is exactly back at the start.
+// Drawn just outside the left edge, they move to the right with an expression.
 function addStreaks(comp) {
     var W = 2400;
     var rnd = 7;
     function random() { rnd = (rnd * 16807) % 2147483647; return (rnd - 1) / 2147483646; }
-    // Alcune righe ricalcano le feritoie del segno fantasma (centro 560, scala 640/237).
+    // Some rows follow the slots of the ghost mark (centre 560, scale 640/237).
     var ghostK = 640 / 237, rows = [];
     var slotRows = [-113, -44, 44, 113];
     for (var r = 0; r < slotRows.length; r++) rows.push(560 + slotRows[r] * ghostK);

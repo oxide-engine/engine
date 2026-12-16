@@ -1,6 +1,6 @@
-// HUD della demo: monete, vite (barra), tempo, cattura, prompt del
-// santuario, avvisi e aiuto. I valori arrivano da Score, MatchState,
-// GameMode e Hud (combat.rs) con i binding.
+// Demo HUD: coins, lives (bar), time, capture, shrine prompt,
+// notices and help. The values come from Score, MatchState,
+// GameMode and Hud (combat.rs) with bindings.
 (
     root: (
         id: "hud",

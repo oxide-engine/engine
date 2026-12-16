@@ -1,7 +1,7 @@
-//! Diagnostica di cargo/rustc in forma strutturata, pronta per una console
-//! cliccabile: livello, messaggio, file, riga e colonna.
+//! Cargo/rustc diagnostics in structured form, ready for a clickable
+//! console: level, message, file, line and column.
 //!
-//! Si parte dai messaggi `compiler-message` di `cargo build --message-format=json`.
+//! It starts from the `compiler-message` messages of `cargo build --message-format=json`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -14,9 +14,9 @@ pub enum Level {
     Warning,
     Note,
     Help,
-    /// Errore interno del compilatore.
+    /// Internal compiler error.
     Ice,
-    /// Messaggi di contorno (`For more information about this error...`).
+    /// Side messages (`For more information about this error...`).
     FailureNote,
 }
 
@@ -45,16 +45,16 @@ impl Level {
     }
 }
 
-/// Posizione nel sorgente. Righe e colonne partono da 1, come in rustc.
+/// Position in the source. Lines and columns start at 1, as in rustc.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceLocation {
-    /// Percorso assoluto quando è stato possibile risolverlo.
+    /// Absolute path when it could be resolved.
     pub file: PathBuf,
     pub line: u32,
     pub column: u32,
     pub end_line: u32,
     pub end_column: u32,
-    /// Etichetta dello span (`expected f32, found &str`).
+    /// Label of the span (`expected f32, found &str`).
     pub label: Option<String>,
 }
 
@@ -62,21 +62,21 @@ pub struct SourceLocation {
 pub struct Diagnostic {
     pub level: Level,
     pub message: String,
-    /// Codice dell'errore, per esempio `E0308`.
+    /// Error code, for example `E0308`.
     pub code: Option<String>,
-    /// Lo span primario: dove porta il clic nella console.
+    /// The primary span: where the click in the console leads.
     pub location: Option<SourceLocation>,
-    /// Note e suggerimenti allegati.
+    /// Attached notes and suggestions.
     pub children: Vec<Diagnostic>,
-    /// Il testo come lo stamperebbe rustc.
+    /// The text as rustc would print it.
     pub rendered: Option<String>,
-    /// Il crate in cui è nato (`package_id` di cargo).
+    /// The crate it came from (cargo's `package_id`).
     pub package: Option<String>,
 }
 
 impl Diagnostic {
-    /// `file:riga:colonna: livello: messaggio`, il formato che terminali ed
-    /// editor riconoscono come link.
+    /// `file:line:column: level: message`, the format that terminals and
+    /// editors recognize as a link.
     pub fn one_line(&self) -> String {
         let code = self.code.as_deref().map(|c| format!("[{c}]")).unwrap_or_default();
         match &self.location {
@@ -93,8 +93,8 @@ impl Diagnostic {
     }
 }
 
-/// Converte il campo `message` di un `compiler-message`. I percorsi relativi
-/// vengono risolti rispetto a `workspace_root`, la cartella in cui cargo lancia rustc.
+/// Converts the `message` field of a `compiler-message`. Relative paths
+/// are resolved against `workspace_root`, the folder where cargo launches rustc.
 pub fn parse_compiler_message(message: &Value, package: Option<&str>, workspace_root: &Path) -> Option<Diagnostic> {
     let level = Level::parse(message.get("level")?.as_str()?);
     let text = message.get("message")?.as_str()?.to_owned();
@@ -146,7 +146,7 @@ fn parse_span(span: &Value, workspace_root: &Path) -> Option<SourceLocation> {
     })
 }
 
-/// Le righe di riepilogo che rustc emette come errori ma non puntano a nulla.
+/// The summary lines that rustc emits as errors but that point nowhere.
 pub fn is_noise(diagnostic: &Diagnostic) -> bool {
     diagnostic.level == Level::FailureNote
         || (diagnostic.location.is_none()

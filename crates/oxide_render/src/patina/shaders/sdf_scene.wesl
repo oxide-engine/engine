@@ -1,31 +1,31 @@
-// Scena a distance field di Patina: mesh SDF a brick (group 1), global SDF a
-// clipmap (group 2), cull grid per vista (group 3). Cap. 05 §3 e §5 della specifica.
+// Patina distance field scene: brick SDF meshes (group 1), clipmap global SDF
+// (group 2), cull grid per view (group 3). Ch. 05 §3 and §5 of the specification.
 
-// ---- Mesh SDF (group 1) ----------------------------------------------------
+// ---- SDF meshes (group 1) --------------------------------------------------
 
 struct SdfAsset {
-    // xyz: angolo minimo del volume (spazio mesh); w: lato del voxel.
+    // xyz: minimum corner of the volume (mesh space); w: voxel side.
     volume_min_voxel: vec4<f32>,
-    // xyz: brick per asse; w: primo elemento in `indirection`.
+    // xyz: bricks per axis; w: first element in `indirection`.
     bricks_offset: vec4<u32>,
-    // x: banda (distanza massima rappresentata).
+    // x: band (maximum represented distance).
     misc: vec4<f32>,
 };
 
 struct SdfObject {
     world_to_volume: mat4x4<f32>,
     volume_to_world: mat4x4<f32>,
-    // xyz: centro della sfera che contiene il volume (mondo); w: raggio.
+    // xyz: centre of the sphere that contains the volume (world); w: radius.
     sphere: vec4<f32>,
-    // x: indice dell'asset.
+    // x: index of the asset.
     info: vec4<u32>,
-    // x: scala minima mondo/volume (converte le distanze); y: massima.
+    // x: minimum world/volume scale (converts the distances); y: maximum.
     scale: vec4<f32>,
 };
 
 const NO_BRICK: u32 = 0xFFFFFFFFu;
 const BRICK_UNIQUE: f32 = 7.0;
-// Dimensioni dell'atlas in brick: devono coincidere con `sdf_gpu.rs`.
+// Dimensions of the atlas in bricks: they must match `sdf_gpu.rs`.
 const ATLAS_BRICKS: vec3<u32> = vec3<u32>(64u, 64u, 32u);
 
 @group(1) @binding(0) var sdf_atlas: texture_3d<f32>;
@@ -34,7 +34,7 @@ const ATLAS_BRICKS: vec3<u32> = vec3<u32>(64u, 64u, 32u);
 @group(1) @binding(3) var<storage, read> sdf_indirection: array<u32>;
 @group(1) @binding(4) var<storage, read> sdf_objects: array<SdfObject>;
 
-// Distanza nel volume di un asset (unità della mesh), con la banda come massimo.
+// Distance in the volume of an asset (mesh units), with the band as maximum.
 fn sample_mesh_sdf(asset_index: u32, p_volume: vec3<f32>) -> f32 {
     let asset = sdf_assets[asset_index];
     let band = asset.misc.x;
@@ -61,7 +61,7 @@ fn sample_mesh_sdf(asset_index: u32, p_volume: vec3<f32>) -> f32 {
     return (encoded - 0.5) * 2.0 * band;
 }
 
-// Box del volume di un asset, nello spazio della mesh.
+// Box of the volume of an asset, in mesh space.
 fn asset_box_min(asset_index: u32) -> vec3<f32> {
     return sdf_assets[asset_index].volume_min_voxel.xyz;
 }
@@ -71,8 +71,8 @@ fn asset_box_max(asset_index: u32) -> vec3<f32> {
     return asset.volume_min_voxel.xyz + vec3<f32>(asset.bricks_offset.xyz) * BRICK_UNIQUE * asset.volume_min_voxel.w;
 }
 
-// Distanza con segno approssimata (mondo) da un oggetto; fuori dal volume, la
-// distanza dal box (un limite inferiore).
+// Approximate signed distance (world) from an object; outside the volume, the
+// distance from the box (a lower bound).
 fn object_distance(object_index: u32, p_world: vec3<f32>) -> f32 {
     let object = sdf_objects[object_index];
     let asset_index = object.info.x;
@@ -95,7 +95,7 @@ struct MeshSdfHit {
     object: u32,
 };
 
-// Intersezione raggio–box (slab), nello spazio del volume.
+// Ray–box intersection (slab), in volume space.
 fn ray_box(origin: vec3<f32>, inv_dir: vec3<f32>, box_min: vec3<f32>, box_max: vec3<f32>) -> vec2<f32> {
     let t0 = (box_min - origin) * inv_dir;
     let t1 = (box_max - origin) * inv_dir;
@@ -104,8 +104,8 @@ fn ray_box(origin: vec3<f32>, inv_dir: vec3<f32>, box_min: vec3<f32>, box_max: v
     return vec2(max(near, 0.0), far);
 }
 
-// Sphere tracing di un oggetto (§5.3): al massimo 64 passi, esaurire i passi
-// conta come colpo. `t` è nello spazio del mondo.
+// Sphere tracing of an object (§5.3): at most 64 steps, running out of steps
+// counts as a hit. `t` is in world space.
 fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f32>, t_max: f32) -> MeshSdfHit {
     var result = MeshSdfHit(false, t_max, vec3(0.0), 0u, object_index);
     let object = sdf_objects[object_index];
@@ -124,18 +124,18 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     let voxel = sdf_assets[asset_index].volume_min_voxel.w;
     let bias = 0.25 * voxel;
     var t = span.x;
-    // 96 passi con un passo minimo di un quarto di voxel: con i voxel da 10 cm
-    // dei pezzi, i raggi radenti (una parete vista lungo il corridoio) a 1/16
-    // di voxel finivano i passi a pochi cm dall'origine e l'esaurimento,
-    // che conta come colpo, metteva un hit fantasma davanti alla superficie.
-    // Un quarto di voxel non salta la superficie: dentro la banda la distanza
-    // è negativa e il colpo si vede al passo dopo.
+    // 96 steps with a minimum step of a quarter of a voxel: with the 10 cm voxels
+    // of the chunks, grazing rays (a wall seen along the corridor) at 1/16
+    // of a voxel ran out of steps a few cm from the origin and the exhaustion,
+    // which counts as a hit, put a ghost hit in front of the surface.
+    // A quarter of a voxel does not skip the surface: inside the band the distance
+    // is negative and the hit is seen at the next step.
     for (var step = 0u; step < 96u; step++) {
         let p = o + d * t;
         let distance = sample_mesh_sdf(asset_index, p);
         result.steps = step + 1u;
-        // Espansione della superficie che cresce con la distanza dall'origine
-        // (R05-06): un raggio che parte da una superficie non la colpisce subito.
+        // Surface expansion that grows with the distance from the origin
+        // (R05-06): a ray starting from a surface does not hit it right away.
         let expand = bias * saturate(t / (2.0 * bias));
         if distance < expand {
             result.hit = true;
@@ -146,7 +146,7 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
             return result;
         }
     }
-    // Esaurire i passi conta come colpo (R05-06).
+    // Running out of steps counts as a hit (R05-06).
     result.hit = true;
     let p = o + d * min(t, t_limit);
     let e = 0.5 * voxel;
@@ -155,12 +155,12 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
         sample_mesh_sdf(asset_index, p + vec3(0.0, e, 0.0)) - sample_mesh_sdf(asset_index, p - vec3(0.0, e, 0.0)),
         sample_mesh_sdf(asset_index, p + vec3(0.0, 0.0, e)) - sample_mesh_sdf(asset_index, p - vec3(0.0, 0.0, e)),
     );
-    // Normale nel mondo: trasposta di world_to_volume (scala non uniforme).
+    // Normal in the world: transpose of world_to_volume (non-uniform scale).
     let n = (transpose(object.world_to_volume) * vec4(g, 0.0)).xyz;
     result.normal = select(-dir_world, normalize(n), length(n) > 1e-6);
-    // Mesh aperte o con i triangoli girati hanno il segno del distance field
-    // sbagliato: la normale va sempre verso l'origine del raggio, altrimenti
-    // nessuna card guarda il punto e il campione della cache si scarta.
+    // Open meshes or ones with flipped triangles have the wrong sign in the
+    // distance field: the normal always goes towards the ray origin, otherwise
+    // no card looks at the point and the cache sample is discarded.
     if dot(result.normal, dir_world) > 0.0 {
         result.normal = -result.normal;
     }
@@ -168,13 +168,13 @@ fn trace_mesh_sdf(object_index: u32, origin_world: vec3<f32>, dir_world: vec3<f3
     return result;
 }
 
-// ---- Surface cache (group 1, binding 5..9) ----------------------------------
+// ---- Surface cache (group 1, binding 5..9) -----------------------------------
 
 struct Card {
-    // xyz: centro (spazio della mesh); w: direzione 0..5.
+    // xyz: centre (mesh space); w: direction 0..5.
     center_direction: vec4<f32>,
     extent: vec4<f32>,
-    // Rettangolo dell'atlas: x, y, w, h; h = 0 se non catturata.
+    // Atlas rectangle: x, y, w, h; h = 0 if not captured.
     atlas: vec4<u32>,
 };
 
@@ -183,13 +183,13 @@ struct Card {
 @group(1) @binding(7) var cache_normal: texture_2d<f32>;
 @group(1) @binding(8) var cache_emissive: texture_2d<f32>;
 @group(1) @binding(9) var cache_depth: texture_2d<f32>;
-// Luce della surface cache (cap. 04), pre-esposta. Nelle passate che scrivono
-// un atlas di luce, quel binding è un segnaposto.
+// Surface cache light (ch. 04), pre-exposed. In the passes that write
+// a light atlas, that binding is a placeholder.
 @group(1) @binding(10) var cache_direct: texture_2d<f32>;
 @group(1) @binding(11) var cache_indirect: texture_2d<u32>;
 @group(1) @binding(12) var cache_final: texture_2d<f32>;
 
-// ---- rgb9e5 (luce indiretta in un u32) ----------------------------------------
+// ---- rgb9e5 (indirect light in a u32) ----------------------------------------
 
 fn rgb9e5_to_vec3(v: u32) -> vec3<f32> {
     let exponent = i32(extractBits(v, 27u, 5u)) - 15 - 9;
@@ -212,8 +212,8 @@ fn vec3_to_rgb9e5(rgb_in: vec3<f32>) -> u32 {
     return (u32(max(exp_shared, 0)) << 27u) | (m.b << 18u) | (m.g << 9u) | m.r;
 }
 
-// Assi di una card nello spazio della mesh: y è Z (o Y per le card lungo Z),
-// z la normale uscente, x = y × z (come `cards::direction_axes`).
+// Axes of a card in mesh space: y is Z (or Y for cards along Z),
+// z the outgoing normal, x = y × z (like `cards::direction_axes`).
 fn card_axes(direction: u32) -> mat3x3<f32> {
     let axis = direction / 2u;
     let sign = select(-1.0, 1.0, (direction & 1u) == 1u);
@@ -226,33 +226,33 @@ fn card_axes(direction: u32) -> mat3x3<f32> {
 struct CacheSample {
     albedo: vec3<f32>,
     emissive: vec3<f32>,
-    // Luce finale, diretta e indiretta (pre-esposte).
+    // Final light, direct and indirect (pre-exposed).
     lighting: vec3<f32>,
     direct: vec3<f32>,
     indirect: vec3<f32>,
-    // Normale dalla cache, nel mondo.
+    // Normal from the cache, in the world.
     normal: vec3<f32>,
     depth: f32,
     weight: f32,
-    // Indice della card con il peso maggiore (per i visualizer).
+    // Index of the card with the greatest weight (for the visualizers).
     best_card: u32,
 };
 
-// Campionamento della surface cache a un hit (cap. 03 §8, R03-21/22): card
-// scelte con la normale, pesi bilineari per la coerenza di profondità.
-// `bias` in metri.
+// Surface cache sampling at a hit (ch. 03 §8, R03-21/22): cards
+// chosen by the normal, bilinear weights for depth coherence.
+// `bias` in metres.
 fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>, min_bias: f32) -> CacheSample {
     var result = CacheSample(vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), 0.0, 0.0, 0xFFFFFFFFu);
     let object = sdf_objects[object_index];
-    // Gli hit delle mesh SDF stanno entro circa un voxel dalla superficie: il bias
-    // non può essere più piccolo (le mesh grandi hanno voxel grandi). Nello
-    // spazio della mesh, come le card.
+    // SDF mesh hits are within about one voxel of the surface: the bias
+    // cannot be smaller (large meshes have large voxels). In
+    // mesh space, like the cards.
     let voxel = sdf_assets[object.info.x].volume_min_voxel.w;
     let bias = max(min_bias / max(object.scale.x, 1e-6), voxel);
     let first = object.info.y;
     let count = object.info.z;
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
-    // Le normali vanno nello spazio della mesh con la trasposta di volume_to_world.
+    // Normals go into mesh space with the transpose of volume_to_world.
     let n = normalize((transpose(object.volume_to_world) * vec4(n_world, 0.0)).xyz);
     var best = 0.0;
     for (var i = 0u; i < count; i++) {
@@ -274,7 +274,7 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
         }
         let uv = clamp(vec2(local.x / extent.x * 0.5 + 0.5, 0.5 - local.y / extent.y * 0.5), vec2(0.0), vec2(1.0));
         let size = vec2<f32>(card.atlas.zw);
-        // Coordinate nel rettangolo, senza uscire dalla card (R03-22).
+        // Coordinates in the rectangle, without leaving the card (R03-22).
         let coord = clamp(uv * size, vec2(0.5), size - 0.5 - 1.0 / 512.0) - 0.5;
         let base = vec2<i32>(floor(coord));
         let f = coord - floor(coord);
@@ -348,27 +348,27 @@ fn sample_surface_cache(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32
 // ---- Global SDF (group 2) --------------------------------------------------
 
 struct GlobalSdfInfo {
-    // xyz: centro della clipmap; w: half-extent.
+    // xyz: centre of the clipmap; w: half-extent.
     clipmaps: array<vec4<f32>, 4>,
-    // x: risoluzione per lato; y: numero di clipmap valide.
+    // x: resolution per side; y: number of valid clipmaps.
     params: vec4<f32>,
 };
 
 @group(2) @binding(0) var global_sdf: texture_3d<f32>;
 @group(2) @binding(1) var global_sampler: sampler;
 @group(2) @binding(2) var<uniform> global_info: GlobalSdfInfo;
-// Griglia di oggetti di ogni clipmap (16³ celle): (primo, numero) e indici.
+// Object grid of each clipmap (16³ cells): (first, count) and indices.
 @group(2) @binding(3) var<storage, read> global_grid_cells: array<u32>;
 @group(2) @binding(4) var<storage, read> global_grid_objects: array<u32>;
 
 const GLOBAL_GRID_CELLS: u32 = 16u;
-// Oggetti guardati per cella: con le mesh divise in pezzi le celle di Sponza ne
-// hanno ben più di 24, e metà degli hit tornava nera.
+// Objects looked at per cell: with meshes split into chunks the Sponza cells
+// have well over 24, and half of the hits came back black.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
-// Radianza della surface cache a un hit del global SDF (cap. 05 §5.5): gli
-// oggetti della cella della clipmap vicini al punto (entro due voxel) si
-// campionano e si mediano per peso. `w` = peso totale (0 = nessun campione).
+// Surface cache radiance at a global SDF hit (ch. 05 §5.5): the
+// objects of the clipmap cell close to the point (within two voxels) are
+// sampled and averaged by weight. `w` = total weight (0 = no sample).
 fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let uvw = global_uvw(clipmap, p);
     if any(uvw < vec3(0.0)) || any(uvw >= vec3(1.0)) {
@@ -384,7 +384,7 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     var weight = 0.0;
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
-        // Prima il test economico: quasi tutti gli oggetti della cella sono lontani.
+        // The cheap test first: almost all the objects of the cell are far away.
         let sphere = sdf_objects[object].sphere;
         let offset = p - sphere.xyz;
         let reach = sphere.w + 2.0 * voxel;
@@ -395,7 +395,7 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         if s.weight > 0.0 {
             radiance += s.lighting * s.weight;
             weight += s.weight;
-            // Un campione pieno basta: gli altri oggetti sono la stessa superficie.
+            // One full sample is enough: the other objects are the same surface.
             if weight > 0.75 {
                 break;
             }
@@ -407,9 +407,9 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     return vec4(radiance, weight);
 }
 
-// Radianza della surface cache a un hit di una mesh SDF; `w` = peso (0 = niente).
-// Se l'oggetto colpito non ha un campione valido si cercano i vicini: due fogli
-// più vicini di un voxel (le pareti doppie di Sponza) si coprono a vicenda.
+// Surface cache radiance at an SDF mesh hit; `w` = weight (0 = nothing).
+// If the hit object has no valid sample the neighbours are searched: two sheets
+// closer than a voxel (the double walls of Sponza) cover each other.
 fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let s = sample_surface_cache(object, p, n, 0.2);
     if s.weight > 0.0 {
@@ -428,13 +428,13 @@ fn global_voxel_size(clipmap: u32) -> f32 {
     return 2.0 * global_info.clipmaps[clipmap].w / global_info.params.x;
 }
 
-// Coordinate della clipmap (0..1), o valori fuori da [0, 1] se il punto è fuori.
+// Clipmap coordinates (0..1), or values outside [0, 1] if the point is outside.
 fn global_uvw(clipmap: u32, p: vec3<f32>) -> vec3<f32> {
     let c = global_info.clipmaps[clipmap];
     return (p - c.xyz) / (2.0 * c.w) + 0.5;
 }
 
-// Le clipmap stanno una sopra l'altra lungo Z nella stessa texture.
+// The clipmaps sit one above the other along Z in the same texture.
 fn sample_global_sdf(clipmap: u32, uvw: vec3<f32>) -> f32 {
     let res = global_info.params.x;
     let count = 4.0;
@@ -451,8 +451,8 @@ struct GlobalSdfHit {
     clipmap: u32,
 };
 
-// §5.5: dalla clipmap più fine che contiene il punto (con un voxel di margine)
-// alla più grossolana; al massimo 256 passi per clipmap.
+// §5.5: from the finest clipmap that contains the point (with a voxel of margin)
+// to the coarsest; at most 256 steps per clipmap.
 fn trace_global_sdf(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max: f32) -> GlobalSdfHit {
     var result = GlobalSdfHit(false, t_max, vec3(0.0), 0u, 0u);
     let count = u32(global_info.params.y);
@@ -493,20 +493,20 @@ fn trace_global_sdf(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max: f32) -
     return result;
 }
 
-// ---- Cull grid per vista (group 3) -----------------------------------------
+// ---- Cull grid per view (group 3) -----------------------------------------
 
 struct CullGridInfo {
-    // x, y: tile per asse; z: slice; w: lato della tile in pixel.
+    // x, y: tiles per axis; z: slices; w: side of the tile in pixels.
     size: vec4<u32>,
 };
 
 @group(3) @binding(0) var<uniform> cull_info: CullGridInfo;
-// Per cella: (primo elemento in `cull_objects`, numero di oggetti).
+// Per cell: (first element in `cull_objects`, number of objects).
 @group(3) @binding(1) var<storage, read> cull_cells: array<vec2<u32>>;
 @group(3) @binding(2) var<storage, read> cull_objects: array<u32>;
 
-// Slice logaritmica di una profondità di vista in metri: `floor(log2(depth + 1) * 4)`
-// (la formula della specifica, `log2(depth_cm * 0.01 + 1) * 4`, in metri).
+// Logarithmic slice of a view depth in metres: `floor(log2(depth + 1) * 4)`
+// (the formula of the specification, `log2(depth_cm * 0.01 + 1) * 4`, in metres).
 fn cull_slice(depth: f32) -> u32 {
     return min(u32(max(log2(depth + 1.0) * 4.0, 0.0)), cull_info.size.z - 1u);
 }

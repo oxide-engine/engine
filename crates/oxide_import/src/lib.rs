@@ -1,8 +1,8 @@
-//! Import degli asset: dalle sorgenti in `Content` ai processati in `.oxide/imported`.
-//! Il packaging del gioco distribuito non sta qui ma in `oxide_build`.
+//! Asset import: from the sources in `Content` to the processed files in `.oxide/imported`.
+//! Packaging of the shipped game does not live here but in `oxide_build`.
 //!
-//! Non dipende da Bevy: produce file che i loader di Bevy leggono già (glTF e
-//! KTX2), così il runtime non ha bisogno di loader nostri.
+//! It does not depend on Bevy: it produces files that Bevy's loaders already read
+//! (glTF and KTX2), so the runtime needs no loaders of its own.
 
 pub mod axes;
 pub mod facet;

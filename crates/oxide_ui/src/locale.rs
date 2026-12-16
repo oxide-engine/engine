@@ -1,15 +1,15 @@
-//! Localizzazione: tabelle di stringhe per lingua (`.oxloc`) e testi che le usano.
+//! Localisation: string tables per language (`.oxloc`) and the texts that use them.
 //!
-//! Per ogni lingua ci sono due tabelle, cercate in quest'ordine:
-//! - quella del gioco, `ui/locale/<lingua>.oxloc` (cartella in
-//!   [`UiConfig::locale_dir`](crate::UiConfig)), con le sue chiavi e quelle
-//!   standard che vuole cambiare (per esempio `game.title`);
-//! - quella standard di Oxide, `oxide/locale/<lingua>.oxloc` (incorporata):
-//!   menu, impostazioni, salvataggi.
+//! For each language there are two tables, searched in this order:
+//! - the game's, `ui/locale/<language>.oxloc` (folder in
+//!   [`UiConfig::locale_dir`](crate::UiConfig)), with its own keys and the
+//!   standard ones it wants to change (for example `game.title`);
+//! - Oxide's standard one, `oxide/locale/<language>.oxloc` (embedded):
+//!   menu, settings, saves.
 //!
-//! Si caricano tutte all'avvio. Nei documenti un testo che comincia con `@` è una chiave (`"@menu.play"`);
-//! `@@` all'inizio è una `@` letterale. Una chiave che manca nella lingua
-//! corrente si cerca nella lingua di riserva (`en`), poi si mostra la chiave.
+//! All are loaded at startup. In documents a text that starts with `@` is a key (`"@menu.play"`);
+//! `@@` at the start is a literal `@`. A key that is missing in the current
+//! language is looked up in the fallback language (`en`), then the key is shown.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -19,16 +19,16 @@ use bevy::prelude::*;
 
 use crate::assets::{StringTableAsset, UiContent};
 
-/// Le lingue e quella corrente. La lingua scelta dal giocatore sta in
-/// [`GameSettings::language`](crate::settings::GameSettings); questa risorsa
-/// la segue.
+/// The languages and the current one. The language chosen by the player is in
+/// [`GameSettings::language`](crate::settings::GameSettings); this resource
+/// follows it.
 #[derive(Resource, Debug, Clone)]
 pub struct Localization {
     pub language: String,
     pub fallback: String,
-    /// Per lingua, le tabelle in ordine di priorità.
+    /// Per language, the tables in priority order.
     tables: BTreeMap<String, Vec<Handle<StringTableAsset>>>,
-    /// Cresce a ogni cambio di lingua o di tabelle: i testi si rifanno.
+    /// Grows with every change of language or tables: the texts are redone.
     pub generation: u64,
 }
 
@@ -39,7 +39,7 @@ impl Default for Localization {
 }
 
 impl Localization {
-    /// Le lingue con una tabella (codici, in ordine).
+    /// The languages with a table (codes, in order).
     pub fn languages(&self) -> Vec<String> {
         self.tables.keys().cloned().collect()
     }
@@ -52,14 +52,14 @@ impl Localization {
         self.tables.get(language).map_or(&[], Vec::as_slice)
     }
 
-    /// Aggiunge una tabella alla lingua, dopo quelle che ha già.
+    /// Adds a table to the language, after those it already has.
     pub fn add_table(&mut self, language: &str, handle: Handle<StringTableAsset>) {
         self.tables.entry(language.to_owned()).or_default().push(handle);
         self.generation += 1;
     }
 }
 
-/// Per leggere le stringhe dai sistemi.
+/// To read strings from systems.
 #[derive(SystemParam)]
 pub struct Strings<'w> {
     pub localization: Res<'w, Localization>,
@@ -72,7 +72,7 @@ impl Strings<'_> {
     }
 }
 
-/// Il testo da mostrare per `raw` nella lingua data (o in quella corrente).
+/// The text to show for `raw` in the given language (or in the current one).
 pub fn localize<'a>(
     localization: &'a Localization,
     tables: &'a Assets<StringTableAsset>,
@@ -88,7 +88,7 @@ pub fn localize<'a>(
     lookup(localization, tables, key, language).map_or_else(|| Cow::Owned(humanize(key)), Cow::Borrowed)
 }
 
-/// Una chiave senza stringa: l'ultima parte, leggibile (`action.quick_save`
+/// A key without a string: the last part, readable (`action.quick_save`
 /// → `Quick save`).
 pub fn humanize(key: &str) -> String {
     let last = key.rsplit('.').next().unwrap_or(key).replace('_', " ");
@@ -96,7 +96,7 @@ pub fn humanize(key: &str) -> String {
     chars.next().map_or_else(String::new, |c| c.to_uppercase().collect::<String>() + chars.as_str())
 }
 
-/// La stringa di una chiave, senza ripiego sulla chiave stessa.
+/// The string of a key, without falling back to the key itself.
 pub fn lookup<'a>(
     localization: &'a Localization,
     tables: &'a Assets<StringTableAsset>,
@@ -114,7 +114,7 @@ pub fn lookup<'a>(
     None
 }
 
-/// Il nome di una lingua nella lingua stessa (dalla sua tabella), o il codice.
+/// The name of a language in the language itself (from its table), or the code.
 pub fn language_name(localization: &Localization, tables: &Assets<StringTableAsset>, language: &str) -> String {
     localization
         .table_handles(language)
@@ -125,10 +125,10 @@ pub fn language_name(localization: &Localization, tables: &Assets<StringTableAss
         .unwrap_or_else(|| language.to_owned())
 }
 
-/// Le tabelle standard di Oxide (incorporate).
+/// Oxide's standard tables (embedded).
 pub const BUILTIN_LOCALE_DIR: &str = "oxide/locale";
 
-/// Carica le tabelle delle lingue.
+/// Loads the language tables.
 pub(crate) fn load_tables(
     mut localization: ResMut<Localization>,
     config: Res<crate::UiConfig>,
@@ -160,20 +160,20 @@ pub(crate) fn load_tables(
     }
 }
 
-/// Una tabella caricata o ricaricata: i testi si rifanno.
+/// A table loaded or reloaded: the texts are redone.
 pub(crate) fn watch_tables(mut events: MessageReader<AssetEvent<StringTableAsset>>, mut localization: ResMut<Localization>) {
     if events.read().any(|event| matches!(event, AssetEvent::LoadedWithDependencies { .. } | AssetEvent::Modified { .. })) {
         localization.generation += 1;
     }
 }
 
-/// Un testo della UI. `raw` è la chiave (`@…`) o il testo; i binding vi
-/// scrivono testi già pronti (`literal`).
+/// A UI text. `raw` is the key (`@…`) or the text; bindings write
+/// ready-made texts into it (`literal`).
 #[derive(Component, Debug, Clone, Default)]
 pub struct UiText {
     pub raw: String,
     pub literal: bool,
-    /// Lingua dell'albero (anteprima dell'editor); `None`: quella del gioco.
+    /// Language of the tree (editor preview); `None`: the game's.
     pub language: Option<String>,
 }
 

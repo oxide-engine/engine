@@ -1,9 +1,9 @@
-//! Il processo di gioco lanciato dall'orchestratore.
+//! The game process launched by the orchestrator.
 //!
-//! Non si esegue mai l'eseguibile nella cartella di cargo: se ne fa una copia
-//! in `target/oxide-dev/run`. Su Windows un eseguibile in uso non si può
-//! sovrascrivere, e così la build successiva gira mentre il gioco vecchio è
-//! ancora vivo. Se la build fallisce, il gioco resta lì com'era.
+//! The executable is never run from cargo's folder: a copy is made
+//! in `target/oxide-dev/run`. On Windows an executable in use cannot be
+//! overwritten, so the next build runs while the old game is
+//! still alive. If the build fails, the game stays there as it was.
 
 use anyhow::{Context as _, Result};
 use oxide_protocol::LaunchArgs;
@@ -22,19 +22,19 @@ use windows::core::PCWSTR;
 
 #[derive(Debug, Clone)]
 pub struct LaunchOptions {
-    /// HWND dell'editor, quando il gioco va agganciato al viewport.
+    /// HWND of the editor, when the game must be attached to the viewport.
     pub parent_hwnd: Option<isize>,
-    /// Snapshot da ripristinare all'avvio.
+    /// Snapshot to restore at launch.
     pub restore_snapshot: Option<PathBuf>,
-    /// Cartella del progetto: Bevy la usa come radice degli asset.
+    /// Project folder: Bevy uses it as the asset root.
     pub project_dir: PathBuf,
-    /// Cattura stdout/stderr del gioco invece di ereditarli.
+    /// Captures the game's stdout/stderr instead of inheriting them.
     pub capture_output: bool,
-    /// Argomenti propri del gioco.
+    /// The game's own arguments.
     pub extra_args: Vec<String>,
 }
 
-/// Una riga di log del gioco, quando l'output è catturato.
+/// A log line of the game, when the output is captured.
 #[derive(Debug, Clone)]
 pub struct GameLogLine {
     pub line: String,
@@ -49,8 +49,8 @@ pub struct GameProcess {
 }
 
 impl GameProcess {
-    /// Copia `built` nella cartella `run_dir` e la avvia. `on_log` riceve le
-    /// righe del gioco quando `capture_output` è attivo.
+    /// Copies `built` into the `run_dir` folder and starts it. `on_log` receives the
+    /// game's lines when `capture_output` is on.
     pub fn launch(
         built: &Path,
         run_dir: &Path,
@@ -70,9 +70,9 @@ impl GameProcess {
             .args(launch.to_args())
             .args(&options.extra_args)
             .current_dir(&options.project_dir)
-            // Bevy cerca gli asset in CARGO_MANIFEST_DIR prima che accanto all'eseguibile.
+            // Bevy looks for assets in CARGO_MANIFEST_DIR before next to the executable.
             .env("CARGO_MANIFEST_DIR", &options.project_dir)
-            // Le DLL di un'eventuale `dynamic_linking` restano nella cartella di cargo.
+            // The DLLs of a possible `dynamic_linking` stay in cargo's folder.
             .env("PATH", prepend_path(&[built.parent().unwrap_or(built), &built.with_file_name("deps")]));
         match &options.restore_snapshot {
             Some(path) => command.env(oxide_protocol::devloop::ENV_RESTORE_SNAPSHOT, path),
@@ -107,7 +107,7 @@ impl GameProcess {
         self.child.id()
     }
 
-    /// `Some` se il processo è già terminato.
+    /// `Some` if the process has already ended.
     pub fn exit_status(&mut self) -> Option<ExitStatus> {
         self.child.try_wait().ok().flatten()
     }
@@ -119,7 +119,7 @@ impl GameProcess {
     fn terminate(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        // Ora che il processo è chiuso la sua copia si può cancellare.
+        // Now that the process is closed its copy can be deleted.
         let _ = std::fs::remove_file(&self.executable);
     }
 }
@@ -131,8 +131,8 @@ impl Drop for GameProcess {
     }
 }
 
-/// Copia l'eseguibile con un nome nuovo a ogni avvio: la copia precedente può
-/// essere ancora in uso dal processo che sta per essere sostituito.
+/// Copies the executable under a new name at every launch: the previous copy may
+/// still be in use by the process about to be replaced.
 pub fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(run_dir)?;
     let stem = built.file_stem().unwrap_or(OsStr::new("game")).to_string_lossy();
@@ -143,7 +143,7 @@ pub fn stage_executable(built: &Path, run_dir: &Path) -> Result<PathBuf> {
     let staged = run_dir.join(format!("{stem}-{stamp}.exe"));
     std::fs::copy(built, &staged)
         .with_context(|| format!("copying {} to {}", built.display(), staged.display()))?;
-    // Copie orfane di sessioni precedenti: quelle in uso falliscono e restano.
+    // Orphan copies of previous sessions: those in use fail to delete and stay.
     if let Ok(entries) = std::fs::read_dir(run_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -181,14 +181,14 @@ fn free_local_port() -> Result<u16> {
     Ok(TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port())
 }
 
-/// Il processo assegnato, con i suoi figli, termina quando questo handle si
-/// chiude, anche se l'orchestratore crasha o viene ucciso senza eseguire `Drop`.
+/// The assigned process, with its children, ends when this handle
+/// closes, even if the orchestrator crashes or is killed without running `Drop`.
 pub struct KillOnCloseJob(HANDLE);
 
 impl KillOnCloseJob {
     pub fn new() -> windows::core::Result<Self> {
-        // SAFETY: chiamate Win32 con argomenti validi; l'handle restituito è
-        // posseduto da `Self` e chiuso in `Drop`.
+        // SAFETY: Win32 calls with valid arguments; the returned handle is
+        // owned by `Self` and closed in `Drop`.
         unsafe {
             let job = Self(CreateJobObjectW(None, PCWSTR::null())?);
             job.set_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)?;
@@ -199,7 +199,7 @@ impl KillOnCloseJob {
     fn set_limits(&self, flags: JOB_OBJECT_LIMIT) -> windows::core::Result<()> {
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         info.BasicLimitInformation.LimitFlags = flags;
-        // SAFETY: l'handle è nostro e `info` vive per tutta la chiamata.
+        // SAFETY: the handle is ours and `info` lives for the whole call.
         unsafe {
             SetInformationJobObject(
                 self.0,
@@ -210,20 +210,20 @@ impl KillOnCloseJob {
         }
     }
 
-    /// Il lavoro è finito: ciò che è rimasto acceso continua. Il linker, per
-    /// esempio, lascia un servizio che può essere in uso da un'altra build.
+    /// The work is done: whatever is still running goes on. The linker, for
+    /// example, leaves a service that may be in use by another build.
     pub fn release(self) {
         let _ = self.set_limits(JOB_OBJECT_LIMIT::default());
     }
 
     pub fn assign(&self, child: &Child) -> windows::core::Result<()> {
-        // SAFETY: `child` è vivo per tutta la chiamata, quindi il suo handle è valido.
+        // SAFETY: `child` is alive for the whole call, so its handle is valid.
         unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle() as *mut c_void)) }
     }
 }
 
-/// Un processo che non deve sopravvivere a chi l'ha lanciato: tenere il
-/// risultato finché serve, e [`KillOnCloseJob::release`] alla fine. Se Windows non lo permette, il processo va avanti da sé.
+/// A process that must not outlive whoever launched it: keep the
+/// result as long as needed, and [`KillOnCloseJob::release`] at the end. If Windows does not allow it, the process goes on by itself.
 pub fn bind_to_us(child: &Child) -> Option<KillOnCloseJob> {
     let job = KillOnCloseJob::new().ok()?;
     job.assign(child).ok()?;
@@ -232,7 +232,7 @@ pub fn bind_to_us(child: &Child) -> Option<KillOnCloseJob> {
 
 impl Drop for KillOnCloseJob {
     fn drop(&mut self) {
-        // SAFETY: l'handle è nostro e viene chiuso una sola volta.
+        // SAFETY: the handle is ours and is closed only once.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }

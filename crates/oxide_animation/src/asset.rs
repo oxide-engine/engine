@@ -1,5 +1,5 @@
-//! L'asset `.oxanim`: il RON della macchina a stati, letto dall'`AssetServer`
-//! (quindi ricaricato a caldo quando l'editor reimporta il file).
+//! The `.oxanim` asset: the RON of the state machine, read by the `AssetServer`
+//! (so hot-reloaded when the editor reimports the file).
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
@@ -9,7 +9,7 @@ use oxide_protocol::animation::AnimGraphDef;
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct AnimGraphAsset {
     pub text: String,
-    /// La definizione, o l'errore di lettura del RON.
+    /// The definition, or the RON read error.
     pub def: Result<AnimGraphDef, String>,
 }
 
@@ -20,8 +20,8 @@ impl AnimGraphAsset {
     }
 }
 
-/// Scrive una definizione come la vogliamo nei file: RON leggibile, con i nomi
-/// delle strutture e delle varianti.
+/// Writes a definition the way we want it in files: readable RON, with the names
+/// of structs and variants.
 pub fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
     let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
     let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
@@ -40,8 +40,8 @@ impl AssetLoader for AnimGraphLoader {
     async fn load(&self, reader: &mut dyn Reader, _settings: &(), _context: &mut LoadContext<'_>) -> Result<AnimGraphAsset, Self::Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        // Un file non valido si carica lo stesso: l'errore lo mostra l'editor e
-        // le entità tengono la versione buona di prima.
+        // An invalid file still loads: the editor shows the error and
+        // the entities keep the previous good version.
         Ok(AnimGraphAsset::parse(String::from_utf8_lossy(&bytes).into_owned()))
     }
 

@@ -1,8 +1,8 @@
-//! Stili dei documenti tradotti nei componenti di `bevy_ui`.
+//! Document styles translated into `bevy_ui` components.
 //!
-//! Misure, colori e tracce della griglia nei file sono testo in stile CSS
-//! (`"12px"`, `"#ffcc00"`, `"1fr 2fr"`): qui si leggono. Un valore sbagliato
-//! è un errore del documento (riportato al caricamento) e al disegno si ignora.
+//! Measures, colours and grid tracks in the files are CSS-style text
+//! (`"12px"`, `"#ffcc00"`, `"1fr 2fr"`): they are read here. A wrong value
+//! is a document error (reported at load) and is ignored when drawing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -13,12 +13,12 @@ use oxide_protocol::ui::{self as model, Style};
 
 use crate::assets::UiContent;
 
-/// Il tema risolto di un documento: colori già letti, misure, font e classi.
-/// Condiviso (`Arc`) da tutti i widget di un albero.
+/// The resolved theme of a document: colours already read, measures, fonts and classes.
+/// Shared (`Arc`) by all the widgets of a tree.
 pub struct ThemeCtx {
     pub colors: HashMap<String, Color>,
     pub sizes: HashMap<String, f32>,
-    /// Nome → percorso nel Content.
+    /// Name → path in the Content.
     pub font_paths: HashMap<String, String>,
     pub classes: BTreeMap<String, Style>,
     server: AssetServer,
@@ -29,7 +29,7 @@ impl ThemeCtx {
     pub fn new(theme: &model::Theme, server: AssetServer, content: UiContent) -> (Self, Vec<String>) {
         let mut errors = Vec::new();
         let mut colors = HashMap::new();
-        // I nomi possono riferirsi ad altri nomi: due passate bastano per i casi reali.
+        // Names can refer to other names: two passes are enough for real cases.
         for _ in 0..2 {
             for (name, value) in &theme.colors {
                 if let Some(color) = parse_color_with(value, &colors) {
@@ -61,7 +61,7 @@ impl ThemeCtx {
         parse_val(text, &self.sizes)
     }
 
-    /// Il font per nome del tema o percorso; senza, il font `default` del tema.
+    /// The font by theme name or path; without one, the theme's `default` font.
     pub fn font(&self, name: Option<&str>) -> Option<Handle<Font>> {
         let name = name.unwrap_or("default");
         let path = self.font_paths.get(name).map_or(name, String::as_str);
@@ -79,7 +79,7 @@ impl ThemeCtx {
         &self.content
     }
 
-    /// Lo stile di un widget: classe del tipo, classi del widget, stile in linea.
+    /// The style of a widget: type class, widget classes, inline style.
     pub fn widget_style(&self, widget: &model::Widget) -> Style {
         let mut style = Style::default();
         if let Some(class) = self.classes.get(widget.kind.class()) {
@@ -94,12 +94,12 @@ impl ThemeCtx {
         style
     }
 
-    /// Una classe interna (parti di slider, dropdown...): `None` se il tema non c'è l'ha.
+    /// An internal class (slider parts, dropdown...): `None` if the theme does not have it.
     pub fn class(&self, name: &str) -> Style {
         self.classes.get(name).cloned().unwrap_or_default()
     }
 
-    /// Gli errori di uno stile (valori che non si leggono, classi che mancano).
+    /// The errors of a style (values that cannot be read, classes that are missing).
     pub fn validate(&self, widget: &model::Widget, errors: &mut Vec<String>, at: &str) {
         for name in &widget.class {
             if !self.classes.contains_key(name) {
@@ -177,7 +177,7 @@ fn validate_style(ctx: &ThemeCtx, style: &Style, errors: &mut Vec<String>, at: &
     }
 }
 
-/// `"12px"`, `"12"`, `"50%"`, `"10vw"`, `"10vh"`, `"5vmin"`, `"5vmax"`, `"auto"`, `"$nome"`.
+/// `"12px"`, `"12"`, `"50%"`, `"10vw"`, `"10vh"`, `"5vmin"`, `"5vmax"`, `"auto"`, `"$name"`.
 pub fn parse_val(text: &str, sizes: &HashMap<String, f32>) -> Option<Val> {
     let text = text.trim();
     if text.eq_ignore_ascii_case("auto") {
@@ -203,7 +203,7 @@ pub fn parse_val(text: &str, sizes: &HashMap<String, f32>) -> Option<Val> {
     })
 }
 
-/// 1, 2, 3 o 4 misure come in CSS (sopra, destra, sotto, sinistra).
+/// 1, 2, 3 or 4 measures as in CSS (top, right, bottom, left).
 pub fn parse_edges(text: &str, sizes: &HashMap<String, f32>) -> Option<UiRect> {
     let values: Vec<Val> = text.split_whitespace().map(|part| parse_val(part, sizes)).collect::<Option<_>>()?;
     Some(match values.as_slice() {
@@ -224,7 +224,7 @@ pub fn parse_radius(text: &str, sizes: &HashMap<String, f32>) -> Option<BorderRa
     })
 }
 
-/// Colori per nome di CSS più usati.
+/// Most-used colours by CSS name.
 fn named_color(name: &str) -> Option<Color> {
     Some(match name.to_ascii_lowercase().as_str() {
         "transparent" | "none" => Color::NONE,
@@ -239,8 +239,8 @@ fn named_color(name: &str) -> Option<Color> {
     })
 }
 
-/// `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)` (0-255 e alfa
-/// 0-1), nomi del tema e alcuni nomi CSS.
+/// `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgba(r, g, b, a)` (0-255 and alpha
+/// 0-1), theme names and some CSS names.
 pub fn parse_color_with(text: &str, palette: &HashMap<String, Color>) -> Option<Color> {
     let text = text.trim();
     if let Some(hex) = text.strip_prefix('#') {
@@ -361,7 +361,7 @@ fn justify_content(align: model::Align) -> JustifyContent {
     }
 }
 
-/// Il `Node` di uno stile risolto. `hidden` lo toglie dal layout.
+/// The `Node` of a resolved style. `hidden` removes it from the layout.
 pub fn node(style: &Style, ctx: &ThemeCtx, hidden: bool) -> Node {
     let sizes = &ctx.sizes;
     let val = |v: &Option<String>| v.as_deref().and_then(|t| parse_val(t, sizes));
@@ -400,7 +400,7 @@ pub fn node(style: &Style, ctx: &ThemeCtx, hidden: bool) -> Node {
         node.align_self = align_self(align);
     }
     if let Some(gap) = style.gap.as_deref().and_then(|t| parse_edges(t, sizes)) {
-        // `"righe colonne"` come in CSS; con un valore solo valgono entrambi.
+        // `"rows columns"` as in CSS; with a single value it applies to both.
         node.row_gap = gap.top;
         node.column_gap = gap.left;
     }
@@ -481,7 +481,7 @@ pub fn node(style: &Style, ctx: &ThemeCtx, hidden: bool) -> Node {
     node
 }
 
-/// Le parti visive di uno stile (fuori dal layout).
+/// The visual parts of a style (outside the layout).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Visuals {
     pub background: Color,
@@ -532,7 +532,7 @@ impl Visuals {
     }
 }
 
-/// Condiviso fra i widget di un albero.
+/// Shared among the widgets of a tree.
 pub type SharedTheme = Arc<ThemeCtx>;
 
 #[cfg(test)]

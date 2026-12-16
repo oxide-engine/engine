@@ -1,26 +1,26 @@
-//! Impostazioni di rendering di una scena: post-processing, cielo e nebbia.
+//! Rendering settings of a scene: post-processing, sky and fog.
 //!
-//! [`RenderSettings`] è un componente di dati semplici, salvato nella scena e
-//! modificabile dall'editor (pannello Render Settings, Details, control API):
-//! - su una camera vale per quella camera;
-//! - su un'entità senza camera (di solito chiamata "Render Settings") vale per
-//!   tutte le camere 3D che non hanno le loro, come un volume di
-//!   post-processing globale di Unreal.
+//! [`RenderSettings`] is a component of plain data, saved in the scene and
+//! editable from the editor (Render Settings panel, Details, control API):
+//! - on a camera it applies to that camera;
+//! - on an entity without a camera (usually called "Render Settings") it applies to
+//!   all the 3D cameras that do not have their own, like an Unreal global
+//!   post-processing volume.
 //!
-//! [`RenderSettingsPlugin`] lo traduce nei componenti di Bevy (`Tonemapping`,
+//! [`RenderSettingsPlugin`] translates it into Bevy's components (`Tonemapping`,
 //! `Exposure`/`AutoExposure`, `Bloom`, SSAO, TAA/SMAA/FXAA, `ColorGrading`,
-//! `DistanceFog`, `VolumetricFog`, `AtmosphereSettings`) solo quando cambia.
-//! Le camere senza impostazioni (né proprie né globali) restano come il gioco
-//! le ha create. Tutto funziona con il percorso deferred, Facet e Patina.
+//! `DistanceFog`, `VolumetricFog`, `AtmosphereSettings`) only when it changes.
+//! Cameras without settings (neither their own nor global) stay as the game
+//! created them. Everything works with the deferred path, Facet and Patina.
 //!
-//! Il cielo fisico usa l'`Atmosphere` di Bevy: un'entità interna (pianeta)
-//! creata qui, e come sole la `DirectionalLight` più intensa della scena, a cui
-//! si aggiungono il disco (`SunDisk`) e, con la nebbia volumetrica, la
-//! `VolumetricLight`. Le scatole di nebbia volumetrica sono entità con
-//! `FogVolume`, salvate nella scena. La nebbia d'altezza volumetrica
-//! ([`HeightFogSettings`]) è un pass di Oxide: [`crate::height_fog`].
-//! Profondità di campo, motion blur, effetti di lente, riflessi in screen
-//! space e contact shadows stanno in [`post`].
+//! The physical sky uses Bevy's `Atmosphere`: an internal entity (planet)
+//! created here, and as the sun the most intense `DirectionalLight` of the scene, to which
+//! are added the disk (`SunDisk`) and, with volumetric fog, the
+//! `VolumetricLight`. The volumetric fog boxes are entities with
+//! `FogVolume`, saved in the scene. The volumetric height fog
+//! ([`HeightFogSettings`]) is an Oxide pass: [`crate::height_fog`].
+//! Depth of field, motion blur, lens effects, screen-space reflections
+//! and contact shadows live in [`post`].
 
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
@@ -41,18 +41,18 @@ use bevy::render::view::{ColorGrading, Msaa};
 mod post;
 pub use post::*;
 
-/// Le entità create dal renderer per conto della scena (pianeta
-/// dell'atmosfera): non sono del gioco, il runtime le nasconde all'editor e
-/// non le salva. Sulle camere vale anche nel renderer: i visualizer del
-/// viewport le saltano.
+/// The entities created by the renderer on behalf of the scene (atmosphere
+/// planet): they are not the game's, the runtime hides them from the editor and
+/// does not save them. On cameras it also applies in the renderer: the
+/// viewport visualizers skip them.
 #[derive(Component, Clone, Default, ExtractComponent)]
 #[extract_component_filter(With<Camera>)]
 #[extract_app(RenderApp)]
 pub struct RenderInternal;
 
-/// Una camera interna che riprende la scena (bake delle probe): vede il
-/// cielo fisico, la nebbia d'altezza e le nuvole delle impostazioni globali,
-/// ma niente post-processing. Va insieme a [`RenderInternal`].
+/// An internal camera that shoots the scene (probe bake): it sees the
+/// physical sky, the height fog and the clouds of the global settings,
+/// but no post-processing. It goes together with [`RenderInternal`].
 #[derive(Component, Clone, Default)]
 pub struct SceneCapture;
 
@@ -68,14 +68,14 @@ pub struct RenderSettings {
     pub sky: SkySettings,
     pub fog: FogSettings,
     pub volumetric_fog: VolumetricFogSettings,
-    /// Le scene salvate prima della nebbia d'altezza non la hanno.
+    /// Scenes saved before the height fog do not have it.
     #[reflect(default)]
     pub height_fog: HeightFogSettings,
-    /// Le scene salvate prima delle nuvole non le hanno.
+    /// Scenes saved before the clouds do not have them.
     #[reflect(default)]
     pub clouds: CloudsSettings,
     pub global_illumination: GlobalIlluminationSettings,
-    // Effetti di lente e di schermo (`post`): le scene salvate prima non li hanno.
+    // Lens and screen effects (`post`): scenes saved before do not have them.
     #[reflect(default)]
     pub depth_of_field: DepthOfFieldSettings,
     #[reflect(default)]
@@ -97,25 +97,25 @@ pub struct RenderSettings {
     pub contact_shadows: ContactShadowsSettings,
 }
 
-/// L'antialiasing di una camera al posto di quello delle [`RenderSettings`]:
-/// la vista dell'editor sceglie il suo senza toccare la scena.
+/// The antialiasing of a camera in place of that of the [`RenderSettings`]:
+/// the editor view chooses its own without touching the scene.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]
 pub struct ViewAntiAliasing(pub AntiAliasing);
 
-/// Chi decide se la camera usa Patina.
+/// Who decides whether the camera uses Patina.
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub enum GlobalIlluminationMode {
-    /// Come l'ha creata il gioco; se ha Patina, la qualità sotto vale.
+    /// As the game created it; if it has Patina, the quality below applies.
     #[default]
     Game,
-    /// Niente Patina: la luce ambiente di Bevy.
+    /// No Patina: Bevy's ambient light.
     Off,
-    /// Patina accesa con la qualità sotto.
+    /// Patina on with the quality below.
     Patina,
 }
 
-/// Illuminazione globale (Patina) e i suoi livelli di scalabilità.
+/// Global illumination (Patina) and its scalability levels.
 #[derive(Reflect, Clone, PartialEq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct GlobalIlluminationSettings {
@@ -156,7 +156,7 @@ impl Default for RenderSettings {
 pub enum ExposureMode {
     #[default]
     Manual,
-    /// Adattamento automatico all'istogramma della luminanza (`AutoExposure`).
+    /// Automatic adaptation to the luminance histogram (`AutoExposure`).
     Auto,
 }
 
@@ -164,12 +164,12 @@ pub enum ExposureMode {
 #[reflect(Default, Clone, PartialEq)]
 pub struct ExposureSettings {
     pub mode: ExposureMode,
-    /// EV100 manuale (9,7 è il default di Bevy; 15 per il sole diretto).
+    /// Manual EV100 (9.7 is Bevy's default; 15 for direct sun).
     pub ev100: f32,
-    /// Intervallo dell'esposizione automatica, in EV.
+    /// Range of the automatic exposure, in EV.
     pub auto_min_ev: f32,
     pub auto_max_ev: f32,
-    /// Velocità di adattamento (EV al secondo) verso il chiaro e verso lo scuro.
+    /// Adaptation speed (EV per second) towards light and towards dark.
     pub auto_speed_brighten: f32,
     pub auto_speed_darken: f32,
 }
@@ -201,7 +201,7 @@ pub struct BloomSettings {
     pub enabled: bool,
     pub intensity: f32,
     pub low_frequency_boost: f32,
-    /// Soglia di luminanza sotto cui i pixel non contribuiscono (0 = tutti).
+    /// Luminance threshold below which the pixels do not contribute (0 = all).
     pub threshold: f32,
     pub threshold_softness: f32,
     pub mode: BloomMode,
@@ -235,9 +235,9 @@ pub enum AmbientOcclusionQuality {
 pub struct AmbientOcclusionSettings {
     pub enabled: bool,
     pub quality: AmbientOcclusionQuality,
-    /// Distanza massima dei campioni, in metri.
+    /// Maximum distance of the samples, in metres.
     pub radius: f32,
-    /// Spessore stimato degli oggetti, in metri.
+    /// Estimated thickness of the objects, in metres.
     pub thickness: f32,
 }
 
@@ -255,23 +255,23 @@ pub enum AntiAliasing {
     Fxaa,
     #[default]
     Smaa,
-    /// Temporale: usa i motion vector (anche quelli di Facet).
+    /// Temporal: uses the motion vectors (Facet's too).
     Taa,
 }
 
-/// Correzione colore, come `ColorGrading` di Bevy (che non si può salvare:
-/// ha un `Range`). I valori di default non cambiano l'immagine.
+/// Color correction, like Bevy's `ColorGrading` (which cannot be saved:
+/// it has a `Range`). The default values do not change the image.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct ColorGradingSettings {
-    /// Esposizione in EV aggiunta dopo quella della camera.
+    /// Exposure in EV added after the camera's.
     pub exposure: f32,
-    /// Bilanciamento del bianco: caldo/freddo e verde/magenta.
+    /// White balance: warm/cool and green/magenta.
     pub temperature: f32,
     pub tint: f32,
-    /// Rotazione della tinta, in radianti.
+    /// Rotation of the hue, in radians.
     pub hue: f32,
-    /// Saturazione dopo il tonemapping.
+    /// Saturation after tonemapping.
     pub post_saturation: f32,
     pub shadows: GradingSection,
     pub midtones: GradingSection,
@@ -336,10 +336,10 @@ impl ColorGradingSettings {
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub enum SkyMode {
-    /// Il colore di sfondo della camera.
+    /// The background color of the camera.
     #[default]
     None,
-    /// Cielo fisico (`Atmosphere` di Bevy) illuminato dal sole della scena.
+    /// Physical sky (Bevy's `Atmosphere`) lit by the scene's sun.
     Atmosphere,
 }
 
@@ -347,12 +347,12 @@ pub enum SkyMode {
 #[reflect(Default, Clone, PartialEq)]
 pub struct SkySettings {
     pub mode: SkyMode,
-    /// Colore medio del suolo, per la diffusione multipla.
+    /// Average color of the ground, for multiple scattering.
     pub ground_albedo: Color,
-    /// Dimensione apparente del disco del sole, in gradi (0 = niente disco).
+    /// Apparent size of the sun disk, in degrees (0 = no disk).
     pub sun_disk_degrees: f32,
     pub sun_disk_intensity: f32,
-    /// Luce ambiente e riflessi dal cielo (mappa d'ambiente generata).
+    /// Ambient light and reflections from the sky (generated environment map).
     pub environment_lighting: bool,
     pub environment_intensity: f32,
 }
@@ -377,7 +377,7 @@ pub enum FogFalloffMode {
     #[default]
     Exponential,
     ExponentialSquared,
-    /// Estinzione e diffusione separate, dalla visibilità (alla Koschmieder).
+    /// Extinction and scattering separate, from the visibility (Koschmieder style).
     Atmospheric,
 }
 
@@ -386,16 +386,16 @@ pub enum FogFalloffMode {
 pub struct FogSettings {
     pub enabled: bool,
     pub color: Color,
-    /// Colore della nebbia guardando verso il sole, e quanto è concentrato.
+    /// Color of the fog looking towards the sun, and how concentrated it is.
     pub sun_color: Color,
     pub sun_exponent: f32,
     pub falloff: FogFalloffMode,
-    /// `Linear`: dove comincia e dove è piena, in metri.
+    /// `Linear`: where it starts and where it is full, in metres.
     pub start: f32,
     pub end: f32,
-    /// `Exponential` e `ExponentialSquared`.
+    /// `Exponential` and `ExponentialSquared`.
     pub density: f32,
-    /// `Atmospheric`: distanza a cui un oggetto si confonde col cielo, in metri.
+    /// `Atmospheric`: distance at which an object blends into the sky, in metres.
     pub visibility: f32,
 }
 
@@ -418,7 +418,7 @@ impl Default for FogSettings {
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct VolumetricFogSettings {
-    /// Nebbia volumetrica nelle entità con `FogVolume`, illuminata dal sole.
+    /// Volumetric fog in the entities with `FogVolume`, lit by the sun.
     pub enabled: bool,
     pub ambient_color: Color,
     pub ambient_intensity: f32,
@@ -439,31 +439,31 @@ impl Default for VolumetricFogSettings {
     }
 }
 
-/// Nebbia d'altezza volumetrica, come l'Exponential Height Fog di Unreal:
-/// densa in basso, sempre più rada salendo, illuminata dal sole con le sue
-/// ombre (i raggi di luce fra gli alberi) e dal cielo.
+/// Volumetric height fog, like Unreal's Exponential Height Fog:
+/// dense low down, ever thinner going up, lit by the sun with its
+/// shadows (the light rays between the trees) and by the sky.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct HeightFogSettings {
     pub enabled: bool,
-    /// Densità alla quota di base: quanta luce si perde per metro.
+    /// Density at the base height: how much light is lost per metre.
     pub density: f32,
-    /// Quota a cui la densità vale `density`, in metri.
+    /// Height at which the density equals `density`, in metres.
     pub base_height: f32,
-    /// Quanto in fretta la nebbia si dirada salendo (1/m): con 0,2 la densità
-    /// si dimezza ogni 3,5 m.
+    /// How fast the fog thins going up (1/m): with 0.2 the density
+    /// halves every 3.5 m.
     pub falloff: f32,
-    /// Colore della nebbia (quanto diffonde la luce che riceve).
+    /// Color of the fog (how much it scatters the light it receives).
     pub color: Color,
-    /// Luce del cielo sulla nebbia: colore e illuminamento in lux.
+    /// Sky light on the fog: color and illuminance in lux.
     pub ambient_color: Color,
     pub ambient_intensity: f32,
-    /// Moltiplica la luce del sole nella nebbia.
+    /// Multiplies the sun light in the fog.
     pub sun_intensity: f32,
-    /// Moltiplica la luce delle luci puntiformi e spot nella nebbia (0 = spente).
+    /// Multiplies the light of point and spot lights in the fog (0 = off).
     #[reflect(default = "one")]
     pub local_lights_intensity: f32,
-    /// Quanto la luce prosegue in avanti (0 uniforme, verso 1 alone attorno al sole).
+    /// How much the light keeps going forward (0 uniform, towards 1 halo around the sun).
     pub anisotropy: f32,
     /// Samples along each ray near the camera, up to where the sun shadows
     /// end (past them the fog goes on analytically to the surface): more
@@ -489,61 +489,61 @@ impl Default for HeightFogSettings {
     }
 }
 
-/// Nuvole volumetriche, come le Volumetric Clouds di Unreal: uno strato fra
-/// due quote che segue la curvatura della Terra, illuminato dal sole e dal
-/// cielo, mosso dal vento (pass di Oxide, `clouds.rs`).
+/// Volumetric clouds, like Unreal's Volumetric Clouds: a layer between
+/// two heights that follows the curvature of the Earth, lit by the sun and by the
+/// sky, moved by the wind (Oxide pass, `clouds.rs`).
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct CloudsSettings {
     pub enabled: bool,
-    /// Quanto cielo coprono (0 sereno, 1 coperto).
+    /// How much sky they cover (0 clear, 1 overcast).
     pub coverage: f32,
-    /// Quanto sono dense: quanta luce si perde per metro dentro una nuvola.
+    /// How dense they are: how much light is lost per metre inside a cloud.
     pub density: f32,
-    /// Quota della base delle nuvole, in metri.
+    /// Height of the base of the clouds, in metres.
     pub bottom_altitude: f32,
-    /// Spessore dello strato, in metri.
+    /// Thickness of the layer, in metres.
     pub thickness: f32,
-    /// Colore delle nuvole (quanto diffondono la luce).
+    /// Color of the clouds (how much they scatter the light).
     pub color: Color,
-    /// Moltiplica la luce del sole nelle nuvole.
+    /// Multiplies the sun light in the clouds.
     pub sun_intensity: f32,
-    /// Quanta luce del sole rimbalza dentro le nuvole: le schiarisce di lato e
-    /// sotto (0 = solo diffusione singola, scure).
+    /// How much sun light bounces inside the clouds: it brightens them at the sides and
+    /// below (0 = single scattering only, dark).
     #[reflect(default = "multiple_scattering")]
     pub multiple_scattering: f32,
-    /// Quanto le nuvole oscurano il sole a terra (0 = niente ombre). Solo
-    /// sulle camere deferred.
+    /// How much the clouds darken the sun on the ground (0 = no shadows). Only
+    /// on deferred cameras.
     #[reflect(default = "one")]
     pub shadow_strength: f32,
-    /// Luce del cielo sulle nuvole: colore e intensità in frazione del sole.
+    /// Sky light on the clouds: color and intensity as a fraction of the sun.
     #[reflect(default = "sky_blue")]
     pub ambient_color: Color,
     pub ambient_intensity: f32,
     /// Where the wind blows on the ground (X forward, Y right) and its speed in m/s.
     pub wind_direction: Vec2,
     pub wind_speed: f32,
-    /// Grandezza delle forme grandi, in metri (quanto è largo un motivo del rumore).
+    /// Size of the large shapes, in metres (how wide a pattern of the noise is).
     pub shape_size: f32,
-    /// Grandezza dei dettagli sui bordi, in metri.
+    /// Size of the details on the edges, in metres.
     pub detail_size: f32,
-    /// Quanto i dettagli erodono i bordi (0..1).
+    /// How much the details erode the edges (0..1).
     pub detail_strength: f32,
-    /// Fin dove si vedono, in metri dalla camera.
+    /// How far they can be seen, in metres from the camera.
     pub distance: f32,
-    /// Campioni lungo ogni raggio: più sono, meno rumore e più costo.
+    /// Samples along each ray: the more there are, the less noise and the higher the cost.
     pub steps: u32,
 }
 
 impl CloudsSettings {
-    /// La frazione media della luce del sole che passa le nuvole, per chi non
-    /// legge la mappa d'ombra (il GI di Patina): il cielo coperto per
-    /// `coverage`, con nuvole tanto più opache quanto più dense e spesse.
+    /// The average fraction of the sun light that passes the clouds, for whoever does not
+    /// read the shadow map (Patina's GI): the overcast sky for
+    /// `coverage`, with clouds the more opaque the denser and thicker they are.
     pub fn average_sun_transmittance(&self) -> f32 {
         if !self.enabled {
             return 1.0;
         }
-        // Un raggio attraversa in media un terzo dello spessore a densità piena.
+        // A ray crosses on average a third of the thickness at full density.
         let opacity = 1.0 - (-self.density.max(0.0) * self.thickness.max(0.0) / 3.0).exp();
         1.0 - self.coverage.clamp(0.0, 1.0) * opacity * self.shadow_strength.clamp(0.0, 1.0)
     }
@@ -586,23 +586,23 @@ fn one() -> f32 {
     1.0
 }
 
-/// Le impostazioni già tradotte su una camera (per non rifarlo a ogni frame).
-/// Stato interno, in una risorsa e non in componenti: l'editor mostrerebbe
-/// componenti non leggibili via BRP.
+/// The settings already translated on a camera (to avoid redoing it on every frame).
+/// Internal state, in a resource and not in components: the editor would show
+/// components not readable via BRP.
 #[derive(Resource, Default)]
 struct Managed {
-    /// Impostazioni già tradotte per camera, e se il cielo fisico (quando c'è) era pronto.
+    /// Settings already translated per camera, and whether the physical sky (when there is one) was ready.
     applied: bevy::platform::collections::HashMap<Entity, (RenderSettings, bool)>,
-    /// Le camere che disegnano il cielo fisico.
+    /// The cameras that draw the physical sky.
     sky_cameras: Vec<Entity>,
-    /// La luce a cui si è dato il disco del sole.
+    /// The light that was given the sun disk.
     sun: Option<Entity>,
-    /// La luce a cui si è data la `VolumetricLight`.
+    /// The light that was given the `VolumetricLight`.
     volumetric_light: Option<Entity>,
 }
 
-/// Il mezzo dell'atmosfera terrestre (Marte vorrebbe una texture di fase
-/// della polvere: per ora solo la Terra).
+/// The medium of the Earth's atmosphere (Mars would want a dust phase
+/// texture: for now only Earth).
 #[derive(Resource)]
 struct Media {
     earth: Handle<ScatteringMedium>,
@@ -622,8 +622,8 @@ impl Plugin for RenderSettingsPlugin {
             .init_resource::<Managed>()
             .add_systems(Startup, create_media)
             .add_observer(forget_view_anti_aliasing)
-            // Prima il pianeta, poi le camere: la sonda d'ambiente dell'atmosfera
-            // senza l'atmosfera già estratta manda in panico Bevy.
+            // First the planet, then the cameras: the atmosphere's environment probe
+            // without the atmosphere already extracted makes Bevy panic.
             .add_systems(
                 PostUpdate,
                 (apply_to_scene, apply_to_cameras, apply_to_captures, default_anti_aliasing)
@@ -634,8 +634,8 @@ impl Plugin for RenderSettingsPlugin {
     }
 }
 
-/// Le camere [`SceneCapture`] appena create prendono cielo e profondità
-/// leggibile (per nebbia d'altezza e nuvole) dalle impostazioni globali.
+/// Newly created [`SceneCapture`] cameras take sky and readable
+/// depth (for height fog and clouds) from the global settings.
 fn apply_to_captures(
     mut commands: Commands,
     settings: Query<(Entity, &RenderSettings), Without<Camera>>,
@@ -661,11 +661,11 @@ fn apply_to_captures(
     }
 }
 
-/// Antialiasing di base per le camere 3D senza [`RenderSettings`] (né proprie
-/// né globali). Le camere deferred (Patina, Facet) hanno l'MSAA spento: senza
-/// questo i giochi che non mettono le impostazioni nella scena (Sponza, il
-/// template) non avrebbero alcun antialiasing. SMAA è il default anche di
-/// `RenderSettings`; un antialiasing messo dal gioco stesso viene rispettato.
+/// Base antialiasing for 3D cameras without [`RenderSettings`] (neither their own
+/// nor global). Deferred cameras (Patina, Facet) have MSAA off: without
+/// this the games that do not put the settings in the scene (Sponza, the
+/// template) would have no antialiasing at all. SMAA is also the default of
+/// `RenderSettings`; an antialiasing set by the game itself is respected.
 fn default_anti_aliasing(
     mut commands: Commands,
     settings: Query<(), (With<RenderSettings>, Without<Camera>)>,
@@ -691,7 +691,7 @@ fn default_anti_aliasing(
     }
 }
 
-/// Tolta la scelta della vista, l'antialiasing torna quello della scena.
+/// With the view's choice removed, the antialiasing goes back to the scene's.
 fn forget_view_anti_aliasing(removed: On<Remove<ViewAntiAliasing>>, mut commands: Commands, mut managed: ResMut<Managed>) {
     managed.applied.remove(&removed.entity);
     if let Ok(mut camera) = commands.get_entity(removed.entity) {
@@ -719,13 +719,13 @@ fn create_media(mut commands: Commands, mut media: ResMut<Assets<ScatteringMediu
     commands.insert_resource(Media { earth: media.add(ScatteringMedium::default()) });
 }
 
-/// Le impostazioni globali: la prima entità senza camera, in ordine di id.
+/// The global settings: the first entity without a camera, in id order.
 fn global_settings<'a>(settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>) -> Option<&'a RenderSettings> {
     settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s)
 }
 
-/// Le camere interne (bake delle probe, cattura delle card) restano fuori:
-/// vogliono la luce senza post-processing.
+/// The internal cameras (probe bake, card capture) stay out:
+/// they want the light without post-processing.
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
@@ -740,8 +740,8 @@ type CameraQuery<'w, 's> = Query<
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
-/// Le impostazioni che valgono per ogni camera 3D: le sue o le globali, con
-/// sopra lo strato del cielo del livello ([`crate::sky::layered`]).
+/// The settings that apply to each 3D camera: its own or the global ones, with
+/// the level's sky layer on top ([`crate::sky::layered`]).
 fn resolved<'a>(
     settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: &'a CameraQuery,
@@ -775,15 +775,15 @@ fn apply_to_cameras(
     let mut sky_cameras = Vec::new();
     for (camera, mut wanted, msaa, view) in resolved(&settings, &cameras, &layer) {
         seen.push(camera);
-        // I limiti di `r.*` entrano nello stato confrontato: cambiarli
-        // fa riapplicare.
+        // The `r.*` limits enter the compared state: changing them
+        // makes it reapply.
         if let (Some(wanted), Some(scalability)) = (wanted.as_mut(), scalability.as_deref()) {
             scalability.limit_camera(wanted);
         }
-        // L'atmosfera solo sulle camere accese. Bevy prende le tabelle del cielo
-        // per la luce ambientale dalla prima camera che ne ha: quelle di una
-        // camera spenta (quella del gioco, mentre si modifica) non si calcolano
-        // mai, e le ombre di tutte le altre restavano nere.
+        // The atmosphere only on the cameras that are on. Bevy takes the sky tables
+        // for the ambient light from the first camera that has them: those of an
+        // off camera (the game one, while editing) are never computed,
+        // and the shadows of all the others stayed black.
         let sky_ready = planet_ready && view.is_active;
         match wanted {
             None => {
@@ -792,15 +792,15 @@ fn apply_to_cameras(
                 }
             }
             Some(wanted) => {
-                // Accendere o spegnere una camera senza cielo fisico non la tocca.
-                // Nuvole e nebbia d'altezza si leggono a ogni frame nell'estrazione:
-                // qui conta solo se sono accese, così il meteo che sfuma non fa
-                // riapplicare tutta la camera a ogni frame.
+                // Turning a camera without a physical sky on or off does not touch it.
+                // Clouds and height fog are read on every frame in the extraction:
+                // here it only matters whether they are on, so the fading weather does not make
+                // the whole camera reapply on every frame.
                 let mut key = wanted.clone();
                 key.clouds = CloudsSettings { enabled: key.clouds.enabled, ..default() };
                 key.height_fog = HeightFogSettings { enabled: key.height_fog.enabled, ..default() };
-                // Lo stesso per l'esposizione manuale, che col cielo segue il
-                // sole: cambia solo il componente `Exposure`.
+                // The same for the manual exposure, which with the sky follows the
+                // sun: only the `Exposure` component changes.
                 if key.exposure.mode == ExposureMode::Manual {
                     key.exposure.ev100 = 0.0;
                 }
@@ -815,9 +815,9 @@ fn apply_to_cameras(
                 }
                 if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
                     sky_cameras.push(camera);
-                    // Se una camera ha smesso di disegnare il cielo, le altre
-                    // potrebbero usare ancora le sue tabelle, ormai ferme:
-                    // rimettere il componente le fa scegliere di nuovo.
+                    // If a camera has stopped drawing the physical sky, the others
+                    // might still use its tables, now frozen:
+                    // putting the component back makes them choose again.
                     let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &settings, &cameras, &layer));
                     if lost && wanted.sky.environment_lighting {
                         commands.entity(camera).insert(environment_light(&wanted));
@@ -830,7 +830,7 @@ fn apply_to_cameras(
     managed.sky_cameras = sky_cameras;
 }
 
-/// La camera è accesa e usa il cielo fisico.
+/// The camera is on and uses the physical sky.
 fn is_sky_camera(
     camera: Entity,
     settings: &Query<(Entity, &RenderSettings), Without<Camera>>,
@@ -847,7 +847,7 @@ fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
     AtmosphereEnvironmentMapLight { intensity: s.sky.environment_intensity, ..default() }
 }
 
-/// Toglie tutto ciò che [`apply`] può aggiungere (Hdr, Msaa e i prepass restano).
+/// Removes everything [`apply`] can add (Hdr, Msaa and the prepasses stay).
 fn clear(camera: &mut EntityCommands) {
     camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, Fxaa, Smaa, TemporalAntiAliasing)>();
     camera.remove::<(DistanceFog, VolumetricFog, AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
@@ -863,7 +863,7 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
     if needs_hdr {
         camera.insert(Hdr);
     }
-    // SSAO e TAA vogliono la camera senza MSAA (le deferred lo sono già).
+    // SSAO and TAA want the camera without MSAA (the deferred ones already are).
     let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing == AntiAliasing::Taa;
     if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
         camera.insert(Msaa::Off);
@@ -931,9 +931,9 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
             },
         });
     }
-    // Nebbia d'altezza e nuvole vogliono la profondità leggibile, che Bevy dà alle
-    // camere con `VolumetricFog`; le scatole di nebbia restano spente se la
-    // nebbia volumetrica non è accesa (senza `FogVolume` Bevy non disegna).
+    // Height fog and clouds want the readable depth, which Bevy gives to
+    // cameras with `VolumetricFog`; the fog boxes stay off if
+    // the volumetric fog is not on (without `FogVolume` Bevy does not draw).
     if s.volumetric_fog.enabled || s.height_fog.enabled || s.clouds.enabled {
         let v = &s.volumetric_fog;
         camera.insert(VolumetricFog {
@@ -951,8 +951,8 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
     }
 }
 
-/// Pianeta dell'atmosfera e sole: dalle impostazioni della prima camera che
-/// usa il cielo fisico.
+/// Atmosphere planet and sun: from the settings of the first camera that
+/// uses the physical sky.
 fn apply_to_scene(
     mut commands: Commands,
     settings: Query<(Entity, &RenderSettings), Without<Camera>>,
@@ -968,7 +968,7 @@ fn apply_to_scene(
     let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere);
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 
-    // Il pianeta.
+    // The planet.
     match sky {
         Some(s) => {
             let ground = s.sky.ground_albedo.to_linear();
@@ -995,7 +995,7 @@ fn apply_to_scene(
         }
     }
 
-    // Il sole: la luce direzionale più intensa.
+    // The sun: the most intense directional light.
     let sun = lights.iter().max_by(|a, b| a.1.illuminance.total_cmp(&b.1.illuminance)).map(|l| l.0);
     let disk_on = sky.and(sun);
     if managed.sun.is_some() && managed.sun != disk_on {
@@ -1013,7 +1013,7 @@ fn apply_to_scene(
         }
         managed.sun = Some(sun);
     }
-    // La luce volumetrica: solo quella aggiunta da qui si toglie.
+    // The volumetric light: only the one added from here is removed.
     let volumetric_on = sun.filter(|_| volumetric);
     if managed.volumetric_light != volumetric_on {
         if let Some(old) = managed.volumetric_light.take()
@@ -1021,7 +1021,7 @@ fn apply_to_scene(
         {
             e.remove::<VolumetricLight>();
         }
-        // Se il gioco gliel'ha già data, non è nostra e resta.
+        // If the game already gave it, it is not ours and stays.
         if let Some(light) = volumetric_on
             && lights.get(light).is_ok_and(|l| !l.3)
         {
@@ -1036,7 +1036,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_e_uguaglianza() {
+    fn default_and_equality() {
         let a = RenderSettings::default();
         let mut b = a.clone();
         assert_eq!(a, b);
@@ -1045,18 +1045,18 @@ mod tests {
     }
 
     #[test]
-    fn la_cattura_della_scena_ha_accessi_compatibili() {
+    fn scene_capture_has_compatible_access() {
         let mut world = World::new();
         let mut system = IntoSystem::into_system(apply_to_captures);
         system.initialize(&mut world);
     }
 
     #[test]
-    fn le_nuvole_tolgono_al_sole_la_parte_coperta() {
+    fn clouds_remove_the_covered_part_of_the_sun() {
         let mut clouds = CloudsSettings::default();
         assert_eq!(clouds.average_sun_transmittance(), 1.0, "disabled clouds take nothing away");
         clouds.enabled = true;
-        // Cumuli densi e spessi: il sole cala circa della copertura.
+        // Dense and thick cumulus: the sun drops by about the coverage.
         let t = clouds.average_sun_transmittance();
         assert!((t - (1.0 - clouds.coverage)).abs() < 0.02, "{t}");
         clouds.shadow_strength = 0.0;

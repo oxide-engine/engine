@@ -1,8 +1,8 @@
-//! Particles: gli effetti di particelle della scena e l'editor dell'effetto
-//! scelto, dal vivo (come il pannello di un emettitore Niagara di Unreal).
+//! Particles: the particle effects of the scene and the editor of the chosen
+//! effect, live (like the panel of a Niagara emitter in Unreal).
 //!
-//! - In alto l'elenco degli effetti (nome, file `.oxfx` o "inline", se
-//!   emette); cliccando se ne sceglie uno, che diventa anche la selezione.
+//! - At the top the list of effects (name, `.oxfx` file or "inline", whether
+//!   it emits); clicking picks one, which also becomes the selection.
 //! - Below, the inspector pinned on the `ParticleEffect` component (file,
 //!   playing, the definition as it is).
 //! - Restart starts the effect again; Edit Effect opens its `.oxfx` in the
@@ -27,7 +27,7 @@ pub struct ParticlesPanel {
     focus: FocusHandle,
     effects: Option<Vec<EffectRow>>,
     in_flight: bool,
-    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    /// The last read did not arrive: the last valid state is shown.
     stale: bool,
     last: Option<Instant>,
     selected: Option<u64>,
@@ -64,7 +64,7 @@ impl ParticlesPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                // A failed read (slow game) does not erase what is on screen.
                 match result {
                     Ok(value) => {
                         this.effects = Some(value);
@@ -127,7 +127,7 @@ impl Render for ParticlesPanel {
         self.refresh(cx);
         let connected = Session::global(cx).read(cx).client().is_some();
         let effects = self.effects.clone().unwrap_or_default();
-        // Segue la selezione quando è un effetto.
+        // Follows the selection when it is an effect.
         if let Some(entity) = Session::global(cx).read(cx).selected
             && effects.iter().any(|e| e.entity == entity)
         {

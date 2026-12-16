@@ -1,6 +1,6 @@
-//! Il renderer di Oxide (`oxide_render`) collegato al runtime: visualizer
-//! scelti dall'editor, elenco dei modi via BRP e Patina anche sulla camera
-//! dell'editor.
+//! Oxide's renderer (`oxide_render`) connected to the runtime: visualizers
+//! chosen by the editor, list of modes over BRP and Patina also on the
+//! editor camera.
 
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
@@ -38,7 +38,7 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(oxide_protocol::thumbnail::methods::MODEL_PREVIEW, crate::model_preview::preview_method)
 }
 
-/// `oxide.vfx.state`: gli effetti di particelle della scena.
+/// `oxide.vfx.state`: the particle effects of the scene.
 fn vfx_state_method(In(_): In<Option<Value>>, effects: Query<(Entity, Option<&Name>, &ParticleEffect), Without<EditorOnly>>) -> BrpResult {
     let mut rows: Vec<oxide_protocol::vfx::EffectRow> = effects
         .iter()
@@ -53,7 +53,7 @@ fn vfx_state_method(In(_): In<Option<Value>>, effects: Query<(Entity, Option<&Na
     serde_json::to_value(rows).map_err(BrpError::internal)
 }
 
-/// `oxide.vfx.restart`: l'effetto riparte da zero.
+/// `oxide.vfx.restart`: the effect restarts from zero.
 fn vfx_restart_method(In(params): In<Option<Value>>, mut commands: Commands, effects: Query<(), With<ParticleEffect>>) -> BrpResult {
     #[derive(serde::Deserialize)]
     struct Restart {
@@ -68,8 +68,8 @@ fn vfx_restart_method(In(params): In<Option<Value>>, mut commands: Commands, eff
     Ok(Value::Null)
 }
 
-/// `oxide.vfx.save`: la definizione dell'effetto in un `.oxfx` del Content;
-/// l'effetto poi usa quel file.
+/// `oxide.vfx.save`: the effect definition into an `.oxfx` of the Content;
+/// the effect then uses that file.
 fn vfx_save_method(
     In(params): In<Option<Value>>,
     mut effects: Query<(Option<&Name>, &mut ParticleEffect)>,
@@ -106,8 +106,8 @@ fn vfx_save_method(
     serde_json::to_value(oxide_protocol::vfx::SavedEffect { path, file: file.display().to_string() }).map_err(BrpError::internal)
 }
 
-/// `oxide.vfx.preview`: aggiorna ciò che l'anteprima di un effetto mostra e
-/// dice dov'è l'ultima immagine.
+/// `oxide.vfx.preview`: updates what an effect preview shows and
+/// says where the last image is.
 fn vfx_preview_method(
     In(params): In<Option<Value>>,
     mut previews: ResMut<EffectPreviews>,
@@ -155,10 +155,10 @@ fn write_effect(file: &std::path::Path, definition: &EffectDef) -> std::io::Resu
     std::fs::write(file, definition.to_ron())
 }
 
-/// Le modifiche alla definizione di un effetto che viene da un file (dal
-/// pannello Particles o da `entity.set_field`) si riscrivono nel file, e gli
-/// altri effetti che lo usano le prendono subito; l'import e la ricarica che
-/// seguono la scrittura trovano la stessa definizione e non cambiano nulla.
+/// Changes to the definition of an effect that comes from a file (from the
+/// Particles panel or from `entity.set_field`) are written back to the file, and the
+/// other effects that use it pick them up right away; the import and reload that
+/// follow the write find the same definition and change nothing.
 fn write_back_effects(
     effects: Query<(Entity, &ParticleEffect), Changed<ParticleEffect>>,
     mut sources: ResMut<EffectSources>,
@@ -185,8 +185,8 @@ fn write_back_effects(
     }
 }
 
-/// `oxide.render.state`: camere, impostazioni globali, luci, probe, decal e
-/// volumi di nebbia della scena, per i pannelli Render Settings e Lights.
+/// `oxide.render.state`: cameras, global settings, lights, probes, decals and
+/// fog volumes of the scene, for the Render Settings and Lights panels.
 #[allow(clippy::type_complexity)]
 fn render_state_method(
     In(_): In<Option<Value>>,
@@ -266,8 +266,8 @@ fn render_state_method(
     serde_json::to_value(state).map_err(BrpError::internal)
 }
 
-/// `oxide.render.bake_probe`: avvia il bake della probe; la cubemap va in
-/// `probes/<nome>.ktx2` nel Content.
+/// `oxide.render.bake_probe`: starts the bake of the probe; the cubemap goes to
+/// `probes/<name>.ktx2` in the Content.
 fn bake_probe_method(
     In(params): In<Option<Value>>,
     mut commands: Commands,
@@ -305,13 +305,13 @@ impl Plugin for RenderGluePlugin {
     }
 }
 
-/// `oxide.view.modes`: i visualizer che questo gioco sa disegnare.
+/// `oxide.view.modes`: the visualizers that this game knows how to draw.
 fn view_modes_method(In(_): In<Option<Value>>, registry: Res<VisualizationRegistry>) -> BrpResult {
     serde_json::to_value(registry.modes()).map_err(|err| BrpError::internal(err))
 }
 
-/// Il modo di vista scelto nell'editor diventa il visualizer attivo. Durante il
-/// Play si vede il gioco com'è, come per Unlit e Wireframe.
+/// The view mode chosen in the editor becomes the active visualizer. During
+/// Play the game is seen as it is, as for Unlit and Wireframe.
 fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<ActiveVisualization>) {
     let Some(state) = state else { return };
     let wanted = match state.view_mode {
@@ -323,8 +323,8 @@ fn follow_editor_view_mode(state: Option<Res<EditorState>>, mut active: ResMut<A
     }
 }
 
-/// Unlit e Wireframe valgono solo per la camera del viewport: le camere del
-/// gioco e le anteprime (materiali, animazioni) hanno il loro [`ViewStyle`].
+/// Unlit and Wireframe apply only to the viewport camera: the game's cameras
+/// and the previews (materials, animations) have their own [`ViewStyle`].
 fn view_style_on_editor_camera(
     mut commands: Commands,
     state: Option<Res<EditorState>>,
@@ -343,8 +343,8 @@ fn view_style_on_editor_camera(
     }
 }
 
-/// La camera dell'editor guarda la stessa scena del gioco: se una camera del
-/// gioco usa Patina, la usa anche lei, con le stesse impostazioni.
+/// The editor camera looks at the same scene as the game: if a game
+/// camera uses Patina, it uses it too, with the same settings.
 fn patina_on_editor_camera(
     mut commands: Commands,
     state: Option<Res<EditorState>>,
@@ -369,10 +369,10 @@ fn patina_on_editor_camera(
     }
 }
 
-/// Le impostazioni di rendering proprie della camera del gioco valgono anche
-/// per la camera dell'editor: il viewport mostra quello che vedrà il gioco.
-/// Senza (impostazioni globali o nessuna) la camera dell'editor non ne ha di
-/// sue e segue le globali come il gioco.
+/// The rendering settings proper to the game camera also apply
+/// to the editor camera: the viewport shows what the game will see.
+/// Without them (global settings or none) the editor camera has none
+/// of its own and follows the global ones like the game.
 fn settings_on_editor_camera(
     mut commands: Commands,
     state: Option<Res<EditorState>>,
@@ -381,12 +381,12 @@ fn settings_on_editor_camera(
     editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
-    // Con una qualità o un modo di vista suoi, la camera dell'editor ha sempre
-    // una copia sua, anche quando la scena usa le impostazioni globali.
+    // With a quality or view mode of its own, the editor camera always has
+    // a copy of its own, even when the scene uses the global settings.
     let own = state.map(|state| (state.quality, state.view_mode)).filter(|(quality, mode)| !crate::editor_quality::untouched(quality, *mode));
     let adjusted = own.and_then(|(quality, mode)| {
         let scene = source.or_else(|| global.iter().min_by_key(|(entity, _)| *entity).map(|(_, settings)| settings)).cloned();
-        // Unlit toglie il tonemapping anche a una scena senza impostazioni.
+        // Unlit removes the tonemapping even from a scene without settings.
         let mut settings = scene.or_else(|| (mode == ViewMode::Unlit).then(RenderSettings::default))?;
         crate::editor_quality::adjust(&mut settings, &quality, mode);
         Some(settings)
@@ -405,8 +405,8 @@ fn settings_on_editor_camera(
     }
 }
 
-/// Le entità interne del renderer (camere di cattura delle card, pianeta
-/// dell'atmosfera) non sono del gioco: niente Outliner, niente scene salvate.
+/// The renderer's internal entities (card capture cameras, atmosphere
+/// planet) do not belong to the game: no Outliner, no saved scenes.
 fn hide_internal_entities(
     mut commands: Commands,
     internal: Query<Entity, (Or<(With<PatinaInternal>, With<RenderInternal>)>, Without<EditorOnly>)>,

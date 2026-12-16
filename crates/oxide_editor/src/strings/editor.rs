@@ -1,5 +1,5 @@
-//! L'editor delle string table: una riga per chiave, una colonna per lingua,
-//! come un foglio di calcolo. Accanto, dove si usa la chiave scelta.
+//! The string table editor: one row per key, one column per language,
+//! like a spreadsheet. Next to it, where the chosen key is used.
 
 use super::csv;
 use super::document::{Document, FALLBACK, builtin};
@@ -26,7 +26,7 @@ const KEY_WIDTH: f32 = 250.;
 const STATUS_WIDTH: f32 = 26.;
 const SIDE_WIDTH: f32 = 300.;
 
-/// I nomi delle lingue più comuni, scritti nella lingua stessa.
+/// The names of the most common languages, written in the language itself.
 const KNOWN_LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
     ("it", "Italiano"),
@@ -75,7 +75,7 @@ impl Filter {
     }
 }
 
-/// Cosa si sta scrivendo in una casella.
+/// What is being typed in a box.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Text { key: String, language: String },
@@ -84,14 +84,14 @@ pub enum Target {
     NewLanguage,
 }
 
-/// Il testo di una cella e da dove viene.
+/// The text of a cell and where it comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
-    /// Scritto nella tabella del progetto.
+    /// Written in the project's table.
     Own(String),
-    /// Non scritto: il gioco mostra quello standard di Oxide.
+    /// Not written: the game shows Oxide's standard one.
     Inherited(String),
-    /// Non c'è: il gioco mostra la lingua di riserva, se c'è, o la chiave.
+    /// Missing: the game shows the fallback language, if there is one, or the key.
     Missing(Option<String>),
 }
 
@@ -99,7 +99,7 @@ pub enum Cell {
 pub struct Row {
     pub key: String,
     pub cells: Vec<Cell>,
-    /// Scritta in una tabella del progetto.
+    /// Written in a table of the project.
     pub own: bool,
     pub unused: bool,
 }
@@ -121,18 +121,18 @@ pub struct StringsEditor {
     search_input: Option<(Entity<InputState>, Subscription)>,
     pub selected: Option<String>,
     pub editing: Option<Target>,
-    /// La casella da aprire dopo l'Invio che ha aggiunto una chiave.
+    /// The box to open after the Enter that added a key.
     pending: Option<Target>,
     cell: Option<(Entity<InputState>, Subscription)>,
     scroll: UniformListScrollHandle,
-    /// L'ultimo errore, sotto la tabella.
+    /// The last error, under the table.
     pub message: Option<String>,
 }
 
 impl StringsEditor {
     pub fn new(doc: Document, cx: &mut Context<Self>) -> Self {
-        // Dopo un import (un file salvato altrove, un rename) i riferimenti e
-        // le tabelle si rileggono.
+        // After an import (a file saved elsewhere, a rename) the references and
+        // the tables are read again.
         cx.observe(&ProjectState::global(cx), |this, _, cx| {
             if this.doc.follow_files() {
                 this.editing = None;
@@ -162,7 +162,7 @@ impl StringsEditor {
         editor
     }
 
-    /// Rilegge i riferimenti in un thread di lavoro.
+    /// Reads the references again on a worker thread.
     pub fn scan(&mut self, cx: &mut Context<Self>) {
         if self.scanning {
             self.rescan = true;
@@ -186,9 +186,9 @@ impl StringsEditor {
         .detach();
     }
 
-    // ----- righe
+    // ----- rows
 
-    /// Tutte le righe: le chiavi del progetto e quelle usate, in ordine.
+    /// All the rows: the project's keys and the ones in use, in order.
     pub fn rows(&self) -> Vec<Row> {
         let languages = self.doc.languages();
         let own = self.doc.keys();
@@ -206,7 +206,7 @@ impl StringsEditor {
                         } else if let Some(text) = Document::inherited(&key, language) {
                             Cell::Inherited(text.to_owned())
                         } else {
-                            // Il gioco cerca nella lingua di riserva, poi mostra la chiave.
+                            // The game looks in the fallback language, then shows the key.
                             let shown = (language != FALLBACK)
                                 .then(|| self.doc.get(&key, FALLBACK).or_else(|| Document::inherited(&key, FALLBACK)).map(str::to_owned))
                                 .flatten()
@@ -222,7 +222,7 @@ impl StringsEditor {
             .collect()
     }
 
-    /// Le righe che si vedono con filtro e ricerca.
+    /// The rows that are visible with the filter and search.
     pub fn visible(&self, rows: Vec<Row>) -> Vec<Row> {
         let needle = self.search.trim().to_lowercase();
         rows.into_iter()
@@ -242,7 +242,7 @@ impl StringsEditor {
             .collect()
     }
 
-    // ----- modifiche
+    // ----- edits
 
     fn changed(&mut self, result: Result<(), String>, cx: &mut Context<Self>) -> bool {
         let done = result.is_ok();
@@ -277,7 +277,7 @@ impl StringsEditor {
         self.changed(Ok(()), cx);
     }
 
-    /// Le chiavi che nessuno usa.
+    /// The keys nobody uses.
     pub fn unused_keys(&self) -> Vec<String> {
         self.rows().into_iter().filter(|row| row.unused).map(|row| row.key).collect()
     }
@@ -295,8 +295,8 @@ impl StringsEditor {
         ProjectState::global(cx).read(cx).current.as_ref().and_then(|open| open.game_dir.clone().ok())
     }
 
-    /// Scrive le tabelle cambiate e, se si sono rinominate chiavi, i file che
-    /// le usano. Un asset aperto con modifiche non salvate non si tocca.
+    /// Writes the changed tables and, if keys were renamed, the files that
+    /// use them. An open asset with unsaved changes is not touched.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         self.commit_editing(cx);
         let content = self.doc.content().to_path_buf();
@@ -365,14 +365,14 @@ impl StringsEditor {
         true
     }
 
-    /// Il pallino della scheda segue le modifiche.
+    /// The tab's dot follows the changes.
     fn tab_changed(&self, cx: &mut Context<Self>) {
         super::set_dirty(&self.doc.folder, self.doc.is_dirty());
         let workspace = Workspace::global(cx);
         cx.defer(move |cx| workspace.update(cx, |_, cx| cx.notify()));
     }
 
-    // ----- foglio dei traduttori
+    // ----- translators' sheet
 
     pub fn export_to(&mut self, file: &std::path::Path) -> Result<usize, String> {
         let used: BTreeSet<String> = self.rows().into_iter().map(|row| row.key).collect();
@@ -424,9 +424,9 @@ impl StringsEditor {
         .detach();
     }
 
-    // ----- caselle
+    // ----- boxes
 
-    /// Comincia a scrivere in una cella, con il testo che ha.
+    /// Starts typing in a cell, with the text it has.
     pub fn start_edit(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         let text = match &target {
@@ -452,7 +452,7 @@ impl StringsEditor {
                 let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::PressEnter { .. } => {
                         this.commit_editing(cx);
-                        // Una chiave appena aggiunta: subito il suo testo.
+                        // A key just added: its text comes right away.
                         if let Some(target) = this.pending.take() {
                             this.start_edit(target, window, cx);
                         }
@@ -472,7 +472,7 @@ impl StringsEditor {
             input.set_value(text, window, cx);
             input.focus(window, cx);
         });
-        // La casella riceve le azioni solo dopo il suo primo disegno.
+        // The box receives actions only after its first draw.
         window.on_next_frame(|window, _| {
             window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
         });
@@ -480,8 +480,8 @@ impl StringsEditor {
         cx.notify();
     }
 
-    /// Tab e Maiusc+Tab: alla lingua accanto, o alla riga dopo/prima.
-    /// `false` se non si sta scrivendo un testo.
+    /// Tab and Shift+Tab: to the next language, or to the next/previous row.
+    /// `false` if no text is being typed.
     fn tab_move(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(Target::Text { key, language }) = self.editing.clone() else { return false };
         self.commit_editing(cx);
@@ -509,7 +509,7 @@ impl StringsEditor {
         cx.notify();
     }
 
-    /// Ciò che si è scritto entra nel documento.
+    /// What was typed goes into the document.
     pub fn commit_editing(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.editing.take() else { return };
         let Some((input, _)) = &self.cell else { return };
@@ -552,7 +552,7 @@ impl StringsEditor {
                     self.selected = Some(key.clone());
                     self.filter = Filter::All;
                     self.reveal(&key);
-                    // Subito il testo nella lingua principale.
+                    // Right away, the text in the main language.
                     let languages = self.doc.languages();
                     if let Some(language) = languages.iter().find(|code| *code == FALLBACK).or(languages.first()) {
                         self.pending = Some(Target::Text { key: key.clone(), language: language.clone() });
@@ -572,7 +572,7 @@ impl StringsEditor {
         }
     }
 
-    /// Porta la chiave in vista.
+    /// Scrolls the key into view.
     pub fn reveal(&mut self, key: &str) {
         if let Some(index) = self.visible(self.rows()).iter().position(|row| row.key == key) {
             self.scroll.scroll_to_item(index, gpui::ScrollStrategy::Center);
@@ -581,7 +581,7 @@ impl StringsEditor {
 
     fn search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         if let Some((input, _)) = &self.search_input {
-            // La ricerca cambiata da fuori (Control API) si vede nella casella.
+            // A search changed from outside (Control API) shows in the box.
             let input = input.clone();
             if input.read(cx).value().as_ref() != self.search.as_str() {
                 let search = self.search.clone();
@@ -604,8 +604,8 @@ impl StringsEditor {
         input
     }
 
-    /// Apre il punto in cui si usa la chiave: l'asset nell'editor, il codice
-    /// nell'editor di testo del sistema (VS Code alla riga, se c'è).
+    /// Opens the place where the key is used: the asset in the editor, the code
+    /// in the system's text editor (VS Code at the line, if available).
     fn open_reference(reference: &references::Reference, cx: &mut App) {
         match &reference.place {
             Place::Content(path) => {
@@ -629,7 +629,7 @@ impl StringsEditor {
         }
     }
 
-    // ----- disegno
+    // ----- drawing
 
     fn toolbar(&mut self, rows: &[Row], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let dirty = self.doc.is_dirty();
@@ -830,8 +830,8 @@ impl StringsEditor {
     }
 }
 
-/// Una riga della tabella. Fuori da `Render` perché la disegna la lista
-/// virtuale, che non ha l'editor a portata di mano.
+/// A row of the table. Outside `Render` because the virtual list draws it,
+/// and the list does not have the editor at hand.
 fn row_element(index: usize, row: &Row, languages: &[String], view: &RowView, this: WeakEntity<StringsEditor>) -> AnyElement {
     let selected = view.selected.as_deref() == Some(row.key.as_str());
     let editing_key = view.editing == Some(Target::Key(row.key.clone()));
@@ -847,7 +847,7 @@ fn row_element(index: usize, row: &Row, languages: &[String], view: &RowView, th
         .border_color(rgb(0x2c2c2c))
         .when(selected, |this| this.bg(rgb(0x1f3550)))
         .when(!selected, |this| this.hover(|this| this.bg(rgb(0x2b2b2b))));
-    // Stato: manca qualcosa, nessuno la usa.
+    // Status: something is missing, or nobody uses it.
     let status: AnyElement = if row.missing() {
         div().id(("strings-status", index)).child(icons::icon("warning", ui::WARN, 13.)).tooltip(ui::tooltip(tr("Missing in some language: the game shows the main language, or the key itself"))).into_any_element()
     } else if row.unused {
@@ -856,7 +856,7 @@ fn row_element(index: usize, row: &Row, languages: &[String], view: &RowView, th
         div().into_any_element()
     };
     line = line.child(div().w(px(STATUS_WIDTH)).flex_none().flex().justify_center().child(status));
-    // La chiave.
+    // The key.
     let key_cell: AnyElement = if editing_key && let Some(input) = &view.input {
         div().w(px(KEY_WIDTH)).flex_none().px_1().child(Input::new(input).xsmall()).into_any_element()
     } else {
@@ -968,7 +968,7 @@ fn row_element(index: usize, row: &Row, languages: &[String], view: &RowView, th
     line.into_any_element()
 }
 
-/// Ciò che serve alla lista per disegnare le righe.
+/// What the list needs to draw the rows.
 struct RowView {
     selected: Option<String>,
     editing: Option<Target>,
@@ -1068,8 +1068,8 @@ impl Render for StringsEditor {
                 }
                 _ => {}
             }))
-            // Tab nella casella: la casella lo manda su come azione (e la
-            // radice sposterebbe il focus altrove).
+            // Tab in the box: the box sends it up as an action (and the
+            // root would move the focus elsewhere).
             .on_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 if !this.tab_move(false, window, cx) {
                     cx.propagate();

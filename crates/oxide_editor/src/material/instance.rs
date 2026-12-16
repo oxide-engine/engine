@@ -1,8 +1,8 @@
-//! L'editor di un'istanza di materiale (`.oxmatinst`): il genitore e, per
-//! ogni parametro del grafo in cima alla catena, la spunta "override" con il
-//! valore. Senza spunta vale ciò che dice il genitore. L'anteprima e le mesh
-//! della scena seguono le modifiche dal vivo; gli switch statici (⚑)
-//! ricompilano lo shader.
+//! The editor of a material instance (`.oxmatinst`): the parent and, for
+//! each parameter of the graph at the top of the chain, the "override" tick
+//! with the value. Without the tick, what the parent says applies. The
+//! preview and the meshes of the scene follow the edits live; static
+//! switches (⚑) recompile the shader.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
@@ -28,18 +28,18 @@ pub enum Target {
     Override { name: String, index: usize },
 }
 
-/// Ciò che l'istanza eredita: il grafo in cima alla catena e i valori dei genitori.
+/// What the instance inherits: the graph at the top of the chain and the parents' values.
 #[derive(Clone, Debug, Default)]
 pub struct Inherited {
     pub graph: String,
     pub chain: Vec<String>,
     pub parameters: Vec<Parameter>,
-    /// I valori messi dalle istanze genitrici (non da questa).
+    /// The values set by the parent instances (not by this one).
     pub values: BTreeMap<String, Value>,
     pub error: Option<String>,
 }
 
-/// Risale la catena dei genitori di `instance` (che sta in `path`) leggendo dal Content.
+/// Walks up the parent chain of `instance` (which lives at `path`) reading from the Content.
 pub fn inherit(path: &str, instance: &MaterialInstance, content: &Path) -> Inherited {
     let read = |file: &str| std::fs::read_to_string(content.join(file)).ok().and_then(|text| MaterialInstance::from_ron(&text).ok());
     let mut bare = instance.clone();
@@ -63,7 +63,7 @@ pub fn inherit(path: &str, instance: &MaterialInstance, content: &Path) -> Inher
 }
 
 pub struct InstanceEditor {
-    /// Nasce con l'entità ([`Self::attach`]).
+    /// Born with the entity ([`Self::attach`]).
     focus: Option<FocusHandle>,
     pub path: String,
     file: PathBuf,
@@ -76,7 +76,7 @@ pub struct InstanceEditor {
     fields: Fields<Target>,
     pub(crate) preview: Preview,
     orbit: Option<gpui::Point<gpui::Pixels>>,
-    /// Il color picker aperto e dove sta nella finestra.
+    /// The open colour picker and where it sits in the window.
     picker: Option<(gpui::Entity<ColorPicker>, gpui::Point<gpui::Pixels>, gpui::Subscription)>,
     live_sent: Option<MaterialInstance>,
     live_pending: bool,
@@ -114,7 +114,7 @@ impl InstanceEditor {
         }
     }
 
-    /// Completa l'editor dentro la sua entità: fuoco e ricarica dopo i reimport.
+    /// Completes the editor inside its entity: focus and reload after reimports.
     pub fn attach(mut self, cx: &mut Context<Self>) -> Self {
         self.focus = Some(cx.focus_handle());
         let project = ProjectState::global(cx);
@@ -134,7 +134,7 @@ impl InstanceEditor {
         self.instance != self.saved
     }
 
-    /// Ciò che arriva dai genitori (grafo, catena, parametri).
+    /// What comes from the parents (graph, chain, parameters).
     pub fn inherited(&self) -> &Inherited {
         &self.inherited
     }
@@ -149,7 +149,7 @@ impl InstanceEditor {
         self.redo.clear();
     }
 
-    /// Una modifica con il suo passo di annulla.
+    /// An edit with its undo step.
     pub fn edit(&mut self, change: impl FnOnce(&mut MaterialInstance)) {
         let before = self.instance.clone();
         change(&mut self.instance);
@@ -174,13 +174,13 @@ impl InstanceEditor {
         true
     }
 
-    /// Il valore in vigore di un parametro: l'override, o ciò che arriva dai genitori.
+    /// The value in effect for a parameter: the override, or what comes from the parents.
     pub fn effective(&self, parameter: &Parameter) -> Value {
         let inherited = parameter_value(&parameter.default, &self.inherited.values, &parameter.name);
         parameter_value(&inherited, &self.instance.overrides, &parameter.name)
     }
 
-    /// Accende o spegne l'override di un parametro.
+    /// Turns the override of a parameter on or off.
     pub fn toggle_override(&mut self, name: &str) {
         let Some(parameter) = self.inherited.parameters.iter().find(|p| p.name == name).cloned() else { return };
         let value = self.effective(&parameter);
@@ -238,7 +238,7 @@ impl InstanceEditor {
         .detach();
     }
 
-    /// Chiuso il documento: il gioco torna al file.
+    /// The document is closed: the game goes back to the file.
     pub fn release_live(&mut self, cx: &mut App) {
         if self.live_sent.take().is_none() {
             return;
@@ -304,7 +304,7 @@ impl InstanceEditor {
                         this.toggle_override(&toggle_name);
                         cx.notify();
                     }));
-                // Senza override il valore del genitore si vede ma non si modifica.
+                // Without an override the parent's value is shown but cannot be edited.
                 let editor: AnyElement = if !overridden {
                     div().flex_1().text_xs().text_color(rgb(0x6f6f6f)).child(super::editor::short_value(&value)).into_any_element()
                 } else {
@@ -334,7 +334,7 @@ impl InstanceEditor {
                 };
                 has_static |= parameter.is_static;
                 let label = if parameter.is_static { format!("{name} ⚑") } else { name.clone() };
-                // La casella dell'override sta nella cella del nome, come in Unreal.
+                // The override checkbox sits in the name cell, as in Unreal.
                 let name_cell = div()
                     .flex()
                     .items_center()
@@ -375,7 +375,7 @@ impl FieldHost for InstanceEditor {
                 PickerEvent::Change(rgba) => {
                     this.instance.overrides.insert(name.clone(), fields::with_rgba(&like, *rgba));
                 }
-                // Un trascinamento tornato al punto di partenza non lascia un passo di annulla.
+                // A drag that returned to its starting point leaves no undo step.
                 PickerEvent::End if this.undo.last() == Some(&this.instance) => {
                     this.undo.pop();
                 }
@@ -407,7 +407,7 @@ impl FieldHost for InstanceEditor {
                     (_, FieldEdit::Text(_)) => return,
                 };
                 if scrubbing {
-                    // Il passo di annulla è già stato preso all'inizio del trascinamento.
+                    // The undo step was already taken at the start of the drag.
                     self.instance.overrides.insert(name.clone(), after);
                 } else {
                     let name = name.clone();
@@ -439,7 +439,7 @@ impl Focusable for InstanceEditor {
 
 impl Render for InstanceEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
+        // In another window (detached document) the text boxes are recreated.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
             self.window = Some(window_id);
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn overrides_inherit_through_the_chain() {
         let content = content_with_examples();
-        // Un'istanza di un'istanza: eredita il Tint del muschio, cambia la ruvidità.
+        // An instance of an instance: inherits the Tint of the moss, changes the roughness.
         let mut child = MaterialInstance::new("materials/stone_mossy.oxmatinst");
         child.overrides.insert("Roughness".into(), Value::Float(0.2));
         let path = "materials/wet.oxmatinst";
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(editor.effective(&find(&editor, "Tint")), Value::Color([0.5, 0.72, 0.38, 1.0]), "from the parent");
         assert_eq!(editor.effective(&find(&editor, "Normal Strength")), Value::Float(1.0), "from the graph");
 
-        // Accendere un override parte dal valore ereditato; spegnerlo lo toglie.
+        // Turning an override on starts from the inherited value; turning it off removes it.
         editor.toggle_override("Tint");
         assert_eq!(editor.instance.overrides.get("Tint"), Some(&Value::Color([0.5, 0.72, 0.38, 1.0])));
         assert!(editor.is_dirty());
@@ -655,7 +655,7 @@ mod tests {
         assert!(editor.undo() && editor.instance.overrides.contains_key("Tint"));
         assert!(editor.redo() && !editor.instance.overrides.contains_key("Tint"));
 
-        // Un genitore che non c'è, e un ciclo.
+        // A parent that does not exist, and a cycle.
         editor.edit(|instance| instance.parent = "materials/nope.oxmat".into());
         assert!(editor.inherited.error.is_some());
         editor.edit(|instance| instance.parent = path.into());

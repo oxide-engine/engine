@@ -1,4 +1,4 @@
-//! Il processo di gioco avviato dall'editor.
+//! The game process started by the editor.
 
 use anyhow::{Context as _, Result};
 use oxide_protocol::LaunchArgs;
@@ -17,7 +17,7 @@ use windows::Win32::System::JobObjects::{
 };
 use windows::core::PCWSTR;
 
-/// Nessuna console per il gioco: l'output arriva all'editor dalle pipe.
+/// No console for the game: the output reaches the editor through pipes.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,7 @@ pub enum Stream {
     Stderr,
 }
 
-/// Una riga scritta dal gioco su stdout o stderr.
+/// A line written by the game on stdout or stderr.
 pub struct OutputLine {
     pub stream: Stream,
     pub text: String,
@@ -34,18 +34,18 @@ pub struct OutputLine {
 
 pub struct GameProcess {
     child: Child,
-    /// Il gioco termina quando questo handle si chiude, anche se l'editor
-    /// crasha o viene ucciso senza eseguire `Drop`.
+    /// The game ends when this handle closes, even if the editor
+    /// crashes or is killed without running `Drop`.
     job: KillOnCloseJob,
     pub brp_port: u16,
 }
 
 impl GameProcess {
-    /// Avvia il gioco agganciato a `parent_hwnd`. Ogni riga che scrive arriva
-    /// su `output`, da due thread dedicati.
-    /// `project` è la cartella del progetto Oxide, passata al gioco come
-    /// `OXIDE_PROJECT`: il runtime ci trova gli asset processati.
-    /// `cvars` diventano `--set nome=valore` (console variables).
+    /// Starts the game attached to `parent_hwnd`. Every line it writes arrives
+    /// on `output`, from two dedicated threads.
+    /// `project` is the Oxide project folder, passed to the game as
+    /// `OXIDE_PROJECT`: the runtime finds the processed assets there.
+    /// `cvars` become `--set name=value` (console variables).
     pub fn spawn(
         executable: &Path,
         project: Option<&Path>,
@@ -71,7 +71,7 @@ impl GameProcess {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // I colori ANSI nel log non servono: la console li colora da sé.
+            // ANSI colors in the log are not needed: the console colors them itself.
             .env("NO_COLOR", "1")
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
@@ -89,7 +89,7 @@ impl GameProcess {
         Ok(Self { child, job, brp_port })
     }
 
-    /// `Some` quando il processo è terminato.
+    /// `Some` when the process has ended.
     pub fn exit_status(&mut self) -> Option<ExitStatus> {
         self.child.try_wait().ok().flatten()
     }
@@ -97,8 +97,8 @@ impl GameProcess {
 
 impl Drop for GameProcess {
     fn drop(&mut self) {
-        // Senza aspettare che sparisca: mentre carica un livello il driver video può
-        // metterci secondi a liberarlo, e l'editor resterebbe fermo.
+        // Without waiting for it to vanish: while it loads a level the video driver can
+        // take seconds to release it, and the editor would freeze.
         let _ = self.child.kill();
         let _ = &self.job;
     }
@@ -134,8 +134,8 @@ struct KillOnCloseJob(HANDLE);
 
 impl KillOnCloseJob {
     fn new() -> windows::core::Result<Self> {
-        // SAFETY: chiamate Win32 con argomenti validi; l'handle restituito è
-        // posseduto da `Self` e chiuso in `Drop`.
+        // SAFETY: Win32 calls with valid arguments; the returned handle is
+        // owned by `Self` and closed in `Drop`.
         unsafe {
             let job = Self(CreateJobObjectW(None, PCWSTR::null())?);
             let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -151,14 +151,14 @@ impl KillOnCloseJob {
     }
 
     fn assign(&self, child: &Child) -> windows::core::Result<()> {
-        // SAFETY: `child` è vivo per tutta la chiamata, quindi il suo handle è valido.
+        // SAFETY: `child` is alive for the whole call, so its handle is valid.
         unsafe { AssignProcessToJobObject(self.0, HANDLE(child.as_raw_handle() as *mut c_void)) }
     }
 }
 
 impl Drop for KillOnCloseJob {
     fn drop(&mut self) {
-        // SAFETY: l'handle è nostro e viene chiuso una sola volta.
+        // SAFETY: the handle is ours and is closed only once.
         let _ = unsafe { CloseHandle(self.0) };
     }
 }

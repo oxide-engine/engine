@@ -1,92 +1,92 @@
-//! Messaggi per le operazioni di editing sul mondo di gioco: Play-In-Editor,
-//! creazione, copia, eliminazione e gerarchia delle entità, componenti di
-//! default, snapping, modi di vista e statistiche.
+//! Messages for the editing operations on the game world: Play-In-Editor,
+//! creation, copy, deletion and hierarchy of entities, default components,
+//! snapping, view modes and statistics.
 //!
-//! Le entità viaggiano come id `u64` (i bit di `Entity`). Un gruppo di entità
-//! copiato o eliminato viaggia come testo opaco (`data`): il formato lo
-//! conosce solo il runtime, che lo sa rileggere.
+//! Entities travel as `u64` ids (the bits of `Entity`). A group of entities
+//! that is copied or deleted travels as opaque text (`data`): only the runtime
+//! knows the format, and it knows how to read it back.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Nessun parametro. Salva la scena e avvia la simulazione (Play).
+    /// No parameters. Saves the scene and starts the simulation (Play).
     pub const PLAY_START: &str = "oxide.play.start";
-    /// Nessun parametro. Ferma la simulazione e rimette la scena com'era al Play.
+    /// No parameters. Stops the simulation and puts the scene back as it was at Play.
     pub const PLAY_STOP: &str = "oxide.play.stop";
-    /// Parametri: [`super::PlayView`]. In Play: si stacca dalla camera del gioco
-    /// o libera il mouse. Risponde con lo stato nuovo.
+    /// Parameters: [`super::PlayView`]. In Play: detaches from the game camera
+    /// or frees the mouse. Replies with the new state.
     pub const PLAY_VIEW: &str = "oxide.play.view";
-    /// Nessun parametro. Risponde con [`super::SceneCopy`]: la scena com'è,
-    /// per rimetterla in un processo nuovo.
+    /// No parameters. Replies with [`super::SceneCopy`]: the scene as it is,
+    /// to put it back in a new process.
     pub const SCENE_COPY: &str = "oxide.scene.copy";
-    /// Parametri: [`super::SceneCopy`]. Rimette la scena della copia sopra
-    /// quella appena creata dal gioco; risponde con [`super::SceneRecovered`].
+    /// Parameters: [`super::SceneCopy`]. Puts the scene of the copy over the
+    /// one the game has just created; replies with [`super::SceneRecovered`].
     pub const SCENE_RECOVER: &str = "oxide.scene.recover";
-    /// Parametri: [`super::CameraPose`]. Mette lì la camera dell'editor.
+    /// Parameters: [`super::CameraPose`]. Puts the editor camera there.
     pub const VIEW_CAMERA: &str = "oxide.view.camera";
-    /// Parametri: [`super::CameraSpeed`]. Quanto va veloce la camera dell'editor.
+    /// Parameters: [`super::CameraSpeed`]. How fast the editor camera moves.
     pub const VIEW_CAMERA_SPEED: &str = "oxide.view.camera_speed";
-    /// Nessun parametro. La camera dell'editor inquadra la selezione.
+    /// No parameters. The editor camera frames the selection.
     pub const VIEW_FRAME: &str = "oxide.view.frame";
-    /// Parametri: [`super::ViewHint`]. Una scritta nel viewport che sparisce da sola.
+    /// Parameters: [`super::ViewHint`]. A text in the viewport that disappears by itself.
     pub const VIEW_HINT: &str = "oxide.view.hint";
-    /// Parametri: [`super::CreateEntity`]. Risponde con [`super::EntityId`].
+    /// Parameters: [`super::CreateEntity`]. Replies with [`super::EntityId`].
     pub const ENTITY_CREATE: &str = "oxide.entity.create";
-    /// Parametri: [`super::EntityList`]. Risponde con [`super::SerializedEntities`]:
-    /// le entità e i loro discendenti, da copiare o da rigenerare dopo un'eliminazione.
+    /// Parameters: [`super::EntityList`]. Replies with [`super::SerializedEntities`]:
+    /// the entities and their descendants, to copy or to regenerate after a deletion.
     pub const ENTITY_SERIALIZE: &str = "oxide.entity.serialize";
-    /// Parametri: [`super::SpawnEntities`]. Risponde con [`super::SpawnedEntities`].
+    /// Parameters: [`super::SpawnEntities`]. Replies with [`super::SpawnedEntities`].
     pub const ENTITY_SPAWN: &str = "oxide.entity.spawn";
-    /// Parametri: [`super::EntityList`]. Elimina le entità con i discendenti e
-    /// risponde con [`super::SerializedEntities`] (per annullare).
+    /// Parameters: [`super::EntityList`]. Deletes the entities with their descendants and
+    /// replies with [`super::SerializedEntities`] (to undo).
     pub const ENTITY_DESPAWN: &str = "oxide.entity.despawn";
-    /// Parametri: [`super::Reparent`]. Risponde con [`super::EntityList`]: le
-    /// entità che hanno davvero cambiato genitore.
+    /// Parameters: [`super::Reparent`]. Replies with [`super::EntityList`]: the
+    /// entities that really changed parent.
     pub const ENTITY_REPARENT: &str = "oxide.entity.reparent";
-    /// Parametri: [`super::EntityId`]. Risponde con [`super::EntityAssets`].
+    /// Parameters: [`super::EntityId`]. Replies with [`super::EntityAssets`].
     pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
-    /// Nessun parametro. Risponde con [`super::LevelAssets`]: per ogni entità
-    /// del livello gli asset che usa (per il Reference Viewer).
+    /// No parameters. Replies with [`super::LevelAssets`]: for each entity
+    /// of the level, the assets it uses (for the Reference Viewer).
     pub const LEVEL_ASSETS: &str = "oxide.level.assets";
     /// `{ "entity" }`: the editable fields of the entity's Tarsia script
     /// (`{ script, component, fields: [{ name, kind, doc, unit, range, default,
     /// value, overridden }] }`), for the Details panel.
     pub const TARSIA_FIELDS: &str = "oxide.tarsia.fields";
-    /// Parametri: [`super::ComponentRef`]. Inserisce il componente con il suo
-    /// valore di default e risponde con il valore inserito (JSON).
+    /// Parameters: [`super::ComponentRef`]. Inserts the component with its
+    /// default value and replies with the inserted value (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
-    /// Parametri: [`super::Snap`].
+    /// Parameters: [`super::Snap`].
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
-    /// Parametri: [`super::ViewMode`].
+    /// Parameters: [`super::ViewMode`].
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
-    /// Parametri: [`super::ViewQuality`]. Come si disegna la vista dell'editor.
+    /// Parameters: [`super::ViewQuality`]. How the editor view is drawn.
     pub const VIEW_QUALITY: &str = "oxide.view.quality";
-    /// Parametri: [`super::ShowFlags`]. Aiuti visivi dell'editor nel viewport.
+    /// Parameters: [`super::ShowFlags`]. Visual aids of the editor in the viewport.
     pub const VIEW_SET_SHOW: &str = "oxide.view.set_show";
-    /// Nessun parametro. Risponde con [`super::Stats`].
+    /// No parameters. Replies with [`super::Stats`].
     pub const STATS: &str = "oxide.stats";
-    /// Parametri: [`super::SpawnAsset`]. Crea un'istanza di un asset del
-    /// progetto (la scena di un glTF) e risponde con [`super::EntityId`].
+    /// Parameters: [`super::SpawnAsset`]. Creates an instance of an asset of the
+    /// project (the scene of a glTF) and replies with [`super::EntityId`].
     pub const ASSET_SPAWN: &str = "oxide.asset.spawn";
-    /// Parametri: [`super::ReloadAssets`]. Rilegge il manifest dei processati
-    /// e ricarica gli asset indicati; risponde con [`super::ReloadedAssets`].
+    /// Parameters: [`super::ReloadAssets`]. Re-reads the manifest of the processed
+    /// assets and reloads the given ones; replies with [`super::ReloadedAssets`].
     pub const ASSET_RELOAD: &str = "oxide.asset.reload";
 }
 
-/// Chi guarda e chi riceve l'input durante il Play; i campi assenti restano
-/// com'erano.
+/// Who looks and who receives the input during Play; absent fields stay as
+/// they were.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PlayView {
-    /// Camera dell'editor, con la simulazione che continua.
+    /// Editor camera, with the simulation continuing.
     pub ejected: Option<bool>,
-    /// Mouse libero: la camera resta quella del gioco.
+    /// Free mouse: the camera stays the game's.
     pub mouse_released: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SceneCopy {
-    /// Formato del runtime, da rimandargli così com'è.
+    /// Runtime format, to be sent back to it as it is.
     pub data: String,
     /// The file of the level the copy belongs to, when the editor knows it:
     /// a game restored after a restart knows which level is open.
@@ -96,22 +96,22 @@ pub struct SceneCopy {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SceneRecovered {
-    /// Coppie `(id nella copia, id nuovo)`.
+    /// Pairs `(id in the copy, new id)`.
     pub entities: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CameraPose {
     pub translation: [f32; 3],
-    /// Quaternione xyzw.
+    /// Quaternion xyzw.
     pub rotation: [f32; 4],
 }
 
-/// Antialiasing della vista dell'editor.
+/// Antialiasing of the editor view.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewAntiAliasing {
-    /// Quello della scena: la vista somiglia al gioco.
+    /// That of the scene: the view looks like the game.
     #[default]
     Scene,
     Off,
@@ -120,35 +120,35 @@ pub enum ViewAntiAliasing {
     Taa,
 }
 
-/// Quanto la vista dell'editor rinuncia rispetto alla scena.
+/// How much the editor view gives up compared to the scene.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum QualityLevel {
     Low,
     Medium,
-    /// Come nel gioco.
+    /// As in the game.
     #[default]
     High,
 }
 
-/// Come si disegna la vista dell'editor, per lavorare più fluidi: non cambia
-/// la scena, e durante il Play si vede il gioco com'è.
+/// How the editor view is drawn, to work more fluidly: it does not change
+/// the scene, and during Play the game is seen as it is.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ViewQuality {
     pub anti_aliasing: ViewAntiAliasing,
     pub textures: QualityLevel,
     pub shadows: QualityLevel,
-    /// Illuminazione globale, riflessioni, occlusione ambientale, nebbia volumetrica.
+    /// Global illumination, reflections, ambient occlusion, volumetric fog.
     pub effects: QualityLevel,
-    /// Risoluzione interna, in percentuale per lato.
+    /// Internal resolution, as a percentage per side.
     pub resolution: u32,
 }
 
 impl ViewQuality {
     pub const RESOLUTIONS: [u32; 3] = [50, 75, 100];
 
-    /// Una risoluzione non prevista torna al 100%.
+    /// An unexpected resolution goes back to 100%.
     pub fn sanitized(mut self) -> Self {
         if !Self::RESOLUTIONS.contains(&self.resolution) {
             self.resolution = 100;
@@ -169,7 +169,7 @@ impl Default for ViewQuality {
     }
 }
 
-/// Velocità della camera dell'editor, in metri al secondo.
+/// Speed of the editor camera, in metres per second.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct CameraSpeed {
     pub speed: f32,
@@ -180,7 +180,7 @@ impl CameraSpeed {
     pub const MAX: f32 = 200.0;
     pub const DEFAULT: f32 = 5.0;
 
-    /// Dentro i limiti; un valore che non è un numero torna al predefinito.
+    /// Within the limits; a value that is not a number goes back to the default.
     pub fn clamp(speed: f32) -> f32 {
         if speed.is_finite() { speed.clamp(Self::MIN, Self::MAX) } else { Self::DEFAULT }
     }
@@ -191,14 +191,14 @@ pub struct ViewHint {
     pub text: String,
 }
 
-/// Cosa disegna l'editor sopra la scena (menu Show del viewport).
+/// What the editor draws over the scene (Show menu of the viewport).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct ShowFlags {
     pub grid: bool,
-    /// Il gizmo di trasformazione sulla selezione.
+    /// The transform gizmo on the selection.
     pub gizmos: bool,
-    /// Lo scheletro delle entità animate.
+    /// The skeleton of animated entities.
     pub skeletons: bool,
 }
 
@@ -220,23 +220,23 @@ pub enum EntityKind {
     PointLight,
     SpotLight,
     Camera,
-    /// Impostazioni di rendering globali (post-processing, cielo, nebbia).
+    /// Global rendering settings (post-processing, sky, fog).
     RenderSettings,
-    /// Scatola di nebbia volumetrica.
+    /// Volumetric fog box.
     FogVolume,
-    /// Reflection probe (volume con cubemap, da bake).
+    /// Reflection probe (volume with cubemap, baked).
     ReflectionProbe,
-    /// Decal proiettato sulle superfici.
+    /// Decal projected onto surfaces.
     Decal,
-    /// Sorgente sonora (`AudioEmitter`), spaziale.
+    /// Sound source (`AudioEmitter`), spatial.
     AudioEmitter,
-    /// Effetto di particelle.
+    /// Particle effect.
     ParticleEffect,
-    /// Radice della UI di gioco (`UiRoot`): un documento `.oxui` nella scena.
+    /// Root of the in-game UI (`UiRoot`): an `.oxui` document in the scene.
     UiRoot,
-    /// Terreno da modellare (`Terrain`), con il suo `.oxterrain`.
+    /// Terrain to sculpt (`Terrain`), with its `.oxterrain`.
     Terrain,
-    /// Il cielo del livello (`Sky`): ora del giorno, sole e meteo.
+    /// The sky of the level (`Sky`): time of day, sun and weather.
     Sky,
     /// Live stage: a DMX light (`Fixture`) with its channel profile.
     Fixture,
@@ -285,7 +285,7 @@ impl EntityKind {
         Self::LevelSettings,
     ];
 
-    /// Il nome inglese, usato anche come nome della nuova entità.
+    /// The English name, also used as the name of the new entity.
     pub fn label(self) -> &'static str {
         match self {
             Self::Empty => "Empty Actor",
@@ -317,7 +317,7 @@ impl EntityKind {
         }
     }
 
-    /// Nome breve per la riga di comando (`cube`, `point_light`...).
+    /// Short name for the command line (`cube`, `point_light`...).
     pub fn key(self) -> &'static str {
         match self {
             Self::Empty => "empty",
@@ -357,7 +357,7 @@ impl EntityKind {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CreateEntity {
     pub kind: EntityKind,
-    /// Genitore; senza, l'entità è una radice davanti alla camera dell'editor.
+    /// Parent; without it, the entity is a root in front of the editor camera.
     #[serde(default)]
     pub parent: Option<u64>,
 }
@@ -367,15 +367,15 @@ pub struct EntityId {
     pub entity: u64,
 }
 
-/// Gli asset del Content che un'entità usa (modello, materiali, texture).
+/// The assets in the Content that an entity uses (model, materials, textures).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EntityAssets {
     pub assets: Vec<String>,
 }
 
-/// Gli asset usati dalle entità del livello. Oltre agli handle ci sono i
-/// testi dei componenti che hanno la forma di un percorso (`ai/hunter.ox`):
-/// l'editor tiene solo quelli che sono davvero asset del progetto.
+/// The assets used by the entities of the level. Besides the handles there are
+/// the texts of the components that have the shape of a path (`ai/hunter.ox`):
+/// the editor keeps only those that really are assets of the project.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct LevelAssets {
     pub entities: Vec<LevelEntityAssets>,
@@ -393,7 +393,7 @@ pub struct EntityList {
     pub entities: Vec<u64>,
 }
 
-/// Una radice di un gruppo serializzato e il genitore che aveva.
+/// A root of a serialized group and the parent it had.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RootInfo {
     pub entity: u64,
@@ -402,54 +402,54 @@ pub struct RootInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SerializedEntities {
-    /// Formato del runtime, da rimandargli così com'è.
+    /// Runtime format, to be sent back to it as it is.
     pub data: String,
-    /// Le radici, nell'ordine dei dati, con il loro genitore.
+    /// The roots, in the order of the data, with their parent.
     pub roots: Vec<RootInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpawnEntities {
     pub data: String,
-    /// Per ogni radice (id dei dati) il genitore da darle; una radice non
-    /// elencata o con un genitore che non esiste più resta senza genitore.
+    /// For each root (id in the data) the parent to give it; a root not
+    /// listed or with a parent that no longer exists stays without a parent.
     #[serde(default)]
     pub roots: Vec<RootInfo>,
-    /// Spostamento delle radici nel mondo (per incollare accanto all'originale).
+    /// Displacement of the roots in the world (to paste next to the original).
     #[serde(default)]
     pub offset: Option<[f32; 3]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SpawnedEntities {
-    /// Coppie `(id nei dati, id nuovo)` per le radici, nell'ordine dei dati.
+    /// Pairs `(id in the data, new id)` for the roots, in the order of the data.
     pub roots: Vec<(u64, u64)>,
-    /// Le stesse coppie per tutte le entità create (radici e discendenti).
+    /// The same pairs for all the entities created (roots and descendants).
     pub all: Vec<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Reparent {
     pub entities: Vec<u64>,
-    /// `None` per renderle radici.
+    /// `None` to make them roots.
     pub parent: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ComponentRef {
     pub entity: u64,
-    /// Nome completo del tipo.
+    /// Full name of the type.
     pub component: String,
 }
 
-/// Passi dello snapping; `None` lo disattiva.
+/// Snapping steps; `None` turns it off.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct Snap {
-    /// Metri.
+    /// Metres.
     pub translate: Option<f32>,
-    /// Gradi.
+    /// Degrees.
     pub rotate: Option<f32>,
-    /// Passo della scala.
+    /// Scale step.
     pub scale: Option<f32>,
 }
 
@@ -459,12 +459,12 @@ pub enum ViewMode {
     Lit,
     Unlit,
     Wireframe,
-    /// Un visualizer del renderer (buffer intermedi di Patina, Facet, …).
+    /// A renderer visualizer (intermediate buffers of Patina, Facet, …).
     Visualize(crate::visualization::Visualization),
 }
 
 impl ViewMode {
-    /// Il nome usato dalla control API: `lit`, `unlit`, `wireframe` o l'id del visualizer.
+    /// The name used by the control API: `lit`, `unlit`, `wireframe` or the id of the visualizer.
     pub fn name(self) -> &'static str {
         match self {
             ViewMode::Lit => "lit",
@@ -487,43 +487,43 @@ impl ViewMode {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct Stats {
     pub fps: Option<f64>,
-    /// Millisecondi.
+    /// Milliseconds.
     pub frame_time: Option<f64>,
     pub entities: u64,
-    /// Draw call dell'ultimo frame, se il renderer le espone.
+    /// Draw calls of the last frame, if the renderer exposes them.
     pub draw_calls: Option<u64>,
 }
 
-/// Un asset del progetto da mettere nella scena.
+/// An asset of the project to put in the scene.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpawnAsset {
-    /// Percorso logico in `Content` (`props/sedia.gltf`).
+    /// Logical path in `Content` (`props/chair.gltf`).
     pub path: String,
-    /// Punto del viewport su cui è stato rilasciato, da 0 a 1 (alto a
-    /// sinistra = 0, 0): l'istanza va dove il raggio dalla camera dell'editor
-    /// incontra la scena o il piano a quota 0.
+    /// Point of the viewport where it was dropped, from 0 to 1 (top
+    /// left = 0, 0): the instance goes where the ray from the editor camera
+    /// meets the scene or the plane at height 0.
     #[serde(default)]
     pub viewport: Option<[f32; 2]>,
-    /// Posizione nel mondo; prevale su `viewport`. Senza nessuno dei due,
-    /// davanti alla camera dell'editor.
+    /// Position in the world; takes precedence over `viewport`. Without
+    /// either, in front of the editor camera.
     #[serde(default)]
     pub position: Option<[f32; 3]>,
-    /// Nome dell'entità; di default il nome del file senza estensione.
+    /// Name of the entity; by default the file name without extension.
     #[serde(default)]
     pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ReloadAssets {
-    /// Percorsi logici cambiati.
+    /// Logical paths that changed.
     pub paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct ReloadedAssets {
-    /// Percorsi che il gioco aveva caricato e che ha ricaricato.
+    /// Paths the game had loaded and has reloaded.
     pub reloaded: Vec<String>,
-    /// `true` se il manifest dei processati è stato riletto (sviluppo).
+    /// `true` if the manifest of the processed assets was re-read (development).
     pub manifest: bool,
 }
 

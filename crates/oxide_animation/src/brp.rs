@@ -1,5 +1,5 @@
-//! Metodi BRP dell'animazione (`oxide.animation.*`), per l'editor (pannello
-//! Animation, Asset Editor) e per la CLI. Nomi e tipi in
+//! BRP methods of the animation (`oxide.animation.*`), for the editor (Animation
+//! panel, Asset Editor) and for the CLI. Names and types in
 //! `oxide_protocol::animation`.
 
 use crate::animator::{AnimValue, Animator, AnimatorRuntime};
@@ -43,7 +43,7 @@ fn entity_from(world: &World, bits: u64) -> Result<Entity, bevy::remote::BrpErro
     Ok(entity)
 }
 
-/// Lo stato di un'entità animata, come lo vede l'editor.
+/// The state of an animated entity, as the editor sees it.
 pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
     let animator = world.get::<Animator>(entity)?;
     let runtime = world.get::<AnimatorRuntime>(entity);
@@ -61,7 +61,7 @@ pub fn animator_state(world: &World, entity: Entity) -> Option<AnimatorState> {
     state.events = runtime.history.iter().cloned().collect();
     state.root_velocity = runtime.root_velocity.to_array();
     let Some(compiled) = &runtime.compiled else {
-        // Parametri come li ha impostati il gioco.
+        // Parameters as set by the game.
         state.params = animator.params.iter().map(|p| ParamState { name: p.name.clone(), kind: kind_of(p.value), value: value_of(p.value) }).collect();
         return Some(state);
     };
@@ -159,7 +159,7 @@ fn inspect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     to_json(animator_state(world, entity).ok_or_else(|| invalid_params("the entity has no Animator"))?)
 }
 
-/// Un valore JSON per un parametro: numero, booleano.
+/// A JSON value for a parameter: number, boolean.
 fn anim_value(value: &Value) -> Result<AnimValue, bevy::remote::BrpError> {
     match value {
         Value::Bool(b) => Ok(AnimValue::Bool(*b)),
@@ -188,7 +188,7 @@ fn graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: GraphRef = parse_params(params)?;
     let library = world.resource::<AnimGraphLibrary>();
     let Some(entry) = library.get(&request.path) else {
-        // Prima richiesta: parte il caricamento, si richiede tra poco.
+        // First request: loading starts, ask again shortly.
         world.resource_mut::<GraphRequests>().0.push(request.path.clone());
         return to_json(GraphInfo { path: request.path, ..default() });
     };
@@ -236,11 +236,11 @@ fn save_graph(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|err| internal_error(err.to_string()))?;
     }
-    // Scrittura atomica: il watcher dell'editor non vede mai un file a metà.
+    // Atomic write: the editor's watcher never sees a half-written file.
     let temp = file.with_extension("oxanim.tmp");
     std::fs::write(&temp, &text).map_err(|err| internal_error(err.to_string()))?;
     std::fs::rename(&temp, &file).map_err(|err| internal_error(err.to_string()))?;
-    // Subito nel gioco, senza aspettare il reimport.
+    // Immediately in the game, without waiting for the reimport.
     let handle = world.resource::<AnimGraphLibrary>().get(&request.path).and_then(|e| e.asset.clone());
     if let Some(handle) = handle
         && let Some(mut asset) = world.resource_mut::<Assets<AnimGraphAsset>>().get_mut(&handle)
@@ -263,7 +263,7 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let size = request.size.map(UVec2::from_array).unwrap_or(preview::DEFAULT_SIZE);
     let (key, model) = match (request.graph, request.model) {
         (Some(graph), model) => {
-            // Il modello: quello indicato o quello della definizione.
+            // The model: the one indicated or the one of the definition.
             let library = world.resource::<AnimGraphLibrary>();
             let from_def = library.get(&graph).and_then(|e| e.compiled.as_ref().map(|c| c.def.model.clone()));
             let model = model.or(from_def).or_else(|| read_model_from_file(world, &graph));
@@ -281,7 +281,7 @@ fn preview_open(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     to_json(json!({ "graph": key, "model": model }))
 }
 
-/// Il modello scritto nel `.oxanim`, leggendo il file del Content.
+/// The model written in the `.oxanim`, reading the Content file.
 fn read_model_from_file(world: &World, path: &str) -> Option<String> {
     let dir = world.resource::<AnimationContent>().content_dir.clone()?;
     let text = std::fs::read_to_string(dir.join(path)).ok()?;
@@ -352,15 +352,15 @@ fn preview_set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     to_json(json!({}))
 }
 
-/// Porta la clip in anteprima (o lo stato corrente del primo layer) al
-/// secondo indicato. La pausa la fa chi chiama.
+/// Brings the clip in preview (or the current state of the first layer) to the
+/// given second. Whoever calls it handles the pause.
 fn seek(runtime: &mut AnimatorRuntime, time: f32) {
     let Some(compiled) = runtime.compiled.clone() else { return };
     let def = &compiled.machine;
     if let Some((clip, cursor)) = &mut runtime.machine.preview {
         let t = time.clamp(0.0, def.clips[*clip].duration);
         *cursor = crate::machine::ClipCursor { time: t, prev: t, wraps: 0, weight: 1.0 };
-        // Uscita aggiornata subito, anche in pausa.
+        // Output updated immediately, even when paused.
         let mut values = runtime.values.clone();
         crate::machine::update(def, &mut runtime.machine, &mut values, 0.0, &mut runtime.output);
         return;

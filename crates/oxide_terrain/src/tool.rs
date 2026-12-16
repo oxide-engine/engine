@@ -1,8 +1,8 @@
-//! Il pennello nel viewport dell'editor.
+//! The brush in the editor viewport.
 //!
-//! Il tasto sinistro è del pennello finché uno strumento è attivo: dipinge dove
-//! sta il cursore, e a ogni pennellata finita l'editor riceve una modifica da
-//! annullare. Shift rovescia lo strumento (alza/abbassa, dipingi/togli).
+//! The left button belongs to the brush while a tool is active: it paints where
+//! the cursor is, and at every finished stroke the editor receives an edit to
+//! undo. Shift inverts the tool (raise/lower, paint/erase).
 
 use crate::core::brush::{Brush, Dab, Stroke};
 use crate::core::foliage::PlantStroke;
@@ -19,32 +19,32 @@ use oxide_protocol::terrain::{FoliageType, TerrainEdit, Tool, ToolBrush};
 use oxide_remote::EditorOnly;
 use oxide_remote::editor::{EDITOR_RENDER_LAYER, EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
 
-/// Quanto lontano arriva il cursore.
+/// How far the cursor reaches.
 const REACH: f32 = 20_000.0;
-/// Segmenti dei cerchi dell'anteprima.
+/// Segments of the preview circles.
 const SEGMENTS: u32 = 64;
-/// Anelli del riempimento: abbastanza da seguire il terreno.
+/// Rings of the fill: enough to follow the terrain.
 const FILL_RINGS: u32 = 10;
-/// Opacità del riempimento con forza 0 e 1: mai vuoto né pieno, così le linee
-/// del raggio e della sfumatura restano leggibili.
+/// Opacity of the fill with strength 0 and 1: never empty nor full, so the lines
+/// of the radius and of the falloff stay readable.
 const FILL_ALPHA: (f32, f32) = (0.06, 0.4);
 
 #[derive(Resource, Default)]
 pub struct TerrainTool {
-    /// Lo strumento scelto nel pannello Landscape.
+    /// The tool chosen in the Landscape panel.
     pub brush: Option<ToolBrush>,
-    /// Si stanno regolando i valori del pennello: l'anteprima va al centro
-    /// del viewport quando il cursore è fuori.
+    /// The brush values are being adjusted: the preview goes to the centre
+    /// of the viewport when the cursor is outside.
     pub preview_at_center: bool,
     active: Option<Active>,
 }
 
-/// Una pennellata in corso.
+/// A stroke in progress.
 struct Active {
     asset: String,
     entity: Entity,
     work: Work,
-    /// Ultimo punto toccato e quello di partenza, nello spazio del terreno.
+    /// Last touched point and the starting one, in terrain space.
     last: Vec3,
     start: Vec3,
     label: &'static str,
@@ -70,7 +70,7 @@ impl Work {
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<TerrainTool>();
-    // Nel gioco distribuito l'editor non c'è.
+    // In the shipped game the editor is not there.
     app.add_systems(
         Update,
         (paint, preview)
@@ -84,7 +84,7 @@ pub(crate) fn plugin(app: &mut App) {
     }
 }
 
-/// Il nome della modifica nella storia dell'editor (chiave di traduzione).
+/// The name of the edit in the editor history (translation key).
 pub fn edit_label(tool: Tool, erase: bool) -> &'static str {
     match (tool, erase) {
         (Tool::Paint, false) => "Paint Terrain Layer",
@@ -100,7 +100,7 @@ pub fn edit_label(tool: Tool, erase: bool) -> &'static str {
     }
 }
 
-/// Il terreno più vicino lungo un raggio del mondo.
+/// The closest terrain along a world ray.
 pub fn raycast(world: &World, ray: Ray3d) -> Option<(Entity, f32)> {
     let terrains = world.get_resource::<Terrains>()?;
     let mut scene = world.try_query::<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>()?;
@@ -109,20 +109,20 @@ pub fn raycast(world: &World, ray: Ray3d) -> Option<(Entity, f32)> {
     hits.min_by(|a, b| a.1.total_cmp(&b.1))
 }
 
-/// Distanza lungo il raggio (nel mondo) a cui tocca un terreno.
+/// Distance along the ray (in the world) at which it touches a terrain.
 fn cast(state: &TerrainState, at: &GlobalTransform, ray: Ray3d) -> Option<f32> {
     let inverse = at.affine().inverse();
     state.raycast(inverse.transform_point3(ray.origin), inverse.transform_vector3(*ray.direction), REACH)
 }
 
-/// Un passaggio del pennello da `from` a `to` (spazio del terreno).
+/// One pass of the brush from `from` to `to` (terrain space).
 #[allow(clippy::too_many_arguments)]
 fn apply(state: &mut TerrainState, work: &mut Work, brush: &ToolBrush, erase: bool, from: Vec3, to: Vec3, start: Vec3, dt: f32) {
     let shape = Brush { radius: brush.radius.max(0.1), strength: brush.strength.clamp(0.0, 1.0), falloff: brush.falloff };
     let layers = state.def().layers.len();
     let foliage: Vec<FoliageType> =
         state.def().foliage.iter().filter(|kind| brush.foliage.is_empty() || brush.foliage.contains(&kind.name)).cloned().collect();
-    // Un movimento veloce non deve lasciare macchie staccate.
+    // A fast movement must not leave detached blotches.
     let steps = ((ground(from).distance(ground(to)) / (shape.radius * 0.25)).ceil() as u32).clamp(1, 256);
     match work {
         Work::Surface(stroke) => {
@@ -155,7 +155,7 @@ fn ramp(state: &mut TerrainState, stroke: &mut Stroke, brush: &ToolBrush, from: 
     state.edit(|data, scale| stroke.ramp(data, scale, from, to, &shape));
 }
 
-/// Una pennellata fatta da un programma: passa per i punti (x, y nel mondo).
+/// A stroke made by a program: it goes through the points (x, y in the world).
 pub fn stroke(state: &mut TerrainState, at: &GlobalTransform, brush: &ToolBrush, points: &[[f32; 2]], seconds: f32) -> Option<TerrainEdit> {
     let inverse = at.affine().inverse();
     let place = |state: &TerrainState, p: &[f32; 2]| {
@@ -170,7 +170,7 @@ pub fn stroke(state: &mut TerrainState, at: &GlobalTransform, brush: &ToolBrush,
             ramp(state, stroke, brush, start, end);
         }
     } else {
-        // Ogni punto dura `seconds`, a passi come quelli del mouse.
+        // Each point lasts `seconds`, in steps like those of the mouse.
         let passes = ((seconds / 0.05).ceil() as u32).clamp(1, 1200);
         let mut last = start;
         for point in points {
@@ -185,7 +185,7 @@ pub fn stroke(state: &mut TerrainState, at: &GlobalTransform, brush: &ToolBrush,
     committed(state, edit, edit_label(brush.tool, brush.erase))
 }
 
-/// Chiude una modifica e la descrive per l'annulla dell'editor.
+/// Closes an edit and describes it for the editor's undo.
 pub(crate) fn committed(state: &mut TerrainState, edit: Edit, label: &str) -> Option<TerrainEdit> {
     let before = state.position();
     let after = state.commit(edit)?;
@@ -194,7 +194,7 @@ pub(crate) fn committed(state: &mut TerrainState, edit: Edit, label: &str) -> Op
 
 type Scene<'w, 's> = Query<'w, 's, (Entity, &'static Terrain, &'static GlobalTransform, &'static InheritedVisibility)>;
 
-/// Il terreno sotto il cursore: entità, asset e punto nello spazio del terreno.
+/// The terrain under the cursor: entity, asset and point in terrain space.
 fn under_cursor(
     terrains: &Terrains,
     scene: &Scene,
@@ -204,8 +204,8 @@ fn under_cursor(
     under_point(terrains, scene, camera, window, false)
 }
 
-/// Come [`under_cursor`]; con `center`, senza cursore nel viewport si guarda
-/// il centro dello schermo, o il primo terreno sotto il centro se lì c'è il cielo.
+/// Like [`under_cursor`]; with `center`, with no cursor in the viewport it looks at
+/// the centre of the screen, or the first terrain under the centre if there is sky there.
 fn under_point(
     terrains: &Terrains,
     scene: &Scene,
@@ -224,7 +224,7 @@ fn under_point(
     (0..=16).find_map(|step| hit_at(terrains, scene, camera, Vec2::new(size.x / 2.0, size.y * (0.5 + step as f32 * 0.025))))
 }
 
-/// Il terreno nel punto `cursor` del viewport.
+/// The terrain at the viewport point `cursor`.
 fn hit_at(terrains: &Terrains, scene: &Scene, camera: &Query<(&Camera, &GlobalTransform), With<EditorCamera>>, cursor: Vec2) -> Option<(Entity, String, Vec3)> {
     let (camera, camera_at) = camera.single().ok()?;
     let ray = camera.viewport_to_world(camera_at, cursor).ok()?;
@@ -236,8 +236,8 @@ fn hit_at(terrains: &Terrains, scene: &Scene, camera: &Query<(&Camera, &GlobalTr
     hits.min_by(|a, b| a.3.total_cmp(&b.3)).map(|(entity, asset, local, _)| (entity, asset, local))
 }
 
-/// `[` e `]` cambiano il raggio, Esc lascia lo strumento: il pannello Landscape
-/// legge lo strumento dal gioco e si adegua.
+/// `[` and `]` change the radius, Esc leaves the tool: the Landscape panel
+/// reads the tool from the game and adapts.
 fn shortcuts(tool: &mut TerrainTool, keys: &ButtonInput<KeyCode>) {
     if keys.just_pressed(KeyCode::Escape) {
         tool.brush = None;
@@ -291,7 +291,7 @@ fn paint(
     }
     let Some(mut active) = tool.active.take() else { return };
 
-    // Finita: tasto lasciato, strumento spento o terreno sparito.
+    // Finished: button released, tool off or terrain gone.
     let alive = scene.contains(active.entity) && terrains.get(&active.asset).is_some();
     if let Some(brush) = &brush
         && pressed
@@ -323,14 +323,14 @@ fn paint(
     }
 }
 
-/// Il riempimento del cerchio: un disco steso sul terreno, visto solo dalla
-/// camera dell'editor.
+/// The fill of the circle: a disc laid over the terrain, seen only by the
+/// editor camera.
 struct Fill {
     entity: Entity,
     mesh: Handle<Mesh>,
 }
 
-/// I vertici del disco: il centro e poi gli anelli, dal più interno.
+/// The vertices of the disc: the centre and then the rings, from the innermost.
 fn fill_mesh() -> Mesh {
     let count = (1 + FILL_RINGS * SEGMENTS) as usize;
     let ring = |r: u32, s: u32| 1 + (r - 1) * SEGMENTS + s % SEGMENTS;
@@ -349,15 +349,15 @@ fn fill_mesh() -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// L'opacità del riempimento a `t` del raggio (0 al centro, 1 al bordo): dice
-/// la forza, e nella sfumatura cala verso il bordo.
+/// The opacity of the fill at `t` of the radius (0 at the centre, 1 at the edge): it says
+/// the strength, and in the falloff it decreases towards the edge.
 fn fill_alpha(strength: f32, falloff: f32, t: f32) -> f32 {
     let base = FILL_ALPHA.0 + (FILL_ALPHA.1 - FILL_ALPHA.0) * strength.clamp(0.0, 1.0);
     let inner = 1.0 - falloff.clamp(0.0, 1.0);
     if t <= inner || inner >= 1.0 { base } else { base * (1.0 - 0.75 * (t - inner) / (1.0 - inner)) }
 }
 
-/// I cerchi del pennello, stesi sul terreno, e il riempimento della forza.
+/// The brush circles, laid over the terrain, and the strength fill.
 #[allow(clippy::too_many_arguments)]
 fn preview(
     tool: Res<TerrainTool>,
@@ -414,7 +414,7 @@ fn preview(
         circle(brush.radius * (1.0 - brush.falloff), color.with_alpha(0.45));
     }
 
-    // Il riempimento: più è opaco, più il pennello è forte.
+    // The fill: the more opaque, the stronger the brush.
     let fill = fill.get_or_insert_with(|| {
         let mesh = meshes.add(fill_mesh());
         let material = materials.add(StandardMaterial {
@@ -449,7 +449,7 @@ fn preview(
         let mut positions = Vec::with_capacity((1 + FILL_RINGS * SEGMENTS) as usize);
         let mut colors = Vec::with_capacity(positions.capacity());
         let mut vertex = |local: Vec2, t: f32| {
-            // Fuori dal terreno il disco non si vede.
+            // Outside the terrain the disc is not seen.
             let (height, alpha) = match state.height_at(local) {
                 Some(height) => (height, fill_alpha(brush.strength, brush.falloff, t)),
                 None => (point.z, 0.0),
@@ -467,7 +467,7 @@ fn preview(
         mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
     }
-    // La rampa: da dove parte a dove arriva, larga come il pennello.
+    // The ramp: from where it starts to where it ends, as wide as the brush.
     if let Some(active) = tool.active.as_ref().filter(|_| brush.tool == Tool::Ramp) {
         let side = ground(point - active.start).normalize_or_zero().perp() * brush.radius;
         for offset in [Vec2::ZERO, side, -side] {
@@ -481,7 +481,7 @@ fn preview(
 mod fill_tests {
     use super::*;
 
-    /// Il sistema dell'anteprima non chiede due volte la stessa risorsa (B0002 all'avvio).
+    /// The preview system does not ask for the same resource twice (B0002 at start).
     #[test]
     fn the_preview_system_has_no_access_conflicts() {
         let mut system = IntoSystem::into_system(preview);
@@ -492,7 +492,7 @@ mod fill_tests {
     fn the_fill_says_the_strength_without_hiding_the_lines() {
         assert!((fill_alpha(0.0, 0.5, 0.0) - FILL_ALPHA.0).abs() < 1e-6);
         assert!((fill_alpha(1.0, 0.5, 0.0) - FILL_ALPHA.1).abs() < 1e-6);
-        // Nella sfumatura cala verso il bordo, senza sparire.
+        // In the falloff it decreases towards the edge, without disappearing.
         assert!(fill_alpha(1.0, 0.5, 1.0) < fill_alpha(1.0, 0.5, 0.5));
         assert!(fill_alpha(1.0, 0.5, 1.0) > 0.0);
         assert_eq!(fill_alpha(0.7, 0.0, 1.0), fill_alpha(0.7, 0.0, 0.0));

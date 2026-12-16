@@ -1,19 +1,19 @@
-//! IK a due ossa e look-at, dopo l'animazione e prima della propagazione dei
-//! transform: modificano le rotazioni locali delle ossa animate.
+//! Two-bone IK and look-at, after the animation and before the propagation of
+//! transforms: they modify the local rotations of the animated bones.
 //!
-//! Le posizioni globali delle ossa si ricostruiscono dai `Transform` locali
-//! appena scritti dall'animazione, partendo dal `GlobalTransform` del
-//! genitore dell'entità animata (del frame prima: di solito fermo).
+//! The global positions of the bones are rebuilt from the local `Transform`s
+//! just written by the animation, starting from the `GlobalTransform` of the
+//! animated entity's parent (from the previous frame: usually still).
 //!
-//! Le entità si risolvono in parallelo: ogni scheletro appartiene a una sola
-//! entità animata, quindi i task non toccano mai le stesse ossa.
+//! Entities are solved in parallel: each skeleton belongs to a single
+//! animated entity, so tasks never touch the same bones.
 
 use crate::animator::AnimatorRuntime;
 use bevy::ecs::entity::Entity;
 use bevy::prelude::*;
 use oxide_axes::{BACK, FORWARD};
 
-/// Catene a due ossa (braccio, gamba) che raggiungono un punto.
+/// Two-bone chains (arm, leg) that reach a point.
 #[derive(Component, Reflect, Clone, Debug, Default)]
 #[reflect(Component, Default, Clone)]
 pub struct TwoBoneIk {
@@ -23,11 +23,11 @@ pub struct TwoBoneIk {
 #[derive(Reflect, Clone, Debug)]
 pub struct IkChain {
     pub enabled: bool,
-    /// Primo osso (spalla/coscia), osso di mezzo (gomito/ginocchio), punta.
+    /// First bone (shoulder/thigh), middle bone (elbow/knee), tip.
     pub root: String,
     pub mid: String,
     pub tip: String,
-    /// Bersaglio: un'entità, oppure `point` nel mondo.
+    /// Target: an entity, or `point` in the world.
     pub target: Option<Entity>,
     pub point: Vec3,
     /// Where the middle joint bends to: a point in the world, or with
@@ -35,10 +35,10 @@ pub struct IkChain {
     /// entity: backwards (-X) for an elbow, forwards (+X) for a knee.
     pub pole: Vec3,
     pub pole_local: bool,
-    /// 0 = animazione, 1 = tutto IK.
+    /// 0 = animation, 1 = all IK.
     pub weight: f32,
-    /// La punta tiene la rotazione nel mondo dell'animazione (per esempio il
-    /// piede resta orientato com'era).
+    /// The tip keeps the animation's rotation in the world (for example the
+    /// foot stays oriented as it was).
     pub keep_tip_rotation: bool,
 }
 
@@ -59,27 +59,27 @@ impl Default for IkChain {
     }
 }
 
-/// Testa (e collo, schiena) che si girano verso un punto.
+/// Head (and neck, back) that turn towards a point.
 #[derive(Component, Reflect, Clone, Debug)]
 #[reflect(Component, Default, Clone)]
 pub struct LookAt {
     pub enabled: bool,
     #[entities]
     pub target: Option<Entity>,
-    /// Punto nel mondo se non c'è un'entità bersaglio.
+    /// Point in the world if there is no target entity.
     pub point: Vec3,
-    /// Altezza aggiunta al bersaglio (guardare la testa, non i piedi).
+    /// Height added to the target (look at the head, not the feet).
     pub target_offset: Vec3,
-    /// Ossa dalla radice alla testa con la parte di rotazione di ciascuna
-    /// (la somma di solito è 1).
+    /// Bones from the root to the head with the rotation share of each
+    /// (the sum is usually 1).
     pub bones: Vec<(String, f32)>,
     pub weight: f32,
-    /// Angolo massimo rispetto alla direzione del corpo (gradi).
+    /// Maximum angle relative to the body's direction (degrees).
     pub max_angle: f32,
     /// The front of the character in the space of the animated entity (+X for
     /// a model as it is imported).
     pub forward: Vec3,
-    /// Secondi per seguire un cambio di bersaglio o di peso.
+    /// Seconds to follow a change of target or of weight.
     pub smoothing: f32,
     #[reflect(ignore)]
     pub current: Option<Vec3>,
@@ -105,9 +105,9 @@ impl Default for LookAt {
     }
 }
 
-/// Soluzione analitica: le rotazioni nel mondo da aggiungere a radice e osso
-/// di mezzo perché la punta arrivi su `target` (o il più vicino possibile),
-/// con il ginocchio/gomito verso `pole`.
+/// Analytic solution: the rotations in the world to add to the root and middle
+/// bone so that the tip reaches `target` (or as close as possible),
+/// with the knee/elbow towards `pole`.
 pub fn solve_two_bone(a: Vec3, b: Vec3, c: Vec3, target: Vec3, pole: Vec3) -> (Quat, Quat) {
     let l1 = (b - a).length();
     let l2 = (c - b).length();
@@ -117,25 +117,25 @@ pub fn solve_two_bone(a: Vec3, b: Vec3, c: Vec3, target: Vec3, pole: Vec3) -> (Q
     let to_target = target - a;
     let dist = to_target.length().clamp((l1 - l2).abs() + 1e-4, l1 + l2 - 1e-4);
     let dir = to_target.normalize_or(c - a);
-    // Piano di piegatura: radice, bersaglio e polo.
+    // Bending plane: root, target and pole.
     let mut bend = (pole - a) - dir * (pole - a).dot(dir);
     if bend.length_squared() < 1e-10 {
         bend = (b - a) - dir * (b - a).dot(dir);
     }
     let bend = bend.normalize_or(dir.any_orthonormal_vector());
-    // Teorema del coseno: angolo alla radice fra la direzione del bersaglio e il primo osso.
+    // Law of cosines: angle at the root between the target direction and the first bone.
     let cos_a = ((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)).clamp(-1.0, 1.0);
     let sin_a = (1.0 - cos_a * cos_a).sqrt();
     let new_b = a + (dir * cos_a + bend * sin_a) * l1;
     let new_c = a + dir * dist;
     let r_root = Quat::from_rotation_arc((b - a).normalize(), (new_b - a).normalize());
-    // Dopo la radice, la punta sta qui; l'osso di mezzo la porta sul bersaglio.
+    // After the root, the tip is here; the middle bone brings it to the target.
     let c1 = a + r_root * (c - a);
     let r_mid = Quat::from_rotation_arc((c1 - new_b).normalize(), (new_c - new_b).normalize());
     (r_root, r_mid)
 }
 
-/// Trasformazione globale di un'entità ricostruita dai `Transform` locali.
+/// Global transform of an entity rebuilt from the local `Transform`s.
 pub(crate) fn global_of(entity: Entity, transforms: &Query<&mut Transform>, parents: &Query<&ChildOf>, globals: &Query<&GlobalTransform>, stop: Entity) -> Option<Transform> {
     let mut chain = Vec::new();
     let mut cursor = entity;
@@ -154,7 +154,7 @@ pub(crate) fn global_of(entity: Entity, transforms: &Query<&mut Transform>, pare
     Some(global)
 }
 
-/// IK e look-at di tutte le entità animate.
+/// IK and look-at of all animated entities.
 pub(crate) fn solve_ik(
     time: Res<Time>,
     mut animators: Query<(Entity, &AnimatorRuntime, Option<&TwoBoneIk>, Option<&mut LookAt>)>,
@@ -166,10 +166,10 @@ pub(crate) fn solve_ik(
     animators.par_iter_mut().for_each(|(entity, runtime, ik, look)| {
         let Some(compiled) = &runtime.compiled else { return };
         let bone = |name: &str| compiled.skeleton.index(name).and_then(|i| runtime.bones.get(i).copied().flatten());
-        // SAFETY: ogni osso appartiene a un solo scheletro, e ogni scheletro a
-        // una sola entità animata (un `DrivenBy` per `AnimationPlayer`): i task
-        // in parallelo scrivono `Transform` disgiunti. Le letture risalgono
-        // agli antenati dell'entità animata, che nessun task scrive.
+        // SAFETY: each bone belongs to a single skeleton, and each skeleton to
+        // a single animated entity (one `DrivenBy` per `AnimationPlayer`): the
+        // parallel tasks write disjoint `Transform`s. Reads go up
+        // to the ancestors of the animated entity, which no task writes.
         let transforms: &Query<&mut Transform> = &transforms;
         let get = |e: Entity| -> Option<Mut<Transform>> { unsafe { transforms.get_unchecked(e).ok() } };
         let target_point = |target: Option<Entity>, point: Vec3| target.and_then(|t| globals.get(t).ok()).map(GlobalTransform::translation).unwrap_or(point);
@@ -226,12 +226,12 @@ pub(crate) fn solve_ik(
             look.current = Some(smoothed);
             let forward = (body.rotation * look.forward).normalize_or(FORWARD);
             let wanted = (smoothed - head_global.translation).normalize_or(forward);
-            // Limite d'angolo rispetto al davanti del corpo.
+            // Angle limit relative to the front of the body.
             let max = look.max_angle.to_radians();
             let angle = forward.angle_between(wanted);
             let wanted = if angle > max { forward.slerp(wanted, max / angle) } else { wanted };
             let total = Quat::IDENTITY.slerp(Quat::from_rotation_arc(forward, wanted), look.current_weight);
-            // Ogni osso prende la sua parte, nel mondo, sopra quella dei genitori.
+            // Each bone takes its share, in the world, on top of its parents'.
             let mut applied = Quat::IDENTITY;
             for (e, share) in bones {
                 let Some(g) = global_of(e, transforms, &parents, &globals, entity) else { continue };
@@ -254,7 +254,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn due_ossa_raggiungono_il_bersaglio() {
+    fn two_bones_reach_the_target() {
         let a = Vec3::new(0.0, 0.0, 1.0);
         let b = Vec3::new(0.0, 0.0, 0.55);
         let c = Vec3::new(0.0, 0.0, 0.1);

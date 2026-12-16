@@ -1,20 +1,20 @@
-//! Pesi dei blend space.
+//! Blend space weights.
 //!
-//! - 1D: i punti ordinati sull'asse; un valore fra due punti pesa i due
-//!   vicini linearmente, fuori dall'intervallo vale il punto all'estremo.
-//! - 2D: triangolazione di Delaunay dei punti (Bowyer–Watson, i blend space
-//!   hanno pochi punti) e pesi baricentrici nel triangolo che contiene il
-//!   valore. Fuori dall'inviluppo convesso vale il punto più vicino sul bordo
-//!   (interpolato sul lato). Con meno di tre punti, o punti allineati, si
-//!   ricade sull'interpolazione lungo la retta.
+//! - 1D: points sorted on the axis; a value between two points weighs the two
+//!   neighbours linearly, outside the range it is the endpoint.
+//! - 2D: Delaunay triangulation of the points (Bowyer–Watson, blend spaces
+//!   have few points) and barycentric weights in the triangle that contains
+//!   the value. Outside the convex hull it is the nearest point on the border
+//!   (interpolated on the edge). With fewer than three points, or collinear
+//!   points, it falls back to interpolation along the line.
 
 use bevy::math::Vec2;
 use smallvec::SmallVec;
 
-/// (indice del punto, peso), pesi non nulli che sommano a 1.
+/// (point index, weight), non-zero weights that sum to 1.
 pub type Weights = SmallVec<[(usize, f32); 4]>;
 
-/// Blend space 1D: `positions` in ordine qualsiasi.
+/// 1D blend space: `positions` in any order.
 pub fn weights_1d(positions: &[f32], x: f32) -> Weights {
     let mut out = Weights::new();
     if positions.is_empty() {
@@ -53,14 +53,14 @@ fn push(out: &mut Weights, index: usize, weight: f32) {
     }
 }
 
-/// Blend space 2D già triangolato.
+/// Already triangulated 2D blend space.
 #[derive(Clone, Debug, Default)]
 pub struct BlendSpace2D {
     pub points: Vec<Vec2>,
-    /// Triangoli (indici dei punti), in senso antiorario.
+    /// Triangles (point indices), counter-clockwise.
     pub triangles: Vec<[usize; 3]>,
-    /// Lati del bordo (usati da un solo triangolo), o la retta dei punti
-    /// allineati.
+    /// Border edges (used by a single triangle), or the line of collinear
+    /// points.
     pub hull: Vec<[usize; 2]>,
 }
 
@@ -96,7 +96,7 @@ impl BlendSpace2D {
                 return out;
             }
         }
-        // Fuori: il punto più vicino sui lati del bordo.
+        // Outside: the nearest point on the border edges.
         let mut best: Option<(f32, usize, usize, f32)> = None;
         for &[i, j] in &self.hull {
             let (a, b) = (self.points[i], self.points[j]);
@@ -116,7 +116,7 @@ impl BlendSpace2D {
                 }
             }
             None => {
-                // Punti tutti coincidenti.
+                // All points coincide.
                 out.push((0, 1.0));
             }
         }
@@ -141,7 +141,7 @@ fn cross(o: Vec2, a: Vec2, b: Vec2) -> f32 {
     (a - o).perp_dot(b - o)
 }
 
-/// Bowyer–Watson. Vuoto se i punti sono meno di tre o tutti allineati.
+/// Bowyer–Watson. Empty if there are fewer than three points or all are collinear.
 fn delaunay(points: &[Vec2]) -> Vec<[usize; 3]> {
     let n = points.len();
     if n < 3 {
@@ -150,7 +150,7 @@ fn delaunay(points: &[Vec2]) -> Vec<[usize; 3]> {
     let (min, max) = points.iter().fold((Vec2::splat(f32::MAX), Vec2::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
     let size = (max - min).max_element().max(1e-3);
     let mid = (min + max) * 0.5;
-    // Super-triangolo che contiene tutto, con margine.
+    // Super-triangle that contains everything, with a margin.
     let mut verts: Vec<Vec2> = points.to_vec();
     verts.push(mid + Vec2::new(-20.0 * size, -20.0 * size));
     verts.push(mid + Vec2::new(20.0 * size, -20.0 * size));
@@ -164,7 +164,7 @@ fn delaunay(points: &[Vec2]) -> Vec<[usize; 3]> {
                 bad.push(t);
             }
         }
-        // Bordo del buco: lati dei triangoli cattivi non condivisi fra loro.
+        // Border of the hole: edges of the bad triangles not shared among them.
         let mut edges: Vec<[usize; 2]> = Vec::new();
         for &t in &bad {
             let tri = tris[t];
@@ -192,7 +192,7 @@ fn delaunay(points: &[Vec2]) -> Vec<[usize; 3]> {
 }
 
 fn in_circumcircle(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> bool {
-    // Con a, b, c antiorari il determinante è positivo dentro il cerchio.
+    // With a, b, c counter-clockwise the determinant is positive inside the circle.
     let (a, b, c) = if cross(a, b, c) < 0.0 { (b, a, c) } else { (a, b, c) };
     let (ax, ay) = ((a.x - p.x) as f64, (a.y - p.y) as f64);
     let (bx, by) = ((b.x - p.x) as f64, (b.y - p.y) as f64);
@@ -213,7 +213,7 @@ fn hull_edges(tris: &[[usize; 3]]) -> Vec<[usize; 2]> {
     out
 }
 
-/// Punti allineati (o due): la catena in ordine lungo la direzione principale.
+/// Collinear points (or two): the chain in order along the main direction.
 fn collinear_chain(points: &[Vec2]) -> Vec<[usize; 2]> {
     if points.len() < 2 {
         return Vec::new();
@@ -234,19 +234,19 @@ mod tests {
     }
 
     #[test]
-    fn uno_d_interpola_e_satura() {
+    fn one_d_interpolates_and_saturates() {
         let pos = [0.0, 1.0, 3.5, 6.0];
         let w = weights_1d(&pos, 2.25);
         assert!((weight_of(&w, 1) - 0.5).abs() < 1e-5 && (weight_of(&w, 2) - 0.5).abs() < 1e-5);
         assert_eq!(weights_1d(&pos, -3.0).as_slice(), &[(0, 1.0)]);
         assert_eq!(weights_1d(&pos, 10.0).as_slice(), &[(3, 1.0)]);
-        // Punti fuori ordine.
+        // Points out of order.
         let w = weights_1d(&[3.0, 0.0], 0.75);
         assert!((weight_of(&w, 1) - 0.75).abs() < 1e-5);
     }
 
     #[test]
-    fn due_d_quadrato_con_centro() {
+    fn two_d_square_with_centre() {
         let pts = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(-1.0, 0.0), Vec2::new(0.0, 1.0), Vec2::new(0.0, -1.0)];
         let space = BlendSpace2D::new(pts);
         assert_eq!(space.triangles.len(), 4, "{:?}", space.triangles);
@@ -257,7 +257,7 @@ mod tests {
         let w = space.weights(Vec2::new(0.25, 0.25));
         assert!((w.iter().map(|x| x.1).sum::<f32>() - 1.0).abs() < 1e-4);
         assert!((weight_of(&w, 1) - 0.25).abs() < 1e-4 && (weight_of(&w, 3) - 0.25).abs() < 1e-4, "{w:?}");
-        // Fuori dal rombo: il bordo più vicino.
+        // Outside the rhombus: the nearest border.
         let w = space.weights(Vec2::new(3.0, 0.0));
         assert!((weight_of(&w, 1) - 1.0).abs() < 1e-4, "{w:?}");
         let w = space.weights(Vec2::new(1.0, 1.0));
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn due_d_punti_allineati_e_pochi() {
+    fn two_d_collinear_and_few_points() {
         let space = BlendSpace2D::new(vec![Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(1.0, 0.0)]);
         assert!(space.triangles.is_empty());
         let w = space.weights(Vec2::new(1.5, 4.0));

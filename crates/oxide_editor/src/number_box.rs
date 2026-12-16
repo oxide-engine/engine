@@ -1,15 +1,15 @@
-//! Il campo numerico dell'editor, sul modello di quello di Unreal: si
-//! trascina a destra o a sinistra (Shift passo fine, Ctrl grosso), un click
-//! senza trascinare lo apre alla scrittura.
+//! The number field of the editor, modeled on Unreal's: it is
+//! dragged right or left (Shift fine step, Ctrl coarse), a click
+//! without dragging opens it for typing.
 //!
-//! Con un intervallo (min e max) dietro al numero c'è una barra bianca che si
-//! riempie: da sinistra, o dallo zero quando l'intervallo va sia sotto sia
-//! sopra lo zero. Trascinando, la barra segue il mouse. Gli angoli hanno un
-//! piccolo quadrante con la fetta dell'angolo.
+//! With a range (min and max) behind the number there is a white bar that
+//! fills up: from the left, or from zero when the range goes both below and
+//! above zero. While dragging, the bar follows the mouse. Angles have a
+//! small dial with the slice of the angle.
 //!
-//! Qui ci sono solo l'aspetto e i conti del trascinamento: lo stato (quale
-//! campo si trascina, la casella di testo) lo tiene chi ospita il campo
-//! (il pannello Details, `material::fields`).
+//! Only the look and the drag math are here: the state (which
+//! field is being dragged, the text box) is kept by whoever hosts the field
+//! (the Details panel, `material::fields`).
 
 use crate::ui;
 use gpui::{
@@ -19,27 +19,27 @@ use gpui::{
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Altezza dei campi di una riga di proprietà (numeri, testo, scelte).
+/// Height of the fields of a property row (numbers, text, choices).
 pub const FIELD_HEIGHT: f32 = 22.;
 pub const FIELD_RADIUS: f32 = 3.;
 pub const BORDER: u32 = 0x363636;
 const BORDER_HOVER: u32 = 0x5e5e5e;
-/// Pixel di movimento prima che un click diventi un trascinamento.
+/// Pixels of movement before a click becomes a drag.
 pub const SCRUB_THRESHOLD: f32 = 3.;
 
-/// Che cosa si disegna dietro o accanto al numero.
+/// What is drawn behind or next to the number.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Gauge {
     #[default]
     None,
-    /// Una barra fra `min` e `max`. `power` > 1 dà più spazio ai valori piccoli.
+    /// A bar between `min` and `max`. `power` > 1 gives more room to small values.
     Bar { min: f64, max: f64, power: f64 },
-    /// Un angolo in gradi: il quadrante con la fetta.
+    /// An angle in degrees: the dial with the slice.
     Angle,
 }
 
 impl Gauge {
-    /// La barra, se l'intervallo è completo e non vuoto.
+    /// The bar, if the range is complete and not empty.
     pub fn bar(min: Option<f64>, max: Option<f64>, power: f64) -> Self {
         match (min, max) {
             (Some(min), Some(max)) if min.is_finite() && max.is_finite() && max > min => {
@@ -49,19 +49,19 @@ impl Gauge {
         }
     }
 
-    /// Dove sta `value` nella barra, da 0 a 1.
+    /// Where `value` is in the bar, from 0 to 1.
     pub fn position(self, value: f64) -> Option<f64> {
         let Gauge::Bar { min, max, power } = self else { return None };
         Some(((value - min) / (max - min)).clamp(0., 1.).powf(1. / power))
     }
 
-    /// Il valore nella posizione `t` della barra.
+    /// The value at position `t` of the bar.
     pub fn value_at(self, t: f64) -> Option<f64> {
         let Gauge::Bar { min, max, power } = self else { return None };
         Some(min + (max - min) * t.clamp(0., 1.).powf(power))
     }
 
-    /// Da dove parte il riempimento: lo zero, se sta dentro l'intervallo.
+    /// Where the fill starts: zero, if it is inside the range.
     fn origin(self) -> Option<f64> {
         match self {
             Gauge::Bar { min, max, .. } if min < 0. && max > 0. => self.position(0.),
@@ -71,27 +71,27 @@ impl Gauge {
     }
 }
 
-/// Come si mostra un campo.
+/// How a field is shown.
 pub struct NumberLook {
-    /// Il numero già scritto (vedi [`format`]).
+    /// The number already written (see [`format`]).
     pub text: SharedString,
     pub value: f64,
-    /// La lettera dell'asse (X, Y, Z, R…) o un'etichetta corta (Min, Max), col suo colore.
+    /// The axis letter (X, Y, Z, R…) or a short label (Min, Max), with its color.
     pub axis: Option<(SharedString, Hsla)>,
     pub gauge: Gauge,
-    /// L'unità, scritta in grigio dopo il numero ("°", "s", "%").
+    /// The unit, written in gray after the number ("°", "s", "%").
     pub unit: Option<SharedString>,
-    /// Il campo si sta trascinando.
+    /// The field is being dragged.
     pub active: bool,
 }
 
-/// Il numero da mostrare: i decimali che servono, almeno uno se non è intero
-/// (come Unreal: "1.0", "0.25", "-12.5"), senza il "-0".
+/// The number to show: the decimals that are needed, at least one if it is not an integer
+/// (like Unreal: "1.0", "0.25", "-12.5"), without the "-0".
 pub fn format(value: f64, integer: bool) -> String {
     format_with(value, if integer { 0 } else { 4 })
 }
 
-/// Come [`format`], con al più `decimals` decimali (0: un intero).
+/// Like [`format`], with at most `decimals` decimals (0: an integer).
 pub fn format_with(value: f64, decimals: usize) -> String {
     if !value.is_finite() {
         return value.to_string();
@@ -100,7 +100,7 @@ pub fn format_with(value: f64, decimals: usize) -> String {
         let rounded = value.round();
         return if rounded == 0. { "0".to_owned() } else { format!("{rounded}") };
     }
-    // Sopra mille i decimali sono rumore.
+    // Above a thousand the decimals are noise.
     let decimals = if value.abs() >= 100_000. { 1 } else if value.abs() >= 1000. { decimals.min(2) } else { decimals };
     let text = format!("{value:.decimals$}");
     let mut text = text.trim_end_matches('0').to_owned();
@@ -110,21 +110,21 @@ pub fn format_with(value: f64, decimals: usize) -> String {
     if text == "-0.0" { "0.0".to_owned() } else { text }
 }
 
-/// Il testo scritto dall'utente come numero: accetta la virgola decimale.
+/// The text written by the user as a number: accepts the decimal comma.
 pub fn parse(text: &str) -> Option<f64> {
     let text = text.trim().trim_end_matches('°').trim().replace(',', ".");
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
-/// Il campo. `on_press` riceve la pressione del mouse e la larghezza del
-/// campo in pixel: serve perché trascinando la barra segua il mouse.
+/// The field. `on_press` receives the mouse press and the width of the
+/// field in pixels: it is needed so the bar follows the mouse while dragging.
 pub fn number_box(id: impl Into<ElementId>, look: NumberLook, on_press: impl Fn(&MouseDownEvent, f32, &mut Window, &mut App) + 'static) -> Stateful<Div> {
     let measured = Rc::new(Cell::new(0f32));
     let measure = measured.clone();
     let NumberLook { text, value, axis, gauge, unit, active } = look;
 
-    // Il campo non taglia i figli (così la sua larghezza minima è quella del
-    // numero): la barra e la striscia hanno i loro angoli arrotondati.
+    // The field does not clip its children (so its minimum width is that of the
+    // number): the bar and the strip have their own rounded corners.
     let inner = px(FIELD_RADIUS - 1.);
     let fill = gauge.position(value).zip(gauge.origin()).map(|(at, origin)| {
         let (from, to) = if at < origin { (at, origin) } else { (origin, at) };
@@ -151,7 +151,7 @@ pub fn number_box(id: impl Into<ElementId>, look: NumberLook, on_press: impl Fn(
                     .bg(ui::with_alpha(0xffffff, if active { 1. } else { 0.78 })),
             )
     });
-    // Lo zero di una barra che va sia sotto sia sopra.
+    // The zero of a bar that goes both below and above.
     let zero = match gauge {
         Gauge::Bar { min, max, .. } if min < 0. && max > 0. => gauge.position(0.),
         _ => None,
@@ -160,8 +160,8 @@ pub fn number_box(id: impl Into<ElementId>, look: NumberLook, on_press: impl Fn(
     let dial = (gauge == Gauge::Angle).then(|| {
         canvas(|_, _, _| {}, move |bounds, _, window, _| paint_dial(bounds, value, window)).size(px(14.)).flex_none()
     });
-    // La striscia colorata a sinistra, come Unreal 5: per X, Y, Z (o R, G,
-    // B) basta il colore; le etichette più lunghe (Min, Max) si scrivono.
+    // The colored strip on the left, like Unreal 5: for X, Y, Z (or R, G,
+    // B) the color is enough; the longer labels (Min, Max) are written.
     let short = axis.as_ref().is_some_and(|(label, _)| label.chars().count() == 1);
     let strip = axis.as_ref().filter(|_| short).map(|(_, color)| div().absolute().left_0().top_0().bottom_0().w(px(3.)).rounded_l(inner).bg(*color));
     let letter = axis.filter(|(label, _)| label.chars().count() > 1).map(|(label, color)| div().flex_none().text_color(color).child(label));
@@ -207,8 +207,8 @@ pub fn number_box(id: impl Into<ElementId>, look: NumberLook, on_press: impl Fn(
         })
 }
 
-/// Il quadrante di un angolo: il cerchio, la fetta da 0° (a destra) verso
-/// l'alto per gli angoli positivi, verso il basso per i negativi, e la lancetta.
+/// The dial of an angle: the circle, the slice from 0° (on the right) toward
+/// the top for positive angles, toward the bottom for negative ones, and the hand.
 fn paint_dial(bounds: Bounds<Pixels>, degrees: f64, window: &mut Window) {
     let center = bounds.center();
     let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2. - 0.5;
@@ -240,33 +240,33 @@ fn paint_dial(bounds: Bounds<Pixels>, degrees: f64, window: &mut Window) {
     }
 }
 
-/// I parametri di un trascinamento, fissati alla pressione.
+/// The parameters of a drag, fixed at the press.
 #[derive(Clone, Copy, Debug)]
 pub struct DragSpec {
     pub start: f64,
-    /// Larghezza del campo in pixel (per la barra).
+    /// Width of the field in pixels (for the bar).
     pub width: f32,
     pub gauge: Gauge,
-    /// Di quanto cambia il valore per pixel, senza barra.
+    /// How much the value changes per pixel, without a bar.
     pub step: f64,
     pub min: Option<f64>,
     pub max: Option<f64>,
-    /// Il valore va a multipli di `snap`.
+    /// The value goes in multiples of `snap`.
     pub snap: Option<f64>,
     pub integer: bool,
 }
 
-/// Il passo per pixel di un campo senza barra: più piccolo per i valori piccoli.
+/// The step per pixel of a field without a bar: smaller for small values.
 pub fn free_step(start: f64) -> f64 {
     10f64.powf(start.abs().max(1.).log10().floor() - 2.)
 }
 
-/// Il valore dopo `dx` pixel di trascinamento.
+/// The value after `dx` pixels of dragging.
 pub fn dragged(spec: &DragSpec, dx: f32, modifiers: &Modifiers) -> f64 {
     let fine = if modifiers.shift { 0.1 } else { 1. };
     let coarse = if modifiers.control { 10. } else { 1. };
-    // Con la barra il trascinamento la segue, finché il valore ci sta dentro
-    // (un numero scritto oltre il massimo si trascina come gli altri).
+    // With the bar the drag follows it, as long as the value fits inside it
+    // (a number written beyond the maximum is dragged like the others).
     let along_bar = match spec.gauge {
         Gauge::Bar { min, max, .. } if spec.width > 8. && (min..=max).contains(&spec.start) => {
             let start = spec.gauge.position(spec.start).unwrap_or(0.);
@@ -276,7 +276,7 @@ pub fn dragged(spec: &DragSpec, dx: f32, modifiers: &Modifiers) -> f64 {
     };
     let mut value = along_bar.unwrap_or_else(|| spec.start + f64::from(dx) * spec.step * fine * coarse);
     if along_bar.is_some() && spec.snap.is_none() {
-        // Lungo la barra ogni pixel vale tanto: tre cifre significative bastano.
+        // Along the bar every pixel is worth a lot: three significant digits are enough.
         let digits = match value.abs() {
             x if x < 1. => 1000.,
             x if x < 10. => 100.,
@@ -298,11 +298,11 @@ pub fn dragged(spec: &DragSpec, dx: f32, modifiers: &Modifiers) -> f64 {
     if let Some(max) = spec.max {
         value = value.min(max);
     }
-    // Niente code di cifre nei file.
+    // No trailing digits in the files.
     if value.abs() < 1e6 { (value * 10_000.).round() / 10_000. } else { value.round() }
 }
 
-/// Un campo di sola lettura con lo stesso aspetto (per i valori calcolati).
+/// A read-only field with the same look (for computed values).
 pub fn read_only(text: impl Into<SharedString>) -> AnyElement {
     div()
         .flex_1()
@@ -359,7 +359,7 @@ mod tests {
         let none = Modifiers::default();
         assert_eq!(dragged(&spec(5., bar), 10., &none), 6.);
         assert_eq!(dragged(&spec(5., bar), 500., &none), 10.);
-        // Oltre il massimo (scritto a mano) si trascina col passo libero.
+        // Beyond the maximum (written by hand) it is dragged with the free step.
         assert_eq!(dragged(&spec(20., bar), 100., &none), 21.);
         let snapped = DragSpec { snap: Some(0.5), min: Some(0.), ..spec(5., bar) };
         assert_eq!(dragged(&snapped, 7., &none), 5.5);

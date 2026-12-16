@@ -1,37 +1,37 @@
-//! Gerarchia di culling sopra i cluster (spec §3.4): un albero a 4 figli per
-//! ogni livello del DAG, più un albero sopra le radici dei livelli.
+//! Culling hierarchy above the clusters (spec §3.4): a tree with 4 children per
+//! each level of the DAG, plus a tree above the roots of the levels.
 //!
-//! Ogni slot conserva box, sfera e gli estremi degli errori del sottoalbero,
-//! così la traversata scarta interi rami che sono già troppo dettagliati o
-//! fuori vista. I cluster vengono riordinati perché ogni foglia della
-//! gerarchia ne indichi un intervallo contiguo.
+//! Each slot keeps the box, the sphere and the extremes of the errors of the subtree,
+//! so the traversal discards whole branches that are already too detailed or
+//! out of view. The clusters are reordered so that each leaf of the
+//! hierarchy indicates a contiguous range of them.
 
 use glam::Vec3;
 
 use super::dag::{Cluster, Dag, NO_GROUP};
 use super::math::{Aabb, Sphere};
 
-/// Figli per nodo.
+/// Children per node.
 pub const FANOUT: usize = 4;
-/// Al più tanti cluster in una foglia della gerarchia: una foglia sta in una
-/// pagina sola, e 24 cluster pieni stanno in 128 KiB.
+/// At most this many clusters in a leaf of the hierarchy: a leaf fits in a
+/// single page, and 24 full clusters fit in 128 KiB.
 pub const MAX_LEAF_CLUSTERS: usize = 24;
 
-/// A cosa punta uno slot.
+/// What a slot points to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChildRef {
     Empty,
     Node(u32),
-    /// Intervallo di cluster nell'ordine di [`Hierarchy::clusters`].
+    /// Range of clusters in the order of [`Hierarchy::clusters`].
     Clusters { start: u32, count: u32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Slot {
     pub aabb: Aabb,
-    /// Contiene le sfere LOD dei cluster del sottoalbero.
+    /// Contains the LOD spheres of the clusters of the subtree.
     pub lod_sphere: Sphere,
-    /// Contiene le sfere dei genitori dei cluster del sottoalbero.
+    /// Contains the spheres of the parents of the clusters of the subtree.
     pub parent_sphere: Sphere,
     pub min_error: f32,
     pub max_parent_error: f32,
@@ -83,12 +83,12 @@ pub struct Node {
 
 #[derive(Clone, Debug)]
 pub struct Hierarchy {
-    /// Nodi; la radice è [`Hierarchy::root_node`].
+    /// Nodes; the root is [`Hierarchy::root_node`].
     pub nodes: Vec<Node>,
-    /// Cluster del DAG nell'ordine delle foglie della gerarchia.
+    /// Clusters of the DAG in the order of the leaves of the hierarchy.
     pub clusters: Vec<u32>,
-    /// Slot che descrive la radice (box ed errori di tutta la mesh); punta
-    /// sempre a un nodo.
+    /// Slot that describes the root (box and errors of the whole mesh); it always
+    /// points to a node.
     pub root: Slot,
 }
 
@@ -100,7 +100,7 @@ impl Hierarchy {
         }
     }
 
-    /// Profondità massima: quante passate servono alla traversata livello per livello.
+    /// Maximum depth: how many passes the level-by-level traversal needs.
     pub fn depth(&self) -> u32 {
         fn walk(h: &Hierarchy, node: u32) -> u32 {
             1 + h.nodes[node as usize]
@@ -117,24 +117,24 @@ impl Hierarchy {
     }
 }
 
-/// Elemento da organizzare in albero: un insieme di cluster già piazzato o un nodo.
+/// Item to organize into a tree: an already placed set of clusters or a node.
 #[derive(Clone, Copy)]
 struct Item {
     slot: Slot,
     key: u32,
 }
 
-/// Costruisce la gerarchia del DAG.
+/// Builds the hierarchy of the DAG.
 pub fn build(dag: &Dag) -> Hierarchy {
-    // Insiemi di cluster per le foglie: i genitori prodotti dallo stesso
-    // gruppo (condividono errore e sfera), per le foglie del DAG il gruppo di
-    // cui sono figli. L'ordine segue l'indice del cluster, quindi è deterministico.
+    // Sets of clusters for the leaves: the parents produced by the same
+    // group (they share error and sphere), for the leaves of the DAG the group
+    // they are children of. The order follows the cluster index, so it is deterministic.
     let max_level = dag.clusters.iter().map(|c| c.level).max().unwrap_or(0);
     let mut sets_per_level: Vec<Vec<Vec<u32>>> = vec![Vec::new(); max_level as usize + 1];
     {
         let mut by_key: std::collections::BTreeMap<(u32, u32, u32), Vec<u32>> = Default::default();
         for (i, c) in dag.clusters.iter().enumerate() {
-            // Le radici stanno in insiemi propri: finiscono nelle pagine radice.
+            // The roots stay in sets of their own: they end up in the root pages.
             let key = if c.group == NO_GROUP {
                 (c.level, 0, c.generating_group)
             } else if c.generating_group != NO_GROUP {
@@ -153,8 +153,8 @@ pub fn build(dag: &Dag) -> Hierarchy {
 
     let mut hierarchy = Hierarchy { nodes: Vec::new(), clusters: Vec::new(), root: Slot::EMPTY };
 
-    // Dal livello più grossolano al più fine: i cluster grossolani stanno
-    // all'inizio, come serviranno alle pagine radice.
+    // From the coarsest level to the finest: the coarse clusters sit
+    // at the start, as the root pages will need them.
     let mut level_roots = Vec::new();
     for sets in sets_per_level.iter().rev() {
         if sets.is_empty() {
@@ -179,8 +179,8 @@ pub fn build(dag: &Dag) -> Hierarchy {
     hierarchy
 }
 
-/// Albero a 4 figli sugli elementi: divide a metà lungo l'asse più lungo dei
-/// centri, due volte, e ricorre. Restituisce lo slot che descrive il sottoalbero.
+/// 4-child tree over the items: splits in half along the longest axis of the
+/// centers, twice, and recurses. Returns the slot that describes the subtree.
 fn build_tree(h: &mut Hierarchy, items: &mut [Item]) -> Slot {
     if items.len() == 1 && matches!(items[0].slot.child, ChildRef::Node(_)) {
         return items[0].slot;

@@ -1,4 +1,4 @@
-//! Albero sintattico astratto (AST) di Tarsia con span su ogni nodo e nodi `Error` per recovery IDE.
+//! Abstract syntax tree (AST) of Tarsia with a span on every node and `Error` nodes for IDE recovery.
 
 use crate::span::{FileId, Span};
 

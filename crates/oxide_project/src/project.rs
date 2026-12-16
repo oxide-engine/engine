@@ -1,5 +1,5 @@
-//! Il file di progetto (`<Nome>.oxideprj`) e i percorsi standard di un
-//! progetto.
+//! The project file (`<Name>.oxideprj`) and the standard paths of a
+//! project.
 //!
 //! The project file is TOML with its own extension, like Unreal's
 //! `.uproject`: Windows opens it with the editor and gives it its icon.
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-/// L'estensione del file di progetto, senza punto.
+/// The extension of the project file, without the dot.
 pub const PROJECT_EXTENSION: &str = "oxideprj";
 
 /// The project file of a folder: the first `*.oxideprj` by name.
@@ -30,16 +30,16 @@ pub fn is_project_file(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case(PROJECT_EXTENSION))
 }
 
-/// Il nome del file di progetto per un progetto chiamato `name`: il nome
-/// senza i caratteri che Windows non accetta (`Gameplay Demo.oxideprj`).
+/// The project file name for a project called `name`: the name without the
+/// characters Windows does not accept (`Gameplay Demo.oxideprj`).
 pub fn project_file_name(name: &str) -> String {
     let clean: String = name.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).collect();
     let clean = clean.trim().trim_end_matches('.').trim();
     format!("{}.{PROJECT_EXTENSION}", if clean.is_empty() { "Project" } else { clean })
 }
-/// Console variables della macchina, relative alla radice del progetto.
+/// Console variables of the machine, relative to the project root.
 pub const USER_CVARS_FILE: &str = "Saved/cvars.toml";
-/// Cartella della cache locale. Si rigenera da `Content`, quindi va ignorata da git.
+/// Folder of the local cache. It is regenerated from `Content`, so git must ignore it.
 pub const CACHE_DIR: &str = ".oxide";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,27 +53,27 @@ pub struct ProjectConfig {
     pub package: PackageSection,
     #[serde(default, skip_serializing_if = "GameSection::is_empty")]
     pub game: GameSection,
-    /// Console variables del progetto (`[cvars]`), vedi
-    /// `docs/console-variables.md`. Chiavi con i punti fra virgolette
-    /// (`"r.patina.radiance_cache" = false`) o tabelle annidate (`[cvars.r.patina]`).
+    /// Console variables of the project (`[cvars]`), see
+    /// `docs/console-variables.md`. Keys with the dots in quotes
+    /// (`"r.patina.radiance_cache" = false`) or nested tables (`[cvars.r.patina]`).
     #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
     pub cvars: toml::Table,
 }
 
-/// Dove sta il crate del gioco. Senza `dir` si cerca un `Cargo.toml` nella
-/// radice del progetto, poi in `Source/*`.
+/// Where the game crate is. Without `dir`, a `Cargo.toml` is looked for in the
+/// project root, then in `Source/*`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GameSection {
-    /// Cartella del crate, relativa alla radice del progetto o assoluta.
+    /// Folder of the crate, relative to the project root or absolute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dir: Option<String>,
-    /// La configurazione con cui l'editor compila il gioco (`debug`,
-    /// `development`, `release`); senza, quella delle preferenze dell'editor.
+    /// The configuration the editor builds the game with (`debug`,
+    /// `development`, `release`); without it, the one from the editor preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<BuildConfiguration>,
-    /// Il livello (`.scn.ron` nel Content) con cui parte il gioco quando gira
-    /// da solo, distribuito o lanciato fuori dall'editor. Entra sempre nel
-    /// pacchetto, con ciò che usa.
+    /// The level (`.scn.ron` in Content) the game starts with when it runs
+    /// on its own, distributed or launched outside the editor. It always goes
+    /// into the package, with what it uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_level: Option<String>,
 }
@@ -84,17 +84,17 @@ impl GameSection {
     }
 }
 
-/// Come compilare il gioco, con i nomi delle configurazioni di Unreal.
+/// How to build the game, with the names of Unreal's configurations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuildConfiguration {
-    /// Profilo `dev`: il nostro codice a opt-level 1, veloce da ricompilare,
-    /// con tutte le verifiche.
+    /// `dev` profile: our code at opt-level 1, quick to rebuild,
+    /// with all the checks.
     Debug,
-    /// Profilo `development`: ottimizzato ma con build incrementale.
+    /// `development` profile: optimised but with incremental builds.
     #[default]
     Development,
-    /// Profilo `release`.
+    /// `release` profile.
     Release,
 }
 
@@ -121,7 +121,7 @@ impl BuildConfiguration {
         Self::ALL.into_iter().find(|config| config.key().eq_ignore_ascii_case(key))
     }
 
-    /// Il profilo cargo (`dev`, `development`, `release`).
+    /// The cargo profile (`dev`, `development`, `release`).
     pub fn cargo_profile(self) -> &'static str {
         match self {
             Self::Debug => "dev",
@@ -156,27 +156,27 @@ impl Default for ContentSection {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ImportSection {
-    /// Lato massimo delle texture processate. Le sorgenti restano intatte.
+    /// Maximum side of the processed textures. The sources stay untouched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_texture_size: Option<u32>,
-    /// Luci puntiformi per glTF oltre le quali l'import le accorpa in una
-    /// griglia (default 256).
+    /// Point lights per glTF beyond which the import merges them into a
+    /// grid (default 256).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_point_lights: Option<u32>,
-    /// Qualità della compressione BCn: `ultrafast`, `veryfast`, `fast`,
+    /// BCn compression quality: `ultrafast`, `veryfast`, `fast`,
     /// `basic` (default), `slow`, `veryslow`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<String>,
-    /// Passo della griglia delle posizioni di Facet, `2^-n` metri (default 14).
-    /// Una griglia unica per progetto evita crepe fra mesh adiacenti.
+    /// Step of the Facet position grid, `2^-n` metres (default 14).
+    /// A single grid per project avoids cracks between adjacent meshes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facet_position_precision: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PackageSection {
-    /// Asset radice del gioco distribuito, come percorsi in `Content`. Il
-    /// pacchetto contiene queste radici e la chiusura delle loro dipendenze.
+    /// Root assets of the distributed game, as paths in `Content`. The
+    /// package holds these roots and the closure of their dependencies.
     #[serde(default)]
     pub roots: Vec<String>,
     #[serde(default = "default_output")]
@@ -193,19 +193,19 @@ impl Default for PackageSection {
     }
 }
 
-/// Un progetto aperto: la cartella radice più la configurazione letta.
+/// An open project: the root folder plus the configuration read.
 #[derive(Clone, Debug)]
 pub struct Project {
     pub root: PathBuf,
-    /// Il file di progetto letto (e riscritto da [`Project::save`]).
+    /// The project file read (and rewritten by [`Project::save`]).
     pub file: PathBuf,
     pub config: ProjectConfig,
 }
 
 impl Project {
-    /// Crea un progetto nuovo in `root`. La cartella può già esistere (per
-    /// esempio con dei contenuti dentro), ma non deve avere già un file di
-    /// progetto.
+    /// Creates a new project in `root`. The folder may already exist (for
+    /// example with content in it), but it must not already have a project
+    /// file.
     pub fn create(root: &Path, name: &str) -> anyhow::Result<Self> {
         if project_file_in(root).is_some() {
             bail!("a project already exists in {}", root.display());
@@ -223,7 +223,7 @@ impl Project {
         let project = Self { root: root.to_owned(), file, config };
         project.save()?;
         std::fs::create_dir_all(project.content_dir())?;
-        // In coda a un `.gitignore` già presente (per esempio quello del template).
+        // Appended to an existing `.gitignore` (for example the template's).
         let ignore = root.join(".gitignore");
         let mut text = std::fs::read_to_string(&ignore).unwrap_or_default();
         for line in [format!("/{CACHE_DIR}/"), "/Build/".to_owned(), format!("/{USER_CVARS_FILE}")] {
@@ -239,8 +239,8 @@ impl Project {
         Ok(project)
     }
 
-    /// Apre il progetto che contiene `path`, risalendo le cartelle come fa
-    /// cargo. `path` può essere anche il file di progetto stesso.
+    /// Opens the project that contains `path`, walking up the folders as
+    /// cargo does. `path` may also be the project file itself.
     pub fn discover(path: &Path) -> anyhow::Result<Self> {
         let start = std::path::absolute(path)?;
         if start.is_file() && is_project_file(&start) {
@@ -254,13 +254,13 @@ impl Project {
         bail!("{} is not an Oxide project (there is no .{PROJECT_EXTENSION} file in it or in the folders above)", start.display())
     }
 
-    /// Apre il progetto della cartella `root`.
+    /// Opens the project of the folder `root`.
     pub fn open(root: &Path) -> anyhow::Result<Self> {
         let file = project_file_in(root).with_context(|| format!("{} has no .{PROJECT_EXTENSION} file", root.display()))?;
         Self::open_file(&file)
     }
 
-    /// Apre il progetto dal suo file (`.oxideprj`).
+    /// Opens the project from its file (`.oxideprj`).
     pub fn open_file(file: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
         let config: ProjectConfig = toml::from_str(&text).with_context(|| format!("invalid {}", file.display()))?;
@@ -285,7 +285,7 @@ impl Project {
         self.cache_dir().join("index.db")
     }
 
-    /// Cartella dei processati: blob indirizzati per contenuto più `manifest.json`.
+    /// Folder of the processed assets: blobs addressed by content plus `manifest.json`.
     pub fn imported_dir(&self) -> PathBuf {
         self.cache_dir().join("imported")
     }
@@ -294,29 +294,29 @@ impl Project {
         self.root.join(&self.config.package.output)
     }
 
-    /// Le catture del profiler (`Saved/Profiling`, come in Unreal).
+    /// The profiler captures (`Saved/Profiling`, as in Unreal).
     pub fn profiling_dir(&self) -> PathBuf {
         self.root.join("Saved").join("Profiling")
     }
 
-    /// Le console variables di questa macchina (`Saved/cvars.toml`): non si
-    /// versionano, il `.gitignore` del progetto le esclude.
+    /// The console variables of this machine (`Saved/cvars.toml`): not
+    /// versioned, the project's `.gitignore` excludes them.
     pub fn user_cvars_file(&self) -> PathBuf {
         self.root.join(USER_CVARS_FILE)
     }
 
-    /// Cartella delle miniature dell'editor (cache).
+    /// Folder of the editor thumbnails (cache).
     pub fn thumbnails_dir(&self) -> PathBuf {
         self.cache_dir().join("thumbnails")
     }
 
-    /// Il nome mostrato: quello del file di progetto.
+    /// The displayed name: the one in the project file.
     pub fn name(&self) -> &str {
         &self.config.project.name
     }
 
-    /// La cartella del crate del gioco: `[game] dir`, altrimenti la radice se
-    /// ha un `Cargo.toml`, altrimenti l'unico crate in `Source/`.
+    /// The folder of the game crate: `[game] dir`, otherwise the root if it
+    /// has a `Cargo.toml`, otherwise the only crate in `Source/`.
     pub fn game_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(dir) = &self.config.game.dir {
             let dir = self.root.join(dir);
@@ -377,7 +377,7 @@ name = \"X\"
         let created = Project::create(&root, "Demo").unwrap();
         assert_eq!(created.file, root.join("Demo.oxideprj"));
         assert!(Project::create(&root, "Other").is_err(), "one project per folder");
-        // Si apre dalla cartella, da una sottocartella e dal file.
+        // It opens from the folder, from a subfolder and from the file.
         std::fs::create_dir_all(root.join("Content/sub")).unwrap();
         assert_eq!(Project::discover(&root.join("Content/sub")).unwrap().name(), "Demo");
         assert_eq!(Project::discover(&root.join("Demo.oxideprj")).unwrap().root, root);

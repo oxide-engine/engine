@@ -1,11 +1,11 @@
-//! Luce della surface cache (cap. 04): diretta con ombre tracciate sul global
-//! SDF, radiosity a probe 4×4 con 16 raggi, composizione nella luce finale.
+//! Surface cache light (ch. 04): direct with shadows traced on the global
+//! SDF, radiosity with 4×4 probes and 16 rays, composition into the final light.
 //!
-//! Il lavoro è ammortizzato: ogni frame si aggiorna un lotto di tile 8×8 delle
-//! card catturate, a rotazione (R01-16 con un solo budget; la specifica usa un
-//! istogramma di priorità e budget separati per diretta e radiosity, vedi
-//! `docs/patina.md`). I rimbalzi multipli nascono da soli: la radiosity legge la
-//! luce finale del frame prima (R04-23).
+//! The work is amortized: every frame a batch of 8×8 tiles of the captured
+//! cards is updated, in rotation (R01-16 with a single budget; the specification uses a
+//! priority histogram and separate budgets for direct and radiosity, see
+//! `docs/patina.md`). Multiple bounces arise on their own: the radiosity reads the
+//! final light of the previous frame (R04-23).
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Exposure;
@@ -27,11 +27,11 @@ use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings, PatinaQuality};
 use super::surface_cache_gpu::{DIRECT_FORMAT, FINAL_FORMAT, INDIRECT_FORMAT, SurfaceCacheGpu};
 
-/// Tile aggiornate per frame: 1/32 di un atlas 2048² (`gi.Scene.DirectLighting.UpdateFactor`).
+/// Tiles updated per frame: 1/32 of a 2048² atlas (`gi.Scene.DirectLighting.UpdateFactor`).
 pub const TILES_PER_FRAME: usize = 2048;
-/// Frame di accumulo della radiosity (`gi.Scene.Radiosity.TemporalMaxFramesAccumulated`).
+/// Radiosity accumulation frames (`gi.Scene.Radiosity.TemporalMaxFramesAccumulated`).
 const RADIOSITY_FRAMES: u32 = 4;
-/// Luci al massimo nella cache (la specifica: 8 per tile, scelte per contributo).
+/// Maximum lights in the cache (the specification: 8 per tile, chosen by contribution).
 const MAX_LIGHTS: usize = 32;
 
 #[repr(C)]
@@ -44,9 +44,9 @@ pub struct GpuLight {
 }
 
 impl PatinaLights {
-    /// Firma della luce globale per la radiance cache (R06-16): numero e colore
-    /// delle luci, direzione delle direzionali, cielo. Le posizioni delle luci
-    /// locali non contano: una luce che si muove non svuota tutta la cache.
+    /// Signature of the global light for the radiance cache (R06-16): number and colour
+    /// of the lights, direction of the directional ones, sky. The positions of the local
+    /// lights do not matter: a light that moves does not empty the whole cache.
     pub fn global_key(&self, hasher: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
         self.lights.len().hash(hasher);
@@ -56,24 +56,24 @@ impl PatinaLights {
                 light.position.map(f32::to_bits).hash(hasher);
             }
         }
-        // Non `w`: il limite dei raggi segue l'esposizione, non la luce.
+        // Not `w`: the ray limit follows the exposure, not the light.
         self.sky[..3].iter().for_each(|v| v.to_bits().hash(hasher));
     }
 }
 
-/// Le luci della scena e il cielo, copiati nel render world.
+/// The lights of the scene and the sky, copied into the render world.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct PatinaLights {
     pub lights: Vec<GpuLight>,
-    /// Radianza del cielo (lineare); `w` è la radianza massima di un raggio.
+    /// Radiance of the sky (linear); `w` is the maximum radiance of a ray.
     pub sky: [f32; 4],
 }
 
-/// Radianza massima di un raggio della GI, contro le lucciole (R04-17, R07-09):
-/// 40 volte il bianco della camera, ma mai meno di una superficie bianca in
-/// pieno sole. Un limite fisso nelle unità della cache tagliava del 90% il
-/// rimbalzo di una parete al sole, e le ombre di Sponza restavano quasi nere.
+/// Maximum radiance of a GI ray, against fireflies (R04-17, R07-09):
+/// 40 times the camera white, but never less than a white surface in
+/// full sun. A fixed limit in cache units cut the bounce of a wall in the sun
+/// by 90%, and the shadows of Sponza stayed almost black.
 fn ray_radiance_limit(exposure: f32, sun_illuminance: f32) -> f32 {
     (40.0 / exposure.max(1e-9)).max(sun_illuminance / std::f32::consts::PI)
 }
@@ -118,11 +118,11 @@ fn gather_lights(
     if cameras.is_empty() {
         return;
     }
-    // Le luci delle anteprime degli asset stanno su layer loro: non sono scena.
+    // The lights of the asset previews are on their own layer: they are not scene.
     let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
     let mut lights = Vec::new();
     let global = settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    // Con il cielo del livello le nuvole sono quelle del suo meteo.
+    // With the level sky the clouds are those of its weather.
     let global = match layer.as_deref() {
         Some(layer) => crate::sky::layered(global, layer),
         None => global.map(std::borrow::Cow::Borrowed),
@@ -132,7 +132,7 @@ fn gather_lights(
         if !visible.get() || outside(layers) {
             continue;
         }
-        // Verso la luce: opposto alla direzione in cui la luce guarda.
+        // Towards the light: opposite to the direction the light looks in.
         let to_light = -transform.forward().as_vec3();
         let color = linear(light.color) * light.illuminance * clouds;
         lights.push(GpuLight {
@@ -147,7 +147,7 @@ fn gather_lights(
             continue;
         }
         let p = transform.translation();
-        // Lumen → candela, come Bevy (sorgente isotropa).
+        // Lumen → candela, like Bevy (isotropic source).
         let color = linear(light.color) * light.intensity / (4.0 * std::f32::consts::PI);
         lights.push(GpuLight {
             position: [p.x, p.y, p.z, 1.0],
@@ -171,7 +171,7 @@ fn gather_lights(
             spot: [cos_outer, 1.0 / (cos_inner - cos_outer).max(1e-4), 0.0, 0.0],
         });
     }
-    // Prima le direzionali, poi le più intense.
+    // Directional ones first, then the most intense.
     lights.sort_by(|a, b| {
         (a.position[3] > 0.5).cmp(&(b.position[3] > 0.5)).then(
             (b.color[0] + b.color[1] + b.color[2]).total_cmp(&(a.color[0] + a.color[1] + a.color[2])),
@@ -280,7 +280,7 @@ fn light_surface_cache(
     recorder: Option<Res<DiagnosticsRecorder>>,
 ) {
     let (Some(surface), Some(lights)) = (surface, lights) else { return };
-    // La luce della cache è una sola per tutte le viste: conta la più alta.
+    // The cache light is one for all views: the highest counts.
     let tiles_per_frame = match views.iter().map(|p| p.quality).max() {
         Some(PatinaQuality::Low) => TILES_PER_FRAME / 2,
         _ => TILES_PER_FRAME,
@@ -305,7 +305,7 @@ fn light_surface_cache(
     if sdf.tiles.is_empty() {
         return;
     }
-    // Lotto a rotazione sulle tile delle card catturate.
+    // Rotating batch over the tiles of the captured cards.
     if lighting.tiles_revision != sdf.tiles_revision {
         lighting.tiles_revision = sdf.tiles_revision;
         lighting.cursor %= sdf.tiles.len();
@@ -320,7 +320,7 @@ fn light_surface_cache(
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let params = GpuLightingParams {
         counts: [lights.lights.len() as u32, count as u32, lighting.frame, RADIOSITY_FRAMES],
-        // Bias delle ombre: un voxel della clipmap più fine del global SDF.
+        // Shadow bias: one voxel of the finest clipmap of the global SDF.
         values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
         sky: lights.sky,
     };
@@ -392,8 +392,8 @@ fn light_surface_cache(
     queue.submit([encoder.finish()]);
 }
 
-/// Le nuvole non hanno ombra nel GI: il sole cala della parte media che
-/// fermano. Con le ombre delle nuvole spente (`r.clouds.shadows` = 0) non cala.
+/// Clouds have no shadow in the GI: the sun is dimmed by the average part that
+/// they stop. With cloud shadows off (`r.clouds.shadows` = 0) it is not dimmed.
 fn sun_cloud_factor(settings: Option<&crate::settings::RenderSettings>, scalability: Option<&crate::scalability::RenderScalability>) -> f32 {
     if scalability.is_some_and(|scalability| !scalability.clouds.shadows) {
         return 1.0;
@@ -441,7 +441,7 @@ mod global_key_tests {
 
     #[test]
     fn the_ray_limit_never_cuts_the_bounce_of_the_sun() {
-        // Sole a 40.000 lux, esposizione di Bevy e quella di un interno buio.
+        // Sun at 40,000 lux, Bevy's exposure and that of a dark interior.
         for ev100 in [9.7, 5.0, 15.0] {
             let limit = ray_radiance_limit(Exposure { ev100 }.exposure(), 40_000.0);
             assert!(limit >= 40_000.0 / std::f32::consts::PI, "{ev100}: {limit}");
@@ -454,11 +454,11 @@ mod global_key_tests {
         let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
         let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0] };
         let reference = key(&base);
-        // Una luce locale che si muove: la cache resta.
+        // A local light that moves: the cache stays.
         let mut moved = base.clone();
         moved.lights[1].position[0] = 5.0;
         assert_eq!(key(&moved), reference);
-        // Colore, sole, cielo, luci accese o spente: la cache riparte.
+        // Colour, sun, sky, lights on or off: the cache restarts.
         let mut recolored = base.clone();
         recolored.lights[1].color[0] = 0.0;
         assert_ne!(key(&recolored), reference);

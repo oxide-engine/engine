@@ -1,7 +1,7 @@
-//! Landscape: creare, modellare e dipingere il terreno, come l'omonima
-//! modalità di Unreal. Lo strumento scelto qui si usa con il mouse nel
-//! viewport; a dipingere è il gioco (`oxide_terrain::tool`), che manda indietro
-//! ogni pennellata finita per l'annulla.
+//! Landscape: create, shape and paint the terrain, like Unreal's mode of the
+//! same name. The tool chosen here is used with the mouse in the
+//! viewport; the game does the painting (`oxide_terrain::tool`) and sends back
+//! every finished stroke for undo.
 
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp::BrpClient;
@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_millis(500);
 const SCULPT: [Tool; 6] = [Tool::Raise, Tool::Lower, Tool::Smooth, Tool::Flatten, Tool::Noise, Tool::Ramp];
-/// Lato del terreno nuovo, in metri.
+/// Side of the new terrain, in meters.
 const SIZES: [(&str, u32); 4] = [("Small", 256), ("Medium", 512), ("Large", 1024), ("Huge", 2048)];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,7 +83,7 @@ fn tool_tip(tool: Tool) -> &'static str {
     }
 }
 
-/// Dove finisce ciò che si scrive in un campo.
+/// Where what is typed into a field ends up.
 #[derive(Clone)]
 pub enum Target {
     Brush(fn(&mut ToolBrush, f32)),
@@ -92,7 +92,7 @@ pub enum Target {
     Texture { layer: usize, role: TextureRole },
 }
 
-/// Un valore del pennello: nome, spiegazione, limiti, e come si legge e si scrive.
+/// A brush value: name, explanation, limits, and how it is read and written.
 struct Dial {
     key: &'static str,
     label: &'static str,
@@ -148,27 +148,27 @@ pub struct LandscapePanel {
     in_flight: bool,
     last: Option<Instant>,
     stale: bool,
-    /// Il gioco a cui si parla: se riparte non sa più quale strumento era scelto.
+    /// The game being talked to: if it restarts it no longer knows which tool was chosen.
     client: Option<Arc<BrpClient>>,
 
     brush: ToolBrush,
     active: bool,
-    /// Lo strumento è cambiato qui e il gioco non lo sa ancora.
+    /// The tool changed here and the game does not know yet.
     tool_changed: bool,
-    /// Il mouse è sui valori del pennello: il gioco ne mostra l'anteprima al
-    /// centro del viewport. `preview_sent` è quello che sa il gioco.
+    /// The mouse is over the brush values: the game shows its preview at the
+    /// center of the viewport. `preview_sent` is what the game knows.
     brush_hovered: bool,
     preview_sent: bool,
     tool_sending: bool,
-    /// Una lettura partita prima di una modifica non la cancella.
+    /// A read started before a change does not erase it.
     revision: u64,
 
-    /// Il terreno che si modifica.
+    /// The terrain being edited.
     asset: Option<String>,
     def: Option<TerrainDef>,
     def_changed: bool,
     def_sending: bool,
-    /// La modifica in corso finché si trascina: un solo passo di annulla.
+    /// The edit in progress while dragging: a single undo step.
     edit: Option<TerrainEdit>,
     dragging: bool,
 
@@ -217,7 +217,7 @@ impl LandscapePanel {
         }
     }
 
-    /// Un gioco nuovo: gli si ridà lo strumento scelto.
+    /// A new game: it is given the chosen tool again.
     fn reconnect(&mut self, cx: &mut Context<Self>) {
         let client = Session::global(cx).read(cx).client();
         if self.talking_to(&client) {
@@ -277,7 +277,7 @@ impl LandscapePanel {
         .detach();
     }
 
-    /// Ciò che il gioco sa vince su ciò che si vede, se qui non è cambiato niente.
+    /// What the game knows wins over what is shown, if nothing changed here.
     fn adopt(&mut self, list: &TerrainList) {
         if !self.tool_changed && !self.tool_sending {
             self.active = list.tool.brush.is_some();
@@ -292,7 +292,7 @@ impl LandscapePanel {
         }
     }
 
-    /// Cambia lo strumento e lo dice al gioco.
+    /// Changes the tool and tells the game.
     fn change_tool(&mut self, active: bool, change: impl FnOnce(&mut ToolBrush), cx: &mut Context<Self>) {
         change(&mut self.brush);
         self.active = active;
@@ -322,7 +322,7 @@ impl LandscapePanel {
         .detach();
     }
 
-    /// Lo strumento scelto da fuori (control API).
+    /// The tool chosen from outside (control API).
     pub fn choose(&mut self, brush: Option<ToolBrush>, cx: &mut Context<Self>) {
         self.reconnect(cx);
         let active = brush.is_some();
@@ -333,13 +333,13 @@ impl LandscapePanel {
     }
 
     fn pick_tool(&mut self, tool: Tool, cx: &mut Context<Self>) {
-        // Un secondo click sullo strumento lo lascia.
+        // A second click on the tool leaves it.
         let active = !(self.active && self.brush.tool == tool);
         self.page = Page::of(tool);
         self.change_tool(active, |brush| brush.tool = tool, cx);
     }
 
-    /// Cambia il terreno; con `live` la modifica continua (trascinamento).
+    /// Changes the terrain; with `live` the edit continues (dragging).
     fn change_def(&mut self, live: bool, change: impl FnOnce(&mut TerrainDef), cx: &mut Context<Self>) {
         let Some(def) = &mut self.def else { return };
         change(def);
@@ -405,7 +405,7 @@ impl LandscapePanel {
         Session::global(cx).update(cx, |session, cx| session.create_terrain(CreateTerrain { asset: String::new(), def: Some(def), heightmap }, cx));
     }
 
-    /// Sceglie un'immagine delle altezze: per il terreno aperto, o per uno nuovo.
+    /// Chooses a heights image: for the open terrain, or for a new one.
     fn choose_heightmap(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(tr("Import Heightmap")) });
         cx.spawn(async move |this, cx| {
@@ -420,12 +420,12 @@ impl LandscapePanel {
         .detach();
     }
 
-    // ---- Disegno ------------------------------------------------------------
+    // ---- Drawing ------------------------------------------------------------
 
-    /// Un valore del pennello: il campo con la barra, come gli slider di Unreal.
+    /// A brush value: the field with the bar, like Unreal's sliders.
     fn dial(&mut self, dial: &'static Dial, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let value = (dial.get)(&self.brush);
-        // I valori su scala larga hanno più spazio per quelli piccoli.
+        // Values on a wide scale give more room to the small ones.
         let options = NumberOptions::range(dial.range[0].into(), dial.range[1].into()).slider(dial.range[0].into(), dial.range[1].into(), if dial.log { 3. } else { 1. });
         let number = fields::number_field(self, dial.key, value.into(), None, options, Target::Brush(dial.set), window, cx);
         row(dial.key, dial.label, dial.tip, number)
@@ -455,8 +455,8 @@ impl LandscapePanel {
 
     fn brush_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tool = self.brush.tool;
-        // Mentre il mouse è qui (o trascina un valore) il pennello si vede al
-        // centro del viewport: si regola guardandolo.
+        // While the mouse is here (or drags a value) the brush is shown at the
+        // center of the viewport: it is adjusted by looking at it.
         let previewing = self.active && (self.brush_hovered || self.fields.scrubbing());
         if previewing != self.preview_sent {
             self.preview_sent = previewing;
@@ -537,7 +537,7 @@ impl LandscapePanel {
         }
     }
 
-    /// Le proprietà del layer scelto.
+    /// The properties of the chosen layer.
     fn layer(&mut self, i: usize, layer: &TerrainLayer, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut out = div().flex().flex_col().child(title(layer.name.clone().into()));
         let rename = Target::Def(Rc::new(move |def, edit| {
@@ -548,7 +548,7 @@ impl LandscapePanel {
             let others: Vec<&str> = def.layers.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, l)| l.name.as_str()).collect();
             let name = unique(name, &others);
             let old = std::mem::replace(&mut def.layers[i].name, name.clone());
-            // Le piante che crescono su questo layer lo cercano per nome.
+            // The plants that grow on this layer look it up by name.
             def.foliage.iter_mut().filter(|kind| kind.layer == old).for_each(|kind| kind.layer = name.clone());
         }));
         let name = fields::text_field(self, &format!("layer{i}|name"), &layer.name, "", rename, window, cx);
@@ -600,7 +600,7 @@ impl LandscapePanel {
         self.change_tool(true, |brush| (brush.tool, brush.foliage) = (Tool::Foliage, vec![name]), cx);
     }
 
-    /// Mette o toglie una pianta da quelle che il pennello dipinge.
+    /// Adds or removes a plant from the ones the brush paints.
     fn use_plant(&mut self, name: String, cx: &mut Context<Self>) {
         let all: Vec<String> = self.def.iter().flat_map(|def| &def.foliage).map(|kind| kind.name.clone()).collect();
         self.change_tool(
@@ -610,7 +610,7 @@ impl LandscapePanel {
                     brush.foliage = all;
                 }
                 match brush.foliage.iter().position(|n| *n == name) {
-                    // Almeno una resta: senza nessuna si dipingerebbero tutte.
+                    // At least one stays: with none, all of them would be painted.
                     Some(i) if brush.foliage.len() > 1 => drop(brush.foliage.remove(i)),
                     Some(_) => {}
                     None => brush.foliage.push(name),
@@ -682,7 +682,7 @@ impl LandscapePanel {
         }
     }
 
-    /// Le proprietà della pianta scelta.
+    /// The properties of the chosen plant.
     fn plant(&mut self, i: usize, kind: &FoliageType, def: &TerrainDef, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mesh = Target::Def(Rc::new(move |def, edit| {
             if let FieldEdit::Text(path) = edit {
@@ -706,7 +706,7 @@ impl LandscapePanel {
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
         let yaw = self.toggle("p-yaw", kind.random_yaw, move |def, on| def.foliage[i].random_yaw = on, cx);
         let shadows = self.toggle("p-shadows", kind.cast_shadows, move |def, on| def.foliage[i].cast_shadows = on, cx);
-        // Dove cresce da sola.
+        // Where it grows by itself.
         let nowhere = cx.listener(move |this, _, _, cx| this.change_def(false, |def| def.foliage[i].layer.clear(), cx));
         let mut grows = div().flex().flex_wrap().flex_1().min_w(px(0.)).gap_1().child(ui::tool_button("p-layer-none", tr("Only where painted"), kind.layer.is_empty(), nowhere));
         for (j, layer) in def.layers.iter().enumerate() {
@@ -769,7 +769,7 @@ impl LandscapePanel {
             .into_any_element()
     }
 
-    /// Il livello non ha un terreno: si comincia da qui.
+    /// The level has no terrain: start here.
     fn empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut sizes = div().flex().flex_wrap().justify_center().gap_2();
         for (label, size) in SIZES {
@@ -832,10 +832,10 @@ impl LandscapePanel {
         self.change_tool(tool.is_some(), |brush| brush.tool = tool.unwrap_or(brush.tool), cx);
     }
 
-    /// Il terreno da modificare, con i suoi strumenti.
+    /// The terrain to edit, with its tools.
     fn editing(&mut self, def: &TerrainDef, terrains: &[TerrainInfo], window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex().flex_col();
-        // Più terreni: si sceglie quale modificare.
+        // Several terrains: choose which one to edit.
         if terrains.len() > 1 {
             let mut tabs = div().flex().flex_wrap().gap_1().p_2();
             for info in terrains {
@@ -902,7 +902,7 @@ fn list_row(id: SharedString, selected: bool) -> gpui::Stateful<gpui::Div> {
     if selected { base.bg(rgb(ui::SELECTED)) } else { base.hover(|this| this.bg(rgb(ui::ROW_HOVER))) }
 }
 
-/// Un nome che nessun altro ha: "Grass", "Grass 2"…
+/// A name nobody else has: "Grass", "Grass 2"…
 fn unique(name: &str, taken: &[&str]) -> String {
     let mut free = name.to_owned();
     let mut number = 2;
@@ -933,7 +933,7 @@ impl FieldHost for LandscapePanel {
                         TextureRole::Normal => layer.normal = path,
                         TextureRole::Linear => layer.surface = path,
                         _ => {
-                            // Il colore di un layer nuovo tingerebbe la texture.
+                            // The color of a new layer would tint the texture.
                             if layer.albedo.is_empty() && !path.is_empty() {
                                 layer.color = [1.0; 3];
                             }
@@ -965,7 +965,7 @@ impl FieldHost for LandscapePanel {
     }
 }
 
-/// Una texture che nessuno usava non è ancora stata preparata per il gioco.
+/// A texture that nobody used has not been prepared for the game yet.
 fn prepare_texture(path: &str, role: TextureRole, cx: &mut App) {
     let project = ProjectState::global(cx);
     let unused = project
@@ -992,7 +992,7 @@ impl BasePanel for LandscapePanel {
         PanelKind::Landscape.name()
     }
 
-    // Chi guarda un altro pannello si aspetta che il mouse selezioni.
+    // Whoever looks at another panel expects the mouse to select.
     fn set_active(&mut self, active: bool, _: &mut Window, cx: &mut Context<Self>) {
         if !active && self.active {
             self.change_tool(false, |_| {}, cx);

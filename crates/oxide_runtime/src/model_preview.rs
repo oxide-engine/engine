@@ -1,13 +1,13 @@
-//! Il visualizzatore dei glTF (`oxide.model.preview`): il documento di un
-//! modello aperto nell'editor mostra il modello da solo, e la camera gli gira
-//! intorno.
+//! The glTF viewer (`oxide.model.preview`): the document of a
+//! model opened in the editor shows the model alone, and the camera orbits
+//! around it.
 //!
-//! Ogni documento ha uno studio: il modello, un pavimento sotto di lui, due
-//! luci (la principale con le ombre) e una camera, su un render layer suo e
-//! lontano dalla scena. L'immagine è grande quanto il pannello e arriva
-//! all'editor in memoria condivisa. Si ridisegna quando la vista cambia e per
-//! qualche frame dopo (shader e geometria che arrivano), più un'immagine ogni
-//! tanto; senza richieste per qualche secondo lo studio si smonta.
+//! Every document has a studio: the model, a floor under it, two
+//! lights (the main one with shadows) and a camera, on a render layer of its own and
+//! far from the scene. The image is as big as the panel and reaches
+//! the editor in shared memory. It is redrawn when the view changes and for
+//! a few frames after (shaders and geometry arriving), plus an image every
+//! so often; with no requests for a few seconds the studio is torn down.
 
 use crate::studio::{self, ModelInfo, ModelParts, StudioModelReady};
 use bevy::camera::RenderTarget;
@@ -29,18 +29,18 @@ use oxide_render::settings::RenderInternal;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
-/// Il layer del primo studio; gli altri lo seguono.
+/// The layer of the first studio; the others follow it.
 const FIRST_LAYER: usize = 56;
-/// Studi aperti insieme, al massimo.
+/// Studios open together, at most.
 const MAX_VIEWERS: usize = 4;
 const ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -8000.0);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_FPS: f32 = 60.0;
-/// Frame ridisegnati dopo un cambiamento.
+/// Frames redrawn after a change.
 const SETTLE_FRAMES: u32 = 30;
-/// Dopo il caricamento: shader e geometria di Facet che arrivano.
+/// After loading: Facet's shaders and geometry arriving.
 const LOADED_FRAMES: u32 = 180;
-/// Da ferma, un'immagine ogni tanto.
+/// At rest, an image every so often.
 const REFRESH: Duration = Duration::from_millis(1000);
 const BACKGROUND: Color = Color::srgb(0.13, 0.135, 0.145);
 const FOV_DEGREES: f32 = 30.0;
@@ -156,14 +156,14 @@ fn bury(mut commands: Commands, mut previews: ResMut<ModelPreviews>) {
 }
 
 fn target_image(size: UVec2) -> Image {
-    // BGRA come la vuole l'interfaccia dell'editor: nessuna conversione.
+    // BGRA as the editor interface wants it: no conversion.
     let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     image
 }
 
-/// Pavimento e mappa d'ambiente, al primo studio. Un sistema a parte: `drive`
-/// legge le mesh (l'ingombro del modello).
+/// Floor and environment map, at the first studio. A separate system: `drive`
+/// reads the meshes (the bounds of the model).
 fn prepare(mut previews: ResMut<ModelPreviews>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
     if previews.viewers.is_empty() || previews.floor.is_some() {
         return;
@@ -205,7 +205,7 @@ fn drive(
         let size = UVec2::from_array(params.size);
         let layer = FIRST_LAYER + viewer.index;
         let origin = ORIGIN + Vec3::X * 1000.0 * viewer.index as f32;
-        // Un altro modello (o lo stesso ricaricato): studio nuovo.
+        // Another model (or the same one reloaded): new studio.
         if viewer.studio.as_ref().is_some_and(|studio| studio.path != params.path || studio.reload != params.reload) {
             graveyard.extend(viewer.studio.take().map(|studio| studio.root));
             viewer.error = None;
@@ -254,20 +254,20 @@ fn drive(
             studio.size = size;
             studio.image = images.add(target_image(size));
             commands.entity(studio.camera).insert(RenderTarget::Image(studio.image.clone().into()));
-            // Le letture in volo sono della dimensione di prima.
+            // The reads in flight have the size of before.
             graveyard.push(studio.reader);
             studio.reader = commands.spawn((Name::new("Model Preview Readback"), RenderInternal, EditorOnly, ChildOf(studio.root))).id();
             share(viewer, &mut previews.blocks);
         }
         let Some(studio) = &mut viewer.studio else { continue };
 
-        // ----- il modello
+        // ----- the model
         if studio.info.is_none() && viewer.error.is_none() {
             if server.load_state(&studio.scene).is_failed() {
                 viewer.error = Some("The glTF cannot be loaded".into());
             } else if ready.contains(studio.model) && server.is_loaded_with_dependencies(&studio.scene) {
                 studio.since += 1;
-                // Le scatole delle mesh si calcolano a fine frame.
+                // The mesh boxes are computed at the end of the frame.
                 if studio.since > 3 {
                     match parts.info(studio.model) {
                         Some(info) => {
@@ -292,7 +292,7 @@ fn drive(
             visibility.set_if_neq(if params.floor { Visibility::Inherited } else { Visibility::Hidden });
         }
 
-        // ----- la camera
+        // ----- the camera
         let (center, radius) = studio.info.map_or((origin, 1.0), |info| (info.center(), info.radius()));
         let fov = FOV_DEGREES.to_radians();
         let distance = studio::fit_distance(radius, fov) * params.zoom;
@@ -327,7 +327,7 @@ fn drive(
     }
 }
 
-/// Un blocco condiviso nuovo, grande quanto l'immagine.
+/// A new shared block, as big as the image.
 fn share(viewer: &mut Viewer, blocks: &mut u32) {
     *blocks += 1;
     let name = format!("Local\\OxideModelPreview-{}-{}", std::process::id(), blocks);
@@ -346,7 +346,7 @@ fn receive(event: On<ReadbackComplete>, mut previews: ResMut<ModelPreviews>) {
         }
         let UVec2 { x: width, y: height } = studio.size;
         let stride = (width as usize * 4).next_multiple_of(256);
-        // Lo sfondo è opaco: con alpha 0 la camera non ha ancora disegnato.
+        // The background is opaque: with alpha 0 the camera has not drawn yet.
         if event.data.get(3).is_none_or(|alpha| *alpha == 0) {
             return;
         }
@@ -364,7 +364,7 @@ fn receive(event: On<ReadbackComplete>, mut previews: ResMut<ModelPreviews>) {
 mod tests {
     use super::*;
 
-    /// I parametri dei sistemi non si pestano (in un gioco sarebbe un panic all'avvio).
+    /// System parameters do not trample each other (in a game it would be a panic at startup).
     #[test]
     fn systems_have_disjoint_access() {
         let mut world = World::new();

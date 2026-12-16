@@ -1,4 +1,4 @@
-//! Plugin Bevy di Facet.
+//! Facet Bevy plugin.
 
 use bevy::prelude::*;
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
@@ -13,15 +13,15 @@ use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use super::asset::{FacetAsset, FacetLoader, PendingReplacements, replace_gltf_meshes};
 use super::{material, render};
 
-/// Geometria virtualizzata. Se la GPU non ha le feature richieste Facet si
-/// disattiva con un errore nel log e le mesh restano normali.
+/// Virtualized geometry. If the GPU lacks the required features Facet
+/// turns itself off with an error in the log and the meshes stay normal.
 #[derive(Default)]
 pub struct FacetPlugin;
 
 impl FacetPlugin {
-    /// Feature wgpu richieste: atomici a 64 bit sul visibility buffer,
-    /// subgroup, immediates (push constant), depth clip control e binding
-    /// array di texture con indice non uniforme (alpha mask nel raster).
+    /// Required wgpu features: 64-bit atomics on the visibility buffer,
+    /// subgroups, immediates (push constants), depth clip control and texture binding
+    /// arrays with non-uniform indexing (alpha mask in the raster).
     pub fn required_features() -> WgpuFeatures {
         WgpuFeatures::TEXTURE_INT64_ATOMIC
             | WgpuFeatures::TEXTURE_ATOMIC
@@ -34,7 +34,7 @@ impl FacetPlugin {
     }
 }
 
-/// Cosa offre la GPU, deciso all'avvio del renderer.
+/// What the GPU offers, decided at renderer startup.
 #[derive(Resource, Clone, Debug)]
 pub struct FacetSupport {
     pub adapter: String,
@@ -42,7 +42,7 @@ pub struct FacetSupport {
     pub max_buffer_size: u64,
     pub max_storage_buffer_binding_size: u64,
     pub max_compute_workgroups_per_dimension: u32,
-    /// Elementi delle binding array per stadio (servono le texture dell'alpha mask).
+    /// Elements of the binding arrays per stage (the alpha mask textures need them).
     pub max_binding_array_elements: u32,
 }
 
@@ -52,11 +52,11 @@ impl FacetSupport {
     }
 }
 
-/// Vista di debug di Facet (stile "Nanite Visualization").
+/// Facet debug view ("Nanite Visualization" style).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Resource)]
 pub enum FacetDebugView {
-    /// Ombreggiatura normale.
+    /// Normal shading.
     #[default]
     Shaded,
     Triangles,
@@ -65,13 +65,13 @@ pub enum FacetDebugView {
     VisBuffer,
     Groups,
     LodLevel,
-    /// Verde: cluster del raster software, rosso: hardware.
+    /// Green: software raster clusters, red: hardware.
     RasterMode,
-    /// Scritture per pixel nel visibility buffer.
+    /// Writes per pixel in the visibility buffer.
     Overdraw,
-    /// Blu: cluster disegnati dalla seconda passata di occlusione.
+    /// Blue: clusters drawn by the second occlusion pass.
     OcclusionPass,
-    /// Una tinta per pagina (streaming).
+    /// One tint per page (streaming).
     Pages,
 }
 
@@ -94,7 +94,7 @@ impl FacetDebugView {
         self as u32
     }
 
-    /// Nome negli id delle visualizzazioni: `facet.<nome>`.
+    /// Name in the visualization ids: `facet.<name>`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Shaded => "shaded",
@@ -116,7 +116,7 @@ impl FacetDebugView {
     }
 }
 
-/// Numeri dell'ultimo frame (render world).
+/// Numbers of the last frame (render world).
 #[derive(Resource, Clone, Copy, Debug, Default)]
 pub struct FacetStats {
     pub views: u32,
@@ -126,8 +126,8 @@ pub struct FacetStats {
 
 impl Plugin for FacetPlugin {
     fn finish(&self, app: &mut App) {
-        // In `finish`: il lettore a intervalli lo registra il runtime (o nessuno),
-        // in un plugin che può venire dopo questo.
+        // In `finish`: the range reader is registered by the runtime (or by nobody),
+        // in a plugin that may come after this one.
         let reader = app.world().get_resource::<super::FacetPageSource>().map(|s| s.0.clone());
         app.register_asset_loader(FacetLoader { reader });
     }
@@ -219,7 +219,7 @@ impl Plugin for FacetPlugin {
             .add_systems(
                 Core3d,
                 (
-                    // Ombre: nelle shadow map dopo quelle di Bevy, prima delle luci.
+                    // Shadows: in the shadow maps after Bevy's, before the lights.
                     render::shadow_pass
                         .after(bevy::pbr::per_view_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
                         .before(Core3dSystems::MainPass),
@@ -227,14 +227,14 @@ impl Plugin for FacetPlugin {
                     render::shared_shadow_pass
                         .after(bevy::pbr::shared_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
                         .before(Core3dSystems::MainPass),
-                    // Viste deferred: G-buffer nel prepass, prima della luce.
+                    // Deferred views: G-buffer in the prepass, before the light.
                     render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
-                    // Viste forward e viste di debug: dopo la passata opaca.
+                    // Forward views and debug views: after the opaque pass.
                     render::main_pass::<false>
                         .after(main_opaque_pass_3d)
                         .before(main_transparent_pass_3d)
                         .in_set(Core3dSystems::MainPass),
-                    // Sopra la sagoma scura delle viste in Wireframe.
+                    // Above the dark silhouette of the Wireframe views.
                     render::wireframe_pass
                         .after(crate::view_style::wireframe_base_pass)
                         .before(main_transparent_pass_3d)
@@ -275,8 +275,8 @@ fn arg_value(name: &str) -> Option<String> {
     std::env::args().skip_while(|a| a != name).nth(1)
 }
 
-/// Strumento di verifica: `--facet-screenshot <file.png>` salva la finestra
-/// dopo `--facet-screenshot-delay` secondi (default 10) e chiude l'app.
+/// Verification tool: `--facet-screenshot <file.png>` saves the window
+/// after `--facet-screenshot-delay` seconds (default 10) and closes the app.
 fn screenshot_and_exit(
     path: String,
     delay: f32,
@@ -294,12 +294,12 @@ fn screenshot_and_exit(
     }
 }
 
-/// `--facet-stats`: scrive nel log i contatori GPU ogni due secondi.
+/// `--facet-stats`: writes the GPU counters to the log every two seconds.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct LogCounters(pub bool);
 
-/// `--facet-deferred`: rende deferred le camere 3D (G-buffer di Facet e
-/// illuminazione deferred di Bevy). Con Patina lo saranno tutte di default.
+/// `--facet-deferred`: makes the 3D cameras deferred (Facet G-buffer and
+/// Bevy deferred lighting). With Patina all of them will be by default.
 fn deferred_cameras(mut commands: Commands, cameras: Query<Entity, (With<Camera3d>, Without<DeferredPrepass>)>) {
     for camera in &cameras {
         commands.entity(camera).insert((DepthPrepass, DeferredPrepass, Msaa::Off));
@@ -307,7 +307,7 @@ fn deferred_cameras(mut commands: Commands, cameras: Query<Entity, (With<Camera3
 }
 
 // ---------------------------------------------------------------------------
-// Visualizer del viewport (menu dell'editor, `viewport.view_mode`, `--oxide-view`).
+// Viewport visualizer (editor menu, `viewport.view_mode`, `--oxide-view`).
 
 use oxide_protocol::visualization::Visualization;
 
@@ -316,7 +316,7 @@ use crate::visualize::{ActiveVisualization, VisualizationRegistry};
 const GROUP: &str = "Facet";
 
 impl FacetDebugView {
-    /// Il visualizer del protocollo corrispondente (`facet.<nome>`).
+    /// The corresponding protocol visualizer (`facet.<name>`).
     pub fn visualization(self) -> Option<Visualization> {
         Visualization::from_id(&format!("facet.{}", self.name()))
     }
@@ -343,10 +343,10 @@ fn register_visualizations(app: &mut App) {
     }
 }
 
-/// Il visualizer scelto dall'editor (o da `--oxide-view`) diventa la vista di
-/// debug di Facet. Solo quando cambia: `--facet-view` resta valido.
+/// The visualizer chosen by the editor (or by `--oxide-view`) becomes the
+/// debug view of Facet. Only when it changes: `--facet-view` stays valid.
 fn follow_visualization(active: Option<Res<ActiveVisualization>>, mut view: ResMut<FacetDebugView>) {
-    // Senza VisualizePlugin (Facet da solo) si usa solo `--facet-view`.
+    // Without VisualizePlugin (Facet alone) only `--facet-view` is used.
     let Some(active) = active else { return };
     if !active.is_changed() || active.is_added() && active.0.is_none() {
         return;

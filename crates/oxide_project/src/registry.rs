@@ -208,27 +208,27 @@ impl TextureSettings {
     }
 }
 
-/// Impostazioni d'import di un glTF.
+/// Import settings of a glTF.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GltfSettings {
-    /// `false` disattiva l'accorpamento delle luci puntiformi per questo file.
+    /// `false` turns off the merging of point lights for this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_point_lights: Option<bool>,
-    /// Budget di luci puntiformi; prevale su `[import] max_point_lights`.
+    /// Point light budget; takes precedence over `[import] max_point_lights`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_point_lights: Option<u32>,
-    /// `true` converte le primitive in geometria virtualizzata (Facet): l'import
-    /// scrive accanto al glTF i blob `.facet` e `.facet_pages`.
+    /// `true` converts the primitives to virtualized geometry (Facet): the import
+    /// writes the `.facet` and `.facet_pages` blobs next to the glTF.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtual_geometry: Option<bool>,
-    /// Con `virtual_geometry`: le primitive con materiali `BLEND` entrano in
-    /// Facet come alpha mask a 0,5 (Facet non disegna trasparenze). Serve al
-    /// fogliame esportato da Fab, che è un ritaglio marcato `BLEND`.
+    /// With `virtual_geometry`: primitives with `BLEND` materials enter
+    /// Facet as an alpha mask at 0.5 (Facet does not draw transparency). It is
+    /// for foliage exported from Fab, which is a cutout marked `BLEND`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_blend_as_mask: Option<bool>,
-    /// Con `virtual_geometry`: Facet ignora `COLOR_0`. Serve al fogliame Fab,
-    /// dove i colori per vertice sono dati dello shader di Unreal (vento,
-    /// maschere) e non una tinta. Vale per le primitive disegnate da Facet.
+    /// With `virtual_geometry`: Facet ignores `COLOR_0`. It is for Fab foliage,
+    /// where the vertex colours are data for Unreal's shader (wind,
+    /// masks) and not a tint. It applies to the primitives drawn by Facet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_vertex_colors: Option<bool>,
 }
@@ -288,17 +288,17 @@ impl SplatAxes {
     }
 }
 
-/// Come viene campionata una texture: decide formato BCn, spazio colore e alpha.
+/// How a texture is sampled: decides BCn format, colour space and alpha.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextureRole {
-    /// Colore sRGB senza alpha utile: BC7 sRGB, alpha opaca.
+    /// sRGB colour without useful alpha: BC7 sRGB, opaque alpha.
     Color,
-    /// Colore sRGB con alpha (maschera o blend): BC7 sRGB, alpha straight.
+    /// sRGB colour with alpha (mask or blend): BC7 sRGB, straight alpha.
     ColorAlpha,
-    /// Normal map in spazio tangente: BC5 (X, Y), Z ricostruita nello shader.
+    /// Tangent-space normal map: BC5 (X, Y), Z reconstructed in the shader.
     Normal,
-    /// Dati lineari (roughness/metallic/occlusion): BC7 lineare.
+    /// Linear data (roughness/metallic/occlusion): linear BC7.
     Linear,
 }
 
@@ -319,7 +319,7 @@ impl TextureRole {
         Self::ALL.into_iter().find(|role| role.key() == key)
     }
 
-    /// Nome inglese per l'interfaccia.
+    /// English name for the interface.
     pub fn label(self) -> &'static str {
         match self {
             Self::Color => "Color (BC7 sRGB)",

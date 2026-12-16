@@ -1,20 +1,20 @@
-//! Le finestre dell'editor e il docking fra finestre, in stile Unreal.
+//! The editor windows and the docking between windows, Unreal style.
 //!
-//! Dentro una finestra il docking è quello di `gpui-component` (`DockArea`):
-//! split ridimensionabili, gruppi di schede, riordino e drop sui bordi con i
-//! suoi indicatori, serializzazione dell'albero. Quello che `gpui-component`
-//! non fa, e che sta qui:
+//! Inside a window the docking is that of `gpui-component` (`DockArea`):
+//! resizable splits, tab groups, reordering and drop on the edges with its
+//! indicators, tree serialization. What `gpui-component` does not do,
+//! and lives here:
 //!
-//! - una scheda trascinata fuori dalla finestra diventa una **finestra
-//!   flottante** (una nuova finestra GPUI con il suo `DockArea`);
-//! - una scheda trascinata da una finestra all'altra si **riaggancia** nel
-//!   pannello sotto il cursore (al centro come scheda, sui bordi come split),
-//!   con un indicatore disegnato nella finestra di arrivo;
-//! - il layout di tutte le finestre si salva in un file JSON e si ripristina.
+//! - a tab dragged out of the window becomes a **floating window**
+//!   (a new GPUI window with its own `DockArea`);
+//! - a tab dragged from one window to another **re-docks** into the
+//!   panel under the cursor (in the center as a tab, on the edges as a split),
+//!   with an indicator drawn in the destination window;
+//! - the layout of all the windows is saved to a JSON file and restored.
 //!
-//! GPUI cattura il mouse nella finestra dove il trascinamento è iniziato:
-//! le altre finestre non ricevono eventi. Per questo il punto di arrivo si
-//! calcola con Win32 dalla posizione del cursore sullo schermo.
+//! GPUI captures the mouse in the window where the drag started:
+//! the other windows receive no events. For this reason the drop target is
+//! computed with Win32 from the cursor position on the screen.
 
 pub mod documents;
 pub mod drawer;
@@ -51,36 +51,36 @@ pub struct WindowEntry {
     pub area: Entity<DockArea>,
     pub hwnd: isize,
     pub main: bool,
-    /// Ultima posizione nota, aggiornata quando la finestra si sposta.
+    /// Last known position, updated when the window moves.
     pub bounds: Option<Bounds<Pixels>>,
     pub maximized: bool,
-    /// Una finestra che ospita un documento staccato.
+    /// A window that hosts a detached document.
     pub document: Option<documents::DocumentId>,
 }
 
-/// Una scheda trascinata, finché il mouse non viene rilasciato.
+/// A tab being dragged, until the mouse is released.
 struct TabDrag {
     panel: PanelKind,
     source: WindowId,
 }
 
-/// L'indicatore di drop disegnato in una finestra diversa da quella del trascinamento.
+/// The drop indicator drawn in a window other than the one of the drag.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Hover {
     pub window: WindowId,
     pub rect: Bounds<Pixels>,
 }
 
-/// Dove si rilascia una scheda.
+/// Where a tab is dropped.
 enum DropTarget {
-    /// Sopra la finestra di partenza: ci pensa il dock di `gpui-component`.
+    /// Over the window it started from: the `gpui-component` dock handles it.
     Source,
     Window {
         window: WindowId,
-        /// Il pannello sotto il cursore e il punto, in coordinate della finestra.
+        /// The panel under the cursor and the point, in window coordinates.
         over: Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>,
     },
-    /// Fuori da ogni finestra dell'editor: nuova finestra flottante.
+    /// Outside every editor window: new floating window.
     Outside { screen: (i32, i32) },
 }
 
@@ -89,17 +89,17 @@ pub struct Workspace {
     next_floating: usize,
     drag: Option<TabDrag>,
     hover: Option<Hover>,
-    /// Il viewport disegnato in ogni finestra (vedi `overlays.rs`).
+    /// The viewport drawn in every window (see `overlays.rs`).
     viewports: HashMap<WindowId, gpui::Hitbox>,
-    /// La finestra flottante che l'utente sta trascinando per la barra del titolo.
+    /// The floating window the user is dragging by the title bar.
     moving: Option<WindowId>,
     last_saved: Option<String>,
-    /// Falso finché la splash di avvio è aperta: le finestre si creano
-    /// nascoste e compaiono tutte insieme con [`Workspace::reveal`].
+    /// False while the startup splash is open: the windows are created
+    /// hidden and all appear together with [`Workspace::reveal`].
     revealed: bool,
-    /// I documenti aperti, nell'ordine della barra (vedi `documents.rs`).
+    /// The open documents, in the order of the bar (see `documents.rs`).
     documents: Vec<documents::Document>,
-    /// Il documento mostrato nella finestra principale; `None`: la scena.
+    /// The document shown in the main window; `None`: the scene.
     active_document: Option<documents::DocumentId>,
     next_document: documents::DocumentId,
 }
@@ -116,14 +116,14 @@ enum WindowContent {
 }
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(1);
-/// Quanto si aspetta che il gioco lasci una finestra che sta per chiudersi.
+/// How long to wait for the game to leave a window that is about to close.
 const GUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
 impl Workspace {
-    /// Apre le finestre dal layout salvato (o quello predefinito) e restituisce
-    /// l'HWND della finestra principale. Con `visible` falso restano nascoste
-    /// (dietro la splash) fino a [`Workspace::reveal`]; il gioco si aggancia
-    /// comunque alla finestra principale.
+    /// Opens the windows from the saved layout (or the default one) and returns
+    /// the HWND of the main window. With `visible` false they stay hidden
+    /// (behind the splash) until [`Workspace::reveal`]; the game attaches
+    /// to the main window anyway.
     pub fn init(visible: bool, cx: &mut App) -> Option<isize> {
         let workspace = cx.new(|cx| {
             cx.spawn(async move |this, cx| {
@@ -151,7 +151,7 @@ impl Workspace {
         });
         cx.set_global(GlobalWorkspace(workspace.clone()));
         let main = Self::restore(&workspace, cx);
-        // I documenti aperti all'ultima chiusura, dopo le finestre.
+        // The documents open at the last close, after the windows.
         if let Some(file) = layout::read_layout() {
             Self::restore_documents(&workspace, file.documents, cx);
         }
@@ -169,14 +169,14 @@ impl Workspace {
         cx.global::<GlobalWorkspace>().0.clone()
     }
 
-    /// `None` finché non c'è un progetto aperto (si vede il Project Browser).
+    /// `None` until a project is open (the Project Browser is showing).
     pub fn try_global(cx: &App) -> Option<Entity<Workspace>> {
         cx.try_global::<GlobalWorkspace>().map(|global| global.0.clone())
     }
 
-    /// Mostra le finestre aperte nascoste da `init`: prima le flottanti, poi
-    /// la principale, che resta in primo piano. GPUI ricorda posizione e stato
-    /// massimizzato chiesti mentre erano nascoste.
+    /// Shows the open windows hidden by `init`: floating ones first, then
+    /// the main one, which stays in front. GPUI remembers the position and the
+    /// maximized state requested while they were hidden.
     pub fn reveal(cx: &mut App) {
         let Some(workspace) = Self::try_global(cx) else { return };
         if workspace.read(cx).revealed {
@@ -190,8 +190,8 @@ impl Workspace {
         }
     }
 
-    /// Le finestre si aprono fuori da `update`: il loro primo disegno legge
-    /// il `Workspace`.
+    /// The windows open outside `update`: their first draw reads
+    /// the `Workspace`.
     fn restore(this: &Entity<Self>, cx: &mut App) -> Option<isize> {
         let saved = layout::read_layout();
         let known = |name: &str| PanelKind::from_name(name).is_some();
@@ -225,8 +225,8 @@ impl Workspace {
         cx: &mut App,
     ) -> Option<WindowEntry> {
         let bounds = bounds.unwrap_or_else(|| Bounds::centered(None, size(px(1440.), px(900.)), cx));
-        // Una finestra staccata vicino al bordo, o salvata su un monitor che
-        // non c'è più, deve restare tutta visibile.
+        // A window detached near the edge, or saved on a monitor that
+        // no longer exists, must stay fully visible.
         let bounds = keep_on_screen(bounds);
         let (id, title) = if main {
             ("main".to_owned(), "Oxide Editor".to_owned())
@@ -240,7 +240,7 @@ impl Workspace {
         let visible = this.read(cx).revealed;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // Niente barra di Windows: la testata la disegna l'editor (titlebar.rs).
+            // No Windows bar: the editor draws the header (titlebar.rs).
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
                 appears_transparent: true,
@@ -297,7 +297,7 @@ impl Workspace {
         self.windows.iter().find(|entry| entry.id == id)
     }
 
-    /// Le finestre aperte, la principale per prima.
+    /// The open windows, the main one first.
     pub fn windows(&self) -> &[WindowEntry] {
         &self.windows
     }
@@ -310,8 +310,8 @@ impl Workspace {
         self.hover.filter(|hover| hover.window == window)
     }
 
-    /// Registra la nuova posizione; `true` se la finestra si è spostata senza
-    /// cambiare dimensione (un trascinamento, non un ridimensionamento).
+    /// Records the new position; `true` if the window moved without
+    /// changing size (a drag, not a resize).
     pub fn report_bounds(&mut self, window: WindowId, bounds: WindowBounds) -> bool {
         let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == window) else {
             return false;
@@ -326,28 +326,28 @@ impl Workspace {
         moved && !maximized
     }
 
-    // ---- Pannelli -------------------------------------------------------
+    // ---- Panels ---------------------------------------------------------
 
-    /// La finestra che contiene il pannello, se è aperto.
+    /// The window that contains the panel, if it is open.
     pub fn locate(&self, kind: PanelKind, cx: &App) -> Option<WindowEntry> {
         let id = Panels::id(kind, cx);
         self.windows.iter().find(|entry| entry.area.read(cx).panel(id).is_some()).cloned()
     }
 
-    /// Menu Finestra: mostra il pannello se è aperto, altrimenti lo rimette
-    /// nella finestra principale.
-    /// Porta davanti il pannello, aggiungendolo alla finestra principale se
-    /// manca. Rimandato a fine evento: chiamato dal click su un elemento di
-    /// una finestra (doppio click nel Content Browser, pulsanti), aggiornarla
-    /// subito fallirebbe in silenzio perché è già in aggiornamento.
+    /// Window menu: shows the panel if it is open, otherwise puts it back
+    /// in the main window.
+    /// Brings the panel to the front, adding it to the main window if
+    /// missing. Deferred to the end of the event: called from a click on an element of
+    /// a window (double click in the Content Browser, buttons), updating it
+    /// right away would fail silently because it is already being updated.
     pub fn show_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         let this = cx.entity();
         cx.defer(move |cx| this.update(cx, |this, cx| this.show_panel_now(kind, cx)));
     }
 
-    /// Come [`Self::show_panel`], subito: per chi non è dentro un evento di una finestra (control API).
+    /// Like [`Self::show_panel`], right away: for whoever is not inside a window event (control API).
     pub fn show_panel_now(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
-        // Uno strumento diventato documento: si porta davanti il documento.
+        // A tool that became a document: the document is brought to the front.
         if let Some(document) = self.document_with_panel(kind, cx) {
             self.focus_document(Some(document), cx);
             return;
@@ -379,9 +379,9 @@ impl Workspace {
         });
     }
 
-    /// Stacca il pannello in una finestra flottante al centro della finestra
-    /// principale: dal dock se è lì, altrimenti (cassetto, o chiuso) aprendo
-    /// una finestra nuova.
+    /// Detaches the panel into a floating window at the center of the main
+    /// window: from the dock if it is there, otherwise (drawer, or closed) by opening
+    /// a new window.
     pub fn float_panel(this: &Entity<Self>, kind: PanelKind, cx: &mut App) {
         let main = this.read(cx).main_entry().cloned();
         let screen = main
@@ -398,11 +398,11 @@ impl Workspace {
         Self::open_window(this, false, Some(Bounds::new(origin, size(px(720.), px(360.)))), WindowContent::Panel(kind), cx);
     }
 
-    /// Rimette il pannello nella finestra principale, in un gruppo nuovo sotto
-    /// il viewport (dove Unreal tiene l'Output Log); senza viewport, nel primo
-    /// gruppo.
-    /// Un layout salvato prima che esistessero Content Browser e Import
-    /// Settings li riceve una volta sola; poi, se l'utente li chiude, restano chiusi.
+    /// Puts the panel back in the main window, in a new group below
+    /// the viewport (where Unreal keeps the Output Log); without a viewport, in the first
+    /// group.
+    /// A layout saved before the Content Browser and Import
+    /// Settings existed receives them once; then, if the user closes them, they stay closed.
     pub fn add_asset_panels_once(&mut self, cx: &mut Context<Self>) {
         if crate::settings::Settings::global(cx).content_panels_added {
             return;
@@ -427,7 +427,7 @@ impl Workspace {
         crate::settings::update(cx, |settings| settings.content_panels_added = true);
     }
 
-    /// Render Settings e Lights, una volta sola, come schede accanto a Details.
+    /// Render Settings and Lights, once, as tabs next to Details.
     pub fn add_render_panels_once(&mut self, cx: &mut Context<Self>) {
         if crate::settings::Settings::global(cx).render_panels_added {
             return;
@@ -452,8 +452,8 @@ impl Workspace {
         crate::settings::update(cx, |settings| settings.render_panels_added = true);
     }
 
-    /// Audio Mixer, una volta sola, come scheda accanto al Content Browser
-    /// (come `add_render_panels_once`).
+    /// Audio Mixer, once, as a tab next to the Content Browser
+    /// (like `add_render_panels_once`).
     pub fn add_audio_panel_once(&mut self, cx: &mut Context<Self>) {
         if crate::settings::Settings::global(cx).audio_panel_added {
             return;
@@ -475,7 +475,7 @@ impl Workspace {
         crate::settings::update(cx, |settings| settings.audio_panel_added = true);
     }
 
-    /// Particles, una volta sola, come scheda accanto a Details.
+    /// Particles, once, as a tab next to Details.
     pub fn add_particles_panel_once(&mut self, cx: &mut Context<Self>) {
         if crate::settings::Settings::global(cx).particles_panel_added {
             return;
@@ -497,7 +497,7 @@ impl Workspace {
         crate::settings::update(cx, |settings| settings.particles_panel_added = true);
     }
 
-    /// Animation, una volta sola, come scheda accanto a Details.
+    /// Animation, once, as a tab next to Details.
     pub fn add_animation_panel_once(&mut self, cx: &mut Context<Self>) {
         if crate::settings::Settings::global(cx).animation_panel_added {
             return;
@@ -543,8 +543,8 @@ impl Workspace {
         });
     }
 
-    /// Chiude il pannello, come la X della sua scheda. Una finestra flottante
-    /// rimasta vuota si chiude.
+    /// Closes the panel, like the X of its tab. A floating window
+    /// left empty is closed.
     pub fn close_panel(&mut self, kind: PanelKind, cx: &mut Context<Self>) {
         let Some(entry) = self.locate(kind, cx) else { return };
         let _ = entry.handle.update(cx, |_, window, cx| {
@@ -553,7 +553,7 @@ impl Workspace {
         self.close_if_empty(entry.id, cx);
     }
 
-    /// Chiude le finestre flottanti e rimette il layout predefinito.
+    /// Closes the floating windows and restores the default layout.
     pub fn reset_layout(&mut self, cx: &mut Context<Self>) {
         let floating: Vec<WindowEntry> = self.windows.iter().filter(|entry| !entry.main).cloned().collect();
         for entry in floating {
@@ -566,11 +566,11 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Chiude una finestra flottante. Prima i suoi pannelli escono dal dock
-    /// (il viewport si nasconde); poi, se il gioco è ancora lì dentro, gli si
-    /// chiede di spostarsi nella finestra principale e la si distrugge solo
-    /// quando l'ha fatto: distruggere il genitore distruggerebbe anche la
-    /// finestra del gioco, e Bevy smetterebbe di aggiornarsi.
+    /// Closes a floating window. First its panels leave the dock
+    /// (the viewport hides); then, if the game is still in there, it is
+    /// asked to move to the main window and the window is destroyed only
+    /// when it has done so: destroying the parent would also destroy the
+    /// game window, and Bevy would stop updating.
     fn close_floating(&mut self, id: WindowId, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(id).cloned() else { return };
         if entry.main {
@@ -583,9 +583,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Toglie la finestra dal workspace. `true` se si può distruggere subito;
-    /// altrimenti la distruzione è già programmata per quando il gioco se ne
-    /// sarà andato.
+    /// Removes the window from the workspace. `true` if it can be destroyed right away;
+    /// otherwise the destruction is already scheduled for when the game has
+    /// left.
     fn retire(&mut self, entry: &WindowEntry, cx: &mut Context<Self>) -> bool {
         self.windows.retain(|candidate| candidate.id != entry.id);
         self.viewports.remove(&entry.id);
@@ -599,8 +599,8 @@ impl Workspace {
         if guests.is_empty() {
             return true;
         }
-        // Il viewport, se è stato agganciato altrove, si ridisegnerà lì e il
-        // gioco seguirà quella richiesta, più recente di questa.
+        // The viewport, if it was docked elsewhere, will redraw there and the
+        // game will follow that request, more recent than this one.
         crate::session::Session::global(cx).read(cx).viewport.park(main_hwnd);
         win32::move_off_screen(entry.hwnd);
         let handle = entry.handle;
@@ -618,9 +618,9 @@ impl Workspace {
         false
     }
 
-    /// La X dell'ultima scheda di una finestra flottante chiude la finestra.
+    /// The X of the last tab of a floating window closes the window.
     pub fn close_window(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        // La finestra di un documento staccato: si chiude il documento.
+        // The window of a detached document: the document is closed.
         if let Some(document) = self.document_of_window(id) {
             self.request_close_document(document, cx);
             return;
@@ -629,10 +629,10 @@ impl Workspace {
         self.save_now(cx);
     }
 
-    /// L'utente ha chiuso una finestra flottante dalla sua X. `true` se la
-    /// finestra si può chiudere subito.
+    /// The user closed a floating window with its X. `true` if the
+    /// window can be closed right away.
     pub fn floating_closed_by_user(&mut self, id: WindowId, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // La X di un documento staccato chiude il documento.
+        // The X of a detached document closes the document.
         if let Some(document) = self.document_of_window(id) {
             let workspace = cx.entity();
             cx.defer(move |cx| workspace.update(cx, |this, cx| this.request_close_document(document, cx)));
@@ -645,7 +645,7 @@ impl Workspace {
         now
     }
 
-    /// Una finestra flottante rimasta senza pannelli si chiude.
+    /// A floating window left without panels is closed.
     pub fn close_if_empty(&mut self, id: WindowId, cx: &mut Context<Self>) {
         let Some(entry) = self.entry(id) else { return };
         if entry.main || entry.document.is_some() || !area_panels(&entry.area.read(cx)).is_empty() {
@@ -654,15 +654,15 @@ impl Workspace {
         self.close_floating(id, cx);
     }
 
-    // ---- Trascinamento fra finestre ------------------------------------
+    // ---- Dragging between windows --------------------------------------
 
     pub fn on_tab_drag_move(&mut self, source: WindowId, event: &DragMoveEvent<DragPanel>, cx: &mut Context<Self>) {
         let Some(panel) = Panels::kind_of(event.drag(cx).panel(), cx) else {
             return;
         };
         if self.drag.is_none() {
-            // Inizio del trascinamento: tutte le finestre si ridisegnano, così
-            // il viewport (ovunque sia) si nasconde e lascia vedere gli indicatori.
+            // Start of the drag: all the windows redraw, so that
+            // the viewport (wherever it is) hides and lets the indicators show.
             cx.refresh_windows();
         }
         self.drag = Some(TabDrag { panel, source });
@@ -689,8 +689,8 @@ impl Workspace {
         }
     }
 
-    /// Rilascio del mouse nella finestra `source`, prima che GPUI chiuda il
-    /// trascinamento.
+    /// Mouse release in the `source` window, before GPUI ends the
+    /// drag.
     pub fn on_mouse_up(&mut self, source: WindowId, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else {
             return;
@@ -703,7 +703,7 @@ impl Workspace {
         }
         let target = self.drop_target(source, cx);
         let panel = drag.panel;
-        // Il dock sta ancora gestendo l'evento: le modifiche alle aree si fanno dopo.
+        // The dock is still handling the event: the changes to the areas are made afterwards.
         let workspace = cx.entity();
         cx.defer(move |cx| {
             match target {
@@ -711,18 +711,18 @@ impl Workspace {
                 DropTarget::Window { window, over } => {
                     workspace.update(cx, |this, cx| this.dock_into(panel, source, window, over, cx))
                 }
-                // Apre una finestra: va fatto fuori da `update`.
+                // Opens a window: it must be done outside `update`.
                 DropTarget::Outside { screen } => Self::tear_off(&workspace, panel, source, screen, cx),
             }
             cx.refresh_windows();
         });
     }
 
-    /// Una finestra si è spostata. Se è flottante e il tasto sinistro è
-    /// premuto, l'utente la sta trascinando: come in Unreal, rilasciandola sopra
-    /// un'altra finestra dell'editor i suoi pannelli ci si agganciano. (Il dock
-    /// non lascia trascinare l'ultima scheda di un'area, quindi per una finestra
-    /// con una sola scheda è anche l'unico modo di riportarla indietro.)
+    /// A window moved. If it is floating and the left button is
+    /// pressed, the user is dragging it: as in Unreal, releasing it over
+    /// another editor window docks its panels into it. (The dock
+    /// does not let the last tab of an area be dragged, so for a window
+    /// with a single tab it is also the only way to bring it back.)
     pub fn on_window_moved(&mut self, id: WindowId, cx: &mut Context<Self>) {
         if self.moving.is_some() || !win32::left_button_down() {
             return;
@@ -779,10 +779,10 @@ impl Workspace {
         false
     }
 
-    /// Una finestra flottante rilasciata sopra un'altra finestra dell'editor:
-    /// i suoi pannelli ci si agganciano e lei si chiude. Il primo pannello va
-    /// dove indica `over` (il pannello e il punto sotto il cursore), gli altri
-    /// accanto a lui come schede.
+    /// A floating window released over another editor window:
+    /// its panels dock into it and it closes. The first panel goes
+    /// where `over` says (the panel and the point under the cursor), the others
+    /// next to it as tabs.
     pub fn drop_window(
         &mut self,
         id: WindowId,
@@ -806,10 +806,10 @@ impl Workspace {
         cx.refresh_windows();
     }
 
-    /// La finestra dell'editor (diversa da `exclude`) sotto il cursore, con il
-    /// pannello su cui cadrebbe un drop. Guarda i rettangoli delle finestre
-    /// invece di `WindowFromPoint`, perché sotto il cursore c'è proprio la
-    /// finestra trascinata.
+    /// The editor window (other than `exclude`) under the cursor, with the
+    /// panel a drop would land on. It looks at the window rectangles
+    /// instead of `WindowFromPoint`, because the dragged window is exactly
+    /// what is under the cursor.
     fn target_under_cursor(
         &self,
         exclude: WindowId,
@@ -818,15 +818,15 @@ impl Workspace {
         self.target_at(exclude, win32::cursor_position()?, cx)
     }
 
-    /// Come [`Self::target_under_cursor`], per un punto qualsiasi dello schermo
-    /// (pixel fisici).
+    /// Like [`Self::target_under_cursor`], for any point of the screen
+    /// (physical pixels).
     pub fn target_at(
         &self,
         exclude: WindowId,
         (x, y): (i32, i32),
         cx: &App,
     ) -> Option<(WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>)> {
-        // Le flottanti stanno di solito sopra la principale: si guardano per prime.
+        // Floating ones are usually above the main one: they are checked first.
         let mut candidates: Vec<&WindowEntry> = self.windows.iter().filter(|entry| entry.id != exclude).collect();
         candidates.sort_by_key(|entry| !entry.main);
         candidates.into_iter().rev().find_map(|entry| {
@@ -868,7 +868,7 @@ impl Workspace {
         }
     }
 
-    /// Sposta il pannello da una finestra all'altra, nel punto indicato.
+    /// Moves the panel from one window to another, at the given point.
     pub(crate) fn dock_into(
         &mut self,
         panel: PanelKind,
@@ -912,10 +912,10 @@ impl Workspace {
         self.close_if_empty(source, cx);
     }
 
-    /// Stacca il pannello in una nuova finestra flottante sotto il cursore.
+    /// Detaches the panel into a new floating window under the cursor.
     pub(crate) fn tear_off(this: &Entity<Self>, panel: PanelKind, source: WindowId, screen: (i32, i32), cx: &mut App) {
         let Some(from) = this.read(cx).entry(source).cloned() else { return };
-        // Una finestra flottante con un solo pannello è già "staccata": la si sposta.
+        // A floating window with a single panel is already "detached": it is moved.
         if !from.main && area_panels(&from.area.read(cx)).len() == 1 {
             return;
         }
@@ -925,7 +925,7 @@ impl Workspace {
             .unwrap_or(size(px(640.), px(420.)));
         let window_size = size(
             panel_size.width.max(px(320.)),
-            // Spazio per la testata e per la barra delle schede.
+            // Space for the header and for the tab bar.
             panel_size.height.max(px(200.)) + px(64.),
         );
         let origin = point(px(screen.0 as f32 / scale - 60.), px(screen.1 as f32 / scale - 20.));
@@ -936,8 +936,8 @@ impl Workspace {
         this.update(cx, |this, cx| this.close_if_empty(source, cx));
     }
 
-    /// La palette dei comandi e i trascinamenti dei pannelli nascondono il gioco;
-    /// tutto il resto lo ritaglia (vedi `overlays.rs`).
+    /// The command palette and the panel drags hide the game;
+    /// everything else clips it (see `overlays.rs`).
     pub fn viewport_hidden(window: WindowId, cx: &App) -> bool {
         let this = Self::global(cx).read(cx);
         this.hover.is_some_and(|hover| hover.window == window)
@@ -984,7 +984,7 @@ impl Workspace {
     }
 }
 
-/// La finestra dentro l'area di lavoro del monitor su cui cade il suo centro.
+/// The window inside the work area of the monitor where its center falls.
 fn keep_on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     let scale = win32::system_scale_factor();
     let center = bounds.center();
@@ -1001,12 +1001,12 @@ fn keep_on_screen(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     layout::fit_inside(bounds, area)
 }
 
-/// Il layout predefinito, come quello di Unreal: viewport al centro con
-/// l'Output Log sotto, Outliner e Details a destra.
+/// The default layout, like Unreal's: viewport in the center with
+/// the Output Log below, Outliner and Details on the right.
 fn default_layout(cx: &App) -> DockLayout {
     let tabs = |kind: PanelKind| DockLayout::tabs().panel_view(Panels::handle(kind, cx), cx);
-    // Come Unreal: Content Browser sotto il viewport (con l'Output Log e
-    // l'Audio Mixer in schede accanto), Import Settings accanto a Details.
+    // Like Unreal: Content Browser below the viewport (with the Output Log and
+    // the Audio Mixer in tabs next to it), Import Settings next to Details.
     DockLayout::h_split()
         .child(
             DockLayout::v_split()
@@ -1057,7 +1057,7 @@ fn find_group(area: &DockArea, panel: PanelId) -> Option<gpui_component::dock::N
         .find_map(|tree| tree.find_panel_node(panel))
 }
 
-/// Un dock nuovo con la skin dell'editor, dentro `window`.
+/// A new dock with the editor skin, inside `window`.
 pub(crate) fn new_area(id: String, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
     let mut skin = None;
     let area = cx.new(|cx| {
@@ -1065,15 +1065,15 @@ pub(crate) fn new_area(id: String, window: &mut Window, cx: &mut App) -> Entity<
         skin = Some(inner.clone());
         DockArea::new(id, Some(DOCK_VERSION), window, cx).with_renderer(std::rc::Rc::new(tabs::OxideDockSkin::new(inner)))
     });
-    // Come in Unreal: ogni gruppo mostra sempre le sue schede. Va impostato
-    // dopo la costruzione: la skin ridisegna l'area.
+    // As in Unreal: every group always shows its tabs. It must be set
+    // after construction: the skin redraws the area.
     if let Some(skin) = skin {
         skin.set_panel_style(PanelStyle::TabBar, cx);
     }
     area
 }
 
-/// Toglie tutti i pannelli da un'area (che glielo notifica).
+/// Removes all the panels from an area (which gets notified).
 fn clear_area(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
     let panels = area_panels(&area.read(cx));
     for id in panels {

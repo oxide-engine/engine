@@ -1,16 +1,16 @@
-//! Render Settings: le impostazioni di rendering della scena o di una camera
-//! (post-processing, esposizione, cielo, nebbia), come il Post Process Volume
-//! e il World Settings di Unreal.
+//! Render Settings: the rendering settings of the scene or of a camera
+//! (post-processing, exposure, sky, fog), like Unreal's Post Process Volume
+//! and World Settings.
 //!
-//! - In alto si sceglie dove: "Scene" (l'entità "Render Settings" senza camera,
-//!   valida per tutte le camere) o una camera del gioco (impostazioni sue).
-//! - Il corpo è un inspector fissato sul componente `RenderSettings` di
-//!   quell'entità: le modifiche passano dallo stesso percorso del Details
-//!   (BRP, annulla) e si salvano con la scena.
-//! - Sotto, le entità del renderer da aggiungere (volume di nebbia, reflection
-//!   probe, decal) e il bake delle probe.
+//! - At the top you choose where: "Scene" (the "Render Settings" entity without
+//!   a camera, valid for all cameras) or a game camera (its own settings).
+//! - The body is an inspector pinned on the `RenderSettings` component of
+//!   that entity: edits go through the same path as the Details
+//!   (BRP, undo) and are saved with the scene.
+//! - Below, the renderer entities to add (fog volume, reflection
+//!   probe, decal) and the probe bake.
 //!
-//! Lo stato (camere, impostazioni globali, probe) arriva da `oxide.render.state`.
+//! The state (cameras, global settings, probes) comes from `oxide.render.state`.
 
 use super::{DetailsPanel, PanelKind, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
@@ -23,7 +23,7 @@ use oxide_protocol::editing::EntityKind;
 use oxide_protocol::render::{self as render_protocol, RenderState};
 use std::time::{Duration, Instant};
 
-/// Ogni quanto si rilegge lo stato del rendering.
+/// How often the rendering state is read again.
 const STATE_REFRESH: Duration = Duration::from_millis(800);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,7 +37,7 @@ pub struct RenderSettingsPanel {
     target: Target,
     state: Option<RenderState>,
     in_flight: bool,
-    /// L'ultima lettura non è arrivata: si mostra l'ultimo stato valido.
+    /// The last read did not arrive: the last valid state is shown.
     stale: bool,
     last: Option<Instant>,
     inspector: Entity<DetailsPanel>,
@@ -57,7 +57,7 @@ impl RenderSettingsPanel {
         Self { focus: cx.focus_handle(), target: Target::Scene, state: None, in_flight: false, stale: false, last: None, inspector }
     }
 
-    /// Rilegge `oxide.render.state` quando è il momento.
+    /// Reads `oxide.render.state` again when it is time.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.in_flight || self.last.is_some_and(|t| t.elapsed() < STATE_REFRESH) {
             return;
@@ -78,7 +78,7 @@ impl RenderSettingsPanel {
                 .await;
             this.update(cx, |this, cx| {
                 this.in_flight = false;
-                // Una lettura fallita (gioco lento) non cancella quello che si vede.
+                // A failed read (slow game) does not erase what is on screen.
                 match result {
                     Ok(value) => {
                         this.state = Some(value);
@@ -98,7 +98,7 @@ impl RenderSettingsPanel {
         .detach();
     }
 
-    /// L'entità che porta le impostazioni del bersaglio scelto.
+    /// The entity that carries the settings of the chosen target.
     fn settings_entity(&self) -> Option<u64> {
         let state = self.state.as_ref()?;
         match self.target {
@@ -152,7 +152,7 @@ impl Render for RenderSettingsPanel {
         let entity = self.settings_entity();
         self.inspector.update(cx, |inspector, cx| inspector.set_pinned_entity(entity, cx));
 
-        // Bersagli: la scena e le camere del gioco.
+        // Targets: the scene and the game cameras.
         let mut targets = div().flex().flex_wrap().gap_1().px_2().py_1();
         targets = targets.child(ui::tool_button("rs-target-scene", tr("Scene"), self.target == Target::Scene, {
             let this = cx.entity();
@@ -204,7 +204,7 @@ impl Render for RenderSettingsPanel {
             }));
         }
 
-        // Le probe, con il bake.
+        // The probes, with the bake.
         let mut probes = div().flex().flex_col().px_2().pb_2();
         if let Some(state) = &self.state {
             for probe in &state.probes {

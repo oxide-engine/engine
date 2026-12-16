@@ -1,11 +1,11 @@
-//! Outliner: la gerarchia delle entità (genitori e figli di Bevy, da `ChildOf`).
+//! Outliner: the hierarchy of entities (Bevy parents and children, from `ChildOf`).
 //!
-//! - Ricerca per nome: restano le entità trovate e i loro antenati.
-//! - Selezione multipla: Ctrl+click aggiunge o toglie, Shift+click seleziona
-//!   un intervallo.
-//! - Trascinando righe su un'altra riga si cambia genitore; nel vuoto in
-//!   fondo diventano radici. I fratelli sono in ordine di nome, come in Unreal.
-//! - F2 o doppio click rinomina; il tasto destro apre il menu contestuale.
+//! - Search by name: the entities found and their ancestors remain.
+//! - Multiple selection: Ctrl+click adds or removes, Shift+click selects
+//!   a range.
+//! - Dragging rows onto another row changes the parent; in the empty space at
+//!   the bottom they become roots. Siblings are in name order, as in Unreal.
+//! - F2 or double click renames; right click opens the context menu.
 
 use super::{PanelKind, Panels, bounds_tracker, panel_presentation};
 use crate::actions;
@@ -23,16 +23,16 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-/// Righe trascinate nell'Outliner.
+/// Rows dragged in the Outliner.
 #[derive(Clone)]
 pub struct OutlinerDrag {
     entities: Vec<u64>,
-    /// Cartelle trascinate (percorsi).
+    /// Dragged folders (paths).
     folders: Vec<String>,
     label: SharedString,
 }
 
-/// Su che cosa si è aperto il menu contestuale.
+/// What the context menu was opened on.
 #[derive(Clone, Debug, PartialEq)]
 enum MenuTarget {
     Empty,
@@ -40,7 +40,7 @@ enum MenuTarget {
     Folder(String),
 }
 
-/// Il colore delle cartelle, come in Unreal.
+/// The color of folders, as in Unreal.
 const FOLDER_COLOR: u32 = 0xc9a45c;
 
 struct DragPreview(SharedString);
@@ -62,22 +62,22 @@ pub struct OutlinerPanel {
     focus: FocusHandle,
     collapsed: HashSet<u64>,
     search: Option<(Entity<InputState>, Subscription)>,
-    /// Testo di ricerca impostato da fuori (controllo esterno), applicato al
-    /// prossimo disegno.
+    /// Search text set from outside (external control), applied at the
+    /// next draw.
     pending_filter: Option<String>,
-    /// La finestra in cui sono state create le caselle di testo.
+    /// The window the text boxes were created in.
     inputs_window: Option<WindowId>,
-    /// Rinomina in corso: entità e casella.
+    /// Rename in progress: entity and text box.
     renaming: Option<(u64, Entity<InputState>, Subscription)>,
-    /// Rinomina chiesta (F2) ma non ancora iniziata: serve una finestra.
+    /// Rename requested (F2) but not started yet: a window is needed.
     rename_request: Option<u64>,
-    /// Punto di partenza di Shift+click.
+    /// Starting point of Shift+click.
     anchor: Option<u64>,
-    /// Menu contestuale aperto: posizione e riga su cui si è cliccato.
+    /// Open context menu: position and the row that was clicked.
     menu: Option<(Point<Pixels>, MenuTarget)>,
-    /// La cartella scelta (le cartelle non sono entità: si selezionano qui).
+    /// The chosen folder (folders are not entities: they are selected here).
     selected_folder: Option<String>,
-    /// Rinomina di una cartella chiesta ma non ancora iniziata.
+    /// Rename of a folder requested but not started yet.
     folder_rename_request: Option<String>,
     scroll: ScrollHandle,
     /// An entity to bring into view and blink, with the serial of the
@@ -85,28 +85,28 @@ pub struct OutlinerPanel {
     reveal: Option<(u64, u64, bool)>,
 }
 
-/// Una riga dell'albero, già nell'ordine di visualizzazione.
+/// A row of the tree, already in display order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeRow {
     pub id: u64,
     pub label: String,
     pub depth: usize,
     pub has_children: bool,
-    /// Ultimo fra i fratelli visibili: la linea guida si chiude a gomito.
+    /// Last among the visible siblings: the guide line ends in an elbow.
     pub is_last: bool,
-    /// Per ogni livello sopra il genitore: se la linea verticale continua
-    /// (l'antenato a quel livello ha altri fratelli sotto).
+    /// For each level above the parent: whether the vertical line continues
+    /// (the ancestor at that level has more siblings below).
     pub guides: Vec<bool>,
     pub icon: crate::icons::EntityIcon,
-    /// Gli altri tipi dell'entità (suono, particelle…), come badge.
+    /// The other types of the entity (sound, particles…), as badges.
     pub extras: Vec<crate::icons::EntityIcon>,
-    /// Lo script Tarsia che l'entità esegue, accanto al nome.
+    /// The Tarsia script the entity runs, next to the name.
     pub script: Option<String>,
-    /// Una cartella dell'Outliner (il suo percorso) invece di un'entità.
+    /// An Outliner folder (its path) instead of an entity.
     pub folder: Option<String>,
 }
 
-/// Il genitore di una riga dell'albero.
+/// The parent of a tree row.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Parent {
     Root,
@@ -114,20 +114,20 @@ enum Parent {
     Folder(String),
 }
 
-/// Un nodo dell'albero: una cartella o un'entità.
+/// A node of the tree: a folder or an entity.
 #[derive(Clone, Copy)]
 enum Node<'a> {
     Folder(&'a str),
     Entity(&'a EntityRow),
 }
 
-/// Appiattisce la gerarchia in righe, saltando i figli dei nodi chiusi.
-/// In cima e dentro ogni cartella prima le cartelle, poi le entità, in ordine
-/// di nome; un genitore che non è nella lista (per esempio un'entità
-/// dell'editor) rende il figlio una radice. Le radici stanno nella loro
-/// cartella (`folders` sono tutte le cartelle, comprese quelle vuote). Con un
-/// filtro restano le entità il cui nome lo contiene, con i loro antenati e le
-/// cartelle che le contengono, tutto aperto.
+/// Flattens the hierarchy into rows, skipping the children of closed nodes.
+/// At the top and inside each folder, folders come first, then entities, in
+/// name order; a parent that is not in the list (for example an editor
+/// entity) makes the child a root. Roots live in their own
+/// folder (`folders` are all the folders, including empty ones). With a
+/// filter, the entities whose name contains it remain, with their ancestors and
+/// the folders that contain them, all open.
 pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &HashSet<u64>, filter: &str) -> Vec<TreeRow> {
     let ids: HashSet<u64> = entities.iter().map(|row| row.id).collect();
     let label = |row: &EntityRow| row.name.clone().unwrap_or_else(|| entity_label(row.id));
@@ -152,7 +152,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
         });
     }
 
-    // Con un filtro: le entità trovate, i loro antenati e le loro cartelle.
+    // With a filter: the entities found, their ancestors and their folders.
     let filter = filter.trim().to_lowercase();
     let visible: Option<(HashSet<u64>, HashSet<String>)> = (!filter.is_empty()).then(|| {
         let rows: HashMap<u64, &EntityRow> = entities.iter().map(|row| (row.id, row)).collect();
@@ -183,7 +183,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
     };
     let kids_of = |key: &Parent| -> Vec<Node> { children.get(key).map(|kids| kids.iter().copied().filter(|node| is_shown(node)).collect()).unwrap_or_default() };
 
-    // (nodo, profondità, ultimo fra i fratelli, linee guida)
+    // (node, depth, last among siblings, guide lines)
     let mut out = Vec::new();
     let roots = kids_of(&Parent::Root);
     let count = roots.len();
@@ -217,7 +217,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
                 is_last,
                 guides: guides.clone(),
                 icon: crate::icons::classify(&row.kinds, has_children),
-                // Lo script ha la sua etichetta accanto al nome, non un badge.
+                // The script has its own label next to the name, not a badge.
                 extras: crate::icons::extras(&row.kinds, crate::icons::classify(&row.kinds, has_children))
                     .into_iter()
                     .filter(|kind| *kind != crate::icons::EntityIcon::Script || row.script.is_none())
@@ -228,7 +228,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
         });
         if visible.is_some() || !collapsed.contains(&id) {
             let count = kids.len();
-            // Sotto la radice non ci sono linee verticali da continuare.
+            // Under the root there are no vertical lines to continue.
             let mut kid_guides = guides;
             if depth >= 1 {
                 kid_guides.push(!is_last);
@@ -239,13 +239,13 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
     out
 }
 
-/// Rientro di un livello dell'albero, in pixel.
+/// Indent of one level of the tree, in pixels.
 pub(super) const INDENT: f32 = 14.;
 const GUIDE_COLOR: u32 = 0x686868;
 
-/// Le linee guida di una riga, come nell'Outliner di Unreal: le verticali
-/// degli antenati che hanno altri fratelli sotto e il gomito verso la riga.
-/// Le colonne sono centrate sul triangolino di ogni livello.
+/// The guide lines of a row, as in Unreal's Outliner: the verticals
+/// of the ancestors that have more siblings below and the elbow toward the row.
+/// The columns are centered on the small triangle of each level.
 pub(super) fn tree_guides(depth: usize, has_children: bool, is_last: bool, guides: &[bool]) -> Vec<AnyElement> {
     let mut out = Vec::new();
     if depth == 0 {
@@ -259,7 +259,7 @@ pub(super) fn tree_guides(depth: usize, has_children: bool, is_last: bool, guide
     }
     let level = depth - 1;
     let x = column(level);
-    // Verticale del genitore: fino a metà riga se è l'ultimo figlio.
+    // Vertical of the parent: down to mid-row if it is the last child.
     out.push(
         div()
             .absolute()
@@ -271,14 +271,14 @@ pub(super) fn tree_guides(depth: usize, has_children: bool, is_last: bool, guide
             .bg(rgb(GUIDE_COLOR))
             .into_any_element(),
     );
-    // Il braccio orizzontale arriva al triangolino, o all'icona se non ci sono figli.
+    // The horizontal arm reaches the small triangle, or the icon if there are no children.
     let reach = if has_children { INDENT / 2. - 2. } else { INDENT + 1. };
     out.push(div().absolute().top(px(11.)).left(px(x)).w(px(INDENT / 2. + reach)).h(px(1.)).bg(rgb(GUIDE_COLOR)).into_any_element());
     out
 }
 
-/// La selezione dopo un click: Ctrl aggiunge o toglie, Shift prende
-/// l'intervallo dall'ancora nell'ordine delle righe.
+/// The selection after a click: Ctrl adds or removes, Shift takes
+/// the range from the anchor in row order.
 pub fn click_selection(current: &[u64], rows: &[u64], clicked: u64, anchor: Option<u64>, ctrl: bool, shift: bool) -> Vec<u64> {
     if shift
         && let Some(anchor) = anchor
@@ -286,7 +286,7 @@ pub fn click_selection(current: &[u64], rows: &[u64], clicked: u64, anchor: Opti
     {
         let (start, end) = if from <= to { (from, to) } else { (to, from) };
         let mut range: Vec<u64> = rows[start..=end].to_vec();
-        // La cliccata diventa la principale (ultima).
+        // The clicked one becomes the primary (last).
         range.retain(|id| *id != clicked);
         range.push(clicked);
         return range;
@@ -358,7 +358,7 @@ impl OutlinerPanel {
         cx.refresh_windows();
     }
 
-    /// F2: rinomina l'entità principale della selezione, o la cartella scelta.
+    /// F2: renames the primary entity of the selection, or the chosen folder.
     pub fn start_rename_selected(cx: &mut App) {
         let outliner = cx.global::<Panels>().outliner.clone();
         let folder = outliner.read(cx).selected_folder.clone();
@@ -377,12 +377,12 @@ impl OutlinerPanel {
         });
     }
 
-    /// Il filtro di ricerca attuale.
+    /// The current search filter.
     pub fn filter(&self, cx: &App) -> String {
         self.search.as_ref().map(|(input, _)| input.read(cx).value().to_string()).unwrap_or_default()
     }
 
-    /// Imposta il testo della ricerca (controllo esterno).
+    /// Sets the search text (external control).
     pub fn set_filter(text: String, cx: &mut App) {
         let outliner = cx.global::<Panels>().outliner.clone();
         outliner.update(cx, |outliner, cx| {
@@ -392,7 +392,7 @@ impl OutlinerPanel {
         cx.refresh_windows();
     }
 
-    /// Rinomina una cartella nella sua riga.
+    /// Renames a folder in its row.
     fn begin_folder_rename(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
             let mut input = InputState::new(window, cx);
@@ -426,7 +426,7 @@ impl OutlinerPanel {
         cx.notify();
     }
 
-    /// Sceglie una cartella: le entità selezionate si deselezionano.
+    /// Chooses a folder: the selected entities are deselected.
     fn select_folder(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         self.selected_folder = path;
         Session::global(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx));
@@ -480,7 +480,7 @@ impl OutlinerPanel {
 
     fn render_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) -> AnyElement {
         type Run = Rc<dyn Fn(&mut OutlinerPanel, &mut Window, &mut Context<OutlinerPanel>)>;
-        // (icona, voce, attiva, azione, suggerimento); `None` è un separatore.
+        // (icon, item, enabled, action, hint); `None` is a separator.
         let mut items: Vec<Option<(&'static str, SharedString, bool, Run, Option<SharedString>)>> = Vec::new();
         let command = |id: &'static str| -> Run {
             Rc::new(move |_, _, cx| {
@@ -648,7 +648,7 @@ impl OutlinerPanel {
     }
 }
 
-/// Quanti asset dell'entità elenca il menu.
+/// How many of the entity's assets the menu lists.
 const MENU_ASSETS: usize = 5;
 
 panel_presentation!(OutlinerPanel, PanelKind::Outliner);
@@ -661,7 +661,7 @@ impl BasePanel for OutlinerPanel {
 
 impl Render for OutlinerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Le caselle di testo si creano per una finestra.
+        // Text boxes are created for one window.
         let window_id = window.window_handle().window_id();
         if self.inputs_window != Some(window_id) {
             self.inputs_window = Some(window_id);
@@ -703,11 +703,11 @@ impl Render for OutlinerPanel {
             (flatten(&shown, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), count)
         };
         let level_row = level_row(cx);
-        // Una cartella scelta che non c'è più (rinominata da fuori, annulla).
+        // A chosen folder that no longer exists (renamed from outside, undo).
         if self.selected_folder.as_ref().is_some_and(|path| !rows.iter().any(|row| row.folder.as_ref() == Some(path))) {
             self.selected_folder = None;
         }
-        // Le entità selezionate tolgono la scelta della cartella.
+        // Selected entities clear the folder choice.
         if !selection.is_empty() {
             self.selected_folder = None;
         }
@@ -757,7 +757,7 @@ impl Render for OutlinerPanel {
                         .items_center()
                         .gap_2()
                         .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.label.clone()))
-                        // Lo script Tarsia, in vista: chi lo esegue si riconosce subito.
+                        // The Tarsia script, in view: whoever runs it is recognized at once.
                         .when_some(row.script.clone(), |this, script| {
                             let name = script.rsplit('/').next().unwrap_or(&script).trim_end_matches(".ox").to_owned();
                             this.child(
@@ -839,7 +839,7 @@ impl Render for OutlinerPanel {
                             .tooltip(ui::tooltip(tip.clone()))
                     }))
                     .child(label)
-                    // Badge degli altri tipi dell'entità (un cubo con un suono).
+                    // Badges of the entity's other types (a cube with a sound).
                     .children(row.extras.iter().map(|extra| {
                         div().ml_1().flex().items_center().opacity(0.8).child(crate::icons::icon(extra.svg_name(), extra.color(), 11.))
                     }))
@@ -930,8 +930,8 @@ impl Render for OutlinerPanel {
                     .py_1()
                     .children(level_row)
                     .children(items)
-                    // Click nel vuoto: niente selezione; rilascio nel vuoto:
-                    // le righe trascinate diventano radici.
+                    // Click in the empty space: no selection; drop in the empty
+                    // space: the dragged rows become roots.
                     .child(
                         div()
                             .id("outliner-empty")
@@ -1003,9 +1003,9 @@ fn level_row(cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// Rilascio di righe trascinate: su una cartella le entità ci entrano e le
-/// cartelle ci finiscono dentro; su un'entità le entità diventano sue figlie;
-/// nel vuoto tutto torna in cima.
+/// Drop of dragged rows: on a folder the entities go into it and the
+/// folders end up inside it; on an entity the entities become its children;
+/// in the empty space everything goes back to the top.
 fn drop_on(this: &mut OutlinerPanel, drag: &OutlinerDrag, folder: Option<String>, row: Option<u64>, cx: &mut Context<OutlinerPanel>) {
     let session = Session::global(cx);
     let target_folder = folder.clone();
@@ -1015,7 +1015,7 @@ fn drop_on(this: &mut OutlinerPanel, drag: &OutlinerDrag, folder: Option<String>
             continue;
         }
         if folder.is_none() && row.is_some() {
-            // Una cartella non va dentro un'entità.
+            // A folder does not go inside an entity.
             continue;
         }
         let moved = session.update(cx, |session, cx| session.reparent_folder(path, target_folder.as_deref(), cx));
@@ -1084,7 +1084,7 @@ mod tests {
                 ("Cube", 0, false),
             ]
         );
-        // Una cartella chiusa nasconde il contenuto; il filtro apre e tiene le cartelle che servono.
+        // A closed folder hides its content; the filter opens and keeps the folders that are needed.
         let closed = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "");
         assert_eq!(closed.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Empty", "Enemies", "Cube"]);
         let found = flatten(&entities, &folders, &HashSet::from([crate::folders::row_id("Enemies")]), "arm");
@@ -1111,7 +1111,7 @@ mod tests {
     #[test]
     fn filter_keeps_matches_and_their_ancestors() {
         let entities = vec![row(1, "Cube", None), row(2, "Antenna", Some(1)), row(3, "Ground", None)];
-        // Anche se il cubo è chiuso, il figlio trovato si vede.
+        // Even if the cube is closed, the child that was found is shown.
         let rows = flatten(&entities, &BTreeSet::new(), &HashSet::from([1]), "ANT");
         let view: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(view, ["Cube", "Antenna"]);

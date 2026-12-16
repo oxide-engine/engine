@@ -1,6 +1,6 @@
-//! Quando c'è qualcosa da vedere. Con un eseguibile nuovo gli shader si
-//! compilano nei primi secondi e intanto gli oggetti non compaiono: l'editor
-//! mostra il livello solo quando il gioco ha finito.
+//! When there is something to see. With a new executable the shaders
+//! compile in the first seconds and meanwhile objects do not show up: the editor
+//! shows the level only when the game has finished.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
@@ -9,9 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Per quanti frame di fila non si deve compilare niente.
+/// For how many frames in a row nothing must be compiling.
 const QUIET_FRAMES: u32 = 8;
-/// Uno shader che non compila resta in attesa per sempre: il resto si mostra.
+/// A shader that does not compile waits forever: the rest is shown.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Resource, Clone, Default)]

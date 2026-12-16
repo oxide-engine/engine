@@ -1,10 +1,10 @@
-"""Crea la valle della demo: heightmap, texture del terreno, poi il terreno vero
-attraverso l'editor aperto sulla demo (control API), come lo farebbe un utente.
+"""Creates the demo valley: heightmap, terrain textures, then the real terrain
+through the editor open on the demo (control API), as a user would do it.
 
     oxide editor launch --project games/terrain_demo --game target/debug/terrain_demo.exe
-    python games/terrain_demo/tools/valley.py [porta]
+    python games/terrain_demo/tools/valley.py [port]
 
-Tutto è generato da zero: CC0.
+Everything is generated from scratch: CC0.
 """
 import json
 import pathlib
@@ -19,13 +19,13 @@ HERE = pathlib.Path(__file__).resolve().parent.parent
 ROOT = HERE.parent.parent
 PORT = sys.argv[1] if len(sys.argv) > 1 else "17777"
 SIDE = 513
-# Quote del terreno creato dall'editor: 0 = LOW, 65535 = HIGH.
+# Heights of the terrain created by the editor: 0 = LOW, 65535 = HIGH.
 LOW, HIGH = -256.0, 256.0
 ASSET = "terrains/valley.oxterrain"
 
 
 def noise(size, cells, seed, octaves=5, gain=0.5):
-    """Rumore a valori che si ripete ai bordi, tra -1 e 1."""
+    """Value noise that repeats at the edges, between -1 and 1."""
     rng = np.random.default_rng(seed)
     total, weight, out = 0.0, 1.0, np.zeros((size, size))
     for octave in range(octaves):
@@ -64,13 +64,13 @@ def heights():
     ridges = 1 - np.abs(turned(noise(SIDE, 4, 7, 6)))
     hills = turned(noise(SIDE, 3, 11, 5))
     height = rise * (45 + 70 * ridges**3) + hills * (2.5 + 14 * rise)
-    # Il letto del torrente.
+    # The stream bed.
     height -= 2.5 * np.exp(-((away / 0.018) ** 2))
     return height
 
 
 def ground(name, dark, light, cells, seed, bump):
-    """Colore e normale che si ripetono, da un rumore."""
+    """Colour and normal that repeat, from a noise."""
     size = 512
     h = noise(size, cells, seed, 6, 0.65)
     h = (h - h.min()) / (h.max() - h.min())
@@ -94,7 +94,7 @@ def editor(method, **params):
 
 
 def paint(layer, radius, spacing, strength=0.6, **where):
-    """Dipinge un layer nei punti che rispondono alle condizioni."""
+    """Paints a layer at the points that meet the conditions."""
     points = editor("terrain.scatter", center=[0, 0], radius=370, spacing=spacing, seed=3, **where)
     spots = [[p["position"][0], p["position"][1]] for p in points]
     print(f"{layer}: {len(spots)} brush strokes")
@@ -112,7 +112,7 @@ def main():
     heightmap = pathlib.Path(tempfile.gettempdir()) / "valley.r16"
     heightmap.write_bytes(samples.tobytes())
     editor("terrain.create", heightmap=str(heightmap), asset=ASSET)
-    # Il gioco mostra già il terreno con l'entità "Valley": quella nuova non serve.
+    # The game already shows the terrain with the "Valley" entity: the new one is not needed.
     extra = [e["id"] for e in editor("entity.list") if e["name"] == "Terrain"]
     if extra:
         editor("entity.delete", entities=extra)
@@ -130,10 +130,10 @@ def main():
     editor("foliage.set", terrain=ASSET, name="Pine", mesh="foliage/pine.glb", density=1.4, scale=[0.7, 1.6], align=0.0,
            slope=[6, 32], altitude=[2, 70], layer="Grass", layer_threshold=0.5, draw_distance=0, wind=0.15)
 
-    # Salvare il livello scrive i file del terreno; il livello stesso non serve
-    # (le entità le crea il gioco), quindi va in una cartella temporanea.
+    # Saving the level writes the terrain files; the level itself is not needed
+    # (the game creates the entities), so it goes in a temporary folder.
     editor("scene.save", path=str(pathlib.Path(tempfile.gettempdir()) / "valley.scn.ron"))
-    # Le texture dei layer si comprimono quando l'import vede il terreno.
+    # The layer textures are compressed when the import sees the terrain.
     editor("content.import")
 
 

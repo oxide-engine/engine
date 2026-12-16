@@ -1,18 +1,18 @@
-//! Azioni di input del gioco (rimappabili) → `PlayerIntent` e comandi del
-//! flusso.
+//! Input actions of the game (remappable) → `PlayerIntent` and flow
+//! commands.
 //!
-//! | azione | contesto | default |
+//! | action | context | default |
 //! |---|---|---|
-//! | `move` | gameplay | WASD, frecce, levetta sinistra, croce |
-//! | `jump` | gameplay | Spazio, A (South) |
+//! | `move` | gameplay | WASD, arrows, left stick, d-pad |
+//! | `jump` | gameplay | Space, A (South) |
 //! | `interact` | gameplay | E, X (West) |
 //! | `pause` | gameplay | Esc, Start |
 //! | `restart` | gameplay | R, Select |
 //! | `quick_save` / `quick_load` | system | F5 / F9 |
 //!
-//! Il contesto "gameplay" è attivo solo in partita, "system" sempre. I menu
-//! li guida la UI (`oxide_ui`, contesto `ui`: frecce, Invio, Esc, gamepad).
-//! I binding si rimappano da Impostazioni > Comandi e si salvano in
+//! The "gameplay" context is active only in a match, "system" always. The menus
+//! are driven by the UI (`oxide_ui`, context `ui`: arrows, Enter, Esc, gamepad).
+//! The bindings are remapped from Settings > Controls and saved in
 //! `%LOCALAPPDATA%\Gameplay Demo\input.ron`.
 
 use bevy::prelude::*;
@@ -20,7 +20,7 @@ use oxide_runtime::gameplay::prelude::*;
 
 use crate::game::{GameSet, PlayerIntent};
 
-/// Lo slot del salvataggio rapido (F5 / F9).
+/// The quick save slot (F5 / F9).
 pub const QUICK_SLOT: &str = "quick";
 
 pub fn plugin(app: &mut App) {
@@ -42,9 +42,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (sync_contexts, read_input).chain().in_set(GameSet::Input));
 }
 
-/// Il contesto "gameplay" vale solo in partita. Il tasto che ha cambiato
-/// stato (Esc) non agisce anche nel contesto nuovo: le azioni appena attivate
-/// aspettano che venga rilasciato.
+/// The "gameplay" context applies only in a match. The key that changed
+/// state (Esc) does not also act in the new context: the newly activated actions
+/// wait for it to be released.
 fn sync_contexts(state: Res<State<GameState>>, mut map: ResMut<InputMap>) {
     let playing = *state.get() == GameState::Playing;
     if map.is_context_active("gameplay") != playing {

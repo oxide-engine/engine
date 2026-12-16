@@ -1,24 +1,24 @@
-//! Le icone dell'editor, in un posto solo: gli SVG stanno in
-//! `assets/icons/` (generati con VectorCraft da `docs/brand/icons/build.ps1`),
-//! sono incorporati nell'eseguibile e serviti a GPUI da [`EditorAssets`]
-//! con il percorso `icons/oxide/<nome>.svg`. Le icone di `gpui-component`
-//! (Lucide) passano dalla sorgente di `gpui-kit-assets`.
+//! The editor icons, in one place: the SVGs are in
+//! `assets/icons/` (generated with VectorCraft from `docs/brand/icons/build.ps1`),
+//! are embedded in the executable and served to GPUI by [`EditorAssets`]
+//! with the path `icons/oxide/<name>.svg`. The `gpui-component` icons
+//! (Lucide) go through the `gpui-kit-assets` source.
 //!
-//! Per aggiungerne una: lo SVG in `assets/icons/`, una riga in [`ICONS`] e,
-//! se serve, una voce in [`EntityIcon`].
+//! To add one: the SVG in `assets/icons/`, a row in [`ICONS`] and,
+//! if needed, an entry in [`EntityIcon`].
 
 use gpui::{AssetSource, IntoElement, Result, SharedString, Styled as _, px, rgb, svg};
 use std::borrow::Cow;
 
-/// Colore semantico delle scene (Outliner, Content Browser, schede): un
-/// giallino sbiadito.
+/// Semantic color of scenes (Outliner, Content Browser, tabs): a
+/// faded light yellow.
 pub const SCENE_COLOR: u32 = 0xd9cc8a;
 /// The colour of Gaussian splats (Content Browser, Outliner).
 pub const SPLAT_COLOR: u32 = 0xd88ac8;
-/// Il colore degli script Tarsia (Content Browser, Outliner, Reference Viewer).
+/// The color of Tarsia scripts (Content Browser, Outliner, Reference Viewer).
 pub const SCRIPT_COLOR: u32 = 0x56d4dd;
 
-/// Gli SVG incorporati, per nome.
+/// The embedded SVGs, by name.
 const ICONS: &[(&str, &[u8])] = &[
     ("camera", include_bytes!("../assets/icons/camera.svg")),
     ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
@@ -70,7 +70,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("material", include_bytes!("../assets/icons/material.svg")),
     ("material-instance", include_bytes!("../assets/icons/material-instance.svg")),
     ("material-function", include_bytes!("../assets/icons/material-function.svg")),
-    // Interfaccia: pannelli, tipi di asset, toolbar, menu (icons-ui.ps1).
+    // Interface: panels, asset types, toolbar, menus (icons-ui.ps1).
     ("viewport", include_bytes!("../assets/icons/viewport.svg")),
     ("outliner", include_bytes!("../assets/icons/outliner.svg")),
     ("details", include_bytes!("../assets/icons/details.svg")),
@@ -136,7 +136,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("update", include_bytes!("../assets/icons/update.svg")),
     ("export", include_bytes!("../assets/icons/export.svg")),
     ("import", include_bytes!("../assets/icons/import.svg")),
-    // Editor degli effetti di particelle (scritte a mano, non da icons-ui.ps1).
+    // Particle effects editor (handwritten, not from icons-ui.ps1).
     ("loop", include_bytes!("../assets/icons/loop.svg")),
     ("fx-emission", include_bytes!("../assets/icons/fx-emission.svg")),
     ("fx-shape", include_bytes!("../assets/icons/fx-shape.svg")),
@@ -170,7 +170,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("terrain-ramp", include_bytes!("../assets/icons/terrain-ramp.svg")),
     ("terrain-paint", include_bytes!("../assets/icons/terrain-paint.svg")),
     ("foliage", include_bytes!("../assets/icons/foliage.svg")),
-    // Barra delle schede del dock: schede su più righe (scritta a mano).
+    // Dock tab bar: tabs on several rows (handwritten).
     ("tabs-wrap", include_bytes!("../assets/icons/tabs-wrap.svg")),
     // Live stage (icons-stage.ps1).
     ("fixture", include_bytes!("../assets/icons/fixture.svg")),
@@ -187,7 +187,7 @@ const ICONS: &[(&str, &[u8])] = &[
 
 const PREFIX: &str = "icons/oxide/";
 
-/// Sorgente delle risorse di GPUI: le icone di OxideEngine, poi quelle di
+/// Source of the GPUI resources: the OxideEngine icons, then those of
 /// `gpui-component`.
 pub struct EditorAssets;
 
@@ -210,33 +210,33 @@ impl AssetSource for EditorAssets {
     }
 }
 
-/// Il percorso di un'icona per la sorgente delle risorse.
+/// The path of an icon for the resource source.
 pub fn path(name: &str) -> SharedString {
     SharedString::from(format!("{PREFIX}{name}.svg"))
 }
 
-/// Un'icona colorata, `size` pixel logici di lato.
+/// A colored icon, `size` logical pixels per side.
 pub fn icon(name: &str, color: u32, size: f32) -> impl IntoElement {
     svg().path(path(name)).size(px(size)).flex_none().text_color(rgb(color))
 }
 
-/// Un'icona con i suoi colori (Move/Rotate/Scale, con gli assi): si disegna
-/// come immagine, non come maschera.
+/// An icon with its colors (Move/Rotate/Scale, with the axes): drawn
+/// as an image, not as a mask.
 pub fn image(name: &str, size: f32) -> impl IntoElement {
     gpui::img(path(name)).size(px(size)).flex_none()
 }
 
-/// L'icona per i componenti di `gpui-component` (menu, pulsanti).
+/// The icon for the `gpui-component` components (menus, buttons).
 pub fn component(name: &str) -> gpui_component::Icon {
     gpui_component::Icon::default().path(path(name))
 }
 
-/// Le icone a colori: le altre sono maschere a un colore.
+/// The colored icons: the others are single-color masks.
 pub fn is_colored(name: &str) -> bool {
     matches!(name, "move" | "rotate" | "scale")
 }
 
-/// Il tipo di un'entità dell'Outliner, dedotto dai suoi componenti.
+/// The type of an Outliner entity, deduced from its components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EntityIcon {
     Camera,
@@ -249,15 +249,15 @@ pub enum EntityIcon {
     ReflectionProbe,
     Decal,
     AudioEmitter,
-    /// Entità con uno script Tarsia (`TarsiaScript`).
+    /// Entity with a Tarsia script (`TarsiaScript`).
     Script,
     Particles,
     /// A Gaussian splat cloud (`GaussianSplat`).
     Splat,
-    /// Entità con un `Animator` (personaggio animato).
+    /// Entity with an `Animator` (animated character).
     Animated,
     Terrain,
-    /// Radice della UI di gioco.
+    /// Root of the game UI.
     UiRoot,
     /// The level's settings (`LevelMusic`, `LevelPatches`): under the Level
     /// row of the Outliner, edited in Level Settings.
@@ -268,20 +268,20 @@ pub enum EntityIcon {
     Screen,
     Laser,
     LaserZone,
-    /// Istanza di un glTF (scena importata).
+    /// Instance of a glTF (imported scene).
     Scene,
     Mesh,
-    /// Entità vuota con figli.
+    /// Empty entity with children.
     Group,
     #[default]
     Empty,
 }
 
 impl EntityIcon {
-    /// In ordine di precedenza: la prima che l'entità ha vince. Prima i tipi
-    /// "principali" (camera, luci, volumi, decal, mesh), poi quelli che di
-    /// solito si aggiungono a un oggetto (suono, particelle): un cubo con un
-    /// Audio Emitter resta un cubo, con il suono come badge accanto al nome.
+    /// In order of precedence: the first one the entity has wins. First the
+    /// "main" types (camera, lights, volumes, decal, mesh), then those that
+    /// are usually added to an object (sound, particles): a cube with an
+    /// Audio Emitter stays a cube, with the sound as a badge next to the name.
     pub const DETECTED: [EntityIcon; 24] = [
         Self::LevelSettings,
         Self::Camera,
@@ -309,9 +309,9 @@ impl EntityIcon {
         Self::Scene,
     ];
 
-    /// Nomi brevi dei componenti che identificano il tipo: lo schema di
-    /// reflection del gioco dà il percorso completo (che cambia fra le
-    /// versioni di Bevy e i crate di OxideEngine).
+    /// Short names of the components that identify the type: the game's
+    /// reflection schema gives the full path (which changes between
+    /// Bevy versions and OxideEngine crates).
     pub fn component_names(self) -> &'static [&'static str] {
         match self {
             Self::Camera => &["Camera3d", "Camera2d"],
@@ -328,7 +328,7 @@ impl EntityIcon {
             Self::Particles => &["ParticleEffect"],
             Self::Splat => &["GaussianSplat"],
             Self::Animated => &["Animator"],
-            // In Bevy 0.20 la radice di un glTF istanziato è `WorldAssetRoot`.
+            // In Bevy 0.20 the root of an instantiated glTF is `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
             Self::UiRoot => &["UiRoot"],
@@ -374,8 +374,8 @@ impl EntityIcon {
         }
     }
 
-    /// Colore dell'icona: le luci calde, le scene giallino sbiadito, le
-    /// mesh azzurre, il resto per famiglia.
+    /// Icon color: warm lights, faded light yellow scenes, light-blue
+    /// meshes, the rest by family.
     pub fn color(self) -> u32 {
         match self {
             Self::Camera => 0x9fb4c8,
@@ -441,13 +441,13 @@ impl EntityIcon {
     }
 }
 
-/// Il percorso completo di ogni tipo riconosciuto, cercato nello schema per
-/// nome breve. Solo i componenti registrati: un tipo sconosciuto farebbe
-/// fallire tutta la query del BRP.
+/// The full path of every recognized type, looked up in the schema by
+/// short name. Only the registered components: an unknown type would make
+/// the whole BRP query fail.
 pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityIcon, String)> {
     let mut out = Vec::new();
     for path in type_paths {
-        // `bevy_light::point_light::PointLight` → `PointLight`; i generici restano fuori.
+        // `bevy_light::point_light::PointLight` → `PointLight`; the generics are left out.
         if path.contains('<') {
             continue;
         }
@@ -460,11 +460,11 @@ pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityI
     out
 }
 
-/// Gli altri tipi riconosciuti oltre a quello dell'icona, per i badge.
+/// The other recognized types besides the icon one, for the badges.
 pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     let mut out: Vec<EntityIcon> = Vec::new();
     for kind in EntityIcon::DETECTED {
-        // Un decal ha anche componenti di mesh interni: non si contano.
+        // A decal also has internal mesh components: they do not count.
         let implied = kind == EntityIcon::Mesh && primary == EntityIcon::Decal;
         if kind != primary && !implied && found.contains(&kind) && !out.contains(&kind) {
             out.push(kind);
@@ -473,7 +473,7 @@ pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     out
 }
 
-/// Il tipo di un'entità dati i componenti trovati (`has`) e se ha figli.
+/// The type of an entity given the components found (`has`) and whether it has children.
 pub fn classify(found: &[EntityIcon], has_children: bool) -> EntityIcon {
     EntityIcon::DETECTED
         .into_iter()
@@ -511,7 +511,7 @@ mod tests {
         );
         let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
         assert_eq!(kinds, vec![EntityIcon::Camera, EntityIcon::PointLight, EntityIcon::Mesh]);
-        // Il cubo del template ha anche un Audio Emitter: resta una mesh, il suono è un badge.
+        // The template cube also has an Audio Emitter: it stays a mesh, the sound is a badge.
         let cube = [EntityIcon::AudioEmitter, EntityIcon::Mesh];
         assert_eq!(classify(&cube, false), EntityIcon::Mesh);
         assert_eq!(extras(&cube, EntityIcon::Mesh), vec![EntityIcon::AudioEmitter]);

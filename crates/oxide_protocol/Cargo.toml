@@ -7,11 +7,11 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
-# Solo per i parametri liberi di `gameplay::InputRebind`.
+# Only for the free parameters of `gameplay::InputRebind`.
 serde_json.workspace = true
 
-# Formato dei file della UI di gioco (`.oxui`, `.oxtheme`, `.oxloc`): stessa
-# versione di oxide_runtime e delle scene di Bevy.
+# Format of the in-game UI files (`.oxui`, `.oxtheme`, `.oxloc`): same
+# version as oxide_runtime and the Bevy scenes.
 ron = "0.12"
-# Immagini dal gioco all'editor in memoria condivisa.
+# Images from the game to the editor in shared memory.
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"] }

@@ -1,18 +1,18 @@
-//! Lo stato del UI Editor: un documento `.oxui` aperto, la selezione,
-//! l'anteprima nel gioco e l'annulla.
+//! The state of the UI Editor: an open `.oxui` document, the selection,
+//! the preview in the game and undo.
 //!
-//! Ogni modifica (pannelli o control API `ui.*`):
-//! 1. cambia il documento in memoria (con annulla e ripeti);
-//! 2. diventa la bozza del documento (● nella scheda, conferma alla
-//!    chiusura, come gli altri editor di asset); Save la scrive nel Content,
-//!    il watcher la reimporta e il gioco ricarica le radici che la usano;
-//!    Revert torna al file;
-//! 3. lo manda subito all'anteprima del gioco (`oxide.ui.preview` col
-//!    documento), senza aspettare il reimport.
+//! Every change (panels or `ui.*` control API):
+//! 1. changes the document in memory (with undo and redo);
+//! 2. becomes the draft of the document (● in the tab, confirmation on
+//!    close, like the other asset editors); Save writes it to the Content,
+//!    the watcher reimports it and the game reloads the roots that use it;
+//!    Revert goes back to the file;
+//! 3. sends it right away to the game preview (`oxide.ui.preview` with the
+//!    document), without waiting for the reimport.
 //!
-//! L'anteprima vive in una radice UI del gioco sopra tutto (vedi
-//! `oxide_ui::preview`); in modalità selezione un click sull'anteprima
-//! sceglie il widget, che l'editor legge con `oxide.ui.poll`.
+//! The preview lives in a game UI root above everything (see
+//! `oxide_ui::preview`); in selection mode a click on the preview
+//! picks the widget, which the editor reads with `oxide.ui.poll`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -25,12 +25,12 @@ use serde_json::{Value, json};
 use crate::project::ProjectState;
 use crate::session::Session;
 
-/// Quanti stati tiene l'annulla.
+/// How many states undo keeps.
 const UNDO_LIMIT: usize = 100;
-/// Ogni quanto si chiede al gioco il widget cliccato nell'anteprima.
+/// How often the game is asked for the widget clicked in the preview.
 const POLL: Duration = Duration::from_millis(250);
 
-/// Risoluzioni simulate proposte dall'anteprima (`None`: la finestra).
+/// Simulated resolutions offered by the preview (`None`: the window).
 pub const RESOLUTIONS: &[(Option<[u32; 2]>, &str)] = &[
     (None, "Window"),
     (Some([1280, 720]), "1280×720"),
@@ -43,28 +43,28 @@ pub const RESOLUTIONS: &[(Option<[u32; 2]>, &str)] = &[
 ];
 
 pub struct UiEditorState {
-    /// Percorso nel Content.
+    /// Path in the Content.
     pub path: String,
     pub file: PathBuf,
     pub document: UiDocument,
-    /// Il file non si legge (sintassi): si mostra l'errore e non si modifica.
+    /// The file cannot be read (syntax): the error is shown and nothing is edited.
     pub load_error: Option<String>,
-    /// Ultimo errore di una modifica o del gioco.
+    /// Last error of a change or of the game.
     pub error: Option<String>,
     pub selected: Vec<usize>,
-    /// Lingua dell'anteprima; `None`: quella del gioco.
+    /// Language of the preview; `None`: the game's.
     pub language: Option<String>,
-    /// Lingue che il gioco conosce.
+    /// Languages the game knows.
     pub languages: Vec<String>,
     pub resolution: Option<[u32; 2]>,
-    /// I click sull'anteprima selezionano i widget.
+    /// Clicks on the preview select the widgets.
     pub select_mode: bool,
-    /// L'anteprima è sullo schermo.
+    /// The preview is on screen.
     pub previewing: bool,
     polling: bool,
     undo: Vec<UiDocument>,
     redo: Vec<UiDocument>,
-    /// Cresce a ogni modifica (i pannelli rifanno i campi).
+    /// Grows with every change (the panels redo the fields).
     pub revision: u64,
 }
 
@@ -74,7 +74,7 @@ struct UiEditors(HashMap<String, Entity<UiEditorState>>);
 impl Global for UiEditors {}
 
 impl UiEditorState {
-    /// Lo stato del documento (creato al primo uso).
+    /// The state of the document (created on first use).
     pub fn open(path: &str, cx: &mut App) -> Entity<UiEditorState> {
         if let Some(existing) = cx.try_global::<UiEditors>().and_then(|editors| editors.0.get(path).cloned()) {
             return existing;
@@ -113,12 +113,12 @@ impl UiEditorState {
         state
     }
 
-    /// Lo stato di un documento già aperto.
+    /// The state of an already open document.
     pub fn get(path: &str, cx: &App) -> Option<Entity<UiEditorState>> {
         cx.try_global::<UiEditors>().and_then(|editors| editors.0.get(path).cloned())
     }
 
-    /// Il documento non serve più (documento chiuso): l'anteprima si toglie.
+    /// The document is no longer needed (document closed): the preview is removed.
     pub fn close(path: &str, cx: &mut App) {
         let removed = cx.try_global::<UiEditors>().is_some() && cx.global_mut::<UiEditors>().0.remove(path).is_some();
         if removed {
@@ -140,8 +140,8 @@ impl UiEditorState {
         cx.notify();
     }
 
-    /// Una modifica del documento. `change` restituisce, se serve, il widget
-    /// da selezionare dopo (per esempio quello appena aggiunto).
+    /// A change of the document. `change` returns, if needed, the widget
+    /// to select afterwards (for example the one just added).
     pub fn edit(
         &mut self,
         change: impl FnOnce(&mut UiDocument) -> Result<Option<Vec<usize>>, String>,
@@ -210,12 +210,12 @@ impl UiEditorState {
         Ok(())
     }
 
-    /// `true` con modifiche non salvate.
+    /// `true` with unsaved changes.
     pub fn is_dirty(&self) -> bool {
         crate::panels::asset_document::is_dirty(&self.path)
     }
 
-    /// Scrive la bozza nel Content (il gioco la ricarica a caldo).
+    /// Writes the draft to the Content (the game reloads it hot).
     pub fn save(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         crate::panels::asset_document::save_draft(&self.path, cx).map_err(|err| err.to_string())?;
         refresh_tabs(cx);
@@ -223,7 +223,7 @@ impl UiEditorState {
         Ok(())
     }
 
-    /// Butta la bozza e rilegge il file.
+    /// Throws away the draft and rereads the file.
     pub fn revert(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         crate::panels::asset_document::discard_draft(&self.path);
         let text = std::fs::read_to_string(&self.file).map_err(|err| err.to_string())?;
@@ -264,7 +264,7 @@ impl UiEditorState {
         cx.notify();
     }
 
-    /// L'anteprima compare o sparisce (pannello Preview visibile o no).
+    /// The preview appears or disappears (Preview panel visible or not).
     pub fn set_previewing(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.previewing == on {
             return;
@@ -279,7 +279,7 @@ impl UiEditorState {
         }
     }
 
-    /// I parametri dell'anteprima.
+    /// The parameters of the preview.
     pub fn preview_request(&self) -> UiPreview {
         UiPreview {
             path: Some(self.path.clone()),
@@ -317,8 +317,8 @@ impl UiEditorState {
         .detach();
     }
 
-    /// Finché l'anteprima è visibile: il widget cliccato nel gioco diventa
-    /// la selezione, e gli errori del gioco compaiono nel pannello.
+    /// While the preview is visible: the widget clicked in the game becomes
+    /// the selection, and the game errors appear in the panel.
     fn start_polling(&mut self, cx: &mut Context<Self>) {
         if self.polling {
             return;
@@ -345,7 +345,7 @@ impl UiEditorState {
                             this.revision += 1;
                             cx.notify();
                         }
-                        // Il gioco è ripartito o l'anteprima si è persa: la si rimette.
+                        // The game restarted or the preview was lost: it is put back.
                         if !poll.active && this.previewing {
                             this.push_preview(cx);
                         }
@@ -360,8 +360,8 @@ impl UiEditorState {
         .detach();
     }
 
-    /// Un widget nuovo del tipo indicato: dentro il selezionato se è un
-    /// contenitore, altrimenti dopo di lui.
+    /// A new widget of the given type: inside the selected one if it is a
+    /// container, otherwise after it.
     pub fn add_widget(&mut self, kind: WidgetKind, cx: &mut Context<Self>) -> Result<(), String> {
         let selected = self.selected.clone();
         self.edit(
@@ -399,7 +399,7 @@ impl UiEditorState {
         self.edit(move |doc| doc.move_by(&selected, delta).map(Some), cx)
     }
 
-    /// L'albero per la control API.
+    /// The tree for the control API.
     pub fn tree_json(&self) -> Value {
         let widgets: Vec<Value> = self
             .document
@@ -434,19 +434,19 @@ impl UiEditorState {
     }
 }
 
-/// L'ultima richiesta di anteprima non ancora mandata, e se un invio è in
-/// corso: le richieste partono una alla volta e vale sempre l'ultima (due
-/// chiamate in parallelo potrebbero arrivare al gioco in ordine inverso).
+/// The last preview request not yet sent, and whether a send is in
+/// progress: requests go one at a time and the last one always wins (two
+/// parallel calls could reach the game in reverse order).
 static PENDING: std::sync::Mutex<(Option<Value>, bool)> = std::sync::Mutex::new((None, false));
 
-/// La barra dei documenti mostra il ● delle modifiche non salvate.
+/// The documents bar shows the ● of unsaved changes.
 fn refresh_tabs(cx: &mut App) {
     if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
         workspace.update(cx, |_, cx| cx.notify());
     }
 }
 
-/// Manda `oxide.ui.preview` al gioco, in background.
+/// Sends `oxide.ui.preview` to the game, in the background.
 fn send(params: Value, cx: &mut App) {
     let Some(client) = Session::global(cx).read(cx).client() else { return };
     {
@@ -477,7 +477,7 @@ fn send(params: Value, cx: &mut App) {
         .detach();
 }
 
-/// Un documento nuovo, minimo: una schermata centrata con un titolo e un bottone.
+/// A new, minimal document: a centered screen with a title and a button.
 pub fn new_document() -> UiDocument {
     UiDocument::from_ron(
         r#"(

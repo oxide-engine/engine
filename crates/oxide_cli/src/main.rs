@@ -1,18 +1,18 @@
-//! `oxide`: la riga di comando dell'engine.
+//! `oxide`: the command line of the engine.
 //!
 //! ```text
-//! oxide new <cartella> [--name <nome>] [--engine <radice>] [--no-game]
-//! oxide scan    [--project <cartella>]
-//! oxide import  [--project <cartella>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
-//! oxide assets  [--project <cartella>] [--json]
-//! oxide deps <percorso in Content> [--project <cartella>]
-//! oxide find <parole…> [--project <cartella>] [--kind <tipo>] [--json]
-//! oxide facet <glTF in Content> [--project <cartella>]
-//! oxide pack    [--project <cartella>] [--out <file.oxpak>]
-//! oxide package [--project <cartella>] [--game <cartella o Cargo.toml>] [--no-zip]
-//! oxide material new|check|wesl|nodes|examples …      (vedi `material.rs`)
+//! oxide new <folder> [--name <name>] [--engine <root>] [--no-game]
+//! oxide scan    [--project <folder>]
+//! oxide import  [--project <folder>] [--force] [--quality ultrafast|veryfast|fast|basic|slow|veryslow]
+//! oxide assets  [--project <folder>] [--json]
+//! oxide deps <path in Content> [--project <folder>]
+//! oxide find <words…> [--project <folder>] [--kind <kind>] [--json]
+//! oxide facet <glTF in Content> [--project <folder>]
+//! oxide pack    [--project <folder>] [--out <file.oxpak>]
+//! oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip]
+//! oxide material new|check|wesl|nodes|examples …      (see `material.rs`)
 //! oxide track   analyze|show|edit <track> …           (see `track.rs`)
-//! oxide editor  <metodo> [<json> | chiave=valore …]   (vedi `editor.rs`)
+//! oxide editor  <method> [<json> | key=value …]       (see `editor.rs`)
 //! ```
 
 use std::path::PathBuf;
@@ -88,7 +88,7 @@ fn engine_root(args: &Args) -> anyhow::Result<PathBuf> {
 fn run() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let command = raw.next().unwrap_or_else(|| "help".to_owned());
-    // I parametri di `editor` sono JSON o chiave=valore: niente parsing dei flag.
+    // The parameters of `editor` are JSON or key=value: no flag parsing.
     if command == "editor" {
         return editor::run(raw.collect());
     }
@@ -100,7 +100,7 @@ fn run() -> anyhow::Result<()> {
             Some(build) => println!("oxide {} (build {build})", env!("CARGO_PKG_VERSION")),
             None => println!("oxide {}", env!("CARGO_PKG_VERSION")),
         },
-        // `oxide package --help`: l'aiuto, invece di far partire il comando.
+        // `oxide package --help`: the help, instead of starting the command.
         _ if args.flag("help") => println!("{}", include_str!("usage.txt")),
         "new" => {
             let dir = args.positional.first().context("missing project folder")?;
@@ -337,7 +337,7 @@ fn import_options(args: &Args, project: &Project) -> anyhow::Result<ImportOption
     Ok(options)
 }
 
-/// Il crate del gioco del progetto (vedi `Project::game_dir`).
+/// The game crate of the project (see `Project::game_dir`).
 fn find_game_manifest(project: &Project) -> anyhow::Result<PathBuf> {
     Ok(project.game_dir()?.join("Cargo.toml"))
 }
@@ -368,8 +368,8 @@ fn mib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
 
-/// `oxide facet`: numeri e verifica della geometria virtualizzata di un glTF
-/// importato (blob `.facet` e `.facet_pages` del manifest).
+/// `oxide facet`: numbers and verification of the virtualized geometry of an
+/// imported glTF (`.facet` and `.facet_pages` blobs of the manifest).
 fn facet_info(project: &Project, gltf: &str) -> anyhow::Result<()> {
     use oxide_render::facet::core::format::{FacetFile, verify_page};
     let imported = project.imported_dir();

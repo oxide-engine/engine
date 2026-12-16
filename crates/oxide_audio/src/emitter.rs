@@ -1,13 +1,13 @@
-//! Emitter, listener e colpi singoli.
+//! Emitters, listener and one-shot sounds.
 //!
-//! Un [`AudioEmitter`] è un componente della scena (si salva, si modifica
-//! nell'inspector): clip del Content, bus, volume, pitch, loop, autoplay e,
-//! se spaziale, distanze e curva di attenuazione. Ogni emitter spaziale suona
-//! su una traccia spaziale di kira figlia del suo bus: kira fa attenuazione e
-//! panning nel thread audio, il gioco aggiorna solo posizioni e doppler.
+//! An [`AudioEmitter`] is a component of the scene (it is saved, edited
+//! in the inspector): Content clip, bus, volume, pitch, loop, autoplay and,
+//! if spatial, distances and attenuation curve. Each spatial emitter plays
+//! on a kira spatial track that is a child of its bus: kira does attenuation and
+//! panning in the audio thread, the game only updates positions and Doppler.
 //!
-//! I colpi singoli (passi, spari) si chiedono col messaggio [`PlaySound`]:
-//! niente entità, la voce sparisce quando finisce.
+//! One-shot sounds (steps, shots) are requested with the [`PlaySound`] message:
+//! no entity, the voice goes away when it finishes.
 
 use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
@@ -23,34 +23,34 @@ use std::time::Duration;
 
 use crate::clip::{AudioClip, ClipData};
 
-/// Una sorgente sonora nella scena.
+/// A sound source in the scene.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Debug)]
 #[require(Transform, EmitterPlayback)]
 pub struct AudioEmitter {
-    /// Clip nel Content (`audio/step.ogg`).
+    /// Clip in the Content (`audio/step.ogg`).
     pub clip: String,
-    /// Bus del mixer (`Music`, `SFX`, `UI`, `Voice` o uno custom).
+    /// Mixer bus (`Music`, `SFX`, `UI`, `Voice` or a custom one).
     pub bus: String,
-    /// Guadagno in decibel.
+    /// Gain in decibels.
     pub volume_db: f32,
-    /// Velocità di riproduzione (1 = originale, 2 = un'ottava sopra).
+    /// Playback speed (1 = original, 2 = an octave up).
     pub pitch: f32,
     pub looping: bool,
-    /// Parte da solo quando la clip è pronta (nell'editor solo durante il Play).
+    /// Starts by itself when the clip is ready (in the editor only during Play).
     pub autoplay: bool,
-    /// Posizionato nel mondo: attenuazione con la distanza, panning, doppler.
+    /// Positioned in the world: attenuation with distance, panning, Doppler.
     pub spatial: bool,
-    /// Fino a questa distanza (m) il volume è pieno.
+    /// Up to this distance (m) the volume is full.
     pub min_distance: f32,
-    /// Da questa distanza (m) in poi è silenzio.
+    /// From this distance (m) onwards it is silence.
     pub max_distance: f32,
-    /// Come cala il volume fra le due distanze.
+    /// How the volume drops between the two distances.
     pub falloff: Falloff,
-    /// Quanto il suono si sposta fra le orecchie secondo la direzione
-    /// (0 = mono al centro, 1 = tutto da un lato).
+    /// How much the sound shifts between the ears according to the direction
+    /// (0 = mono in the centre, 1 = all to one side).
     pub panning: f32,
-    /// Intensità dell'effetto doppler (0 = spento, 1 = fisico).
+    /// Intensity of the Doppler effect (0 = off, 1 = physical).
     pub doppler: f32,
 }
 
@@ -87,7 +87,7 @@ impl AudioEmitter {
         self
     }
 
-    /// I campi che, se cambiano, richiedono di far ripartire la voce.
+    /// The fields that, if they change, require restarting the voice.
     fn structure(&self) -> (String, String, bool, bool, u32, u32, Falloff, u32) {
         (
             self.clip.clone(),
@@ -102,18 +102,18 @@ impl AudioEmitter {
     }
 }
 
-/// Curva del volume fra distanza minima e massima. Kira la applica in
-/// decibel: `Linear` cala di un numero fisso di dB al metro.
+/// Volume curve between minimum and maximum distance. Kira applies it in
+/// decibels: `Linear` drops by a fixed number of dB per metre.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
 #[reflect(Debug, Default)]
 pub enum Falloff {
     #[default]
     Linear,
-    /// Resta forte a lungo e cala vicino alla distanza massima.
+    /// Stays loud for a long time and drops near the maximum distance.
     Gentle,
-    /// Cala subito appena ci si allontana dalla distanza minima.
+    /// Drops immediately as soon as you move away from the minimum distance.
     Steep,
-    /// Nessuna attenuazione (solo panning).
+    /// No attenuation (only panning).
     Constant,
 }
 
@@ -127,8 +127,8 @@ impl Falloff {
         }
     }
 
-    /// Guadagno in dB a una distanza: la stessa formula di kira (per i test,
-    /// per l'editor e per lo stato letto via BRP).
+    /// Gain in dB at a distance: the same formula as kira (for tests,
+    /// for the editor and for the state read via BRP).
     pub fn gain_db(self, distance: f32, min: f32, max: f32) -> f32 {
         let Some(easing) = self.easing() else { return 0.0 };
         let span = (max - min).max(1e-3);
@@ -143,23 +143,23 @@ impl Falloff {
     }
 }
 
-/// Chi ascolta. Senza, ascolta la camera 3D attiva del gioco (nell'editor,
-/// fuori dal Play, la camera dell'editor).
+/// Who listens. Without one, the game's active 3D camera listens (in the editor,
+/// outside Play, the editor camera).
 #[derive(Component, Reflect, Clone, Copy, Debug, Default)]
 #[reflect(Component, Default)]
 pub struct AudioListener;
 
-/// Lo stato di riproduzione di un emitter, aggiunto da solo. Si legge per
-/// sapere se suona; si comanda con [`AudioEmitterCommand`] o coi metodi.
+/// The playback state of an emitter, added automatically. Read it to
+/// know whether it is playing; command it with [`AudioEmitterCommand`] or the methods.
 #[derive(Component)]
 pub struct EmitterPlayback {
-    /// Suona adesso.
+    /// Playing now.
     pub playing: bool,
-    /// La clip non si carica o non si decodifica.
+    /// The clip does not load or does not decode.
     pub error: Option<String>,
-    /// Rapporto di velocità dovuto al doppler.
+    /// Speed ratio due to Doppler.
     pub doppler: f32,
-    /// Distanza dal listener all'ultimo aggiornamento.
+    /// Distance from the listener at the last update.
     pub distance: Option<f32>,
     pub(crate) voice: SyncCell<VoiceSlot>,
     pub(crate) request: Option<bool>,
@@ -193,13 +193,13 @@ pub(crate) struct VoiceSlot {
     applied_rate: f64,
     last_position: Option<Vec3>,
     pub(crate) autoplayed: bool,
-    /// Un Play chiesto prima che la clip fosse pronta.
+    /// A Play requested before the clip was ready.
     pending_play: bool,
     /// Where the voice was when its markers were last looked at.
     markers_at: f64,
 }
 
-/// Comando a un emitter.
+/// Command to an emitter.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct AudioEmitterCommand {
     pub entity: Entity,
@@ -247,13 +247,13 @@ pub(crate) fn report_markers(
     }
 }
 
-/// Suona una clip una volta (o in loop finché non si ferma il bus): passi,
-/// colpi, interfaccia.
+/// Plays a clip once (or in a loop until the bus is stopped): steps,
+/// hits, interface.
 #[derive(Message, Clone, Debug)]
 pub struct PlaySound {
     pub clip: Handle<AudioClip>,
     pub bus: String,
-    /// Con una posizione il suono è spaziale, con le distanze date.
+    /// With a position the sound is spatial, with the given distances.
     pub position: Option<Vec3>,
     pub min_distance: f32,
     pub max_distance: f32,
@@ -336,7 +336,7 @@ impl Voice {
     }
 }
 
-/// Dove e come suonare una voce.
+/// Where and how to play a voice.
 pub(crate) struct VoiceSpec {
     pub volume_db: f32,
     pub rate: f64,
@@ -344,7 +344,7 @@ pub(crate) struct VoiceSpec {
     pub spatial: Option<(Vec3, SpatialTrackBuilder)>,
 }
 
-/// Avvia una voce su un bus. Risponde con la voce e, se spaziale, la sua traccia.
+/// Starts a voice on a bus. Answers with the voice and, if spatial, its track.
 pub(crate) fn start_voice(
     clip: &AudioClip,
     bus: &mut TrackHandle,
@@ -406,10 +406,10 @@ pub(crate) fn spatial_builder(min: f32, max: f32, falloff: Falloff, panning: f32
         .sub_track_capacity(0)
 }
 
-/// Velocità del suono (m/s).
+/// Speed of sound (m/s).
 const SPEED_OF_SOUND: f32 = 343.0;
 
-/// Rapporto di velocità del doppler fra una sorgente e un listener che si muovono.
+/// Doppler speed ratio between a source and a listener that are moving.
 pub fn doppler_ratio(source: Vec3, source_velocity: Vec3, listener: Vec3, listener_velocity: Vec3, strength: f32) -> f32 {
     if strength <= 0.0 {
         return 1.0;
@@ -418,13 +418,13 @@ pub fn doppler_ratio(source: Vec3, source_velocity: Vec3, listener: Vec3, listen
     if to_listener == Vec3::ZERO {
         return 1.0;
     }
-    // Componenti di avvicinamento: positive se si vengono incontro.
+    // Approach components: positive if they move towards each other.
     let source_closing = (source_velocity.dot(to_listener) * strength).clamp(-SPEED_OF_SOUND * 0.5, SPEED_OF_SOUND * 0.5);
     let listener_closing = (-listener_velocity.dot(to_listener) * strength).clamp(-SPEED_OF_SOUND * 0.5, SPEED_OF_SOUND * 0.5);
     ((SPEED_OF_SOUND + listener_closing) / (SPEED_OF_SOUND - source_closing)).clamp(0.5, 2.0)
 }
 
-/// Ciò che il sistema degli emitter sa del listener in questo frame.
+/// What the emitters system knows about the listener in this frame.
 #[derive(Clone, Copy)]
 pub(crate) struct ListenerFrame {
     pub id: ListenerId,
@@ -432,8 +432,8 @@ pub(crate) struct ListenerFrame {
     pub velocity: Vec3,
 }
 
-/// Parte strutturale (seriale, serve la traccia del bus): avvia, ferma o
-/// riavvia le voci. Risponde `true` se l'emitter deve avere una voce.
+/// Structural part (serial, needs the bus track): starts, stops or
+/// restarts voices. Answers `true` if the emitter must have a voice.
 pub(crate) fn drive_voice(
     emitter: &AudioEmitter,
     playback: &mut EmitterPlayback,
@@ -446,7 +446,7 @@ pub(crate) fn drive_voice(
 ) {
     let request = playback.request.take();
     let slot = playback.voice.get();
-    // Clip cambiata: si ricarica.
+    // Clip changed: reload.
     if slot.clip_path != emitter.clip {
         slot.clip_path = emitter.clip.clone();
         slot.clip = (!emitter.clip.is_empty()).then(|| server.load(emitter.clip.clone()));
@@ -459,7 +459,7 @@ pub(crate) fn drive_voice(
         Some(play) => play,
         None => alive && !stale,
     };
-    // Una voce che suonava e va rifatta (bus, clip o mixer cambiati) riparte.
+    // A voice that was playing and must be redone (bus, clip or mixer changed) restarts.
     if request.is_none() && alive && stale {
         want = true;
     }
@@ -523,8 +523,8 @@ pub(crate) fn drive_voice(
     playback.playing = slot.voice.as_ref().is_some_and(Voice::is_alive);
 }
 
-/// Parte continua (parallela): posizione, volume, pitch e doppler di una voce
-/// che suona già.
+/// Continuous part (parallel): position, volume, pitch and Doppler of a voice
+/// that is already playing.
 pub(crate) fn update_voice(emitter: &AudioEmitter, playback: &mut EmitterPlayback, position: Vec3, dt: f32, listener: ListenerFrame) {
     let tween = Tween { duration: Duration::from_secs_f32(dt.clamp(0.0, 0.1)), ..Default::default() };
     let slot = playback.voice.get();
@@ -560,13 +560,13 @@ pub(crate) fn update_voice(emitter: &AudioEmitter, playback: &mut EmitterPlaybac
     playback.doppler = doppler;
 }
 
-/// Un colpo singolo in riproduzione.
+/// A one-shot sound playing.
 pub(crate) struct OneShot {
     pub voice: Voice,
     pub _track: Option<SpatialTrackHandle>,
     pub bus: String,
     pub generation: u64,
-    /// Avviato dall'editor (anteprima): lo ferma `stop_previews`.
+    /// Started by the editor (preview): `stop_previews` stops it.
     pub preview: bool,
 }
 
@@ -612,7 +612,7 @@ mod tests {
         let leaving = doppler_ratio(Vec3::ZERO, -Vec3::X * 30.0, Vec3::X * 10.0, Vec3::ZERO, 1.0);
         assert!(approaching > 1.05 && leaving < 0.95, "{approaching} {leaving}");
         assert_eq!(doppler_ratio(Vec3::ZERO, Vec3::X * 30.0, Vec3::X * 10.0, Vec3::ZERO, 0.0), 1.0);
-        // Moto perpendicolare: nessun effetto.
+        // Perpendicular motion: no effect.
         assert!((doppler_ratio(Vec3::ZERO, Vec3::Z * 30.0, Vec3::X * 10.0, Vec3::ZERO, 1.0) - 1.0).abs() < 1e-5);
     }
 }

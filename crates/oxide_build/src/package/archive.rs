@@ -1,4 +1,4 @@
-//! Zip della cartella di distribuzione.
+//! Zip of the distribution folder.
 
 use super::cancel::{Cancel, Stoppable};
 use std::fs::File;
@@ -9,8 +9,8 @@ use anyhow::Context;
 use zip::CompressionMethod;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-/// Comprime `dir` in `zip_path`. Dentro lo zip i file stanno sotto una
-/// cartella con il nome di `dir`, così l'estrazione non sparpaglia file.
+/// Compresses `dir` into `zip_path`. Inside the zip the files sit under a
+/// folder named like `dir`, so extracting does not scatter files.
 pub fn zip_dir(dir: &Path, zip_path: &Path, cancel: &Cancel) -> anyhow::Result<u64> {
     let root = dir.file_name().context("folder without a name")?.to_string_lossy().into_owned();
     let file = File::create(zip_path).with_context(|| format!("cannot create {}", zip_path.display()))?;
@@ -40,7 +40,7 @@ fn add<W: Write + std::io::Seek>(
         if entry.file_type()?.is_dir() {
             add(zip, &entry.path(), &name, options, cancel)?;
         } else {
-            // Zip64 solo per i file oltre i 4 GiB (asset impacchettati grandi).
+            // Zip64 only for files over 4 GiB (large packed assets).
             let large = entry.metadata()?.len() >= u32::MAX as u64;
             zip.start_file(name, options.large_file(large))?;
             std::io::copy(&mut Stoppable(File::open(entry.path())?, cancel), zip)?;
@@ -54,7 +54,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zip_con_cartella_radice() {
+    fn zip_with_root_folder() {
         let root = std::env::temp_dir().join(format!("oxide-zip-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("Game-1.0.0-win64");

@@ -1,5 +1,5 @@
-//! Terrain Demo: una valle modellata con il pannello Landscape, da percorrere a
-//! piedi. Vedi `README.md`.
+//! Terrain Demo: a valley modelled with the Landscape panel, to walk through on
+//! foot. See `README.md`.
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::CascadeShadowConfigBuilder;
@@ -28,13 +28,13 @@ fn main() -> AppExit {
 #[derive(Component)]
 struct Player;
 
-/// La camera della demo (Patina ne aggiunge altre, per le sue catture).
+/// The demo camera (Patina adds others, for its captures).
 #[derive(Component)]
 struct Eyes;
 
 fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Bench>) {
     if bench.enabled {
-        // Le misure si confrontano a 1600×900, senza vsync.
+        // Measurements are compared at 1600×900, without vsync.
         window.present_mode = PresentMode::AutoNoVsync;
         window.resolution.set(1600.0, 900.0);
     }
@@ -53,7 +53,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window>, bench: Res<Ben
         Transform::from_xyz(0.0, 0.0, 30.0),
     ));
     let camera = commands.spawn((Name::new("Camera"), Eyes, Camera3d::default(), bevy::camera::Hdr, Msaa::Off, Transform::from_xyz(0.0, 0.0, 30.0).with_rotation(LOOK_FORWARD))).id();
-    // Luce indiretta di Patina; `--no-patina` per confrontare.
+    // Patina indirect light; `--no-patina` to compare.
     if !std::env::args().any(|a| a == "--no-patina") {
         commands.entity(camera).insert(Patina::default());
     }
@@ -93,7 +93,7 @@ fn follow(
     }
 }
 
-/// `--bench`: un giro della valle dall'alto, poi i tempi dei frame.
+/// `--bench`: one lap of the valley from above, then the frame times.
 #[derive(Resource, Default)]
 struct Bench {
     enabled: bool,

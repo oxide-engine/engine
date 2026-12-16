@@ -1,16 +1,16 @@
-//! Il componente [`Animator`] e i sistemi che lo fanno girare.
+//! The [`Animator`] component and the systems that run it.
 //!
-//! Per frame, in `PostUpdate`, prima dell'`AnimationSystems` di Bevy:
-//! 1. `drive_library`: carica e compila i grafi (vedi `library.rs`);
-//! 2. `bind_animators`: trova l'`AnimationPlayer` del modello (nei discendenti
-//!    dell'entità), gli dà il grafo, collega le ossa;
-//! 3. `update_animators` (in parallelo, un'entità per task): parametri,
-//!    transizioni, blend space, tempi, eventi e root motion;
-//! 4. `drive_players` (in parallelo): pesi e tempi negli `AnimationPlayer`.
+//! Per frame, in `PostUpdate`, before Bevy's `AnimationSystems`:
+//! 1. `drive_library`: loads and compiles the graphs (see `library.rs`);
+//! 2. `bind_animators`: finds the model's `AnimationPlayer` (among the
+//!    entity's descendants), gives it the graph, links the bones;
+//! 3. `update_animators` (in parallel, one entity per task): parameters,
+//!    transitions, blend spaces, times, events and root motion;
+//! 4. `drive_players` (in parallel): weights and times in the `AnimationPlayer`s.
 //!
-//! Poi Bevy campiona le clip e scrive le ossa (in parallelo per osso). Dopo,
-//! prima della propagazione dei transform: root motion tolto dalla posa e
-//! applicato all'entità, IK e look-at, eventi.
+//! Then Bevy samples the clips and writes the bones (in parallel per bone).
+//! After that, before transform propagation: root motion is removed from the
+//! pose and applied to the entity, then IK, look-at and events.
 
 use crate::compile::CompiledGraph;
 use crate::library::{AnimGraphLibrary, GraphRequests, GraphStatus};
@@ -23,8 +23,8 @@ use oxide_remote::editor::EditorState;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// Un'entità animata da una macchina a stati (`.oxanim`). Il modello (scena
-/// glTF con `AnimationPlayer`) può essere l'entità stessa o un discendente.
+/// An entity animated by a state machine (`.oxanim`). The model (a glTF scene
+/// with an `AnimationPlayer`) can be the entity itself or a descendant.
 ///
 /// ```no_run
 /// # use bevy::prelude::*;
@@ -39,13 +39,13 @@ use std::sync::Arc;
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Clone)]
 pub struct Animator {
-    /// Percorso del `.oxanim` nel Content (o di un glTF: le sue clip una per
-    /// stato, per provarle).
+    /// Path of the `.oxanim` in the Content (or of a glTF: its clips, one per
+    /// state, to try them out).
     pub graph: String,
-    /// Parametri impostati dal gioco. Quelli della definizione che mancano
-    /// valgono il loro default.
+    /// Parameters set by the game. Those of the definition that are missing
+    /// take their default value.
     pub params: Vec<AnimParam>,
-    /// Moltiplica il tempo di tutte le clip.
+    /// Multiplies the time of all clips.
     pub speed: f32,
     pub paused: bool,
     pub root_motion: RootMotionMode,
@@ -63,7 +63,7 @@ pub struct AnimParam {
     pub value: AnimValue,
 }
 
-/// Valore di un parametro. I `Trigger` sono `Bool(true)` per un aggiornamento.
+/// Value of a parameter. `Trigger`s are `Bool(true)` for one update.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 pub enum AnimValue {
     Float(f32),
@@ -72,12 +72,12 @@ pub enum AnimValue {
 
 #[derive(Reflect, Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootMotionMode {
-    /// Le clip con `root_motion: true` muovono l'entità: il character
-    /// controller se c'è (nell'entità o in un antenato), altrimenti il
+    /// Clips with `root_motion: true` move the entity: the character
+    /// controller if there is one (on the entity or an ancestor), otherwise the
     /// `Transform`.
     #[default]
     Apply,
-    /// Tutto resta sul posto; lo spostamento si legge da [`AnimatorRuntime`].
+    /// Everything stays in place; the displacement is read from [`AnimatorRuntime`].
     Ignore,
 }
 
@@ -111,7 +111,7 @@ impl Animator {
         }
     }
 
-    /// Accende un `Trigger` per il prossimo aggiornamento.
+    /// Turns on a `Trigger` for the next update.
     pub fn trigger(&mut self, name: &str) {
         self.set_bool(name, true);
     }
@@ -131,7 +131,7 @@ impl Animator {
     }
 }
 
-/// Lo stato interno di un'entità animata (non salvato: si ricostruisce).
+/// The internal state of an animated entity (not saved: it is rebuilt).
 #[derive(Component, Default)]
 pub struct AnimatorRuntime {
     pub key: String,
@@ -139,26 +139,26 @@ pub struct AnimatorRuntime {
     pub machine: MachineState,
     pub values: ParamValues,
     pub output: FrameOutput,
-    /// Entità con l'`AnimationPlayer`.
+    /// Entity with the `AnimationPlayer`.
     pub player: Option<Entity>,
-    /// Entità di ogni osso dello scheletro del modello (indici di `Skeleton`).
+    /// Entity of each bone of the model's skeleton (indices of `Skeleton`).
     pub bones: Vec<Option<Entity>>,
     /// Root motion of the last update, in the space of the parent of the root
     /// bone: movement on the ground (X and Y) and rotation around Z.
     pub root_delta: (Vec3, f32),
-    /// Quanto le clip con root motion pesano nel primo layer (0–1).
+    /// How much the clips with root motion weigh in the first layer (0–1).
     pub root_weight: f32,
-    /// Velocità del root motion nel mondo (m/s), dopo l'applicazione.
+    /// Root motion speed in the world (m/s), after it is applied.
     pub root_velocity: Vec3,
-    /// Eventi scattati nell'ultimo aggiornamento.
+    /// Events fired in the last update.
     pub fired: Vec<FiredEvent>,
-    /// Gli ultimi eventi, per l'editor.
+    /// The latest events, for the editor.
     pub history: VecDeque<String>,
     pub error: Option<String>,
-    /// Il tempo reale invece di quello del gioco (anteprima dell'editor,
-    /// che anima anche con la simulazione in pausa).
+    /// Real time instead of game time (editor preview,
+    /// which animates even with the simulation paused).
     pub real_time: bool,
-    /// Anteprima: il personaggio resta fermo anche con root motion.
+    /// Preview: the character stays still even with root motion.
     pub in_place: bool,
     pub dt: f32,
 }
@@ -172,23 +172,23 @@ pub struct FiredEvent {
     pub weight: f32,
 }
 
-/// Messaggio (e evento sull'entità) per ogni notify scattato.
+/// Message (and event on the entity) for every notify fired.
 #[derive(Message, EntityEvent, Clone, Debug)]
 pub struct AnimNotify {
     pub entity: Entity,
     pub name: String,
     pub clip: String,
-    /// Suono del Content chiesto dall'evento (vuoto se nessuno).
+    /// Sound from the Content requested by the event (empty if none).
     pub sound: String,
-    /// Posizione del personaggio quando è scattato.
+    /// Position of the character when it fired.
     pub position: Vec3,
 }
 
-/// Sull'entità con l'`AnimationPlayer`: chi la guida.
+/// On the entity with the `AnimationPlayer`: who drives it.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct DrivenBy(pub Entity);
 
-/// Sull'osso radice: la sua posa di riposo, per togliere il root motion.
+/// On the root bone: its rest pose, to remove the root motion.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct RootMotionBone {
     pub animator: Entity,
@@ -213,7 +213,7 @@ pub(crate) fn request_graphs(
     }
 }
 
-/// Collega le entità ai grafi pronti e ai loro modelli.
+/// Links entities to the ready graphs and to their models.
 pub(crate) fn bind_animators(
     mut commands: Commands,
     library: Res<AnimGraphLibrary>,
@@ -247,10 +247,10 @@ pub(crate) fn bind_animators(
         if same && player_alive {
             continue;
         }
-        // Il modello: il primo AnimationPlayer fra l'entità e i discendenti.
+        // The model: the first AnimationPlayer between the entity and its descendants.
         let player = std::iter::once(entity).chain(children.iter_descendants(entity)).find(|e| players.get(*e).is_ok());
         let Some(player) = player else {
-            // La scena non è ancora comparsa.
+            // The scene has not appeared yet.
             continue;
         };
         let mut bones = vec![None; compiled.skeleton.bones.len()];
@@ -270,11 +270,11 @@ pub(crate) fn bind_animators(
             let rest = compiled.root_bone.map(|r| compiled.skeleton.bones[r].rest).unwrap_or_default();
             commands.entity(bone).insert(RootMotionBone { animator: entity, rest });
         }
-        // Stato nuovo (grafo nuovo o ricaricato); i parametri del gioco restano.
+        // New state (new or reloaded graph); the game's parameters stay.
         let previous = (runtime.key == animator.graph).then(|| (runtime.machine.clone(), runtime.compiled.clone()));
         runtime.machine = MachineState::new(&compiled.machine);
         if let Some((old_machine, Some(old))) = previous {
-            // Ricarica a caldo: si riparte dagli stati con lo stesso nome.
+            // Hot reload: restart from the states with the same name.
             for (li, layer) in compiled.machine.layers.iter().enumerate() {
                 let Some(old_layer) = old.machine.layers.iter().position(|l| l.name == layer.name) else { continue };
                 let Some(current) = old_machine.current(old_layer) else { continue };
@@ -292,7 +292,7 @@ pub(crate) fn bind_animators(
     }
 }
 
-/// La macchina a stati di ogni entità, in parallelo.
+/// The state machine of each entity, in parallel.
 pub(crate) fn update_animators(
     time: Res<Time>,
     real: Res<Time<Real>>,
@@ -309,8 +309,8 @@ pub(crate) fn update_animators(
             return;
         }
         let def = &compiled.machine;
-        // Mentre si modifica il livello i parametri li ha lasciati un gioco
-        // fermo (es. "non tocca terra"): si mostra la posa iniziale.
+        // While the level is being edited, the parameters were left by a stopped
+        // game (e.g. "not touching the ground"): show the initial pose.
         if editing && !runtime.real_time {
             runtime.machine = MachineState::new(def);
             runtime.values = machine::default_params(def);
@@ -321,7 +321,7 @@ pub(crate) fn update_animators(
             runtime.fired.clear();
             return;
         }
-        // Parametri dal componente (per nome).
+        // Parameters from the component (by name).
         let mut triggered = false;
         for param in &animator.params {
             let Some(i) = def.param_index(&param.name) else { continue };
@@ -342,7 +342,7 @@ pub(crate) fn update_animators(
         let dt = if animator.paused { 0.0 } else { (if runtime.real_time { dt_real } else { dt_game }) * animator.speed.max(0.0) };
         runtime.dt = dt;
         machine::update(def, &mut runtime.machine, &mut runtime.values, dt, &mut runtime.output);
-        // I trigger valgono un aggiornamento: si spengono anche nel componente.
+        // Triggers last one update: they are also turned off in the component.
         if triggered {
             for param in animator.params.iter_mut() {
                 if let Some(i) = def.param_index(&param.name)
@@ -358,8 +358,8 @@ pub(crate) fn update_animators(
             runtime.fired.clear();
             return;
         }
-        // Eventi: dalla clip dominante di ogni stato (vedi `fires_events`), un
-        // evento per nome e layer.
+        // Events: from the dominant clip of each state (see `fires_events`), one
+        // event per name and layer.
         runtime.fired.clear();
         for contribution in &runtime.output.contributions {
             if !contribution.fires_events() {
@@ -379,7 +379,7 @@ pub(crate) fn update_animators(
                 });
             }
         }
-        // Root motion: le clip del primo layer che lo chiedono.
+        // Root motion: the clips of the first layer that ask for it.
         let mut delta = Vec3::ZERO;
         let mut yaw = 0.0;
         let mut weight = 0.0;
@@ -397,8 +397,8 @@ pub(crate) fn update_animators(
     });
 }
 
-/// Pesi e tempi negli `AnimationPlayer`, in parallelo. Tutte le clip sono in
-/// pausa per Bevy: il tempo lo tiene la macchina a stati.
+/// Weights and times in the `AnimationPlayer`s, in parallel. All clips are
+/// paused for Bevy: the state machine keeps the time.
 pub(crate) fn drive_players(mut players: Query<(&mut AnimationPlayer, &DrivenBy)>, runtimes: Query<&AnimatorRuntime>) {
     players.par_iter_mut().for_each(|(mut player, driven)| {
         let Ok(runtime) = runtimes.get(driven.0) else { return };
@@ -436,8 +436,8 @@ pub(crate) fn strip_root_motion(mut bones: Query<(&mut Transform, &RootMotionBon
     });
 }
 
-/// Il root motion muove l'entità: velocità del character controller (mista
-/// con quella voluta dal gioco secondo il peso delle clip) o `Transform`.
+/// Root motion moves the entity: speed of the character controller (mixed
+/// with the one wanted by the game according to the weight of the clips) or `Transform`.
 #[allow(clippy::type_complexity)]
 pub(crate) fn apply_root_motion(
     mut animators: Query<(Entity, &Animator, &mut AnimatorRuntime)>,
@@ -453,7 +453,7 @@ pub(crate) fn apply_root_motion(
         if animator.root_motion == RootMotionMode::Ignore || runtime.in_place || runtime.root_weight <= 0.0 || runtime.dt <= 0.0 {
             continue;
         }
-        // Dallo spazio del genitore dell'osso radice (l'armatura) al mondo.
+        // From the space of the root bone's parent (the armature) to the world.
         let parent = compiled.skeleton.bones[root].parent.and_then(|p| runtime.bones[p]).or(runtime.player);
         let Some(frame) = parent.and_then(|p| globals.get(p).ok()) else { continue };
         let (scale, rotation, _) = frame.to_scale_rotation_translation();
@@ -462,7 +462,7 @@ pub(crate) fn apply_root_motion(
         let world = world.with_z(0.0);
         let velocity = world / runtime.dt;
         runtime.root_velocity = velocity;
-        // L'entità che si muove: il primo character controller da qui in su.
+        // The entity that moves: the first character controller from here upwards.
         #[cfg(feature = "physics")]
         {
             let mut cursor = Some(entity);
@@ -497,7 +497,7 @@ pub(crate) fn apply_root_motion(
     }
 }
 
-/// Messaggi ed eventi per i notify scattati.
+/// Messages and events for the notifies fired.
 pub(crate) fn emit_events(
     mut commands: Commands,
     mut animators: Query<(Entity, &mut AnimatorRuntime, Option<&GlobalTransform>)>,
@@ -523,8 +523,8 @@ pub(crate) fn emit_events(
     }
 }
 
-/// Anteprima di una sola clip (scavalca la macchina a stati). `None` torna
-/// alla macchina a stati.
+/// Preview of a single clip (overrides the state machine). `None` goes back
+/// to the state machine.
 pub fn preview_clip(runtime: &mut AnimatorRuntime, clip: Option<&str>) -> bool {
     let Some(compiled) = runtime.compiled.clone() else { return false };
     match clip {

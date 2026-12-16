@@ -1,32 +1,32 @@
-//! I materiali a grafo nel gioco.
+//! The graph materials in the game.
 //!
-//! - [`MaterialGraphAsset`] (`.oxmat`, `.oxmatfn`) e [`MaterialInstanceAsset`]
-//!   (`.oxmatinst`): i file del Content, ricaricati a caldo.
-//! - [`GraphMaterial`]: il componente di dati salvato nella scena, su
-//!   un'entità con `Mesh3d`. Indica un materiale o un'istanza e, se serve, i
-//!   parametri cambiati per quell'entità (dal gameplay).
-//! - Il materiale di Bevy è un `ExtendedMaterial<StandardMaterial,
-//!   GraphShader>`: lo shader generato sostituisce quello di `StandardMaterial`
-//!   in tutte le passate (forward, G-buffer deferred, prepass, ombre), quindi
-//!   valgono Patina, le impostazioni di rendering e i motion vector. Blend,
-//!   shading e due facce diventano i campi del materiale di base.
+//! - [`MaterialGraphAsset`] (`.oxmat`, `.oxmatfn`) and [`MaterialInstanceAsset`]
+//!   (`.oxmatinst`): the Content files, hot-reloaded.
+//! - [`GraphMaterial`]: the data component saved in the scene, on
+//!   an entity with `Mesh3d`. It indicates a material or an instance and, if needed, the
+//!   parameters changed for that entity (by gameplay).
+//! - Bevy's material is an `ExtendedMaterial<StandardMaterial,
+//!   GraphShader>`: the generated shader replaces that of `StandardMaterial`
+//!   in all the passes (forward, deferred G-buffer, prepass, shadows), so
+//!   Patina, the rendering settings and the motion vectors all apply. Blend,
+//!   shading and two-sidedness become the fields of the base material.
 //!
-//! Il grafo si compila qui, al caricamento (`core::compile`): chi ha lo stesso
-//! WESL usa lo stesso `Shader` e quindi la stessa pipeline, e cambiare un
-//! parametro riscrive solo l'uniform. Le istanze usano lo shader del genitore;
-//! con uno switch statico diverso hanno una variante loro.
+//! The graph is compiled here, on load (`core::compile`): whoever has the same
+//! WESL uses the same `Shader` and therefore the same pipeline, and changing a
+//! parameter rewrites only the uniform. Instances use the parent's shader;
+//! with a different static switch they have a variant of their own.
 //!
-//! **Facet**: un grafo opaco o Masked senza World Position Offset ha anche uno
-//! shader per Facet (`crate::facet::graph`: raster della maschera e passata
-//! dei materiali), e le sue primitive restano in Facet. Gli altri
-//! (trasparenti, con lo spostamento) Facet non li disegna: una primitiva glTF con uno di questi
-//! resta la mesh del glTF; se il materiale arriva dopo, la primitiva esce da
-//! Facet e si disegna con la sua mesh di ripiego. Il log lo dice.
+//! **Facet**: an opaque or Masked graph without World Position Offset also has a
+//! shader for Facet (`crate::facet::graph`: mask raster and material
+//! pass), and its primitives stay in Facet. The others
+//! (translucent, with the offset) Facet does not draw: a glTF primitive with one of these
+//! stays the glTF mesh; if the material arrives later, the primitive leaves
+//! Facet and is drawn with its fallback mesh. The log says so.
 //!
-//! Finché i file non sono caricati la mesh tiene il materiale che aveva. Se
-//! il grafo ha errori, lo shader non compila o un file manca, la mesh prende
-//! il materiale d'errore (magenta) e l'errore va nel log, con il nodo che lo
-//! causa; [`GraphMaterials::status`] lo riporta all'editor.
+//! Until the files are loaded the mesh keeps the material it had. If
+//! the graph has errors, the shader does not compile or a file is missing, the mesh takes
+//! the error material (magenta) and the error goes to the log, with the node that
+//! causes it; [`GraphMaterials::status`] reports it to the editor.
 
 use super::core::codegen::{CompileOptions, INTERNAL_PREFIX, Compiled, Diagnostic, MAX_PARAMS, MAX_TEXTURES, Severity};
 use super::core::graph::{BlendMode, MaterialGraph, PinRef, ShadingModel};
@@ -47,14 +47,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Il materiale completo: `StandardMaterial` più lo shader del grafo.
+/// The complete material: `StandardMaterial` plus the graph's shader.
 pub type GraphMaterialAsset = ExtendedMaterial<StandardMaterial, GraphShader>;
 
-/// Un grafo del Content: un materiale (`.oxmat`) o una funzione (`.oxmatfn`).
+/// A Content graph: a material (`.oxmat`) or a function (`.oxmatfn`).
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct MaterialGraphAsset(pub MaterialGraph);
 
-/// Un'istanza di materiale del Content (`.oxmatinst`).
+/// A Content material instance (`.oxmatinst`).
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct MaterialInstanceAsset(pub MaterialInstance);
 
@@ -98,33 +98,33 @@ impl AssetLoader for MaterialInstanceLoader {
     }
 }
 
-/// Un parametro numerico cambiato per una sola entità.
+/// A numeric parameter changed for a single entity.
 #[derive(Reflect, Clone, PartialEq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct MaterialParameter {
     pub name: String,
-    /// Le componenti che il parametro usa (uno scalare legge `x`).
+    /// The components the parameter uses (a scalar reads `x`).
     pub value: Vec4,
 }
 
-/// Una texture cambiata per una sola entità.
+/// A texture changed for a single entity.
 #[derive(Reflect, Clone, PartialEq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct MaterialTexture {
     pub name: String,
-    /// Percorso della texture nel Content.
+    /// Path of the texture in the Content.
     pub texture: String,
 }
 
-/// Un materiale a grafo su una mesh.
+/// A graph material on a mesh.
 #[derive(Component, Reflect, Clone, PartialEq, Debug, Default)]
 #[reflect(Component, Default, Clone, PartialEq)]
 pub struct GraphMaterial {
-    /// Materiale (`.oxmat`) o istanza (`.oxmatinst`) del Content.
+    /// Content material (`.oxmat`) or instance (`.oxmatinst`).
     pub material: String,
-    /// Parametri cambiati solo per questa entità (sopra quelli dell'istanza).
+    /// Parameters changed only for this entity (on top of the instance's).
     pub parameters: Vec<MaterialParameter>,
-    /// Texture cambiate solo per questa entità.
+    /// Textures changed only for this entity.
     pub textures: Vec<MaterialTexture>,
 }
 
@@ -133,7 +133,7 @@ impl GraphMaterial {
         Self { material: material.into(), parameters: Vec::new(), textures: Vec::new() }
     }
 
-    /// Imposta un parametro numerico per questa entità.
+    /// Sets a numeric parameter for this entity.
     pub fn set(&mut self, name: &str, value: Vec4) {
         match self.parameters.iter_mut().find(|p| p.name == name) {
             Some(parameter) => parameter.value = value,
@@ -153,8 +153,8 @@ impl Default for GraphParams {
     }
 }
 
-/// L'estensione di `StandardMaterial` con lo shader e i dati del grafo. I
-/// binding sono quelli dichiarati da `core::codegen` (110–122).
+/// The extension of `StandardMaterial` with the graph's shader and data. The
+/// bindings are those declared by `core::codegen` (110–122).
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
 #[bind_group_data(GraphShaderKey)]
 pub struct GraphShader {
@@ -177,7 +177,7 @@ pub struct GraphShader {
     pub texture6: Option<Handle<Image>>,
     #[texture(118)]
     pub texture7: Option<Handle<Image>>,
-    /// Immagini 1×1 che portano i due sampler condivisi (ripetuto, bloccato al bordo).
+    /// 1×1 images that carry the two shared samplers (repeat, clamped to the edge).
     #[texture(119)]
     #[sampler(120)]
     pub sampler_repeat: Option<Handle<Image>>,
@@ -186,19 +186,19 @@ pub struct GraphShader {
     pub sampler_clamp: Option<Handle<Image>>,
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
-    /// Lo shader della passata dei materiali di Facet, se Facet può disegnare
-    /// il grafo (opaco o Masked, anche con World Position Offset).
+    /// The shader of Facet's material pass, if Facet can draw
+    /// the graph (opaque or Masked, also with World Position Offset).
     #[reflect(ignore)]
     pub facet_shader: Option<Handle<Shader>>,
-    /// Il grafo usa World Position Offset: anche il vertex è quello generato.
+    /// The graph uses World Position Offset: the vertex is also the generated one.
     pub uses_wpo: bool,
-    /// Di quanto Facet allarga i limiti dei cluster per lo spostamento (Max
-    /// WPO Displacement), in metri; 0 senza World Position Offset.
+    /// By how much Facet widens the cluster bounds for the offset (Max
+    /// WPO Displacement), in metres; 0 without World Position Offset.
     pub facet_wpo_margin: f32,
 }
 
-/// La chiave della pipeline: lo shader (indice nel registro di
-/// `crate::materials`, 0 = nessuno) e se sostituisce anche il vertex.
+/// The pipeline key: the shader (index in the registry of
+/// `crate::materials`, 0 = none) and whether it also replaces the vertex.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GraphShaderKey {
     shader: u32,
@@ -219,9 +219,9 @@ impl MaterialExtension for GraphShader {
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
-        // Il modulo generato ha un fragment per ogni passata che ne ha uno:
-        // forward, G-buffer, prepass di normali e motion vector, e la sola
-        // profondità (anche delle ombre) quando la maschera scarta pixel.
+        // The generated module has a fragment for each pass that has one:
+        // forward, G-buffer, normal and motion vector prepass, and the
+        // depth-only one (shadows too) when the mask discards pixels.
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader.clone();
         }
@@ -232,38 +232,38 @@ impl MaterialExtension for GraphShader {
     }
 }
 
-/// Lo stato di un materiale, per l'editor.
+/// The state of a material, for the editor.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum MaterialState {
-    /// I file si stanno caricando.
+    /// The files are loading.
     #[default]
     Pending,
     Ready,
-    /// Non si può usare: la mesh ha il materiale d'errore.
+    /// Cannot be used: the mesh has the error material.
     Failed,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct MaterialStatus {
     pub state: MaterialState,
-    /// Che cosa non va (file mancante, errore dello shader).
+    /// What is wrong (missing file, shader error).
     pub error: Option<String>,
-    /// Errori e avvisi del grafo, con il nodo.
+    /// Errors and warnings of the graph, with the node.
     pub diagnostics: Vec<Diagnostic>,
-    /// Lo shader in uso (hash del WESL), se compilato.
+    /// The shader in use (WESL hash), if compiled.
     pub shader_hash: Option<u64>,
     pub parameters: usize,
     pub textures: usize,
     pub uses_wpo: bool,
-    /// Cambia da solo nel tempo.
+    /// Changes by itself over time.
     pub animated: bool,
 }
 
-/// Un grafo in modifica nell'editor, non (ancora) salvato: vince sul file.
+/// A graph being edited in the editor, not (yet) saved: it wins over the file.
 #[derive(Clone, Debug)]
 pub struct LiveGraph {
     pub graph: MaterialGraph,
-    /// Miniature: le uscite dei nodi da mostrare come colore senza luce.
+    /// Thumbnails: the node outputs to show as unlit color.
     pub previews: Vec<PinRef>,
 }
 
@@ -272,43 +272,43 @@ enum Variant {
     Failed(Vec<Diagnostic>),
 }
 
-/// Tutto ciò che il gioco sa dei materiali a grafo: file caricati, shader
-/// compilati, materiali condivisi.
+/// Everything the game knows about the graph materials: loaded files, compiled
+/// shaders, shared materials.
 #[derive(Resource, Default)]
 pub struct GraphMaterials {
     graphs: HashMap<String, Handle<MaterialGraphAsset>>,
     instances: HashMap<String, Handle<MaterialInstanceAsset>>,
     live: HashMap<String, LiveGraph>,
-    /// Istanze in modifica nell'editor: come `live`, per gli `.oxmatinst`.
+    /// Instances being edited in the editor: like `live`, for the `.oxmatinst`.
     live_instances: HashMap<String, MaterialInstance>,
-    /// Shader compilati, per grafo e valori degli switch statici.
+    /// Compiled shaders, per graph and values of the static switches.
     variants: HashMap<(String, Vec<(String, bool)>), Variant>,
-    /// Shader per hash del WESL: lo stesso codice è la stessa pipeline.
+    /// Shaders by WESL hash: the same code is the same pipeline.
     shaders: HashMap<u64, Handle<Shader>>,
-    /// Gli shader per Facet, per hash del WESL del grafo.
+    /// The shaders for Facet, by the graph's WESL hash.
     facet_shaders: HashMap<(u64, u32), Handle<Shader>>,
-    /// Materiali di Bevy condivisi fra le entità con lo stesso risultato.
-    /// La generazione è l'ultima in cui qualcuno lo ha usato.
+    /// Bevy materials shared among the entities with the same result.
+    /// The generation is the last one in which someone used it.
     materials: HashMap<String, (Handle<GraphMaterialAsset>, u64)>,
-    /// Il gioco gira dentro l'editor: i valori del grafo vanno nell'uniform, e
-    /// modificarli non ricompila lo shader.
+    /// The game runs inside the editor: the graph values go into the uniform, and
+    /// changing them does not recompile the shader.
     pub live_values: bool,
-    /// Le anteprime mostrano i materiali senza luce.
+    /// The previews show the materials unlit.
     preview_unlit: bool,
     status: BTreeMap<String, MaterialStatus>,
     failed_textures: HashSet<String>,
     samplers: Option<(Handle<Image>, Handle<Image>)>,
-    /// Cresce a ogni cambiamento che obbliga a ricostruire i materiali.
+    /// Grows with every change that forces rebuilding the materials.
     generation: u64,
 }
 
 impl GraphMaterials {
-    /// Usa `graph` al posto del file `path` (modifiche dell'editor dal vivo);
-    /// `None` torna al file. Il percorso può anche non esistere nel Content
-    /// (anteprime).
+    /// Uses `graph` instead of the file `path` (live editor changes);
+    /// `None` goes back to the file. The path may also not exist in the Content
+    /// (previews).
     pub fn set_live(&mut self, path: &str, live: Option<LiveGraph>) {
         let path = normalize(path);
-        // Una funzione può essere dentro qualunque materiale; un materiale no.
+        // A function can be inside any material; a material cannot.
         let function = path.ends_with(".oxmatfn");
         match live {
             Some(live) => {
@@ -317,13 +317,13 @@ impl GraphMaterials {
             None if self.live.remove(&path).is_none() => return,
             None => {}
         }
-        // Si rifà solo ciò che è cambiato: i materiali di Bevy restano e
-        // ricevono i valori nuovi sul posto.
+        // Only what has changed is redone: Bevy's materials stay and
+        // receive the new values in place.
         self.variants.retain(|key, _| !function && key.0 != path);
         self.generation += 1;
     }
 
-    /// Usa `instance` al posto del file `path` (un `.oxmatinst`); `None` torna al file.
+    /// Uses `instance` instead of the file `path` (an `.oxmatinst`); `None` goes back to the file.
     pub fn set_live_instance(&mut self, path: &str, instance: Option<MaterialInstance>) {
         let path = normalize(path);
         let changed = match instance {
@@ -335,7 +335,7 @@ impl GraphMaterials {
         }
     }
 
-    /// Anteprime senza luce: vale solo per loro, non per la scena.
+    /// Unlit previews: it applies only to them, not to the scene.
     pub fn set_preview_unlit(&mut self, unlit: bool) {
         if self.preview_unlit != unlit {
             self.preview_unlit = unlit;
@@ -343,8 +343,8 @@ impl GraphMaterials {
         }
     }
 
-    /// Toglie i grafi delle anteprime (l'editor ha smesso di chiederle). I
-    /// materiali della scena non si toccano.
+    /// Removes the preview graphs (the editor stopped asking for them). The
+    /// scene materials are not touched.
     pub fn clear_previews(&mut self) {
         let scene = |path: &str| !path.starts_with(super::preview::PREVIEW_PREFIX);
         self.live.retain(|path, _| scene(path));
@@ -358,12 +358,12 @@ impl GraphMaterials {
         self.live.contains_key(&path) || self.live_instances.contains_key(&path)
     }
 
-    /// Lo stato del materiale al percorso `path` (com'è scritto nel componente).
+    /// The state of the material at the path `path` (as written in the component).
     pub fn status(&self, path: &str) -> Option<&MaterialStatus> {
         self.status.get(&normalize(path))
     }
 
-    /// Butta shader compilati e materiali: i file sono cambiati.
+    /// Throws away compiled shaders and materials: the files have changed.
     pub fn invalidate(&mut self) {
         self.variants.clear();
         self.materials.clear();
@@ -380,7 +380,7 @@ fn normalize(path: &str) -> String {
     path.trim().replace('\\', "/").trim_start_matches('/').to_owned()
 }
 
-/// Il sistema che costruisce i materiali di Bevy dai [`GraphMaterial`].
+/// The system that builds Bevy's materials from the [`GraphMaterial`]s.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MaterialGraphSystems;
 
@@ -402,7 +402,7 @@ impl Plugin for MaterialGraphPlugin {
     }
 }
 
-/// Un file dei materiali cambiato (hot reload): tutto si ricompila.
+/// A materials file changed (hot reload): everything is recompiled.
 fn watch_files(
     mut state: ResMut<GraphMaterials>,
     mut graph_events: MessageReader<AssetEvent<MaterialGraphAsset>>,
@@ -415,7 +415,7 @@ fn watch_files(
     }
 }
 
-/// L'esito della risoluzione di un materiale.
+/// The outcome of resolving a material.
 enum Resolved {
     Pending,
     Ready(Handle<GraphMaterialAsset>),
@@ -425,9 +425,9 @@ enum Resolved {
 struct Built {
     source: GraphMaterial,
     generation: u64,
-    /// `false` finché i file si caricano: si riprova a ogni frame.
+    /// `false` while the files load: it is retried on every frame.
     settled: bool,
-    /// Le texture del materiale, per accorgersi di quelle che non si caricano.
+    /// The material's textures, to notice those that do not load.
     textures: Vec<(String, Handle<Image>)>,
     failed: bool,
 }
@@ -451,8 +451,8 @@ fn build_graph_materials(
     if state.samplers.is_none() {
         state.samplers = Some((images.add(sampler_image(ImageAddressMode::Repeat)), images.add(sampler_image(ImageAddressMode::ClampToEdge))));
     }
-    // Una texture che non si carica lascerebbe il materiale senza bind group
-    // (mesh invisibile): si sostituisce con la bianca e si ricostruisce.
+    // A texture that does not load would leave the material without a bind group
+    // (invisible mesh): it is replaced with the white one and rebuilt.
     let mut newly_failed = Vec::new();
     for entry in built.values() {
         for (path, handle) in &entry.textures {
@@ -484,11 +484,11 @@ fn build_graph_materials(
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed });
             }
             Resolved::Ready(material) => {
-                // Un grafo che Facet non disegna (trasparente o con World
-                // Position Offset): la primitiva torna una mesh normale.
-                // L'originale non c'è più (Facet l'ha tolta dalla memoria): si
-                // usa la mesh di ripiego, meno dettagliata, finché la scena non
-                // si ricarica.
+                // A graph that Facet does not draw (translucent or with World
+                // Position Offset): the primitive goes back to a normal mesh.
+                // The original is gone (Facet removed it from memory): the
+                // fallback mesh is used, less detailed, until the scene
+                // reloads.
                 if let Some(facet) = facet
                     && !materials.get(&material).is_some_and(|m| m.extension.facet_shader.is_some())
                     && let Some(asset) = facet_assets.get(&facet.asset)
@@ -516,11 +516,11 @@ fn build_graph_materials(
             }
         }
     }
-    // I materiali che nessuno usa più da qualche modifica si lasciano andare.
+    // Materials that nobody has used for some changes are let go.
     let generation = state.generation;
     state.materials.retain(|_, (_, used)| *used + 8 >= generation);
-    // Uno shader che Bevy non riesce a compilare si scopre qualche frame dopo:
-    // i materiali pronti si ricontrollano finché restano in vista.
+    // A shader that Bevy cannot compile is discovered a few frames later:
+    // ready materials are rechecked as long as they stay in view.
     let broken: Vec<String> = state
         .variants
         .iter()
@@ -544,7 +544,7 @@ fn build_graph_materials(
         state.materials.clear();
         state.generation += 1;
     }
-    // Tolto il componente, la mesh torna a uno `StandardMaterial` di default.
+    // With the component removed, the mesh goes back to a default `StandardMaterial`.
     let gone: Vec<Entity> = built.keys().copied().filter(|e| !seen.contains(e)).collect();
     for entity in gone {
         built.remove(&entity);
@@ -568,16 +568,16 @@ struct Evaluated {
     compiled: Arc<Compiled>,
     shader: Handle<Shader>,
     overrides: BTreeMap<String, Value>,
-    /// Gli switch statici della variante.
+    /// The static switches of the variant.
     statics: Vec<(String, bool)>,
 }
 
-/// Un materiale a grafo da usare come layer di un altro (il terreno).
+/// A graph material to use as a layer of another (the terrain).
 #[derive(Clone)]
 pub struct LayerMaterial {
     pub compiled: Arc<Compiled>,
     pub params: GraphParams,
-    /// Percorsi delle texture nel Content, per slot (vuoto: bianca).
+    /// Texture paths in the Content, per slot (empty: white).
     pub textures: Vec<String>,
 }
 
@@ -587,7 +587,7 @@ pub enum LayerState {
     Failed,
 }
 
-/// I materiali a grafo per chi ne mescola diversi nello stesso shader.
+/// The graph materials for whoever mixes several in the same shader.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct LayerMaterials<'w> {
     state: ResMut<'w, GraphMaterials>,
@@ -599,12 +599,12 @@ pub struct LayerMaterials<'w> {
 }
 
 impl LayerMaterials<'_> {
-    /// Cresce quando un materiale può essere cambiato.
+    /// Grows when a material may have changed.
     pub fn generation(&self) -> u64 {
         self.state.generation
     }
 
-    /// Il materiale (`.oxmat`) o l'istanza (`.oxmatinst`) al percorso `path`.
+    /// The material (`.oxmat`) or instance (`.oxmatinst`) at the path `path`.
     pub fn get(&mut self, path: &str) -> LayerState {
         let mut resolver = Resolver {
             state: self.state.bypass_change_detection(),
@@ -626,7 +626,7 @@ impl LayerMaterials<'_> {
     }
 }
 
-/// Un file chiesto all'asset server: caricato, in arrivo o mancante.
+/// A file requested from the asset server: loaded, arriving or missing.
 enum Loaded<T> {
     Ready(T),
     Pending,
@@ -656,8 +656,8 @@ impl Resolver<'_> {
         if let Some(live) = self.state.live.get(path) {
             return Loaded::Ready(live.graph.clone());
         }
-        // Le chiavi delle anteprime non sono file: senza il grafo dal vivo
-        // (l'editor ha cambiato documento) si aspetta, non si cerca sul disco.
+        // The preview keys are not files: without the live graph
+        // (the editor changed document) it waits, it does not look on disk.
         if path.starts_with(super::preview::PREVIEW_PREFIX) {
             return Loaded::Pending;
         }
@@ -671,14 +671,14 @@ impl Resolver<'_> {
         }
     }
 
-    /// Il grafo compilato di un materiale o di un'istanza, con i valori da usare.
-    /// Come errore torna l'esito da riportare: in arrivo o fallito.
+    /// The compiled graph of a material or an instance, with the values to use.
+    /// As an error comes the outcome to report: arriving or failed.
     fn evaluate(&mut self, source: &GraphMaterial) -> Result<Evaluated, Resolved> {
         let path = normalize(&source.material);
         if path.is_empty() {
             return Err(self.fail(&path, "no material assigned".to_owned(), Vec::new()));
         }
-        // 1. La catena delle istanze, fino al grafo.
+        // 1. The chain of instances, down to the graph.
         let pending = Cell::new(false);
         let missing: RefCell<Option<String>> = RefCell::new(None);
         let chain = {
@@ -714,13 +714,13 @@ impl Resolver<'_> {
                 return Err(self.fail(&path, format!("{error}{detail}"), Vec::new()));
             }
         };
-        // 2. Il grafo.
+        // 2. The graph.
         let graph = match self.graph(&chain.graph) {
             Loaded::Ready(graph) => graph,
             Loaded::Pending => return Err(self.pending(&path)),
             Loaded::Missing(error) => return Err(self.fail(&path, format!("cannot load '{}': {error}", chain.graph), Vec::new())),
         };
-        // 3. Gli override: quelli delle istanze, poi quelli dell'entità.
+        // 3. The overrides: those of the instances, then those of the entity.
         let mut overrides = chain.overrides.clone();
         for parameter in &source.parameters {
             overrides.insert(parameter.name.clone(), Value::Vec4(parameter.value.to_array()));
@@ -728,7 +728,7 @@ impl Resolver<'_> {
         for texture in &source.textures {
             overrides.insert(texture.name.clone(), Value::Texture(texture.texture.clone()));
         }
-        // 4. Lo shader: la variante per i valori degli switch statici.
+        // 4. The shader: the variant for the values of the static switches.
         let statics = instance::static_overrides(&graph, &overrides);
         let key = (chain.graph.clone(), statics.iter().map(|(name, value)| (name.clone(), *value)).collect::<Vec<_>>());
         if !self.state.variants.contains_key(&key) {
@@ -757,7 +757,7 @@ impl Resolver<'_> {
                 super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), previews, live_values })
             };
             if functions_pending.get() {
-                // Una funzione sta ancora arrivando: si riprova al prossimo frame.
+                // A function is still arriving: retried on the next frame.
                 return Err(self.pending(&path));
             }
             let variant = match result {
@@ -794,7 +794,7 @@ impl Resolver<'_> {
             Ok(evaluated) => evaluated,
             Err(resolved) => return (resolved, Vec::new()),
         };
-        // 5. Il materiale di Bevy, condiviso da chi ha lo stesso risultato.
+        // 5. Bevy's material, shared by whoever has the same result.
         let texture_paths = instance::texture_paths(&compiled, &overrides);
         let mut textures: [Option<Handle<Image>>; MAX_TEXTURES] = Default::default();
         let mut watched = Vec::new();
@@ -807,9 +807,9 @@ impl Resolver<'_> {
             textures[slot] = Some(handle);
         }
         let values = instance::uniform_values(&compiled, &overrides);
-        // La chiave non comprende i valori: quando cambiano si riscrive l'uniform
-        // del materiale che c'è, senza toccare le mesh. Le entità con parametri
-        // loro hanno un materiale loro.
+        // The key does not include the values: when they change the uniform of the
+        // existing material is rewritten, without touching the meshes. Entities with
+        // parameters of their own have a material of their own.
         let owner = (!source.parameters.is_empty() || !source.textures.is_empty()).then_some(entity);
         let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
         let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
@@ -903,7 +903,7 @@ impl Resolver<'_> {
     }
 }
 
-/// Un'immagine bianca 1×1 che porta un sampler: lineare con mip, anisotropo.
+/// A white 1×1 image that carries a sampler: linear with mips, anisotropic.
 fn sampler_image(address_mode: ImageAddressMode) -> Image {
     let mut image = Image::new_fill(
         Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },

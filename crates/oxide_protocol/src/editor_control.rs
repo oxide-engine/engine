@@ -1,13 +1,13 @@
-//! Controllo esterno dell'editor: lo usano la CLI (`oxide editor …`) e gli
-//! agenti AI per pilotare l'editor senza mouse.
+//! External control of the editor: used by the CLI (`oxide editor …`) and by
+//! AI agents to drive the editor without a mouse.
 //!
-//! L'editor ascolta JSON-RPC 2.0 su HTTP in `127.0.0.1`, sulla porta scelta
-//! all'avvio, e la pubblica in un file di discovery ([`discovery_path`]).
-//! Ogni richiesta è `{"jsonrpc":"2.0","id":…,"method":…,"params":…}`.
+//! The editor listens for JSON-RPC 2.0 over HTTP on `127.0.0.1`, on the port chosen
+//! at startup, and publishes it in a discovery file ([`discovery_path`]).
+//! Every request is `{"jsonrpc":"2.0","id":…,"method":…,"params":…}`.
 //!
-//! I metodi sono elencati in [`methods`]; i parametri sono oggetti JSON e sono
-//! descritti accanto a ogni costante. `editor.help` restituisce lo stesso
-//! elenco a runtime.
+//! The methods are listed in [`methods`]; the parameters are JSON objects and are
+//! described next to each constant. `editor.help` returns the same
+//! list at runtime.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -16,11 +16,11 @@ use std::path::PathBuf;
 /// source fingerprint as [`crate::PROTOCOL_VERSION`]. Never bumped by hand.
 pub const CONTROL_VERSION: u32 = crate::PROTOCOL_VERSION;
 
-/// Variabile d'ambiente con cui si fissa la porta del server di controllo.
-/// Senza, l'editor sceglie una porta libera.
+/// Environment variable that fixes the port of the control server.
+/// Without it, the editor picks a free port.
 pub const ENV_CONTROL_PORT: &str = "OXIDE_EDITOR_CONTROL_PORT";
 
-/// Contenuto del file di discovery.
+/// Contents of the discovery file.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Discovery {
     pub pid: u32,
@@ -28,22 +28,22 @@ pub struct Discovery {
     pub control_version: u32,
 }
 
-/// `%LOCALAPPDATA%\OxideEngine\editor-control.json`. Con più editor aperti
-/// vince l'ultimo avviato; la CLI accetta anche `--port`.
+/// `%LOCALAPPDATA%\OxideEngine\editor-control.json`. With several editors open
+/// the last one started wins; the CLI also accepts `--port`.
 pub fn discovery_path() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("OxideEngine").join("editor-control.json"))
 }
 
 pub mod methods {
-    /// Elenco dei metodi con i loro parametri.
+    /// The list of methods with their parameters.
     pub const HELP: &str = "editor.help";
-    /// Stato generale: gioco, simulazione, scena, selezione, finestre.
+    /// General state: game, simulation, scene, selection, windows.
     pub const STATUS: &str = "editor.status";
-    /// Le finestre dell'editor con i pannelli che contengono.
+    /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
-    /// `{ "path"?: string, "window"?: "main" | id | panel }` → PNG della finestra.
+    /// `{ "path"?: string, "window"?: "main" | id | panel }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
-    /// Chiude l'editor salvando il layout.
+    /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
     /// The version of the editor, the latest one found and the download in
     /// progress: `state` is `idle`, `checking`, `up_to_date`, `available`,
@@ -60,38 +60,38 @@ pub mod methods {
     ///   "content_browser" | "import_settings" | "render_settings" | "lights" |
     ///   "audio_mixer" | "particles" | "profiler" | "live" | "find_in_project" | … }`.
     pub const PANEL_SHOW: &str = "panel.show";
-    /// `{ "panel", "x"?, "y"? }`: stacca il pannello in una finestra flottante
-    /// (coordinate schermo in pixel fisici).
+    /// `{ "panel", "x"?, "y"? }`: detaches the panel into a floating window
+    /// (screen coordinates in physical pixels).
     pub const PANEL_FLOAT: &str = "panel.float";
     /// `{ "panel", "window"?: "main" | id, "next_to"?: panel,
     ///   "zone"?: "center" | "left" | "right" | "top" | "bottom" }`.
     pub const PANEL_DOCK: &str = "panel.dock";
-    /// `{ "panel" }`: chiude il pannello, come la X della sua scheda.
+    /// `{ "panel" }`: closes the panel, like the X of its tab.
     pub const PANEL_CLOSE: &str = "panel.close";
     pub const LAYOUT_RESET: &str = "layout.reset";
-    /// Apre o chiude il cassetto dell'Output Log (come un click sul pulsante
-    /// della barra di stato). Se l'Output Log è nel layout, lo mostra lì.
+    /// Opens or closes the Output Log drawer (like a click on the button of the
+    /// status bar). If the Output Log is in the layout, it shows it there.
     pub const DRAWER_OUTPUT_LOG_TOGGLE: &str = "drawer.output_log.toggle";
-    /// `{ "fraction": 0..1 }`: altezza del cassetto rispetto alla finestra
-    /// (poi limitata a 120 px minimo e all'80% massimo).
+    /// `{ "fraction": 0..1 }`: height of the drawer relative to the window
+    /// (then clamped to a minimum of 120 px and a maximum of 80%).
     pub const DRAWER_OUTPUT_LOG_SET_HEIGHT: &str = "drawer.output_log.set_height";
-    /// Come il pulsante "Dock in Layout" del cassetto: l'Output Log torna nel
-    /// dock, sotto il viewport.
+    /// Like the "Dock in Layout" button of the drawer: the Output Log goes back into
+    /// the dock, below the viewport.
     pub const DRAWER_OUTPUT_LOG_DOCK: &str = "drawer.output_log.dock";
-    /// `{ "window": <id> | <panel>, "x"?, "y"? }`: come rilasciare una
-    /// finestra flottante trascinata fino al punto `x, y` dello schermo (pixel
-    /// fisici; senza, il centro della finestra principale). I suoi pannelli si
-    /// agganciano lì e la finestra si chiude.
+    /// `{ "window": <id> | <panel>, "x"?, "y"? }`: like releasing a floating
+    /// window dragged to the point `x, y` of the screen (physical pixels; without
+    /// them, the centre of the main window). Its panels dock there and the window
+    /// closes.
     pub const WINDOW_DROP: &str = "window.drop";
 
-    /// Entità del mondo di gioco (id, nome, genitore).
+    /// Entities of the game world (id, name, parent).
     pub const ENTITIES: &str = "entity.list";
-    /// `{ "entity": id | null }` oppure `{ "name": string }`.
+    /// `{ "entity": id | null }` or `{ "name": string }`.
     pub const SELECT: &str = "entity.select";
-    /// `{ "entity": id }` → componenti con i valori.
+    /// `{ "entity": id }` → components with their values.
     pub const COMPONENTS: &str = "entity.components";
-    /// `{ "entity", "component", "path", "value" }`: come l'inspector, con
-    /// annulla. `path` è un percorso reflect, per esempio `.translation.x`.
+    /// `{ "entity", "component", "path", "value" }`: like the inspector, with
+    /// undo. `path` is a reflect path, for example `.translation.x`.
     pub const SET_FIELD: &str = "entity.set_field";
 
     pub const UNDO: &str = "edit.undo";
@@ -101,7 +101,7 @@ pub mod methods {
     /// `{ "mode": "translate" | "rotate" | "scale" }`.
     pub const GIZMO: &str = "gizmo.set_mode";
     pub const RESTART_GAME: &str = "game.restart";
-    /// `{ "method", "params"? }`: chiamata BRP grezza al gioco.
+    /// `{ "method", "params"? }`: raw BRP call to the game.
     pub const BRP: &str = "game.brp";
 
     /// `{ "path" }`.
@@ -114,128 +114,128 @@ pub mod methods {
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
 
-    /// Gli avvisi dell'editor, dal più vecchio: anche quelli già chiusi, che
-    /// restano nella campanellina. Gli altri metodi rispondono allo stesso modo.
+    /// The editor's notices, oldest first: also the ones already closed, which
+    /// stay in the bell. The other methods answer the same way.
     pub const TOAST_LIST: &str = "toast.list";
     /// `{ "kind"?: "info" | "success" | "warning" | "error", "title"?, "text"?,
-    ///   "progress"?: 0..1 | null, "id"? }`: con `id` sostituisce quell'avviso.
+    ///   "progress"?: 0..1 | null, "id"? }`: with `id` it replaces that notice.
     pub const TOAST_SHOW: &str = "toast.show";
-    /// `{ "id" }`: lo toglie dallo schermo, come la sua X.
+    /// `{ "id" }`: takes it off the screen, like its X.
     pub const TOAST_DISMISS: &str = "toast.dismiss";
-    /// `{ "id", "index"? }`: preme uno dei suoi pulsanti.
+    /// `{ "id", "index"? }`: presses one of its buttons.
     pub const TOAST_ACTION: &str = "toast.action";
 
-    /// Nessun parametro: Play-In-Editor (salva la scena e la fa partire).
+    /// No parameters: Play-In-Editor (saves the scene and starts it).
     pub const PLAY_START: &str = "play.start";
-    /// Nessun parametro: ferma il Play e rimette la scena com'era.
+    /// No parameters: stops Play and puts the scene back as it was.
     pub const PLAY_STOP: &str = "play.stop";
-    /// Nessun parametro: in Play si stacca dalla camera del gioco (F8).
+    /// No parameters: during Play, detaches from the game camera (F8).
     pub const PLAY_EJECT: &str = "play.eject";
-    /// Nessun parametro: torna alla camera del gioco e all'input del giocatore.
+    /// No parameters: goes back to the game camera and the player's input.
     pub const PLAY_POSSESS: &str = "play.possess";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "directional_light" | "point_light" | "spot_light" | "camera",
     ///   "parent"?: id }`.
     pub const ENTITY_CREATE: &str = "entity.create";
-    /// `{ "entities"?: [id] }` (senza: la selezione).
+    /// `{ "entities"?: [id] }` (without it: the selection).
     pub const ENTITY_DUPLICATE: &str = "entity.duplicate";
     pub const ENTITY_DELETE: &str = "entity.delete";
     pub const ENTITY_COPY: &str = "entity.copy";
-    /// Nessun parametro: incolla quanto copiato con `entity.copy`.
+    /// No parameters: pastes what was copied with `entity.copy`.
     pub const ENTITY_PASTE: &str = "entity.paste";
     /// `{ "entity", "name" }`.
     pub const ENTITY_RENAME: &str = "entity.rename";
     /// `{ "entities": [id], "parent": id | null }`.
     pub const ENTITY_REPARENT: &str = "entity.reparent";
-    /// `{}`: le cartelle dell'Outliner (anche quelle vuote) e la cartella di
-    /// ogni entità radice che ne ha una.
+    /// `{}`: the Outliner folders (also the empty ones) and the folder of
+    /// each root entity that has one.
     pub const FOLDER_LIST: &str = "folder.list";
-    /// `{ "parent"?: <folder>, "entities"?: [<id>] }`: una cartella nuova
-    /// ("New Folder", "New Folder 2"…), con dentro le entità date.
+    /// `{ "parent"?: <folder>, "entities"?: [<id>] }`: a new folder
+    /// ("New Folder", "New Folder 2"…), containing the given entities.
     pub const FOLDER_CREATE: &str = "folder.create";
-    /// `{ "entities": [<id>], "folder": <folder> | null }`: porta le entità
-    /// in una cartella (i figli diventano radici), `null` le toglie.
+    /// `{ "entities": [<id>], "folder": <folder> | null }`: moves the entities
+    /// into a folder (children become roots), `null` takes them out.
     pub const FOLDER_MOVE_ENTITIES: &str = "folder.move_entities";
-    /// `{ "path", "name" }`: rinomina una cartella.
+    /// `{ "path", "name" }`: renames a folder.
     pub const FOLDER_RENAME: &str = "folder.rename";
-    /// `{ "path", "into": <folder> | null }`: sposta una cartella dentro un'altra.
+    /// `{ "path", "into": <folder> | null }`: moves a folder into another one.
     pub const FOLDER_REPARENT: &str = "folder.reparent";
-    /// `{ "path" }`: elimina una cartella; il contenuto sale di un livello.
+    /// `{ "path" }`: deletes a folder; its contents go up one level.
     pub const FOLDER_DELETE: &str = "folder.delete";
-    /// `{ "entities": [id] }`: selezione multipla (l'ultima è la principale).
+    /// `{ "entities": [id] }`: multiple selection (the last one is the primary).
     pub const SELECT_MANY: &str = "entity.select_many";
-    /// `{ "entity"?: id, "component": type path }` → valore di default inserito.
+    /// `{ "entity"?: id, "component": type path }` → default value inserted.
     pub const COMPONENT_ADD: &str = "component.add";
     /// `{ "entity"?: id, "component": type path }`.
     pub const COMPONENT_REMOVE: &str = "component.remove";
-    /// `{ "filter"?: string }`: i componenti aggiungibili.
+    /// `{ "filter"?: string }`: the components that can be added.
     pub const COMPONENT_TYPES: &str = "component.types";
-    /// `{ "text": string }`: il filtro di ricerca dell'Outliner.
+    /// `{ "text": string }`: the Outliner search filter.
     pub const OUTLINER_FILTER: &str = "outliner.filter";
     /// `{ "text" }`: the quick search of the Details panel (components and
     /// rows whose name contains it).
     pub const DETAILS_SEARCH: &str = "details.search";
     /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
     pub const VIEWPORT_SNAP: &str = "viewport.snap";
-    /// `{ "mode": "lit" | "unlit" | "wireframe" | id di un visualizer }`, ad
-    /// esempio `patina.gbuffer.normal`. Senza `mode` risponde con il modo attuale.
+    /// `{ "mode": "lit" | "unlit" | "wireframe" | id of a visualizer }`, for
+    /// example `patina.gbuffer.normal`. Without `mode` it answers with the current mode.
     pub const VIEWPORT_VIEW_MODE: &str = "viewport.view_mode";
-    /// Nessun parametro: i visualizer che il gioco collegato sa disegnare
+    /// No parameters: the visualizers that the connected game can draw
     /// (`[{ id, label, group, description }]`).
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
-    /// `{ "path"?: cartella, "configuration"?: "shipping" | "development", "zip"?: bool }`:
-    /// avvia il packaging del progetto aperto e risponde subito.
+    /// `{ "path"?: folder, "configuration"?: "shipping" | "development", "zip"?: bool }`:
+    /// starts packaging the open project and answers at once.
     pub const PROJECT_PACKAGE: &str = "project.package";
-    /// Nessun parametro: `{ "state": "idle" | "running" | "done" | "failed", … }`.
+    /// No parameters: `{ "state": "idle" | "running" | "done" | "failed", … }`.
     pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
-    /// Ferma il packaging in corso.
+    /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
-    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): cosa si vede
-    /// sopra la scena. Risponde con lo stato; senza parametri lo legge soltanto.
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): what is shown
+    /// over the scene. Answers with the state; without parameters it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
-    /// `{ "speed": m/s }`: la velocità della camera. Senza parametri la legge.
+    /// `{ "speed": m/s }`: the camera speed. Without parameters it reads it.
     pub const VIEWPORT_CAMERA_SPEED: &str = "viewport.camera_speed";
     /// `{ "anti_aliasing"?, "textures"?, "shadows"?, "effects"?, "resolution"? }`:
-    /// come si disegna il viewport (`oxide_protocol::editing::ViewQuality`).
-    /// Senza parametri lo legge.
+    /// how the viewport is drawn (`oxide_protocol::editing::ViewQuality`).
+    /// Without parameters it reads it.
     pub const VIEWPORT_QUALITY: &str = "viewport.quality";
-    /// Nessun parametro: FPS, tempo di frame, entità.
+    /// No parameters: FPS, frame time, entities.
     pub const VIEWPORT_STATS: &str = "viewport.stats";
-    /// Nessun parametro: camere, impostazioni globali, luci, probe, decal,
-    /// volumi di nebbia e ultimo bake (`oxide_protocol::render::RenderState`).
-    /// I valori si cambiano con `entity.set_field` sui componenti.
+    /// No parameters: cameras, global settings, lights, probes, decals, fog
+    /// volumes and last bake (`oxide_protocol::render::RenderState`).
+    /// Values are changed with `entity.set_field` on the components.
     pub const RENDER_STATE: &str = "render.state";
-    /// `{ "camera"?: <id> }`: l'entità con le impostazioni di rendering della
-    /// scena (creata se manca) o della camera (componente aggiunto se manca).
-    /// Risponde `{ "entity": <id> }`.
+    /// `{ "camera"?: <id> }`: the entity with the rendering settings of the scene
+    /// (created if missing) or of the camera (component added if missing).
+    /// Answers `{ "entity": <id> }`.
     pub const RENDER_ENSURE_SETTINGS: &str = "render.ensure_settings";
-    /// `{ "entity": <id> }`: bake della reflection probe in `Content/probes`.
+    /// `{ "entity": <id> }`: bake of the reflection probe in `Content/probes`.
     pub const RENDER_BAKE_PROBE: &str = "render.bake_probe";
-    /// Nessun parametro: le luci della scena (tipo, intensità, colore, ombre, sole).
+    /// No parameters: the lights of the scene (type, intensity, colour, shadows, sun).
     pub const LIGHTS_LIST: &str = "lights.list";
-    /// `{ "prefix"?: string }`: le console variables del gioco, con un elenco
-    /// leggibile in `text` (nome, valore, sorgente, aiuto).
+    /// `{ "prefix"?: string }`: the game's console variables, with a readable
+    /// list in `text` (name, value, source, help).
     pub const CVAR_LIST: &str = "cvar.list";
-    /// `{ "name" }`: una console variable (valore, default, sorgente, tipo, flag).
+    /// `{ "name" }`: a console variable (value, default, source, type, flags).
     pub const CVAR_GET: &str = "cvar.get";
-    /// `{ "name", "value", "save"?: bool }`: imposta una console variable. Senza
-    /// `save` vale finché l'editor resta aperto, anche dopo `game.restart`; con
-    /// `save` va in `Saved/cvars.toml` del progetto.
+    /// `{ "name", "value", "save"?: bool }`: sets a console variable. Without
+    /// `save` it lasts as long as the editor stays open, even after `game.restart`;
+    /// with `save` it goes into the project's `Saved/cvars.toml`.
     pub const CVAR_SET: &str = "cvar.set";
-    /// `{ "name", "save"?: bool }`: toglie i valori impostati in questa sessione
-    /// (e con `save` quello di `Saved/cvars.toml`).
+    /// `{ "name", "save"?: bool }`: removes the values set in this session
+    /// (and with `save` the one in `Saved/cvars.toml`).
     pub const CVAR_RESET: &str = "cvar.reset";
-    /// `{ "line": string }`: esegue una riga della console del gioco (un
-    /// comando come `stat fps`, `screenshot`, `help`, o una variabile) e
-    /// restituisce `{ "text" }`. Non è `command.run`, che esegue i comandi
-    /// dell'editor.
+    /// `{ "line": string }`: runs a line of the game console (a command like
+    /// `stat fps`, `screenshot`, `help`, or a variable) and returns
+    /// `{ "text" }`. It is not `command.run`, which runs the editor
+    /// commands.
     pub const CONSOLE_RUN: &str = "console.run";
-    /// `{ "path" } | { "entity" }` più `referencers`, `dependencies` (passi),
-    /// `level`, `code` (bool): apre il Reference Viewer su un asset o su
-    /// un'entità del livello e ricalcola i riferimenti.
+    /// `{ "path" } | { "entity" }` plus `referencers`, `dependencies` (steps),
+    /// `level`, `code` (bool): opens the Reference Viewer on an asset or on
+    /// an entity of the level and recomputes the references.
     pub const REFERENCES_SHOW: &str = "references.show";
-    /// `{}`: il grafo del Reference Viewer (nodi con colonna e riga, frecce
-    /// da chi usa a chi è usato) e se sta ancora cercando.
+    /// `{}`: the Reference Viewer graph (nodes with column and row, arrows
+    /// from the user to the used) and whether it is still searching.
     pub const REFERENCES_STATE: &str = "references.state";
     /// `{}`: everything the Live panel shows (`oxide_protocol::live::LiveState`):
     /// analysis of the buses, clock, music, level, controllers, patches.
@@ -436,110 +436,110 @@ pub mod methods {
     pub const LEVEL_OPEN: &str = "level.open";
     /// `{}`: the level the game opened last and the pending change.
     pub const LEVEL_CURRENT: &str = "level.current";
-    /// Nessun parametro: lo stato dell'audio del gioco (`oxide_protocol::audio::AudioState`):
-    /// backend, listener, bus con VU (picco e RMS in dBFS), emitter, voci.
+    /// No parameters: the state of the game audio (`oxide_protocol::audio::AudioState`):
+    /// backend, listener, buses with VU (peak and RMS in dBFS), emitters, voices.
     pub const AUDIO_STATE: &str = "audio.state";
     /// `{ "bus", "volume_db"?, "muted"?, "solo"?, "pause_with_game"?, "parent"? }`.
     pub const AUDIO_SET_BUS: &str = "audio.set_bus";
-    /// `{ "name", "parent"? }`: bus nuovo (sotto Master se non indicato).
+    /// `{ "name", "parent"? }`: a new bus (under Master if not given).
     pub const AUDIO_ADD_BUS: &str = "audio.add_bus";
-    /// `{ "bus" }`: toglie un bus custom con i suoi figli.
+    /// `{ "bus" }`: removes a custom bus with its children.
     pub const AUDIO_REMOVE_BUS: &str = "audio.remove_bus";
     /// `{ "bus", "effects": [{ "type": "low_pass" | "high_pass" | "reverb", ... }] }`.
     pub const AUDIO_SET_EFFECTS: &str = "audio.set_effects";
-    /// `{ "path"? }`: scrive il mixer nel Content (`audio/main.oxmixer`).
+    /// `{ "path"? }`: writes the mixer in the Content (`audio/main.oxmixer`).
     pub const AUDIO_SAVE_MIXER: &str = "audio.save_mixer";
-    /// `{ "entity", "action": "play" | "stop" }`: avvia o ferma un Audio Emitter.
+    /// `{ "entity", "action": "play" | "stop" }`: starts or stops an Audio Emitter.
     pub const AUDIO_EMITTER: &str = "audio.emitter";
     /// `{ "clip", "bus"?, "position"?: [x, y, z], "volume_db"?, "looping"? }`:
-    /// il gioco suona una clip del Content.
+    /// the game plays a Content clip.
     pub const AUDIO_PLAY: &str = "audio.play";
-    /// Nessun parametro: ferma le clip di `audio.play` e l'anteprima dell'editor.
+    /// No parameters: stops the `audio.play` clips and the editor preview.
     pub const AUDIO_STOP: &str = "audio.stop";
-    /// `{ "path": <content path> }`: l'editor suona un suono del Content
-    /// (anteprima del Content Browser, senza bisogno del gioco). Con
-    /// `{ "stop": true }` la ferma. Risponde con cosa suona.
+    /// `{ "path": <content path> }`: the editor plays a Content sound
+    /// (Content Browser preview, no game needed). With
+    /// `{ "stop": true }` it stops it. Answers with what is playing.
     pub const AUDIO_PREVIEW: &str = "audio.preview";
-    /// Nessun parametro: le entità animate del gioco (nome, grafo, stato
-    /// corrente di ogni layer, errori).
+    /// No parameters: the animated entities of the game (name, graph, current
+    /// state of each layer, errors).
     pub const ANIMATION_LIST: &str = "animation.list";
-    /// `{ "entity": <id> }`: stato dell'animazione di un'entità (layer, stati,
-    /// clip con peso e tempo, parametri, eventi, root motion).
+    /// `{ "entity": <id> }`: animation state of an entity (layers, states,
+    /// clips with weight and time, parameters, events, root motion).
     pub const ANIMATION_INSPECT: &str = "animation.inspect";
-    /// `{ "entity": <id>, "name", "value": number | bool }`: cambia un
-    /// parametro (un `Trigger` si accende con `true`).
+    /// `{ "entity": <id>, "name", "value": number | bool }`: changes a
+    /// parameter (a `Trigger` is fired with `true`).
     pub const ANIMATION_SET_PARAM: &str = "animation.set_param";
-    /// `{ "path": <.oxanim o glTF> }`: definizione, errori, clip (durata,
-    /// root motion, retarget, eventi) e ossa del modello.
+    /// `{ "path": <.oxanim or glTF> }`: definition, errors, clips (duration,
+    /// root motion, retarget, events) and bones of the model.
     pub const ANIMATION_GRAPH: &str = "animation.graph";
-    /// `{ "path": <.oxanim>, "graph": <definizione come in animation.graph> }`:
-    /// scrive il file nel Content e lo ricarica nel gioco.
+    /// `{ "path": <.oxanim>, "graph": <definition as in animation.graph> }`:
+    /// writes the file in the Content and reloads it in the game.
     pub const ANIMATION_SAVE: &str = "animation.save_graph";
-    /// `{ "path": <.oxanim o glTF con clip> }`: apre l'editor delle animazioni
-    /// (come il doppio click nel Content Browser).
+    /// `{ "path": <.oxanim or glTF with clips> }`: opens the animation editor
+    /// (like the double click in the Content Browser).
     pub const ANIMATION_OPEN: &str = "animation.open";
-    /// Controlla l'anteprima dell'editor delle animazioni: `{ "clip"?: <nome,
-    /// "" = macchina a stati>, "playing"?, "looping"?, "time"?: s, "speed"?,
-    /// "params"?: { nome: valore }, "orbit"?: [gradi, gradi, m], "in_place"?,
-    /// "restart"? }`. Risponde con lo stato dell'anteprima (senza immagine).
+    /// Controls the animation editor preview: `{ "clip"?: <name,
+    /// "" = state machine>, "playing"?, "looping"?, "time"?: s, "speed"?,
+    /// "params"?: { name: value }, "orbit"?: [degrees, degrees, m], "in_place"?,
+    /// "restart"? }`. Answers with the preview state (without the image).
     pub const ANIMATION_PREVIEW: &str = "animation.preview";
-    /// `{ "path": <content path> }`: apre l'asset come il doppio click del
-    /// Content Browser (una scheda dell'Asset Editor; una scena nel livello).
-    /// `{ "close": <content path> }` chiude la scheda. Risponde con le schede.
-    /// Una scena con modifiche non salvate nel livello vuole `"force": true`.
+    /// `{ "path": <content path> }`: opens the asset like the double click of the
+    /// Content Browser (a tab of the Asset Editor; a scene in the level).
+    /// `{ "close": <content path> }` closes the tab. Answers with the tabs.
+    /// A scene with unsaved changes in the level needs `"force": true`.
     pub const ASSET_OPEN: &str = "asset.open";
-    /// Nessun parametro: i documenti della barra in alto (la scena, id 0, e
-    /// gli editor di asset e gli strumenti aperti come documenti).
+    /// No parameters: the documents of the top bar (the scene, id 0, and the
+    /// asset editors and tools open as documents).
     pub const DOCUMENT_LIST: &str = "document.list";
-    /// `{ "config"?: "debug" | "development" | "release" }`: la configurazione
-    /// con cui l'editor compila il gioco (preferenza dell'editor; un progetto
-    /// può fissarla con `[game] profile`). Cambiarla ricompila e riavvia il
-    /// gioco. Risponde con quella voluta, da dove viene e quella del gioco che gira.
+    /// `{ "config"?: "debug" | "development" | "release" }`: the configuration
+    /// the editor builds the game with (editor preference; a project
+    /// can fix it with `[game] profile`). Changing it rebuilds and restarts the
+    /// game. Answers with the wanted one, where it comes from and that of the running game.
     pub const GAME_BUILD_CONFIG: &str = "game.build_config";
-    /// `{ "enabled"?: bool }`: compila il gioco con Tracy (feature
-    /// `oxide_runtime/tracy`); cambiarlo ricompila e riavvia il gioco.
-    /// Risponde con la preferenza e con lo stato del gioco che gira.
+    /// `{ "enabled"?: bool }`: builds the game with Tracy (feature
+    /// `oxide_runtime/tracy`); changing it rebuilds and restarts the game.
+    /// Answers with the preference and with the state of the running game.
     pub const GAME_TRACY: &str = "game.tracy";
-    /// Nessun parametro: tempi di CPU per schedule e per fase del render,
-    /// tempi GPU per passata, memoria (processo, VRAM per gruppo, texture) e
-    /// conteggi (`oxide_protocol::profiler::ProfilerSnapshot`).
+    /// No parameters: CPU times per schedule and per render phase, GPU
+    /// times per pass, memory (process, VRAM per group, textures) and
+    /// counts (`oxide_protocol::profiler::ProfilerSnapshot`).
     pub const PROFILER_SNAPSHOT: &str = "profiler.snapshot";
-    /// `{ "since"?: <frame> }`: la storia dei frame (durata, CPU del gioco e
-    /// del render, GPU), fino agli ultimi 1200.
+    /// `{ "since"?: <frame> }`: the frame history (duration, game and
+    /// render CPU, GPU), up to the last 1200.
     pub const PROFILER_HISTORY: &str = "profiler.history";
-    /// `{ "frames": N, "path"?: <file .csv> }`: cattura i prossimi N frame con
-    /// i tempi per schedule e per passata, aspetta che finisca e scrive il
-    /// CSV (senza `path`, in `Saved/Profiling` del progetto). Risponde con il
-    /// percorso, i frame e le medie.
+    /// `{ "frames": N, "path"?: <file .csv> }`: captures the next N frames with
+    /// the times per schedule and per pass, waits for it to finish and writes the
+    /// CSV (without `path`, in the project's `Saved/Profiling`). Answers with the
+    /// path, the frames and the averages.
     pub const PROFILER_CAPTURE: &str = "profiler.capture";
-    /// `{ "mode": "off" | "fps" | "unit" | "gpu" }`: l'overlay delle statistiche nel
-    /// viewport (come `stat unit` / `stat gpu`).
+    /// `{ "mode": "off" | "fps" | "unit" | "gpu" }`: the statistics overlay in the
+    /// viewport (like `stat unit` / `stat gpu`).
     pub const PROFILER_OVERLAY: &str = "profiler.overlay";
-    /// `{ "path": <content path> }` apre l'editor di un asset (una scena va nel
-    /// livello, `force` se ci sono modifiche) o `{ "panel": <name> }` fa di uno
-    /// strumento un documento.
+    /// `{ "path": <content path> }` opens the editor of an asset (a scene goes into the
+    /// level, `force` if there are changes) or `{ "panel": <name> }` makes a
+    /// tool a document.
     pub const DOCUMENT_OPEN: &str = "document.open";
-    /// `{ "id" | "path" | "panel", "save"?: bool, "discard"?: bool }`: chiude il
-    /// documento (uno strumento torna nel dock dove stava). Con modifiche non
-    /// salvate serve `save` o `discard`.
+    /// `{ "id" | "path" | "panel", "save"?: bool, "discard"?: bool }`: closes the
+    /// document (a tool goes back into the dock where it was). With unsaved
+    /// changes `save` or `discard` is needed.
     pub const DOCUMENT_CLOSE: &str = "document.close";
-    /// `{ "id" | "path" | "panel" }`: porta davanti il documento; `id: 0` è la scena.
+    /// `{ "id" | "path" | "panel" }`: brings the document to the front; `id: 0` is the scene.
     pub const DOCUMENT_FOCUS: &str = "document.focus";
-    /// `{ "id" | "path" | "panel" }`: stacca il documento in una finestra propria.
+    /// `{ "id" | "path" | "panel" }`: detaches the document into its own window.
     pub const DOCUMENT_DETACH: &str = "document.detach";
-    /// `{ "id" | "path" | "panel" }`: rimette il documento nella barra della finestra principale.
+    /// `{ "id" | "path" | "panel" }`: puts the document back in the bar of the main window.
     pub const DOCUMENT_ATTACH: &str = "document.attach";
-    /// `{ "id", "before"?: <document id> }`: sposta la scheda nella barra
-    /// (davanti a `before`, o in fondo).
+    /// `{ "id", "before"?: <document id> }`: moves the tab in the bar
+    /// (before `before`, or at the end).
     pub const DOCUMENT_MOVE: &str = "document.move";
-    /// Nessun parametro: gli effetti di particelle (`[{ entity, name, effect, playing }]`).
+    /// No parameters: the particle effects (`[{ entity, name, effect, playing }]`).
     /// An effect from a `.oxfx` is edited with `effect.*` on its file; an
     /// inline one is saved to a file first (`vfx.save`).
     pub const VFX_LIST: &str = "vfx.list";
-    /// `{ "entity": <id> }`: l'effetto riparte da zero.
+    /// `{ "entity": <id> }`: the effect restarts from zero.
     pub const VFX_RESTART: &str = "vfx.restart";
-    /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: salva la
-    /// definizione in un file del Content e collega l'effetto al file.
+    /// `{ "entity": <id>, "path"?: <content path .oxfx> }`: saves the
+    /// definition in a Content file and links the effect to the file.
     pub const VFX_SAVE: &str = "vfx.save";
     /// No parameters: the Gaussian splats of the level (`[{ entity, name,
     /// splat, status, count, sh_degree, min, max }]`). Their values change
@@ -547,10 +547,10 @@ pub mod methods {
     /// `.deform.noise`); a new one comes from `entity.create kind=gaussian_splat`
     /// or `content.spawn` of a `.ply`/`.spz`.
     pub const SPLAT_LIST: &str = "splat.list";
-    /// Nessun parametro: gli editor di effetti aperti (`[{ path, dirty }]`).
+    /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
-    /// `{ "path" }`: apre il documento dell'effetto e ne riporta campi,
-    /// modifiche non salvate e anteprima (lo riportano anche gli altri `effect.*`).
+    /// `{ "path" }`: opens the effect document and reports its fields,
+    /// unsaved changes and preview (the other `effect.*` report them too).
     pub const EFFECT_STATE: &str = "effect.state";
     /// `{ "path", "field", "value" }`: changes a parameter, `<module id>.<param>`
     /// (`gravity.acceleration`, `spawn_rate.rate`, `attractor_2.strength`,
@@ -575,114 +575,114 @@ pub mod methods {
     /// `{ "path" }`: the shader generated for the stack of modules (WESL).
     pub const EFFECT_SHADER: &str = "effect.shader";
     /// `{ "path", "restart"?, "paused"?, "speed"?, "looping"?, "floor"?,
-    /// "yaw"?, "pitch"?, "distance"?, "reset"? }`: l'anteprima.
+    /// "yaw"?, "pitch"?, "distance"?, "reset"? }`: the preview.
     pub const EFFECT_PREVIEW: &str = "effect.preview";
-    /// `{ "path", "text"?, "edit"? }`: legge o sostituisce il testo del file;
-    /// `edit` mostra il testo al posto dei moduli, o viceversa.
+    /// `{ "path", "text"?, "edit"? }`: reads or replaces the text of the file;
+    /// `edit` shows the text instead of the modules, or vice versa.
     pub const EFFECT_TEXT: &str = "effect.text";
     /// `{ "path" }`.
     pub const EFFECT_UNDO: &str = "effect.undo";
     pub const EFFECT_REDO: &str = "effect.redo";
-    /// `{ "path" }`: salva (gli effetti della scena si aggiornano) / torna al file.
+    /// `{ "path" }`: saves (the effects of the scene are updated) / goes back to the file.
     pub const EFFECT_SAVE: &str = "effect.save";
     pub const EFFECT_REVERT: &str = "effect.revert";
-    /// Nessun parametro: le string table aperte (`[{ folder, dirty }]`).
+    /// No parameters: the open string tables (`[{ folder, dirty }]`).
     pub const STRINGS_LIST: &str = "strings.list";
-    /// `{ "path": <.oxloc> }`: apre la tabella (tutte le lingue della cartella)
-    /// e ne riporta lingue, righe visibili, conteggi e modifiche non salvate
-    /// (lo riportano anche gli altri `strings.*`).
+    /// `{ "path": <.oxloc> }`: opens the table (all the languages of the folder)
+    /// and reports languages, visible rows, counts and unsaved changes
+    /// (the other `strings.*` report them too).
     pub const STRINGS_STATE: &str = "strings.state";
     /// `{ "path", "filter"?: "all" | "missing" | "unused", "search"?, "select"?: key | null }`.
     pub const STRINGS_VIEW: &str = "strings.view";
-    /// `{ "path", "key", "language", "text": string | null }`: `null` toglie il testo.
+    /// `{ "path", "key", "language", "text": string | null }`: `null` removes the text.
     pub const STRINGS_SET: &str = "strings.set";
-    /// `{ "path", "key", "text"? }`: una chiave nuova, il testo nella prima lingua.
+    /// `{ "path", "key", "text"? }`: a new key, the text in the first language.
     pub const STRINGS_ADD_KEY: &str = "strings.add_key";
-    /// `{ "path", "key", "to" }`: al salvataggio cambia anche chi la usa.
+    /// `{ "path", "key", "to" }`: on save, whoever uses it changes too.
     pub const STRINGS_RENAME: &str = "strings.rename";
     /// `{ "path", "keys": [..] }` o `{ "path", "unused": true }`.
     pub const STRINGS_REMOVE: &str = "strings.remove";
-    /// `{ "path", "code", "name"? }`: una lingua nuova, un file nella cartella.
+    /// `{ "path", "code", "name"? }`: a new language, a file in the folder.
     pub const STRINGS_ADD_LANGUAGE: &str = "strings.add_language";
-    /// `{ "path", "key" }`: dove si usa la chiave (Content e codice del gioco).
+    /// `{ "path", "key" }`: where the key is used (Content and game code).
     pub const STRINGS_REFERENCES: &str = "strings.references";
-    /// `{ "path", "file": <percorso .csv> }`: il foglio dei traduttori.
+    /// `{ "path", "file": <.csv path> }`: the translators' sheet.
     pub const STRINGS_EXPORT: &str = "strings.export";
-    /// `{ "path", "file": <percorso .csv> }`: legge le traduzioni (da salvare).
+    /// `{ "path", "file": <.csv path> }`: reads the translations (to be saved).
     pub const STRINGS_IMPORT: &str = "strings.import";
     /// `{ "path" }`.
     pub const STRINGS_UNDO: &str = "strings.undo";
     pub const STRINGS_REDO: &str = "strings.redo";
     pub const STRINGS_SAVE: &str = "strings.save";
     pub const STRINGS_REVERT: &str = "strings.revert";
-    /// Nessun parametro: gli editor di materiali aperti (`[{ path, dirty }]`).
+    /// No parameters: the open material editors (`[{ path, dirty }]`).
     pub const MATERIAL_LIST: &str = "material.list";
-    /// Nessun parametro: la libreria dei nodi (kind, pin, proprietà).
+    /// No parameters: the node library (kind, pins, properties).
     pub const MATERIAL_NODE_TYPES: &str = "material.node_types";
     /// `{ "kind"?: "material" | "function" | "instance", "folder"?, "parent"? }`:
-    /// crea l'asset nel Content e ne apre il documento a import finito.
+    /// creates the asset in the Content and opens its document when the import is done.
     pub const MATERIAL_NEW: &str = "material.new";
-    /// `{ "path" }`: il grafo aperto (nodi con pin e valori, collegamenti,
-    /// parametri, impostazioni, errori per nodo). Apre il documento se serve.
+    /// `{ "path" }`: the open graph (nodes with pins and values, links,
+    /// parameters, settings, errors per node). Opens the document if needed.
     pub const MATERIAL_STATE: &str = "material.state";
     /// `{ "path", "kind", "x"?, "y"?, "props"?: {..}, "function"?: <.oxmatfn> }` → `{ node }`.
-    /// `kind: "comment"` aggiunge un riquadro.
+    /// `kind: "comment"` adds a box.
     pub const MATERIAL_ADD_NODE: &str = "material.add_node";
-    /// `{ "path", "nodes": [id] }`: elimina nodi e commenti.
+    /// `{ "path", "nodes": [id] }`: deletes nodes and comments.
     pub const MATERIAL_REMOVE: &str = "material.remove";
-    /// `{ "path", "from": [node, "pin"], "to": [node, "pin"] }`: collega
-    /// un'uscita a un ingresso; errore se i tipi non vanno o nasce un ciclo.
+    /// `{ "path", "from": [node, "pin"], "to": [node, "pin"] }`: connects
+    /// an output to an input; error if the types do not fit or a cycle would appear.
     pub const MATERIAL_CONNECT: &str = "material.connect";
-    /// `{ "path", "node", "pin", "output"?: bool }`: toglie i collegamenti del pin.
+    /// `{ "path", "node", "pin", "output"?: bool }`: removes the links of the pin.
     pub const MATERIAL_DISCONNECT: &str = "material.disconnect";
     /// `{ "path", "node", "prop" | "input" | "pos", "value" }`:
-    /// una proprietà, il valore di un ingresso non collegato o la posizione.
+    /// a property, the value of an unconnected input or the position.
     pub const MATERIAL_SET: &str = "material.set";
     /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
     /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
-    /// la vista dell'anteprima (materiale o istanza) e le anteprime nei nodi;
-    /// riporta anche quanto ci ha messo l'immagine a seguire l'ultimo gesto.
+    /// the preview view (material or instance) and the previews in the nodes;
+    /// it also reports how long the image took to follow the last gesture.
     pub const MATERIAL_PREVIEW: &str = "material.preview";
-    /// `{ "path" }`: annulla / ripete l'ultima modifica del documento.
+    /// `{ "path" }`: undoes / redoes the last change of the document.
     pub const MATERIAL_UNDO: &str = "material.undo";
     pub const MATERIAL_REDO: &str = "material.redo";
-    /// `{ "path" }`: salva il documento (il gioco ricarica il materiale) /
-    /// torna al file salvato.
+    /// `{ "path" }`: saves the document (the game reloads the material) /
+    /// goes back to the saved file.
     pub const MATERIAL_SAVE: &str = "material.save";
     pub const MATERIAL_REVERT: &str = "material.revert";
-    /// `{ "path" }`: un'istanza aperta (genitore, catena, parametri con valore e override).
+    /// `{ "path" }`: an open instance (parent, chain, parameters with value and override).
     pub const MATERIAL_INSTANCE_STATE: &str = "material.instance_state";
-    /// `{ "path", "parent"?, "name"?, "value"?: <json> | null }`: cambia il
-    /// genitore o l'override di un parametro (`null` lo toglie).
+    /// `{ "path", "parent"?, "name"?, "value"?: <json> | null }`: changes the
+    /// parent or the override of a parameter (`null` removes it).
     pub const MATERIAL_INSTANCE_SET: &str = "material.instance_set";
-    /// `{ "entity", "material": <.oxmat | .oxmatinst | ""> }`: assegna il
-    /// materiale a una mesh della scena (vuoto: lo toglie), con annulla.
+    /// `{ "entity", "material": <.oxmat | .oxmatinst | ""> }`: assigns the
+    /// material to a mesh of the scene (empty: removes it), with undo.
     pub const MATERIAL_ASSIGN: &str = "material.assign";
-    /// Nessun parametro: i comandi dell'editor con le scorciatoie in vigore.
+    /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
-    /// `{ "command": id }`: esegue un comando come da menu o palette.
+    /// `{ "command": id }`: runs a command as from the menu or the palette.
     pub const COMMAND_RUN: &str = "command.run";
-    /// `{ "open"?: bool }`: apre o chiude la palette dei comandi.
+    /// `{ "open"?: bool }`: opens or closes the command palette.
     pub const COMMAND_PALETTE: &str = "command.palette";
     /// `{ "command": id, "keystroke": "ctrl-shift-d" | "" | null }`: null
-    /// torna alla predefinita, "" toglie la scorciatoia.
+    /// goes back to the default, "" removes the shortcut.
     pub const KEYBINDING_SET: &str = "keybinding.set";
 
-    /// Il progetto aperto: nome, cartella, crate del gioco, import in corso,
-    /// numero di asset, ultimo import.
+    /// The open project: name, folder, game crate, import in progress,
+    /// number of assets, last import.
     pub const PROJECT_STATUS: &str = "project.status";
-    /// I progetti recenti del Project Browser.
+    /// The recent projects of the Project Browser.
     pub const PROJECT_RECENT: &str = "project.recent";
-    /// `{ "path": cartella o file .oxideprj, "game"?: exe, "force"? }`: apre il progetto
-    /// (chiude il Project Browser, compila e lancia il gioco). Con modifiche non
-    /// salvate serve `force`.
+    /// `{ "path": folder or .oxideprj file, "game"?: exe, "force"? }`: opens the project
+    /// (closes the Project Browser, builds and launches the game). With unsaved
+    /// changes `force` is needed.
     pub const PROJECT_OPEN: &str = "project.open";
-    /// Passa il progetto aperto all'engine di questo editor (se ne usava
-    /// un'altra versione) e lo ricompila.
+    /// Moves the open project to the engine of this editor (if it used
+    /// another version) and rebuilds it.
     pub const PROJECT_UPDATE: &str = "project.update";
-    /// `{ "path"?: <.scn.ron nel Content> | null }`: il livello con cui parte
-    /// il gioco fuori dall'editor (`[game] start_level`); senza `path` lo legge.
+    /// `{ "path"?: <.scn.ron in the Content> | null }`: the level the game starts
+    /// with outside the editor (`[game] start_level`); without `path` it reads it.
     pub const PROJECT_START_LEVEL: &str = "project.start_level";
     /// `{ "name", "location"?, "template"?: id, "force"? }`: creates a project
     /// from a template (like `oxide new`; the default template without
@@ -698,9 +698,9 @@ pub mod methods {
     pub const PROJECT_BROWSER: &str = "project.browser";
 
     /// `{ "folder"?: "", "recursive"?: bool, "kind"?: "gltf" | "texture" |
-    ///   "hdr" | "buffer" }`: cartelle e asset di `Content`.
+    ///   "hdr" | "buffer" }`: folders and assets of `Content`.
     pub const CONTENT_LIST: &str = "content.list";
-    /// `{ "text", "kind"? }`: cerca negli asset (percorso, senza maiuscole).
+    /// `{ "text", "kind"? }`: searches the assets (path, case-insensitive).
     pub const CONTENT_SEARCH: &str = "content.search";
     /// `{ "text", "kinds"?: [kind], "limit"?: n (200), "show"?: bool }`:
     /// project-wide search through the index (Find in Project): asset names,
@@ -712,68 +712,68 @@ pub mod methods {
     /// matching words in it. `show` also opens the Find in
     /// Project panel with this search.
     pub const CONTENT_FIND: &str = "content.find";
-    /// `{ "path" }`: un asset con impostazioni, processati, dipendenze.
+    /// `{ "path" }`: an asset with settings, processed files, dependencies.
     pub const CONTENT_INFO: &str = "content.info";
-    /// `{ "folder"?, "search"?, "kind"?: tipo | null, "kinds"?: [tipo], "select"?: path | null }`:
-    /// cambia quello che mostra il Content Browser (e Import Settings).
+    /// `{ "folder"?, "search"?, "kind"?: type | null, "kinds"?: [type], "select"?: path | null }`:
+    /// changes what the Content Browser (and Import Settings) shows.
     pub const CONTENT_BROWSE: &str = "content.browse";
     /// `{ "thumbnail_size"?: n }`: how big the Content Browser draws its
     /// thumbnails, in pixels; 0 is the list view. Other sizes snap to the
     /// nearest of `sizes`. Answers `{ "thumbnail_size", "view": "list" |
     /// "tiles", "sizes": [n] }`.
     pub const CONTENT_VIEW: &str = "content.view";
-    /// Parametri: `path`. Come "Show in Content Browser": apre il pannello
-    /// nella cartella dell'asset e lo seleziona.
+    /// Parameters: `path`. Like "Show in Content Browser": opens the panel
+    /// in the folder of the asset and selects it.
     pub const CONTENT_REVEAL: &str = "content.reveal";
-    /// `{ "kind", "name", "folder"?, "parent"? }`: crea un asset e lo apre.
-    /// `parent`: il materiale di un'istanza, il personaggio di un'animazione.
+    /// `{ "kind", "name", "folder"?, "parent"? }`: creates an asset and opens it.
+    /// `parent`: the material of an instance, the character of an animation.
     pub const CONTENT_CREATE: &str = "content.create";
-    /// `{ "path" }`: una copia accanto all'originale.
+    /// `{ "path" }`: a copy next to the original.
     pub const CONTENT_DUPLICATE: &str = "content.duplicate";
-    /// `{ "path", "name" }`: senza estensione; aggiorna chi lo usa.
+    /// `{ "path", "name" }`: without extension; updates whoever uses it.
     pub const CONTENT_RENAME: &str = "content.rename";
-    /// `{ "path" }`: nel Cestino, senza chiedere. Risponde con chi lo usava.
+    /// `{ "path" }`: to the Recycle Bin, without asking. Answers with whoever used it.
     pub const CONTENT_DELETE: &str = "content.delete";
-    /// `{}`: scansione e import di tutto il progetto (con la cache).
+    /// `{}`: scan and import of the whole project (with the cache).
     pub const CONTENT_IMPORT: &str = "content.import";
-    /// `{ "path" | "paths": [..] }`: rifà i processati anche se la cache è valida.
+    /// `{ "path" | "paths": [..] }`: redoes the processed files even if the cache is valid.
     pub const CONTENT_REIMPORT: &str = "content.reimport";
     /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
     ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
-    ///   "max_point_lights"?: n | null }`: impostazioni d'import dell'asset
-    /// (nel registro degli asset, `Content/.oxassets`), poi reimport.
+    ///   "max_point_lights"?: n | null }`: import settings of the asset
+    /// (in the asset registry, `Content/.oxassets`), then reimport.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
-    ///   "max_point_lights"?: n | null }`: `[import]` del file di progetto.
+    ///   "max_point_lights"?: n | null }`: `[import]` of the project file.
     pub const CONTENT_PROJECT_SETTINGS: &str = "content.project_settings";
-    /// `{ "path" }`: la miniatura (PNG) se è pronta.
+    /// `{ "path" }`: the thumbnail (PNG) if it is ready.
     pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
-    /// `{ "path", "x"?, "y"? (0..1 nel viewport), "position"?: [x, y, z] }`:
-    /// mette l'asset (un glTF) nella scena come trascinandolo nel viewport, con annulla.
+    /// `{ "path", "x"?, "y"? (0..1 in the viewport), "position"?: [x, y, z] }`:
+    /// puts the asset (a glTF) in the scene as if dragged into the viewport, with undo.
     pub const CONTENT_SPAWN: &str = "content.spawn";
 
-    /// `{ "path": <.oxui> }`: apre il UI Editor del documento (come il doppio
-    /// click nel Content Browser). Risponde con l'albero.
+    /// `{ "path": <.oxui> }`: opens the UI Editor on the document (like the double
+    /// click in the Content Browser). Answers with the tree.
     pub const UI_OPEN: &str = "ui.open";
-    /// `{ "path": <.oxui> }`: crea un documento nuovo (una schermata minima)
-    /// nel Content; si apre con `ui.open` quando l'import l'ha visto.
+    /// `{ "path": <.oxui> }`: creates a new document (a minimal screen)
+    /// in the Content; open it with `ui.open` once the import has seen it.
     pub const UI_NEW: &str = "ui.new";
-    /// `{ "path" }`: widget (indirizzo, profondità, id, tipo, classi),
-    /// selezione, errori, opzioni dell'anteprima, annulla possibile.
+    /// `{ "path" }`: widgets (address, depth, id, type, classes),
+    /// selection, errors, preview options, whether undo is possible.
     pub const UI_TREE: &str = "ui.tree";
     /// `{ "path", "widget": "0/1" | "id": string }`.
     pub const UI_SELECT: &str = "ui.select";
     /// `{ "path", "kind": "button" | "text" | ..., "parent"?: "0/1", "index"?: n, "id"?: string }`:
-    /// aggiunge un widget (senza `parent`: come il pulsante Add, dentro o dopo la selezione).
+    /// adds a widget (without `parent`: like the Add button, inside or after the selection).
     pub const UI_ADD: &str = "ui.add";
     /// `{ "path", "widget" }`.
     pub const UI_REMOVE: &str = "ui.remove";
-    /// `{ "path", "widget", "delta": ±n }` oppure `{ "path", "widget", "parent", "index" }`.
+    /// `{ "path", "widget", "delta": ±n }` or `{ "path", "widget", "parent", "index" }`.
     pub const UI_MOVE: &str = "ui.move";
-    /// `{ "path", "widget", "field", "value" }`: scrive un campo (JSON; `null` lo
-    /// toglie). Campi: `id`, `kind` (nome del tipo), `kind.<parametro>`,
-    /// `class`, `focus`, `style.<campo>`, `bind`, `on_click`, `on_change`;
-    /// del documento (senza `widget`): `theme`, `styles`, `on_open`, `on_back`.
+    /// `{ "path", "widget", "field", "value" }`: writes a field (JSON; `null` removes
+    /// it). Fields: `id`, `kind` (type name), `kind.<parameter>`,
+    /// `class`, `focus`, `style.<field>`, `bind`, `on_click`, `on_change`;
+    /// of the document (without `widget`): `theme`, `styles`, `on_open`, `on_back`.
     pub const UI_SET: &str = "ui.set";
     /// `{ "path", "widget", "field" }`.
     pub const UI_GET: &str = "ui.get";
@@ -781,40 +781,40 @@ pub mod methods {
     pub const UI_UNDO: &str = "ui.undo";
     /// `{ "path" }`.
     pub const UI_REDO: &str = "ui.redo";
-    /// `{ "path" }`: scrive nel Content le modifiche non salvate.
+    /// `{ "path" }`: writes the unsaved changes to the Content.
     pub const UI_SAVE: &str = "ui.save";
-    /// `{ "path" }`: butta le modifiche e rilegge il file.
+    /// `{ "path" }`: throws away the changes and rereads the file.
     pub const UI_REVERT: &str = "ui.revert";
     /// `{ "path", "language"?: code | null, "resolution"?: [w, h] | null, "select_mode"?: bool }`:
-    /// opzioni dell'anteprima nel gioco.
+    /// options of the preview in the game.
     pub const UI_PREVIEW: &str = "ui.preview";
 
-    /// I terreni del livello, con layer, vegetazione e strumento attivo.
+    /// The terrains of the level, with layers, vegetation and active tool.
     pub const TERRAIN_LIST: &str = "terrain.list";
-    /// Un terreno nuovo nel livello; `size` in metri per lato.
+    /// A new terrain in the level; `size` in metres per side.
     pub const TERRAIN_CREATE: &str = "terrain.create";
-    /// Dimensioni e quote: i campi di `TerrainDef`.
+    /// Dimensions and heights: the fields of `TerrainDef`.
     pub const TERRAIN_SET: &str = "terrain.set";
-    /// Cambia, aggiunge o toglie un layer: i campi di `TerrainLayer`.
+    /// Changes, adds or removes a layer: the fields of `TerrainLayer`.
     pub const TERRAIN_LAYER: &str = "terrain.layer";
-    /// Altezze da un'immagine (PNG a 16 bit, R16, RAW).
+    /// Heights from an image (16-bit PNG, R16, RAW).
     pub const TERRAIN_IMPORT: &str = "terrain.import_heightmap";
-    /// Lo strumento del mouse nel viewport; `null` lo lascia.
+    /// The mouse tool in the viewport; `null` leaves it.
     pub const TERRAIN_TOOL: &str = "terrain.tool";
-    /// Una pennellata che passa per i punti (x, z del mondo).
+    /// A brush stroke that passes through the points (x, z of the world).
     pub const TERRAIN_STROKE: &str = "terrain.stroke";
-    /// Quota, normale e layer in un punto.
+    /// Height, normal and layer at a point.
     pub const TERRAIN_SAMPLE: &str = "terrain.sample";
-    /// Quote, pendenze e layer di una zona.
+    /// Heights, slopes and layers of an area.
     pub const TERRAIN_AREA: &str = "terrain.area";
-    /// Punti distribuiti su una zona, con filtri.
+    /// Points distributed over an area, with filters.
     pub const TERRAIN_SCATTER: &str = "terrain.scatter";
-    /// Cambia, aggiunge o toglie un tipo di pianta: i campi di `FoliageType`.
+    /// Changes, adds or removes a plant type: the fields of `FoliageType`.
     pub const FOLIAGE_SET: &str = "foliage.set";
-    /// Dipinge o cancella piante lungo i punti.
+    /// Paints or erases plants along the points.
     pub const FOLIAGE_PAINT: &str = "foliage.paint";
 
-    /// Tutti i metodi, nell'ordine in cui `editor.help` li elenca.
+    /// All the methods, in the order in which `editor.help` lists them.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
         (STATUS, "{}"),

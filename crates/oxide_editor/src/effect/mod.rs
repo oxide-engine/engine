@@ -1,9 +1,9 @@
-//! L'editor visuale degli effetti di particelle (`.oxfx`): l'anteprima resa
-//! dal gioco e i moduli con i parametri, in ordine di vita della particella.
-//! Perché moduli e non un grafo: `docs/vfx.md`.
+//! The visual editor of particle effects (`.oxfx`): the preview rendered
+//! by the game and the modules with their parameters, in order of the
+//! particle's life. Why modules and not a graph: `docs/vfx.md`.
 //!
-//! Come per i materiali, gli editor stanno in un registro per percorso:
-//! staccare il documento ricrea il pannello, non il lavoro in corso.
+//! As with materials, the editors live in a registry keyed by path:
+//! detaching the document recreates the panel, not the work in progress.
 
 pub mod document;
 pub mod editor;
@@ -37,7 +37,7 @@ pub fn open_editors() -> Vec<(String, Entity<EffectEditor>)> {
     editors
 }
 
-/// L'editor del percorso, creato leggendo il file se non è già aperto.
+/// The editor of the path, created by reading the file if it is not already open.
 pub fn ensure_editor(path: &str, cx: &mut App) -> Result<Entity<EffectEditor>, String> {
     if let Some(editor) = editor_for(path) {
         return Ok(editor);
@@ -49,12 +49,12 @@ pub fn ensure_editor(path: &str, cx: &mut App) -> Result<Entity<EffectEditor>, S
     Ok(editor)
 }
 
-/// Il documento è stato chiuso: l'anteprima nel gioco si smonta da sé.
+/// The document has been closed: the preview in the game tears itself down.
 pub fn closed(path: &str) {
     EDITORS.with(|editors| editors.borrow_mut().remove(path));
 }
 
-/// Il pannello del documento: ospita l'editor del percorso.
+/// The document's panel: it hosts the editor of the path.
 pub struct EffectPanel {
     focus: FocusHandle,
     path: String,

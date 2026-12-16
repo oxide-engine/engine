@@ -1,5 +1,5 @@
-//! Colori e piccoli elementi condivisi dai pannelli. La tavolozza imita
-//! quella scura di Unreal Engine.
+//! Colors and small elements shared by the panels. The palette imitates
+//! the dark one of Unreal Engine.
 
 use gpui::{
     App, ClickEvent, CursorStyle, DispatchPhase, Div, ElementId, FontWeight, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollHandle,
@@ -16,7 +16,7 @@ pub const SELECTED: u32 = 0x0d5ea6;
 pub const BORDER: u32 = 0x0e0e0e;
 pub const TEXT: u32 = 0xd0d0d0;
 pub const TEXT_DIM: u32 = 0x8c8c8c;
-/// Le etichette delle proprietà: più chiare del testo secondario, meno del valore.
+/// The property labels: lighter than the secondary text, less than the value.
 pub const LABEL: u32 = 0xb4b4b4;
 pub const ACCENT: u32 = 0x2f8ae5;
 pub const WARN: u32 = 0xe0b84a;
@@ -36,7 +36,7 @@ pub fn axis_color(index: usize) -> Rgba {
     }
 }
 
-/// Pulsante piatto per barre degli strumenti.
+/// Flat button for toolbars.
 pub fn tool_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -58,9 +58,9 @@ pub fn tool_button(
         .on_click(on_click)
 }
 
-/// Pulsante della barra con un'icona e, se c'è, un'etichetta. Le icone a
-/// colori (Move/Rotate/Scale) restano come sono, le altre prendono il colore
-/// del testo.
+/// Bar button with an icon and, if present, a label. Colored
+/// icons (Move/Rotate/Scale) stay as they are, the others take the color
+/// of the text.
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon: &str,
@@ -113,23 +113,23 @@ pub fn flash(key: &'static str, serial: u64) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// Altezza minima di una riga di proprietà.
+/// Minimum height of a property row.
 pub const ROW_HEIGHT: f32 = 28.;
-/// Le linee della tabella delle proprietà: fra le righe e fra nome e valore.
+/// The lines of the property table: between rows and between name and value.
 pub const ROW_LINE: u32 = 0x1b1b1b;
-/// Lo sfondo dei titoli di sezione.
+/// The background of the section titles.
 pub const SECTION_BG: u32 = 0x2d2d2d;
 
-/// La colonna dei nomi: larga uguale in ogni riga di ogni tabella di
-/// proprietà, si allarga o si stringe trascinando il divisorio (come lo
-/// splitter dei Details di Unreal) e si ricorda nelle preferenze.
+/// The names column: the same width in every row of every property
+/// table, it widens or narrows by dragging the divider (like the
+/// splitter of Unreal's Details) and is remembered in the preferences.
 pub const DEFAULT_LABEL_WIDTH: f32 = 144.;
 const MIN_LABEL_WIDTH: f32 = 80.;
 const MAX_LABEL_WIDTH: f32 = 420.;
 
 thread_local! {
     static LABEL_WIDTH: Cell<f32> = const { Cell::new(DEFAULT_LABEL_WIDTH) };
-    /// Il divisorio trascinato: x del mouse e larghezza alla pressione.
+    /// The dragged divider: mouse x and width at the press.
     static LABEL_DRAG: Cell<Option<(Pixels, f32)>> = const { Cell::new(None) };
 }
 
@@ -145,9 +145,9 @@ fn label_width() -> f32 {
     LABEL_WIDTH.with(Cell::get)
 }
 
-/// Il divisorio fra nome e valore: si trascina. Durante il trascinamento
-/// il mouse si segue in tutta la finestra; al rilascio la larghezza va nelle
-/// preferenze.
+/// The divider between name and value: it is dragged. During the drag
+/// the mouse is followed over the whole window; on release the width goes into the
+/// preferences.
 fn label_splitter() -> impl IntoElement {
     div()
         .id("property-splitter")
@@ -161,7 +161,7 @@ fn label_splitter() -> impl IntoElement {
         .on_mouse_down(MouseButton::Left, |event, _, cx| {
             cx.stop_propagation();
             LABEL_DRAG.with(|drag| drag.set(Some((event.position.x, label_width()))));
-            // Il disegno che segue mette in ascolto il mouse di tutta la finestra.
+            // The drawing that follows listens to the mouse of the whole window.
             cx.refresh_windows();
         })
         .child(
@@ -195,9 +195,9 @@ fn label_splitter() -> impl IntoElement {
         )
 }
 
-/// La cella del nome di una riga di proprietà, come la colonna dei nomi di
-/// Unreal: la stessa larghezza in tutte le righe (al più 60% della riga),
-/// rientrata di `depth` livelli, il testo lungo finisce con "…".
+/// The name cell of a property row, like the names column of
+/// Unreal: the same width in all the rows (at most 60% of the row),
+/// indented by `depth` levels, long text ends with "…".
 pub fn property_label(label: impl IntoElement, depth: usize) -> Div {
     div()
         .relative()
@@ -223,9 +223,9 @@ pub fn property_label(label: impl IntoElement, depth: usize) -> Div {
         )
 }
 
-/// Una riga di proprietà: la cella del nome ([`property_label`]) e il
-/// valore, con le linee della tabella. Le righe alte (i colori) tengono il
-/// nome in cima.
+/// A property row: the name cell ([`property_label`]) and the
+/// value, with the table lines. Tall rows (colors) keep the
+/// name at the top.
 pub fn property_row(label: impl IntoElement, editor: impl IntoElement) -> Div {
     div()
         .flex()
@@ -236,7 +236,7 @@ pub fn property_row(label: impl IntoElement, editor: impl IntoElement) -> Div {
         .child(div().flex().flex_1().min_w(px(0.)).items_center().gap_1().pl(px(8.)).pr(px(8.)).py(px(3.)).child(editor))
 }
 
-/// Il titolo di una sezione di proprietà, in grassetto su una fascia.
+/// The title of a property section, in bold on a band.
 pub fn section_title(title: impl Into<SharedString>) -> Div {
     div()
         .flex()
@@ -253,7 +253,7 @@ pub fn section_title(title: impl Into<SharedString>) -> Div {
         .child(title.into())
 }
 
-/// Una casella sì/no, come quelle di Unreal: scura, azzurra con la spunta quando è accesa.
+/// A yes/no box, like Unreal's: dark, blue with a checkmark when on.
 pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
     div()
         .id(id)
@@ -271,9 +271,9 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
         .when(checked, |this| this.child(gpui_component::Sizable::with_size(gpui_component::Icon::new(gpui_component::IconName::Check), px(12.)).text_color(rgb(0xffffff))))
 }
 
-/// Il nome di un campo o di un tipo come lo scrive Unreal: `overlap_proportion`
+/// The name of a field or type as Unreal writes it: `overlap_proportion`
 /// → "Overlap Proportion", `CascadeShadowConfig` → "Cascade Shadow Config".
-/// Le sigle restano intere (`FXAA`, `Ssao`), i parametri generici pure.
+/// Acronyms stay whole (`FXAA`, `Ssao`), generic parameters too.
 pub fn pretty_name(name: &str) -> String {
     let (base, generic) = match name.find('<') {
         Some(at) => name.split_at(at),
@@ -292,7 +292,7 @@ pub fn pretty_name(name: &str) -> String {
         }
         let previous = i.checked_sub(1).map(|j| chars[j]);
         let next = chars.get(i + 1).copied();
-        // Una maiuscola apre una parola dopo una minuscola, o alla fine di una sigla ("HDRSettings").
+        // A capital opens a word after a lowercase one, or at the end of an acronym ("HDRSettings").
         let boundary = c.is_uppercase()
             && previous.is_some_and(|p| p.is_lowercase() || p.is_ascii_digit() || (p.is_uppercase() && next.is_some_and(char::is_lowercase)));
         if boundary && !out.ends_with(' ') {
@@ -309,19 +309,19 @@ pub fn pretty_name(name: &str) -> String {
     out
 }
 
-/// Un tooltip con un testo, per `.tooltip(...)`.
+/// A tooltip with a text, for `.tooltip(...)`.
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     let text = text.into();
     tooltip_element(move |_, _| div().child(text.clone()).into_any_element())
 }
 
-/// Un elemento (di solito un pulsante di gpui-component, che ha il suo
-/// tooltip interno) con il tooltip dell'editor, che resta sopra il viewport.
+/// An element (usually a gpui-component button, which has its own internal
+/// tooltip) with the editor tooltip, which stays above the viewport.
 pub fn with_tooltip(id: &'static str, element: impl IntoElement, text: impl Into<SharedString>) -> Stateful<Div> {
     div().id(id).child(element).tooltip(tooltip(text))
 }
 
-/// Un tooltip con un contenuto qualunque, per `.tooltip(...)`.
+/// A tooltip with any content, for `.tooltip(...)`.
 pub fn tooltip_element(
     content: impl Fn(&mut Window, &mut App) -> gpui::AnyElement + 'static,
 ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
@@ -332,10 +332,10 @@ pub fn tooltip_element(
     }
 }
 
-/// Il riquadro di un tooltip, come quello di gpui-component ma che *copre*
-/// (`occlude`): sopra il viewport l'editor ritaglia la finestra del gioco
-/// dove qualcosa copre (`workspace/overlays.rs`), altrimenti il tooltip
-/// finirebbe sotto. Copre solo il riquadro, non il margine attorno.
+/// The box of a tooltip, like the gpui-component one but that *covers*
+/// (`occlude`): above the viewport the editor clips the game window
+/// where something covers (`workspace/overlays.rs`), otherwise the tooltip
+/// would end up underneath. It only covers the box, not the margin around.
 struct EditorTooltip {
     content: Box<dyn Fn(&mut Window, &mut App) -> gpui::AnyElement>,
 }

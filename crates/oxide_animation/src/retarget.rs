@@ -1,22 +1,22 @@
-//! Retarget di base fra scheletri umanoidi.
+//! Basic retarget between humanoid skeletons.
 //!
-//! 1. **Ruoli**: le ossa di ogni scheletro si riconoscono dal nome (convenzioni
-//!    di Unreal, Mixamo, Blender/Rigify, Unity): bacino, catena della schiena,
-//!    collo, testa, clavicole, braccia, gambe, piedi, dita dei piedi. Le
-//!    catene di lunghezza diversa (5 vertebre contro 3) si accoppiano in
-//!    proporzione.
-//! 2. **Orientamento**: dalle pose di riposo si ricavano gli assi del corpo
-//!    (avanti, destra, su) dei due scheletri e la rotazione che porta l'uno
-//!    sull'altro; per ogni osso degli arti, la rotazione che allinea la sua
-//!    direzione di riposo (A-pose contro T-pose).
-//! 3. **Pose**: a ogni campione (30 al secondo) la rotazione globale di un osso
-//!    sorgente rispetto al riposo si trasporta sull'osso bersaglio: la
-//!    direzione delle ossa è la stessa, la torsione segue quella sorgente.
-//! 4. **Bacino**: lo spostamento si scala con il rapporto delle altezze del
-//!    bacino. Se il bersaglio ha un osso radice sopra il bacino (root motion),
-//!    la parte orizzontale va alla radice.
+//! 1. **Roles**: the bones of each skeleton are recognised by name (conventions
+//!    of Unreal, Mixamo, Blender/Rigify, Unity): pelvis, spine chain,
+//!    neck, head, clavicles, arms, legs, feet, toes. Chains
+//!    of different length (5 vertebrae against 3) are paired
+//!    proportionally.
+//! 2. **Orientation**: from the rest poses the body axes
+//!    (forward, right, up) of the two skeletons are derived, along with the rotation that takes one
+//!    onto the other; for each limb bone, the rotation that aligns its rest
+//!    direction (A-pose against T-pose).
+//! 3. **Poses**: at each sample (30 per second) the global rotation of a source
+//!    bone relative to rest is carried over to the target bone: the
+//!    direction of the bones is the same, the twist follows the source.
+//! 4. **Pelvis**: the displacement is scaled by the ratio of the pelvis
+//!    heights. If the target has a root bone above the pelvis (root motion),
+//!    the horizontal part goes to the root.
 //!
-//! Le ossa senza ruolo (dita, ossa di torsione) restano a riposo.
+//! Bones without a role (fingers, twist bones) stay at rest.
 
 use crate::curves::{TransformFields, sample_local, sample_times};
 use crate::skeleton::Skeleton;
@@ -45,7 +45,7 @@ pub enum Role {
     Toes(Side),
 }
 
-/// Il nome senza prefissi comuni, in minuscolo.
+/// The name without common prefixes, in lowercase.
 fn clean(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     let lower = lower.rsplit(':').next().unwrap_or(&lower).to_owned();
@@ -76,7 +76,7 @@ fn side_of(name: &str) -> (Option<Side>, String) {
     (None, n)
 }
 
-/// Il ruolo di un osso dal nome. `None` per dita, torsioni, IK e accessori.
+/// The role of a bone from its name. `None` for fingers, twists, IK and accessories.
 pub fn role_of(name: &str) -> Option<Role> {
     let cleaned = clean(name);
     if ["twist", "ik_", "ik ", "metacarpal", "thumb", "index", "middle", "ring", "pinky", "leaf", "end", "roll", "pole", "weapon", "prop", "socket"]
@@ -115,8 +115,8 @@ pub fn role_of(name: &str) -> Option<Role> {
     }
 }
 
-/// Le ossa di uno scheletro per ruolo. Schiena e collo sono catene ordinate
-/// dalla radice in su.
+/// The bones of a skeleton by role. Spine and neck are chains ordered
+/// from the root upwards.
 #[derive(Clone, Debug, Default)]
 pub struct Humanoid {
     pub hips: Option<usize>,
@@ -169,7 +169,7 @@ impl Humanoid {
     }
 }
 
-/// Le coppie (osso sorgente, osso bersaglio).
+/// The (source bone, target bone) pairs.
 pub fn pair_bones(source: &Humanoid, target: &Humanoid) -> Vec<(usize, usize)> {
     let mut pairs = Vec::new();
     if let (Some(s), Some(t)) = (source.hips, target.hips) {
@@ -211,7 +211,7 @@ fn body_basis(skeleton: &Skeleton, human: &Humanoid, globals: &[Transform]) -> O
     (up != Vec3::ZERO && front != Vec3::ZERO).then(|| Mat3::from_cols(front, right, up))
 }
 
-/// Il primo figlio con un ruolo, per la direzione di un osso.
+/// The first child with a role, for the direction of a bone.
 fn role_child(skeleton: &Skeleton, children: &[Vec<usize>], human: &Humanoid, bone: usize) -> Option<usize> {
     let mapped = |b: usize| {
         human.hips == Some(b) || human.head == Some(b) || human.spine.contains(&b) || human.neck.contains(&b) || human.limbs.iter().any(|(_, x)| *x == b)
@@ -229,7 +229,7 @@ fn role_child(skeleton: &Skeleton, children: &[Vec<usize>], human: &Humanoid, bo
 
 pub struct Retargeter {
     pairs: Vec<(usize, usize)>,
-    /// Per ogni coppia: correzione di riposo (A⁻¹) dell'osso bersaglio.
+    /// For each pair: rest correction (A⁻¹) of the target bone.
     fix: Vec<Quat>,
     align: Quat,
     source_rest: Vec<Transform>,
@@ -237,7 +237,7 @@ pub struct Retargeter {
     scale: f32,
     source_hips: usize,
     target_hips: usize,
-    /// L'osso radice del bersaglio (root motion), se sta sopra il bacino.
+    /// The target's root bone (root motion), if it is above the pelvis.
     target_root: Option<usize>,
 }
 
@@ -262,8 +262,8 @@ impl Retargeter {
         let fix = pairs
             .iter()
             .map(|&(s, t)| {
-                // Solo per gli arti: la schiena ha direzioni già concordi e le
-                // catene accoppiate in proporzione falserebbero la correzione.
+                // Only for limbs: the spine has directions already in agreement and the
+                // proportionally paired chains would falsify the correction.
                 let limb = ht.limbs.iter().any(|(_, b)| *b == t);
                 if !limb {
                     return Quat::IDENTITY;
@@ -276,7 +276,7 @@ impl Retargeter {
                 if ds.length_squared() < 1e-10 || dt.length_squared() < 1e-10 {
                     return Quat::IDENTITY;
                 }
-                // A porta la direzione sorgente (allineata) su quella bersaglio.
+                // A takes the (aligned) source direction onto the target one.
                 Quat::from_rotation_arc(ds.normalize(), dt.normalize()).inverse()
             })
             .collect();
@@ -285,7 +285,7 @@ impl Retargeter {
             let ground = feet.iter().flatten().map(|&f| rest[f].translation).fold(None, |m: Option<f32>, p| Some(m.map_or(p.z, |m| m.min(p.z))));
             rest[hips].translation.z - ground.unwrap_or(0.0)
         };
-        // Altezza del bacino sopra i piedi, misurata lungo l'asse "su" di ciascuno.
+        // Pelvis height above the feet, measured along each one's "up" axis.
         let hs_h = {
             let up = bs.z_axis;
             let hips = source_rest[source_hips].translation.dot(up);
@@ -309,7 +309,7 @@ impl Retargeter {
         &self.pairs
     }
 
-    /// Converte `clip` (dello scheletro sorgente) in una clip del bersaglio.
+    /// Converts `clip` (of the source skeleton) into a clip of the target.
     pub fn retarget(&self, fields: &TransformFields, source: &Skeleton, target: &Skeleton, clip: &AnimationClip, fps: f32) -> AnimationClip {
         let times = sample_times(clip.duration(), fps);
         let n_t = target.bones.len();
@@ -326,7 +326,7 @@ impl Retargeter {
         let source_hips_rest = self.source_rest[self.source_hips].translation;
         let target_hips_rest = self.target_rest[self.target_hips].translation;
         for &t in &times {
-            // Pose globali della sorgente.
+            // Global poses of the source.
             let mut sg: Vec<Transform> = Vec::with_capacity(source.bones.len());
             for bone in &source.bones {
                 let local = sample_local(fields, clip, bone.target, bone.rest, t);
@@ -335,7 +335,7 @@ impl Retargeter {
                     None => local,
                 });
             }
-            // Pose globali del bersaglio, dalla radice in giù.
+            // Global poses of the target, from the root downwards.
             let mut tg: Vec<Transform> = Vec::with_capacity(n_t);
             let mut hips_world = target_hips_rest;
             {
@@ -353,7 +353,7 @@ impl Retargeter {
                     local.rotation = (parent.rotation.inverse() * global).normalize();
                 }
                 if Some(i) == self.target_root {
-                    // La parte orizzontale dello spostamento del bacino va qui.
+                    // The horizontal part of the pelvis displacement goes here.
                     let horizontal = (hips_world - target_hips_rest).with_z(0.0);
                     root_offset = horizontal;
                     let parent_inv = parent.compute_affine().inverse();
@@ -386,8 +386,8 @@ impl Retargeter {
             {
                 out.add_variable_curve_to_target(bone.target, curve);
             } else if let Some(curve) = fields.translation_curve(vec![(0.0, bone.rest.translation), (clip.duration(), bone.rest.translation)]) {
-                // Le altre traslazioni restano a riposo: senza curva Bevy
-                // lascerebbe quella dell'ultima clip suonata.
+                // The other translations stay at rest: without a curve Bevy
+                // would leave that of the last clip played.
                 out.add_variable_curve_to_target(bone.target, curve);
             }
             if let Some(curve) = fields.scale_curve(vec![(0.0, bone.rest.scale), (clip.duration(), bone.rest.scale)]) {
@@ -404,7 +404,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ruoli_dai_nomi() {
+    fn roles_from_names() {
         assert_eq!(role_of("pelvis"), Some(Role::Hips));
         assert_eq!(role_of("mixamorig:Hips"), Some(Role::Hips));
         assert_eq!(role_of("spine_03"), Some(Role::Spine));
@@ -422,8 +422,8 @@ mod tests {
         assert_eq!(role_of("ik_foot_root"), None);
     }
 
-    /// Scheletro minimo: bacino, schiena, testa, braccia e gambe. `arm_down`
-    /// abbassa le braccia di riposo (A-pose).
+    /// Minimal skeleton: pelvis, spine, head, arms and legs. `arm_down`
+    /// lowers the rest arms (A-pose).
     fn rig(prefix: &str, spine: usize, scale: f32, arm_down: f32) -> Skeleton {
         let mut list: Vec<(String, Option<usize>, Transform)> = Vec::new();
         let mut add = |name: String, parent: Option<usize>, t: Vec3, r: Quat| {
@@ -450,9 +450,9 @@ mod tests {
     }
 
     #[test]
-    fn braccio_alzato_resta_alzato() {
-        // Sorgente in A-pose (braccia giù di 45°), più grande, 4 vertebre;
-        // bersaglio in T-pose con 2 vertebre.
+    fn raised_arm_stays_raised() {
+        // Source in A-pose (arms down by 45°), larger, 4 vertebrae;
+        // target in T-pose with 2 vertebrae.
         let source = rig("s_", 4, 1.5, std::f32::consts::FRAC_PI_4);
         let target = rig("t_", 2, 1.0, 0.0);
         let fields = TransformFields::default();

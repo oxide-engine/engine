@@ -1,8 +1,8 @@
-//! Istanze di materiale (`.oxmatinst`): un genitore (un `.oxmat` o un'altra
-//! istanza) più i valori dei parametri che cambiano, come i Material Instance
-//! di Unreal. L'istanza usa lo shader del genitore: cambiano solo l'uniform e
-//! le texture. Fanno eccezione gli switch statici, che scelgono il codice: con
-//! valori diversi dal genitore l'istanza ha una variante sua dello shader.
+//! Material instances (`.oxmatinst`): a parent (an `.oxmat` or another
+//! instance) plus the values of the parameters that change, like Unreal's Material Instances.
+//! The instance uses the parent's shader: only the uniform and
+//! the textures change. Static switches are an exception, as they choose the code: with
+//! values different from the parent the instance has a variant of its own of the shader.
 
 use super::codegen::{Compiled, MAX_PARAMS, MAX_TEXTURES};
 use super::graph::{FORMAT_VERSION, INSTANCE_EXTENSION, MaterialGraph};
@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaterialInstance {
     pub version: u32,
-    /// Percorso nel Content del genitore: un `.oxmat` o un altro `.oxmatinst`.
+    /// Path in the Content of the parent: an `.oxmat` or another `.oxmatinst`.
     pub parent: String,
-    /// I parametri che l'istanza cambia, per nome.
+    /// The parameters the instance changes, by name.
     #[serde(default)]
     pub overrides: BTreeMap<String, Value>,
 }
@@ -34,14 +34,14 @@ pub enum InstanceError {
     Loop(String),
 }
 
-/// Un materiale risolto fino al grafo.
+/// A material resolved down to the graph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResolvedMaterial {
-    /// Il `.oxmat` in cima alla catena.
+    /// The `.oxmat` at the top of the chain.
     pub graph: String,
-    /// Gli override di tutta la catena: vince l'istanza più vicina.
+    /// The overrides of the whole chain: the nearest instance wins.
     pub overrides: BTreeMap<String, Value>,
-    /// La catena dei file, dal materiale chiesto al grafo.
+    /// The chain of files, from the requested material to the graph.
     pub chain: Vec<String>,
 }
 
@@ -64,13 +64,13 @@ impl MaterialInstance {
     }
 }
 
-/// `true` se il percorso è un'istanza (e non un grafo).
+/// `true` if the path is an instance (and not a graph).
 pub fn is_instance_path(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case(INSTANCE_EXTENSION))
 }
 
-/// Risale la catena dei genitori da `path` fino al grafo. `load` legge
-/// un'istanza dal Content.
+/// Goes up the chain of parents from `path` to the graph. `load` reads
+/// an instance from the Content.
 pub fn resolve(path: &str, load: &dyn Fn(&str) -> Option<MaterialInstance>) -> Result<ResolvedMaterial, InstanceError> {
     let mut chain = vec![normalize(path)];
     let mut overrides = BTreeMap::new();
@@ -81,7 +81,7 @@ pub fn resolve(path: &str, load: &dyn Fn(&str) -> Option<MaterialInstance>) -> R
         }
         let instance = load(&current).ok_or_else(|| InstanceError::MissingParent(current.clone()))?;
         for (name, value) in instance.overrides {
-            // L'istanza più vicina a chi chiede ha già messo il suo valore.
+            // The instance nearest to the requester has already put its value.
             overrides.entry(name).or_insert(value);
         }
         let parent = normalize(&instance.parent);
@@ -100,7 +100,7 @@ fn normalize(path: &str) -> String {
     path.trim().replace('\\', "/").trim_start_matches('/').to_owned()
 }
 
-/// Gli switch statici che gli override cambiano (per compilare la variante).
+/// The static switches that the overrides change (to compile the variant).
 pub fn static_overrides(graph: &MaterialGraph, overrides: &BTreeMap<String, Value>) -> BTreeMap<String, bool> {
     graph
         .parameters()
@@ -110,8 +110,8 @@ pub fn static_overrides(graph: &MaterialGraph, overrides: &BTreeMap<String, Valu
         .collect()
 }
 
-/// I valori dell'uniform del materiale: i default dello shader con gli
-/// override sopra. Un override del tipo sbagliato si ignora.
+/// The values of the material uniform: the shader defaults with the
+/// overrides on top. An override of the wrong type is ignored.
 pub fn uniform_values(compiled: &Compiled, overrides: &BTreeMap<String, Value>) -> [[f32; 4]; MAX_PARAMS] {
     let mut values = [[0.0; 4]; MAX_PARAMS];
     for slot in &compiled.params {
@@ -123,7 +123,7 @@ pub fn uniform_values(compiled: &Compiled, overrides: &BTreeMap<String, Value>) 
     values
 }
 
-/// I percorsi delle texture del materiale, per slot (vuoto = bianca).
+/// The texture paths of the material, per slot (empty = white).
 pub fn texture_paths(compiled: &Compiled, overrides: &BTreeMap<String, Value>) -> [String; MAX_TEXTURES] {
     let mut paths: [String; MAX_TEXTURES] = Default::default();
     for slot in &compiled.textures {
@@ -138,7 +138,7 @@ pub fn texture_paths(compiled: &Compiled, overrides: &BTreeMap<String, Value>) -
     paths
 }
 
-/// Il valore di un parametro dopo gli override, nel tipo del parametro.
+/// The value of a parameter after the overrides, in the parameter's type.
 pub fn parameter_value(default: &Value, overrides: &BTreeMap<String, Value>, name: &str) -> Value {
     let ty = default.pin_type().unwrap_or(PinType::Float);
     overrides.get(name).and_then(|v| v.coerce(ty)).unwrap_or_else(|| default.clone())

@@ -1,11 +1,11 @@
-//! Pannello Animation: l'animazione dell'entità selezionata nel gioco, dal
-//! vivo (come l'Anim Debugger di Unreal): grafo `.oxanim`, stato corrente di
-//! ogni layer con il peso e gli stati in dissolvenza, clip che contribuiscono
-//! (peso e tempo), parametri modificabili, ultimi eventi (notify), velocità
-//! del root motion. Senza selezione animata elenca le entità animate.
+//! Animation panel: the animation of the entity selected in the game, live
+//! (like Unreal's Anim Debugger): `.oxanim` graph, current state of
+//! each layer with the weight and the states fading out, contributing clips
+//! (weight and time), editable parameters, latest events (notify), root
+//! motion speed. With no animated selection it lists the animated entities.
 //!
-//! Le funzioni di disegno di layer e parametri le usa anche l'editor dei
-//! documenti di animazione (`anim_document.rs`).
+//! The drawing functions for layers and parameters are also used by the editor of
+//! the animation documents (`anim_document.rs`).
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -21,11 +21,11 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_millis(120);
-/// Fra due invii dello stesso slider.
+/// Between two sends of the same slider.
 const SEND_INTERVAL: Duration = Duration::from_millis(40);
 
-/// Gli slider dei parametri `Float`, uno per nome: nascono alla prima
-/// richiesta, seguono il valore del gioco tranne mentre si trascinano.
+/// The sliders of the `Float` parameters, one per name: they are created at the first
+/// request, follow the game's value except while being dragged.
 #[derive(Default)]
 pub struct ParamSliders {
     sliders: HashMap<String, ParamSlider>,
@@ -39,7 +39,7 @@ struct ParamSlider {
     _subscription: Subscription,
 }
 
-/// Chi possiede gli slider: riceve i valori mossi dall'utente.
+/// Who owns the sliders: it receives the values moved by the user.
 pub trait ParamTarget: Sized + 'static {
     fn sliders(&mut self) -> &mut ParamSliders;
     fn send_param(&mut self, name: &str, value: Value, cx: &mut Context<Self>);
@@ -81,8 +81,8 @@ impl ParamSliders {
     }
 }
 
-/// Il massimo sensato per lo slider di un parametro: il punto più lontano dei
-/// blend space che lo leggono (con un po' di margine), altrimenti 1 o 10.
+/// The sensible maximum for the slider of a parameter: the farthest point of the
+/// blend spaces that read it (with some margin), otherwise 1 or 10.
 pub fn param_max(info: Option<&GraphInfo>, name: &str) -> f32 {
     let mut max: f32 = 0.0;
     if let Some(graph) = info.and_then(|i| i.graph.as_ref()) {
@@ -111,8 +111,8 @@ pub fn param_max(info: Option<&GraphInfo>, name: &str) -> f32 {
     if max > 0.0 { max } else { 10.0 }
 }
 
-/// I parametri con i loro controlli: slider per i `Float`, interruttore per
-/// i `Bool`, "Fire" per i `Trigger`.
+/// The parameters with their controls: sliders for `Float`, a switch for
+/// `Bool`, "Fire" for `Trigger`.
 pub fn params_view<T: ParamTarget>(owner: &mut T, params: &[ParamState], info: Option<&GraphInfo>, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
     if params.is_empty() {
         return dim(tr("No parameters.")).into_any_element();
@@ -161,7 +161,7 @@ fn bar(fraction: f32, color: u32) -> impl IntoElement {
         .child(div().h_full().rounded(px(2.)).bg(rgb(color)).w(px(60.0 * fraction.clamp(0.0, 1.0))))
 }
 
-/// Un layer: stato corrente evidenziato, stati in uscita, clip con peso e tempo.
+/// A layer: current state highlighted, outgoing states, clips with weight and time.
 pub fn layer_view(layer: &LayerState) -> impl IntoElement {
     let header = div()
         .flex()

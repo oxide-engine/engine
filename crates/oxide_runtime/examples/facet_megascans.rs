@@ -34,7 +34,7 @@ fn main() {
     App::new().add_plugins(OxidePlugins::new("Facet Megascans")).add_systems(Startup, setup).add_systems(Update, dolly).run();
 }
 
-/// `--dolly`: 600 frame da 40 m a 4 m dalla prima fila.
+/// `--dolly`: 600 frames from 40 m to 4 m from the first row.
 fn dolly(mut camera: Query<&mut Transform, With<Camera3d>>, mut frame: Local<u32>) {
     if !std::env::args().any(|a| a == "--dolly") {
         return;
@@ -61,7 +61,7 @@ fn setup(
             .load_builder()
             .with_settings(|s: &mut GltfLoaderSettings| s.load_cameras = false)
             .load(GltfAssetLabel::Scene(0).from_asset(*path));
-        // Una fila per asset, con copie sempre più lontane: il LOD si vede.
+        // One row per asset, with ever more distant copies: the LOD can be seen.
         for k in 0..6 {
             commands.spawn((
                 Name::new(format!("{path} #{k}")),

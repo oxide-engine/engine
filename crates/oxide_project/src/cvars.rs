@@ -1,8 +1,8 @@
-//! File delle console variables: la sezione `[cvars]` del file di progetto (`.oxideprj`) e
-//! `Saved/cvars.toml`, locale alla macchina. Qui solo il formato: chi applica
-//! i valori è `oxide_cvar`, nel gioco. Vedi `docs/console-variables.md`.
+//! Console variable files: the `[cvars]` section of the project file (`.oxideprj`) and
+//! `Saved/cvars.toml`, local to the machine. Only the format lives here: whoever applies
+//! the values is `oxide_cvar`, in the game. See `docs/console-variables.md`.
 //!
-//! Le chiavi si scrivono con i punti fra virgolette o come tabelle annidate:
+//! Keys are written with the dots in quotes or as nested tables:
 //!
 //! ```toml
 //! "r.patina.radiance_cache" = false
@@ -15,7 +15,7 @@ use std::path::Path;
 
 use anyhow::Context;
 
-/// Il tipo con cui scrivere un valore nel file, perché resti leggibile
+/// The type a value is written with in the file, so that it stays readable
 /// (`false`, `0.5`, `"Float16"`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CvarFileKind {
@@ -25,8 +25,8 @@ pub enum CvarFileKind {
     Text,
 }
 
-/// Le coppie `nome=valore` di una tabella, con le tabelle annidate unite dai
-/// punti e i valori come testo. I nomi sono minuscoli; in ordine alfabetico.
+/// The `name=value` pairs of a table, with nested tables joined by dots and
+/// the values as text. Names are lowercase, in alphabetical order.
 pub fn flatten(table: &toml::Table) -> Vec<(String, String)> {
     let mut out = Vec::new();
     collect(table, "", &mut out);
@@ -46,7 +46,7 @@ fn collect(table: &toml::Table, prefix: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
-/// Legge `Saved/cvars.toml`. Un file che manca è vuoto.
+/// Reads `Saved/cvars.toml`. A missing file is empty.
 pub fn read_file(path: &Path) -> anyhow::Result<Vec<(String, String)>> {
     Ok(flatten(&read_table(path)?))
 }
@@ -60,7 +60,7 @@ fn read_table(path: &Path) -> anyhow::Result<toml::Table> {
     toml::from_str(&text).with_context(|| format!("{} is not valid TOML", path.display()))
 }
 
-/// Le coppie `nome → valore TOML`, con le tabelle annidate unite dai punti.
+/// The `name → TOML value` pairs, with nested tables joined by dots.
 fn flatten_values(table: &toml::Table, prefix: &str, out: &mut Vec<(String, toml::Value)>) {
     for (key, value) in table {
         let name = if prefix.is_empty() { key.to_ascii_lowercase() } else { format!("{prefix}.{}", key.to_ascii_lowercase()) };
@@ -71,9 +71,9 @@ fn flatten_values(table: &toml::Table, prefix: &str, out: &mut Vec<(String, toml
     }
 }
 
-/// Scrive (o, con `None`, toglie) un valore in `Saved/cvars.toml`, creando
-/// file e cartella se servono. Il file viene riscritto con una chiave per riga,
-/// in ordine alfabetico; i valori che c'erano restano, con il loro tipo.
+/// Writes (or, with `None`, removes) a value in `Saved/cvars.toml`, creating
+/// the file and folder if needed. The file is rewritten with one key per line,
+/// in alphabetical order; the values that were there stay, with their type.
 pub fn write_value(path: &Path, name: &str, value: Option<(&str, CvarFileKind)>) -> anyhow::Result<()> {
     let mut values = Vec::new();
     flatten_values(&read_table(path)?, "", &mut values);
@@ -93,7 +93,7 @@ pub fn write_value(path: &Path, name: &str, value: Option<(&str, CvarFileKind)>)
     std::fs::write(path, out).with_context(|| format!("cannot write {}", path.display()))
 }
 
-/// Il valore come TOML del tipo giusto.
+/// The value as TOML of the right type.
 fn encode(text: &str, kind: CvarFileKind) -> anyhow::Result<toml::Value> {
     let value = match kind {
         CvarFileKind::Bool => toml::Value::Boolean(matches!(text.trim(), "1" | "true" | "on" | "yes")),

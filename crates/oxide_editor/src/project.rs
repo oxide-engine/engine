@@ -1,14 +1,14 @@
-//! Il progetto aperto nell'editor.
+//! The project open in the editor.
 //!
-//! L'editor è basato sul progetto, come Unreal: si apre una cartella con
-//! file `.oxideprj`, il suo database degli asset alimenta il Content Browser e il
-//! suo crate di gioco è quello che il viewport compila e lancia.
+//! The editor is project based, like Unreal: a folder with a
+//! `.oxideprj` file is opened, its asset database feeds the Content Browser and its
+//! game crate is the one the viewport compiles and launches.
 //!
-//! Tutto il lavoro pesante (scansione, import, miniature) gira in thread di
-//! lavoro; il thread dell'interfaccia riceve solo i risultati. Un watcher su
-//! `Content/` fa partire da solo un reimport quando un file cambia: gli
-//! asset il cui processato è cambiato si ricaricano nel gioco (hot reload) e
-//! l'Output Log lo segnala.
+//! All the heavy work (scan, import, thumbnails) runs on worker
+//! threads; the interface thread only receives the results. A watcher on
+//! `Content/` starts a reimport on its own when a file changes: the
+//! assets whose processed output changed are reloaded in the game (hot reload) and
+//! the Output Log reports it.
 
 use crate::i18n::{tr, trf};
 use crate::log::Level;
@@ -28,14 +28,14 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-/// Il risultato dell'ultimo import, per il pannello Import Settings e la control API.
+/// The result of the last import, for the Import Settings panel and the control API.
 #[derive(Debug, Clone, Default)]
 pub struct ImportSummary {
     pub reason: String,
-    /// Percorsi logici il cui processato è cambiato.
+    /// Logical paths whose processed output changed.
     pub changed: Vec<String>,
-    /// Quelli da ricaricare nel gioco: i cambiati più i glTF che li usano
-    /// (il loader glTF di Bevy legge le texture dentro il glTF stesso).
+    /// Those to reload in the game: the changed ones plus the glTFs that use them
+    /// (the Bevy glTF loader reads the textures inside the glTF itself).
     pub reload: Vec<String>,
     pub textures_processed: usize,
     pub textures_cached: usize,
@@ -44,7 +44,7 @@ pub struct ImportSummary {
     pub lights_merged: Vec<(String, LightMerge)>,
     pub warnings: Vec<String>,
     pub seconds: f64,
-    /// Asset aggiunti, modificati, spostati o rimossi dalla scansione.
+    /// Assets added, modified, moved or removed by the scan.
     pub scan_changes: usize,
 }
 
@@ -52,12 +52,12 @@ pub struct OpenProject {
     pub project: Project,
     pub db: Arc<AssetDatabase>,
     pub manifest: Arc<Manifest>,
-    /// Il ruolo dedotto dai materiali glTF per ogni texture.
+    /// The role deduced from the glTF materials for each texture.
     pub roles: Arc<HashMap<AssetGuid, TextureRole>>,
-    /// Il crate del gioco, o perché non si trova.
+    /// The game crate, or why it cannot be found.
     pub game_dir: Result<PathBuf, String>,
     pub last_import: Option<ImportSummary>,
-    /// Almeno un import è finito: il gioco può partire.
+    /// At least one import has finished: the game can start.
     pub imported: bool,
 }
 
@@ -70,7 +70,7 @@ impl OpenProject {
         self.db.by_path(path)
     }
 
-    /// Gli asset che usano `path` (per un buffer o una texture: i glTF).
+    /// The assets that use `path` (for a buffer or a texture: the glTFs).
     pub fn used_by(&self, record: &AssetRecord) -> Vec<String> {
         let mut users: Vec<String> =
             self.db.dependents(record.guid).into_iter().filter_map(|guid| self.db.get(guid).map(|r| r.path.clone())).collect();
@@ -78,7 +78,7 @@ impl OpenProject {
         users
     }
 
-    /// I processati di una sorgente: (percorso logico, dimensione).
+    /// The processed outputs of a source: (logical path, size).
     pub fn outputs(&self, record: &AssetRecord) -> Vec<(String, u64)> {
         self.manifest
             .entries
@@ -88,7 +88,7 @@ impl OpenProject {
             .collect()
     }
 
-    /// Tutte le cartelle di `Content` che contengono asset, ordinate ("" è la radice).
+    /// All the `Content` folders that contain assets, sorted ("" is the root).
     pub fn folders(&self) -> Vec<String> {
         let mut folders = BTreeSet::new();
         folders.insert(String::new());
@@ -102,18 +102,18 @@ impl OpenProject {
         folders.into_iter().collect()
     }
 
-    /// Le sottocartelle dirette di `folder`.
+    /// The direct subfolders of `folder`.
     pub fn subfolders(&self, folder: &str) -> Vec<String> {
         self.folders().into_iter().filter(|candidate| parent_folder(candidate) == Some(folder)).collect()
     }
 
-    /// Gli asset nella cartella (o anche nelle sottocartelle con `recursive`),
-    /// filtrati per testo e tipo, in ordine di nome.
+    /// The assets in the folder (or also in the subfolders with `recursive`),
+    /// filtered by text and type, in name order.
     pub fn assets(&self, folder: &str, recursive: bool, text: &str, kind: Option<AssetKind>) -> Vec<&AssetRecord> {
         self.assets_of(folder, recursive, text, kind.as_slice())
     }
 
-    /// Come [`Self::assets`], con più tipi (nessuno: tutti).
+    /// Like [`Self::assets`], with several types (none: all).
     pub fn assets_of(&self, folder: &str, recursive: bool, text: &str, kinds: &[AssetKind]) -> Vec<&AssetRecord> {
         let text = text.trim().to_lowercase();
         let mut out: Vec<&AssetRecord> = self
@@ -128,7 +128,7 @@ impl OpenProject {
                     parent == folder
                 };
                 in_folder
-                    // Il filtro "Materials" mostra anche istanze e funzioni.
+                    // The "Materials" filter also shows instances and functions.
                     && (kinds.is_empty()
                         || kinds.iter().any(|&kind| {
                             record.kind == kind
@@ -154,7 +154,7 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// Tutti i tipi di asset, nell'ordine dei filtri.
+/// All the asset types, in the order of the filters.
 pub const ALL_KINDS: [AssetKind; 21] = [
     AssetKind::Scene,
     AssetKind::Terrain,
@@ -179,7 +179,7 @@ pub const ALL_KINDS: [AssetKind; 21] = [
     AssetKind::Script,
 ];
 
-/// Nome inglese di un tipo di asset, per l'interfaccia.
+/// English name of an asset type, for the interface.
 pub fn kind_label(kind: AssetKind) -> &'static str {
     match kind {
         AssetKind::Gltf => "glTF Scene",
@@ -206,7 +206,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
     }
 }
 
-/// Nome breve per la control API (`gltf`, `texture`...).
+/// Short name for the control API (`gltf`, `texture`...).
 pub fn kind_key(kind: AssetKind) -> &'static str {
     match kind {
         AssetKind::Gltf => "gltf",
@@ -239,7 +239,7 @@ pub fn parse_kind(key: &str) -> Option<AssetKind> {
         .find(|kind| kind_key(*kind) == key)
 }
 
-/// Un import da fare: perché, e quali sorgenti rifare anche se la cache è valida.
+/// An import to do: why, and which sources to redo even if the cache is valid.
 #[derive(Debug, Clone, Default)]
 struct ImportRequest {
     reason: String,
@@ -258,7 +258,7 @@ impl ImportRequest {
     }
 }
 
-/// Quello che il thread di lavoro restituisce dopo scansione e import.
+/// What the worker thread returns after scan and import.
 struct ImportOutcome {
     db: AssetDatabase,
     manifest: Manifest,
@@ -269,36 +269,36 @@ struct ImportOutcome {
 
 pub struct ProjectState {
     pub current: Option<OpenProject>,
-    /// Scansione e import in corso: da cosa sono partiti.
+    /// Scan and import in progress: what they started from.
     pub busy: Option<(String, Instant)>,
     queued: Option<ImportRequest>,
     watcher: Option<(notify::RecommendedWatcher, Receiver<PathBuf>)>,
-    /// File cambiati su disco in attesa che si calmino (un salvataggio genera
-    /// più eventi), e da quando.
+    /// Files changed on disk waiting for them to settle (one save generates
+    /// several events), and since when.
     dirty: Option<(Instant, Vec<String>)>,
     pub thumbnails: Thumbnails,
-    /// L'asset selezionato nel Content Browser.
+    /// The asset selected in the Content Browser.
     pub selected: Option<String>,
-    /// La cartella aperta nel Content Browser ("" è `Content/`).
+    /// The folder open in the Content Browser ("" is `Content/`).
     pub folder: String,
-    /// Testo di ricerca del Content Browser: con un testo si cerca anche
-    /// nelle sottocartelle.
+    /// Search text of the Content Browser: with a text it also searches
+    /// in the subfolders.
     pub search: String,
-    /// Un asset appena creato, da aprire quando l'import l'ha visto.
+    /// A newly created asset, to open when the import has seen it.
     pub open_when_imported: Option<String>,
-    /// L'ultimo asset cercato con "Show in Content Browser", numerato.
+    /// The last asset sought with "Show in Content Browser", numbered.
     pub revealed: Option<(String, u64)>,
-    /// Filtri per tipo del Content Browser: nessuno è "All"; con Ctrl se ne
-    /// sceglie più di uno.
+    /// Type filters of the Content Browser: none is "All"; with Ctrl more
+    /// than one can be chosen.
     pub kind_filter: Vec<AssetKind>,
     /// "In This Level": only the `.ox` files that run in the open level.
     pub in_level_only: bool,
     /// Those files, refreshed by whoever shows them
     /// ([`crate::level_scripts::in_level_paths`]).
     pub in_level_paths: std::collections::HashSet<String>,
-    /// Cresce a ogni progetto aperto: i risultati di uno precedente si scartano.
+    /// Grows with every project opened: the results of a previous one are discarded.
     generation: u64,
-    /// Le miniature che disegna il gioco si stanno chiedendo.
+    /// The thumbnails the game draws are being requested.
     asking_thumbnails: bool,
 }
 
@@ -306,10 +306,10 @@ struct GlobalProject(Entity<ProjectState>);
 
 impl Global for GlobalProject {}
 
-/// Quanto devono restare fermi i file prima del reimport automatico.
+/// How long the files must stay still before the automatic reimport.
 const QUIET: Duration = Duration::from_millis(400);
 const TICK: Duration = Duration::from_millis(150);
-/// Fra due richieste di miniature al gioco, e senza gioco.
+/// Between two thumbnail requests to the game, and without a game.
 const THUMBNAIL_POLL: Duration = Duration::from_millis(200);
 const THUMBNAIL_RETRY: Duration = Duration::from_millis(1000);
 
@@ -361,14 +361,14 @@ impl ProjectState {
     pub fn open(&mut self, path: &Path, cx: &mut Context<Self>) -> Result<()> {
         let project = Project::discover(path)?;
         self.generation += 1;
-        // Da qui il log parla di questo progetto.
+        // From here the log speaks about this project.
         let name = project.config.project.name.clone();
         Session::global(cx).update(cx, |session, cx| {
             session.log.divider(Level::Info, name);
             cx.notify();
         });
         let game_dir = project.game_dir().map_err(|err| format!("{err:#}"));
-        // Il database in cache si mostra subito; la scansione lo aggiorna.
+        // The cached database shows right away; the scan updates it.
         let db = AssetDatabase::load(&project);
         let manifest = Manifest::read(&project.imported_dir().join(MANIFEST_FILE)).unwrap_or_default();
         self.thumbnails.set_dir(project.thumbnails_dir());
@@ -406,12 +406,12 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Il livello con cui parte il gioco fuori dall'editor (`[game] start_level`).
+    /// The level the game starts with outside the editor (`[game] start_level`).
     pub fn start_level(&self) -> Option<&str> {
         self.current.as_ref().and_then(|open| open.project.config.game.start_level.as_deref())
     }
 
-    /// Cambia il livello iniziale e lo scrive nel file di progetto.
+    /// Changes the start level and writes it to the project file.
     pub fn set_start_level(&mut self, level: Option<String>, cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
         if open.project.config.game.start_level == level {
@@ -426,7 +426,7 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Il livello iniziale è stato rinominato (`Some`) o eliminato (`None`).
+    /// The start level was renamed (`Some`) or deleted (`None`).
     pub fn start_level_moved(&mut self, from: &str, to: Option<String>, cx: &mut Context<Self>) {
         if self.start_level() == Some(from)
             && let Err(error) = self.set_start_level(to, cx)
@@ -435,7 +435,7 @@ impl ProjectState {
         }
     }
 
-    /// Fa usare al progetto la copia dell'engine in `engine`.
+    /// Makes the project use the engine copy in `engine`.
     pub fn update_engine(&mut self, engine: &Path, cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
         oxide_devloop::engine::update_project(&mut open.project, engine)?;
@@ -444,12 +444,12 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Scansione e import di tutto il progetto (la cache rende veloce ciò che non è cambiato).
+    /// Scan and import of the whole project (the cache makes what did not change fast).
     pub fn import_all(&mut self, reason: String, cx: &mut Context<Self>) {
         self.request_import(ImportRequest { reason, force: Vec::new() }, cx);
     }
 
-    /// Rifà i processati di queste sorgenti anche se la cache è valida.
+    /// Redoes the processed outputs of these sources even if the cache is valid.
     pub fn reimport(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let reason = trf("Reimport {paths}", &[("paths", &paths.join(", "))]);
         self.request_import(ImportRequest { reason, force: paths }, cx);
@@ -463,7 +463,7 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Cambia `[import]` nel file di progetto e reimporta.
+    /// Changes `[import]` in the project file and reimports.
     pub fn update_project_import(&mut self, change: impl FnOnce(&mut oxide_project::project::ImportSection), cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
         change(&mut open.project.config.import);
@@ -526,7 +526,7 @@ impl ProjectState {
         for warning in &summary.warnings {
             log(Level::Warn, warning.clone(), cx);
         }
-        // Solo i problemi nuovi: gli altri ci sono già da quando si è aperto il progetto.
+        // Only the new problems: the others have been there since the project was opened.
         let known = open.last_import.as_ref().map(|last| last.warnings.as_slice()).unwrap_or_default();
         let fresh: Vec<&str> = summary.warnings.iter().filter(|warning| !known.contains(warning)).map(String::as_str).collect();
         if !first && !fresh.is_empty() {
@@ -562,7 +562,7 @@ impl ProjectState {
                 cx,
             );
         }
-        // Hot reload: il gioco rilegge il manifest e ricarica ciò che è cambiato.
+        // Hot reload: the game rereads the manifest and reloads what changed.
         if !first && !summary.reload.is_empty() {
             let changed = summary.reload.clone();
             Session::global(cx).update(cx, |session, cx| session.reload_assets(changed, cx));
@@ -631,11 +631,11 @@ impl ProjectState {
         }
     }
 
-    /// Gli asset che il Content Browser mostra ora (cartella, ricerca, filtro).
+    /// The assets the Content Browser shows now (folder, search, filter).
     pub fn visible_assets(&self) -> Vec<AssetRecord> {
         let Some(open) = &self.current else { return Vec::new() };
-        // Con una ricerca o un filtro per tipo si guarda in tutte le
-        // sottocartelle: la vista diventa l'elenco piatto dei risultati.
+        // With a search or a type filter all the subfolders are
+        // looked at: the view becomes the flat list of the results.
         open.assets_of(&self.folder, self.filtering(), &self.search, &self.kind_filter)
             .into_iter()
             .filter(|record| !self.in_level_only || self.in_level_paths.contains(&record.path))
@@ -643,12 +643,12 @@ impl ProjectState {
             .collect()
     }
 
-    /// `true` con un testo di ricerca o un filtro per tipo attivo.
+    /// `true` with a search text or a type filter active.
     pub fn filtering(&self) -> bool {
         !self.search.trim().is_empty() || !self.kind_filter.is_empty() || self.in_level_only
     }
 
-    /// Porta il Content Browser alla cartella dell'asset e lo seleziona.
+    /// Takes the Content Browser to the folder of the asset and selects it.
     pub fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
         self.clear_filters();
         self.folder = parent_folder(path).unwrap_or("").to_owned();
@@ -658,29 +658,29 @@ impl ProjectState {
         cx.notify();
     }
 
-    /// Toglie ricerca e filtro per tipo.
+    /// Removes search and type filter.
     pub fn clear_filters(&mut self) {
         self.search.clear();
         self.kind_filter.clear();
         self.in_level_only = false;
     }
 
-    /// La miniatura di un asset, se pronta; altrimenti la chiede ai thread di
-    /// lavoro o al gioco.
+    /// The thumbnail of an asset, if ready; otherwise it asks the worker
+    /// threads or the game.
     pub fn thumbnail(&mut self, path: &str) -> Option<PathBuf> {
         let open = self.current.as_ref()?;
         let record = open.db.by_path(path)?;
         self.thumbnails.request(record, &open.content_dir(), &open.db)
     }
 
-    /// I fotogrammi dell'animazione della miniatura (gli effetti), se pronti.
+    /// The frames of the thumbnail animation (the effects), if ready.
     pub fn thumbnail_frames(&mut self, path: &str) -> Option<Vec<PathBuf>> {
         let thumbnail = self.thumbnail(path)?;
         self.thumbnails.frames(&thumbnail)
     }
 
-    /// Manda al gioco le miniature che disegna lui e raccoglie quelle finite,
-    /// a intervalli finché ce ne sono. Senza gioco si aspetta.
+    /// Sends the game the thumbnails it draws itself and collects the finished ones,
+    /// at intervals while there are any. Without a game it waits.
     fn ask_thumbnails(&mut self, cx: &mut Context<Self>) {
         if self.asking_thumbnails || !self.thumbnails.has_remote_work() {
             return;
@@ -709,10 +709,10 @@ impl ProjectState {
                                 Ok::<_, anyhow::Error>(serde_json::from_value::<oxide_protocol::thumbnail::RenderReply>(value)?)
                             })
                             .await;
-                        // Un gioco che non risponde (o che non sa farle) si richiama più di rado.
+                        // A game that does not respond (or cannot make them) is called less often.
                         let wait = if reply.is_ok() { THUMBNAIL_POLL } else { THUMBNAIL_RETRY };
                         let Ok(()) = this.update(cx, |state: &mut ProjectState, cx| {
-                            // Le risposte di un progetto chiuso nel frattempo non contano.
+                            // The responses of a project closed in the meantime do not count.
                             if let Ok(reply) = reply
                                 && state.generation == generation
                                 && state.thumbnails.remote_done(reply.finished)
@@ -758,12 +758,12 @@ fn start_watcher(content: &Path) -> Result<(notify::RecommendedWatcher, Receiver
     Ok((watcher, receiver))
 }
 
-/// Nel thread di lavoro: scansione, import, confronto dei manifest.
+/// In the worker thread: scan, import, manifest comparison.
 fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportOutcome> {
     let imported = project.imported_dir();
     let before = Manifest::read(&imported.join(MANIFEST_FILE)).unwrap_or_default();
-    // Reimport forzato: si tolgono i processati di quelle sorgenti, così
-    // l'import li rifà anche se la chiave della cache non è cambiata.
+    // Forced reimport: the processed outputs of those sources are removed, so
+    // the import redoes them even if the cache key did not change.
     if !request.force.is_empty() {
         let previous = AssetDatabase::load(project);
         for path in &request.force {
@@ -784,7 +784,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
     let report = import(project, &db, &options)?;
     let after = Manifest::read(&imported.join(MANIFEST_FILE))?;
     let mut changed = oxide_import::import::changed_paths(&before, &after);
-    // Un reimport forzato ricarica anche ciò che è uscito identico.
+    // A forced reimport also reloads what came out identical.
     for path in &request.force {
         if let Some(record) = db.by_path(path) {
             for (logical, entry) in &after.entries {
@@ -821,7 +821,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
     if !references_fixed.is_empty() {
         scan_lines.push(trf("Moved assets: references updated in {files}", &[("files", &references_fixed.join(", "))]));
     }
-    // Troppe righe al primo import di un progetto grande: basta il conteggio.
+    // Too many lines on the first import of a big project: the count is enough.
     if scan_lines.len() > 20 {
         let total = scan_lines.len();
         scan_lines.truncate(5);
@@ -845,7 +845,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
     Ok(ImportOutcome { db, manifest: after, roles, summary, scan_lines })
 }
 
-/// Il ruolo di ogni texture dedotto dai materiali glTF (come fa l'import).
+/// The role of every texture deduced from the glTF materials (as the import does).
 fn texture_roles(project: &Project, db: &AssetDatabase) -> HashMap<AssetGuid, TextureRole> {
     let content = project.content_dir();
     let mut roles = HashMap::new();

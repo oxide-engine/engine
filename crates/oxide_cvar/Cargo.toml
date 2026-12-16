@@ -4,9 +4,9 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Console variables di OxideEngine: valori del motore con un nome, da file, riga di comando, console e control API"
+description = "Console variables of OxideEngine: named engine values, from file, command line, console and control API"
 
 [dependencies]
-# Solo ECS, app e reflection: niente rendering né finestre.
+# ECS, app and reflection only: no rendering or windows.
 bevy = { workspace = true, default-features = false, features = ["bevy_log"] }
 serde.workspace = true

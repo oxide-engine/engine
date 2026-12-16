@@ -10,7 +10,7 @@ use oxide_tarsia::vm::{NullHost, StepOutcome, TaskInstance, Value, Vm, VmError};
 
 const HUNTER_SRC: &str = r#"
 component Hunter requires NavAgent {
-    /// Distanza massima a cui vede il giocatore.
+    /// Maximum distance at which the player sees.
     @range(0.0..50.0) @unit("m")
     sight: float = 7.0
     chase_speed: float = 3.3
@@ -215,21 +215,21 @@ component Counter {
     let vm = Vm::default();
     let mut host = NullHost::default();
 
-    // Tick 1: incrementa count a 1, entra in wait 0.5s
+    // Tick 1: increments count to 1, enters wait 0.5s
     let out1 = vm.step_tick(unit, &mut inst, 0.25, &mut host).unwrap();
     assert_eq!(out1, StepOutcome::WaitingDuration);
     assert_eq!(inst.fields["count"], Value::Int(1));
 
-    // Tick 2 (0.25s): ancora in attesa (0.5 - 0.25 = 0.25)
+    // Tick 2 (0.25s): still waiting (0.5 - 0.25 = 0.25)
     let out2 = vm.step_tick(unit, &mut inst, 0.25, &mut host).unwrap();
     assert_eq!(out2, StepOutcome::WaitingDuration);
 
-    // Tick 3 (0.25s): sblocca, passa a StepTwo, incrementa a 11 e si ferma
+    // Tick 3 (0.25s): unblocks, moves to StepTwo, increments to 11 and stops
     let out3 = vm.step_tick(unit, &mut inst, 0.25, &mut host).unwrap();
     assert_eq!(out3, StepOutcome::WaitingForever);
     assert_eq!(inst.fields["count"], Value::Int(11));
 
-    // Verifica budget istruzioni su loop infinito
+    // Checks the instruction budget on an infinite loop
     let spin_src = r#"
 component Spinner {
     initial state Spin {
@@ -300,18 +300,18 @@ component Guard {
     let vm = Vm::default();
     let mut host = NullHost::default();
 
-    // Tick 1: Patrol esegue `for i in 0..3` -> score = 0+1+2 = 3, poi wait tick
+    // Tick 1: Patrol runs `for i in 0..3` -> score = 0+1+2 = 3, then wait tick
     let out1 = vm.step_tick(unit, &mut inst, 0.1, &mut host).unwrap();
     assert_eq!(out1, StepOutcome::YieldedTick);
     assert_eq!(inst.fields["score"], Value::Int(3));
 
-    // Attiva la guardia `when alert` -> passa ad Alerted(10) -> score = 3 + 10 = 13, avvia `race`
+    // Activates the `when alert` guard -> moves to Alerted(10) -> score = 3 + 10 = 13, starts `race`
     inst.fields.insert("alert".into(), Value::Bool(true));
     let _ = vm.step_tick(unit, &mut inst, 0.1, &mut host).unwrap();
     assert_eq!(inst.fields["score"], Value::Int(13));
     assert_eq!(inst.fields["cleaned"], Value::Bool(false));
 
-    // Dopo 0.2s vince il ramo veloce del `race`, esegue `defer` (cleaned = true), passa a Done
+    // After 0.2s the fast branch of the `race` wins, runs `defer` (cleaned = true), moves to Done
     let _ = vm.step_tick(unit, &mut inst, 0.25, &mut host).unwrap();
     assert_eq!(inst.fields["cleaned"], Value::Bool(true));
     assert_eq!(inst.fields["score"], Value::Int(13));
@@ -368,7 +368,7 @@ patch Club {
         .collect();
     assert!(errors.is_empty(), "Unexpected errors in the multi-file + live project: {errors:#?}");
 
-    // Verifica cross-file Ctrl+Click su `add_bonus`
+    // Checks cross-file Ctrl+Click on `add_bonus`
     let main_file = proj.file(main_id).unwrap();
     let pr_main = parse(main_id, &lex(main_id, &main_file.source));
     let (imports, _) = proj.resolve_imports_for(main_id, &pr_main.module.uses, &schema);
@@ -379,7 +379,7 @@ patch Club {
         Some(ReferenceTarget::ScriptFile { file, .. }) if file == math_id
     ));
 
-    // Verifica patch Live e token semantici
+    // Checks the Live patch and semantic tokens
     let patch_file = proj.file(patch_id).unwrap();
     let patch_analysis = IdeAnalysis::analyze(patch_id, &patch_file.source, &schema);
     assert!(patch_analysis
@@ -387,7 +387,7 @@ patch Club {
         .iter()
         .all(|d| d.severity != Severity::Error));
 
-    // Esecuzione multi-file compilata: Hero chiama add_bonus(10) -> hp = 15
+    // Compiled multi-file execution: Hero calls add_bonus(10) -> hp = 15
     let unit = build.bytecode.units.iter().find(|u| u.name == "Hero").unwrap();
     let mut inst = TaskInstance::from_unit(unit);
     let vm = Vm::default();
@@ -395,7 +395,7 @@ patch Club {
     let _ = vm.step_tick(unit, &mut inst, 0.016, &mut host).unwrap();
     assert_eq!(inst.fields["hp"], Value::Int(15));
 
-    // Verifica serializzazione e rilettura binaria `.oxbc`
+    // Checks binary serialization and re-reading of `.oxbc`
     let oxbc_bytes = build.bytecode.to_oxbc_bytes().expect("encode oxbc");
     assert_eq!(&oxbc_bytes[0..4], b"OXBC");
     let decoded = BytecodeModule::from_oxbc_bytes(&oxbc_bytes).expect("decode oxbc");
@@ -403,7 +403,7 @@ patch Club {
 }
 
 #[oxide_tarsia::tarsia_fn(capability = "mod_safe")]
-/// Somma pesata esposta a Tarsia tramite #[tarsia_fn].
+/// Weighted sum exposed to Tarsia through #[tarsia_fn].
 pub fn weighted_sum(a: f32, b: f32, factor: i32) -> f32 {
     (a + b) * (factor as f32)
 }

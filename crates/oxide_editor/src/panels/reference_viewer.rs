@@ -1,13 +1,14 @@
-//! Reference Viewer: il grafo di chi usa un asset e di cosa usa, come quello
-//! di Unreal. Il nodo scelto sta al centro; a sinistra chi lo usa (altri
-//! asset, entità del livello, codice del gioco, le impostazioni del
-//! progetto), a destra quello che usa. Le frecce vanno da chi usa a chi è
-//! usato, quindi sempre verso destra.
+//! Reference Viewer: the graph of what uses an asset and what it uses, like
+//! Unreal's. The chosen node sits in the centre; on the left what uses it
+//! (other assets, level entities, game code, the project settings), on the
+//! right what it uses. Arrows go from the user to the used, so always
+//! to the right.
 //!
-//! Si apre dal Content Browser (*Show References*) e dall'Outliner (per
-//! un'entità: i suoi asset). Doppio click su un nodo lo porta al centro; il
-//! tasto destro apre, mostra nel Content Browser o seleziona l'entità.
-//! L'indice dei riferimenti si calcola in background ([`crate::references`]).
+//! It opens from the Content Browser (*Show References*) and from the
+//! Outliner (for an entity: its assets). Double click on a node brings it
+//! to the centre; right click opens, shows in the Content Browser or selects
+//! the entity. The references index is computed in the background
+//! ([`crate::references`]).
 
 use super::{PanelKind, Panels, bounds_tracker, panel_presentation};
 use crate::i18n::{tr, trf};
@@ -29,14 +30,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Dimensioni in unità del grafo.
+/// Sizes in graph units.
 const NODE_W: f32 = 236.;
 const NODE_H: f32 = 52.;
 const COLUMN: f32 = NODE_W + 120.;
 const ROW: f32 = NODE_H + 22.;
 const MIN_ZOOM: f32 = 0.2;
 const MAX_ZOOM: f32 = 2.0;
-/// Sotto questo zoom le scritte non si leggono più: si disegnano solo i box.
+/// Below this zoom the text is no longer readable: only the boxes are drawn.
 const TEXT_ZOOM: f32 = 0.45;
 
 const EDGE: u32 = 0x6c6c6c;
@@ -44,13 +45,13 @@ const EDGE_LIT: u32 = 0x4aa3ff;
 
 pub struct ReferenceViewerPanel {
     focus: FocusHandle,
-    /// I nodi visti, per Indietro e Avanti.
+    /// The nodes seen, for Back and Forward.
     history: Vec<RefNode>,
     at: usize,
     options: GraphOptions,
     index: Option<Arc<ReferenceIndex>>,
     building: bool,
-    /// Il grafo calcolato per (nodo, opzioni) dall'indice corrente.
+    /// The graph computed for (node, options) from the current index.
     graph: Option<(RefNode, GraphOptions, Arc<RefGraph>)>,
     selected: Option<RefNode>,
     hovered: Option<RefNode>,
@@ -58,13 +59,13 @@ pub struct ReferenceViewerPanel {
     zoom: f32,
     canvas: Rc<Cell<Bounds<Pixels>>>,
     needs_frame: bool,
-    /// Trascinamento della vista: (posizione del mouse, pan) all'inizio.
+    /// Dragging the view: (mouse position, pan) at the start.
     drag: Option<(Point<Pixels>, [f32; 2])>,
     menu: Option<(Point<Pixels>, RefNode)>,
-    /// Il database dell'ultimo indice: se il progetto ne ha uno nuovo,
-    /// l'indice si ricalcola.
+    /// The database of the last index: if the project has a new one,
+    /// the index is recomputed.
     indexed_db: Option<Arc<AssetDatabase>>,
-    /// L'icona dell'Outliner di ogni entità, per i nodi delle entità.
+    /// The Outliner icon of every entity, for the entity nodes.
     entity_icons: HashMap<u64, EntityIcon>,
 }
 
@@ -104,12 +105,12 @@ impl ReferenceViewerPanel {
         }
     }
 
-    /// Il nodo al centro.
+    /// The node in the centre.
     pub fn current(&self) -> Option<&RefNode> {
         self.history.get(self.at)
     }
 
-    /// Porta `node` al centro, ricordando da dove si viene.
+    /// Brings `node` to the centre, remembering where we came from.
     pub fn navigate(&mut self, node: RefNode, cx: &mut Context<Self>) {
         if self.current() == Some(&node) {
             return;
@@ -157,8 +158,8 @@ impl ReferenceViewerPanel {
         self.building
     }
 
-    /// Ricalcola l'indice dei riferimenti: asset del progetto, codice del
-    /// gioco ed entità del livello (chieste al gioco, se è collegato).
+    /// Recomputes the references index: project assets, game code and
+    /// level entities (asked to the game, if connected).
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
         let prepared = {
             let state = ProjectState::global(cx).read(cx);
@@ -187,7 +188,7 @@ impl ReferenceViewerPanel {
         .detach();
     }
 
-    /// Il grafo attorno al nodo corrente, ricalcolato solo se cambia qualcosa.
+    /// The graph around the current node, recomputed only if something changes.
     pub fn graph(&mut self) -> Option<Arc<RefGraph>> {
         let focus = self.current()?.clone();
         let index = self.index.clone()?;
@@ -206,7 +207,7 @@ impl ReferenceViewerPanel {
         self.index.as_ref()
     }
 
-    // ----- coordinate --------------------------------------------------------
+    // ----- coordinates -------------------------------------------------------
 
     fn to_screen(&self, p: [f32; 2]) -> Point<Pixels> {
         point(px(p[0] * self.zoom + self.pan[0]), px(p[1] * self.zoom + self.pan[1]))
@@ -217,7 +218,7 @@ impl ReferenceViewerPanel {
         [(f32::from(position.x - origin.x) - self.pan[0]) / self.zoom, (f32::from(position.y - origin.y) - self.pan[1]) / self.zoom]
     }
 
-    /// Inquadra tutto il grafo; se è grande, resta leggibile attorno al centro.
+    /// Frames the whole graph; if it is large, stays readable around the centre.
     fn frame(&mut self, graph: &RefGraph) {
         let size = self.canvas.get().size;
         let (width, height) = (f32::from(size.width), f32::from(size.height));
@@ -236,7 +237,7 @@ impl ReferenceViewerPanel {
         let margin = 40.;
         let fit = ((width - margin * 2.) / (max[0] - min[0])).min((height - margin * 2.) / (max[1] - min[1]));
         self.zoom = fit.clamp(0.5, 1.);
-        // Il centro del grafo è il nodo scelto (0, 0) se non entra tutto.
+        // The centre of the graph is the chosen node (0, 0) if it does not all fit.
         let centre = if fit >= 0.5 { [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5] } else { [NODE_W * 0.5, NODE_H * 0.5] };
         self.pan = [width * 0.5 - centre[0] * self.zoom, height * 0.5 - centre[1] * self.zoom];
         self.needs_frame = false;
@@ -311,7 +312,7 @@ impl ReferenceViewerPanel {
         cx.notify();
     }
 
-    // ----- disegno -----------------------------------------------------------
+    // ----- drawing -----------------------------------------------------------
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let can_back = self.at > 0;
@@ -440,8 +441,8 @@ impl ReferenceViewerPanel {
     fn render_graph(&mut self, graph: &RefGraph, window: &mut Window) -> AnyElement {
         if self.needs_frame {
             self.frame(graph);
-            // Il canvas non ha ancora le sue misure (primo disegno): si
-            // inquadra al prossimo.
+            // The canvas does not have its size yet (first paint): it is
+            // framed on the next one.
             if self.needs_frame {
                 window.request_animation_frame();
             }
@@ -452,8 +453,8 @@ impl ReferenceViewerPanel {
         let focus = self.current().cloned();
         let index = self.index.clone();
 
-        // Le frecce, sotto i nodi: dal bordo destro di chi usa al bordo
-        // sinistro di chi è usato.
+        // The arrows, under the nodes: from the right edge of the user to
+        // the left edge of the used.
         let mut curves: Vec<([Point<Pixels>; 4], bool)> = Vec::new();
         for &(from, to) in &graph.edges {
             let (a, b) = (&graph.nodes[from], &graph.nodes[to]);
@@ -481,7 +482,7 @@ impl ReferenceViewerPanel {
                     if let Ok(path) = line.build() {
                         window.paint_path(path, rgb(color));
                     }
-                    // La punta, verso chi è usato.
+                    // The head, pointing at the used one.
                     let tip = at(curve[3]);
                     let size = 9. * zoom.clamp(0.6, 1.4);
                     let mut head = PathBuilder::fill();
@@ -502,7 +503,7 @@ impl ReferenceViewerPanel {
 
         let mut layer = div().absolute().top_0().left_0().size_full().child(edges);
 
-        // Le intestazioni delle colonne.
+        // The column headers.
         let mut columns: Vec<(i32, usize)> = Vec::new();
         for placed in &graph.nodes {
             if !columns.iter().any(|(column, _)| *column == placed.column) {
@@ -537,7 +538,7 @@ impl ReferenceViewerPanel {
             }
         }
 
-        // I nodi.
+        // The nodes.
         for placed in &graph.nodes {
             let [x, y] = node_origin(placed.column, placed.row, placed.rows);
             let at = self.to_screen([x, y]);
@@ -611,7 +612,7 @@ impl ReferenceViewerPanel {
             );
         }
 
-        // Quanti nodi non entrano in una colonna.
+        // How many nodes do not fit in a column.
         for (column, hidden) in &graph.hidden {
             let rows = columns.iter().find(|(c, _)| c == column).map_or(0, |(_, rows)| *rows);
             let [x, y] = node_origin(*column, rows, rows + 1);
@@ -702,14 +703,14 @@ impl ReferenceViewerPanel {
     }
 }
 
-/// L'angolo in alto a sinistra di un nodo: colonne affiancate, righe
-/// centrate attorno al nodo scelto.
+/// The top left corner of a node: columns side by side, rows
+/// centred around the chosen node.
 fn node_origin(column: i32, row: usize, rows: usize) -> [f32; 2] {
     let offset = row as f32 - (rows as f32 - 1.) * 0.5;
     [column as f32 * COLUMN, offset * ROW]
 }
 
-/// Icona e colore di un nodo.
+/// Icon and colour of a node.
 fn node_icon(node: &RefNode, index: Option<&ReferenceIndex>, entities: &HashMap<u64, EntityIcon>) -> (&'static str, u32) {
     match node {
         RefNode::Asset { path } => {
@@ -725,7 +726,7 @@ fn node_icon(node: &RefNode, index: Option<&ReferenceIndex>, entities: &HashMap<
     }
 }
 
-/// La seconda riga di un nodo: il tipo, o dove sta.
+/// The second line of a node: the type, or where it is.
 fn subtitle(node: &RefNode, index: Option<&ReferenceIndex>) -> SharedString {
     match node {
         RefNode::Asset { path } => {
@@ -750,8 +751,8 @@ fn select_entity(id: u64, cx: &mut App) {
     cx.defer(move |cx| workspace.update(cx, |workspace, cx| workspace.show_panel_now(PanelKind::Outliner, cx)));
 }
 
-/// Porta il Reference Viewer davanti, centrato su `node`, con un indice
-/// fresco (gli asset o il livello possono essere cambiati).
+/// Brings the Reference Viewer to the front, centred on `node`, with a
+/// fresh index (the assets or the level may have changed).
 pub fn show_references(node: RefNode, cx: &mut App) {
     let panel = cx.global::<Panels>().reference_viewer.clone();
     panel.update(cx, |panel, cx| {
@@ -762,12 +763,12 @@ pub fn show_references(node: RefNode, cx: &mut App) {
     cx.defer(move |cx| workspace.update(cx, |workspace, cx| workspace.show_panel_now(PanelKind::ReferenceViewer, cx)));
 }
 
-/// Il Reference Viewer di un'entità del livello: i suoi asset a destra.
+/// The Reference Viewer of a level entity: its assets on the right.
 pub fn show_entity_references(id: u64, name: String, cx: &mut App) {
     show_references(RefNode::Entity { id, name }, cx);
 }
 
-/// Quello che serve per costruire l'indice in un altro thread.
+/// What is needed to build the index on another thread.
 struct IndexJob {
     db: Arc<AssetDatabase>,
     manifest: Arc<Manifest>,
@@ -823,7 +824,7 @@ impl IndexJob {
         IndexInput { assets, code, start_level: self.start_level.clone(), entities }
     }
 
-    /// L'asset del Content da cui viene un file caricato dal gioco.
+    /// The Content asset that a file loaded by the game comes from.
     fn source_of(&self, path: &str) -> Option<String> {
         if self.db.by_path(path).is_some() {
             return Some(path.to_owned());
@@ -833,7 +834,7 @@ impl IndexJob {
     }
 }
 
-/// Gli asset che nominano altri asset nel loro testo.
+/// The assets that name other assets in their text.
 fn names_assets(kind: AssetKind) -> bool {
     use AssetKind::*;
     matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | AnimGraph | AudioMixer | Terrain | Script)
@@ -884,7 +885,7 @@ impl Render for ReferenceViewerPanel {
             _ => div().into_any_element(),
         };
         let menu = self.menu.clone().map(|(position, node)| self.render_menu(position, node, cx));
-        // Un nodo da solo: si dice perché, invece di lasciare il grafo vuoto.
+        // A lone node: say why, instead of leaving the graph empty.
         let lonely: Option<SharedString> = graph.as_deref().filter(|graph| graph.nodes.len() == 1 && message.is_none()).map(|_| match self.current() {
             Some(RefNode::Entity { .. }) => tr("This entity uses no asset of the project."),
             _ => tr("Nothing uses this, and it uses no other asset of the project."),
@@ -954,7 +955,7 @@ impl Render for ReferenceViewerPanel {
     }
 }
 
-/// Come leggere le frecce, in basso a sinistra.
+/// How to read the arrows, at the bottom left.
 fn legend() -> impl IntoElement {
     div()
         .absolute()

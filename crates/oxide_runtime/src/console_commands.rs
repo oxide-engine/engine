@@ -1,8 +1,8 @@
-//! I comandi della console del gioco (`docs/console-variables.md`, sezione
-//! Commands): `stat`, `screenshot`, `cvars`, `quit`. `help` lo dà il registro.
+//! The game's console commands (`docs/console-variables.md`, section
+//! Commands): `stat`, `screenshot`, `cvars`, `quit`. `help` is given by the registry.
 //!
-//! Dall'editor arrivano con il metodo BRP `oxide.command.run`; il gioco li
-//! esegue anche da solo, per chi li registra con una sua console.
+//! From the editor they arrive with the BRP method `oxide.command.run`; the game
+//! also runs them on its own, for whoever registers them with a console of their own.
 
 use bevy::prelude::*;
 use bevy::remote::{BrpResult, error_codes};
@@ -17,7 +17,7 @@ pub fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin.with_method(methods::COMMANDS, list_method).with_method(methods::RUN, run_method)
 }
 
-/// Dove vanno gli screenshot e se il gioco gira nell'editor.
+/// Where screenshots go and whether the game runs in the editor.
 #[derive(Resource, Clone, Debug)]
 pub struct ConsoleSettings {
     pub screenshots: PathBuf,
@@ -38,8 +38,8 @@ impl Plugin for ConsoleCommandsPlugin {
     }
 }
 
-/// `Saved/Screenshots` del progetto; un gioco pacchettizzato usa la sua
-/// cartella dei dati utente.
+/// `Saved/Screenshots` of the project; a packaged game uses its
+/// user data folder.
 fn screenshots_dir() -> PathBuf {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(root) = crate::cvars::project_root(&args) {
@@ -105,7 +105,7 @@ fn default_screenshot_name() -> String {
     format!("screenshot-{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}.png", rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
-/// Giorni dal 1970-01-01 → data (algoritmo di Howard Hinnant).
+/// Days since 1970-01-01 → date (Howard Hinnant's algorithm).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -171,7 +171,7 @@ mod tests {
         let world = app.world_mut();
         assert_eq!(run_console_line(world, "stat fps").unwrap(), "Showing stat fps");
         assert_eq!(world.resource::<crate::profiler::Overlay>().mode, OverlayMode::Fps);
-        // Senza profiler acceso, stat unit lo dice.
+        // Without the profiler on, stat unit says so.
         assert!(run_console_line(world, "stat unit").unwrap_err().to_string().contains("--oxide-profiler"));
         assert_eq!(run_console_line(world, "stat none").unwrap(), "Statistics hidden");
         assert_eq!(world.resource::<crate::profiler::Overlay>().mode, OverlayMode::Off);

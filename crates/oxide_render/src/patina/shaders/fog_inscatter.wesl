@@ -1,8 +1,8 @@
-// Luce indiretta di Patina nella nebbia volumetrica (cap. 09 §4.8): lungo il
-// raggio del pixel, slice per slice del volume di froxel, la densità dei
-// `FogVolume` di Bevy (scatola = Transform dell'entità) diffonde la radianza
-// media del froxel (fase isotropa). Si somma all'immagine dopo la nebbia
-// volumetrica di Bevy, che fa già assorbimento e luce diretta.
+// Patina indirect light in the volumetric fog (ch. 09 §4.8): along the
+// ray of the pixel, slice by slice of the froxel volume, the density of Bevy's
+// `FogVolume` (box = Transform of the entity) scatters the average
+// radiance of the froxel (isotropic phase). It is added to the image after Bevy's
+// volumetric fog, which already does absorption and direct light.
 
 import bevy_render::view::View;
 import package::patina::shaders::translucency_common::{
@@ -11,14 +11,14 @@ import package::patina::shaders::translucency_common::{
 
 struct FogVolumeGpu {
     local_from_world: mat4x4<f32>,
-    // x: coefficiente di scattering (densità · scattering); y: estinzione.
+    // x: scattering coefficient (density · scattering); y: extinction.
     coefficients: vec4<f32>,
-    // rgb: colore della nebbia (albedo dello scattering).
+    // rgb: colour of the fog (scattering albedo).
     color: vec4<f32>,
 };
 
 struct FogParams {
-    // x: numero di volumi; y: 1 = solo il visualizer.
+    // x: number of volumes; y: 1 = visualizer only.
     info: vec4<u32>,
     volumes: array<FogVolumeGpu, 8>,
 };
@@ -36,7 +36,7 @@ struct FullscreenInput {
 };
 
 fn density_at(p: vec3<f32>) -> vec4<f32> {
-    // rgb: scattering colorato; a: estinzione.
+    // rgb: coloured scattering; a: extinction.
     var result = vec4(0.0);
     for (var i = 0u; i < min(fog.info.x, 8u); i++) {
         let v = fog.volumes[i];
@@ -65,7 +65,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         let far = min(froxel_depth(params, f32(k) + 1.0), end);
         let dz = far - near;
         let mid = 0.5 * (near + far);
-        // dz è lungo l'asse della vista: il tratto sul raggio è più lungo.
+        // dz is along the view axis: the segment on the ray is longer.
         let p = froxel_world_position(view, in.uv, mid);
         let ray_length = dz * length(p - view.world_position) / max(mid, 1e-4);
         let medium = density_at(p);
@@ -75,7 +75,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         let uvw = vec3(in.uv, (f32(k) + 0.5) / f32(slices));
         let radiance = textureSampleLevel(volume_ambient, volume_sampler, uvw, 0.0).rgb;
         let step_transmittance = exp(-medium.a * ray_length);
-        // Integrale esatto su un tratto omogeneo: (1 - T) / σt.
+        // Exact integral over a homogeneous segment: (1 - T) / σt.
         inscatter += transmittance * medium.rgb * radiance * (1.0 - step_transmittance) / medium.a;
         transmittance *= step_transmittance;
     }

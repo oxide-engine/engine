@@ -1,16 +1,16 @@
-//! Visualizzatore di Intel New Sponza processato con `oxide import`.
+//! Viewer of Intel New Sponza processed with `oxide import`.
 //!
 //! ```powershell
 //! oxide import --project N:\OxideProjects\Sponza
 //! cargo run --release -p oxide_runtime --example sponza -- --oxide-project N:\OxideProjects\Sponza
 //! ```
 //!
-//! Opzioni: `--curtains` aggiunge le tende, `--candles` le 10k candele,
-//! `--exit-after <s>` chiude da solo dopo il caricamento (per le misure),
-//! `--no-gltf-lights` ignora le luci dei glTF (le 10k candele ne hanno una a testa),
-//! `--oxide-pack <file>` legge da un archivio scritto da `oxide pack`,
-//! `--raw` carica le sorgenti PNG di `Content` invece dei processati (confronto).
-//! Stampa il tempo di caricamento e gli FPS medi senza vsync.
+//! Options: `--curtains` adds the curtains, `--candles` the 10k candles,
+//! `--exit-after <s>` closes by itself after loading (for measurements),
+//! `--no-gltf-lights` ignores the glTF lights (the 10k candles have one each),
+//! `--oxide-pack <file>` reads from an archive written by `oxide pack`,
+//! `--raw` loads the PNG sources of `Content` instead of the processed ones (comparison).
+//! Prints the loading time and the average FPS without vsync.
 
 use std::time::Instant;
 
@@ -26,14 +26,14 @@ const MAIN: &str = "main_sponza/NewSponza_Main_glTF_003.gltf";
 const CURTAINS: &str = "pkg_a_curtains/NewSponza_Curtains_glTF.gltf";
 const CANDLES: &str = "pkg_d_10k_candles/NewSponza_4_Combined_glTF.gltf";
 
-/// Secondi di assestamento dopo il caricamento prima di misurare gli FPS.
+/// Seconds of settling after loading before measuring FPS.
 const WARMUP: f32 = 3.0;
 const MEASURE: f32 = 5.0;
 
 #[derive(Resource)]
 struct Bench {
     started: Instant,
-    /// Quando sono partite le richieste all'AssetServer (renderer già pronto).
+    /// When the requests to the AssetServer started (renderer already ready).
     requested: Instant,
     scenes: Vec<Handle<WorldAsset>>,
     loaded_at: Option<f32>,
@@ -64,7 +64,7 @@ fn main() -> AppExit {
 
     let plugins = OxidePlugins::new("Oxide Sponza").build();
     let plugins = if flag("--raw") {
-        // Loader di Bevy direttamente sulle sorgenti: PNG 4K senza mip.
+        // Bevy's loader directly on the sources: 4K PNG without mips.
         let content = assets.content_dir().expect("--raw needs a project, not a .oxpak");
         let content = content.to_string_lossy().into_owned();
         use_project_assets(plugins, None).set(AssetPlugin { file_path: content, ..default() })
@@ -101,14 +101,14 @@ fn setup(
     config: Res<BenchConfig>,
     mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
-    // Senza vsync, altrimenti gli FPS misurati sono quelli del monitor.
+    // Without vsync, otherwise the measured FPS are the monitor's.
     window.present_mode = PresentMode::AutoNoVsync;
 
     let requested = Instant::now();
     let mut scenes = Vec::new();
     let gltf_lights = config.gltf_lights;
     for path in &config.paths {
-        // Il glTF principale contiene anche la camera fisica di 3ds Max: la nostra basta.
+        // The main glTF also contains the physical 3ds Max camera: ours is enough.
         let handle: Handle<WorldAsset> = asset_server
             .load_builder()
             .with_settings(move |settings: &mut GltfLoaderSettings| {
@@ -128,7 +128,7 @@ fn setup(
         exit_after: config.exit_after,
     });
 
-    // Sole che entra dal lucernario del cortile.
+    // Sun coming in from the courtyard skylight.
     commands.spawn((
         Name::new("Sun"),
         DirectionalLight {

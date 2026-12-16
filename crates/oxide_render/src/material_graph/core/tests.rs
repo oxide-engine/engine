@@ -5,7 +5,7 @@ use super::nodes::{self, PinDefault, PinKind};
 use super::types::*;
 use std::collections::BTreeMap;
 
-/// Il WGSL deve passare il parser e il validatore di naga (quello di wgpu).
+/// The WGSL must pass naga's parser and validator (wgpu's one).
 fn naga_check(source: &str) {
     let module = match naga::front::wgsl::parse_str(source) {
         Ok(module) => module,
@@ -41,7 +41,7 @@ fn output_id(graph: &MaterialGraph) -> NodeId {
     graph.output_node().expect("there is a Material Output").id
 }
 
-// ----- tipi ------------------------------------------------------------------
+// ----- types ------------------------------------------------------------------
 
 #[test]
 fn implicit_conversions() {
@@ -55,7 +55,7 @@ fn implicit_conversions() {
     assert_eq!(conversion(Vec4, Color), Some(Conversion::Identity));
     assert_eq!(conversion(Bool, Float), Some(Conversion::BoolToNumber));
     assert_eq!(conversion(Float, Bool), Some(Conversion::NumberToBool));
-    // Un vec2 non si allarga da solo, texture e sampler non diventano numeri.
+    // A vec2 does not widen by itself, textures and samplers do not become numbers.
     assert_eq!(conversion(Vec2, Vec3), None);
     assert_eq!(conversion(Vec2, Vec4), None);
     assert_eq!(conversion(Texture2d, Vec4), None);
@@ -115,7 +115,7 @@ fn float_literals_always_parse() {
     naga_check(&format!("fn f() -> f32 {{ return {} + {} + {}; }}", float_literal(1e-9), float_literal(3.0e20), float_literal(16777216.0)));
 }
 
-// ----- formato ---------------------------------------------------------------
+// ----- format ----------------------------------------------------------------
 
 #[test]
 fn ron_round_trip() {
@@ -148,7 +148,7 @@ fn newer_format_is_refused() {
 
 #[test]
 fn minimal_file_gets_defaults() {
-    // Un file scritto a mano: solo versione e nodi.
+    // A hand-written file: only version and nodes.
     let graph = MaterialGraph::from_ron(r#"(version: 1, nodes: [(id: 1, kind: "material_output")])"#).expect("valid");
     assert_eq!(graph.kind, GraphKind::Material);
     assert_eq!(graph.settings, MaterialSettings::default());
@@ -169,7 +169,7 @@ fn semantic_hash_ignores_layout() {
     assert_ne!(a.semantic_hash(), b.semantic_hash());
 }
 
-// ----- validazione -----------------------------------------------------------
+// ----- validation ------------------------------------------------------------
 
 #[test]
 fn empty_material_is_valid_and_compiles() {
@@ -208,7 +208,7 @@ fn incompatible_types_are_reported_on_the_consumer() {
     let errors_a = errors(&graph);
     assert!(errors_a.iter().any(|(n, m)| *n == Some(add) && m.contains("Texture 2D")), "{errors_a:?}");
 
-    // vec2 → vec3: errore con il suggerimento di usare Append.
+    // vec2 → vec3: error with the suggestion to use Append.
     let mut graph = MaterialGraph::new_material();
     let uv = graph.add_node("tex_coord", [0.0, 0.0]);
     let out = output_id(&graph);
@@ -224,7 +224,7 @@ fn incompatible_types_are_reported_on_the_consumer() {
 fn scalar_and_swizzle_conversions_compile() {
     let mut graph = MaterialGraph::new_material();
     let out = output_id(&graph);
-    // Scalare → vec3 (base color), colore → vec3 (emissive), vec3 → scalare (roughness).
+    // Scalar → vec3 (base color), color → vec3 (emissive), vec3 → scalar (roughness).
     let scalar = graph.add_node("constant", [0.0, 0.0]);
     graph.set_prop(scalar, "value", Value::Float(0.3));
     graph.link(scalar, "out", out, "base_color");
@@ -232,7 +232,7 @@ fn scalar_and_swizzle_conversions_compile() {
     graph.link(color, "rgba", out, "emissive");
     let vector = graph.add_node("constant3", [0.0, 0.0]);
     graph.link(vector, "out", out, "roughness");
-    // Un nodo dinamico con scalare e vec3 lavora in vec3.
+    // A dynamic node with a scalar and a vec3 works in vec3.
     let add = graph.add_node("add", [0.0, 0.0]);
     graph.link(scalar, "out", add, "a");
     graph.link(vector, "out", add, "b");
@@ -250,7 +250,7 @@ fn required_pins_must_be_connected() {
     let node = graph.add_node("normal_from_height", [0.0, 0.0]);
     let errors = errors(&graph);
     assert!(errors.iter().any(|(n, m)| *n == Some(node) && m.contains("must be connected")), "{errors:?}");
-    // Non collegato all'uscita: il materiale compila lo stesso (codice morto).
+    // Not connected to the output: the material compiles anyway (dead code).
     compile_ok(&graph);
 }
 
@@ -295,7 +295,7 @@ fn per_pixel_nodes_cannot_feed_world_position_offset() {
     graph.link(append, "out", out, "world_position_offset");
     let found = errors(&graph);
     assert!(found.iter().any(|(n, m)| *n == Some(screen) && m.contains("World Position Offset")), "{found:?}");
-    // Lo stesso nodo verso un pin del fragment va bene.
+    // The same node towards a fragment pin is fine.
     graph.links.clear();
     graph.link(screen, "uv", append, "a");
     graph.link(append, "out", out, "emissive");
@@ -332,9 +332,9 @@ fn swizzle_append_and_mask_check_their_components() {
     naga_check(&compiled.validation_wgsl());
 }
 
-// ----- generazione del codice ------------------------------------------------
+// ----- code generation -------------------------------------------------------
 
-/// Un grafo con il nodo `kind` e i suoi pin obbligatori collegati a costanti.
+/// A graph with the node `kind` and its required pins connected to constants.
 fn graph_with(kind: &str) -> (MaterialGraph, NodeId) {
     let mut graph = MaterialGraph::new_material();
     let node = graph.add_node(kind, [-200.0, 0.0]);
@@ -360,7 +360,7 @@ fn every_node_generates_valid_wgsl() {
         let (graph, node) = graph_with(def.kind);
         let found = errors(&graph);
         assert!(found.is_empty(), "{}: {found:?}", def.kind);
-        // Ogni uscita, come anteprima del nodo: copre tutti i tipi di uscita.
+        // Every output, as a node preview: covers all the output types.
         for output in &def.outputs {
             let options = CompileOptions { previews: vec![PinRef::new(node, &output.name)], ..Default::default() };
             let compiled = compile(&graph, &NoFunctions, &options).unwrap_or_else(|d| panic!("{}.{}: {d:#?}", def.kind, output.name));
@@ -371,7 +371,7 @@ fn every_node_generates_valid_wgsl() {
     assert!(checked > 100, "outputs tried: {checked}");
 }
 
-/// Due materiali nello stesso modulo, come layer del terreno.
+/// Two materials in the same module, as terrain layers.
 #[test]
 fn materials_can_be_layers_of_one_shader() {
     let mut module = super::codegen::layer_types().to_owned();
@@ -419,7 +419,7 @@ fn every_vertex_capable_node_works_in_world_position_offset() {
         for output in &def.outputs {
             let (mut graph, node) = graph_with(def.kind);
             let out = output_id(&graph);
-            // Texture e sampler non sono valori: passano da un Texture Sample.
+            // Textures and samplers are not values: they go through a Texture Sample.
             match output.kind {
                 PinKind::Fixed(PinType::Texture2d) => {
                     let sample = graph.add_node("texture_sample", [0.0, 0.0]);
@@ -432,7 +432,7 @@ fn every_vertex_capable_node_works_in_world_position_offset() {
                     graph.link(sample, "rgb", out, "world_position_offset");
                 }
                 PinKind::Fixed(PinType::Vec2) => {
-                    // vec2 → vec3 non è implicito.
+                    // vec2 → vec3 is not implicit.
                     let append = graph.add_node("append", [0.0, 0.0]);
                     graph.link(node, &output.name, append, "a");
                     graph.link(append, "out", out, "world_position_offset");
@@ -441,7 +441,7 @@ fn every_vertex_capable_node_works_in_world_position_offset() {
             }
             let compiled = match compile(&graph, &NoFunctions, &CompileOptions::default()) {
                 Ok(compiled) => compiled,
-                // Le uscite dal tipo deciso dall'ingresso possono essere vec2.
+                // Outputs whose type is decided by the input can be vec2.
                 Err(diagnostics) if diagnostics.iter().all(|d| d.message.contains("Vector 2")) => continue,
                 Err(diagnostics) => panic!("{}.{}: {diagnostics:#?}", def.kind, output.name),
             };
@@ -459,7 +459,7 @@ fn dead_code_is_not_emitted() {
     let used = graph.add_node("scalar_parameter", [0.0, 0.0]);
     graph.set_prop(used, "name", Value::Text("Used".into()));
     graph.link(used, "out", out, "metallic");
-    // Non collegati all'uscita: né codice, né parametri, né texture, né helper.
+    // Not connected to the output: no code, no parameters, no textures, no helpers.
     let unused = graph.add_node("scalar_parameter", [0.0, 0.0]);
     graph.set_prop(unused, "name", Value::Text("Unused".into()));
     let noise = graph.add_node("noise_fbm", [0.0, 0.0]);
@@ -504,7 +504,7 @@ fn static_switch_keeps_one_branch() {
     naga_check(&on.validation_wgsl());
     naga_check(&off.validation_wgsl());
 
-    // Il parametro compare fra quelli del grafo come statico.
+    // The parameter appears among those of the graph as static.
     let parameter = graph.parameters().into_iter().find(|p| p.name == "UseNoise").expect("exposed");
     assert!(parameter.is_static);
 }
@@ -521,7 +521,7 @@ fn same_shader_for_different_parameter_defaults() {
     };
     let a = compile_ok(&build(0.2));
     let b = compile_ok(&build(0.9));
-    // Il default è nell'uniform, non nel codice: stessa pipeline.
+    // The default is in the uniform, not in the code: same pipeline.
     assert_eq!(a.hash, b.hash);
     assert_eq!(a.wesl, b.wesl);
     assert_eq!(a.params[0].default, Value::Float(0.2));
@@ -592,13 +592,13 @@ fn normal_and_masked_settings_reach_the_module() {
     assert!(compiled.wesl.contains("surface.opacity_mask"), "Masked uses the mask as alpha");
     assert!(compiled.wesl.contains("@group(constants::MATERIAL_BIND_GROUP)"));
     assert!(!compiled.wesl.contains("@vertex"), "without WPO the vertex shader stays Bevy's");
-    // La funzione della sola opacità valuta la maschera, non la normal map.
+    // The opacity-only function evaluates the mask, not the normal map.
     let opacity = compiled.body.split("fn oxmat_opacity").nth(1).unwrap().split("fn oxmat_wpo").next().unwrap();
     assert!(opacity.contains("oxmat_noise_voronoi"));
     assert!(!opacity.contains("oxmat_unpack_normal"));
     naga_check(&compiled.validation_wgsl());
 
-    // Lit o Unlit si decide a runtime: stesso shader, flag diverso nel materiale.
+    // Lit or Unlit is decided at runtime: same shader, different flag in the material.
     graph.settings.shading = ShadingModel::Unlit;
     let unlit = compile_ok(&graph);
     assert!(unlit.wesl.contains("STANDARD_MATERIAL_FLAGS_UNLIT_BIT"));
@@ -611,7 +611,7 @@ fn world_position_offset_adds_the_vertex_stage() {
     let out = output_id(&graph);
     let wind = graph.add_node("simple_wind", [0.0, 0.0]);
     graph.link(wind, "offset", out, "world_position_offset");
-    // Lo stesso nodo di base tangente nei due stadi: due helper distinti.
+    // The same tangent basis node in the two stages: two distinct helpers.
     let transform = graph.add_node("transform_vector", [0.0, 0.0]);
     graph.link(transform, "out", wind, "direction");
     let normal = graph.add_node("normal_map", [0.0, 0.0]);
@@ -625,7 +625,7 @@ fn world_position_offset_adds_the_vertex_stage() {
     naga_check(&compiled.validation_wgsl());
 }
 
-// ----- funzioni di materiale -------------------------------------------------
+// ----- material functions ---------------------------------------------------
 
 fn tint_function() -> MaterialGraph {
     // Tint(Color, Amount = 0.5) → Result = Color * Amount, Half = Amount / 2.
@@ -666,7 +666,7 @@ fn material_functions_are_inlined() {
 
     let mut graph = MaterialGraph::new_material();
     let out = output_id(&graph);
-    // Due chiamate: la prima con Amount da un parametro, la seconda con i default.
+    // Two calls: the first with Amount from a parameter, the second with the defaults.
     let first = graph.add_node(nodes::FUNCTION_CALL, [0.0, 0.0]);
     graph.set_prop(first, "function", Value::Text("functions/tint.oxmatfn".into()));
     let amount = graph.add_node("scalar_parameter", [0.0, 0.0]);
@@ -682,7 +682,7 @@ fn material_functions_are_inlined() {
     assert!(!validation.has_errors(), "{:?}", validation.diagnostics);
     assert_eq!(validation.pin_types.get(&(first, "Result".to_owned())), Some(&PinType::Vec3));
     let compiled = compile(&graph, &library, &CompileOptions::default()).expect("compiles");
-    // Ogni chiamata ha i suoi `let`, con il prefisso del nodo che chiama.
+    // Every call has its own `let`s, with the prefix of the calling node.
     assert!(compiled.body.contains(&format!("nc{first}_")) && compiled.body.contains(&format!("nc{second}_")));
     assert!(compiled.body.contains("oxmat.v[0].x"), "the connected argument reaches the function");
     assert!(compiled.body.contains("vec3<f32>(1.0, 0.5, 0.25)"), "without an argument the function's default applies");
@@ -728,7 +728,7 @@ fn function_graphs_reject_material_nodes() {
     assert!(errors(&material).iter().any(|(n, m)| *n == Some(stray) && m.contains("material function")));
 }
 
-// ----- anteprima dei nodi ----------------------------------------------------
+// ----- node preview ----------------------------------------------------------
 
 #[test]
 fn node_preview_shows_one_output_unlit() {
@@ -745,7 +745,7 @@ fn node_preview_shows_one_output_unlit() {
     naga_check(&compiled.validation_wgsl());
 }
 
-// ----- istanze ---------------------------------------------------------------
+// ----- instances -------------------------------------------------------------
 
 #[test]
 fn instances_resolve_through_their_parents() {
@@ -761,11 +761,11 @@ fn instances_resolve_through_their_parents() {
     let resolved = instance::resolve("materials\\shiny.oxmatinst", &load).expect("resolves");
     assert_eq!(resolved.graph, "materials/stone.oxmat");
     assert_eq!(resolved.chain.len(), 3);
-    // Il figlio vince sul genitore; ciò che non cambia arriva dal genitore.
+    // The child wins over the parent; what does not change comes from the parent.
     assert_eq!(resolved.overrides.get("Roughness"), Some(&Value::Float(0.1)));
     assert_eq!(resolved.overrides.get("Tint"), Some(&Value::Color([1.0, 0.0, 0.0, 1.0])));
 
-    // Un grafo è già risolto.
+    // A graph is already resolved.
     let direct = instance::resolve("materials/stone.oxmat", &load).unwrap();
     assert!(direct.overrides.is_empty());
     assert_eq!(instance::resolve("materials/nope.oxmatinst", &load), Err(InstanceError::MissingParent("materials/nope.oxmatinst".into())));
@@ -807,7 +807,7 @@ fn instance_overrides_fill_the_uniform_and_the_textures() {
         ("Tint".to_owned(), Value::Vec3([1.0, 0.0, 0.0])),
         ("Albedo".to_owned(), Value::Texture("textures/b.png".into())),
         ("Metal".to_owned(), Value::Bool(true)),
-        // Tipo sbagliato e nome che non esiste: ignorati.
+        // Wrong type and a name that does not exist: ignored.
         ("Roughness".to_owned(), Value::Texture("x.png".into())),
         ("Ghost".to_owned(), Value::Float(3.0)),
     ]);
@@ -821,7 +821,7 @@ fn instance_overrides_fill_the_uniform_and_the_textures() {
     assert_eq!(instance::parameter_value(&Value::Float(0.4), &overrides, "Roughness"), Value::Float(0.4));
 }
 
-// ----- libreria --------------------------------------------------------------
+// ----- library ---------------------------------------------------------------
 
 #[test]
 fn library_is_consistent() {
@@ -837,7 +837,7 @@ fn library_is_consistent() {
         let mut outs = std::collections::BTreeSet::new();
         for pin in &def.outputs {
             assert!(outs.insert(&pin.name), "{}: duplicate output '{}'", def.kind, pin.name);
-            // I nodi a modello hanno un'espressione per ogni uscita.
+            // Template nodes have an expression for each output.
             if def.custom.is_none() && !matches!(def.kind, nodes::FUNCTION_INPUT | nodes::FUNCTION_CALL | nodes::FUNCTION_OUTPUT) {
                 assert!(!pin.expr.is_empty(), "{}.{}: missing expression", def.kind, pin.name);
             }
@@ -859,7 +859,7 @@ fn library_is_consistent() {
     assert_eq!(nodes::label_of("uv"), "UV");
 }
 
-// ----- uso delle texture -----------------------------------------------------
+// ----- texture usage ---------------------------------------------------------
 
 #[test]
 fn texture_usage_tells_colors_from_normal_maps() {
@@ -869,7 +869,7 @@ fn texture_usage_tells_colors_from_normal_maps() {
     let albedo = graph.add_node("texture_sample", [0.0, 0.0]);
     graph.set_prop(albedo, "texture", Value::Texture("tex\\albedo.png".into()));
     graph.link(albedo, "rgb", out, "base_color");
-    // Una normal map da un parametro, attraverso un reroute.
+    // A normal map from a parameter, through a reroute.
     let parameter = graph.add_node("texture_parameter", [0.0, 0.0]);
     graph.set_prop(parameter, "name", Value::Text("Normal".into()));
     graph.set_prop(parameter, "default", Value::Texture("tex/normal.png".into()));
@@ -878,7 +878,7 @@ fn texture_usage_tells_colors_from_normal_maps() {
     let normal = graph.add_node("triplanar_normal", [0.0, 0.0]);
     graph.link(reroute, "out", normal, "texture");
     graph.link(normal, "normal", out, "normal");
-    // Una texture che nessuno campiona qui.
+    // A texture that nobody samples here.
     let loose = graph.add_node("texture_object", [0.0, 0.0]);
     graph.set_prop(loose, "texture", Value::Texture("tex/mask.png".into()));
 
@@ -890,7 +890,7 @@ fn texture_usage_tells_colors_from_normal_maps() {
     assert!(errors(&graph).is_empty(), "{:?}", errors(&graph));
 }
 
-// ----- esempi ----------------------------------------------------------------
+// ----- examples --------------------------------------------------------------
 
 #[test]
 fn example_materials_compile_and_match_the_template() {
@@ -900,10 +900,10 @@ fn example_materials_compile_and_match_the_template() {
     let function = |path: &str| files.iter().find(|f| f.path == path).and_then(|f| MaterialGraph::from_ron(&f.text).ok());
     let mut materials = 0;
     for file in &files {
-        // Il file nel template è quello generato (si rigenera con
+        // The file in the template is the generated one (regenerate it with
         // `oxide material examples templates/third_person/Content --force`).
         let on_disk = std::fs::read_to_string(template.join(&file.path)).unwrap_or_default().replace("\r\n", "\n");
-        // git può convertire gli a capo: si confronta il contenuto.
+        // git may convert the line endings: the content is compared.
         assert_eq!(on_disk, file.text.replace("\r\n", "\n"), "{} is out of date: regenerate the examples", file.path);
         if file.path.ends_with(".oxmatinst") {
             let instance = MaterialInstance::from_ron(&file.text).expect("valid instance");
@@ -924,7 +924,7 @@ fn example_materials_compile_and_match_the_template() {
         }
     }
     assert_eq!(materials, 5);
-    // Le quattro richieste: triplanar + normal map, emissivo animato, trasparente, masked con vento.
+    // The four requests: triplanar + normal map, animated emissive, translucent, masked with wind.
     let stone = compile_ok(&examples::stone());
     assert!(stone.body.contains("oxmat_triplanar_normal") && stone.textures.len() == 2);
     let lava = compile_ok(&examples::lava());
@@ -932,7 +932,7 @@ fn example_materials_compile_and_match_the_template() {
     assert_eq!(compile_ok(&examples::water()).settings.blend, BlendMode::Translucent);
     let foliage = compile_ok(&examples::foliage());
     assert!(foliage.uses_wpo && foliage.settings.two_sided && foliage.settings.blend == BlendMode::Masked);
-    // Con lo switch acceso il fogliame legge l'alpha della texture.
+    // With the switch on, the foliage reads the texture alpha.
     let options = CompileOptions { static_overrides: BTreeMap::from([("Use Texture".to_owned(), true)]), ..Default::default() };
     let textured = compile(&examples::foliage(), &NoFunctions, &options).expect("compiles");
     assert_eq!(textured.textures.len(), 1);
@@ -941,7 +941,7 @@ fn example_materials_compile_and_match_the_template() {
 
 #[test]
 fn imports_come_before_every_declaration() {
-    // WESL vuole tutti gli `import` in cima al modulo: anche quelli del vertex.
+    // WESL wants all the `import`s at the top of the module: the vertex ones too.
     for graph in [super::examples::foliage(), super::examples::stone()] {
         let compiled = compile_ok(&graph);
         let mut seen_declaration = false;
@@ -956,7 +956,7 @@ fn imports_come_before_every_declaration() {
     }
 }
 
-// ----- valori dal vivo -------------------------------------------------------
+// ----- live values -----------------------------------------------------------
 
 #[test]
 fn live_values_change_the_uniform_and_not_the_shader() {
@@ -976,8 +976,8 @@ fn live_values_change_the_uniform_and_not_the_shader() {
     assert!(a.params.iter().all(|slot| slot.name.starts_with(super::codegen::INTERNAL_PREFIX)));
     naga_check(&a.validation_wgsl());
 
-    // Con tanti valori gli slot finiscono: gli altri restano nel codice, e i
-    // parametri esposti trovano sempre posto.
+    // With many values the slots run out: the others stay in the code, and the
+    // exposed parameters always find room.
     let mut graph = MaterialGraph::new_material();
     let mut previous = graph.add_node("scalar_parameter", [0.0, 0.0]);
     for index in 0..80 {

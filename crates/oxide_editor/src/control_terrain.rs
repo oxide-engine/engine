@@ -1,6 +1,6 @@
-//! La control API del terreno (`terrain.*`, `foliage.*`): le stesse operazioni
-//! del pannello Landscape, per la CLI e gli agenti. Ogni modifica entra nella
-//! storia dell'annulla.
+//! The terrain control API (`terrain.*`, `foliage.*`): the same operations
+//! as the Landscape panel, for the CLI and agents. Every change goes into the
+//! undo history.
 
 use crate::brp::BrpClient;
 use crate::control::{Step, client};
@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
     if !method.starts_with("terrain.") && !method.starts_with("foliage.") {
         return None;
@@ -103,7 +103,7 @@ fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 client.edit_terrain(terrain::methods::STROKE, serde_json::to_value(StrokeTerrain { asset: info.asset, brush, points, seconds })?)
             })
         }
-        // Lo strumento del mouse: lo tiene il pannello Landscape.
+        // The mouse tool: the Landscape panel holds it.
         methods::TERRAIN_TOOL => {
             if params.get("tool").is_some_and(Value::is_null) {
                 let panel = cx.global::<Panels>().landscape.clone();
@@ -138,7 +138,7 @@ fn ask(work: impl FnOnce() -> Result<Value> + Send + 'static) -> Step {
     Step::Offload { work: Box::new(work), after: None }
 }
 
-/// Una modifica: il gioco la fa, la storia dell'editor la ricorda.
+/// A change: the game makes it, the editor history remembers it.
 fn edit(work: impl FnOnce() -> Result<Option<TerrainEdit>> + Send + 'static) -> Step {
     Step::Offload {
         work: Box::new(move || Ok(serde_json::to_value(work()?)?)),
@@ -150,7 +150,7 @@ fn edit(work: impl FnOnce() -> Result<Option<TerrainEdit>> + Send + 'static) -> 
     }
 }
 
-/// Cambia la definizione con i campi ricevuti (tutti tranne `terrain`).
+/// Changes the definition with the received fields (all except `terrain`).
 fn change(client: std::sync::Arc<BrpClient>, params: Value, apply: impl FnOnce(&mut TerrainDef, &mut Map<String, Value>) -> Result<()> + Send + 'static) -> Step {
     edit(move || {
         let info = find(&client, &params)?;
@@ -162,7 +162,7 @@ fn change(client: std::sync::Arc<BrpClient>, params: Value, apply: impl FnOnce(&
     })
 }
 
-/// Il terreno indicato da `terrain` (file o nome), o il primo.
+/// The terrain given by `terrain` (file or name), or the first.
 fn find(client: &BrpClient, params: &Value) -> Result<TerrainInfo> {
     let list: TerrainList = serde_json::from_value(client.call(terrain::methods::STATE, None)?)?;
     let wanted = text(params, "terrain");
@@ -170,7 +170,7 @@ fn find(client: &BrpClient, params: &Value) -> Result<TerrainInfo> {
     found.context("there is no such terrain in the level: create it with terrain.create")
 }
 
-/// Cambia i campi indicati; quelli che non esistono sono un errore.
+/// Changes the given fields; those that do not exist are an error.
 fn merge<T: Serialize + DeserializeOwned>(value: &mut T, patch: &Map<String, Value>) -> Result<()> {
     let mut whole = serde_json::to_value(&*value)?;
     let fields = whole.as_object_mut().context("not an object")?;
@@ -192,7 +192,7 @@ fn layer_index(def: &TerrainDef, layer: &Value) -> Option<usize> {
     }
 }
 
-/// Il pennello descritto dai parametri; il layer si può dire per nome.
+/// The brush described by the parameters; the layer can be given by name.
 fn brush(info: &TerrainInfo, params: &Value) -> Result<ToolBrush> {
     let mut brush = ToolBrush::default();
     let mut patch = params.as_object().cloned().unwrap_or_default();

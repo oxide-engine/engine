@@ -1,22 +1,22 @@
-//! Salute delle guardie e santuario: le regole che la UI mostra.
+//! Guards' health and the shrine: the rules the UI shows.
 //!
-//! - **Guardie.** Hanno [`Health`]: saltandoci sopra perdono un punto e
-//!   restano stordite ([`Stunned`]) per un attimo, ferme e innocue; a zero
-//!   restano a terra più a lungo e poi si rialzano con la salute piena. La
-//!   barra della vita sopra di loro è `Content/ui/enemy_bar.oxui` (UI nel
-//!   mondo, binding `self:Health`).
-//! - **Santuario.** Vicino al santuario l'HUD mostra il prompt "[E] ..."
-//!   (`Hud::prompt`); l'azione `interact` ridà una vita, una volta a partita.
+//! - **Guards.** They have [`Health`]: jumping on them they lose a point and
+//!   stay stunned ([`Stunned`]) for a moment, still and harmless; at zero
+//!   they stay down longer and then get up with full health. The
+//!   health bar above them is `Content/ui/enemy_bar.oxui` (UI in the
+//!   world, `self:Health` binding).
+//! - **Shrine.** Near the shrine the HUD shows the prompt "[E] ..."
+//!   (`Hud::prompt`); the `interact` action gives back a life, once per match.
 //!
-//! [`Hud`] raccoglie i valori che l'HUD legge e che il framework non ha già
-//! (tempo rimasto, prompt, avvisi).
+//! [`Hud`] collects the values the HUD reads and the framework does not already have
+//! (time left, prompt, notices).
 
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 
 use crate::game::{Enemy, Player, PlayerIntent, planar};
 
-/// Salute di una guardia.
+/// Health of a guard.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Health {
@@ -30,18 +30,18 @@ impl Default for Health {
     }
 }
 
-/// Una guardia colpita: per `secs` secondi non si muove e non cattura.
+/// A guard that was hit: for `secs` seconds it does not move and does not catch.
 #[derive(Component, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Stunned {
     pub secs: f32,
 }
 
-/// Il santuario: ridà una vita, una volta a partita.
+/// The shrine: gives back a life, once per match.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Shrine {
-    /// Distanza da cui si può usare.
+    /// Distance from which it can be used.
     pub radius: f32,
     pub used: bool,
 }
@@ -52,15 +52,15 @@ impl Default for Shrine {
     }
 }
 
-/// Quello che l'HUD mostra oltre allo stato del framework.
+/// What the HUD shows beyond the framework's state.
 #[derive(Resource, Reflect, Debug, Clone, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct Hud {
-    /// Secondi rimasti della partita.
+    /// Seconds left in the match.
     pub time_left: f32,
-    /// Chiave del prompt d'interazione (`@prompt.shrine`); vuoto: nessuno.
+    /// Key of the interaction prompt (`@prompt.shrine`); empty: none.
     pub prompt: String,
-    /// Avviso temporaneo (salvataggi, santuario) e secondi che gli restano.
+    /// Temporary notice (saves, shrine) and the seconds it has left.
     pub toast: String,
     pub toast_secs: f32,
 }
@@ -72,7 +72,7 @@ impl Hud {
     }
 }
 
-/// Secondi di stordimento dopo un colpo; a salute zero, prima di rialzarsi.
+/// Seconds of stun after a hit; at zero health, before getting up.
 pub const STUN_SECS: f32 = 1.5;
 pub const KNOCKOUT_SECS: f32 = 6.0;
 
@@ -86,8 +86,8 @@ pub fn plugin(app: &mut App) {
         .add_observer(reset_on_match);
 }
 
-/// Saltare sopra una guardia: un punto di salute in meno e un attimo di
-/// stordimento; il giocatore resta invulnerabile quanto basta per andarsene.
+/// Jumping on a guard: one health point less and a moment of
+/// stun; the player stays invulnerable long enough to get away.
 fn stomp_guards(
     mut players: Query<(&mut Player, &Transform)>,
     mut guards: Query<(&Enemy, &Transform, &mut Health, Option<&mut Stunned>, Entity)>,
@@ -117,7 +117,7 @@ fn stomp_guards(
     }
 }
 
-/// Lo stordimento passa; chi era a zero si rialza con la salute piena.
+/// The stun wears off; whoever was at zero gets up with full health.
 fn recover_guards(time: Res<Time>, mut guards: Query<(&mut Stunned, &mut Health)>) {
     for (mut stunned, mut health) in &mut guards {
         if stunned.secs <= 0.0 {
@@ -130,7 +130,7 @@ fn recover_guards(time: Res<Time>, mut guards: Query<(&mut Stunned, &mut Health)
     }
 }
 
-/// Prompt vicino al santuario; `interact` ridà una vita.
+/// Prompt near the shrine; `interact` gives back a life.
 fn use_shrine(
     intent: Res<PlayerIntent>,
     mode: Res<GameMode>,
@@ -174,7 +174,7 @@ fn update_hud(time: Res<Time<Real>>, mode: Res<GameMode>, matches: Res<MatchStat
             hud.toast.clear();
         }
     }
-    // Fuori dalla partita il prompt non ha senso.
+    // Outside the match the prompt makes no sense.
     if *state.get() != GameState::Playing && !hud.prompt.is_empty() {
         hud.prompt.clear();
     }
@@ -196,7 +196,7 @@ fn reset_on_match(
     }
 }
 
-/// Una guardia stordita non cattura e non si muove.
+/// A stunned guard does not catch and does not move.
 pub fn is_stunned(stunned: Option<&Stunned>) -> bool {
     stunned.is_some_and(|s| s.secs > 0.0)
 }
@@ -253,12 +253,12 @@ mod tests {
         assert_eq!(app.world().resource::<MatchState>().lives_left, 3);
         let hud = app.world().resource::<Hud>();
         assert_eq!((hud.prompt.as_str(), hud.toast.as_str()), ("", "@toast.shrine"));
-        // Una volta sola: niente prompt anche con una vita in meno.
+        // Only once: no prompt even with one life less.
         app.world_mut().resource_mut::<MatchState>().lives_left = 2;
         run(&mut app, 2, Vec2::ZERO);
         assert_eq!(app.world().resource::<Hud>().prompt, "");
         assert!(app.world_mut().query::<&Shrine>().single(app.world()).unwrap().used);
-        // Una nuova partita lo rimette a posto.
+        // A new match puts it back in place.
         app.world_mut().write_message(GameFlow::StartMatch);
         run(&mut app, 3, Vec2::ZERO);
         assert!(!app.world_mut().query::<&Shrine>().single(app.world()).unwrap().used);

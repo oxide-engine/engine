@@ -1,4 +1,4 @@
-//! Diagnostica strutturata: errori, warning, insight di gameplay e quick-fix.
+//! Structured diagnostics: errors, warnings, gameplay insights and quick fixes.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,12 +8,12 @@ use crate::span::Span;
 pub enum Severity {
     Error,
     Warning,
-    /// Suggerimento specifico di gameplay/ECS (es. loop senza wait, stato irraggiungibile).
+    /// Gameplay/ECS-specific hint (e.g. loop without wait, unreachable state).
     Insight,
     Hint,
 }
 
-/// Modifica testuale proposta per risolvere automaticamente una diagnostica.
+/// Textual edit proposed to automatically fix a diagnostic.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextEdit {
     pub span: Span,

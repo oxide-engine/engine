@@ -1,9 +1,9 @@
-//! Animazione: il formato delle macchine a stati (`.oxanim`, RON) e i metodi
-//! BRP del gioco (`oxide_animation`). Vedi `docs/animation.md`.
+//! Animation: the format of the state machines (`.oxanim`, RON) and the game's
+//! BRP methods (`oxide_animation`). See `docs/animation.md`.
 //!
-//! I tipi stanno qui, e non nel crate del runtime, perché il file `.oxanim` lo
-//! leggono anche l'editor (Asset Editor, pannello Animation) e il database
-//! degli asset (dipendenze dai glTF), che non linkano Bevy.
+//! The types live here, not in the runtime crate, because the `.oxanim` file is
+//! also read by the editor (Asset Editor, Animation panel) and by the asset
+//! database (glTF dependencies), which do not link Bevy.
 //!
 //! ```ron
 //! (
@@ -36,63 +36,63 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Estensione dei file delle macchine a stati.
+/// Extension of the state machine files.
 pub const GRAPH_EXTENSION: &str = "oxanim";
-/// Percorso del componente con cui un'entità usa una macchina a stati.
+/// Path of the component an entity uses to run a state machine.
 pub const ANIMATOR: &str = "oxide_animation::animator::Animator";
-/// Lo stato `from` di una transizione che parte da qualunque stato.
+/// The `from` state of a transition that starts from any state.
 pub const ANY_STATE: &str = "*";
 
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::AnimatorList`]: le entità
-    /// animate dalla scena con stato corrente e parametri.
+    /// No parameters. Replies with [`super::AnimatorList`]: the entities
+    /// animated by the scene, with current state and parameters.
     pub const LIST: &str = "oxide.animation.list";
-    /// Parametri: [`super::EntityRef`]. Risponde con [`super::AnimatorState`].
+    /// Parameters: [`super::EntityRef`]. Replies with [`super::AnimatorState`].
     pub const INSPECT: &str = "oxide.animation.inspect";
-    /// Parametri: [`super::SetParam`]. Cambia un parametro di un'entità.
+    /// Parameters: [`super::SetParam`]. Changes a parameter of an entity.
     pub const SET_PARAM: &str = "oxide.animation.set_param";
-    /// Parametri: [`super::GraphRef`]. Risponde con [`super::GraphInfo`]:
-    /// definizione, errori, clip risolte e ossa del modello.
+    /// Parameters: [`super::GraphRef`]. Replies with [`super::GraphInfo`]:
+    /// definition, errors, resolved clips and bones of the model.
     pub const GRAPH: &str = "oxide.animation.graph";
-    /// Parametri: [`super::SaveGraph`]. Scrive la definizione nel Content
-    /// (RON); il gioco la ricarica a caldo.
+    /// Parameters: [`super::SaveGraph`]. Writes the definition into the Content
+    /// (RON); the game hot-reloads it.
     pub const SAVE_GRAPH: &str = "oxide.animation.save_graph";
-    /// Parametri: [`super::PreviewOpen`]. Prepara l'anteprima dell'Asset
-    /// Editor: il modello in uno studio fuori dalla scena, ripreso da una
-    /// camera che rende su un'immagine.
+    /// Parameters: [`super::PreviewOpen`]. Prepares the Asset Editor preview:
+    /// the model in a studio outside the scene, filmed by a camera that
+    /// renders into an image.
     pub const PREVIEW_OPEN: &str = "oxide.animation.preview.open";
-    /// Parametri: [`super::PreviewControl`]. Clip, tempo, play/pausa, loop,
-    /// parametri, inquadratura.
+    /// Parameters: [`super::PreviewControl`]. Clip, time, play/pause, loop,
+    /// parameters, framing.
     pub const PREVIEW_SET: &str = "oxide.animation.preview.set";
-    /// Nessun parametro. Risponde con [`super::PreviewFrame`]: lo stato
-    /// dell'anteprima e dove leggere l'ultima immagine. Lo studio rende solo
-    /// finché qualcuno chiama questo metodo.
+    /// No parameters. Replies with [`super::PreviewFrame`]: the state of the
+    /// preview and where to read the latest image. The studio renders only
+    /// while someone calls this method.
     pub const PREVIEW_FRAME: &str = "oxide.animation.preview.frame";
-    /// Nessun parametro. Toglie lo studio dell'anteprima.
+    /// No parameters. Removes the preview studio.
     pub const PREVIEW_CLOSE: &str = "oxide.animation.preview.close";
 }
 
 // ---------------------------------------------------------------------------
-// Il file `.oxanim`
+// The `.oxanim` file
 
-/// Una macchina a stati di animazione: clip, parametri e layer.
+/// An animation state machine: clips, parameters and layers.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AnimGraphDef {
-    /// glTF del Content con il modello: scheletro di riferimento (maschere,
-    /// retarget) e modello dell'anteprima.
+    /// glTF in the Content with the model: reference skeleton (masks,
+    /// retarget) and preview model.
     pub model: String,
-    /// Nome dell'osso del root motion (di solito la radice dello scheletro).
-    /// Vuoto: niente root motion; l'osso non viene toccato.
+    /// Name of the root motion bone (usually the root of the skeleton).
+    /// Empty: no root motion; the bone is left untouched.
     pub root_bone: String,
     pub parameters: Vec<ParamDef>,
     pub clips: Vec<ClipDef>,
-    /// In ordine: i layer dopo il primo si sovrappongono (`Override`) o si
-    /// sommano (`Additive`) a quelli prima.
+    /// In order: layers after the first one override (`Override`) or add to
+    /// (`Additive`) the ones before.
     pub layers: Vec<LayerDef>,
 }
 
-/// Un parametro con cui il gioco guida la macchina.
+/// A parameter the game uses to drive the machine.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ParamDef {
     pub name: String,
@@ -100,8 +100,8 @@ pub struct ParamDef {
     pub default: ParamValue,
 }
 
-/// Valore di un parametro. `Trigger` vale per un solo aggiornamento: lo
-/// consuma la prima transizione che lo usa, altrimenti si spegne da solo.
+/// Value of a parameter. `Trigger` lasts for a single update: the first
+/// transition that uses it consumes it, otherwise it switches off by itself.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub enum ParamValue {
     Float(f32),
@@ -125,24 +125,24 @@ impl ParamValue {
     }
 }
 
-/// Una clip usata dalla macchina, presa da un glTF del Content.
+/// A clip used by the machine, taken from a glTF in the Content.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ClipDef {
-    /// Nome con cui la usano stati e blend space.
+    /// Name by which states and blend spaces use it.
     pub name: String,
-    /// `percorso.glb#NomeAnimazione` (oppure `#3`, l'indice).
+    /// `path.glb#AnimationName` (or `#3`, the index).
     pub source: String,
     pub looping: bool,
-    /// Velocità di riproduzione (1 = quella del file).
+    /// Playback speed (1 = the speed of the file).
     pub speed: f32,
-    /// Il movimento dell'osso radice di questa clip muove l'entità (root
-    /// motion). Senza, la clip resta sul posto.
+    /// The movement of this clip's root bone moves the entity (root
+    /// motion). Without it, the clip stays in place.
     pub root_motion: bool,
-    /// La clip viene da uno scheletro umanoide diverso da quello del modello:
-    /// si converte (retarget) al caricamento.
+    /// The clip comes from a humanoid skeleton different from the model's:
+    /// it is converted (retargeted) on load.
     pub retarget: bool,
-    /// Eventi (notify) a tempi della clip: passi, colpi, suoni.
+    /// Events (notifies) at times of the clip: steps, hits, sounds.
     pub events: Vec<EventDef>,
 }
 
@@ -161,57 +161,57 @@ impl Default for ClipDef {
 }
 
 impl ClipDef {
-    /// (glTF, animazione) di `source`.
+    /// (glTF, animation) of `source`.
     pub fn source_parts(&self) -> Option<(&str, &str)> {
         let (file, clip) = self.source.rsplit_once('#')?;
         (!file.is_empty() && !clip.is_empty()).then_some((file, clip))
     }
 }
 
-/// Un evento a un tempo della clip.
+/// An event at a time of the clip.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct EventDef {
-    /// Secondi dall'inizio della clip.
+    /// Seconds from the start of the clip.
     pub time: f32,
     pub name: String,
-    /// Suono del Content da suonare nella posizione del personaggio (vuoto:
-    /// nessuno). Il volume e il bus sono quelli di default (`SFX`).
+    /// Sound in the Content to play at the character's position (empty:
+    /// none). Volume and bus are the defaults (`SFX`).
     pub sound: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum LayerMode {
-    /// Sostituisce la posa dei layer sotto (sulle ossa della maschera), con
-    /// il peso del layer.
+    /// Replaces the pose of the layers below (on the bones of the mask), with
+    /// the weight of the layer.
     #[default]
     Override,
-    /// Somma la differenza fra la clip e la sua posa di riferimento.
+    /// Adds the difference between the clip and its reference pose.
     Additive,
 }
 
-/// Un layer: una macchina a stati che anima tutte le ossa o solo quelle
-/// della maschera.
+/// A layer: a state machine that animates all the bones or only those of
+/// the mask.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct LayerDef {
     pub name: String,
     pub mode: LayerMode,
     pub weight: f32,
-    /// Parametro che moltiplica il peso (`Float` fra 0 e 1, o `Bool`).
+    /// Parameter that multiplies the weight (`Float` between 0 and 1, or `Bool`).
     pub weight_param: String,
-    /// Secondi per seguire un cambio di peso (0 = subito).
+    /// Seconds to follow a change of weight (0 = immediately).
     pub fade: f32,
-    /// Ossa (con tutti i discendenti) animate dal layer; vuoto = tutte.
+    /// Bones (with all descendants) animated by the layer; empty = all.
     pub mask: Vec<String>,
-    /// Ossa (con i discendenti) tolte dalla maschera.
+    /// Bones (with descendants) removed from the mask.
     pub mask_exclude: Vec<String>,
-    /// Solo `Additive`: la posa di riferimento, clip e secondo. Vuota: il primo
-    /// fotogramma di ogni clip.
+    /// `Additive` only: the reference pose, clip and second. Empty: the first
+    /// frame of each clip.
     pub reference: Option<(String, f32)>,
     pub default_state: String,
     pub states: Vec<StateDef>,
-    /// Valutate in ordine: scatta la prima le cui condizioni sono vere.
+    /// Evaluated in order: the first one whose conditions are all true fires.
     pub transitions: Vec<TransitionDef>,
 }
 
@@ -238,9 +238,9 @@ impl Default for LayerDef {
 pub struct StateDef {
     pub name: String,
     pub motion: Motion,
-    /// Velocità dello stato (moltiplica quella delle clip).
+    /// Speed of the state (multiplies that of the clips).
     pub speed: f32,
-    /// Parametro `Float` che moltiplica la velocità (vuoto: nessuno).
+    /// `Float` parameter that multiplies the speed (empty: none).
     pub speed_param: String,
 }
 
@@ -250,20 +250,20 @@ impl Default for StateDef {
     }
 }
 
-/// Cosa suona uno stato.
+/// What a state plays.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Motion {
     Clip(String),
-    /// Clip disposte su un asse: pesa le due vicine al valore del parametro.
-    /// Le clip in loop restano in fase (stessa frazione del ciclo).
+    /// Clips laid out on an axis: weighs the two nearest to the parameter value.
+    /// Looping clips stay in phase (same fraction of the cycle).
     BlendSpace1D { param: String, points: Vec<(f32, String)> },
-    /// Clip su un piano: triangolazione di Delaunay e pesi baricentrici; fuori
-    /// dal piano coperto vale il punto del bordo più vicino.
+    /// Clips on a plane: Delaunay triangulation and barycentric weights; outside
+    /// the covered plane the nearest point of the border applies.
     BlendSpace2D { x: String, y: String, points: Vec<((f32, f32), String)> },
 }
 
 impl Motion {
-    /// Le clip usate, in ordine.
+    /// The clips used, in order.
     pub fn clips(&self) -> Vec<&str> {
         match self {
             Self::Clip(clip) => vec![clip.as_str()],
@@ -272,7 +272,7 @@ impl Motion {
         }
     }
 
-    /// I parametri letti.
+    /// The parameters read.
     pub fn params(&self) -> Vec<&str> {
         match self {
             Self::Clip(_) => Vec::new(),
@@ -293,15 +293,15 @@ impl Motion {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TransitionDef {
-    /// Stato di partenza, o [`ANY_STATE`].
+    /// Starting state, or [`ANY_STATE`].
     pub from: String,
     pub to: String,
-    /// Tutte vere. Vuote con `exit_time`: si passa a fine stato.
+    /// All true. Empty with `exit_time`: it passes at the end of the state.
     pub when: Vec<Condition>,
-    /// Frazione del ciclo dello stato di partenza (0–1) prima della quale la
-    /// transizione non scatta.
+    /// Fraction of the cycle of the starting state (0–1) before which the
+    /// transition does not fire.
     pub exit_time: Option<f32>,
-    /// Secondi di dissolvenza incrociata.
+    /// Seconds of cross-fade.
     pub duration: f32,
 }
 
@@ -323,7 +323,7 @@ pub enum Test {
     IsFalse,
     Greater(f32),
     Less(f32),
-    /// Un `Trigger` acceso in questo aggiornamento (lo consuma).
+    /// A `Trigger` set in this update (it consumes it).
     Triggered,
 }
 
@@ -336,7 +336,7 @@ impl AnimGraphDef {
         self.clips.iter().find(|c| c.name == name)
     }
 
-    /// I glTF del Content usati (modello e sorgenti delle clip), senza doppioni.
+    /// The glTFs in the Content in use (model and clip sources), without duplicates.
     pub fn dependencies(&self) -> Vec<String> {
         let mut out = BTreeSet::new();
         if !self.model.is_empty() {
@@ -350,8 +350,8 @@ impl AnimGraphDef {
         out.into_iter().collect()
     }
 
-    /// Gli errori della definizione (nomi sbagliati, valori fuori posto). Una
-    /// definizione con errori non si usa: resta quella di prima.
+    /// The errors of the definition (wrong names, misplaced values). A
+    /// definition with errors is not used: the previous one stays.
     pub fn validate(&self) -> Vec<String> {
         let mut errors = Vec::new();
         let mut seen = BTreeSet::new();
@@ -472,9 +472,9 @@ impl AnimGraphDef {
     }
 }
 
-/// Le stringhe tra virgolette che finiscono in `.glb`/`.gltf` (prima di un
-/// eventuale `#`): le dipendenze di un `.oxanim` per chi non vuole leggere il
-/// RON (il database degli asset).
+/// The quoted strings that end in `.glb`/`.gltf` (before an optional `#`):
+/// the dependencies of an `.oxanim` for those who do not want to read the
+/// RON (the asset database).
 pub fn scan_dependencies(text: &str) -> Vec<String> {
     let mut out = BTreeSet::new();
     for (index, part) in text.split('"').enumerate() {
@@ -500,7 +500,7 @@ pub struct EntityRef {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GraphRef {
-    /// Percorso del `.oxanim` nel Content.
+    /// Path of the `.oxanim` in the Content.
     pub path: String,
 }
 
@@ -508,7 +508,7 @@ pub struct GraphRef {
 pub struct SetParam {
     pub entity: u64,
     pub name: String,
-    /// Numero per i `Float`, booleano per `Bool` e `Trigger` (true lo accende).
+    /// Number for `Float`, boolean for `Bool` and `Trigger` (true sets it).
     pub value: serde_json::Value,
 }
 
@@ -528,18 +528,18 @@ pub struct AnimatorRow {
     pub entity: u64,
     pub name: String,
     pub graph: String,
-    /// Stato corrente di ogni layer.
+    /// Current state of each layer.
     pub states: Vec<String>,
     pub error: Option<String>,
 }
 
-/// Lo stato di un'entità animata (pannello Animation, anteprima).
+/// The state of an animated entity (Animation panel, preview).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AnimatorState {
     pub entity: u64,
     pub name: String,
     pub graph: String,
-    /// Il grafo è pronto (definizione, modello e clip caricati).
+    /// The graph is ready (definition, model and clips loaded).
     pub ready: bool,
     pub error: Option<String>,
     pub paused: bool,
@@ -547,9 +547,9 @@ pub struct AnimatorState {
     pub root_motion: String,
     pub params: Vec<ParamState>,
     pub layers: Vec<LayerState>,
-    /// Ultimi eventi (notify), i più recenti in fondo.
+    /// Latest events (notifies), the most recent last.
     pub events: Vec<String>,
-    /// Spostamento del root motion nell'ultimo aggiornamento (m/s, mondo).
+    /// Root motion displacement in the last update (m/s, world).
     pub root_velocity: [f32; 3],
 }
 
@@ -565,16 +565,16 @@ pub struct ParamState {
 pub struct LayerState {
     pub name: String,
     pub mode: String,
-    /// Peso effettivo (dopo parametro e dissolvenza).
+    /// Effective weight (after parameter and fade).
     pub weight: f32,
     pub state: String,
-    /// Secondi nello stato corrente.
+    /// Seconds in the current state.
     pub state_time: f32,
-    /// Frazione del ciclo dello stato corrente.
+    /// Fraction of the cycle of the current state.
     pub normalized_time: f32,
-    /// Stati in dissolvenza (uscita), con il loro peso.
+    /// States fading out, with their weight.
     pub fading: Vec<(String, f32)>,
-    /// Le clip che contribuiscono: nome, peso, tempo, durata.
+    /// The contributing clips: name, weight, time, duration.
     pub clips: Vec<ClipState>,
 }
 
@@ -586,17 +586,17 @@ pub struct ClipState {
     pub duration: f32,
 }
 
-/// Risposta di [`methods::GRAPH`].
+/// Response of [`methods::GRAPH`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GraphInfo {
     pub path: String,
-    /// `None` se il file non si legge come RON.
+    /// `None` if the file cannot be read as RON.
     pub graph: Option<AnimGraphDef>,
-    /// Errori di lettura, di validazione e di caricamento delle clip.
+    /// Errors of reading, validation and clip loading.
     pub errors: Vec<String>,
     pub ready: bool,
     pub clips: Vec<ClipInfo>,
-    /// Le ossa del modello, in ordine di gerarchia (nome, indice del genitore).
+    /// The bones of the model, in hierarchy order (name, index of the parent).
     pub bones: Vec<(String, Option<usize>)>,
 }
 
@@ -608,56 +608,56 @@ pub struct ClipInfo {
     pub looping: bool,
     pub root_motion: bool,
     pub retargeted: bool,
-    /// Distanza percorsa dall'osso radice in un ciclo (m), se c'è.
+    /// Distance covered by the root bone in one cycle (m), if any.
     pub root_distance: f32,
     pub events: Vec<EventDef>,
 }
 
-/// Parametri di [`methods::PREVIEW_OPEN`]: un `.oxanim`, oppure un glTF da
-/// cui suonare le clip così come sono.
+/// Parameters of [`methods::PREVIEW_OPEN`]: an `.oxanim`, or a glTF whose
+/// clips are played as they are.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PreviewOpen {
     pub graph: Option<String>,
     pub model: Option<String>,
-    /// Larghezza e altezza dell'immagine in pixel (default 960×600).
+    /// Width and height of the image in pixels (default 960×600).
     pub size: Option<[u32; 2]>,
 }
 
-/// Parametri di [`methods::PREVIEW_SET`]; i campi assenti restano com'erano.
+/// Parameters of [`methods::PREVIEW_SET`]; absent fields stay as they were.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PreviewControl {
-    /// Suona solo questa clip (scavalca la macchina a stati). Stringa vuota:
-    /// torna alla macchina a stati.
+    /// Plays only this clip (overrides the state machine). Empty string:
+    /// back to the state machine.
     pub clip: Option<String>,
     pub playing: Option<bool>,
     pub looping: Option<bool>,
-    /// Porta la clip a questo secondo (e la mette in pausa).
+    /// Takes the clip to this second (and pauses it).
     pub time: Option<f32>,
     pub speed: Option<f32>,
     pub params: BTreeMap<String, serde_json::Value>,
-    /// Inquadratura: gradi intorno al personaggio, gradi dall'orizzonte, metri.
+    /// Framing: degrees around the character, degrees from the horizon, metres.
     pub orbit: Option<[f32; 3]>,
-    /// Il personaggio resta fermo nello studio anche con il root motion.
+    /// The character stays still in the studio even with root motion.
     pub in_place: Option<bool>,
-    /// Ricomincia (macchina a stati dallo stato iniziale, clip da 0).
+    /// Restarts (state machine from the initial state, clips from 0).
     pub restart: bool,
-    /// Nuova dimensione dell'immagine in pixel.
+    /// New size of the image in pixels.
     pub size: Option<[u32; 2]>,
     pub show: Option<PreviewShow>,
-    /// L'osso da evidenziare. Stringa vuota: nessuno.
+    /// The bone to highlight. Empty string: none.
     pub bone: Option<String>,
 }
 
-/// Che cosa si vede nell'anteprima (menu Show).
+/// What is shown in the preview (Show menu).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct PreviewShow {
     pub mesh: bool,
     pub skeleton: bool,
     pub bone_names: bool,
-    /// Il percorso del root motion della clip.
+    /// The root motion path of the clip.
     pub root_motion: bool,
 }
 
@@ -667,16 +667,16 @@ impl Default for PreviewShow {
     }
 }
 
-/// Risposta di [`methods::PREVIEW_FRAME`].
+/// Response of [`methods::PREVIEW_FRAME`].
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PreviewFrame {
     pub open: bool,
-    /// Numero dell'immagine: cambia solo quando ne arriva una nuova.
+    /// Number of the image: changes only when a new one arrives.
     pub frame: u64,
     pub width: u32,
     pub height: u32,
-    /// Il blocco con l'immagine BGRA, da leggere con [`crate::shared_image::read`]
-    /// (vuoto finché la prima non è pronta).
+    /// The block with the BGRA image, to be read with [`crate::shared_image::read`]
+    /// (empty until the first one is ready).
     pub shared: String,
     pub show: PreviewShow,
     pub bone: Option<String>,
@@ -694,13 +694,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dipendenze_dal_testo() {
+    fn dependencies_from_text() {
         let text = r#"(model: "a/b.glb", clips: [(name: "x", source: "c/d.gltf#Walk"), (name: "y", source: "a/b.glb#2")], foo: "e.png")"#;
         assert_eq!(scan_dependencies(text), vec!["a/b.glb".to_owned(), "c/d.gltf".to_owned()]);
     }
 
     #[test]
-    fn validazione_trova_i_nomi_sbagliati() {
+    fn validation_finds_the_wrong_names() {
         let def = AnimGraphDef {
             model: "m.glb".into(),
             parameters: vec![ParamDef { name: "speed".into(), default: ParamValue::Float(0.0) }],

@@ -1,5 +1,5 @@
-//! Il cielo come entità del livello ([`Sky`]), come l'attore di Ultra Dynamic
-//! Sky in Unreal: ora del giorno e meteo in un posto solo.
+//! The sky as an entity of the level ([`Sky`]), like the Ultra Dynamic
+//! Sky actor in Unreal: time of day and weather in a single place.
 //!
 //! - **Sun**: the hour, the day of the year and the latitude give where the sun
 //!   is (declination and hour angle, a simple ephemeris); the sun of the scene
@@ -7,19 +7,19 @@
 //!   day and off below the horizon. North is +X (forward), east +Y (right):
 //!   `north` turns the path of the sun around the level, positive from +X
 //!   towards +Y.
-//! - **Tempo**: con `day_length_minutes` > 0 l'ora avanza col tempo del gioco
-//!   (fermo quando il gioco è in pausa, quindi anche nell'editor fuori da Play).
-//! - **Meteo**: un preset ([`Weather`]) decide copertura delle nuvole e nebbia
-//!   in più; cambiare preset sfuma in `weather_transition` secondi.
-//! - **Strato**: il cielo non scrive nelle [`RenderSettings`] della scena. Ne
-//!   calcola uno strato ([`SkyLayer`]) che si mette sopra le impostazioni
-//!   risolte di ogni camera ([`layered`]): cielo fisico acceso, nuvole e
-//!   nebbia d'altezza col meteo; il resto (forma delle nuvole, colori,
-//!   post-processing) resta quello delle Render Settings.
-//! - **Esposizione**: con `auto_exposure` (acceso di default) l'esposizione
-//!   segue il sole come farebbe un fotografo: da esterno di giorno, più aperta
-//!   al tramonto e di notte, un po' più aperta col cielo coperto. Senza, vale
-//!   quella delle Render Settings.
+//! - **Time**: with `day_length_minutes` > 0 the hour advances with the game time
+//!   (still when the game is paused, so also in the editor outside Play).
+//! - **Weather**: a preset ([`Weather`]) decides cloud coverage and extra
+//!   fog; changing preset fades over `weather_transition` seconds.
+//! - **Layer**: the sky does not write into the scene's [`RenderSettings`]. It
+//!   computes a layer ([`SkyLayer`]) that is put over the resolved
+//!   settings of each camera ([`layered`]): physical sky on, clouds and
+//!   height fog with the weather; the rest (shape of the clouds, colors,
+//!   post-processing) stays that of the Render Settings.
+//! - **Exposure**: with `auto_exposure` (on by default) the exposure
+//!   follows the sun as a photographer would: as outdoors by day, more open
+//!   at sunset and at night, a little more open with an overcast sky. Without it, the one of
+//!   the Render Settings applies.
 
 use std::borrow::Cow;
 
@@ -29,31 +29,31 @@ use bevy::prelude::*;
 use crate::axes::{FORWARD, RIGHT, UP, look};
 use crate::settings::{ExposureMode, RenderInternal, RenderSettings, SkyMode};
 
-/// Il cielo del livello: ora del giorno, posizione del sole e meteo. Uno per
-/// livello; se ce ne sono di più vale il primo.
+/// The sky of the level: time of day, sun position and weather. One per
+/// level; if there are more, the first one applies.
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Component, Default, Clone, PartialEq)]
 pub struct Sky {
-    /// Ora del giorno, da 0 a 24 (14,5 = le due e mezza del pomeriggio).
+    /// Time of day, from 0 to 24 (14.5 = half past two in the afternoon).
     pub time_of_day: f32,
-    /// Quanti minuti reali dura un giorno intero mentre si gioca (0 = l'ora
-    /// resta ferma).
+    /// How many real minutes a whole day lasts while playing (0 = the hour
+    /// stays still).
     pub day_length_minutes: f32,
-    /// Latitudine del luogo, in gradi (positiva a nord): quanto sale il sole.
+    /// Latitude of the place, in degrees (positive to the north): how high the sun rises.
     pub latitude: f32,
-    /// Giorno dell'anno, da 1 a 365: d'estate il sole sale di più.
+    /// Day of the year, from 1 to 365: in summer the sun rises higher.
     pub day_of_year: f32,
     /// Where north is, in degrees around the vertical axis: 0 = +X (forward),
     /// 90 = +Y (right).
     pub north: f32,
-    /// Luce del sole alto nel cielo, in lux.
+    /// Light of the sun high in the sky, in lux.
     pub sun_illuminance: f32,
-    /// Il tempo che fa.
+    /// The weather.
     pub weather: Weather,
-    /// Quanti secondi servono per passare da un meteo all'altro.
+    /// How many seconds it takes to go from one weather to another.
     pub weather_transition: f32,
-    /// L'esposizione segue il sole (giorno, tramonto, notte) invece di
-    /// quella delle Render Settings.
+    /// The exposure follows the sun (day, sunset, night) instead of
+    /// that of the Render Settings.
     #[reflect(default = "default_true")]
     pub auto_exposure: bool,
 }
@@ -67,7 +67,7 @@ impl Default for Sky {
         Self {
             time_of_day: 14.0,
             day_length_minutes: 0.0,
-            // Le Canarie.
+            // The Canary Islands.
             latitude: 28.0,
             day_of_year: 172.0,
             north: 0.0,
@@ -79,29 +79,29 @@ impl Default for Sky {
     }
 }
 
-/// I preset del meteo.
+/// The weather presets.
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[reflect(Default, Clone, PartialEq)]
 pub enum Weather {
-    /// Sereno: niente nuvole.
+    /// Clear: no clouds.
     Clear,
-    /// Qualche cumulo.
+    /// A few cumulus.
     #[default]
     PartlyCloudy,
-    /// Nuvoloso: metà cielo coperto.
+    /// Cloudy: half the sky covered.
     Cloudy,
-    /// Coperto: quasi tutto il cielo, luce piatta.
+    /// Overcast: almost all the sky, flat light.
     Overcast,
-    /// Nebbia bassa sotto un cielo nuvoloso.
+    /// Low fog under a cloudy sky.
     Foggy,
 }
 
-/// I valori che il meteo decide, quelli che sfumano da un preset all'altro.
+/// The values the weather decides, those that fade from one preset to another.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct WeatherValues {
-    /// Copertura delle nuvole (0 = sereno).
+    /// Cloud coverage (0 = clear).
     pub cloud_coverage: f32,
-    /// Densità della nebbia d'altezza in più rispetto alla scena.
+    /// Extra height fog density compared with the scene.
     pub fog_density: f32,
 }
 
@@ -128,16 +128,16 @@ impl WeatherValues {
     }
 }
 
-/// Lo strato del cielo sopra le impostazioni di rendering, calcolato ogni
-/// frame dall'entità [`Sky`]; `None` senza cielo nel livello.
+/// The sky layer over the rendering settings, computed every
+/// frame from the [`Sky`] entity; `None` without a sky in the level.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct SkyLayer(pub Option<SkyState>);
 
-/// Quello che il cielo impone alle camere in questo momento.
+/// What the sky imposes on the cameras at this moment.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SkyState {
     pub weather: WeatherValues,
-    /// L'esposizione manuale che segue il sole (`None` = quella della scena).
+    /// The manual exposure that follows the sun (`None` = the scene's).
     pub exposure_ev100: Option<f32>,
 }
 
@@ -147,7 +147,7 @@ impl From<WeatherValues> for SkyState {
     }
 }
 
-/// La transizione del meteo in corso.
+/// The weather transition in progress.
 #[derive(Default)]
 pub(crate) struct Transition {
     from: Option<WeatherValues>,
@@ -156,8 +156,8 @@ pub(crate) struct Transition {
     current: Option<WeatherValues>,
 }
 
-/// Lo strato che vale per una camera: nessuno per le viste Unlit e Wireframe
-/// dell'editor, che spengono apposta nuvole, nebbia ed esposizione.
+/// The layer that applies to a camera: none for the editor's Unlit and Wireframe
+/// views, which deliberately turn off clouds, fog and exposure.
 pub fn layer_for<'a>(layer: &'a SkyLayer, style: Option<&crate::view_style::ViewStyle>) -> &'a SkyLayer {
     static NONE: SkyLayer = SkyLayer(None);
     match style {
@@ -166,8 +166,8 @@ pub fn layer_for<'a>(layer: &'a SkyLayer, style: Option<&crate::view_style::View
     }
 }
 
-/// Le impostazioni di una camera con sopra lo strato del cielo. Senza
-/// impostazioni né cielo: `None` (la camera resta come l'ha creata il gioco).
+/// The settings of a camera with the sky layer on top. Without
+/// settings or sky: `None` (the camera stays as the game created it).
 pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option<Cow<'a, RenderSettings>> {
     let Some(state) = layer.0 else { return base.map(Cow::Borrowed) };
     let weather = state.weather;
@@ -191,9 +191,9 @@ pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option
 /// degrees, east on its right (+Y).
 pub fn sun_direction(sky: &Sky) -> Vec3 {
     let latitude = sky.latitude.clamp(-90.0, 90.0).to_radians();
-    // Declinazione del sole: −23,44° al solstizio d'inverno (21 dicembre).
+    // Declination of the sun: −23.44° at the winter solstice (21 December).
     let declination = (-23.44f32).to_radians() * (std::f32::consts::TAU * (sky.day_of_year + 10.0) / 365.0).cos();
-    // Angolo orario: 15° all'ora, zero a mezzogiorno.
+    // Hour angle: 15° per hour, zero at noon.
     let hour_angle = ((sky.time_of_day.rem_euclid(24.0) - 12.0) * 15.0).to_radians();
     let sin_elevation = latitude.sin() * declination.sin() + latitude.cos() * declination.cos() * hour_angle.cos();
     let elevation = sin_elevation.clamp(-1.0, 1.0).asin();
@@ -205,16 +205,16 @@ pub fn sun_direction(sky: &Sky) -> Vec3 {
     (north * elevation.cos() * azimuth.cos() + east * elevation.cos() * azimuth.sin() + UP * elevation.sin()).normalize()
 }
 
-/// Quanto del sole resta acceso: pieno sopra l'orizzonte, spento poco sotto
-/// (l'atmosfera già lo arrossa e lo scurisce al tramonto).
+/// How much of the sun stays on: full above the horizon, off a little below
+/// (the atmosphere already reddens and darkens it at sunset).
 pub fn sun_visibility(direction: Vec3) -> f32 {
     let t = ((direction.z + 0.02) / 0.06).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// L'esposizione (EV100) per il sole in `direction`: 14,5 col sole alto a
-/// 100 000 lux (la regola del "sunny 16"), 11 sull'orizzonte, 5 a notte
-/// fonda; un sole più debole o le nuvole aprono un po'.
+/// The exposure (EV100) for the sun in `direction`: 14.5 with the sun high at
+/// 100 000 lux (the "sunny 16" rule), 11 on the horizon, 5 in the dead of
+/// night; a weaker sun or the clouds open it a little.
 pub fn daylight_ev100(direction: Vec3, sun_illuminance: f32, cloud_coverage: f32) -> f32 {
     const CURVE: [(f32, f32); 5] = [(-12.0, 5.0), (-6.0, 8.0), (0.0, 11.0), (15.0, 14.0), (35.0, 14.5)];
     let elevation = direction.z.clamp(-1.0, 1.0).asin().to_degrees();
@@ -238,7 +238,7 @@ impl Plugin for SkyPlugin {
     }
 }
 
-/// Con un giorno di durata finita, l'ora avanza col tempo del gioco.
+/// With a day of finite length, the hour advances with the game time.
 fn advance_time(time: Res<Time<Virtual>>, mut skies: Query<&mut Sky>) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
@@ -252,7 +252,7 @@ fn advance_time(time: Res<Time<Virtual>>, mut skies: Query<&mut Sky>) {
     }
 }
 
-/// Il sole e lo strato del meteo dal cielo del livello.
+/// The sun and the weather layer from the level's sky.
 #[allow(clippy::type_complexity)]
 pub(crate) fn update_sky(
     time: Res<Time<Virtual>>,
@@ -271,8 +271,8 @@ pub(crate) fn update_sky(
         return;
     };
 
-    // Il meteo: dal valore di adesso al preset nuovo. Fermo il gioco (editor
-    // fuori da Play) il cambio è immediato.
+    // The weather: from the current value to the new preset. With the game stopped (editor
+    // outside Play) the change is immediate.
     if transition.to != Some(sky.weather) {
         transition.from = transition.current;
         transition.to = Some(sky.weather);
@@ -295,7 +295,7 @@ pub(crate) fn update_sky(
         layer.0 = Some(state);
     }
 
-    // Il sole: quello già scelto, o la luce direzionale più intensa.
+    // The sun: the one already chosen, or the most intense directional light.
     if sun.is_none_or(|entity| lights.get(entity).is_err()) {
         *sun = lights.iter().max_by(|a, b| a.1.illuminance.total_cmp(&b.1.illuminance)).map(|(entity, ..)| entity);
     }
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn lo_strato_accende_cielo_nuvole_e_nebbia_senza_toccare_il_resto() {
+    fn layer_turns_on_sky_clouds_and_fog_without_touching_the_rest() {
         let mut base = RenderSettings::default();
         base.clouds.bottom_altitude = 2222.0;
         base.bloom.enabled = true;
@@ -359,7 +359,7 @@ mod tests {
         assert!(s.clouds.enabled && s.height_fog.enabled);
         assert_eq!(s.clouds.bottom_altitude, 2222.0);
         assert!(s.bloom.enabled);
-        // Sereno: niente nuvole; senza cielo le impostazioni passano come sono.
+        // Clear: no clouds; without a sky the settings pass as they are.
         let clear = layered(Some(&base), &SkyLayer(Some(Weather::Clear.values().into()))).unwrap();
         assert!(!clear.clouds.enabled && !clear.height_fog.enabled);
         assert!(matches!(layered(Some(&base), &SkyLayer(None)), Some(Cow::Borrowed(_))));
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn l_esposizione_segue_il_sole() {
+    fn exposure_follows_the_sun() {
         let noon = daylight_ev100(UP, 100_000.0, 0.0);
         let sunset = daylight_ev100(Vec3::new(1.0, 0.0, 0.0), 100_000.0, 0.0);
         let night = daylight_ev100(DOWN, 100_000.0, 0.0);
@@ -382,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn i_sistemi_hanno_accessi_compatibili() {
+    fn systems_have_compatible_access() {
         let mut world = World::new();
         let mut system = IntoSystem::into_system(update_sky);
         system.initialize(&mut world);

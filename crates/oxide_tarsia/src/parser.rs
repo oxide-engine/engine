@@ -1,4 +1,4 @@
-//! Parser a discesa ricorsiva + Pratt con error recovery per Tarsia (`.ox`).
+//! Recursive-descent + Pratt parser with error recovery for Tarsia (`.ox`).
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
@@ -115,7 +115,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Estrae gli eventuali doc-comment `///` immediatamente precedenti allo byte `target_start`.
+    /// Extracts any `///` doc comments immediately preceding the byte `target_start`.
     fn doc_before(&self, target_start: u32) -> Option<String> {
         let mut docs: Vec<&str> = Vec::new();
         let mut cursor = target_start;
@@ -682,7 +682,7 @@ impl<'a> Parser<'a> {
 
     fn parse_handler(&mut self, doc: Option<String>, start: Span) -> HandlerDecl {
         self.advance(); // on
-        // Accetta sia Ident che keyword `tick` dopo `on`
+        // Accepts both Ident and the `tick` keyword after `on`
         let event = match &self.cur().kind {
             TokenKind::Keyword(Keyword::Tick) => {
                 let span = self.cur().span;
@@ -879,7 +879,7 @@ impl<'a> Parser<'a> {
                 break;
             }
             let stmt = self.parse_stmt();
-            // L'ultima espressione prima di `}` può fungere da valore di ritorno del blocco
+            // The last expression before `}` can act as the return value of the block
             if self.at(&TokenKind::RBrace) {
                 if let Stmt::Expr { expr, .. } = stmt {
                     tail_expr = Some(Box::new(expr));
@@ -1043,7 +1043,7 @@ impl<'a> Parser<'a> {
             };
         }
 
-        // Espressione o assegnazione
+        // Expression or assignment
         let expr = self.parse_expr();
         if let Some(op) = self.peek_assign_op() {
             self.advance();
@@ -1114,8 +1114,8 @@ impl<'a> Parser<'a> {
             self.expect(&TokenKind::Eq, "Expected `=` in `if let`");
             let mut value = self.parse_expr();
             if self.eat(&TokenKind::Comma) {
-                // `if let x = expr, guard_cond { ... }` -> conserviamo guard nella cond combinata solo se serve;
-                // per ora parsiamo eventuale guardia come espressione aggiuntiva
+                // `if let x = expr, guard_cond { ... }` -> we keep the guard in the combined cond only if needed;
+                // for now we parse any guard as an additional expression
                 let guard = self.parse_expr();
                 let s = value.span().merge(guard.span());
                 value = Expr::Binary {
@@ -1298,7 +1298,7 @@ impl<'a> Parser<'a> {
             ForIter::Expr(self.parse_expr())
         };
 
-        // Opzionale `(max: N)` per `sync for` / `race for`
+        // Optional `(max: N)` for `sync for` / `race for`
         if matches!(mode, ForMode::Sync(_) | ForMode::Race(_)) && self.eat(&TokenKind::LParen) {
             if matches!(self.cur().kind, TokenKind::Ident(ref s) if s == "max") {
                 self.advance();

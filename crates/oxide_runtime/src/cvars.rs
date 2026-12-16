@@ -1,9 +1,9 @@
-//! Console variables nel gioco: registro, valori di avvio e metodi BRP.
+//! Console variables in the game: registry, startup values and BRP methods.
 //!
-//! All'avvio entrano, dalla priorità più bassa: `[cvars]` del file di progetto,
-//! `Saved/cvars.toml` del progetto, `--set nome=valore` dalla riga di
-//! comando. Un file rotto, un nome sconosciuto o un valore sbagliato finiscono
-//! nel log: il gioco parte comunque. Vedi `docs/console-variables.md`.
+//! At startup these come in, from the lowest priority: `[cvars]` of the project file,
+//! `Saved/cvars.toml` of the project, `--set name=value` from the command
+//! line. A broken file, an unknown name or a wrong value end up
+//! in the log: the game starts anyway. See `docs/console-variables.md`.
 
 use crate::assets::{PACK_ARG, PROJECT_ARG};
 use bevy::prelude::*;
@@ -24,18 +24,18 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::RESET, reset_method)
 }
 
-/// Dove sta `Saved/cvars.toml`, se il gioco gira dentro un progetto.
+/// Where `Saved/cvars.toml` is, if the game runs inside a project.
 #[derive(Resource, Default, Clone)]
 pub struct CvarFiles {
     pub user: Option<PathBuf>,
 }
 
-/// Il registro, i valori di avvio e le variabili del motore.
+/// The registry, the startup values and the engine's variables.
 pub(crate) struct CvarGluePlugin;
 
 impl Plugin for CvarGluePlugin {
     fn build(&self, app: &mut App) {
-        // Anche Tarsia lo aggiunge se manca: chi arriva prima lo crea.
+        // Tarsia adds it too if it is missing: whoever comes first creates it.
         if !app.is_plugin_added::<CvarPlugin>() {
             app.add_plugins(CvarPlugin);
         }
@@ -52,8 +52,8 @@ impl Plugin for CvarGluePlugin {
     }
 
     fn finish(&self, app: &mut App) {
-        // Dopo il `build` di tutti i plugin: le risorse esistono e hanno già
-        // i valori degli argomenti propri (per esempio `--oxide-patina-hardware-rt`).
+        // After the `build` of all the plugins: the resources exist and already have
+        // the values of their own arguments (for example `--oxide-patina-hardware-rt`).
         #[cfg(feature = "render")]
         if app.world().contains_resource::<oxide_render::patina::PatinaSettings>() {
             use oxide_cvar::CvarAppExt;
@@ -64,14 +64,14 @@ impl Plugin for CvarGluePlugin {
     }
 }
 
-/// Le variabili DEV valgono ovunque tranne che nelle build Shipping (profilo
-/// `dist`, che `oxide_build` passa come `OXIDE_PROFILE`).
+/// DEV variables apply everywhere except in Shipping builds (profile
+/// `dist`, which `oxide_build` passes as `OXIDE_PROFILE`).
 fn dev_allowed(profile: Option<&str>) -> bool {
     profile != Some("dist")
 }
 
-/// Valori di avvio: `[cvars]` del progetto, `Saved/cvars.toml`, `--set`.
-/// Ogni problema finisce nel log; niente blocca l'avvio.
+/// Startup values: `[cvars]` of the project, `Saved/cvars.toml`, `--set`.
+/// Every problem ends up in the log; nothing blocks the start.
 pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, args: Vec<String>) {
     let mut startup = Vec::new();
     if let Some(project) = project {
@@ -93,9 +93,9 @@ pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, 
     }
 }
 
-/// La radice del progetto: `--oxide-project`, `OXIDE_PROJECT` (l'editor lo
-/// imposta) o la cartella corrente. Il gioco distribuito (archivio `.oxpak`)
-/// non ha un progetto.
+/// The project root: `--oxide-project`, `OXIDE_PROJECT` (the editor
+/// sets it) or the current folder. The shipped game (`.oxpak` archive)
+/// has no project.
 pub(crate) fn project_root(args: &[String]) -> Option<PathBuf> {
     let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(PathBuf::from);
     if arg(PACK_ARG).is_some() {
@@ -146,9 +146,9 @@ fn set_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let user = if save { Some(user_file(world)?) } else { None };
     let mut report = set_cvar(world, &name, &value, source).map_err(|err| internal_error(err.to_string()))?;
     if save {
-        // Salvare vuol dire "da ora vale questo": i valori di questa sessione
-        // (runtime e riga di comando) non devono coprirlo. Il valore è già
-        // passato dal controllo, quindi toglierli non perde niente di valido.
+        // Saving means "from now on this holds": the values of this session
+        // (runtime and command line) must not cover it. The value has already
+        // passed the check, so removing them loses nothing valid.
         for layer in [CvarSource::Runtime, CvarSource::CommandLine] {
             report.applied = reset_cvar(world, &name, layer).map_err(|err| internal_error(err.to_string()))?;
         }
@@ -210,13 +210,13 @@ mod tests {
 
     #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
     #[reflect(Resource)]
-    struct Prova {
+    struct Sample {
         #[reflect(@CvarHelp("Test switch."))]
         enabled: bool,
         scale: f32,
     }
 
-    impl Default for Prova {
+    impl Default for Sample {
         fn default() -> Self {
             Self { enabled: true, scale: 1.0 }
         }
@@ -232,7 +232,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(CvarPlugin);
         load_startup_values(app.world_mut(), project, args.iter().map(|a| a.to_string()).collect());
-        app.register_cvars::<Prova>("t");
+        app.register_cvars::<Sample>("t");
         app
     }
 
@@ -246,8 +246,8 @@ enabled = false").unwrap();
         std::fs::write(project.user_cvars_file(), "\"t.scale\" = 3.0
 ").unwrap();
         let app = app(Some(&project), &["--set", "t.enabled=1"]);
-        let prova = app.world().resource::<Prova>();
-        assert_eq!(*prova, Prova { enabled: true, scale: 3.0 });
+        let sample = app.world().resource::<Sample>();
+        assert_eq!(*sample, Sample { enabled: true, scale: 3.0 });
         assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::User);
         assert_eq!(cvar_info(app.world(), "t.enabled").unwrap().source, CvarSource::CommandLine);
         std::fs::remove_dir_all(&project.root).unwrap();
@@ -262,7 +262,7 @@ enabled = false").unwrap();
         std::fs::write(project.user_cvars_file(), "this is not = = toml").unwrap();
         let mut app = app(Some(&project), &["--set", "t.enabled=maybe", "--set", "x.y=1"]);
         app.update();
-        assert_eq!(*app.world().resource::<Prova>(), Prova::default());
+        assert_eq!(*app.world().resource::<Sample>(), Sample::default());
         std::fs::remove_dir_all(&project.root).unwrap();
     }
 
@@ -278,18 +278,18 @@ enabled = false").unwrap();
 
         let report = world.run_system_once_with(set_method, Some(json!({ "name": "t.enabled", "value": false }))).unwrap().unwrap();
         assert_eq!(report["value"], "0");
-        assert!(!world.resource::<Prova>().enabled);
+        assert!(!world.resource::<Sample>().enabled);
 
-        // Salvare scavalca il valore della riga di comando e scrive il file.
+        // Saving overrides the command-line value and writes the file.
         let report = world.run_system_once_with(set_method, Some(json!({ "name": "t.scale", "value": "2", "save": true }))).unwrap().unwrap();
         assert_eq!(report["applied"]["when"], "now");
-        assert_eq!(world.resource::<Prova>().scale, 2.0);
+        assert_eq!(world.resource::<Sample>().scale, 2.0);
         let saved = std::fs::read_to_string(project.user_cvars_file()).unwrap();
         assert!(saved.contains("\"t.scale\" = 2.0"), "{saved}");
 
         let info = world.run_system_once_with(reset_method, Some(json!({ "name": "t.scale", "save": true }))).unwrap().unwrap();
         assert_eq!(info["source"], "default");
-        assert_eq!(world.resource::<Prova>().scale, 1.0);
+        assert_eq!(world.resource::<Sample>().scale, 1.0);
         assert!(!std::fs::read_to_string(project.user_cvars_file()).unwrap().contains("t.scale"));
 
         let err = world.run_system_once_with(get_method, Some(json!({ "name": "t.nope" }))).unwrap().unwrap_err();
@@ -302,7 +302,7 @@ enabled = false").unwrap();
         let mut app = app(None, &[]);
         let result = app.world_mut().run_system_once_with(set_method, Some(json!({ "name": "t.scale", "value": 2, "save": true }))).unwrap();
         assert!(result.is_err());
-        assert_eq!(app.world().resource::<Prova>().scale, 1.0);
+        assert_eq!(app.world().resource::<Sample>().scale, 1.0);
     }
 
     #[test]

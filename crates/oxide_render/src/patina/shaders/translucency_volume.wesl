@@ -1,8 +1,8 @@
-// Volume di luce indiretta per traslucidi e nebbia (cap. 09 §4), semplificato:
-// un thread per froxel, 9 raggi (ottaedro equi-area 3×3 con jitter) contro il
-// global SDF fino alla consegna alla radiance cache opaca, poi la cache, poi il
-// resto del raggio o il cielo. Si salvano la radianza media (rgb) e la banda 1
-// della luminanza (xyz), con l'accumulo temporale riproiettato (storia 0,9).
+// Indirect light volume for translucents and fog (ch. 09 §4), simplified:
+// one thread per froxel, 9 rays (3×3 equal-area octahedron with jitter) against the
+// global SDF up to the handoff to the opaque radiance cache, then the cache, then the
+// rest of the ray or the sky. The average radiance (rgb) and band 1 of the
+// luminance (xyz) are stored, with the reprojected temporal accumulation (history 0.9).
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{trace_global_sdf, shade_global_hit};
@@ -41,7 +41,7 @@ fn halton(index: u32, base: u32) -> f32 {
     return r;
 }
 
-// Radianza pre-esposta lungo un raggio del froxel.
+// Pre-exposed radiance along a ray of the froxel.
 fn froxel_ray(p: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
     let level = radiance_cache_level(p);
     var max_distance = params.values.y;
@@ -54,8 +54,8 @@ fn froxel_ray(p: vec3<f32>, dir: vec3<f32>) -> vec3<f32> {
         return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
     }
     if level >= 0 {
-        // La cache opaca non è marcata dai froxel: si usa solo se gli otto
-        // probe ci sono quasi tutti (la variante "verifica" di §2.4).
+        // The opaque cache is not marked by the froxels: it is used only if almost
+        // all eight probes are there (the "verify" variant of §2.4).
         let cached = sample_radiance_cache(level, p, dir);
         if cached.w > 0.9 {
             return cached.rgb;
@@ -76,8 +76,8 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let frame = params.info.x;
-    // Visibilità: la profondità della scena al centro del froxel, con una slice
-    // di margine per il footprint trilineare (§4.2).
+    // Visibility: the scene depth at the centre of the froxel, with one slice
+    // of margin for the trilinear footprint (§4.2).
     let screen = vec2<f32>(textureDimensions(depth_buffer));
     let center_uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(grid.xy);
     let center_pixel = vec2<i32>(min(center_uv * screen, screen - 1.0));
@@ -90,12 +90,12 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     var traced = false;
     if min_depth < scene_depth {
         traced = true;
-        // Jitter di posizione (Halton 2, 3, 5) e di direzione (§4.3).
+        // Position jitter (Halton 2, 3, 5) and direction jitter (§4.3).
         let j = frame % 1024u + 1u;
         let jitter = vec3(halton(j, 2u), halton(j, 3u), halton(j, 5u));
         let uv = (vec2<f32>(id.xy) + jitter.xy) / vec2<f32>(grid.xy);
         var depth = froxel_depth(params, f32(id.z) + jitter.z);
-        // Davanti alla superficie se il campione le sta appena dietro.
+        // In front of the surface if the sample is just behind it.
         let thickness = froxel_depth(params, f32(id.z) + 1.0) - froxel_depth(params, f32(id.z));
         if depth > scene_depth && depth - scene_depth < thickness {
             depth = max(scene_depth - 0.5 * thickness, 0.05);
@@ -115,7 +115,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
-    // Storia: il centro del froxel riproiettato nella vista del frame prima.
+    // History: the centre of the froxel reprojected into the view of the previous frame.
     let center = froxel_world_position(view, center_uv, froxel_depth(params, f32(id.z) + 0.5));
     let previous_clip = params.previous_clip_from_world * vec4(center, 1.0);
     var alpha = 0.0;

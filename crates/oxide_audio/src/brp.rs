@@ -1,5 +1,5 @@
-//! Metodi BRP dell'audio (`oxide.audio.*`), per l'editor e per le prove.
-//! Nomi e parametri in `oxide_protocol::audio`.
+//! BRP methods of the audio (`oxide.audio.*`), for the editor and for tests.
+//! Names and parameters in `oxide_protocol::audio`.
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -111,7 +111,7 @@ fn no_audio() -> bevy::remote::BrpError {
     internal_error("audio is not enabled in this game")
 }
 
-/// Lo stato completo, letto anche dal pannello Audio Mixer ~10 volte al secondo.
+/// The complete state, also read by the Audio Mixer panel ~10 times per second.
 pub fn audio_state(world: &mut World) -> Option<AudioState> {
     let mixer = world.get_resource::<AudioMixer>()?.clone();
     let listener = world.get_resource::<ListenerState>().cloned().unwrap_or_default();
@@ -152,7 +152,7 @@ pub fn audio_state(world: &mut World) -> Option<AudioState> {
     }
     emitters.sort_by(|a, b| a.name.cmp(&b.name).then(a.entity.cmp(&b.entity)));
     let voices = oneshots + emitters.iter().filter(|e| e.playing).count();
-    // Zittito: mute proprio o di un antenato, oppure solo di un altro bus.
+    // Silenced: own mute or an ancestor's, or solo on another bus.
     let solo_silenced = mixer.config.silenced_by_solo();
     let muted_chain = |name: &str| {
         let mut current = mixer.config.bus(name);
@@ -268,7 +268,7 @@ fn remove_bus(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     let removed = mixer.config.subtree(&request.bus);
     mixer.edit(|config| config.buses.retain(|bus| !removed.contains(&bus.name)));
-    // Gli emitter sui bus tolti suonano su Master.
+    // Emitters on removed buses play on Master.
     to_json(json!({ "removed": removed }))
 }
 
@@ -321,7 +321,7 @@ fn play(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let inner = engine.inner.get();
     inner.next_preview += 1;
     let voice = inner.next_preview;
-    // Come anteprima: la ferma `stop_previews`.
+    // Like a preview: `stop_previews` stops it.
     inner.pending.push((sound, true, 0.0));
     to_json(json!({ "voice": voice }))
 }

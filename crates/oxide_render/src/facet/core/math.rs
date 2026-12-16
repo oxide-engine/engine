@@ -1,8 +1,8 @@
-//! Volumi di contenimento usati dal builder e dalla selezione del LOD.
+//! Bounding volumes used by the builder and by LOD selection.
 
 use glam::Vec3;
 
-/// Sfera di contenimento.
+/// Bounding sphere.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sphere {
     pub center: Vec3,
@@ -14,8 +14,8 @@ impl Sphere {
         Self { center, radius }
     }
 
-    /// Sfera che contiene tutti i punti: centro nel centro del box, raggio
-    /// fino al punto più lontano. Non è minima ma è sempre conservativa.
+    /// Sphere that contains all the points: center at the center of the box,
+    /// radius up to the farthest point. Not minimal but always conservative.
     pub fn from_points(points: impl IntoIterator<Item = Vec3> + Clone) -> Self {
         let aabb = Aabb::from_points(points.clone());
         let center = aabb.center();
@@ -23,8 +23,8 @@ impl Sphere {
         Self { center, radius }
     }
 
-    /// Sfera che contiene tutte le sfere date (invariante I1 della spec:
-    /// la sfera del genitore contiene quelle dei figli).
+    /// Sphere that contains all the given spheres (invariant I1 of the spec:
+    /// the parent's sphere contains those of its children).
     pub fn enclosing(spheres: &[Sphere]) -> Self {
         assert!(!spheres.is_empty());
         if spheres.len() == 1 {
@@ -37,8 +37,8 @@ impl Sphere {
         }
         let center = aabb.center();
         let radius = spheres.iter().map(|s| s.center.distance(center) + s.radius).fold(0.0f32, f32::max);
-        // Il margine relativo assorbe l'arrotondamento: il contenimento deve
-        // valere anche quando lo si verifica in f32.
+        // The relative margin absorbs rounding: containment must hold
+        // even when it is checked in f32.
         Self { center, radius: radius * (1.0 + 1e-6) + f32::EPSILON }
     }
 
@@ -47,7 +47,7 @@ impl Sphere {
     }
 }
 
-/// Box allineato agli assi.
+/// Axis-aligned box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aabb {
     pub min: Vec3,

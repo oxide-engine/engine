@@ -1,14 +1,14 @@
-//! Distance field delle mesh, lato mondo principale: bake in background con
-//! cache su disco ed elenco delle istanze da estrarre nel render world.
+//! Distance field of the meshes, main world side: background bake with
+//! disk cache and list of the instances to extract into the render world.
 //!
-//! Il bake parte la prima volta che una mesh compare in un mondo con almeno una
-//! camera Patina. Il risultato si salva in
-//! `%LOCALAPPDATA%\OxideEngine\patina-cache\<chiave>.psdf`, con la chiave dal
-//! contenuto della mesh: la seconda volta si legge da disco.
+//! The bake starts the first time a mesh appears in a world with at least one
+//! Patina camera. The result is saved in
+//! `%LOCALAPPDATA%\OxideEngine\patina-cache\<key>.psdf`, with the key taken from the
+//! contents of the mesh: the second time it is read from disk.
 //!
-//! La specifica fa il bake all'import; qui avviene al primo uso perché
-//! l'identità delle mesh nel glTF processato non è ancora esposta
-//! dall'import. Vedi `docs/patina.md`.
+//! The specification bakes at import; here it happens on first use because
+//! the identity of the meshes in the processed glTF is not yet exposed
+//! by the import. See `docs/patina.md`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,22 +31,22 @@ use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 use bevy::ecs::system::SystemParam;
 
-/// Stato del distance field di ogni mesh vista finora.
+/// State of the distance field of every mesh seen so far.
 #[derive(Resource, Default)]
 pub struct MeshSdfLibrary {
     entries: HashMap<AssetId<Mesh>, Entry>,
-    /// Cresce quando una mesh diventa pronta: il render world carica le nuove.
+    /// Grows when a mesh becomes ready: the render world loads the new ones.
     pub revision: u64,
 }
 
-/// Un pezzo di una mesh (o la mesh intera): distance field e card.
+/// A chunk of a mesh (or the whole mesh): distance field and cards.
 pub struct ChunkData {
     pub sdf: MeshSdf,
     pub cards: Vec<Card>,
 }
 
 impl ChunkData {
-    /// Le distanze nei brick sono in voxel: basta cambiare le misure del volume.
+    /// The distances in the bricks are in voxels: changing the measures of the volume is enough.
     fn rescale(&mut self, factor: f32) {
         self.sdf.volume_min = self.sdf.volume_min.map(|x| x * factor);
         self.sdf.voxel_size *= factor;
@@ -57,14 +57,14 @@ impl ChunkData {
     }
 }
 
-/// I dati di Patina di una mesh. Le mesh grandi sono divise in pezzi
-/// (`core::chunks`), ognuno un oggetto di Patina; le piccole hanno un pezzo.
+/// The Patina data of a mesh. Large meshes are split into chunks
+/// (`core::chunks`), each one a Patina object; small ones have one chunk.
 pub struct MeshData {
     pub chunks: Vec<ChunkData>,
 }
 
 impl MeshData {
-    /// Le card di tutti i pezzi, nell'ordine in cui le tiene la surface cache.
+    /// The cards of all the chunks, in the order the surface cache keeps them.
     pub fn cards(&self) -> impl Iterator<Item = &Card> {
         self.chunks.iter().flat_map(|c| c.cards.iter())
     }
@@ -73,7 +73,7 @@ impl MeshData {
 enum Entry {
     Baking(std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>),
     Ready(Arc<MeshData>),
-    /// Mesh non adatta (niente triangoli, posizioni non disponibili).
+    /// Unsuitable mesh (no triangles, positions not available).
     Unsupported,
 }
 
@@ -97,17 +97,17 @@ impl MeshSdfLibrary {
     }
 }
 
-/// Le istanze con distance field, copiate nel render world ogni frame.
+/// The instances with a distance field, copied into the render world every frame.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SdfSceneSnapshot {
-    /// Le mesh pronte (condivise, nessuna copia dei dati).
+    /// The ready meshes (shared, no copy of the data).
     pub meshes: Vec<(AssetId<Mesh>, Arc<MeshData>)>,
     pub library_revision: u64,
     pub instances: Vec<SdfInstance>,
-    /// Cambia quando le istanze o le loro trasformazioni cambiano.
+    /// Changes when the instances or their transforms change.
     pub instances_revision: u64,
-    /// Almeno una camera usa Patina.
+    /// At least one camera uses Patina.
     pub active: bool,
 }
 
@@ -124,12 +124,12 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot).chain().after(TransformSystems::Propagate));
 }
 
-/// I materiali della scena, per sapere quali entità sono traslucide.
+/// The materials of the scene, to know which entities are translucent.
 ///
-/// Le superfici traslucide (vetri, decal di sporco) non stanno nella scena della
-/// GI: non scrivono il G-buffer, quindi le loro card restano vuote, e i raggi
-/// che le colpiscono tornano neri. Su Sponza i decal di sporco coprono quasi
-/// tutte le pareti e le rendevano nere.
+/// Translucent surfaces (glass, dirt decals) are not in the GI scene:
+/// they do not write the G-buffer, so their cards stay empty, and the rays
+/// that hit them come back black. On Sponza the dirt decals cover almost
+/// all the walls and made them black.
 #[derive(SystemParam)]
 pub(super) struct SceneMaterials<'w, 's> {
     standard: Res<'w, Assets<StandardMaterial>>,
@@ -147,7 +147,7 @@ pub(super) struct SceneMaterials<'w, 's> {
 }
 
 impl SceneMaterials<'_, '_> {
-    /// `false` anche per i materiali non ancora caricati.
+    /// `false` also for materials not yet loaded.
     pub(super) fn is_translucent(&self, entity: Entity) -> bool {
         let Ok((standard, custom, graph)) = self.handles.get(entity) else { return false };
         let mode = standard
@@ -158,7 +158,7 @@ impl SceneMaterials<'_, '_> {
     }
 }
 
-/// I modi che Bevy disegna nella passata dei traslucidi, senza G-buffer.
+/// The modes Bevy draws in the translucent pass, without a G-buffer.
 fn translucent_mode(mode: AlphaMode) -> bool {
     matches!(mode, AlphaMode::Blend | AlphaMode::Premultiplied | AlphaMode::Add | AlphaMode::Multiply)
 }
@@ -183,9 +183,9 @@ fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
     (indices.len() >= 3).then_some((positions, indices))
 }
 
-/// Quanto è grande in scena un'unità della mesh, quando è molto meno di un metro.
-/// I modelli di Megascans sono in centimetri, con scala 0,01: presa in metri,
-/// un'aloe diventava un edificio di 100 m e da sola riempiva gli atlas.
+/// How big a mesh unit is in the scene, when it is much less than a metre.
+/// Megascans models are in centimetres, with scale 0.01: taken as metres,
+/// an aloe became a 100 m building and alone filled the atlases.
 fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
     let largest = scales.map(|scale| scale.abs().max_element()).fold(0.0, f32::max);
     if largest > 1e-6 && largest < 0.5 { largest } else { 1.0 }
@@ -217,20 +217,20 @@ fn request_bakes(
             library.entries.insert(id, Entry::Unsupported);
             continue;
         };
-        // Doppia faccia (vegetazione): solo le card esterne, come nella specifica.
+        // Two-sided (vegetation): only the outer cards, as in the specification.
         let two_sided = material
             .and_then(|m| materials.get(m.id()))
             .is_some_and(|m| m.double_sided || m.cull_mode.is_none());
         pending.push((id, positions, indices, two_sided));
     }
-    // Prima le mesh piccole: le grandi non devono far aspettare tutta la scena.
+    // Small meshes first: the large ones must not make the whole scene wait.
     pending.sort_by_key(|(_, _, indices, _)| indices.len());
     for (id, positions, indices, two_sided) in pending {
         let unit = meters_per_unit(transforms.iter().filter(|(mesh, _)| mesh.id() == id).map(|(_, t)| t.scale()));
         let (sender, receiver) = std::sync::mpsc::channel();
         bake_pool().spawn(move || {
             let started = std::time::Instant::now();
-            // Pezzi, voxel e card si decidono in metri, poi tornano nelle unità della mesh.
+            // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
             let mut positions = positions;
             if unit != 1.0 {
                 positions.iter_mut().flatten().for_each(|x| *x *= unit);
@@ -260,10 +260,10 @@ fn request_bakes(
     }
 }
 
-/// Distance field e card di un pezzo, dalla cache su disco o calcolati.
-/// `split`: il pezzo viene da una mesh divisa. Quei pezzi sono densi (archi,
-/// colonne e pareti insieme in 4 m): 12 card non bastano a coprirli e i punti
-/// restano fuori dai box delle card, quindi ne prendono fino a 32.
+/// Distance field and cards of a chunk, from the disk cache or computed.
+/// `split`: the chunk comes from a split mesh. Those chunks are dense (arches,
+/// columns and walls together in 4 m): 12 cards are not enough to cover them and the points
+/// stay outside the card boxes, so they take up to 32.
 fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: bool) -> Option<ChunkData> {
     let sdf_settings = MeshSdfSettings::default();
     let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
@@ -294,7 +294,7 @@ fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: b
     Some(ChunkData { sdf, cards })
 }
 
-/// Scrittura atomica nella cache: un gioco chiuso a metà non lascia file rotti.
+/// Atomic write to the cache: a game closed halfway does not leave broken files.
 fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
     let Some(path) = path else { return };
     if let Some(dir) = path.parent() {
@@ -306,9 +306,9 @@ fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
     }
 }
 
-/// Pool di thread dei bake: separato da quelli di Bevy, che servono al frame
-/// (compreso il completamento asincrono degli screenshot) e alla fisica. Metà
-/// dei core, almeno 2.
+/// Thread pool of the bakes: separate from Bevy's, which are needed by the frame
+/// (including the async completion of screenshots) and by physics. Half
+/// of the cores, at least 2.
 fn bake_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
@@ -342,7 +342,7 @@ fn snapshot(
     library: Res<MeshSdfLibrary>,
     mut snapshot: ResMut<SdfSceneSnapshot>,
     cameras: Query<(), With<Patina>>,
-    // Le mesh interne del renderer (anteprima dei materiali) non sono scena.
+    // The internal meshes of the renderer (material preview) are not scene.
     instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility), Without<crate::settings::RenderInternal>>,
     scene_materials: SceneMaterials,
 ) {
@@ -358,9 +358,9 @@ fn snapshot(
         })
         .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
-    // Ordine stabile: l'ordine della query cambia quando un'entità cambia
-    // archetipo (per esempio per il RenderLayers delle catture), e non deve
-    // sembrare una scena nuova.
+    // Stable order: the order of the query changes when an entity changes
+    // archetype (for example because of the RenderLayers of the captures), and it must not
+    // look like a new scene.
     current.sort_unstable_by_key(|instance| instance.entity);
     if current != snapshot.instances {
         snapshot.instances = current;
@@ -395,7 +395,7 @@ mod tests {
         for mode in [AlphaMode::Blend, AlphaMode::Premultiplied, AlphaMode::Add, AlphaMode::Multiply] {
             assert!(translucent_mode(mode), "{mode:?}");
         }
-        // La vegetazione ritagliata scrive il G-buffer: resta nella scena.
+        // Cut-out vegetation writes the G-buffer: it stays in the scene.
         for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::AlphaToCoverage] {
             assert!(!translucent_mode(mode), "{mode:?}");
         }

@@ -1,4 +1,4 @@
-//! Where the binds of a patch write (`docs/live.md`, "Destinazioni").
+//! Where the binds of a patch write (`docs/live.md`, "Destinations").
 //!
 //! A destination is written by name (`Light("Stage Wash").intensity`) and
 //! resolved again every frame, so a patch follows the level that is open:

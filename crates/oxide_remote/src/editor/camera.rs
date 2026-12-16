@@ -15,17 +15,17 @@ pub struct EditorCamera {
     /// Positive upwards.
     pitch: f32,
     speed: f32,
-    /// La rotellina ha cambiato la velocità e l'editor non l'ha ancora letta.
+    /// The wheel changed the speed and the editor has not read it yet.
     speed_changed: bool,
 }
 
 impl EditorCamera {
-    /// La velocità, se la rotellina l'ha cambiata dall'ultima lettura.
+    /// The speed, if the wheel changed it since the last read.
     pub(super) fn take_changed_speed(&mut self) -> Option<f32> {
         std::mem::take(&mut self.speed_changed).then_some(self.speed)
     }
 
-    /// Mette la camera in `place`, senza rollio.
+    /// Puts the camera at `place`, with no roll.
     pub fn look_from(&mut self, transform: &mut Transform, place: Transform) {
         (self.yaw, self.pitch) = angles_of(place.rotation);
         transform.translation = place.translation;
@@ -33,7 +33,7 @@ impl EditorCamera {
     }
 }
 
-/// `oxide.view.camera`: la camera dell'editor torna dov'era.
+/// `oxide.view.camera`: the editor camera goes back to where it was.
 pub(super) fn set(
     In(params): In<Option<serde_json::Value>>,
     mut camera: Query<(&mut Transform, &mut EditorCamera)>,
@@ -45,7 +45,7 @@ pub(super) fn set(
     Ok(serde_json::Value::Null)
 }
 
-/// `oxide.view.camera_speed`: la velocità scelta nella barra del viewport.
+/// `oxide.view.camera_speed`: the speed chosen in the viewport bar.
 pub(super) fn set_speed(In(params): In<Option<serde_json::Value>>, mut camera: Query<&mut EditorCamera>) -> bevy::remote::BrpResult {
     let wanted: CameraSpeed = crate::parse_params(params)?;
     let mut camera = camera.single_mut().map_err(|_| crate::internal_error("editor tools are not active"))?;
@@ -54,13 +54,13 @@ pub(super) fn set_speed(In(params): In<Option<serde_json::Value>>, mut camera: Q
     Ok(serde_json::Value::Null)
 }
 
-/// Raggio di ciò che non ha un volume (luci, camere, entità vuote).
+/// Radius of what has no volume (lights, cameras, empty entities).
 const POINT_RADIUS: f32 = 1.0;
-/// Quanto spazio resta attorno alla selezione inquadrata.
+/// How much room is left around the framed selection.
 const FRAME_MARGIN: f32 = 1.15;
 
-/// `oxide.view.frame`: la camera dell'editor inquadra la selezione, con tutto
-/// ciò che contiene, senza girarsi.
+/// `oxide.view.frame`: the editor camera frames the selection, with everything
+/// it contains, without turning.
 pub(super) fn frame(
     In(_): In<Option<serde_json::Value>>,
     state: Res<super::EditorState>,
@@ -104,7 +104,7 @@ fn sign(corner: u32, bit: u32) -> f32 {
     if corner & bit == 0 { -1.0 } else { 1.0 }
 }
 
-/// Da dove la camera, girata com'è, vede tutta la sfera.
+/// From where the camera, turned as it is, sees the whole sphere.
 fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection) -> Transform {
     let half_angle = match projection {
         Projection::Perspective(view) => {
@@ -119,13 +119,13 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
 
 const LOOK_SENSITIVITY: f32 = 0.004;
 
-/// La camera dell'editor parte da dove guarda la camera del gioco, se c'è.
+/// The editor camera starts from where the game camera looks, if there is one.
 pub fn spawn_editor_camera(
     mut commands: Commands,
     cameras: Query<(&Transform, Option<&bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>,
 ) {
-    // Solo le camere che disegnano sulla finestra: quelle su un'immagine (per
-    // esempio le camere di cattura del renderer) non sono "la vista del gioco".
+    // Only the cameras that draw on the window: those on an image (for
+    // example the renderer's capture cameras) are not "the game's view".
     let start = cameras
         .iter()
         .filter(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_))))
@@ -138,24 +138,24 @@ pub fn spawn_editor_camera(
         EditorOnly,
         EditorCamera { yaw, pitch, speed: CameraSpeed::DEFAULT, speed_changed: false },
         Camera3d::default(),
-        // Sopra le camere del gioco, nel caso una di esse resti attiva.
+        // Above the game cameras, in case one of them stays active.
         Camera {
             order: 100,
             ..default()
         },
-        // La scena (layer 0) più i gizmo e la griglia dell'editor.
+        // The scene (layer 0) plus the editor's gizmos and grid.
         bevy::camera::visibility::RenderLayers::from_layers(&[0, super::EDITOR_RENDER_LAYER]),
         start,
     ));
 }
 
-/// Nell'editor si guarda la scena dalla camera dell'editor: quelle del gioco
-/// restano nel mondo (e nelle scene salvate) ma non disegnano. Durante il
-/// Play-In-Editor è il contrario, come quando in Unreal si preme Play.
+/// In the editor the scene is seen from the editor camera: the game's cameras
+/// stay in the world (and in saved scenes) but do not draw. During
+/// Play-In-Editor it is the opposite, as when you press Play in Unreal.
 pub fn choose_active_camera(
     state: Res<super::EditorState>,
-    // Le camere `EditorOnly` che non sono quella dell'editor (per esempio le
-    // camere di cattura del renderer) gestiscono da sole la loro attività.
+    // The `EditorOnly` cameras that are not the editor camera (for example the
+    // renderer's capture cameras) manage their own activity.
     mut game: Query<&mut Camera, (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
 ) {
@@ -169,8 +169,8 @@ pub fn choose_active_camera(
         if camera.is_active == game_view {
             camera.is_active = !game_view;
         }
-        // bevy_ui mette i nodi senza camera esplicita su quella con l'ordine più
-        // alto, anche se è spenta: in Play l'HUD del gioco deve stare sulla sua.
+        // bevy_ui puts nodes with no explicit camera on the one with the highest
+        // order, even if it is off: in Play the game's HUD must sit on its own.
         let order = if state.playing { -100 } else { 100 };
         if camera.order != order {
             camera.order = order;
@@ -178,21 +178,21 @@ pub fn choose_active_camera(
     }
 }
 
-/// Lo stato del volo fra un frame e l'altro.
+/// The state of the flight between one frame and the next.
 ///
-/// Il gioco è una finestra figlia di un altro processo: se l'editor si
-/// riprende il focus o la cattura del mouse, Bevy smette di ricevere i tasti e
-/// anche i rilasci. Il volo parte quando Bevy vede il tasto destro premuto nel
-/// viewport; da lì in poi comanda lo stato fisico del tasto, se durante il
-/// volo è stato visto premuto. Con i soli messaggi della finestra (test,
-/// controllo remoto) il tasto fisico non si preme mai e vale Bevy.
+/// The game is a child window of another process: if the editor takes back
+/// the focus or the mouse capture, Bevy stops receiving key presses and
+/// also releases. The flight starts when Bevy sees the right button pressed in the
+/// viewport; from there on the physical state of the button rules, if during the
+/// flight it was seen pressed. With only window messages (tests,
+/// remote control) the physical button is never pressed and Bevy's state counts.
 #[derive(Default)]
 pub struct Flight {
     active: bool,
-    /// Il tasto destro è stato visto premuto fisicamente in questo volo.
+    /// The right button was seen physically pressed during this flight.
     physical: bool,
     mouse: MouseSource,
-    /// Il cursore nascosto e senza limiti; torna com'era quando il volo finisce.
+    /// The cursor hidden and unbounded; it goes back as it was when the flight ends.
     cursor: Option<crate::host_window::CapturedCursor>,
 }
 
@@ -200,8 +200,8 @@ pub struct Flight {
 pub enum FlightStep {
     Idle,
     Flying { started: bool },
-    /// Il volo è finito in questo frame. Con `lost_release` a Bevy il rilascio
-    /// non è arrivato: va tolto da lì, altrimenti il volo ripartirebbe da solo.
+    /// The flight ended in this frame. With `lost_release` to Bevy the release
+    /// did not arrive: it must be removed from there, or the flight would restart by itself.
     Ended { lost_release: bool },
 }
 
@@ -221,8 +221,8 @@ impl Flight {
         FlightStep::Ended { lost_release: bevy_down }
     }
 
-    /// Un tasto di movimento: nel volo fisico conta solo lo stato fisico, così
-    /// un rilascio che Bevy non ha ricevuto non lascia il tasto premuto.
+    /// A movement key: in a physical flight only the physical state counts, so
+    /// a release that Bevy did not receive does not leave the key pressed.
     fn held(&self, bevy: bool, physical: Option<bool>) -> bool {
         match physical {
             Some(down) if self.physical => down,
@@ -231,15 +231,15 @@ impl Flight {
     }
 }
 
-/// Per quanto una fonte del mouse che ha parlato zittisce quelle di riserva.
+/// For how long a mouse source that has spoken silences the fallback ones.
 const SOURCE_HOLD: f32 = 0.25;
 
-/// Da dove arriva il movimento del mouse quando il cursore non è preso: raw
-/// input o `CursorMoved`. Lo stesso movimento può arrivare da entrambi in frame
-/// diversi: finché il primo parla, il secondo si ignora.
+/// Where the mouse movement comes from when the cursor is not grabbed: raw
+/// input or `CursorMoved`. The same movement can arrive from both in different
+/// frames: as long as the first speaks, the second is ignored.
 #[derive(Default)]
 struct MouseSource {
-    /// Quanto dura ancora il silenzio imposto dal raw input.
+    /// How long the silence imposed by the raw input still lasts.
     hold: f32,
 }
 
@@ -279,9 +279,9 @@ pub fn fly(
     mut flight: Local<Flight>,
     _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
-    // Spostamento del cursore nella finestra, se il raw input non arriva: la
-    // finestra del gioco è figlia di un altro processo e Windows le manda i
-    // movimenti "grezzi" del mouse solo quando il processo è in primo piano.
+    // Cursor movement in the window, if the raw input does not arrive: the
+    // game window is a child of another process and Windows sends it the "raw"
+    // mouse movements only when the process is in the foreground.
     let cursor_delta: Vec2 = cursor.read().filter_map(|moved| moved.delta).sum();
     let Ok((mut transform, mut camera)) = camera.single_mut() else {
         return;
@@ -292,7 +292,7 @@ pub fn fly(
     }
     let EditorInput { keys, buttons, motion, scroll } = &mut *input;
     let hwnd = window.single().ok().and_then(crate::host_window::hwnd_of);
-    // Con un'altra applicazione in primo piano (Alt+Tab) il tasto premuto non è per noi.
+    // With another application in the foreground (Alt+Tab) the pressed key is not for us.
     let in_front = hwnd.is_some_and(crate::host_window::in_foreground);
     let physical_down = physical::right_button_down().map(|down| down && in_front);
     match flight.step(buttons.pressed(MouseButton::Right), physical_down) {
@@ -302,24 +302,24 @@ pub fn fly(
                 buttons.release(MouseButton::Right);
                 release_stale_keys(keys);
             }
-            // La tastiera torna all'editor (campi di testo, scorciatoie).
+            // The keyboard goes back to the editor (text fields, shortcuts).
             if let Some(hwnd) = hwnd {
                 crate::host_window::focus_editor(hwnd);
             }
             return;
         }
-        // Tasti rimasti premuti in Bevy da prima (rilasci persi): si riparte puliti.
+        // Keys left pressed in Bevy from before (lost releases): start clean again.
         FlightStep::Flying { started: true } if flight.physical => release_stale_keys(keys),
         FlightStep::Flying { .. } => {}
     }
-    // Il focus della tastiera resta al gioco per tutto il volo, anche se
-    // l'editor se lo riprende (popup, riattivazione della finestra).
+    // The keyboard focus stays with the game for the whole flight, even if
+    // the editor takes it back (popups, window reactivation).
     if let Some(hwnd) = hwnd {
         crate::host_window::focus(hwnd);
     }
 
-    // Il cursore si prende solo con il tasto premuto davvero: con i soli
-    // messaggi della finestra (test, controllo remoto) è di qualcun altro.
+    // The cursor is grabbed only with the key really pressed: with only
+    // window messages (tests, remote control) it belongs to someone else.
     if flight.physical && flight.cursor.is_none() {
         flight.cursor = hwnd.and_then(crate::host_window::CapturedCursor::take);
     }
@@ -356,7 +356,7 @@ pub fn fly(
     transform.translation += direction.normalize_or_zero() * camera.speed * boost * time.delta_secs();
 }
 
-/// Rilascia in Bevy i tasti di movimento che fisicamente non sono premuti.
+/// Releases in Bevy the movement keys that are not physically pressed.
 fn release_stale_keys(keys: &mut ButtonInput<KeyCode>) {
     for key in MOVE_KEYS {
         if keys.pressed(key) && physical::key_down(key) == Some(false) {
@@ -365,25 +365,25 @@ fn release_stale_keys(keys: &mut ButtonInput<KeyCode>) {
     }
 }
 
-/// Lo stato fisico di tasti e mouse, letto dal sistema e non dagli eventi
-/// della finestra. `None` dove non si sa leggerlo.
+/// The physical state of keys and mouse, read from the system and not from the
+/// window's events. `None` where it cannot be read.
 mod physical {
     use bevy::prelude::KeyCode;
 
     #[cfg(windows)]
     fn down(vk: u16) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
-        // SAFETY: GetAsyncKeyState accetta qualsiasi codice di tasto.
+        // SAFETY: GetAsyncKeyState accepts any key code.
         (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000) != 0
     }
 
-    /// Il tasto destro, tenendo conto dei pulsanti scambiati (mancini):
-    /// GetAsyncKeyState legge i pulsanti fisici.
+    /// The right button, taking swapped buttons into account (left-handed):
+    /// GetAsyncKeyState reads the physical buttons.
     pub fn right_button_down() -> Option<bool> {
         #[cfg(windows)]
         {
             use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
-            // SAFETY: lettura di una metrica di sistema.
+            // SAFETY: reading a system metric.
             let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
             Some(down(if swapped { 0x01 } else { 0x02 }))
         }
@@ -424,10 +424,10 @@ mod tests {
     #[test]
     fn flight_survives_a_lost_focus_and_ends_on_the_real_release() {
         let mut flight = Flight::default();
-        // Parte solo con il tasto visto da Bevy (premuto nel viewport).
+        // Starts only with the key seen by Bevy (pressed in the viewport).
         assert_eq!(flight.step(false, Some(true)), FlightStep::Idle);
         assert_eq!(flight.step(true, Some(true)), FlightStep::Flying { started: true });
-        // L'editor si riprende focus e cattura: Bevy non vede più il tasto.
+        // The editor takes back focus and capture: Bevy no longer sees the key.
         assert_eq!(flight.step(false, Some(true)), FLYING);
         assert_eq!(flight.step(false, Some(false)), FlightStep::Ended { lost_release: false });
         assert!(!flight.active);
@@ -438,7 +438,7 @@ mod tests {
         let mut flight = Flight::default();
         flight.step(true, Some(true));
         assert_eq!(flight.step(true, Some(false)), FlightStep::Ended { lost_release: true });
-        // Il chiamante ha rilasciato il tasto in Bevy: non riparte.
+        // The caller released the key in Bevy: it does not restart.
         assert_eq!(flight.step(false, Some(false)), FlightStep::Idle);
     }
 
@@ -464,9 +464,9 @@ mod tests {
         let mut source = MouseSource::default();
         let step = Vec2::X;
         assert_eq!(source.pick([step, step], 0.016), step);
-        // Il cursore si muove un frame dopo il raw input: è lo stesso movimento.
+        // The cursor moves one frame after the raw input: it is the same movement.
         assert_eq!(source.pick([Vec2::ZERO, step], 0.016), Vec2::ZERO);
-        // Il raw input tace davvero: subentra il cursore.
+        // The raw input is really silent: the cursor takes over.
         for _ in 0..20 {
             source.pick([Vec2::ZERO; 2], 0.016);
         }

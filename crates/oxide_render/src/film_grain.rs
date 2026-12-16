@@ -1,10 +1,10 @@
-//! Grana della pellicola (`RenderSettings::film_grain`): un rumore fine che
-//! cambia a ogni frame, più forte nelle ombre e nei toni medi che nelle luci.
+//! Film grain (`RenderSettings::film_grain`): a fine noise that
+//! changes on every frame, stronger in the shadows and mid tones than in the highlights.
 //!
-//! Un pass a schermo intero dopo il tonemapping e l'antialiasing (che altrimenti
-//! la sfocherebbero), prima dell'ingrandimento finale: lavora sui colori come
-//! si vedranno. Le impostazioni si risolvono per camera nell'estrazione, come la
-//! nebbia d'altezza.
+//! A full-screen pass after tonemapping and antialiasing (which would otherwise
+//! blur it), before the final upscale: it works on the colors as
+//! they will be seen. The settings are resolved per camera in the extraction, like the
+//! height fog.
 
 use bevy::anti_alias::fxaa::fxaa;
 use bevy::anti_alias::smaa::smaa;
@@ -43,7 +43,7 @@ impl Plugin for FilmGrainPlugin {
     }
 }
 
-/// La grana di una vista, nei valori dello shader.
+/// The grain of a view, in the shader's values.
 #[derive(Component, Clone, Copy)]
 struct ViewFilmGrain(GpuFilmGrain);
 
@@ -52,11 +52,11 @@ struct ViewFilmGrain(GpuFilmGrain);
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
 struct GpuFilmGrain {
     intensity: f32,
-    /// Lato di un grano, in pixel.
+    /// Side of a grain, in pixels.
     size: f32,
-    /// Quanta grana resta nelle luci (0..1).
+    /// How much grain is left in the highlights (0..1).
     highlights: f32,
-    /// Il frame, per cambiare il rumore.
+    /// The frame, to change the noise.
     frame: u32,
 }
 
@@ -176,7 +176,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn i_valori_dello_shader_restano_nei_limiti() {
+    fn shader_values_stay_in_range() {
         let settings = FilmGrainSettings { intensity: 5.0, size: 0.0, highlights: -1.0, ..default() };
         let gpu = GpuFilmGrain::from_settings(&settings);
         assert_eq!(gpu.intensity, 1.0);
@@ -186,7 +186,7 @@ mod tests {
     }
 
     #[test]
-    fn l_estrazione_ha_accessi_compatibili() {
+    fn extraction_has_compatible_access() {
         let mut world = World::new();
         world.insert_resource(bevy::render::MainWorld::default());
         let mut system = IntoSystem::into_system(extract_film_grain);

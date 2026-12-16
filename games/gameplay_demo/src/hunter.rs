@@ -1,9 +1,9 @@
-//! Il cacciatore: il comportamento (pattuglia, inseguimento, investigazione e
-//! linea di vista con raycast) gira in Tarsia (`Content/ai/hunter.ox`).
+//! The hunter: the behaviour (patrol, chase, investigation and
+//! line of sight with raycast) runs in Tarsia (`Content/ai/hunter.ox`).
 //!
-//! Questo modulo espone il componente marker/configurazione [`Hunter`], l'evento
-//! [`ResetHunters`], il bundle di spawn [`hunter_bundle`] e il ponte sottile verso
-//! `NavAgent`, `Collider` e `Blackboard` (usato dall'allarme sonoro in `sounds.rs`).
+//! This module exposes the marker/configuration component [`Hunter`], the event
+//! [`ResetHunters`], the spawn bundle [`hunter_bundle`] and the thin bridge to
+//! `NavAgent`, `Collider` and `Blackboard` (used by the sound alarm in `sounds.rs`).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,20 +17,20 @@ use oxide_runtime::tarsia_lang::bevy_runtime::{
 };
 use oxide_runtime::tarsia_lang::vm::Value;
 
-/// Sorgente Tarsia del cacciatore.
+/// Tarsia source of the hunter.
 pub const HUNTER_OX: &str = include_str!("../Content/ai/hunter.ox");
 const HUNTER_SCRIPT_PATH: &str = "ai/hunter.ox";
 
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Hunter {
-    /// Distanza a cui vede il giocatore (se niente è in mezzo).
+    /// Distance at which it sees the player (if nothing is in between).
     pub sight: f32,
     pub chase_speed: f32,
     pub patrol_speed: f32,
-    /// Il giro di pattuglia.
+    /// The patrol loop.
     pub waypoints: Vec<Vec3>,
-    /// Dove torna a ogni nuova partita.
+    /// Where it returns at every new match.
     pub home: Vec3,
 }
 
@@ -46,7 +46,7 @@ impl Default for Hunter {
     }
 }
 
-/// Rimette i cacciatori al punto di partenza (nuova partita).
+/// Puts the hunters back at the starting point (new match).
 #[derive(Event, Clone, Debug)]
 pub struct ResetHunters;
 
@@ -193,7 +193,7 @@ fn reset_hunters(
     }
 }
 
-/// Il cacciatore con tutto quello che gli serve (corpo, script Tarsia, navigazione).
+/// The hunter with everything it needs (body, Tarsia script, navigation).
 pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
     use oxide_runtime::physics::CharacterController;
     let wp_parts: Vec<String> = hunter
@@ -233,7 +233,7 @@ pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
         Blackboard::default(),
         script,
         Saveable::default(),
-        // Il ronzio spaziale: lo si sente avvicinarsi (e passare, col doppler).
+        // The spatial hum: it is heard approaching (and passing, with doppler).
         crate::sounds::hunter_hum(),
         hunter,
     )
@@ -272,7 +272,7 @@ mod tests {
     use super::*;
     use crate::game::tests::{app, run, spawn_box};
 
-    /// Aspetta la prima navmesh (si genera in un thread di lavoro).
+    /// Waits for the first navmesh (it is generated on a worker thread).
     fn wait_navmesh(app: &mut App) {
         for _ in 0..500 {
             run(app, 1, Vec2::ZERO);

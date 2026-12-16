@@ -1,45 +1,45 @@
-//! I file di progetto (`.oxideprj`) aperti con un doppio clic: l'editor si
-//! registra in Windows come programma per quell'estensione, con l'icona dei
-//! progetti (la risorsa 2 dell'eseguibile, vedi `build.rs`).
+//! Project files (`.oxideprj`) opened with a double click: the editor
+//! registers itself in Windows as the program for that extension, with the
+//! project icon (resource 2 of the executable, see `build.rs`).
 //!
-//! La registrazione è per l'utente (`HKCU\Software\Classes`), senza diritti di
-//! amministratore. All'avvio l'editor si registra se nessuno lo è, o se il
-//! programma registrato non esiste più; se c'è già un altro editor (un'altra
-//! copia dell'engine) lo lascia, e si può prendere il posto da Editor
-//! Preferences. Gli editor di prova (con `OXIDE_EDITOR_CONFIG_DIR`) non
-//! toccano niente. Quando ci sarà l'installer, sarà lui a registrare e a
-//! togliere l'associazione.
+//! The registration is per user (`HKCU\Software\Classes`), without
+//! administrator rights. At startup the editor registers itself if no one is, or if the
+//! registered program no longer exists; if there is already another editor (another
+//! copy of the engine) it leaves it, and the place can be taken from Editor
+//! Preferences. Test editors (with `OXIDE_EDITOR_CONFIG_DIR`) do not
+//! touch anything. When the installer exists, it will register and
+//! remove the association.
 //!
-//! Windows 11 non lascia a un programma la scelta definitiva per un tipo di
-//! file: la prima volta che si apre un `.oxideprj` chiede quale app usare, e
-//! "Sempre" su "OxideEngine Editor" la fissa (il nome e l'icona vengono da
+//! Windows 11 does not leave the final choice for a file type to a program:
+//! the first time a `.oxideprj` is opened it asks which app to use, and
+//! "Always" on "OxideEngine Editor" fixes it (the name and icon come from
 //! `Applications\oxide_editor.exe`).
 
 use anyhow::{Context as _, Result, bail};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Il tipo di file in `HKCU\Software\Classes`.
+/// The file type in `HKCU\Software\Classes`.
 const PROG_ID: &str = "OxideEngine.Project";
 const CLASSES: &str = r"HKCU\Software\Classes";
 
-/// La riga di comando con cui Windows apre un file di progetto.
+/// The command line with which Windows opens a project file.
 pub fn open_command(exe: &Path) -> String {
     format!("\"{}\" --project \"%1\"", exe.display())
 }
 
-/// L'icona dei file di progetto: la risorsa 2 dell'editor.
+/// The icon of the project files: resource 2 of the editor.
 pub fn icon_value(exe: &Path) -> String {
     format!("{},-2", exe.display())
 }
 
-/// L'editor che apre oggi i file `.oxideprj`, se ce n'è uno.
+/// The editor that opens `.oxideprj` files today, if there is one.
 pub fn registered_editor() -> Option<PathBuf> {
     let command = query_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open\command"))?;
     editor_from_command(&command)
 }
 
-/// Il programma all'inizio della riga di comando, fra virgolette o no.
+/// The program at the start of the command line, quoted or not.
 fn editor_from_command(command: &str) -> Option<PathBuf> {
     let command = command.trim();
     let exe = match command.strip_prefix('"') {
@@ -49,13 +49,13 @@ fn editor_from_command(command: &str) -> Option<PathBuf> {
     (!exe.is_empty()).then(|| PathBuf::from(exe))
 }
 
-/// Che cosa fare all'avvio.
+/// What to do at startup.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StartupAction {
     Register,
-    /// Già a posto.
+    /// Already fine.
     Keep,
-    /// Un altro editor è registrato ed esiste: si lascia.
+    /// Another editor is registered and exists: it is left alone.
     Other(PathBuf),
 }
 
@@ -79,7 +79,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
     normal(a) == normal(b)
 }
 
-/// All'avvio dell'editor, in un thread: si registra se serve.
+/// At editor startup, in a thread: it registers itself if needed.
 pub fn register_at_startup() {
     if std::env::var_os("OXIDE_EDITOR_CONFIG_DIR").is_some() {
         return;
@@ -99,7 +99,7 @@ pub fn register_at_startup() {
     }
 }
 
-/// Fa aprire i file `.oxideprj` a `exe`, con l'icona dei progetti.
+/// Makes `exe` open `.oxideprj` files, with the project icon.
 pub fn register(exe: &Path) -> Result<()> {
     let extension = format!(r"{CLASSES}\.{}", oxide_project::project::PROJECT_EXTENSION);
     set_default(&extension, PROG_ID)?;
@@ -108,9 +108,9 @@ pub fn register(exe: &Path) -> Result<()> {
     set_default(&format!(r"{CLASSES}\{PROG_ID}\DefaultIcon"), &icon_value(exe))?;
     set_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open"), "Open with OxideEngine")?;
     set_default(&format!(r"{CLASSES}\{PROG_ID}\shell\open\command"), &open_command(exe))?;
-    // Il nome e l'icona con cui l'editor compare in "Apri con" e nella scelta
-    // dell'app che Windows 11 mostra la prima volta per un tipo di file nuovo
-    // (senza, sarebbe "oxide_editor.exe" in fondo alla lista).
+    // The name and icon with which the editor appears in "Open with" and in the choice of
+    // app that Windows 11 shows the first time for a new file type
+    // (without it, it would be "oxide_editor.exe" at the bottom of the list).
     let application = format!(r"{CLASSES}\Applications\{}", exe.file_name().and_then(|name| name.to_str()).unwrap_or("oxide_editor.exe"));
     set_value(&application, "FriendlyAppName", "OxideEngine Editor")?;
     set_default(&format!(r"{application}\DefaultIcon"), &format!("{},0", exe.display()))?;
@@ -131,7 +131,7 @@ pub fn register(exe: &Path) -> Result<()> {
 fn reg() -> Command {
     use std::os::windows::process::CommandExt as _;
     let mut command = Command::new("reg.exe");
-    // Niente finestra della console.
+    // No console window.
     command.creation_flags(0x0800_0000);
     command
 }
@@ -152,7 +152,7 @@ fn run(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-/// Un valore con nome di una chiave, se c'è.
+/// A named value of a key, if present.
 fn query_value(key: &str, name: &str) -> Option<String> {
     let output = reg().args(["query", key, "/v", name]).output().ok()?;
     if !output.status.success() {
@@ -161,7 +161,7 @@ fn query_value(key: &str, name: &str) -> Option<String> {
     parse_query(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Il valore predefinito di una chiave, se c'è.
+/// The default value of a key, if present.
 fn query_default(key: &str) -> Option<String> {
     let output = reg().args(["query", key, "/ve"]).output().ok()?;
     if !output.status.success() {
@@ -170,8 +170,8 @@ fn query_default(key: &str) -> Option<String> {
     parse_query(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Da `    (Default)    REG_SZ    valore` (il nome cambia con la lingua di
-/// Windows, il tipo no).
+/// From `    (Default)    REG_SZ    value` (the name changes with the language of
+/// Windows, the type does not).
 fn parse_query(text: &str) -> Option<String> {
     text.lines().find_map(|line| line.split_once("REG_SZ").map(|(_, value)| value.trim().to_owned()))
 }

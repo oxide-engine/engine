@@ -1,4 +1,4 @@
-//! Test di conformità della spec §9 eseguibili senza GPU.
+//! Tests of the spec §9 conformance that can run without a GPU.
 
 use glam::Vec3;
 
@@ -33,7 +33,7 @@ fn sfera_invarianti_e_livelli() {
     assert!(dag.levels.len() >= 4, "levels: {:?}", dag.levels);
     let roots = dag.roots().count();
     assert!(roots <= 4, "roots: {roots}, levels {:?}", dag.levels);
-    // Ogni livello dimezza circa i triangoli.
+    // Each level roughly halves the triangles.
     for pair in dag.levels.windows(2) {
         assert!(pair[1].triangles < pair[0].triangles, "{:?}", dag.levels);
     }
@@ -54,8 +54,8 @@ fn taglio_singolo_e_senza_crepe() {
 
 #[test]
 fn taglio_a_soglia_variabile_senza_crepe() {
-    // Vista molto vicina alla superficie: il dettaglio cambia molto da un
-    // lato all'altro della sfera, quindi il taglio mescola tutti i livelli.
+    // View very close to the surface: the detail changes a lot from one
+    // side of the sphere to the other, so the cut mixes all the levels.
     let mesh = testmesh::cube_sphere(64, Vec3::ZERO, 1.0, 0.05);
     let dag = built(&mesh);
     for pixels in [0.25f32, 1.0, 4.0, 16.0] {
@@ -94,7 +94,7 @@ fn isole_separate() {
         validate::check_single_cut(&dag, &view).unwrap();
         assert_eq!(cut::select_hierarchy(&dag, &hierarchy, &view), cut::select_flat(&dag, &view));
     }
-    // Da lontano il taglio deve costare molto meno della mesh intera.
+    // From far away the cut must cost much less than the whole mesh.
     let far = LodView::perspective(Vec3::new(9.0, 0.0, 2000.0), 1.0, 900.0, 1.0, 0.01);
     let far_triangles = cut::triangles(&dag, &cut::select_flat(&dag, &far));
     assert!(far_triangles * 20 < mesh.triangle_count(), "{far_triangles} triangles from far away");
@@ -142,7 +142,7 @@ fn il_controllo_delle_crepe_le_vede() {
     let leaves: Vec<u32> = (0..dag.clusters.len() as u32).filter(|&c| dag.clusters[c as usize].level == 0).collect();
     assert_eq!(validate::open_edges(&dag, &mesh.positions, &leaves), 0);
     assert!(validate::open_edges(&dag, &mesh.positions, &leaves[1..]) > 0);
-    // Un genitore al posto dei suoi figli, senza gli altri genitori del gruppo: buco.
+    // A parent in place of its children, without the other parents of the group: hole.
     let group = &dag.groups[0];
     let mut mixed: Vec<u32> = leaves.iter().copied().filter(|c| !group.children.contains(c)).collect();
     mixed.push(group.parents[0]);
@@ -184,7 +184,7 @@ fn stampa_statistiche() {
 }
 
 // ---------------------------------------------------------------------------
-// Formato a pagine e streaming.
+// Paged format and streaming.
 
 use super::encode;
 use super::format::{self, FacetFile, MeshData};
@@ -268,7 +268,7 @@ fn colori_per_vertice() {
             }
         }
     }
-    // Senza colori: nessuna parola in più e bianco in decodifica.
+    // Without colors: no extra word and white on decode.
     let plain = encoded(testmesh::cube_sphere(8, Vec3::ZERO, 1.0, 0.0));
     let data = page_data(&plain.encoded.mesh, &plain.encoded.streaming, 0);
     let header = format::page_cluster(data, 0);
@@ -296,7 +296,7 @@ fn file_andata_e_ritorno() {
     assert_eq!(streaming_bytes, file.streaming.len() as u64);
     assert!(FacetFile::read_meta(&bytes[..bytes.len() - 3]).is_err());
     assert!(FacetFile::read_meta(b"nope").is_err());
-    // Stessi byte a ogni costruzione.
+    // Same bytes at every build.
     let again = encoded(testmesh::islands(16, 12));
     let file2 = FacetFile { meshes: vec![again.encoded.mesh], streaming: again.encoded.streaming };
     assert_eq!(file2.write_meta(), bytes);
@@ -361,8 +361,8 @@ fn solo_radici_e_convergenza() {
     let view = LodView::perspective(Vec3::new(0.0, 0.0, 1.6), 1.0, 900.0, 1.0, 0.01);
     let mut resident = vec![false; m.pages.len()];
     residency::close_over_dependencies(m, &mut resident);
-    // Streaming simulato senza limiti: si caricano le pagine richieste finché
-    // non ne servono altre; il risultato deve essere quello tutto residente.
+    // Simulated streaming without limits: the requested pages are loaded until
+    // no more are needed; the result must be the same as all resident.
     for _ in 0..64 {
         let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
         assert_eq!(validate::open_edges(&b.dag, &b.mesh.positions, &dag_ids(&b, &s)), 0);
@@ -387,7 +387,7 @@ fn verifica_delle_pagine() {
         let data = page_data(m, &b.encoded.streaming, p as u32);
         format::verify_page(data, entry.clusters).unwrap();
         let mut broken = data.to_vec();
-        broken[PAGE_HEADER_WORDS_FOR_TEST + 1] = u32::MAX; // offset delle posizioni del primo cluster
+        broken[PAGE_HEADER_WORDS_FOR_TEST + 1] = u32::MAX; // offset of the positions of the first cluster
         assert!(format::verify_page(&broken, entry.clusters).is_err());
     }
 }
@@ -396,8 +396,8 @@ const PAGE_HEADER_WORDS_FOR_TEST: usize = format::PAGE_HEADER_WORDS;
 
 #[test]
 fn radici_a_livelli_diversi() {
-    // Isole di dimensioni diverse: alcune smettono di semplificarsi prima
-    // delle altre e lasciano radici su livelli diversi.
+    // Islands of different sizes: some stop simplifying before
+    // the others and leave roots on different levels.
     let mut mesh = testmesh::islands(40, 6);
     let big = testmesh::cube_sphere(48, Vec3::new(-10.0, 0.0, 0.0), 3.0, 0.05);
     let base = mesh.positions.len() as u32;

@@ -1,18 +1,18 @@
-//! Lo stile con cui una camera mostra la scena: [`ViewStyle`].
+//! The style with which a camera shows the scene: [`ViewStyle`].
 //!
-//! È un componente della camera, quindi ogni vista ha il suo: il viewport
-//! dell'editor può essere in Wireframe mentre l'anteprima dei materiali resta
-//! Lit. Basta metterlo su una `Camera3d` (con `OxideRenderPlugin` nel gioco):
+//! It is a component of the camera, so each view has its own: the editor
+//! viewport can be in Wireframe while the material preview stays
+//! Lit. It is enough to put it on a `Camera3d` (with `OxideRenderPlugin` in the game):
 //!
 //! ```ignore
 //! commands.entity(camera).insert(ViewStyle::Unlit);
 //! ```
 //!
-//! - **Unlit**: il colore base più l'emissione, letti dal G-buffer, al posto
-//!   della luce. Gli oggetti trasparenti non stanno nel G-buffer e restano illuminati.
-//! - **Wireframe**: i triangoli di tutto, Facet compreso, su una scena scura.
-//!   I fili delle mesh normali li disegna il `WireframePlugin` di Bevy: chi
-//!   vuole questo stile lo aggiunge al gioco (lo fa già l'editor).
+//! - **Unlit**: the base color plus the emission, read from the G-buffer, in place
+//!   of the light. Transparent objects are not in the G-buffer and stay lit.
+//! - **Wireframe**: the triangles of everything, Facet included, on a dark scene.
+//!   The wires of normal meshes are drawn by Bevy's `WireframePlugin`: whoever
+//!   wants this style adds it to the game (the editor already does).
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
@@ -30,17 +30,17 @@ use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::view::{ExtractedView, RetainedViewEntity, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
-/// Come una camera 3D mostra la scena. Senza il componente vale [`ViewStyle::Lit`].
+/// How a 3D camera shows the scene. Without the component [`ViewStyle::Lit`] applies.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, ExtractComponent)]
 #[reflect(Component, Default, Clone, PartialEq)]
 #[extract_app(RenderApp)]
 pub enum ViewStyle {
-    /// L'immagine finale.
+    /// The final image.
     #[default]
     Lit,
-    /// Solo i colori dei materiali, senza luce.
+    /// Only the colors of the materials, without light.
     Unlit,
-    /// I bordi dei triangoli.
+    /// The edges of the triangles.
     Wireframe,
 }
 
@@ -59,7 +59,7 @@ impl Plugin for ViewStylePlugin {
             .add_systems(RenderStartup, init_layout)
             .add_systems(
                 Core3d,
-                // Prima dei trasparenti: griglia e gizmo dell'editor sono lì, e restano in vista.
+                // Before the transparent ones: the editor grid and gizmos are there, and stay in view.
                 (unlit_pass, wireframe_base_pass)
                     .after(main_opaque_pass_3d)
                     .before(main_transparent_pass_3d)
@@ -68,7 +68,7 @@ impl Plugin for ViewStylePlugin {
     }
 
     fn finish(&self, app: &mut App) {
-        // Il `WireframePlugin` lo aggiunge chi lo vuole, anche dopo questo plugin.
+        // Whoever wants it adds the `WireframePlugin`, even after this plugin.
         if !app.is_plugin_added::<WireframePlugin>() {
             return;
         }
@@ -84,7 +84,7 @@ impl Plugin for ViewStylePlugin {
     }
 }
 
-/// Bevy prepara i fili di tutte le mesh solo se una camera accesa li vuole.
+/// Bevy prepares the wires of all meshes only if an active camera wants them.
 fn wires_on_demand(cameras: Query<(&Camera, &ViewStyle)>, mut config: ResMut<WireframeConfig>) {
     let wanted = cameras.iter().any(|(camera, style)| camera.is_active && *style == ViewStyle::Wireframe);
     if config.global != wanted {
@@ -92,12 +92,12 @@ fn wires_on_demand(cameras: Query<(&Camera, &ViewStyle)>, mut config: ResMut<Wir
     }
 }
 
-/// I fili delle viste che non li vogliono, messi da parte per la durata del disegno.
+/// The wires of the views that do not want them, set aside for the duration of the drawing.
 #[derive(Resource, Default)]
 struct HiddenWires(Vec<(RetainedViewEntity, BinnedRenderPhase<Wireframe3d>)>);
 
-/// Bevy disegna i fili su tutte le camere 3D. Le fasi si tolgono solo per il
-/// disegno: Bevy le aggiorna un pezzo per volta, e buttarle via lo confonderebbe.
+/// Bevy draws the wires on all 3D cameras. The phases are removed only for the
+/// drawing: Bevy updates them a piece at a time, and throwing them away would confuse it.
 fn hide_wires(
     views: Query<(&ExtractedView, Option<&ViewStyle>)>,
     mut phases: ResMut<ViewBinnedRenderPhases<Wireframe3d>>,
@@ -149,7 +149,7 @@ type StyledView = (
     &'static ViewStyle,
 );
 
-/// Unlit: il colore dei materiali al posto della luce, prima dei trasparenti.
+/// Unlit: the color of the materials in place of the light, before the transparent ones.
 fn unlit_pass(
     view: ViewQuery<StyledView>,
     layout: Option<Res<StyleLayout>>,
@@ -164,8 +164,8 @@ fn unlit_pass(
     }
 }
 
-/// Wireframe: tutta la scena diventa una sagoma scura, su cui spiccano i fili
-/// (quelli di Facet e poi quelli di Bevy, subito dopo).
+/// Wireframe: the whole scene becomes a dark silhouette, on which the wires stand out
+/// (those of Facet and then those of Bevy, right after).
 pub(crate) fn wireframe_base_pass(
     view: ViewQuery<StyledView>,
     layout: Option<Res<StyleLayout>>,

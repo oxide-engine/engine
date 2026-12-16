@@ -1,24 +1,24 @@
-// Accumulo temporale delle nuvole (vedi `clouds.rs`).
+// Temporal accumulation of the clouds (see `clouds.rs`).
 //
-// Il raymarch delle nuvole ha un punto di partenza diverso a ogni frame: da
-// solo dà una grana sui bordi. Qui il frame nuovo si mescola con la storia
-// riproiettata, come il TAA ma solo per le nuvole (così si vedono lisce anche
-// con SMAA o senza antialiasing):
-// - riproiezione per direzione: le nuvole sono a chilometri, conta solo dove
-//   guardava la camera, non dove stava;
-// - la storia si stringe fra il minimo e il massimo dei vicini nel frame
-//   nuovo, così le nuvole che si spostano o la geometria che le copre non
-//   lasciano scie.
-// Esce due volte: la nuova storia e le nuvole sopra la scena (premoltiplicate).
+// The cloud raymarch has a different starting point on every frame: on its
+// own it gives a grain on the edges. Here the new frame is blended with the
+// reprojected history, like TAA but only for the clouds (so they look smooth
+// even with SMAA or without antialiasing):
+// - reprojection by direction: the clouds are kilometres away, only where the
+//   camera looked matters, not where it stood;
+// - the history is clamped between the minimum and the maximum of the neighbours in the new
+//   frame, so clouds that move or geometry that covers them
+//   leave no trails.
+// It outputs twice: the new history and the clouds over the scene (premultiplied).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::view_transformations::{frag_coord_to_ndc, position_ndc_to_world};
 
 struct CloudHistory {
-    // da mondo a clip della camera nel frame prima
+    // from world to clip of the camera in the previous frame
     previous_clip_from_world: mat4x4<f32>,
-    // peso della storia (0 = niente storia), zyw liberi
+    // weight of the history (0 = no history), zyw free
     params: vec4<f32>,
 }
 
@@ -38,7 +38,7 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     let size = vec2<i32>(textureDimensions(current));
     let now = textureLoad(current, pixel, 0);
 
-    // I vicini 3×3 nel frame nuovo.
+    // The 3×3 neighbours in the new frame.
     var low = now;
     var high = now;
     for (var y = -1; y <= 1; y += 1) {
@@ -54,7 +54,7 @@ fn fragment(in: FullscreenVertexOutput) -> Output {
     if weight > 0.0 {
         let ndc = frag_coord_to_ndc(vec4(in.position.xy, 1.0, 1.0)).xy;
         let direction = normalize(position_ndc_to_world(vec3(ndc, 1.0)) - view.world_position);
-        // Una direzione (w = 0): solo la rotazione della camera conta.
+        // A direction (w = 0): only the camera rotation matters.
         let clip = history_params.previous_clip_from_world * vec4(direction, 0.0);
         if clip.w > 0.0 {
             let previous_ndc = clip.xy / clip.w;

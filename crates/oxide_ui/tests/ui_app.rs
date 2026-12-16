@@ -1,5 +1,5 @@
-//! La UI in un'app vera senza finestra di sistema: documenti, binding, azioni,
-//! schermate, navigazione, lingue, hot reload.
+//! The UI in a real app without a system window: documents, bindings, actions,
+//! screens, navigation, languages, hot reload.
 
 use std::time::Duration;
 
@@ -120,7 +120,7 @@ fn run(app: &mut App, frames: usize) {
     }
 }
 
-/// Aspetta che la radice sia costruita (caricamento asincrono dei file).
+/// Waits for the root to be built (asynchronous loading of the files).
 fn open(app: &mut App, path: &str) -> Entity {
     let root = app.world_mut().spawn((UiRoot::new(path).with_layer(100), UiScreen::default())).id();
     for _ in 0..200 {
@@ -160,13 +160,13 @@ fn documents_build_with_bindings_lists_and_localized_text() {
     assert_eq!(value(&mut app, "health"), UiValue::Number(75.0));
     assert_eq!(value(&mut app, "health_text"), UiValue::Text("HP 75 / 0.5".into()));
     assert_eq!(value(&mut app, "mode"), UiValue::Text("Easy".into()));
-    // La lista ha un bottone per elemento, col testo dell'elemento.
+    // The list has one button per element, with the element's text.
     let mut query = app.world_mut().query::<&UiWidget>();
     let items: Vec<_> = query.iter(app.world()).filter(|w| w.item.is_some()).map(|w| w.item.clone().unwrap()).collect();
     assert_eq!(items, vec!["TestData.items[0]".to_owned(), "TestData.items[1]".to_owned()]);
-    // Il widget con `focus: true` ha il focus.
+    // The widget with `focus: true` has focus.
     assert_eq!(focused_id(&app).as_deref(), Some("volume"));
-    // Il gioco cambia i dati: la UI li segue.
+    // The game changes the data: the UI follows.
     app.world_mut().resource_mut::<TestData>().health = 20.0;
     app.world_mut().resource_mut::<TestData>().mode = Mode::Hard;
     run(&mut app, 2);
@@ -175,7 +175,7 @@ fn documents_build_with_bindings_lists_and_localized_text() {
     assert_eq!(value(&mut app, "mode"), UiValue::Text("Hard".into()));
     let hidden = widget(&mut app, "hidden_when_hard");
     assert_eq!(app.world().get::<Node>(hidden).unwrap().display, Display::None);
-    // Una lista più lunga rifà l'albero.
+    // A longer list rebuilds the tree.
     app.world_mut().resource_mut::<TestData>().items.push(Item { name: "c".into() });
     run(&mut app, 3);
     let mut query = app.world_mut().query::<&UiWidget>();
@@ -212,7 +212,7 @@ fn dropdown_writes_enum_variants() {
     let mut app = app();
     open(&mut app, "test/menu.oxui");
     let dropdown = widget(&mut app, "mode");
-    // Apre la tendina e sceglie la seconda voce.
+    // Opens the dropdown and picks the second entry.
     app.world_mut().trigger(Activate { entity: dropdown });
     run(&mut app, 2);
     let option = {
@@ -240,12 +240,12 @@ fn screens_stack_and_back_returns() {
     }
     assert!(app.world().get::<UiCovered>(menu).is_some(), "the menu below is covered");
     assert_eq!(focused_id(&app).as_deref(), Some("sub_ok"));
-    // Indietro (senza `on_back`): la schermata aperta da un'altra si chiude.
+    // Back (without `on_back`): the screen opened by another closes.
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Back);
     run(&mut app, 3);
     assert!(app.world().get::<UiCovered>(menu).is_none());
     assert_eq!(focused_id(&app).as_deref(), Some("volume"));
-    // Indietro sul menu: le sue azioni `on_back`.
+    // Back on the menu: its `on_back` actions.
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Back);
     run(&mut app, 2);
     assert_eq!(app.world().resource::<Seen>().0, vec!["back".to_owned()]);
@@ -256,11 +256,11 @@ fn keyboard_and_gamepad_navigation() {
     let mut app = app();
     open(&mut app, "test/menu.oxui");
     assert_eq!(focused_id(&app).as_deref(), Some("volume"));
-    // Destra/sinistra sullo slider cambiano il valore (passo 0,1).
+    // Right/left on the slider change the value (step 0.1).
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Right);
     run(&mut app, 2);
     assert!((app.world().resource::<TestData>().volume - 0.6).abs() < 1e-5);
-    // Giù: il widget attivabile sotto (il toggle; la barra non lo è).
+    // Down: the activatable widget below (the toggle; the bar is not).
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Down);
     run(&mut app, 2);
     assert_eq!(focused_id(&app).as_deref(), Some("enabled"));
@@ -271,7 +271,7 @@ fn keyboard_and_gamepad_navigation() {
     app.world_mut().resource_mut::<InjectedNav>().0.push(UiNavigate::Up);
     run(&mut app, 2);
     assert_eq!(focused_id(&app).as_deref(), Some("play"));
-    // Il contesto di input `ui` è acceso con una schermata aperta.
+    // The `ui` context input is on with a screen open.
     assert!(app.world().resource::<oxide_gameplay::input::InputMap>().is_context_active("ui"));
 }
 
@@ -282,16 +282,16 @@ fn language_changes_texts_and_hot_reload_rebuilds() {
     app.world_mut().resource_mut::<GameSettings>().language = "it".into();
     run(&mut app, 3);
     assert_eq!(value(&mut app, "title"), UiValue::Text("Gioca".into()));
-    // Una nuova versione del documento (come dopo un reimport).
+    // A new version of the document (as after a reimport).
     let handle = app.world().get::<UiRootState>(root).unwrap().handle.clone();
     let mut doc = oxide_protocol::ui::UiDocument::from_ron(MENU).unwrap();
     doc.root.children[0].children.push(oxide_protocol::ui::Widget::new(WidgetKind::Text { text: "new".into() }).with_id("added"));
     app.world_mut().resource_mut::<Assets<UiDocumentAsset>>().insert(&handle, UiDocumentAsset { document: Ok(doc) }).unwrap();
     run(&mut app, 3);
     assert_eq!(value(&mut app, "added"), UiValue::Text("new".into()));
-    // Il focus resta sul widget di prima.
+    // The focus stays on the widget from before.
     assert_eq!(focused_id(&app).as_deref(), Some("volume"));
-    // Un documento sbagliato lascia l'albero com'era e riporta l'errore.
+    // A wrong document leaves the tree as it was and reports the error.
     let broken = oxide_protocol::ui::UiDocument::from_ron("(root: (kind: Nope))");
     app.world_mut().resource_mut::<Assets<UiDocumentAsset>>().insert(&handle, UiDocumentAsset { document: broken }).unwrap();
     run(&mut app, 3);

@@ -1,52 +1,52 @@
-//! Il livello c'è sempre. Chi usa l'editor non deve sapere che il livello vive
-//! in un altro processo: se quello si chiude riparte da solo con la scena
-//! com'era, e una compilazione lo sostituisce solo quando è riuscita.
+//! The level is always there. Whoever uses the editor must not know that the
+//! level lives in another process: if that one closes it restarts by itself
+//! with the scene as it was, and a build replaces it only when it succeeded.
 //!
-//! L'editor tiene una copia recente della scena: dopo ogni modifica (con un
-//! breve ritardo), prima del Play e prima di un cambio di eseguibile. La copia
-//! sta anche su disco (`.oxide/recovery/`), per quando a chiudersi è l'editor.
+//! The editor keeps a recent copy of the scene: after every change (with a
+//! short delay), before Play and before a change of executable. The copy
+//! is also on disk (`.oxide/recovery/`), for when it is the editor that closes.
 
 use super::*;
 use oxide_protocol::editing::SceneCopy;
 use std::path::Path;
 
-/// Dopo l'ultima modifica si aspetta questo tempo prima di copiare la scena.
+/// After the last change we wait this long before copying the scene.
 const COPY_DELAY: Duration = Duration::from_millis(800);
-/// Troppi errori in poco tempo: ci si ferma e si mostra il motivo.
+/// Too many errors in a short time: we stop and show the reason.
 const CRASH_WINDOW: Duration = Duration::from_secs(90);
 const CRASH_LIMIT: usize = 3;
-/// Aprendo un progetto, quanto si aspetta la compilazione prima di mostrare il
-/// livello con l'eseguibile dell'ultima volta.
+/// When opening a project, how long we wait for the build before showing the
+/// level with the executable of the last time.
 const PREVIOUS_AFTER: Duration = Duration::from_secs(4);
-/// Quanto resta un avviso nel viewport.
+/// How long a notice stays in the viewport.
 const NOTICE_TIME: Duration = Duration::from_secs(12);
 
-/// A che punto è il codice del gioco rispetto a ciò che gira.
+/// Where the game code stands relative to what is running.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Code {
     #[default]
     UpToDate,
-    /// I sorgenti sono cambiati dopo l'ultima compilazione.
+    /// The sources changed after the last build.
     Changed,
-    /// Con la percentuale, quando cargo la dice.
+    /// With the percentage, when cargo reports it.
     Compiling(Option<u8>),
-    /// Numero di errori (0: cargo non è nemmeno partito).
+    /// Number of errors (0: cargo did not even start).
     Failed(usize),
 }
 
-/// Un avviso discreto sopra il viewport.
+/// A discreet notice over the viewport.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
-    /// Il livello è ripartito dopo un errore.
+    /// The level restarted after an error.
     Reloaded,
-    /// L'editor si era chiuso con modifiche non salvate.
+    /// The editor had closed with unsaved changes.
     Recovery,
 }
 
-/// La scena di un editor chiuso male, sul disco.
+/// The scene of an editor that closed badly, on disk.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved {
-    /// Il processo dell'editor che l'ha scritta: se è vivo non è da recuperare.
+    /// The process of the editor that wrote it: if it is alive there is nothing to recover.
     editor: u32,
     scene_path: Option<PathBuf>,
     data: String,
@@ -55,33 +55,33 @@ struct Saved {
 #[derive(Default)]
 pub struct Level {
     pub code: Code,
-    /// L'eseguibile che gira: si rilancia quello.
+    /// The executable that is running: that one is relaunched.
     pub(super) executable: Option<PathBuf>,
     copy: Option<Arc<str>>,
-    /// `undo.changes()` della copia.
+    /// `undo.changes()` of the copy.
     copied: Option<u64>,
     last_change: Option<(u64, Instant)>,
     copying: bool,
-    /// Cosa era selezionato al Play.
+    /// What was selected at Play.
     pub(super) selection: Vec<u64>,
-    /// Al prossimo collegamento si rimettono scena, selezione e camera.
+    /// At the next connection scene, selection and camera are put back.
     pub(super) restore: bool,
-    /// Si sta rimettendo la scena nel livello appena partito.
+    /// The scene is being put back into the level that just started.
     restoring: bool,
-    /// C'è qualcosa da vedere: scena rimessa e shader compilati.
+    /// There is something to show: scene put back and shaders compiled.
     shown: bool,
     pub(super) camera: Option<oxide_protocol::editing::CameraPose>,
     crashes: Vec<Instant>,
     notice: Option<(Notice, Instant)>,
-    /// Quando cargo ha scritto l'eseguibile che gira.
+    /// When cargo wrote the executable that is running.
     built: Option<std::time::SystemTime>,
-    /// L'eseguibile dell'ultima volta che il progetto si è aperto.
+    /// The executable of the last time the project was opened.
     previous: Option<PathBuf>,
     last_build_file: Option<PathBuf>,
     compiling_since: Option<Instant>,
     watcher: Option<oxide_devloop::watch::SourceWatcher>,
     found: Option<Saved>,
-    /// Il livello aperto l'ultima volta: si riapre appena il gioco è pronto.
+    /// The level opened last time: it is reopened as soon as the game is ready.
     reopen: Option<PathBuf>,
 }
 
@@ -90,18 +90,18 @@ impl Session {
         &self.level
     }
 
-    /// Il livello si può mostrare. Finché no, al suo posto c'è "Loading level…".
+    /// The level can be shown. Until then, "Loading level…" is shown in its place.
     pub fn level_shown(&self) -> bool {
         self.state.is_connected() && self.level.shown
     }
 
-    /// Un processo nuovo: si aspetta che abbia qualcosa da mostrare.
+    /// A new process: we wait until it has something to show.
     pub(super) fn hide_level(&mut self) {
         self.level.shown = false;
         self.level.restoring = false;
     }
 
-    /// `ready`: il gioco ha finito di compilare gli shader. Vero se cambia.
+    /// `ready`: the game has finished compiling the shaders. True if it changes.
     pub(super) fn show_level(&mut self, ready: bool) -> bool {
         let show = ready && !self.level.shown && !self.level.restoring;
         self.level.shown |= show;
@@ -109,7 +109,7 @@ impl Session {
     }
 
     pub fn notice(&self) -> Option<&Notice> {
-        // Il recupero cambia la scena: si propone quando non si gioca.
+        // Recovery changes the scene: it is offered when not playing.
         self.level.notice.as_ref().map(|(notice, _)| notice).filter(|notice| !self.playing || **notice != Notice::Recovery)
     }
 
@@ -125,7 +125,7 @@ impl Session {
         self.level.notice = Some((notice, Instant::now()));
     }
 
-    /// Un progetto nuovo: niente del livello di prima vale ancora.
+    /// A new project: nothing of the previous level holds any more.
     pub(super) fn reset_level(&mut self, cx: &mut Context<Self>) {
         let state = ProjectState::global(cx).read(cx);
         let sources = state.current.as_ref().and_then(|open| open.game_dir.as_ref().ok());
@@ -138,7 +138,7 @@ impl Session {
                 .map(PathBuf::from)
                 .filter(|executable| executable.is_file() && self.game_override.is_none()),
             last_build_file: last,
-            // L'ultimo livello aperto, o quello con cui parte il gioco.
+            // The last level opened, or the one the game starts with.
             reopen: state
                 .root()
                 .and_then(|root| std::fs::read_to_string(last_scene_file(root)).ok())
@@ -154,7 +154,7 @@ impl Session {
         self.look_for_saved_copy(cx);
     }
 
-    // ---- Compilazione -------------------------------------------------------
+    // ---- Build --------------------------------------------------------------
 
     pub(super) fn compile_started(&mut self) {
         self.level.code = Code::Compiling(None);
@@ -164,7 +164,7 @@ impl Session {
         }
     }
 
-    /// Quando è stato compilato ciò che gira, per non rilanciarlo uguale.
+    /// When what is running was built, to avoid relaunching the same thing.
     pub(super) fn running_build(&self) -> Option<std::time::SystemTime> {
         self.game.as_ref().and(self.level.built)
     }
@@ -202,19 +202,19 @@ impl Session {
         }
     }
 
-    /// Aprendo un progetto: l'eseguibile dell'ultima volta, da usare se la
-    /// compilazione si fa attendere o non riesce.
+    /// When opening a project: the executable of the last time, to use if the
+    /// build is slow or fails.
     pub(super) fn previous_executable(&mut self) -> Option<PathBuf> {
         let late = self.level.compiling_since.is_some_and(|since| since.elapsed() > PREVIOUS_AFTER);
         if self.game.is_some() || !(late || matches!(self.level.code, Code::Failed(_))) {
             return None;
         }
-        // La copia può essere sparita intanto: la compilazione appena finita
-        // toglie quelle vecchie quando prepara la sua.
+        // The copy may have disappeared meanwhile: the build that just finished
+        // removes the old ones when it prepares its own.
         self.level.previous.take().filter(|executable| executable.is_file())
     }
 
-    /// Passa a un altro eseguibile tenendo la scena.
+    /// Switches to another executable, keeping the scene.
     pub(super) fn switch_to(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
         if self.game.is_none() {
             return self.launch(executable, cx);
@@ -230,7 +230,7 @@ impl Session {
         self.level.executable = Some(executable.to_path_buf());
     }
 
-    /// Da chiamare a ogni giro: copia la scena quando serve, guarda i sorgenti.
+    /// To be called on every tick: copies the scene when needed, watches the sources.
     pub(super) fn keep_level(&mut self, cx: &mut Context<Self>) -> bool {
         let mut changed = false;
         if let Some((Notice::Reloaded, since)) = self.level.notice
@@ -260,22 +260,22 @@ impl Session {
         changed
     }
 
-    /// La scena è cambiata senza passare dall'annulla (caricata, o scritta
-    /// dalla control API): la copia va rifatta.
+    /// The scene changed without going through undo (loaded, or written
+    /// by the control API): the copy must be redone.
     pub fn scene_touched(&mut self) {
         self.level.copied = None;
         self.level.last_change = None;
     }
 
-    /// La scena del livello appena partito è quella che crea il progetto.
+    /// The scene of the level that just started is the one the project creates.
     pub(super) fn scene_is_fresh(&mut self) {
         if self.level.copy.is_none() {
             self.level.copied = Some(self.undo.changes());
         }
     }
 
-    /// Copia la scena adesso, se la copia non è già recente; poi `then`
-    /// (anche se la copia non riesce: meglio quella di prima che niente).
+    /// Copies the scene now, if the copy is not already recent; then `then`
+    /// (even if the copy fails: the previous one is better than nothing).
     pub(super) fn copy_scene(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
         let changes = self.undo.changes();
         let Some(client) = self.client.clone().filter(|_| self.state.is_connected() && !self.playing) else {
@@ -314,7 +314,7 @@ impl Session {
                         this.level.copied = Some(changes);
                     }
                     Err(err) => {
-                        // Si riprova alla prossima modifica, non di continuo.
+                        // We retry at the next change, not continuously.
                         this.level.copied = Some(changes);
                         this.log.editor(super::Level::Warn, trf("The scene could not be copied for recovery: {error}", &[("error", &format!("{err:#}"))]));
                     }
@@ -326,9 +326,9 @@ impl Session {
         .detach();
     }
 
-    /// Il processo del livello si è chiuso da solo.
+    /// The level's process closed by itself.
     pub(super) fn level_exited(&mut self, reason: String, clean: bool, cx: &mut Context<Self>) {
-        // Uscire dal gioco mentre si gioca (il suo menu "Quit") non è un errore.
+        // Quitting the game while playing (its "Quit" menu) is not an error.
         let clean = clean && self.playing;
         self.drop_process();
         self.log.editor(super::Level::Warn, trf("The game process exited ({reason})", &[("reason", &reason)]));
@@ -351,7 +351,7 @@ impl Session {
         }
     }
 
-    /// "Try Again" quando il livello non si può mostrare.
+    /// "Try Again" when the level cannot be shown.
     pub fn try_again(&mut self, cx: &mut Context<Self>) {
         match self.level.code {
             Code::Failed(_) | Code::Changed => self.compile(cx),
@@ -359,7 +359,7 @@ impl Session {
         }
     }
 
-    /// "Reload Level": il livello riparte con la scena com'è adesso.
+    /// "Reload Level": the level restarts with the scene as it is now.
     pub fn reload_level(&mut self, cx: &mut Context<Self>) {
         self.level.crashes.clear();
         let Some(executable) = self.level.executable.clone() else {
@@ -371,7 +371,7 @@ impl Session {
         });
     }
 
-    /// Rimette nel livello appena partito scena, selezione e camera di prima.
+    /// Puts the previous scene, selection and camera back into the level that just started.
     pub(super) fn restore_level(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone().filter(|_| std::mem::take(&mut self.level.restore)) else {
             self.scene_is_fresh();
@@ -380,7 +380,7 @@ impl Session {
             }
             return;
         };
-        // Finché la scena non è tornata non si copia quella appena creata.
+        // Until the scene is back, the one just created is not copied.
         self.level.copied = Some(self.undo.changes());
         let copy = self.level.copy.clone();
         let level = self.scene_path.as_ref().map(|path| path.to_string_lossy().into_owned());
@@ -414,7 +414,7 @@ impl Session {
                         this.level.copied = None;
                         this.set_selection(selection.iter().filter_map(|old| map.get(old).copied()).collect(), cx);
                     }
-                    // La scena è quella che crea il progetto: gli id di prima non valgono.
+                    // The scene is the one the project creates: the previous ids no longer apply.
                     Ok(None) => {
                         this.undo.clear();
                         this.scene_is_fresh();
@@ -435,7 +435,7 @@ impl Session {
         .detach();
     }
 
-    /// Comincia il Play: annulla e selezione del livello si mettono da parte.
+    /// Play begins: the level's undo and selection are set aside.
     pub(super) fn level_parked(&mut self) {
         if !self.playing {
             self.undo.park();
@@ -444,10 +444,10 @@ impl Session {
         }
     }
 
-    /// Finito il Play il livello è com'era; `map`: le entità ricreate.
+    /// When Play is over the level is as it was; `map`: the recreated entities.
     pub(super) fn level_back(&mut self, map: HashMap<u64, u64>, cx: &mut Context<Self>) {
         self.undo.unpark(&map);
-        // La selezione la rimette il gioco: arriva con il prossimo poll.
+        // The game puts the selection back: it arrives with the next poll.
         self.level.selection.clear();
         self.selection.clear();
         self.selected = None;
@@ -455,9 +455,9 @@ impl Session {
         self.refresh_entities(cx);
     }
 
-    // ---- Copia su disco -----------------------------------------------------
+    // ---- Copy on disk -------------------------------------------------------
 
-    /// Il livello aperto è questo file: la prossima volta si riapre.
+    /// The open level is this file: next time it is reopened.
     pub fn scene_is_file(&mut self, path: PathBuf, cx: &App) {
         if let Some(root) = ProjectState::global(cx).read(cx).root() {
             let file = last_scene_file(root);
@@ -470,7 +470,7 @@ impl Session {
         self.scene_path = Some(path);
     }
 
-    /// Una scena nuova non ha ancora un file.
+    /// A new scene does not have a file yet.
     pub fn scene_is_new(&mut self) {
         self.level.reopen = None;
         self.scene_path = None;
@@ -480,7 +480,7 @@ impl Session {
         Some(ProjectState::global(cx).read(cx).root()?.join(".oxide").join("recovery").join("scene.json"))
     }
 
-    /// La scena è salvata, o le modifiche si sono scartate.
+    /// The scene is saved, or the changes were discarded.
     pub fn forget_saved_copy(&self, cx: &App) {
         if let Some(file) = self.recovery_file(cx)
             && read_saved(&file).is_some_and(|saved| saved.editor == std::process::id() || !process_alive(saved.editor))
@@ -489,7 +489,7 @@ impl Session {
         }
     }
 
-    /// All'apertura: c'è la scena di un editor che si è chiuso male?
+    /// On opening: is there the scene of an editor that closed badly?
     pub(super) fn look_for_saved_copy(&mut self, cx: &mut Context<Self>) {
         let saved = self.recovery_file(cx).and_then(|file| read_saved(&file));
         if let Some(saved) = saved.filter(|saved| saved.editor != std::process::id() && !process_alive(saved.editor)) {
@@ -498,7 +498,7 @@ impl Session {
         }
     }
 
-    /// Il pulsante "Recover" dell'avviso.
+    /// The notice's "Recover" button.
     pub fn recover_saved_copy(&mut self, cx: &mut Context<Self>) {
         let Some(saved) = self.level.found.take() else { return };
         self.level.notice = None;
@@ -516,7 +516,7 @@ impl Session {
                 }
                 this.undo.touch();
                 this.scene_touched();
-                // Le entità ritrovate restano selezionate nel gioco: anche lì no.
+                // The recovered entities stay selected in the game: clear it there too.
                 this.set_selection(Vec::new(), cx);
                 this.forget_world(cx);
                 cx.notify();
@@ -537,7 +537,7 @@ fn write_saved(file: &Path, saved: &Saved) -> Result<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    // Prima di lato: un errore a metà non rovina la copia di prima.
+    // First to the side: an error halfway does not ruin the previous copy.
     let partial = file.with_extension("tmp");
     std::fs::write(&partial, serde_json::to_vec(saved)?)?;
     std::fs::rename(partial, file)?;
@@ -551,7 +551,7 @@ fn read_saved(file: &Path) -> Option<Saved> {
 fn process_alive(pid: u32) -> bool {
     use windows::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
     use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    // SAFETY: l'handle è nostro, si usa e si chiude qui.
+    // SAFETY: the handle is ours, used and closed here.
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
         let mut code = 0;

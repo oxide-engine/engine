@@ -1,35 +1,35 @@
-//! Visualizer del renderer: modi di vista che mostrano i buffer intermedi
-//! (Patina, Facet), sul modello delle visualizzazioni del viewport di Unreal.
+//! Renderer visualizers: view modes that show the intermediate buffers
+//! (Patina, Facet), modelled on the viewport visualizations of Unreal.
 //!
-//! Ogni modo ha un id stabile (`patina.surface_cache.albedo`, `facet.clusters`, …),
-//! che è anche la sua forma serde. Il gioco dichiara quali modi sa disegnare con
-//! [`methods::VIEW_MODES`]: l'editor costruisce il menu da quell'elenco, quindi un
-//! modo nuovo nell'enum non richiede altro codice nell'editor.
+//! Every mode has a stable id (`patina.surface_cache.albedo`, `facet.clusters`, …),
+//! which is also its serde form. The game declares which modes it can draw with
+//! [`methods::VIEW_MODES`]: the editor builds the menu from that list, so a new
+//! mode in the enum needs no other code in the editor.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Nessun parametro. Risponde con `Vec<`[`super::VisualizationInfo`]`>`: i
-    /// visualizer che il gioco sa disegnare, nell'ordine del menu.
+    /// No parameters. Replies with `Vec<`[`super::VisualizationInfo`]`>`: the
+    /// visualizers the game can draw, in menu order.
     pub const VIEW_MODES: &str = "oxide.view.modes";
 }
 
-/// Un visualizer disponibile nel gioco.
+/// A visualizer available in the game.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VisualizationInfo {
     pub id: Visualization,
-    /// Nome nel menu, in inglese.
+    /// Name in the menu, in English.
     pub label: String,
-    /// Sottomenu (ad esempio "Patina · Surface Cache").
+    /// Submenu (for example "Patina · Surface Cache").
     pub group: String,
-    /// Una riga di spiegazione per il tooltip e per la CLI.
+    /// One line of explanation for the tooltip and the CLI.
     pub description: String,
 }
 
 macro_rules! visualizations {
     ($($(#[$doc:meta])* $variant:ident = $id:literal,)*) => {
-        /// I visualizer conosciuti dal protocollo. Il gioco può disegnarne solo
-        /// una parte: vedi [`methods::VIEW_MODES`].
+        /// The visualizers known to the protocol. The game can draw only some
+        /// of them: see [`methods::VIEW_MODES`].
         #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
         pub enum Visualization {
             $($(#[$doc])* #[serde(rename = $id)] $variant,)*
@@ -38,7 +38,7 @@ macro_rules! visualizations {
         impl Visualization {
             pub const ALL: &[Visualization] = &[$(Visualization::$variant,)*];
 
-            /// L'id stabile, uguale alla forma serde.
+            /// The stable id, equal to the serde form.
             pub fn id(self) -> &'static str {
                 match self {
                     $(Visualization::$variant => $id,)*
@@ -56,12 +56,12 @@ macro_rules! visualizations {
 }
 
 visualizations! {
-    /// Griglia con i passaggi principali di Patina, come la "Lumen Overview".
+    /// Grid with the main passes of Patina, like the "Lumen Overview".
     PatinaOverview = "patina.overview",
-    /// Split screen: metà sinistra senza Patina, metà destra con.
+    /// Split screen: left half without Patina, right half with.
     PatinaCompare = "patina.compare",
 
-    // G-buffer (F0): il punto di partenza di ogni passaggio.
+    // G-buffer (F0): the starting point of every pass.
     GBufferBaseColor = "patina.gbuffer.base_color",
     GBufferNormal = "patina.gbuffer.normal",
     GBufferRoughness = "patina.gbuffer.roughness",
@@ -74,7 +74,7 @@ visualizations! {
     GlobalSdf = "patina.global_sdf",
     SdfCullGrid = "patina.sdf_cull_grid",
 
-    // Scena proxy e surface cache (F2).
+    // Proxy scene and surface cache (F2).
     CardPlacement = "patina.card_placement",
     SurfaceCacheAlbedo = "patina.surface_cache.albedo",
     SurfaceCacheNormal = "patina.surface_cache.normal",
@@ -85,12 +85,12 @@ visualizations! {
     SurfaceCacheFeedback = "patina.surface_cache.feedback",
     SurfaceCacheAtlas = "patina.surface_cache.atlas",
 
-    // Lighting della surface cache (F3).
+    // Lighting of the surface cache (F3).
     SurfaceCacheDirect = "patina.surface_cache.direct",
     SurfaceCacheIndirect = "patina.surface_cache.indirect",
     SurfaceCacheFinal = "patina.surface_cache.final",
     SurfaceCacheUpdates = "patina.surface_cache.updates",
-    /// Quello che vedono i raggi: la luce finale della cache sulla scena proxy.
+    /// What the rays see: the final light of the cache on the proxy scene.
     Scene = "patina.scene",
 
     // Final gather (F4).
@@ -105,19 +105,19 @@ visualizations! {
     RadianceCache = "patina.radiance_cache",
     RadianceCacheAtlas = "patina.radiance_cache.atlas",
 
-    // Riflessioni (F6).
+    // Reflections (F6).
     Reflections = "patina.reflections",
     ReflectionRays = "patina.reflection_rays",
     ReflectionsDenoiser = "patina.reflections.denoiser",
 
-    // Ray tracing hardware (F7).
+    // Hardware ray tracing (F7).
     RtCompare = "patina.rt_compare",
     WorldCache = "patina.world_cache",
 
-    // Volume per traslucidi e nebbia (F8).
+    // Volume for translucents and fog (F8).
     TranslucencyVolume = "patina.translucency_volume",
 
-    // Facet: geometria virtualizzata (modi di `FacetDebugView`).
+    // Facet: virtualized geometry (modes of `FacetDebugView`).
     FacetTriangles = "facet.triangles",
     FacetClusters = "facet.clusters",
     FacetInstances = "facet.instances",

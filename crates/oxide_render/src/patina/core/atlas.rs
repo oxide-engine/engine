@@ -1,22 +1,22 @@
-//! Allocatore dell'atlas della surface cache (cap. 03 §3.6).
+//! Allocator of the surface cache atlas (ch. 03 §3.6).
 //!
-//! L'atlas è diviso in pagine fisiche da 128 texel. Le card fino a 128 texel per
-//! lato stanno dentro una pagina: le pagine si dedicano a una classe di
-//! dimensione esatta (`w × h`, potenze di due da 8 a 128) e si dividono in slot
-//! uguali, come la sub-allocazione della specifica. Una pagina torna libera
-//! quando il suo ultimo slot viene liberato.
+//! The atlas is divided into physical pages of 128 texels. Cards up to 128
+//! texels per side fit inside one page: pages are dedicated to one exact size
+//! class (`w × h`, powers of two from 8 to 128) and split into equal slots,
+//! like the sub-allocation of the specification. A page becomes free again
+//! when its last slot is freed.
 //!
-//! Differenza dalla specifica (vedi `docs/patina.md`): niente livelli oltre i
-//! 128 texel, quindi niente card a più pagine né page table virtuale.
+//! Difference from the specification (see `docs/patina.md`): no levels beyond
+//! 128 texels, so no cards spanning several pages and no virtual page table.
 
 use std::collections::HashMap;
 
 pub const PAGE_SIZE: u32 = 128;
 pub const MIN_CARD_SIZE: u32 = 8;
-/// Risoluzione minima perché una card sia tenuta nella cache.
+/// Minimum resolution for a card to be kept in the cache.
 pub const MIN_VISIBLE_RESOLUTION: u32 = 4;
 
-/// Un rettangolo dell'atlas, in texel.
+/// A rectangle of the atlas, in texels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AtlasRect {
     pub x: u32,
@@ -26,9 +26,9 @@ pub struct AtlasRect {
 }
 
 struct SizeClass {
-    /// Slot liberi delle pagine già dedicate a questa classe.
+    /// Free slots of the pages already dedicated to this class.
     free: Vec<AtlasRect>,
-    /// Pagine dedicate e slot occupati in ciascuna.
+    /// Dedicated pages and the slots in use in each.
     pages: HashMap<u32, u32>,
 }
 
@@ -41,7 +41,7 @@ pub struct PageAllocator {
 impl PageAllocator {
     pub fn new(atlas_size: u32) -> Self {
         let pages_per_side = (atlas_size / PAGE_SIZE).max(1);
-        // Le pagine basse escono per prime (pop dalla coda).
+        // Low pages come out first (pop from the tail).
         let free_pages = (0..pages_per_side * pages_per_side).rev().collect();
         Self { pages_per_side, free_pages, classes: HashMap::new() }
     }
@@ -66,7 +66,7 @@ impl PageAllocator {
         (rect.y / PAGE_SIZE) * self.pages_per_side + rect.x / PAGE_SIZE
     }
 
-    /// Alloca `w × h` texel (potenze di due tra 8 e 128).
+    /// Allocates `w × h` texels (powers of two between 8 and 128).
     pub fn allocate(&mut self, w: u32, h: u32) -> Option<AtlasRect> {
         debug_assert!(w.is_power_of_two() && h.is_power_of_two());
         let (w, h) = (w.clamp(MIN_CARD_SIZE, PAGE_SIZE), h.clamp(MIN_CARD_SIZE, PAGE_SIZE));
@@ -75,7 +75,7 @@ impl PageAllocator {
             let page = self.free_pages.pop()?;
             let (ox, oy) = ((page % self.pages_per_side) * PAGE_SIZE, (page / self.pages_per_side) * PAGE_SIZE);
             class.pages.insert(page, 0);
-            // In ordine inverso: il primo slot allocato è in alto a sinistra.
+            // In reverse order: the first allocated slot is at the top left.
             for sy in (0..PAGE_SIZE / h).rev() {
                 for sx in (0..PAGE_SIZE / w).rev() {
                     class.free.push(AtlasRect { x: ox + sx * w, y: oy + sy * h, w, h });
@@ -96,7 +96,7 @@ impl PageAllocator {
         *used -= 1;
         class.free.push(rect);
         if *used == 0 {
-            // Pagina vuota: i suoi slot escono dalla classe e la pagina torna libera.
+            // Empty page: its slots leave the class and the page becomes free again.
             class.pages.remove(&page);
             class.free.retain(|r| !(r.x >= ox && r.x < ox + PAGE_SIZE && r.y >= oy && r.y < oy + PAGE_SIZE));
             self.free_pages.push(page);
@@ -104,27 +104,27 @@ impl PageAllocator {
     }
 }
 
-/// Risoluzione desiderata di una card (cap. 03 §4.3), per asse, in texel.
+/// Desired resolution of a card (ch. 03 §4.3), per axis, in texels.
 ///
-/// `extent` sono le semi-estensioni nel piano (metri, già scalate), `distance` la
-/// distanza della camera dal box della card. `None` se la card non è visibile
-/// (troppo piccola a quella distanza).
+/// `extent` is the half-extents in the plane (metres, already scaled), `distance`
+/// the distance of the camera from the card box. `None` if the card is not
+/// visible (too small at that distance).
 pub fn desired_resolution(extent: [f32; 2], distance: f32, max_resolution: u32) -> Option<(u32, u32)> {
-    // Unità della specifica: centimetri.
+    // Units of the specification: centimetres.
     let e = extent[0].max(extent[1]) * 100.0;
     let d = (distance * 100.0).max(100.0);
-    // `min(texelDensityScale * e / d, CardMaxTexelDensity * e)`: densità massima
-    // 0,2 texel per unità, raggiunta entro 500 unità (5 m).
+    // `min(texelDensityScale * e / d, CardMaxTexelDensity * e)`: maximum density
+    // 0.2 texels per unit, reached within 500 units (5 m).
     let size = (100.0 * e / d).min(0.2 * e);
     let snapped = (size as u32).min(max_resolution);
-    // Sotto questa soglia la card non entra nella cache (R03-08). La specifica
-    // non dà il valore di default; 4 texel tiene gli oggetti piccoli fino a
-    // circa 15 volte la loro dimensione di distanza.
+    // Below this threshold the card does not enter the cache (R03-08). The
+    // specification gives no default value; 4 texels keeps small objects up to
+    // about 15 times their size in distance.
     if snapped < MIN_VISIBLE_RESOLUTION {
         return None;
     }
     let snapped = snapped.max(MIN_CARD_SIZE).next_power_of_two().min(max_resolution.next_power_of_two());
-    // L'asse più corto in proporzione, con il minimo di 8 texel.
+    // The shorter axis in proportion, with a minimum of 8 texels.
     let ratio = extent[0].min(extent[1]) / extent[0].max(extent[1]).max(1e-6);
     let short = ((snapped as f32 * ratio) as u32).max(MIN_CARD_SIZE).next_power_of_two().min(snapped);
     Some(if extent[0] >= extent[1] { (snapped, short) } else { (short, snapped) })
@@ -139,7 +139,7 @@ mod tests {
         let mut atlas = PageAllocator::new(256);
         assert_eq!(atlas.page_count(), 4);
         let small: Vec<AtlasRect> = (0..256).map(|_| atlas.allocate(8, 8).unwrap()).collect();
-        // 256 card da 8×8 stanno in una pagina sola.
+        // 256 cards of 8×8 fit in a single page.
         assert_eq!(atlas.free_page_count(), 3);
         let big = atlas.allocate(128, 128).unwrap();
         assert_eq!(atlas.free_page_count(), 2);
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(atlas.free_page_count(), 3);
         atlas.free(big);
         assert_eq!(atlas.free_page_count(), 4);
-        // Tutto pieno: l'allocazione fallisce.
+        // Everything full: the allocation fails.
         let all: Vec<_> = (0..4).map(|_| atlas.allocate(128, 128).unwrap()).collect();
         assert!(atlas.allocate(8, 8).is_none());
         assert_eq!(all.len(), 4);
@@ -174,7 +174,7 @@ mod tests {
 
     #[test]
     fn resolution_follows_distance() {
-        // Una card di 2×1 m: vicina al massimo, lontana scompare.
+        // A 2×1 m card: at maximum when near, it disappears when far.
         let near = desired_resolution([1.0, 0.5], 1.0, 128).unwrap();
         assert_eq!(near, (32, 16));
         let far = desired_resolution([1.0, 0.5], 40.0, 128);

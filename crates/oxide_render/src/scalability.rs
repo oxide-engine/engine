@@ -1,17 +1,17 @@
-//! Scalabilità del rendering: i limiti di qualità del gioco, come console
-//! variables `r.*` (vedi `docs/console-variables.md`).
+//! Rendering scalability: the quality limits of the game, as console
+//! variables `r.*` (see `docs/console-variables.md`).
 //!
-//! Le [`RenderSettings`] decidono l'aspetto della scena; [`RenderScalability`]
-//! mette un tetto al costo e vale per tutte le camere. I default non cambiano
-//! niente. La vista dell'editor ha in più i suoi limiti (`editor_quality` in
-//! `oxide_runtime`): vale sempre il più basso.
+//! The [`RenderSettings`] decide the look of the scene; [`RenderScalability`]
+//! puts a cap on the cost and applies to all cameras. The defaults change
+//! nothing. The editor view has its own limits on top (`editor_quality` in
+//! `oxide_runtime`): the lowest one always applies.
 //!
-//! - nuvole e nebbia d'altezza: nell'estrazione ([`RenderScalability::clouds`],
+//! - clouds and height fog: in the extraction ([`RenderScalability::clouds`],
 //!   [`RenderScalability::height_fog`]);
-//! - SSR, contact shadows, motion blur, SSAO, qualità di Patina: sulle camere, prima di mettere i
-//!   componenti di Bevy ([`RenderScalability::limit_camera`]);
-//! - shadow map: le risorse `DirectionalLightShadowMap` e
-//!   `PointLightShadowMap` ([`apply_shadow_maps`]).
+//! - SSR, contact shadows, motion blur, SSAO, Patina quality: on the cameras, before putting the
+//!   Bevy components ([`RenderScalability::limit_camera`]);
+//! - shadow maps: the `DirectionalLightShadowMap` and
+//!   `PointLightShadowMap` resources ([`apply_shadow_maps`]).
 
 use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
@@ -19,7 +19,7 @@ use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::prelude::*;
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 
-/// I limiti di qualità del rendering, registrati come `r.*`.
+/// The rendering quality limits, registered as `r.*`.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq, Default)]
 #[reflect(Resource, Default, Clone)]
 pub struct RenderScalability {
@@ -40,15 +40,15 @@ pub struct CloudsScalability {
     pub max_steps: u32,
     #[reflect(@CvarHelp("Cloud shadows on the ground (0 skips the shadow pass)."))]
     pub shadows: bool,
-    /// Con meno passi il raggio va accorciato: 24 passi su 40 km sono passi di
-    /// 1,6 km, più grandi delle nuvole, e all'orizzonte si vedono bande.
+    /// With fewer steps the ray must be shortened: 24 steps over 40 km are steps of
+    /// 1.6 km, bigger than the clouds, and bands show at the horizon.
     #[reflect(@CvarRange::new(0.0, 1000000.0), @CvarHelp("Farthest cloud distance in meters (0 means no limit)."))]
     pub max_distance: f32,
 }
 
 impl Default for CloudsScalability {
     fn default() -> Self {
-        // Il massimo che le nuvole usano comunque (`GpuClouds`).
+        // The maximum the clouds use anyway (`GpuClouds`).
         Self { max_steps: 256, shadows: true, max_distance: 0.0 }
     }
 }
@@ -62,7 +62,7 @@ pub struct HeightFogScalability {
 
 impl Default for HeightFogScalability {
     fn default() -> Self {
-        // Il massimo che la nebbia usa comunque (`GpuHeightFog`).
+        // The maximum the fog uses anyway (`GpuHeightFog`).
         Self { max_steps: 128 }
     }
 }
@@ -102,7 +102,7 @@ pub struct MotionBlurScalability {
 
 impl Default for MotionBlurScalability {
     fn default() -> Self {
-        // Il massimo che il motion blur usa comunque (`settings::post`).
+        // The maximum the motion blur uses anyway (`settings::post`).
         Self { max_samples: 32 }
     }
 }
@@ -126,7 +126,7 @@ impl Default for ShadowsScalability {
 }
 
 impl ShadowsScalability {
-    /// Le dimensioni da dare alle shadow map: potenze di due.
+    /// The sizes to give to the shadow maps: powers of two.
     pub fn sizes(&self) -> (usize, usize) {
         (power_of_two(self.directional_map_size), power_of_two(self.point_map_size))
     }
@@ -159,8 +159,8 @@ impl Default for PatinaScalability {
 }
 
 impl RenderScalability {
-    /// Le impostazioni di una camera dentro i limiti (SSR, contact shadows,
-    /// motion blur, SSAO, Patina). Le nuvole e la nebbia si limitano in estrazione.
+    /// The settings of a camera within the limits (SSR, contact shadows,
+    /// motion blur, SSAO, Patina). Clouds and fog are limited in the extraction.
     pub fn limit_camera(&self, s: &mut RenderSettings) {
         s.global_illumination.quality = s.global_illumination.quality.min(self.patina.max_quality);
         s.screen_space_reflections.enabled &= self.ssr.enabled;
@@ -171,7 +171,7 @@ impl RenderScalability {
         }
     }
 
-    /// Le nuvole dentro i limiti.
+    /// The clouds within the limits.
     pub fn clouds(&self, clouds: &CloudsSettings) -> CloudsSettings {
         let mut clouds = clouds.clone();
         clouds.steps = clouds.steps.min(self.clouds.max_steps);
@@ -184,7 +184,7 @@ impl RenderScalability {
         clouds
     }
 
-    /// La nebbia d'altezza dentro i limiti.
+    /// The height fog within the limits.
     pub fn height_fog(&self, fog: &HeightFogSettings) -> HeightFogSettings {
         let mut fog = fog.clone();
         fog.steps = fog.steps.min(self.height_fog.max_steps);
@@ -201,7 +201,7 @@ fn quality_rank(quality: AmbientOcclusionQuality) -> u8 {
     }
 }
 
-/// La potenza di due più vicina (a pari distanza, la più grande).
+/// The nearest power of two (at equal distance, the larger one).
 fn power_of_two(size: u32) -> usize {
     let size = size.max(1);
     let up = size.next_power_of_two();
@@ -210,12 +210,12 @@ fn power_of_two(size: u32) -> usize {
     nearest as usize
 }
 
-/// Dove si applicano le shadow map: chi le cambia dopo (la vista
-/// dell'editor) va messo `.after` questo set.
+/// Where the shadow maps are applied: whoever changes them afterwards (the editor
+/// view) must be put `.after` this set.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScalabilitySystems;
 
-/// Registra la risorsa come `r.*` e il sistema delle shadow map.
+/// Registers the resource as `r.*` and the shadow map system.
 pub(crate) fn build(app: &mut App) {
     app.register_type::<RenderScalability>()
         .register_cvars::<RenderScalability>("r")
@@ -223,8 +223,8 @@ pub(crate) fn build(app: &mut App) {
     crate::scalability_groups::build(app);
 }
 
-/// Le shadow map prendono le dimensioni di `r.shadows.*` quando cambiano
-/// (anche al primo frame: i default sono quelli di Bevy).
+/// The shadow maps take the sizes of `r.shadows.*` when they change
+/// (also on the first frame: the defaults are Bevy's).
 pub fn apply_shadow_maps(
     scalability: Res<RenderScalability>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
@@ -293,7 +293,7 @@ mod tests {
         assert_eq!(settings.ambient_occlusion.quality, AmbientOcclusionQuality::Medium);
         assert_eq!(settings.global_illumination.quality, PatinaQuality::Low);
 
-        // Una qualità già più bassa resta.
+        // A quality that is already lower stays.
         settings.ambient_occlusion.quality = AmbientOcclusionQuality::Low;
         scalability.limit_camera(&mut settings);
         assert_eq!(settings.ambient_occlusion.quality, AmbientOcclusionQuality::Low);

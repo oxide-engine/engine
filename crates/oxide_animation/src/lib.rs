@@ -1,23 +1,23 @@
-//! L'animazione di Oxide, sopra quella di Bevy 0.20 (scelte in
+//! Oxide's animation, on top of Bevy 0.20's (choices in
 //! `docs/animation.md`).
 //!
-//! Bevy campiona le clip glTF e le mescola per osso in parallelo
-//! (`AnimationGraph`, `AnimationPlayer`); qui sopra ci sono:
-//! - macchine a stati data-driven (`.oxanim`, RON, ricaricate a caldo) con
-//!   parametri, transizioni a condizioni e tempo d'uscita, dissolvenze
-//!   incrociate interrompibili;
-//! - blend space 1D e 2D (Delaunay) con le clip in fase;
-//! - layer `Override` con maschere di ossa e `Additive` (clip convertite in
-//!   differenze dalla posa di riferimento);
-//! - root motion (dall'osso radice al character controller di
-//!   `oxide_physics`, o al `Transform`);
-//! - eventi sulle clip (passi, colpi) come messaggi e observer, con suono;
-//! - IK a due ossa, look-at e piedi sul suolo della fisica;
-//! - retarget fra scheletri umanoidi;
-//! - anteprima dell'Asset Editor e metodi BRP `oxide.animation.*`.
+//! Bevy samples glTF clips and blends them per bone in parallel
+//! (`AnimationGraph`, `AnimationPlayer`); on top of that there are:
+//! - data-driven state machines (`.oxanim`, RON, hot-reloaded) with
+//!   parameters, conditional transitions and exit time, interruptible
+//!   cross-fades;
+//! - 1D and 2D blend spaces (Delaunay) with clips in phase;
+//! - `Override` layers with bone masks and `Additive` ones (clips converted
+//!   into differences from the reference pose);
+//! - root motion (from the root bone to the character controller of
+//!   `oxide_physics`, or to the `Transform`);
+//! - events on clips (steps, hits) as messages and observers, with sound;
+//! - two-bone IK, look-at and feet on the physics ground;
+//! - retarget between humanoid skeletons;
+//! - Asset Editor preview and `oxide.animation.*` BRP methods.
 //!
-//! Il lavoro per entità gira in parallelo (`par_iter_mut`): macchine a stati,
-//! pilotaggio degli `AnimationPlayer`, root motion tolto dalla posa, IK.
+//! Per-entity work runs in parallel (`par_iter_mut`): state machines,
+//! driving the `AnimationPlayer`s, root motion removed from the pose, IK.
 
 pub mod animator;
 pub mod asset;
@@ -57,24 +57,24 @@ pub mod prelude {
     pub use crate::{FootIk, FootIkLeg};
 }
 
-/// Tipi da conservare negli hot-restart (oltre a quelli delle scene).
+/// Types to keep across hot-restarts (besides those of scenes).
 pub fn persistent_type_paths() -> Vec<&'static str> {
     vec![oxide_protocol::animation::ANIMATOR, "oxide_animation::ik::LookAt", "oxide_animation::ik::TwoBoneIk", "oxide_animation::foot_ik::FootIk"]
 }
 
-/// I sistemi dell'animazione, in `PostUpdate`.
+/// The animation systems, in `PostUpdate`.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AnimationControlSystems {
-    /// Grafi, collegamenti, macchine a stati, `AnimationPlayer`: prima che
-    /// Bevy campioni le clip.
+    /// Graphs, links, state machines, `AnimationPlayer`s: before
+    /// Bevy samples the clips.
     Drive,
-    /// Root motion, IK, look-at, eventi: dopo l'animazione e prima della
-    /// propagazione dei transform.
+    /// Root motion, IK, look-at, events: after the animation and before
+    /// transform propagation.
     Post,
 }
 
-/// Dove sta il Content del progetto (per scrivere i `.oxanim` dall'editor).
-/// Lo imposta `oxide_runtime`.
+/// Where the project's Content is (to write `.oxanim` files from the editor).
+/// Set by `oxide_runtime`.
 #[derive(Resource, Default, Clone)]
 pub struct AnimationContent {
     pub content_dir: Option<PathBuf>,

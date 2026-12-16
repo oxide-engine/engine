@@ -1,9 +1,9 @@
-//! Scegliere un asset, dovunque nell'editor se ne possa indicare uno: il campo
-//! con miniatura e nome, l'elenco a comparsa con la ricerca, il riquadro con i
-//! particolari che compare passandoci sopra.
+//! Choosing an asset, wherever in the editor one can be indicated: the field
+//! with thumbnail and name, the pop-up list with search, the box with the
+//! details that appears when hovering over it.
 //!
-//! L'elenco è uno solo per tutto l'editor: lo disegna la finestra in cui è
-//! stato aperto, sopra tutto il resto.
+//! There is only one list for the whole editor: it is drawn by the window in which it
+//! was opened, above everything else.
 
 use crate::i18n::{tr, trf};
 use crate::panels::content_browser::{DraggedAsset, kind_color, kind_icon_small};
@@ -21,15 +21,15 @@ use oxide_project::{AssetKind, AssetRecord};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Che cosa fare dell'asset scelto (vuoto: nessuno).
+/// What to do with the chosen asset (empty: none).
 type Pick = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 const WIDTH: f32 = 340.;
 const ROW: f32 = 40.;
 const ROWS: usize = 8;
 
-/// I tipi di asset che un campo di testo di un componente può indicare;
-/// `None` se non è un riferimento a un asset.
+/// The asset types a text field of a component can indicate;
+/// `None` if it is not an asset reference.
 pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<AssetKind>> {
     let name = component.rsplit("::").next().unwrap_or(component);
     let known: &[AssetKind] = match (component.starts_with("oxide_"), name, path) {
@@ -56,12 +56,12 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
     if !known.is_empty() {
         return Some(known.to_vec());
     }
-    // Un componente del gioco: se il testo è un asset, è un riferimento.
+    // A game component: if the text is an asset, it is a reference.
     let kind = record(value, cx)?.kind;
     Some(same_family(kind))
 }
 
-/// I tipi che si possono scambiare fra loro.
+/// The types that can be swapped with each other.
 fn same_family(kind: AssetKind) -> Vec<AssetKind> {
     match kind {
         AssetKind::Texture | AssetKind::HdrTexture => vec![AssetKind::Texture, AssetKind::HdrTexture],
@@ -77,12 +77,12 @@ fn record(path: &str, cx: &App) -> Option<AssetRecord> {
     ProjectState::global(cx).read(cx).current.as_ref()?.record(path).cloned()
 }
 
-/// Il nome di un asset senza estensione: il tipo lo dicono icona e colore.
+/// The name of an asset without extension: icon and color tell the type.
 pub fn display_name(path: &str) -> &str {
     crate::asset_actions::split_extension(file_name(path)).0
 }
 
-/// La miniatura dell'asset, o l'icona del suo tipo.
+/// The thumbnail of the asset, or the icon of its type.
 fn picture(path: &str, kind: AssetKind, size: f32, cx: &mut App) -> AnyElement {
     let thumbnail = ProjectState::global(cx).update(cx, |state, _| state.thumbnail(path));
     div()
@@ -103,7 +103,7 @@ fn picture(path: &str, kind: AssetKind, size: f32, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// Il riquadro con i particolari di un asset, per `.tooltip(...)`.
+/// The box with the details of an asset, for `.tooltip(...)`.
 pub fn tooltip(path: impl Into<String>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let path = path.into();
     ui::tooltip_element(move |_, cx| details(&path, cx))
@@ -156,7 +156,7 @@ fn details(path: &str, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// Il pulsante che porta all'asset nel Content Browser.
+/// The button that leads to the asset in the Content Browser.
 pub fn show_button(id: impl Into<gpui::ElementId>, path: String) -> impl IntoElement {
     small_button(id, "browse", tr("Show in Content Browser"), move |_, cx| crate::asset_actions::show_in_content_browser(&path, cx))
 }
@@ -180,9 +180,9 @@ fn small_button(id: impl Into<gpui::ElementId>, icon: &str, hint: SharedString, 
         })
 }
 
-/// Il campo con l'asset scelto: un click apre l'elenco, un asset trascinato
-/// dal Content Browser lo sostituisce. `pick` riceve il percorso, vuoto per
-/// "nessuno".
+/// The field with the chosen asset: a click opens the list, an asset dragged
+/// from the Content Browser replaces it. `pick` receives the path, empty for
+/// "none".
 pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &mut App) -> AnyElement {
     let id: SharedString = id.into();
     let pick: Pick = Rc::new(pick);
@@ -282,7 +282,7 @@ fn creatable(kinds: &[AssetKind]) -> Vec<crate::asset_actions::NewAsset> {
         .collect()
 }
 
-/// Un asset che si può solo guardare e ritrovare.
+/// An asset that can only be looked at and found again.
 pub fn reference(id: impl Into<SharedString>, path: &str, cx: &mut App) -> AnyElement {
     let id: SharedString = id.into();
     let Some(record) = record(path, cx) else { return div().into_any_element() };
@@ -313,7 +313,7 @@ pub fn reference(id: impl Into<SharedString>, path: &str, cx: &mut App) -> AnyEl
 struct Open {
     id: SharedString,
     window: WindowId,
-    /// Il campo da cui è stato aperto.
+    /// The field it was opened from.
     anchor: Bounds<Pixels>,
     kinds: Vec<AssetKind>,
     current: String,
@@ -343,7 +343,7 @@ impl AssetPicker {
     }
 
     fn show(id: SharedString, anchor: Bounds<Pixels>, kinds: Vec<AssetKind>, current: String, pick: Pick, window: &mut Window, cx: &mut App) {
-        // Un altro click sullo stesso campo chiude.
+        // Another click on the same field closes it.
         if Self::global(cx).read(cx).open.as_ref().is_some_and(|open| open.id == id) {
             return Self::close(cx);
         }
@@ -359,7 +359,7 @@ impl AssetPicker {
                 Self::global(cx).update(cx, |picker, cx| picker.highlight(0, cx));
             }
         });
-        // Prima della casella di ricerca, che userebbe le frecce per sé.
+        // Before the search box, which would use the arrows for itself.
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
             if window.window_handle().window_id() != window_id {
                 return;
@@ -386,7 +386,7 @@ impl AssetPicker {
         let scroll = UniformListScrollHandle::new();
         Self::global(cx).update(cx, |picker, cx| {
             picker.open = Some(Open { id, window: window_id, anchor, kinds, current, pick, input, highlighted: 0, scroll, _subscriptions: vec![typed, keys] });
-            // Si parte dall'asset già scelto.
+            // It starts from the already chosen asset.
             let at = picker.open.as_ref().and_then(|open| picker.found(cx).iter().position(|record| record.path == open.current));
             picker.highlight(at.unwrap_or(0), cx);
         });
@@ -419,11 +419,11 @@ impl AssetPicker {
         }
     }
 
-    /// Gli asset da proporre, filtrati dalla ricerca.
+    /// The assets to offer, filtered by the search.
     fn found(&self, cx: &App) -> Vec<AssetRecord> {
         let Some(open) = &self.open else { return Vec::new() };
         let Some(project) = &ProjectState::global(cx).read(cx).current else { return Vec::new() };
-        // Un asset non può usare se stesso.
+        // An asset cannot use itself.
         let workspace = crate::workspace::Workspace::try_global(cx);
         let own = workspace.as_ref().and_then(|workspace| workspace.read(cx).asset_in_window(open.window));
         let query = open.input.read(cx).value().to_lowercase();
@@ -443,7 +443,7 @@ impl AssetPicker {
         found
     }
 
-    /// L'elenco, se è aperto in questa finestra.
+    /// The list, if it is open in this window.
     pub fn render(window: &Window, cx: &mut App) -> Option<AnyElement> {
         let picker = Self::global(cx);
         let state = picker.read(cx);
@@ -493,7 +493,7 @@ impl AssetPicker {
             .shadow_lg()
             .text_color(rgb(ui::TEXT))
             .on_mouse_down_out(move |event, _, cx| {
-                // Un click sul campo stesso lo chiude già da sé.
+                // A click on the field itself already closes it by itself.
                 if !anchor.contains(&event.position) {
                     Self::close(cx);
                 }
@@ -550,7 +550,7 @@ fn row(index: usize, record: &AssetRecord, highlighted: bool, current: bool, win
     let path = record.path.clone();
     let hover_path = record.path.clone();
     let effect = record.kind == AssetKind::Effect;
-    // Gli effetti sotto il mouse fanno girare la loro animazione.
+    // The effects under the mouse run their animation.
     let animated = if effect { crate::thumbnail_view::frame(&record.path, window, cx) } else { None };
     let picture = match animated {
         Some(frame) => div()

@@ -1,4 +1,4 @@
-//! Selezione col click nel viewport: un raycast dalla camera dell'editor.
+//! Selection by click in the viewport: a raycast from the editor camera.
 
 use super::{AssetPart, EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
 use bevy::ecs::system::SystemParam;
@@ -21,11 +21,11 @@ impl Picker<'_, '_> {
         camera.viewport_to_world(camera_transform, logical).ok()
     }
 
-    /// L'entità colpita e la sua distanza.
+    /// The entity hit and its distance.
     fn cast(&mut self, ray: Ray3d) -> Option<(Entity, f32)> {
         let editor_only = &self.editor_only;
         let parents = &self.parents;
-        // Un'entità dell'editor, o figlia di una, non si seleziona.
+        // An editor entity, or a child of one, is not selected.
         let filter = |entity: Entity| {
             editor_only.get(entity).is_err()
                 && !parents.iter_ancestors(entity).any(|ancestor| editor_only.get(ancestor).is_ok())
@@ -34,24 +34,24 @@ impl Picker<'_, '_> {
             .with_visibility(RayCastVisibility::VisibleInView)
             .with_filter(&filter);
         let (hit, distance) = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance))?;
-        // Un pezzo di un asset (una mesh di un glTF): si seleziona l'istanza intera.
+        // A piece of an asset (a mesh of a glTF): the whole instance is selected.
         Some((self.parts.get(hit).map(|part| part.instance).unwrap_or(hit), distance))
     }
 }
 
-/// Raggi contro superfici che non sono mesh (il terreno): l'entità e la distanza.
+/// Rays against surfaces that are not meshes (the terrain): the entity and the distance.
 #[derive(Resource, Default, Clone)]
 pub struct SurfaceRaycasts(pub Vec<fn(&World, Ray3d) -> Option<(Entity, f32)>>);
 
 impl SurfaceRaycasts {
-    /// La superficie più vicina lungo il raggio.
+    /// The nearest surface along the ray.
     pub fn cast(world: &World, ray: Ray3d) -> Option<(Entity, f32)> {
         let casts = world.get_resource::<Self>()?;
         casts.0.iter().filter_map(|cast| cast(world, ray)).min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
 
-/// L'entità sotto un punto del viewport, in pixel logici.
+/// The entity under a viewport point, in logical pixels.
 pub fn pick(world: &mut World, logical: Vec2) -> Option<Entity> {
     let (ray, mesh) = world.run_system_cached_with(pick_mesh, logical).ok()??;
     let surface = SurfaceRaycasts::cast(world, ray);
@@ -68,8 +68,8 @@ fn pick_mesh(In(logical): In<Vec2>, mut picker: Picker) -> Option<(Ray3d, MeshHi
     Some((ray, picker.cast(ray)))
 }
 
-/// Click sinistro nel viewport (che non sia sul gizmo né a camera in volo):
-/// seleziona quello che c'è sotto il cursore, o niente.
+/// Left click in the viewport (not on the gizmo nor with the camera in flight):
+/// selects what is under the cursor, or nothing.
 pub fn click_to_select(
     input: Res<super::play_view::EditorInput>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -84,7 +84,7 @@ pub fn click_to_select(
     let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {
         return;
     };
-    // Ctrl+click aggiunge o toglie dalla selezione, come in Unreal.
+    // Ctrl+click adds or removes from the selection, as in Unreal.
     let additive = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     commands.queue(move |world: &mut World| {
         let hit = pick(world, cursor);

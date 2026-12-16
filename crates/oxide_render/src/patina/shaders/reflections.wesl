@@ -1,7 +1,7 @@
-// Riflessioni di Patina (cap. 08), versione semplificata: un raggio GGX per
-// blocco 2×2 sui pixel sotto la roughness massima, mesh SDF poi global SDF,
-// radianza dalla surface cache; ricostruzione a piena risoluzione e accumulo
-// temporale.
+// Patina reflections (ch. 08), simplified version: one GGX ray per
+// 2×2 block on the pixels below the maximum roughness, SDF meshes then global SDF,
+// radiance from the surface cache; full-resolution reconstruction and temporal
+// accumulation.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -12,11 +12,11 @@ import package::patina::shaders::sdf_scene::{
 import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 struct ReflectionParams {
-    // x: frame; y: ray tracing hardware (0 no, 1 sì, 2 metà destra).
+    // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half).
     counts: vec4<u32>,
-    // x: pre-esposizione; y: distanza delle mesh SDF; z: distanza massima; w: roughness massima.
+    // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: maximum roughness.
     values: vec4<f32>,
-    // w: radianza massima di un raggio (non pre-esposta).
+    // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
 };
 
@@ -64,7 +64,7 @@ fn hash(v: u32) -> u32 {
     return (word >> 22u) ^ word;
 }
 
-// Campione GGX della normale (visibile, approssimato con la distribuzione D).
+// GGX sample of the normal (visible, approximated with the D distribution).
 fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
     let a = roughness * roughness;
     let phi = 2.0 * PI * u.x;
@@ -76,7 +76,7 @@ fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
     return normalize(b1 * (sin_theta * cos(phi)) + b2 * (sin_theta * sin(phi)) + n * cos_theta);
 }
 
-// Il pixel tracciato nel blocco 2×2 ruota ogni frame (schema a torre, R08-05).
+// The traced pixel in the 2×2 block rotates every frame (rook pattern, R08-05).
 fn traced_offset(frame: u32) -> vec2<u32> {
     let i = frame % 4u;
     return vec2(select(0u, 1u, i == 1u || i == 2u), select(0u, 1u, i >= 2u));
@@ -102,7 +102,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let n = gbuffer_normal(g);
     let v = normalize(view.world_position - p);
     var h = n;
-    // Sotto 0,001 di roughness, lo specchio esatto (R08-06).
+    // Below 0.001 roughness, the exact mirror (R08-06).
     if roughness > 0.001 {
         let seed = hash(u32(pixel.x) * 1973u + u32(pixel.y) * 9277u + params.counts.x * 26699u);
         let u = vec2(f32(seed & 0xFFFFu), f32(seed >> 16u)) / 65536.0;
@@ -149,7 +149,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
             distance = global.t;
         }
     }
-    // Limite d'intensità dei raggi (R08-15).
+    // Intensity limit of the rays (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
@@ -170,7 +170,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let linear_depth = view.clip_from_view[3][2] / depth;
-    // Ricostruzione: i raggi validi del blocco 2×2 vicino (R08-16, semplificata).
+    // Reconstruction: the valid rays of the nearby 2×2 block (R08-16, simplified).
     let half = vec2<i32>(textureDimensions(rays_in));
     let center = pixel / 2;
     var sum = vec3(0.0);
@@ -188,7 +188,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     let current = select(vec3(0.0), sum / weight, weight > 0.0);
-    // Accumulo temporale con riproiezione (R08-19, senza clamp di vicinato).
+    // Temporal accumulation with reprojection (R08-19, without neighbourhood clamp).
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
     let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
     var result = current;

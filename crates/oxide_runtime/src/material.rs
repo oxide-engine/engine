@@ -1,5 +1,5 @@
-//! I materiali a grafo (`oxide_render::material_graph`) per l'editor: stato
-//! di compilazione, grafi dal vivo, anteprima e assegnazione, via BRP.
+//! Graph materials (`oxide_render::material_graph`) for the editor: compile
+//! state, live graphs, preview and assignment, over BRP.
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -22,14 +22,14 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
 
 pub fn build(app: &mut App) {
     app.init_resource::<PreviewSessions>();
-    // Dentro l'editor le modifiche ai valori non devono ricompilare gli shader.
+    // Inside the editor, value changes must not recompile the shaders.
     app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>| {
         materials.live_values = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
     });
 }
 
-/// Che cosa ogni sessione di anteprima ha già mandato: lo stesso grafo non si
-/// ricompila a ogni richiesta.
+/// What each preview session has already sent: the same graph is not
+/// recompiled on every request.
 #[derive(Resource, Default)]
 struct PreviewSessions {
     signatures: HashMap<String, u64>,
@@ -61,7 +61,7 @@ fn status_of(state: &GraphMaterials, path: &str) -> protocol::MaterialStatus {
     }
 }
 
-/// `oxide.material.status`: come sta il materiale e chi lo usa.
+/// `oxide.material.status`: how the material is doing and who uses it.
 fn status_method(
     In(params): In<Option<Value>>,
     state: Res<GraphMaterials>,
@@ -79,7 +79,7 @@ fn status_method(
     serde_json::to_value(status).map_err(BrpError::internal)
 }
 
-/// `oxide.material.set_live`: il grafo (o l'istanza) dell'editor al posto del file.
+/// `oxide.material.set_live`: the editor's graph (or instance) in place of the file.
 fn set_live_method(In(params): In<Option<Value>>, mut state: ResMut<GraphMaterials>) -> BrpResult {
     let request: protocol::SetLive = parse_params(params)?;
     match (&request.graph, &request.instance) {
@@ -114,8 +114,8 @@ fn frame_data(frame: &PreviewFrame) -> FrameData {
     FrameData { width: frame.width, height: frame.height, serial: frame.serial, data: protocol::base64::encode(&frame.data) }
 }
 
-/// `oxide.material.preview`: aggiorna ciò che l'anteprima mostra e risponde
-/// con le ultime immagini.
+/// `oxide.material.preview`: updates what the preview shows and replies
+/// with the latest images.
 fn preview_method(
     In(params): In<Option<Value>>,
     mut state: ResMut<GraphMaterials>,
@@ -130,10 +130,10 @@ fn preview_method(
     let nodes_key = format!("{PREVIEW_PREFIX}{session}.nodes.oxmat");
     let nodes: Vec<&protocol::PreviewNode> = request.nodes.iter().take(MAX_THUMBNAILS).collect();
 
-    // I grafi cambiano solo quando cambia ciò che l'editor manda.
+    // Graphs change only when what the editor sends changes.
     let node_text: String = nodes.iter().map(|n| format!("{}:{};", n.node, n.pin)).collect();
     let signature = fnv(&[request.graph.as_deref().unwrap_or(""), request.instance.as_deref().unwrap_or(""), &node_text]);
-    // Un'anteprima rimasta senza richieste si è smontata: i suoi grafi non ci sono più.
+    // A preview left without requests was torn down: its graphs are gone.
     let lost = (request.graph.is_some() && !state.is_live(&graph_key)) || (request.instance.is_some() && !state.is_live(&instance_key));
     if sessions.signatures.get(&session) != Some(&signature) || lost {
         sessions.signatures.insert(session.clone(), signature);
@@ -200,8 +200,8 @@ fn preview_method(
     serde_json::to_value(reply).map_err(BrpError::internal)
 }
 
-/// `oxide.material.assign`: il materiale a grafo di un'entità con una mesh,
-/// normale o di Facet.
+/// `oxide.material.assign`: the graph material of an entity with a mesh,
+/// normal or Facet.
 fn assign_method(
     In(params): In<Option<Value>>,
     mut commands: Commands,
@@ -219,7 +219,7 @@ fn assign_method(
     if !has_mesh {
         return Err(invalid_params("the entity has no mesh (Mesh3d)"));
     }
-    // I parametri cambiati per l'entità restano, se il componente c'è già.
+    // Parameters changed for the entity stay, if the component is already there.
     let mut component = current.cloned().unwrap_or_default();
     component.material = material;
     commands.entity(entity).insert(component);

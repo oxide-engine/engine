@@ -1,15 +1,15 @@
-//! Genera i suoni della demo e del template (sintesi, niente file esterni):
+//! Generates the sounds of the demo and of the template (synthesis, no external files):
 //!
 //! ```powershell
 //! cargo run -p oxide_audio --example gen_sounds -- games/gameplay_demo/Content/audio
 //! ```
 //!
-//! - `music.wav`: un giro di quattro accordi (19 s), in loop (più di 1 MiB: suona in streaming);
-//! - `step.wav`: un passo (rumore filtrato con un attacco secco);
-//! - `coin.wav`: due note brillanti;
-//! - `hurt.wav`: un colpo basso;
-//! - `alarm.wav`: il cacciatore che avvista;
-//! - `hum.wav`: il ronzio del cacciatore, in loop (spaziale, col doppler si sente passare).
+//! - `music.wav`: a loop of four chords (19 s), looping (over 1 MiB: plays streamed);
+//! - `step.wav`: a footstep (filtered noise with a sharp attack);
+//! - `coin.wav`: two bright notes;
+//! - `hurt.wav`: a low hit;
+//! - `alarm.wav`: the hunter spotting you;
+//! - `hum.wav`: the hunter's hum, looping (spatial, you hear it pass by with the Doppler effect).
 
 use kira::Frame;
 use oxide_audio::clip::encode_wav;
@@ -42,18 +42,18 @@ fn mono(samples: Vec<f32>) -> Vec<Frame> {
 }
 
 fn music() -> Vec<Frame> {
-    // La minore - Fa - Do - Sol, 100 BPM, 4 battute per accordo, ripetuto.
+    // A minor - F - C - G, 100 BPM, 4 bars per chord, repeated.
     let beat = 60.0 / 100.0;
     let chords = [[57.0, 60.0, 64.0], [53.0, 57.0, 60.0], [48.0, 52.0, 55.0], [55.0, 59.0, 62.0]];
     let eighth = beat / 2.0;
-    // Un giro completo: 16 ottavi per accordo (19,2 s).
+    // A full loop: 16 eighth notes per chord (19.2 s).
     let total = seconds(eighth * 16.0 * chords.len() as f32);
     let mut out = vec![Frame::ZERO; total];
     let mut t_note = 0.0f32;
     let mut step = 0usize;
     while seconds(t_note) < total {
         let chord = chords[(step / 16) % chords.len()];
-        // Arpeggio: radice, terza, quinta, ottava.
+        // Arpeggio: root, third, fifth, octave.
         let pitch = match step % 4 {
             0 => chord[0] + 12.0,
             1 => chord[1] + 12.0,
@@ -71,7 +71,7 @@ fn music() -> Vec<Frame> {
             out[start + i].left += s * (1.0 - pan);
             out[start + i].right += s * (1.0 + pan);
         }
-        // Basso sulla prima di ogni battuta.
+        // Bass on the first beat of each bar.
         if step % 8 == 0 {
             let frequency = note(chord[0] - 12.0);
             for i in 0..seconds(beat * 3.8).min(total - start) {
@@ -85,7 +85,7 @@ fn music() -> Vec<Frame> {
         t_note += eighth;
         step += 1;
     }
-    // Dissolvenze minime agli estremi: il loop non schiocca.
+    // Minimal fades at the ends: the loop does not click.
     let fade = seconds(0.01);
     for i in 0..fade {
         let k = i as f32 / fade as f32;
@@ -159,7 +159,7 @@ fn alarm() -> Vec<Frame> {
 }
 
 fn hum() -> Vec<Frame> {
-    // Due secondi esatti di periodi interi: il loop è continuo.
+    // Exactly two seconds of whole periods: the loop is continuous.
     let length = seconds(2.0);
     mono(
         (0..length)

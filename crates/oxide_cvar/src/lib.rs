@@ -1,22 +1,22 @@
-//! Console variables di OxideEngine.
+//! Console variables of OxideEngine.
 //!
-//! Una console variable è un valore del motore o della macchina con un nome
-//! stabile (`r.patina.radiance_cache`), che si imposta da file di progetto,
-//! riga di comando, console dell'editor e control API. I dati della scena
-//! (`RenderSettings`, i `system` di Tarsia) non sono console variables. Il
-//! piano completo è in `docs/console-variables-plan.md`.
+//! A console variable is an engine or machine value with a stable
+//! name (`r.patina.radiance_cache`), set from the project file,
+//! command line, editor console and control API. Scene data
+//! (`RenderSettings`, Tarsia's `system`s) are not console variables. The
+//! full plan is in `docs/console-variables-plan.md`.
 //!
-//! - [`CvarPlugin`] aggiunge il registro e i suoi sistemi.
-//! - [`CvarAppExt::register_cvars`] trasforma i campi di una `Resource`
-//!   riflessa in variabili.
+//! - [`CvarPlugin`] adds the registry and its systems.
+//! - [`CvarAppExt::register_cvars`] turns the fields of a reflected
+//!   `Resource` into variables.
 //! - [`set_cvar`], [`reset_cvar`], [`cvar_info`], [`list_cvars`],
-//!   [`preset_cvar`] operano sul `World`.
+//!   [`preset_cvar`] operate on the `World`.
 //!
-//! Ogni valore ricorda la sua [`CvarSource`]; vince la sorgente più alta.
+//! Every value remembers its [`CvarSource`]; the highest source wins.
 //!
-//! I comandi (`stat fps`, `screenshot`) sono azioni, non valori: stanno in un
-//! registro a parte ([`CommandRegistry`], [`CommandAppExt::add_console_command`])
-//! e [`run_console_line`] esegue una riga della console, comando o variabile.
+//! Commands (`stat fps`, `screenshot`) are actions, not values: they live in a
+//! separate registry ([`CommandRegistry`], [`CommandAppExt::add_console_command`])
+//! and [`run_console_line`] runs a console line, command or variable.
 
 mod commands;
 mod reflected;
@@ -38,11 +38,11 @@ pub use value::{CvarKind, CvarRange, CvarValue, IntType};
 
 use bevy::prelude::*;
 
-/// Il registro delle console variables e i sistemi che lo servono.
+/// The console variables registry and the systems that serve it.
 ///
-/// I valori di avvio ([`preset_cvar`]) si possono dare prima o dopo la
-/// registrazione delle variabili; alla fine di `PostStartup` l'avvio è
-/// concluso e i nomi mai registrati finiscono nel log.
+/// Startup values ([`preset_cvar`]) can be given before or after the
+/// registration of the variables; at the end of `PostStartup` startup is
+/// over and the names never registered end up in the log.
 pub struct CvarPlugin;
 
 impl Plugin for CvarPlugin {
@@ -55,8 +55,8 @@ impl Plugin for CvarPlugin {
     }
 }
 
-/// Elenco leggibile, una variabile per riga: nome, valore, sorgente, aiuto.
-/// Lo usano la console e la CLI.
+/// Readable list, one variable per line: name, value, source, help.
+/// Used by the console and the CLI.
 pub fn format_cvar_list(list: &[CvarInfo]) -> String {
     let width = |pick: fn(&CvarInfo) -> usize| list.iter().map(pick).max().unwrap_or(0);
     let name_width = width(|info| info.name.len());
@@ -81,8 +81,8 @@ pub fn format_cvar_list(list: &[CvarInfo]) -> String {
     out
 }
 
-/// Le coppie `nome=valore` passate con `--set nome=valore` o
-/// `--set=nome=valore`. Gli altri argomenti si ignorano.
+/// The `name=value` pairs passed with `--set name=value` or
+/// `--set=name=value`. Other arguments are ignored.
 pub fn parse_set_args(args: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut args = args.into_iter();

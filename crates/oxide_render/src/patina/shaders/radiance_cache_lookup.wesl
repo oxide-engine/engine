@@ -1,4 +1,4 @@
-// Lookup della radiance cache (cap. 06 §2.4), per i consumatori: group 4.
+// Radiance cache lookup (ch. 06 §2.4), for the consumers: group 4.
 
 import package::patina::shaders::radiance_cache_common::{
     CacheParams, ProbeRecord, RC_CLIPMAPS, RC_GRID, RC_RES, RC_FINAL_RES, RC_EMPTY, RC_USED,
@@ -11,11 +11,11 @@ import package::patina::shaders::radiance_cache_common::{
 @group(4) @binding(2) var<storage, read> rc_records: array<ProbeRecord>;
 @group(4) @binding(3) var rc_atlas: texture_2d<f32>;
 @group(4) @binding(4) var rc_sampler: sampler;
-// SH di irradianza e validità per probe (solo l'istanza a irradiance field li scrive).
+// Irradiance SH and validity per probe (only the irradiance field instance writes them).
 @group(4) @binding(5) var<storage, read> rc_probe_sh: array<vec4<f32>>;
 
-// La clipmap più fine che copre il punto (stessa scelta della marcatura, senza
-// dither), o -1 se la cache è spenta o il punto è fuori.
+// The finest clipmap that covers the point (same choice as the marking, without
+// dither), or -1 if the cache is off or the point is outside.
 fn radiance_cache_level(p: vec3<f32>) -> i32 {
     if (rc_params.info.z & RC_FLAG_ENABLED) == 0u {
         return -1;
@@ -28,14 +28,14 @@ fn radiance_cache_level(p: vec3<f32>) -> i32 {
     return -1;
 }
 
-// Il passaggio di consegne (§2.4): il consumatore traccia fin qui, il resto è
-// della cache. `ProbeTMin + √3 · cella`.
+// The handoff (§2.4): the consumer traces up to here, the rest belongs
+// to the cache. `ProbeTMin + √3 · cell`.
 fn radiance_cache_min_distance(level: i32) -> f32 {
     let cell = rc_params.clipmaps[u32(level)].w;
     return rc_probe_t_min(cell) + RC_SQRT3 * cell;
 }
 
-// L'indice del probe in una cella, o RC_EMPTY se manca o non è mai stato tracciato.
+// The index of the probe in a cell, or RC_EMPTY if it is missing or was never traced.
 fn radiance_cache_probe(coord: vec3<u32>, level: u32) -> u32 {
     let value = rc_indirection[rc_texel_index(coord, level)];
     if value >= RC_USED {
@@ -48,7 +48,7 @@ fn radiance_cache_probe(coord: vec3<u32>, level: u32) -> u32 {
     return probe;
 }
 
-// Radianza di un probe in una direzione, dall'atlas finale con il bordo.
+// Radiance of a probe in a direction, from the final atlas with the border.
 fn radiance_cache_probe_radiance(probe: u32, dir: vec3<f32>) -> vec3<f32> {
     let uv = rc_sphere_to_square(dir);
     let texel = vec2<f32>(rc_atlas_origin(probe, RC_FINAL_RES)) + 1.0 + uv * f32(RC_RES);
@@ -56,10 +56,10 @@ fn radiance_cache_probe_radiance(probe: u32, dir: vec3<f32>) -> vec3<f32> {
     return textureSampleLevel(rc_atlas, rc_sampler, texel / size, 0.0).rgb;
 }
 
-// Radianza pre-esposta lungo un raggio che parte da `p` (§2.4): otto probe
-// trilineari, ognuno con la correzione di parallasse su una sfera di raggio
-// 1,5 · TMin. I probe mancanti non contano e i pesi si rinormalizzano.
-// `w` = somma dei pesi trilineari dei probe presenti (1 = tutti e otto).
+// Pre-exposed radiance along a ray starting at `p` (§2.4): eight trilinear
+// probes, each with parallax correction on a sphere of radius
+// 1.5 · TMin. Missing probes do not count and the weights are renormalized.
+// `w` = sum of the trilinear weights of the probes present (1 = all eight).
 fn sample_radiance_cache(level: i32, p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
     let clipmap = rc_params.clipmaps[u32(level)];
     let coord = rc_grid_position(clipmap, p) - 0.5;
@@ -98,16 +98,16 @@ fn sample_radiance_cache(level: i32, p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> 
     return vec4(radiance, total);
 }
 
-// Irradianza per una normale dagli otto probe attorno al punto (gather a
-// irradiance field, R09-18…21): pesi trilineari × peso di faccia posteriore
-// (wrap al quadrato, come i probe DDGI), probe non validi esclusi, pesi
-// rinormalizzati. `w` = somma dei pesi usati (0 = nessun probe).
+// Irradiance for a normal from the eight probes around the point (irradiance
+// field gather, R09-18…21): trilinear weights × back-face weight
+// (squared wrap, like DDGI probes), invalid probes excluded, weights
+// renormalized. `w` = sum of the weights used (0 = no probe).
 fn sample_radiance_cache_irradiance(level: i32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let clipmap = rc_params.clipmaps[u32(level)];
     let coord = rc_grid_position(clipmap, p) - 0.5;
     let base = vec3<i32>(floor(coord));
     let f = coord - floor(coord);
-    // Convoluzione col coseno delle SH L1: π e 2π/3.
+    // Cosine convolution of the SH L1: π and 2π/3.
     let cosine = vec4(0.282095 * RC_PI, vec3(0.488603 * 2.0 * RC_PI / 3.0) * vec3(n.y, n.z, n.x));
     var irradiance = vec3(0.0);
     var total = 0.0;

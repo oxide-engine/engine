@@ -1,9 +1,9 @@
-//! Passo di import di Facet: dalle primitive di un glTF ai blob `.facet` e
-//! `.facet_pages` (geometria virtualizzata, vedi `oxide_render::facet`).
+//! Facet import step: from the primitives of a glTF to the `.facet` and
+//! `.facet_pages` blobs (virtualized geometry, see `oxide_render::facet`).
 //!
-//! Si attiva per file con `[gltf] virtual_geometry = true` nel registro degli asset. Ogni
-//! primitiva triangolare diventa una mesh Facet con chiave `MeshN/PrimitiveM`,
-//! la stessa etichetta che Bevy dà alla primitiva caricata dal glTF.
+//! It is enabled per file with `[gltf] virtual_geometry = true` in the asset registry. Each
+//! triangle primitive becomes a Facet mesh keyed `MeshN/PrimitiveM`,
+//! the same label Bevy gives to the primitive loaded from the glTF.
 
 use std::time::{Duration, Instant};
 
@@ -12,10 +12,10 @@ use oxide_render::facet::core::{dag, encode, format::FacetFile, hierarchy};
 use rayon::prelude::*;
 use serde_json::Value;
 
-/// Cambia quando cambia il formato o il builder: invalida i blob.
+/// Changes whenever the format or the builder changes: it invalidates the blobs.
 pub const FACET_PIPELINE_VERSION: u32 = 6;
 
-/// Numeri di una conversione.
+/// Numbers of a conversion.
 #[derive(Clone, Debug, Default)]
 pub struct FacetStats {
     pub primitives: usize,
@@ -25,19 +25,19 @@ pub struct FacetStats {
     pub meta_bytes: u64,
     pub streaming_bytes: u64,
     pub time: Duration,
-    /// Primitive saltate (non triangolari, senza posizioni...), con il motivo.
+    /// Skipped primitives (not triangles, no positions...), with the reason.
     pub skipped: Vec<String>,
 }
 
-/// Opzioni di conversione (dal progetto e dal registro degli asset).
+/// Conversion options (from the project and the asset registry).
 #[derive(Clone, Copy, Debug)]
 pub struct ConvertOptions {
-    /// Griglia delle posizioni: passo `2^-precision` m.
+    /// Position grid: step of `2^-precision` m.
     pub precision: i32,
-    /// Le primitive con materiali `BLEND` entrano anche loro (il runtime le
-    /// disegna come alpha mask).
+    /// Primitives with `BLEND` materials are included too (the runtime
+    /// draws them as an alpha mask).
     pub blend_as_mask: bool,
-    /// `COLOR_0` ignorato.
+    /// `COLOR_0` ignored.
     pub ignore_vertex_colors: bool,
 }
 
@@ -47,8 +47,8 @@ impl ConvertOptions {
     }
 }
 
-/// Converte tutte le primitive del documento. `buffer(uri)` restituisce i
-/// byte di un buffer esterno.
+/// Converts all the primitives of the document. `buffer(uri)` returns the
+/// bytes of an external buffer.
 pub fn convert(
     doc: &Value,
     buffer: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>,
@@ -81,7 +81,7 @@ pub fn convert(
         }
     }
 
-    // Le primitive si convertono in parallelo; ognuna usa anche rayon dentro.
+    // Primitives are converted in parallel; each one also uses rayon inside.
     let mut encoded: Vec<encode::Encoded> = jobs
         .par_iter()
         .map(|(name, source)| {
@@ -107,7 +107,7 @@ pub fn convert(
     Ok((file, stats))
 }
 
-/// Lettura degli accessor glTF (solo ciò che serve a Facet).
+/// Reading of glTF accessors (only what Facet needs).
 struct Accessors<'a> {
     doc: &'a Value,
     buffers: &'a [Vec<u8>],
@@ -134,7 +134,7 @@ impl Accessors<'_> {
             }
         }
         let attributes = &primitive["attributes"];
-        // Colori per vertice: solo se non sono tutti bianchi (allora non servono).
+        // Per-vertex colors: only if they are not all white (then they are not needed).
         let colors: Vec<[f32; 4]> = match attributes["COLOR_0"].as_u64().filter(|_| !self.options.ignore_vertex_colors) {
             Some(color) if self.doc["accessors"][color as usize]["type"].as_str() == Some("VEC3") => {
                 self.floats::<3>(color as usize)?.into_iter().map(|[r, g, b]| [r, g, b, 1.0]).collect()
@@ -158,8 +158,8 @@ impl Accessors<'_> {
             None => (0..positions.len() as u32).collect(),
         };
         let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices };
-        // Triangoli degeneri (due indici uguali): non coprono nulla e
-        // confonderebbero adiacenze e semplificazione.
+        // Degenerate triangles (two equal indices): they cover nothing and
+        // would confuse adjacency and simplification.
         let mut kept = Vec::with_capacity(mesh.indices.len());
         for t in mesh.indices.chunks_exact(3) {
             if t[0] != t[1] && t[1] != t[2] && t[0] != t[2] {
@@ -168,16 +168,16 @@ impl Accessors<'_> {
         }
         mesh.indices = kept;
         mesh.validate()?;
-        // Senza normali (il fogliame di Fab): lisce, pesate per area. Bevy le
-        // farebbe piatte duplicando i vertici, ma ogni lato diventerebbe una
-        // cucitura e la semplificazione del DAG si bloccherebbe.
+        // Without normals (Fab foliage): smooth, area-weighted. Bevy would
+        // make them flat by duplicating the vertices, but every edge would become a
+        // seam and the DAG simplification would get stuck.
         if mesh.normals.is_empty() {
             mesh.normals = dag::smooth_normals(&mesh.positions, &mesh.indices);
         }
         Ok(mesh)
     }
 
-    /// Byte di un accessor: (dati, stride, quanti, tipo di componente, normalizzato).
+    /// Bytes of an accessor: (data, stride, count, component type, normalized).
     fn raw(&self, accessor: usize, components: usize) -> anyhow::Result<(&[u8], usize, usize, u64, bool)> {
         let a = &self.doc["accessors"][accessor];
         if !a["sparse"].is_null() {
@@ -248,7 +248,7 @@ mod tests {
     use super::*;
     use oxide_render::facet::core::{glam, testmesh};
 
-    /// Un glTF minimo con la sfera di prova in un buffer esterno.
+    /// A minimal glTF with the test sphere in an external buffer.
     fn sample() -> (Value, Vec<u8>) {
         let mesh = testmesh::cube_sphere(16, glam::Vec3::ZERO, 1.0, 0.05);
         let mut bin = Vec::new();
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn converte_un_gltf() {
+    fn converts_a_gltf() {
         let (doc, bin) = sample();
         let (file, stats) = convert(&doc, &|uri| {
             assert_eq!(uri, "sphere.bin");

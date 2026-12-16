@@ -15,7 +15,7 @@ use oxide_render::material_graph::core::nodes::{self, PinDefault, PinKind};
 use oxide_render::material_graph::core::{Node, PinRef, PinType};
 
 
-/// Il colore dell'intestazione dei nodi di una categoria.
+/// The header colour of the nodes of a category.
 pub fn category_color(category: &str) -> u32 {
     match category {
         "Constants" => 0x5d6d3a,
@@ -33,8 +33,8 @@ pub fn category_color(category: &str) -> u32 {
     }
 }
 
-/// Il titolo mostrato sul nodo: il nome per i parametri, il valore per le
-/// costanti scalari, il file per le chiamate a funzione.
+/// The title shown on the node: the name for parameters, the value for
+/// scalar constants, the file for function calls.
 fn node_title(node: &Node) -> String {
     let def = nodes::find(&node.kind);
     match node.kind.as_str() {
@@ -71,7 +71,7 @@ impl MaterialEditor {
         }
         match pins.inputs.iter().find(|p| p.name == pin)?.kind {
             PinKind::Fixed(ty) => Some(ty),
-            // Un ingresso dal tipo libero prende il colore di ciò che riceve.
+            // An input with a free type takes the colour of what it receives.
             _ => self.doc.graph.source_of(node.id, pin).and_then(|source| self.doc.output_type(source)),
         }
     }
@@ -124,17 +124,17 @@ impl MaterialEditor {
                 pin.color = type_color(self.pin_type(node, pins, name, true));
                 pin.label = SharedString::from(tr_dyn(label).to_string());
             }
-            // Il campione di colore: un click apre il picker.
+            // The colour swatch: a click opens the picker.
             if let Some((origin, size)) = layout::swatch_rect(node) {
                 let rgba = layout::color_prop(&node.kind).and_then(|prop| node.props.get(prop)).and_then(super::fields::as_rgba).unwrap_or([1.; 4]);
-                // Più luminoso del bianco: quanto lo dice l'etichetta.
+                // Brighter than white: the label says by how much.
                 let label = super::fields::is_bright(rgba).then(|| {
                     let brightest = rgba[0].max(rgba[1]).max(rgba[2]);
                     SharedString::from(format!("×{}", super::fields::format_number(f64::from((brightest * 10.).round() / 10.))))
                 });
                 scene_node.decorations.push(Decoration::Swatch { origin, size, color: swatch_color(rgba), label });
             }
-            // Anteprima del nodo.
+            // Node preview.
             if layout::shows_thumbnail(node, pins) {
                 scene_node.decorations.push(Decoration::Image { side: THUMBNAIL, image: self.preview.thumbnails.get(&node.id).cloned() });
             }
@@ -166,7 +166,7 @@ impl MaterialEditor {
         };
         let mut layer = div().absolute().top_0().left_0().size_full().child(node_canvas::render(&scene, &camera, &overlay));
 
-        // ----- la ricerca dei nodi
+        // ----- the node search
         if self.menu.is_some() {
             layer = layer.child(self.render_menu(camera.view_size(), cx));
         }

@@ -1,8 +1,8 @@
-//! `world.mutate_components` che sa anche accorciare una lista.
+//! `world.mutate_components` that can also shorten a list.
 //!
-//! Quello di Bevy applica il valore elemento per elemento: gli elementi in più
-//! della lista vecchia restano dov'erano, e togliere un elemento da Details (o
-//! annullare un'aggiunta) non avrebbe effetto.
+//! Bevy's applies the value element by element: the extra elements
+//! of the old list stay where they were, and removing an element from Details (or
+//! undoing an addition) would have no effect.
 
 use bevy::prelude::*;
 use bevy::reflect::ReflectMut;

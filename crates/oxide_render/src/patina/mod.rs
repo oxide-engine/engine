@@ -1,11 +1,11 @@
-//! Patina: illuminazione globale dinamica e riflessioni.
+//! Patina: dynamic global illumination and reflections.
 //!
-//! Il piano è in `docs/patina-plan.md`, la specifica in
-//! `C:\Users\paolo\realtime-gi-spec`. I requisiti citati come `Rnn-mm` sono
-//! quelli del capitolo 10 della specifica.
+//! The plan is in `docs/patina-plan.md`, the specification in
+//! `C:\Users\paolo\realtime-gi-spec`. The requirements quoted as `Rnn-mm` are
+//! those of chapter 10 of the specification.
 //!
-//! Patina si accende per camera con il componente [`Patina`]. Le camere senza
-//! usano l'illuminazione standard di Bevy.
+//! Patina is turned on per camera with the [`Patina`] component. Cameras without
+//! it use Bevy's standard lighting.
 
 pub mod core;
 
@@ -51,9 +51,9 @@ mod plugin {
     use bevy::render::extract_resource::ExtractResourcePlugin;
 
     pub struct PatinaPlugin {
-        /// Rende deferred i materiali opachi di tutte le camere (e aggiunge il
-        /// prepass deferred alle camere 3D che non ce l'hanno). Patina legge il
-        /// G-buffer, quindi senza questo vede solo i materiali già deferred.
+        /// Makes the opaque materials of all cameras deferred (and adds the
+        /// deferred prepass to the 3D cameras that do not have it). Patina reads the
+        /// G-buffer, so without this it only sees the materials that are already deferred.
         pub deferred_by_default: bool,
     }
 
@@ -74,20 +74,20 @@ mod plugin {
                     ExtractResourcePlugin::<PatinaSettings>::default(),
                 ));
             if self.deferred_by_default {
-                // I materiali con `OpaqueRendererMethod::Deferred` non si disegnano
-                // sulle camere senza prepass deferred: quindi tutte lo ricevono.
+                // Materials with `OpaqueRendererMethod::Deferred` are not drawn
+                // on cameras without the deferred prepass: so they all get it.
                 app.insert_resource(DefaultOpaqueRendererMethod::deferred())
                     .add_systems(PostUpdate, deferred_prepass_everywhere);
             }
-            // `--oxide-patina-no-radiance-cache`: gather senza cache, per i confronti.
+            // `--oxide-patina-no-radiance-cache`: gather without the cache, for comparisons.
             if std::env::args().any(|arg| arg == "--oxide-patina-no-radiance-cache") {
                 app.world_mut().resource_mut::<PatinaSettings>().radiance_cache = false;
             }
-            // `--oxide-patina-hardware-rt`: ray tracing hardware (F7) se la GPU lo permette.
+            // `--oxide-patina-hardware-rt`: hardware ray tracing (F7) if the GPU allows it.
             if std::env::args().any(|arg| arg == "--oxide-patina-hardware-rt") {
                 app.world_mut().resource_mut::<PatinaSettings>().hardware_ray_tracing = true;
             }
-            // `--oxide-patina-quality low|medium|high|epic`: livello delle camere Patina.
+            // `--oxide-patina-quality low|medium|high|epic`: level of the Patina cameras.
             if let Some(quality) = cli_quality() {
                 app.add_systems(PostUpdate, move |mut cameras: Query<&mut Patina, Added<Patina>>| {
                     for mut patina in &mut cameras {
@@ -95,7 +95,7 @@ mod plugin {
                     }
                 });
             }
-            // `--oxide-timing`: tempi GPU delle passate nel log, una volta al secondo.
+            // `--oxide-timing`: GPU times of the passes in the log, once per second.
             if std::env::args().any(|arg| arg == "--oxide-timing") {
                 crate::profiler::enable_gpu_timings(app, true);
             }
@@ -129,15 +129,15 @@ mod plugin {
         })
     }
 
-    /// Con i materiali deferred per default, una camera 3D senza prepass deferred
-    /// non vedrebbe nessun opaco: glielo aggiungiamo.
+    /// With deferred materials by default, a 3D camera without the deferred prepass
+    /// would see no opaque: we add it for them.
     fn deferred_prepass_everywhere(
         mut commands: Commands,
         cameras: Query<Entity, (With<Camera3d>, Without<DeferredPrepass>)>,
     ) {
         for camera in &cameras {
-            // Insieme: il prepass deferred non regge MSAA, e se arrivano in frame
-            // diversi le texture del prepass nascono con campioni diversi.
+            // Together: the deferred prepass does not support MSAA, and if they arrive in
+            // different frames the prepass textures are born with different sample counts.
             commands.entity(camera).insert((DepthPrepass, DeferredPrepass, Msaa::Off));
         }
     }

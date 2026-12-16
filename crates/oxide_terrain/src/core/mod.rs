@@ -1,5 +1,5 @@
-//! Il terreno senza Bevy: dati, formato su disco, LOD, raycast, pennelli,
-//! import delle heightmap. Tutto si prova senza finestra né GPU.
+//! The terrain without Bevy: data, on-disk format, LOD, raycast, brushes,
+//! heightmap import. Everything can be tested without a window or a GPU.
 //!
 //! Conventions: the grid is centred on the entity, column `x` grows along +X
 //! (forward) and row `y` along +Y (right), as Unreal reads a heightmap; heights
@@ -21,7 +21,7 @@ pub use journal::{Content, Dirty};
 use bevy::math::{IVec2, UVec2};
 use oxide_protocol::terrain::CHUNK_QUADS;
 
-/// Un rettangolo di campioni, estremi compresi.
+/// A rectangle of samples, ends included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub min: UVec2,
@@ -37,12 +37,12 @@ impl Rect {
         Self { min: self.min.min(other.min), max: self.max.max(other.max) }
     }
 
-    /// Il rettangolo allargato di `by` campioni, dentro la griglia.
+    /// The rectangle grown by `by` samples, inside the grid.
     pub fn grown(self, by: u32, size: UVec2) -> Self {
         Self { min: self.min.saturating_sub(UVec2::splat(by)), max: (self.max + UVec2::splat(by)).min(size - UVec2::ONE) }
     }
 
-    /// Il rettangolo tra due angoli qualsiasi, se tocca la griglia.
+    /// The rectangle between any two corners, if it touches the grid.
     pub fn clipped(min: IVec2, max: IVec2, size: UVec2) -> Option<Self> {
         let last = size.as_ivec2() - IVec2::ONE;
         if min.x > last.x || min.y > last.y || max.x < 0 || max.y < 0 || min.x > max.x || min.y > max.y {
@@ -55,8 +55,8 @@ impl Rect {
         self.max - self.min + UVec2::ONE
     }
 
-    /// I chunk che contengono almeno un campione del rettangolo. Un campione
-    /// sul bordo appartiene a tutti i chunk che lo toccano.
+    /// The chunks that contain at least one sample of the rectangle. A sample
+    /// on the border belongs to all the chunks that touch it.
     pub fn chunks(self, chunks: UVec2) -> impl Iterator<Item = UVec2> + use<> {
         let first = UVec2::new(self.min.x.saturating_sub(1), self.min.y.saturating_sub(1)) / CHUNK_QUADS;
         let last = (self.max / CHUNK_QUADS).min(chunks - UVec2::ONE);

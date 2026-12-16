@@ -1,4 +1,4 @@
-//! Altezze, pesi dei layer e piante dipinte, con il loro formato binario.
+//! Heights, layer weights and painted plants, with their binary format.
 
 use bevy::math::{IVec2, UVec2, Vec2, Vec3};
 use oxide_protocol::terrain::{CHUNK_QUADS, MAX_CHUNKS, MAX_LAYERS, TerrainDef};
@@ -7,14 +7,14 @@ use std::collections::BTreeMap;
 const MAGIC: &[u8; 4] = b"OXTR";
 const VERSION: u32 = 1;
 
-/// I pesi degli otto layer su un campione: la somma è 255.
+/// The weights of the eight layers on a sample: the sum is 255.
 pub type Weights = [u8; MAX_LAYERS];
 
-/// Tutto il peso sul primo layer.
+/// All the weight on the first layer.
 pub const BASE_WEIGHTS: Weights = [255, 0, 0, 0, 0, 0, 0, 0];
 
-/// Una pianta messa col pennello. Quota e inclinazione vengono dal terreno,
-/// così seguono le modifiche.
+/// A plant placed with the brush. Height and slope come from the terrain,
+/// so they follow its edits.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PaintedPlant {
     /// Position on the ground (X and Y of the terrain), in metres from its centre.
@@ -24,26 +24,26 @@ pub struct PaintedPlant {
     pub yaw: f32,
 }
 
-/// Le piante dipinte, per nome del tipo di vegetazione.
+/// The painted plants, by name of the vegetation type.
 pub type Plants = BTreeMap<String, Vec<PaintedPlant>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerrainData {
-    /// Campioni per lato (`chunk * 64 + 1`).
+    /// Samples per side (`chunk * 64 + 1`).
     pub size: UVec2,
     pub heights: Vec<u16>,
     pub weights: Vec<Weights>,
     pub plants: Plants,
 }
 
-/// Dalla griglia ai metri e ritorno, per una certa definizione.
+/// From the grid to metres and back, for a given definition.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scale {
     pub spacing: f32,
     pub min_height: f32,
-    /// Metri per passo di altezza.
+    /// Metres per height step.
     pub step: f32,
-    /// Posizione locale del campione (0, 0).
+    /// Local position of sample (0, 0).
     pub origin: Vec2,
 }
 
@@ -61,12 +61,12 @@ impl Scale {
         self.min_height + value as f32 * self.step
     }
 
-    /// Il valore di griglia (con i decimali) di una quota in metri.
+    /// The grid value (with decimals) of a height in metres.
     pub fn value(&self, height: f32) -> f32 {
         ((height - self.min_height) / self.step).clamp(0.0, 65535.0)
     }
 
-    /// Da metri locali a coordinate di griglia.
+    /// From local metres to grid coordinates.
     pub fn to_grid(&self, local: Vec2) -> Vec2 {
         (local - self.origin) / self.spacing
     }
@@ -77,7 +77,7 @@ impl Scale {
 }
 
 impl TerrainData {
-    /// Un terreno piatto, a quota 0 (o alla più vicina possibile).
+    /// A flat terrain, at height 0 (or the closest possible).
     pub fn flat(def: &TerrainDef) -> Self {
         let size = UVec2::from(def.size());
         let count = (size.x * size.y) as usize;
@@ -93,8 +93,8 @@ impl TerrainData {
         (y * self.size.x + x) as usize
     }
 
-    /// L'altezza in un punto della griglia, sui due triangoli del quadrato.
-    /// `None` fuori dal terreno.
+    /// The height at a point of the grid, on the two triangles of the square.
+    /// `None` outside the terrain.
     pub fn height_at(&self, scale: &Scale, grid: Vec2) -> Option<f32> {
         let (cell, f) = self.cell(grid)?;
         let i = self.index(cell.x, cell.y);
@@ -107,7 +107,7 @@ impl TerrainData {
         })
     }
 
-    /// La normale (morbida) in un punto della griglia.
+    /// The (smooth) normal at a point of the grid.
     pub fn normal_at(&self, scale: &Scale, grid: Vec2) -> Option<Vec3> {
         let (cell, f) = self.cell(grid)?;
         let s = |x: u32, y: u32| self.slope(scale, x, y);
@@ -117,7 +117,7 @@ impl TerrainData {
         Some(normal_of(slope))
     }
 
-    /// Il peso (0–1) di un layer in un punto della griglia.
+    /// The weight (0–1) of a layer at a point of the grid.
     pub fn weight_at(&self, grid: Vec2, layer: usize) -> Option<f32> {
         let (cell, f) = self.cell(grid)?;
         let w = |x: u32, y: u32| self.weights[self.index(x, y)][layer] as f32 / 255.0;
@@ -145,8 +145,8 @@ impl TerrainData {
         Some((cell, grid - cell.as_vec2()))
     }
 
-    /// Porta i dati a un altro numero di chunk: la parte in comune resta dov'è
-    /// rispetto al centro, il resto prolunga il bordo.
+    /// Brings the data to another number of chunks: the shared part stays where
+    /// it is relative to the centre, the rest extends the edge.
     pub fn resized(&self, def: &TerrainDef) -> Self {
         let size = UVec2::from(def.size());
         if size == self.size {
@@ -171,7 +171,7 @@ impl TerrainData {
         out
     }
 
-    /// Cancella un layer (il suo peso passa al primo rimasto) e sposta gli altri.
+    /// Deletes a layer (its weight goes to the first one left) and shifts the others.
     pub fn remove_layer(&mut self, layer: usize) {
         for w in &mut self.weights {
             let gone = w[layer];
@@ -181,8 +181,8 @@ impl TerrainData {
         }
     }
 
-    /// Il file `.oxterraindata`: intestazione più un blocco zstd. Le altezze
-    /// sono differenze tra vicini, a piani di byte: si comprimono molto meglio.
+    /// The `.oxterraindata` file: header plus a zstd block. Heights
+    /// are differences between neighbours, in byte planes: they compress much better.
     pub fn encode(&self) -> Vec<u8> {
         let count = self.heights.len();
         let mut raw = Vec::with_capacity(count * 10 + 1024);
@@ -192,7 +192,7 @@ impl TerrainData {
             for &h in row {
                 let delta = h.wrapping_sub(previous);
                 previous = h;
-                // Zig-zag: i numeri negativi piccoli restano piccoli.
+                // Zig-zag: small negative numbers stay small.
                 let zigzag = (delta << 1) ^ (((delta as i16) >> 15) as u16);
                 raw.push(zigzag as u8);
                 high.push((zigzag >> 8) as u8);
@@ -238,8 +238,8 @@ impl TerrainData {
             return Err(format!("invalid terrain size: {}×{}", size.x, size.y));
         }
         let length = u64::from_le_bytes(head.take(8)?.try_into().unwrap()) as usize;
-        // Le piante non hanno un tetto naturale: un limite largo evita solo
-        // che un file rovinato chieda tutta la memoria.
+        // Plants have no natural ceiling: a wide limit only prevents
+        // a damaged file from asking for all the memory.
         if length > 4 << 30 {
             return Err("terrain data too large".into());
         }

@@ -1,29 +1,29 @@
-//! Divisione delle mesh grandi in pezzi, ognuno un oggetto di Patina con il suo
-//! distance field e le sue card.
+//! Splitting of large meshes into chunks, each one a Patina object with its own
+//! distance field and its own cards.
 //!
-//! Le mesh accorpate (Sponza: un piano intero di archi in una mesh da 36 m)
-//! hanno distance field grossolani (128 voxel per asse: voxel da 28 cm) e
-//! poche card enormi: i raggi della GI colpiscono la forma gonfia del distance
-//! field, lontano dalla superficie catturata nelle card, e il campione della
-//! surface cache viene scartato. Divise in pezzi da 4 m, ogni pezzo ha voxel da
-//! 10 cm e card della sua taglia, come una mesh modulare.
+//! Merged meshes (Sponza: a whole floor of arches in one 36 m mesh) have
+//! coarse distance fields (128 voxels per axis: 28 cm voxels) and few huge
+//! cards: the GI rays hit the swollen shape of the distance field, far from
+//! the surface captured in the cards, and the surface cache sample is
+//! discarded. Split into 4 m chunks, each chunk has 10 cm voxels and cards of
+//! its own size, like a modular mesh.
 
 use super::bvh::{Vec3, add, scale, sub};
 
-/// Lato dei pezzi, in metri (spazio della mesh).
+/// Side of the chunks, in metres (mesh space).
 pub const CHUNK_SIZE: f32 = 4.0;
-/// Le mesh più grandi di così (lato maggiore) si dividono.
+/// Meshes larger than this (longest side) are split.
 pub const SPLIT_THRESHOLD: f32 = 1.5 * CHUNK_SIZE;
 
-/// Un pezzo: triangoli con i soli vertici che usano.
+/// A chunk: triangles with only the vertices they use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chunk {
     pub positions: Vec<Vec3>,
     pub indices: Vec<u32>,
 }
 
-/// I pezzi di una mesh: uno solo (tutta la mesh) se è piccola. I triangoli vanno
-/// al pezzo del loro baricentro, i pezzi vuoti si saltano.
+/// The chunks of a mesh: a single one (the whole mesh) if it is small. Triangles go
+/// to the chunk of their barycentre, empty chunks are skipped.
 pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
     let triangles: Vec<[u32; 3]> = indices
         .chunks_exact(3)
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn large_meshes_split_into_chunks_that_keep_every_triangle_once() {
-        // Una fila di quadrati lungo 30 m, come un pavimento accorpato.
+        // A row of squares 30 m long, like a merged floor.
         let (mut p, mut i) = (Vec::new(), Vec::new());
         for k in 0..30 {
             quad([k as f32, 0.0, 0.0], &mut p, &mut i);
@@ -111,7 +111,7 @@ mod tests {
         let triangles: usize = chunks.iter().map(|c| c.indices.len() / 3).sum();
         assert_eq!(triangles, i.len() / 3);
         for chunk in &chunks {
-            // Vertici compatti e pezzi non più larghi di un pezzo più un triangolo.
+            // Compact vertices and chunks no wider than one chunk plus one triangle.
             assert!(chunk.indices.iter().all(|&v| (v as usize) < chunk.positions.len()));
             let xs: Vec<f32> = chunk.positions.iter().map(|v| v[0]).collect();
             let width = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);

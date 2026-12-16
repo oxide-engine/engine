@@ -1,17 +1,17 @@
-//! Il rumore 3D delle nuvole, generato sulla CPU una volta sola (niente Bevy).
+//! The 3D noise of the clouds, generated on the CPU just once (no Bevy).
 //!
-//! Una texture `SIZE³` RGBA8 che si ripete su tutti i lati:
-//! - R: la forma dei cumuli, Perlin-Worley eroso dal Worley ed equalizzato;
-//! - G, B, A: fbm di Worley a frequenze crescenti (4, 8, 16 celle per lato e
-//!   ottave sopra), per erodere la forma e per i dettagli.
+//! A `SIZE³` RGBA8 texture that repeats on all sides:
+//! - R: the shape of the cumulus, Perlin-Worley eroded by the Worley and equalized;
+//! - G, B, A: Worley fbm at increasing frequencies (4, 8, 16 cells per side and
+//!   octaves above), to erode the shape and for the details.
 //!
-//! Il Worley è invertito (1 al centro delle celle), come nelle nuvole di
-//! Horizon Zero Dawn e di Unreal.
+//! The Worley is inverted (1 at the centre of the cells), as in the clouds of
+//! Horizon Zero Dawn and of Unreal.
 
-/// Lato della texture in texel.
+/// Side of the texture in texels.
 pub const SIZE: usize = 128;
 
-/// Un intero in un hash a 32 bit (lowbias32).
+/// An integer into a 32-bit hash (lowbias32).
 fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
@@ -29,7 +29,7 @@ fn unit(h: u32) -> f32 {
     (h >> 8) as f32 / 16_777_216.0
 }
 
-/// Worley invertito in [0, 1], con `freq` celle per lato: si ripete ogni 1.
+/// Inverted Worley in [0, 1], with `freq` cells per side: repeats every 1.
 pub fn worley(p: [f32; 3], freq: i32, seed: u32) -> f32 {
     let q = [p[0] * freq as f32, p[1] * freq as f32, p[2] * freq as f32];
     let cell = [q[0].floor() as i32, q[1].floor() as i32, q[2].floor() as i32];
@@ -58,7 +58,7 @@ fn fade(t: f32) -> f32 {
 }
 
 fn gradient(x: i32, y: i32, z: i32, seed: u32) -> [f32; 3] {
-    // I 12 spigoli del cubo, come nel Perlin migliorato.
+    // The 12 edges of the cube, as in improved Perlin.
     const G: [[f32; 3]; 12] = [
         [1., 1., 0.],
         [-1., 1., 0.],
@@ -76,7 +76,7 @@ fn gradient(x: i32, y: i32, z: i32, seed: u32) -> [f32; 3] {
     G[(hash3(x, y, z, seed) % 12) as usize]
 }
 
-/// Perlin in circa [-1, 1], con `freq` celle per lato: si ripete ogni 1.
+/// Perlin in about [-1, 1], with `freq` cells per side: repeats every 1.
 pub fn perlin(p: [f32; 3], freq: i32, seed: u32) -> f32 {
     let q = [p[0] * freq as f32, p[1] * freq as f32, p[2] * freq as f32];
     let i = [q[0].floor() as i32, q[1].floor() as i32, q[2].floor() as i32];
@@ -98,11 +98,11 @@ fn remap(v: f32, lo: f32, hi: f32, new_lo: f32, new_hi: f32) -> f32 {
     new_lo + (v - lo) / (hi - lo).max(1e-5) * (new_hi - new_lo)
 }
 
-/// I quattro canali di un punto in [0, 1)³.
+/// The four channels of a point in [0, 1)³.
 pub fn texel(p: [f32; 3]) -> [f32; 4] {
     let w: [f32; 6] = std::array::from_fn(|k| worley(p, 4 << k, 17 + k as u32));
     let fbm = |a: f32, b: f32, c: f32| a * 0.625 + b * 0.25 + c * 0.125;
-    // fbm di Perlin, 4 ottave, in [0, 1].
+    // Perlin fbm, 4 octaves, in [0, 1].
     let mut perlin_fbm = 0.0;
     let mut amplitude = 1.0;
     let mut total = 0.0;
@@ -115,17 +115,17 @@ pub fn texel(p: [f32; 3]) -> [f32; 4] {
     let worley_fbm = fbm(w[0], w[1], w[2]);
     let perlin_worley = remap(perlin_fbm, worley_fbm - 1.0, 1.0, 0.0, 1.0).clamp(0.0, 1.0);
     let erosion = [fbm(w[1], w[2], w[3]), fbm(w[2], w[3], w[4]), fbm(w[3], w[4], w[5])];
-    // La forma già erosa dal Worley: i bordi dei cumuli. Sta in un intervallo
-    // stretto (circa 0,72..0,84): `generate` la equalizza.
+    // The shape already eroded by the Worley: the edges of the cumulus. It lies in a
+    // narrow range (about 0.72..0.84): `generate` equalizes it.
     let shape = remap(perlin_worley, fbm(erosion[0], erosion[1], erosion[2]) - 1.0, 1.0, 0.0, 1.0).clamp(0.0, 1.0);
     [shape, erosion[0], erosion[1], erosion[2]]
 }
 
-/// La texture intera, RGBA8, in fette Z: `SIZE³ · 4` byte. Usa `threads` thread.
+/// The whole texture, RGBA8, in Z slices: `SIZE³ · 4` bytes. Uses `threads` threads.
 ///
-/// Il canale R (la forma) è equalizzato: il texel con la forma più alta del
-/// k-esimo per cento vale k/100. Così la soglia della copertura è lineare:
-/// `coverage` 0,4 lascia nuvoloso circa il 40% del volume.
+/// The R channel (the shape) is equalized: the texel with the shape higher than
+/// the k-th percent is worth k/100. So the coverage threshold is linear:
+/// `coverage` 0.4 leaves about 40% of the volume cloudy.
 pub fn generate(threads: usize) -> Vec<u8> {
     let slice = SIZE * SIZE * 4;
     let mut data = vec![0u8; SIZE * slice];
@@ -154,14 +154,14 @@ pub fn generate(threads: usize) -> Vec<u8> {
     data
 }
 
-/// Sostituisce il canale R con il suo rango, in [0, 255].
+/// Replaces the R channel with its rank, in [0, 255].
 fn equalize_red(data: &mut [u8]) {
     let count = data.len() / 4;
     let mut histogram = [0usize; 256];
     for texel in data.chunks(4) {
         histogram[texel[0] as usize] += 1;
     }
-    // Ogni valore va al centro della sua fetta della distribuzione cumulata.
+    // Each value goes to the centre of its slice of the cumulative distribution.
     let mut map = [0u8; 256];
     let mut below = 0usize;
     for (value, &n) in histogram.iter().enumerate() {
@@ -179,7 +179,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn il_rumore_si_ripete_sui_lati() {
+    fn noise_repeats_on_the_sides() {
         for &p in &[[0.1f32, 0.7, 0.3], [0.95, 0.02, 0.5], [0.0, 0.0, 0.0]] {
             let q = [p[0] + 1.0, p[1] - 1.0, p[2] + 2.0];
             assert!((worley(p, 8, 1) - worley(q, 8, 1)).abs() < 1e-4);
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn i_canali_stanno_in_zero_uno_e_variano() {
+    fn channels_stay_in_zero_one_and_vary() {
         let mut low = [1.0f32; 4];
         let mut high = [0.0f32; 4];
         for i in 0..400 {
@@ -200,7 +200,7 @@ mod tests {
                 high[c] = high[c].max(t[c]);
             }
         }
-        // La forma grezza (R) sta in un intervallo stretto: `generate` la equalizza.
+        // The raw shape (R) lies in a narrow range: `generate` equalizes it.
         for c in 0..4 {
             let wanted = if c == 0 { 0.08 } else { 0.3 };
             assert!(high[c] - low[c] > wanted, "channel {c} is almost constant: {}..{}", low[c], high[c]);
@@ -208,10 +208,10 @@ mod tests {
     }
 
     #[test]
-    fn la_texture_intera_ha_la_forma_equalizzata() {
+    fn whole_texture_has_the_equalized_shape() {
         let data = generate(4);
         assert_eq!(data.len(), SIZE * SIZE * SIZE * 4);
-        // Con la forma equalizzata, la soglia 1 - c lascia sopra circa c.
+        // With the equalized shape, the threshold 1 - c leaves about c above.
         let count = data.len() / 4;
         for coverage in [0.2f32, 0.4, 0.6] {
             let threshold = ((1.0 - coverage) * 255.0) as u8;

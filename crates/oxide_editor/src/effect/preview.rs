@@ -1,6 +1,6 @@
-//! L'anteprima dell'effetto: la rende il gioco (`oxide.vfx.preview`) e arriva
-//! in memoria condivisa. Finché il documento si vede si continua a chiedere;
-//! quando non si vede più ci si ferma, e il gioco la smonta da sé.
+//! The effect preview: the game renders it (`oxide.vfx.preview`) and it
+//! arrives in shared memory. As long as the document is visible we keep asking;
+//! when it is no longer visible we stop, and the game tears it down by itself.
 
 use super::EffectEditor;
 use crate::session::Session;
@@ -10,14 +10,14 @@ use oxide_render::effect_model::EffectDef;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Fra due richieste: il gioco risponde comunque una volta per frame.
+/// Between two requests: the game answers once per frame anyway.
 const INTERVAL: Duration = Duration::from_millis(14);
-/// In pausa.
+/// While paused.
 const IDLE_INTERVAL: Duration = Duration::from_millis(60);
 const RETRY: Duration = Duration::from_millis(500);
-/// Se il documento non si disegna da questo tempo non si chiede più.
+/// If the document has not been drawn for this long we stop asking.
 const VISIBLE_FOR: Duration = Duration::from_millis(1500);
-/// Mentre si trascina un bordo non si rifà l'immagine a ogni pixel.
+/// While a border is dragged the image is not redone at every pixel.
 const RESIZE_INTERVAL: Duration = Duration::from_millis(200);
 
 pub const SPEEDS: [f32; 5] = [0.1, 0.25, 0.5, 1., 2.];
@@ -35,15 +35,15 @@ pub struct Preview {
     pub floor: bool,
     restart: u32,
     pub image: Option<Arc<RenderImage>>,
-    /// Immagini sostituite, da togliere dalla GPU al prossimo disegno.
+    /// Replaced images, to be removed from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
     pub alive: u32,
     pub time: f32,
     pub connected: bool,
     pub error: Option<String>,
-    /// Immagini arrivate da quando il documento è aperto.
+    /// Images received since the document was opened.
     pub images: u64,
-    /// Pixel del pannello, e quelli dell'immagine chiesta.
+    /// Pixels of the panel, and those of the requested image.
     pub wanted: [u32; 2],
     size: [u32; 2],
     resized: Option<Instant>,
@@ -82,7 +82,7 @@ impl Preview {
         preview
     }
 
-    /// L'effetto intero nell'immagine.
+    /// The whole effect in the image.
     pub fn reset_view(&mut self, model: &EffectDef) {
         let (center, radius) = model.bounds();
         (self.yaw, self.pitch) = (YAW, PITCH);
@@ -95,13 +95,13 @@ impl Preview {
         self.pitch = (self.pitch + dy * 0.4).clamp(-85., 85.);
     }
 
-    /// Sposta il punto guardato seguendo il mouse.
+    /// Moves the point looked at, following the mouse.
     pub fn pan(&mut self, dx: f32, dy: f32) {
         let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
         // The camera sits at (cos yaw, -sin yaw) around the point (`studio::orbit`).
         let right = [-yaw.sin(), -yaw.cos(), 0.];
         let up = [-yaw.cos() * pitch.sin(), yaw.sin() * pitch.sin(), pitch.cos()];
-        // 40 gradi di campo su tutta l'altezza dell'immagine.
+        // 40 degrees of field of view over the whole height of the image.
         let scale = 0.73 * self.distance / (self.size[1].max(200) as f32);
         for axis in 0..3 {
             self.target[axis] += (up[axis] * dy - right[axis] * dx) * scale;
@@ -117,7 +117,7 @@ impl Preview {
     }
 }
 
-/// Da chiamare a ogni disegno del documento.
+/// To be called at every draw of the document.
 pub fn tick(editor: &mut EffectEditor, window: &mut Window, cx: &mut Context<EffectEditor>) {
     let preview = &mut editor.preview;
     preview.last_render = Instant::now();
@@ -140,7 +140,7 @@ pub fn tick(editor: &mut EffectEditor, window: &mut Window, cx: &mut Context<Eff
                         .background_executor()
                         .spawn(async move {
                             let reply: PreviewReply = serde_json::from_value(client.call(methods::PREVIEW, Some(serde_json::to_value(&params)?))?)?;
-                            // Si copia solo un'immagine nuova; una che si sta riscrivendo si salta.
+                            // Only a new image is copied; one that is being rewritten is skipped.
                             let image = if !reply.shared.is_empty() && known != (reply.shared.clone(), reply.frame) {
                                 oxide_protocol::shared_image::read(&reply.shared).ok().flatten().and_then(|shared| {
                                     let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
@@ -175,16 +175,16 @@ fn next(editor: &mut EffectEditor, cx: &mut Context<EffectEditor>) -> Step {
     let effect = editor.doc.model().to_ron();
     let session = editor.doc.path.clone();
     let preview = &mut editor.preview;
-    // Passati a un'altra scheda ci si ferma: si riparte al prossimo disegno.
+    // Once on another tab we stop: we restart at the next draw.
     if !shown || preview.last_render.elapsed() > VISIBLE_FOR {
         preview.looping_requests = false;
-        // Può essere stata una risposta lenta: se si vede ancora, si riparte.
+        // It may have been a slow reply: if it is still shown, restart.
         if shown {
             cx.notify();
         }
         return Step::Stop;
     }
-    // Un disegno ogni tanto anche in pausa: dice che il documento si vede ancora.
+    // A draw every now and then even when paused: it says the document is still shown.
     if preview.last_render.elapsed() > VISIBLE_FOR / 3 {
         cx.notify();
     }
@@ -219,7 +219,7 @@ fn next(editor: &mut EffectEditor, cx: &mut Context<EffectEditor>) -> Step {
     Step::Ask(client, params, preview.known.clone())
 }
 
-/// Quanto aspettare prima della prossima richiesta.
+/// How long to wait before the next request.
 fn receive(editor: &mut EffectEditor, result: anyhow::Result<(PreviewReply, Option<Arc<RenderImage>>)>, cx: &mut Context<EffectEditor>) -> Duration {
     let preview = &mut editor.preview;
     match result {

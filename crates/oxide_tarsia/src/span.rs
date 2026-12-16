@@ -1,12 +1,12 @@
-//! Posizioni sorgente e mappatura byte-offset <-> riga/colonna.
+//! Source positions and mapping of byte offset <-> line/column.
 
 use serde::{Deserialize, Serialize};
 
-/// Identificatore di un file sorgente `.ox` nel progetto.
+/// Identifier of an `.ox` source file in the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize)]
 pub struct FileId(pub u32);
 
-/// Intervallo di byte `[start, end)` all'interno di un file.
+/// Byte range `[start, end)` inside a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Span {
     pub file: FileId,
@@ -42,14 +42,14 @@ impl Span {
     }
 }
 
-/// Posizione riga/colonna (0-based per LSP/editor, convertibile in 1-based).
+/// Line/column position (0-based for LSP/editor, convertible to 1-based).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct LineCol {
     pub line: u32,
     pub col: u32,
 }
 
-/// Indice delle righe di un testo UTF-8 per conversioni rapide offset <-> riga/colonna.
+/// Line index of a UTF-8 text for fast offset <-> line/column conversions.
 #[derive(Debug, Clone)]
 pub struct LineIndex {
     line_starts: Vec<u32>,

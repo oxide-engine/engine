@@ -1,31 +1,31 @@
-//! Comandi della console: azioni con un nome (`stat fps`, `screenshot`,
-//! `quit`), separate dalle console variables, che sono valori.
+//! Console commands: named actions (`stat fps`, `screenshot`,
+//! `quit`), separate from console variables, which are values.
 //!
-//! Un comando ha un nome, un aiuto in inglese, gli argomenti come testo e
-//! restituisce testo o un errore. Si registra con
-//! [`CommandAppExt::add_console_command`] o, dal `World`, con
-//! [`register_command`] (così può farlo anche un altro registro, come quello di
-//! Tarsia). [`run_console_line`] esegue una riga intera: un comando, oppure
-//! una console variable (`nome`, `nome valore`, `nome ?`).
+//! A command has a name, a help text in English, its arguments as text and
+//! returns text or an error. It is registered with
+//! [`CommandAppExt::add_console_command`] or, from the `World`, with
+//! [`register_command`] (so another registry can also do it, like Tarsia's).
+//! [`run_console_line`] runs a whole line: a command, or
+//! a console variable (`name`, `name value`, `name ?`).
 
 use crate::registry::{CvarInfo, CvarRegistry, CvarSource, cvar_info, list_cvars, set_cvar};
 use bevy::prelude::*;
 use serde::Serialize;
 use std::sync::Arc;
 
-/// Il corpo di un comando: riceve il `World` e gli argomenti dopo il nome.
+/// The body of a command: receives the `World` and the arguments after the name.
 pub type CommandFn = dyn Fn(&mut World, &[String]) -> Result<String, String> + Send + Sync;
 
-/// Come si presenta un comando nella console e nella documentazione.
+/// How a command presents itself in the console and in the documentation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CommandInfo {
     pub name: String,
-    /// Gli argomenti, per l'aiuto: `"[file]"`, `"fps | unit | none"`.
+    /// The arguments, for help: `"[file]"`, `"fps | unit | none"`.
     pub usage: String,
     pub help: String,
 }
 
-/// Il registro dei comandi.
+/// The command registry.
 #[derive(Resource, Default)]
 pub struct CommandRegistry {
     commands: Vec<(CommandInfo, Arc<CommandFn>)>,
@@ -41,7 +41,7 @@ impl CommandRegistry {
         self.commands.iter().position(|(info, _)| info.name == name)
     }
 
-    /// I comandi in ordine alfabetico, compreso `help` (che esegue la console).
+    /// The commands in alphabetical order, `help` included (which the console runs).
     pub fn list(&self) -> Vec<CommandInfo> {
         let mut list: Vec<CommandInfo> = self.commands.iter().map(|(info, _)| info.clone()).collect();
         list.push(CommandInfo {
@@ -54,12 +54,12 @@ impl CommandRegistry {
     }
 }
 
-/// Un errore della console, scritto come frase per chi la usa.
+/// A console error, written as a sentence for whoever uses it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandError {
-    /// Né un comando né una variabile.
+    /// Neither a command nor a variable.
     Unknown { name: String, suggestions: Vec<String> },
-    /// Il comando o la variabile ha risposto con un errore.
+    /// The command or the variable answered with an error.
     Failed(String),
     Empty,
 }
@@ -77,7 +77,7 @@ impl std::fmt::Display for CommandError {
 
 impl std::error::Error for CommandError {}
 
-/// Registra un comando. Un nome già usato viene sostituito con un avviso.
+/// Registers a command. A name already in use is replaced with a warning.
 pub fn register_command(
     world: &mut World,
     name: &str,
@@ -96,9 +96,9 @@ pub fn register_command(
     }
 }
 
-/// Registrazione dei comandi dall'`App`.
+/// Registering commands from the `App`.
 pub trait CommandAppExt {
-    /// `usage` descrive gli argomenti (vuoto se non ne ha), `help` è una frase in inglese.
+    /// `usage` describes the arguments (empty if it has none), `help` is a sentence in English.
     fn add_console_command(
         &mut self,
         name: &str,
@@ -121,13 +121,13 @@ impl CommandAppExt for App {
     }
 }
 
-/// I comandi registrati.
+/// The registered commands.
 pub fn list_commands(world: &World) -> Vec<CommandInfo> {
     world.get_resource::<CommandRegistry>().map(CommandRegistry::list).unwrap_or_default()
 }
 
-/// Divide una riga in parole; le virgolette tengono insieme gli spazi
-/// (`screenshot "la mia foto.png"`).
+/// Splits a line into words; quotes keep spaces together
+/// (`screenshot "my photo.png"`).
 pub fn split_line(line: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut current = String::new();
@@ -157,9 +157,9 @@ pub fn split_line(line: &str) -> Vec<String> {
     words
 }
 
-/// Esegue una riga della console: `help`, un comando registrato o una
-/// console variable (`nome` legge, `nome valore` imposta per la sessione,
-/// `nome ?` mostra l'aiuto).
+/// Runs a console line: `help`, a registered command or a
+/// console variable (`name` reads, `name value` sets for the session,
+/// `name ?` shows the help).
 pub fn run_console_line(world: &mut World, line: &str) -> Result<String, CommandError> {
     let words = split_line(line);
     let Some((name, args)) = words.split_first() else {
@@ -181,7 +181,7 @@ pub fn run_console_line(world: &mut World, line: &str) -> Result<String, Command
     }
 }
 
-/// La variabile, se il registro c'è e la conosce.
+/// The variable, if the registry exists and knows it.
 fn find_cvar(world: &World, name: &str) -> Option<CvarInfo> {
     world.contains_resource::<CvarRegistry>().then(|| cvar_info(world, name).ok()).flatten()
 }
@@ -206,7 +206,7 @@ fn cvar_help(world: &World, name: &str) -> Result<String, CommandError> {
     Ok(format!("{}: {help}\nDefault: {}.", info.name, info.default))
 }
 
-/// `help`: i comandi; `help nome`: l'aiuto di un comando o di una variabile.
+/// `help`: the commands; `help name`: the help of a command or a variable.
 fn help(world: &World, topic: Option<&str>) -> Result<String, CommandError> {
     let commands = list_commands(world);
     let Some(topic) = topic else {
@@ -230,7 +230,7 @@ fn help(world: &World, topic: Option<&str>) -> Result<String, CommandError> {
     Err(CommandError::Unknown { suggestions: suggest(world, &topic), name: topic })
 }
 
-/// Fino a cinque nomi (comandi e variabili) che contengono quello scritto.
+/// Up to five names (commands and variables) that contain the one typed.
 fn suggest(world: &World, name: &str) -> Vec<String> {
     if name.len() < 2 {
         return Vec::new();

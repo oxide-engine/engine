@@ -1,22 +1,22 @@
 # patina_test
 
-Scena di prova di Patina (illuminazione globale): una Cornell box, un
-corridoio illuminato solo di rimbalzo, un pannello emissivo e alcuni Megascans
-(scogliere, rocce, un container, vegetazione) dal progetto
+Test scene for Patina (global illumination): a Cornell box, a
+corridor lit only by bounce light, an emissive panel and some Megascans
+(cliffs, rocks, a container, vegetation) from the project
 `N:\OxideProjects\PatinaTest`.
 
 ```powershell
 cargo run --release -p patina_test -- --oxide-project N:\OxideProjects\PatinaTest
 ```
 
-- `--no-patina`: senza Patina, per il confronto.
-- `--bench`: percorso fisso della camera, stampa ms medi e p99.
+- `--no-patina`: without Patina, for comparison.
+- `--bench`: fixed camera path, prints mean ms and p99.
 - `--oxide-view <id>`: un visualizer (`patina.overview`, `patina.global_sdf`, …).
-- `--oxide-screenshot <file.png>` (con `--oxide-screenshot-delay <s>` e
-  `--oxide-exit-after-screenshot`): screenshot automatico.
-- `--camera <x,y,z,tx,ty,tz>`: posizione e punto guardato della camera iniziale.
+- `--oxide-screenshot <file.png>` (with `--oxide-screenshot-delay <s>` and
+  `--oxide-exit-after-screenshot`): automatic screenshot.
+- `--camera <x,y,z,tx,ty,tz>`: position and looked-at point of the initial camera.
 
-Controlli: WASD/QE, tasto destro + mouse per guardare, Shift veloce.
+Controls: WASD/QE, right button + mouse to look, Shift for fast.
 
-I Megascans sono copiati da `A:\FabLibraryCache` (che non si modifica) in
-`Content/Megascans` del progetto e importati con `oxide import`.
+The Megascans are copied from `A:\FabLibraryCache` (which is not modified) into
+`Content/Megascans` of the project and imported with `oxide import`.

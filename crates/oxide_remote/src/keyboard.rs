@@ -1,9 +1,9 @@
-//! A chi va la tastiera: al gioco o all'editor.
+//! Who gets the keyboard: the game or the editor.
 //!
-//! La finestra del gioco è figlia di una finestra di un altro processo, e
-//! Windows non le passa mai il focus da solo. A Play la tastiera è del gioco,
-//! come in Unreal, e ci resta finché non si clicca altrove nell'editor, ci si
-//! stacca dalla camera del gioco (Eject) o si libera il mouse.
+//! The game window is a child of a window of another process, and
+//! Windows never gives it the focus by itself. At Play the keyboard belongs to the game,
+//! as in Unreal, and stays there until one clicks elsewhere in the editor, detaches
+//! from the game camera (Eject) or frees the mouse.
 
 use crate::editor::EditorState;
 use crate::host_window;
@@ -13,32 +13,32 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, RawHandleWrapper};
 
-/// Per quanto il gioco si riprende la tastiera dopo averla avuta: l'editor
-/// riattiva la sua finestra poco dopo il Play e dopo certi click. Passato
-/// questo tempo, chi la prende la tiene.
+/// For how long the game takes the keyboard back after having had it: the editor
+/// reactivates its window shortly after Play and after certain clicks. Past
+/// this time, whoever takes it keeps it.
 const INSIST_SECONDS: f32 = 1.0;
 
-/// Cosa si vede in questo frame.
+/// What is seen in this frame.
 #[derive(Clone, Copy)]
 struct Seen {
-    /// Tastiera e mouse sono per il gioco (Play, né staccati né a mouse libero).
+    /// Keyboard and mouse are for the game (Play, neither detached nor with a free mouse).
     playing: bool,
-    /// Click nella finestra del gioco.
+    /// Click in the game window.
     clicked: bool,
-    /// Click nell'editor, fuori dalla finestra del gioco.
+    /// Click in the editor, outside the game window.
     clicked_elsewhere: bool,
-    /// La finestra dell'editor che ospita il gioco è in primo piano.
+    /// The editor window that hosts the game is in the foreground.
     in_front: bool,
-    /// La tastiera è del gioco adesso.
+    /// The keyboard belongs to the game now.
     focused: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Step {
     Nothing,
-    /// La tastiera va al gioco.
+    /// The keyboard goes to the game.
     Take,
-    /// La tastiera torna all'editor.
+    /// The keyboard goes back to the editor.
     Give,
 }
 
@@ -46,7 +46,7 @@ enum Step {
 pub(crate) struct Keyboard {
     playing: bool,
     in_front: bool,
-    /// La tastiera tocca al gioco: lo ha chiesto il Play o un click.
+    /// The keyboard is the game's: Play asked for it or a click did.
     wanted: bool,
     insist: f32,
 }
@@ -55,7 +55,7 @@ impl Keyboard {
     fn step(&mut self, seen: Seen, dt: f32) -> Step {
         let started = seen.playing && !self.playing;
         let ended = !seen.playing && self.playing;
-        // Si torna all'editor da un'altra applicazione: chi aveva la tastiera la riprende.
+        // Coming back to the editor from another application: whoever had the keyboard takes it again.
         let back = seen.in_front && !self.in_front;
         self.playing = seen.playing;
         self.in_front = seen.in_front;
@@ -63,7 +63,7 @@ impl Keyboard {
             self.wanted = false;
             return if seen.focused { Step::Give } else { Step::Nothing };
         }
-        // Windows lascia la tastiera al gioco anche quando si clicca un campo dell'editor.
+        // Windows leaves the keyboard to the game even when an editor field is clicked.
         if seen.clicked_elsewhere && seen.focused {
             self.wanted = false;
             return Step::Give;
@@ -72,8 +72,8 @@ impl Keyboard {
             self.wanted |= seen.clicked;
             return match seen.focused {
                 false if seen.clicked => Step::Take,
-                // Presa da sola comparendo (il gioco riparte dopo una compilazione):
-                // chi sta scrivendo nell'editor non deve accorgersene.
+                // Taken on its own by appearing (the game restarts after a compilation):
+                // whoever is typing in the editor must not notice.
                 true if !self.wanted => Step::Give,
                 _ => Step::Nothing,
             };
@@ -99,7 +99,7 @@ impl Keyboard {
     }
 }
 
-/// `NonSendMarker`: il focus si cambia dal thread della finestra.
+/// `NonSendMarker`: the focus is changed from the window's thread.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn route(
     state: Option<Res<EditorState>>,
@@ -117,8 +117,8 @@ pub(crate) fn route(
     let was_down = std::mem::replace(&mut *button_was_down, button_down);
     let Some(hwnd) = window.single().ok().and_then(host_window::hwnd_of) else { return };
     let focused = host_window::is_focused(hwnd);
-    // Una finestra figlia non sa di aver perso il focus: senza questo i tasti
-    // tenuti premuti in quel momento resterebbero premuti nel gioco.
+    // A child window does not know it has lost the focus: without this the keys
+    // held pressed at that moment would stay pressed in the game.
     if std::mem::replace(&mut *had_focus, focused) && !focused {
         lost.write(KeyboardFocusLost);
     }
@@ -149,7 +149,7 @@ mod tests {
         let mut keyboard = Keyboard::default();
         assert_eq!(keyboard.step(EDITING, FRAME), Step::Nothing);
         assert_eq!(keyboard.step(PLAYING, FRAME), Step::Take);
-        // L'editor riattiva la sua finestra subito dopo il Play.
+        // The editor reactivates its window right after Play.
         assert_eq!(keyboard.step(Seen { focused: true, ..PLAYING }, FRAME), Step::Nothing);
         assert_eq!(keyboard.step(PLAYING, FRAME), Step::Take);
         assert_eq!(keyboard.step(Seen { focused: true, ..EDITING }, FRAME), Step::Give);
@@ -161,7 +161,7 @@ mod tests {
         keyboard.step(PLAYING, FRAME);
         assert_eq!(keyboard.step(Seen { focused: true, clicked_elsewhere: true, ..PLAYING }, FRAME), Step::Give);
         assert_eq!(keyboard.step(PLAYING, FRAME), Step::Nothing);
-        // Un click nel gioco la riprende.
+        // A click in the game takes it back.
         assert_eq!(keyboard.step(Seen { clicked: true, ..PLAYING }, FRAME), Step::Take);
     }
 

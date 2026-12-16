@@ -1,38 +1,38 @@
-//! Hot-restart: salvataggio e ripristino dello stato di gameplay.
+//! Hot-restart: saving and restoring the gameplay state.
 //!
-//! L'orchestratore (`oxide_devloop`) chiede uno snapshot via BRP prima di
-//! uccidere il processo, poi riavvia il gioco ricompilato con
-//! [`ENV_RESTORE_SNAPSHOT`] che punta al file salvato. Il ripristino avviene in
-//! `PostStartup`: il codice nuovo ha già creato il mondo con i suoi `Startup`,
-//! e noi ci riapplichiamo sopra lo stato vecchio prima del primo frame.
+//! The orchestrator (`oxide_devloop`) asks for a snapshot over BRP before
+//! killing the process, then restarts the recompiled game with
+//! [`ENV_RESTORE_SNAPSHOT`] pointing to the saved file. The restore happens in
+//! `PostStartup`: the new code has already created the world with its `Startup`,
+//! and we apply the old state on top of it before the first frame.
 //!
-//! # Cosa si preserva
+//! # What is preserved
 //!
-//! - Le entità con un [`Name`]: il nome (più l'ordine tra omonimi) è l'identità
-//!   con cui un'entità vecchia ritrova quella nuova. Le entità senza nome non
-//!   hanno un'identità stabile tra due processi e non vengono preservate.
-//! - Di quelle entità, i componenti reflect serializzabili che rappresentano
-//!   stato di gameplay: tutti quelli definiti fuori dall'engine (i componenti
-//!   del gioco) più [`Transform`] e [`Visibility`]. Lo si regola con
+//! - Entities with a [`Name`]: the name (plus the order among namesakes) is the identity
+//!   with which an old entity finds the new one. Entities without a name
+//!   have no stable identity between two processes and are not preserved.
+//! - Of those entities, the serializable reflect components that represent
+//!   gameplay state: all those defined outside the engine (the game's
+//!   components) plus [`Transform`] and [`Visibility`]. It is tuned with
 //!   [`HotRestartPolicy`].
-//! - Le risorse reflect serializzabili del gioco (stesso criterio).
+//! - The game's serializable reflect resources (same criterion).
 //!
-//! # Cosa non si preserva
+//! # What is not preserved
 //!
-//! - Componenti e risorse senza `Reflect`, o con campi non serializzabili.
-//! - Asset caricati o creati a runtime (mesh, materiali, texture): li ricrea il
-//!   codice. Gli handle non sono serializzabili.
-//! - Lo stato interno dell'engine (finestre, camera, rendering, fisica...):
-//!   lo ricostruisce il codice nuovo.
-//! - Entità spawnate a runtime senza `Name`, e quelle che il codice nuovo non
-//!   crea più (finiscono in [`RestoreReport::missing_entities`]).
-//! - Riferimenti tra entità dentro i componenti del gioco: gli `Entity` cambiano
-//!   da un processo all'altro.
+//! - Components and resources without `Reflect`, or with non-serializable fields.
+//! - Assets loaded or created at runtime (meshes, materials, textures): the
+//!   code recreates them. Handles are not serializable.
+//! - The internal state of the engine (windows, camera, rendering, physics...):
+//!   the new code rebuilds it.
+//! - Entities spawned at runtime without `Name`, and those the new code no longer
+//!   creates (they end up in [`RestoreReport::missing_entities`]).
+//! - References between entities inside the game's components: `Entity` values change
+//!   from one process to another.
 //!
-//! Nota: i valori impostati dal codice allo spawn (per esempio la velocità
-//! iniziale in `Startup`) vengono sovrascritti da quelli dello snapshot. Per
-//! vedere subito un nuovo valore iniziale si esclude il tipo dalla policy o si
-//! riavvia senza ripristino.
+//! Note: the values set by the code at spawn (for example the initial
+//! speed in `Startup`) are overwritten by those of the snapshot. To
+//! see a new initial value right away, exclude the type from the policy or
+//! restart without restoring.
 
 use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -47,12 +47,12 @@ use serde::de::DeserializeSeed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Versione del formato dello snapshot. Uno snapshot di un'altra versione
-/// viene ignorato invece di essere applicato a metà.
+/// Version of the snapshot format. A snapshot of another version
+/// is ignored instead of being applied halfway.
 const SNAPSHOT_VERSION: u32 = 1;
 
-/// Registra i metodi BRP del ciclo di sviluppo e, se richiesto, ripristina uno
-/// snapshot all'avvio. Va aggiunto dopo `OxideRemotePlugin`.
+/// Registers the BRP methods of the development loop and, if requested, restores a
+/// snapshot at startup. It must be added after `OxideRemotePlugin`.
 pub struct HotRestartPlugin;
 
 impl Plugin for HotRestartPlugin {
@@ -75,17 +75,17 @@ impl Plugin for HotRestartPlugin {
     }
 }
 
-/// Quali tipi finiscono nello snapshot.
+/// Which types end up in the snapshot.
 ///
-/// Di default: i tipi del gioco (il cui crate non è dell'engine) più
-/// [`Transform`] e [`Visibility`].
+/// By default: the game's types (whose crate is not the engine's) plus
+/// [`Transform`] and [`Visibility`].
 #[derive(Resource, Debug, Clone)]
 pub struct HotRestartPolicy {
-    /// Tipi dell'engine da preservare comunque (type path completo).
+    /// Engine types to preserve anyway (full type path).
     pub include: HashSet<String>,
-    /// Tipi da non preservare mai, anche se del gioco (type path completo).
+    /// Types never to preserve, even if the game's (full type path).
     pub exclude: HashSet<String>,
-    /// Prefissi dei type path considerati "engine".
+    /// Prefixes of the type paths considered "engine".
     pub engine_prefixes: Vec<String>,
 }
 
@@ -110,8 +110,8 @@ impl Default for HotRestartPolicy {
     }
 }
 
-/// Lo stato di partita, AI e navigazione del gameplay framework è stato di
-/// gioco anche se vive in un crate dell'engine.
+/// The match state, AI and navigation of the gameplay framework are game
+/// state even though they live in an engine crate.
 fn gameplay_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "gameplay")]
     return oxide_gameplay::hot_restart_type_paths().into_iter();
@@ -119,7 +119,7 @@ fn gameplay_types() -> impl Iterator<Item = &'static str> {
     std::iter::empty()
 }
 
-/// Gli emitter e il listener dell'audio sono dati della scena del gioco.
+/// Audio emitters and the listener are data of the game's scene.
 fn audio_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "audio")]
     return oxide_audio::persistent_type_paths().into_iter();
@@ -127,7 +127,7 @@ fn audio_types() -> impl Iterator<Item = &'static str> {
     std::iter::empty()
 }
 
-/// Macchina a stati, look-at e IK di un'entità sono dati della scena del gioco.
+/// State machine, look-at and IK of an entity are data of the game's scene.
 fn animation_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "animation")]
     return oxide_animation::persistent_type_paths().into_iter();
@@ -135,7 +135,7 @@ fn animation_types() -> impl Iterator<Item = &'static str> {
     std::iter::empty()
 }
 
-/// Il terreno di un'entità è un dato della scena del gioco.
+/// An entity's terrain is data of the game's scene.
 fn terrain_types() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "terrain")]
     return oxide_terrain::persistent_type_paths().into_iter();
@@ -143,7 +143,7 @@ fn terrain_types() -> impl Iterator<Item = &'static str> {
     std::iter::empty()
 }
 
-/// I tipi interni del motore di fisica sono "engine" anche se non lo dice il nome.
+/// The physics engine's internal types are "engine" even if the name does not say so.
 fn physics_prefixes() -> impl Iterator<Item = &'static str> {
     #[cfg(feature = "physics")]
     return oxide_physics::ENGINE_TYPE_PREFIXES.iter().copied();
@@ -159,13 +159,13 @@ impl HotRestartPolicy {
         self.include.contains(type_path) || !self.engine_prefixes.iter().any(|p| type_path.starts_with(p.as_str()))
     }
 
-    /// Esclude un tipo dallo snapshot.
+    /// Excludes a type from the snapshot.
     pub fn exclude<T: TypePath>(&mut self) -> &mut Self {
         self.exclude.insert(T::type_path().to_owned());
         self
     }
 
-    /// Include un tipo dell'engine nello snapshot.
+    /// Includes an engine type in the snapshot.
     pub fn include<T: TypePath>(&mut self) -> &mut Self {
         self.include.insert(T::type_path().to_owned());
         self
@@ -176,27 +176,27 @@ impl HotRestartPolicy {
 struct WorldSnapshot {
     version: u32,
     entities: Vec<EntitySnapshot>,
-    /// type path → valore.
+    /// type path → value.
     resources: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 struct EntitySnapshot {
     name: String,
-    /// Posizione tra le entità con lo stesso nome, in ordine di creazione.
+    /// Position among entities with the same name, in creation order.
     occurrence: u32,
-    /// type path → valore.
+    /// type path → value.
     components: BTreeMap<String, Value>,
 }
 
 #[derive(Resource)]
 struct PendingRestore(std::path::PathBuf);
 
-/// Esito del ripristino fatto all'avvio, letto dall'orchestratore.
+/// Outcome of the restore done at startup, read by the orchestrator.
 #[derive(Resource)]
 struct LastRestoreReport(RestoreReport);
 
-/// Entità con nome, ordinate per creazione, con l'indice tra gli omonimi.
+/// Named entities, sorted by creation, with the index among namesakes.
 fn named_entities(world: &mut World) -> Vec<(Entity, String, u32)> {
     let mut entities: Vec<(Entity, String)> = world
         .query::<(Entity, &Name)>()
@@ -220,8 +220,8 @@ fn type_id_of(world: &World, component: ComponentId) -> Option<TypeId> {
     world.components().get_info(component).and_then(|info| info.type_id())
 }
 
-/// Serializza un componente (o una risorsa, che in Bevy 0.20 è un componente
-/// su un'entità dedicata) se la policy lo vuole e se è serializzabile.
+/// Serializes a component (or a resource, which in Bevy 0.20 is a component
+/// on a dedicated entity) if the policy wants it and if it is serializable.
 fn serialize_component(
     world: &World,
     entity: Entity,
@@ -343,8 +343,8 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
         let component = registry
             .get_with_type_path(type_path)
             .and_then(|r| world.components().get_id(r.type_id()));
-        // Una risorsa che il codice nuovo non inizializza più resta fuori:
-        // inserirla la farebbe rivivere senza che nessuno la gestisca.
+        // A resource that the new code no longer initializes stays out:
+        // inserting it would bring it back to life with nobody handling it.
         match component.filter(|id| world.resource_entities().get(*id).is_some()) {
             Some(id) => {
                 world.insert_reflect_resource(id, reflected);
@@ -359,7 +359,7 @@ fn apply_snapshot(world: &mut World, snapshot: WorldSnapshot) -> RestoreReport {
 }
 
 fn snapshot_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    // Subito dopo il processo si chiude.
+    // Right after, the process closes.
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::keep_copy(world, true);
     serde_json::to_value(take_snapshot(world)).map_err(internal)
@@ -430,8 +430,8 @@ mod tests {
     #[reflect(Resource)]
     struct Score(u32);
 
-    /// I tipi di prova vivono in `oxide_runtime::`, che la policy considera
-    /// engine: qui li si tratta come tipi del gioco.
+    /// The test types live in `oxide_runtime::`, which the policy considers
+    /// engine: here they are treated as game types.
     fn test_policy() -> HotRestartPolicy {
         let mut policy = HotRestartPolicy::default();
         policy.engine_prefixes.retain(|p| p != "oxide_");
@@ -459,7 +459,7 @@ mod tests {
         old.spawn((Name::new("A"), Speed(1.0), Transform::from_xyz(1.0, 2.0, 3.0)));
         old.spawn((Name::new("A"), Speed(2.0)));
         old.spawn((Name::new("Gone"), Speed(9.0)));
-        old.spawn(Speed(5.0)); // senza nome: non preservata
+        old.spawn(Speed(5.0)); // without a name: not preserved
         old.insert_resource(Score(42));
         let snapshot = take_snapshot(&mut old);
         let json = serde_json::to_value(&snapshot).unwrap();

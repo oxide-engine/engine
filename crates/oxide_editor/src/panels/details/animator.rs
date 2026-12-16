@@ -1,6 +1,6 @@
-//! I parametri di un `Animator`: uno per riga con il suo controllo, presi dal
-//! grafo di animazione scelto. Il componente salva solo quelli cambiati; gli
-//! altri valgono il default del grafo.
+//! The parameters of an `Animator`: one per row with its control, taken from the
+//! chosen animation graph. The component saves only the changed ones; the
+//! others take the graph's default.
 
 use super::{Binding, DetailsPanel, Slot, format_float, row_button, writes};
 use crate::i18n::{tr, trf};
@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 pub const ANIMATOR: &str = "oxide_animation::animator::Animator";
 
-/// Il grafo letto dal Content, finché il file non cambia.
+/// The graph read from the Content, until the file changes.
 pub struct LoadedGraph {
     path: String,
     modified: Option<SystemTime>,
@@ -23,8 +23,8 @@ pub struct LoadedGraph {
 }
 
 impl DetailsPanel {
-    /// I parametri del grafo `path`; `None` se il grafo non si legge (o è un
-    /// modello, che non ne ha).
+    /// The parameters of the graph `path`; `None` if the graph cannot be read (or it is a
+    /// model, which has none).
     fn graph_of(&mut self, path: &str, cx: &Context<Self>) -> Option<&AnimGraphDef> {
         let file = ProjectState::global(cx).read(cx).current.as_ref()?.content_dir().join(path);
         let modified = std::fs::metadata(&file).and_then(|data| data.modified()).ok();
@@ -36,8 +36,8 @@ impl DetailsPanel {
         self.anim_graph.as_ref()?.graph.as_ref()
     }
 
-    /// Le righe dei parametri. `animator` è il componente intero, `field` il
-    /// suo campo `params`.
+    /// The parameter rows. `animator` is the whole component, `field` its
+    /// `params` field.
     pub(super) fn animator_params(&mut self, entity: u64, animator: &Value, field: &Field, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let path = animator.get("graph").and_then(Value::as_str).unwrap_or_default().to_owned();
         let graph = self.graph_of(&path, cx).cloned();
@@ -108,7 +108,7 @@ impl DetailsPanel {
             }
             ParamValue::Trigger => {
                 let name = row.name.clone();
-                // Vale per un attimo: non è un valore da salvare né da annullare.
+                // It holds for a moment: it is not a value to save or to undo.
                 let fire = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                     let Some(client) = Session::global(cx).read(cx).client() else { return };
                     let params = json!({ "entity": entity, "name": name, "value": true });
@@ -166,13 +166,13 @@ struct Row {
     name: String,
     value: ParamValue,
     in_graph: bool,
-    /// Diverso dal valore del grafo.
+    /// Different from the graph's value.
     changed: bool,
 }
 
-/// I parametri del grafo con il valore attuale, poi quelli che il componente
-/// ha e il grafo no. Con un grafo che non si legge (`known` falso) restano
-/// quelli del componente.
+/// The parameters of the graph with the current value, then those the component
+/// has and the graph does not. With a graph that cannot be read (`known` false)
+/// those of the component remain.
 fn rows(graph: &AnimGraphDef, known: bool, saved: &Value) -> Vec<Row> {
     let saved: Vec<(&str, ParamValue)> = saved.as_array().into_iter().flatten().filter_map(|item| Some((item.get("name")?.as_str()?, value_of(item.get("value")?)?))).collect();
     let mut rows: Vec<Row> = graph
@@ -210,7 +210,7 @@ fn value_of(value: &Value) -> Option<ParamValue> {
     content("Bool").and_then(Value::as_bool).map(ParamValue::Bool)
 }
 
-/// L'elenco dei parametri con `name` cambiato, o tolto.
+/// The list of parameters with `name` changed, or removed.
 pub fn with_param(raw: &Value, name: &str, value: Option<Value>) -> Value {
     let mut list = raw.as_array().cloned().unwrap_or_default();
     let at = list.iter().position(|item| item.get("name").and_then(Value::as_str) == Some(name));
@@ -225,7 +225,7 @@ pub fn with_param(raw: &Value, name: &str, value: Option<Value>) -> Value {
     Value::Array(list)
 }
 
-/// Che cosa guida un parametro: stati, layer e passaggi.
+/// What a parameter drives: states, layers and transitions.
 fn usage(graph: &AnimGraphDef, name: &str) -> Vec<String> {
     let mut used = Vec::new();
     for layer in &graph.layers {

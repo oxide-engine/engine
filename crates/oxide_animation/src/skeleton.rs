@@ -1,6 +1,6 @@
-//! Lo scheletro di un glTF: nodi con nome, genitore, posa di riposo e
-//! `AnimationTargetId` (lo stesso che il loader glTF di Bevy dà alle entità:
-//! il percorso dei nomi dalla radice della scena).
+//! The skeleton of a glTF: named nodes, parent, rest pose and
+//! `AnimationTargetId` (the same that Bevy's glTF loader gives to entities:
+//! the path of names from the scene root).
 
 use bevy::animation::AnimationTargetId;
 use bevy::gltf::{Gltf, GltfNode};
@@ -11,12 +11,12 @@ use std::collections::HashMap;
 pub struct Bone {
     pub name: String,
     pub parent: Option<usize>,
-    /// Trasformazione locale di riposo (quella del nodo nel file).
+    /// Local rest transform (the node's in the file).
     pub rest: Transform,
     pub target: AnimationTargetId,
 }
 
-/// Nodi in ordine di gerarchia: un genitore viene sempre prima dei figli.
+/// Nodes in hierarchy order: a parent always comes before its children.
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
     pub bones: Vec<Bone>,
@@ -25,7 +25,7 @@ pub struct Skeleton {
 }
 
 impl Skeleton {
-    /// Da una lista (nome, genitore, riposo) già in ordine di gerarchia.
+    /// From a list (name, parent, rest) already in hierarchy order.
     pub fn from_bones(list: Vec<(String, Option<usize>, Transform)>) -> Self {
         let mut bones: Vec<Bone> = Vec::with_capacity(list.len());
         for (name, parent, rest) in list {
@@ -44,7 +44,7 @@ impl Skeleton {
         Self { bones, by_name, by_target }
     }
 
-    /// Dai nodi del glTF: le radici sono i nodi che non sono figli di nessuno.
+    /// From the glTF nodes: the roots are the nodes that are nobody's children.
     pub fn from_gltf(gltf: &Gltf, nodes: &Assets<GltfNode>) -> Option<Self> {
         let all: Vec<&GltfNode> = gltf.nodes.iter().map(|h| nodes.get(h)).collect::<Option<_>>()?;
         let mut is_child = vec![false; all.len()];
@@ -59,7 +59,7 @@ impl Skeleton {
         let mut stack: Vec<(usize, Option<usize>)> = all.iter().filter(|n| !is_child[n.index]).rev().map(|n| (n.index, None)).collect();
         while let Some((index, parent)) = stack.pop() {
             let Some(node) = all.iter().find(|n| n.index == index) else { continue };
-            // Le mesh non sono ossa, ma restano nell'albero (non hanno figli di solito).
+            // Meshes are not bones, but they stay in the tree (they usually have no children).
             list.push((node.name.clone(), parent, node.transform));
             let me = list.len() - 1;
             for child in node.children.iter().rev() {
@@ -79,7 +79,7 @@ impl Skeleton {
         self.by_target.get(target).copied()
     }
 
-    /// `true` se `bone` è `ancestor` o un suo discendente.
+    /// `true` if `bone` is `ancestor` or one of its descendants.
     pub fn is_under(&self, bone: usize, ancestor: usize) -> bool {
         let mut cursor = Some(bone);
         while let Some(b) = cursor {
@@ -91,7 +91,7 @@ impl Skeleton {
         false
     }
 
-    /// Trasformazioni globali di riposo (rispetto alla radice della scena).
+    /// Global rest transforms (relative to the scene root).
     pub fn rest_globals(&self) -> Vec<Transform> {
         let mut out: Vec<Transform> = Vec::with_capacity(self.bones.len());
         for bone in &self.bones {
@@ -104,7 +104,7 @@ impl Skeleton {
         out
     }
 
-    /// I figli diretti di ogni osso.
+    /// The direct children of each bone.
     pub fn children(&self) -> Vec<Vec<usize>> {
         let mut out = vec![Vec::new(); self.bones.len()];
         for (i, bone) in self.bones.iter().enumerate() {
@@ -115,8 +115,8 @@ impl Skeleton {
         out
     }
 
-    /// Le ossa della maschera: `include` con i discendenti (tutte se vuoto),
-    /// meno `exclude` con i discendenti. Nomi sconosciuti: errore.
+    /// The bones of the mask: `include` with descendants (all if empty),
+    /// minus `exclude` with descendants. Unknown names: error.
     pub fn mask(&self, include: &[String], exclude: &[String]) -> Result<Vec<bool>, String> {
         let resolve = |names: &[String]| -> Result<Vec<usize>, String> {
             names.iter().map(|n| self.index(n).ok_or_else(|| format!("mask bone \"{n}\" is not in the model"))).collect()

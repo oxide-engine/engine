@@ -1,17 +1,17 @@
-//! I pannelli dei documenti degli asset, come gli editor di asset di Unreal.
+//! The panels of the asset documents, like the asset editors of Unreal.
 //!
-//! Un doppio click nel Content Browser apre un documento (una scheda di
-//! primo livello accanto alla scena, vedi `workspace::documents`) con un
-//! dock suo: **Preview** (l'immagine, la miniatura, il sorgente o l'audio) e
-//! **Details** (informazioni, azioni e impostazioni d'import). A differenza
-//! degli altri pannelli, che esistono una volta sola, questi si creano per
-//! ogni documento; il layout del dock si ricorda per tipo di asset.
+//! A double click in the Content Browser opens a document (a top-level
+//! tab next to the scene, see `workspace::documents`) with a
+//! dock of its own: **Preview** (the image, the thumbnail, the source or the audio) and
+//! **Details** (information, actions and import settings). Unlike
+//! the other panels, which exist only once, these are created for
+//! each document; the dock layout is remembered per asset type.
 //!
-//! Shader e mixer audio si modificano nel Preview: le
-//! modifiche non salvate (le "bozze") stanno qui, per asset, e non nel
-//! pannello, così sopravvivono a uno stacco o riaggancio del documento; chiudere
-//! un documento con una bozza chiede se salvarla. Le impostazioni d'import si
-//! applicano subito (vanno nel registro degli asset e fanno partire il reimport).
+//! Shaders and audio mixers are edited in the Preview: the
+//! unsaved changes (the "drafts") live here, per asset, and not in the
+//! panel, so they survive a detach or reattach of the document; closing
+//! a document with a draft asks whether to save it. The import settings are
+//! applied right away (they go into the asset registry and start the reimport).
 
 
 use gpui_component::scroll::ScrollableElement as _;
@@ -31,19 +31,19 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 thread_local! {
-    /// Testo non salvato degli asset modificabili, per percorso nel Content.
+    /// Unsaved text of the editable assets, by path in the Content.
     static DRAFTS: RefCell<std::collections::HashMap<String, String>> = RefCell::new(Default::default());
 }
 
-/// `true` se l'asset ha modifiche non salvate.
+/// `true` if the asset has unsaved changes.
 pub fn is_dirty(path: &str) -> bool {
     DRAFTS.with(|drafts| drafts.borrow().contains_key(path)) || crate::material::is_dirty(path) || crate::strings::is_dirty(path) || crate::waveform::is_dirty(path)
 }
 
-/// Scrive la bozza nel file dell'asset (il Content la reimporta e il gioco
-/// la ricarica a caldo).
+/// Writes the draft into the asset's file (the Content reimports it and the game
+/// hot-reloads it).
 pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
-    // I materiali a grafo hanno il loro editor, con il suo salvataggio.
+    // Graph materials have their own editor, with its own saving.
     if crate::material::editor_for(path).is_some() {
         return crate::material::save(path, cx);
     }
@@ -69,13 +69,13 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Mette (o sostituisce) la bozza di un asset: il documento risulta
-/// modificato finché non si salva o si butta. La usa il UI Editor.
+/// Puts (or replaces) the draft of an asset: the document counts as
+/// modified until it is saved or thrown away. Used by the UI Editor.
 pub fn set_draft(path: &str, text: String) {
     DRAFTS.with(|drafts| drafts.borrow_mut().insert(path.to_owned(), text));
 }
 
-/// Butta la bozza.
+/// Throws away the draft.
 pub fn discard_draft(path: &str) {
     DRAFTS.with(|drafts| drafts.borrow_mut().remove(path));
 }
@@ -88,25 +88,25 @@ pub fn draft_or(path: &str, fallback: &str) -> String {
     draft_text(path).unwrap_or_else(|| fallback.to_owned())
 }
 
-/// Gli asset il cui sorgente si modifica nel documento.
+/// The assets whose source is edited in the document.
 pub fn is_editable(kind: AssetKind) -> bool {
     matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale | AssetKind::Script)
 }
 
-/// Oltre questa dimensione il sorgente non si mostra per intero.
+/// Beyond this size the source is not shown in full.
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 
 pub const PREVIEW_NAME: &str = "oxide.asset_preview";
 pub const DETAILS_NAME: &str = "oxide.asset_details";
 
 thread_local! {
-    /// L'asset del documento che si sta costruendo: il dock ricostruisce i
-    /// pannelli dal layout salvato solo per nome, e il nome vale per tutti
-    /// gli asset del tipo.
+    /// The asset of the document being built: the dock rebuilds the
+    /// panels from the saved layout by name only, and the name is the same for all
+    /// the assets of the type.
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// Registra i costruttori dei pannelli per i layout salvati.
+/// Registers the panel constructors for the saved layouts.
 pub fn register(cx: &mut App) {
     super::anim_document::register(cx);
     register_panel(cx, PREVIEW_NAME, |_, _, cx| {
@@ -139,21 +139,21 @@ pub fn register(cx: &mut App) {
     });
 }
 
-/// Riempie il dock di un documento: il layout salvato per il tipo, se c'è,
-/// altrimenti Preview a sinistra e Details a destra.
+/// Fills the dock of a document: the layout saved for the type, if there is one,
+/// otherwise Preview on the left and Details on the right.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &mut Window, cx: &mut App) {
-    // Macchine a stati e glTF con clip: l'editor delle animazioni.
+    // State machines and glTF with clips: the animation editor.
     if super::anim_document::handles(path, kind, cx) {
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         super::anim_document::fill_area(area, path, details, window, cx);
         return;
     }
-    // I documenti della UI hanno il loro editor (Hierarchy, anteprima, proprietà).
+    // UI documents have their own editor (Hierarchy, preview, properties).
     if kind == AssetKind::Ui {
         super::ui_editor::fill_area(area, path, window, cx);
         return;
     }
-    // Gli effetti di particelle: un solo pannello, l'editor con l'anteprima.
+    // Particle effects: a single panel, the editor with the preview.
     if kind == AssetKind::Effect {
         let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
@@ -167,7 +167,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
     }
-    // Le string table: la tabella con tutte le lingue della cartella.
+    // String tables: the table with all the languages of the folder.
     if kind == AssetKind::Locale {
         let editor = panel_handle(cx.new(|cx| crate::strings::StringsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
@@ -186,7 +186,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
     } else if !loaded && crate::material::handles(kind) {
-        // Materiali, funzioni e istanze: un solo pannello, l'editor.
+        // Materials, functions and instances: a single panel, the editor.
         let editor = panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -194,8 +194,8 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         let preview = panel_handle(cx.new(|cx| AssetPreviewPanel::new(path.to_owned(), cx)));
         let details = panel_handle(cx.new(|cx| AssetDetailsPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::h_split()
-            // Anche qui una misura: un documento mai mostrato salverebbe il
-            // layout con l'anteprima ridotta al minimo.
+            // A size here too: a document never shown would save the
+            // layout with the preview shrunk to the minimum.
             .child(DockLayout::tabs().panel_view(preview, cx), Some(px(980.)))
             .child(DockLayout::tabs().panel_view(details, cx), Some(px(460.)));
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
@@ -203,8 +203,8 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     BUILDING.with(|building| *building.borrow_mut() = None);
 }
 
-/// Layout salvati (prima che le parti avessero tutte una misura) da documenti
-/// mai mostrati: l'anteprima era ridotta al minimo, 100 px contro 460.
+/// Layouts saved (before all the parts had a size) from documents
+/// never shown: the preview was shrunk to the minimum, 100 px against 460.
 fn never_shown(layout: &serde_json::Value) -> bool {
     let sizes = &layout["center"]["info"]["stack"]["sizes"];
     match (sizes[0].as_f64(), sizes[1].as_f64(), sizes.get(2)) {
@@ -213,12 +213,12 @@ fn never_shown(layout: &serde_json::Value) -> bool {
     }
 }
 
-/// Ricorda il layout del dock di un documento per il suo tipo di asset.
+/// Remembers the dock layout of a document for its asset type.
 pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
     let state = area.read(cx).dump(cx);
     if let Ok(value) = serde_json::to_value(state) {
-        // Il layout degli editor di animazione resta quello di default (e non
-        // deve finire sui glTF senza clip).
+        // The layout of the animation editors stays the default one (and must not
+        // end up on glTF files without clips).
         if super::anim_document::is_anim_layout(&value) {
             return;
         }
@@ -228,8 +228,8 @@ pub fn remember_layout(area: &Entity<DockArea>, kind: AssetKind, cx: &mut App) {
     }
 }
 
-/// Apre una scena del Content nel livello, come il doppio click su una mappa
-/// in Unreal. Con modifiche non salvate chiede prima se salvarle.
+/// Opens a scene of the Content in the level, like the double click on a map
+/// in Unreal. With unsaved changes it first asks whether to save them.
 pub fn open_scene_in_level(path: &str, cx: &mut App) {
     let Some(file) = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(path)) else {
         return;
@@ -270,7 +270,7 @@ macro_rules! document_panel {
                 $name
             }
 
-            // Un documento tiene sempre i suoi pannelli: si chiude il documento.
+            // A document always keeps its panels: the document is closed.
             fn closable(&self, _: &App) -> bool {
                 false
             }
@@ -281,12 +281,12 @@ macro_rules! document_panel {
 pub struct AssetPreviewPanel {
     focus: FocusHandle,
     path: String,
-    /// L'editor del sorgente, per gli asset modificabili (creato al primo disegno).
+    /// The source editor, for the editable assets (created at the first draw).
     editor: Option<(Entity<gpui_component::input::EditorState>, Subscription)>,
-    /// Il testo del file all'apertura o all'ultimo salvataggio.
+    /// The text of the file at opening or at the last save.
     saved: String,
-    /// Il modello, per i glTF (creato al primo disegno), e la versione
-    /// dell'asset che mostra: dopo un reimport si ricarica.
+    /// The model, for glTF files (created at the first draw), and the version
+    /// of the asset it shows: after a reimport it is reloaded.
     viewer: Option<(crate::model_viewer::ModelViewer, String)>,
 }
 
@@ -308,7 +308,7 @@ impl AssetPreviewPanel {
             return editor.clone();
         }
         self.saved = std::fs::read_to_string(source).unwrap_or_default();
-        // Una bozza di prima (documento staccato o riagganciato) vince sul file.
+        // An earlier draft (document detached or reattached) wins over the file.
         let text = DRAFTS.with(|drafts| drafts.borrow().get(&self.path).cloned()).unwrap_or_else(|| self.saved.clone());
         let language = match source.extension().and_then(|ext| ext.to_str()) {
             Some("wgsl") | Some("wesl") => "wgsl",
@@ -327,7 +327,7 @@ impl AssetPreviewPanel {
                         drafts.insert(path.clone(), text);
                     }
                 });
-                // La scheda del documento mostra il pallino delle modifiche.
+                // The document's tab shows the dot of the changes.
                 Workspace::global(cx).update(cx, |_, cx| cx.notify());
                 cx.notify();
             }
@@ -388,7 +388,7 @@ document_panel!(AssetDetailsPanel, DETAILS_NAME, "Details");
 
 impl Render for AssetPreviewPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Sorgenti modificabili: un editor con Save e Revert.
+        // Editable sources: an editor with Save and Revert.
         if let Some((record, source)) = source_of(&self.path, cx)
             && is_editable(record.kind)
         {
@@ -423,7 +423,7 @@ impl Render for AssetPreviewPanel {
                 .child(div().flex_1().min_h(px(0.)).child(gpui_component::input::Editor::new(&editor).h_full()))
                 .into_any_element();
         }
-        // I glTF: il modello, che si gira col mouse.
+        // glTF files: the model, which is turned with the mouse.
         if let Some((record, _)) = source_of(&self.path, cx)
             && record.kind == AssetKind::Gltf
         {
@@ -470,7 +470,7 @@ fn source_of(path: &str, cx: &App) -> Option<(oxide_project::AssetRecord, PathBu
     Some((record, source))
 }
 
-/// La parte grande del documento, secondo il tipo.
+/// The big part of the document, according to the type.
 fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
     let thumbnail = ProjectState::global(cx).update(cx, |state, _| state.thumbnail(path));
     let Some((record, source)) = source_of(path, cx) else {
@@ -515,7 +515,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
     }
 }
 
-/// Informazioni, azioni e impostazioni d'import.
+/// Information, actions and import settings.
 fn details<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
     let Some((record, source)) = source_of(path, cx) else {
         return message(tr("The asset is no longer in the Content folder."));
@@ -568,7 +568,7 @@ fn details<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         .into_any_element()
 }
 
-/// I pulsanti del tipo di asset.
+/// The buttons of the asset type.
 fn actions(kind: AssetKind, path: &str, source: PathBuf) -> impl IntoElement {
     let mut row = div().flex().gap_1().flex_wrap();
     let path_owned = path.to_owned();
@@ -602,7 +602,7 @@ fn actions(kind: AssetKind, path: &str, source: PathBuf) -> impl IntoElement {
     .child(ui::tool_button("asset-reveal", tr("Show in Explorer"), false, move |_, _, cx| cx.reveal_path(&source)))
 }
 
-/// Il sorgente di un asset di testo, in sola lettura.
+/// The source of a text asset, read-only.
 fn source_view(source: &std::path::Path) -> AnyElement {
     let text = match std::fs::read(source) {
         Ok(bytes) => {

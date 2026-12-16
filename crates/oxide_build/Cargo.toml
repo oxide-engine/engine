@@ -5,12 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# Binario di prova. Al merge con la Fase 2 diventa `oxide package` in oxide_cli.
+# Test binary. After the merge with Phase 2 it becomes `oxide package` in oxide_cli.
 [[bin]]
 name = "oxide-package"
 path = "src/bin/oxide-package.rs"
 
-# Niente Bevy qui: il packaging guida cargo come processo esterno.
+# No Bevy here: packaging drives cargo as an external process.
 [dependencies]
 oxide_devloop.workspace = true
 anyhow.workspace = true

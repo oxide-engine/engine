@@ -1,4 +1,4 @@
-//! Gli avvisi dell'editor, in basso a destra, e la campanellina con lo storico.
+//! The editor notices, at the bottom right, and the bell with the history.
 //!
 //! ```ignore
 //! Toast::error(tr("Cannot save the scene")).text(reason).show_log().show(cx);
@@ -6,11 +6,11 @@
 //! Toast::success(tr("Package ready")).action(tr("Open Folder"), open).replace(id, cx);
 //! ```
 //!
-//! Un'attività in corso si vede anche accanto alla campanellina, e da lì si
-//! può interrompere ([`Toast::cancel`]).
+//! An activity in progress is also seen next to the bell, and from there it
+//! can be interrupted ([`Toast::cancel`]).
 //!
-//! Un avviso con la barra di avanzamento resta finché non viene sostituito. Si
-//! può chiudere sempre: continua a vedersi, e ad aggiornarsi, nella campanellina.
+//! A notice with a progress bar stays until it is replaced. It
+//! can always be closed: it keeps being visible, and updating, in the bell.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
@@ -55,7 +55,7 @@ impl Kind {
         }
     }
 
-    /// Quanto resta a schermo prima di passare nella campanellina.
+    /// How long it stays on screen before moving into the bell.
     fn duration(self) -> Duration {
         Duration::from_secs(match self {
             Self::Info | Self::Success => 6,
@@ -77,9 +77,9 @@ pub struct Toast {
     title: Option<SharedString>,
     text: Option<SharedString>,
     actions: Vec<Action>,
-    /// Attività in corso: da 0 a 1, o `None` se non si sa quanto manca.
+    /// Activity in progress: from 0 to 1, or `None` if it is not known how much is left.
     progress: Option<Option<f32>>,
-    /// Interrompe l'attività in corso.
+    /// Interrupts the activity in progress.
     cancel: Option<Rc<dyn Fn(&mut App)>>,
     /// Stays on screen with no close button until the code that showed it
     /// replaces or removes it (a long wait the user must not miss).
@@ -121,14 +121,14 @@ impl Toast {
         self
     }
 
-    /// Un pulsante; al massimo due.
+    /// A button; at most two.
     pub fn action(mut self, label: impl Into<SharedString>, run: impl Fn(&mut App) + 'static) -> Self {
         debug_assert!(self.actions.len() < 2, "a toast has at most two buttons");
         self.actions.push(Action { label: label.into(), run: Rc::new(run) });
         self
     }
 
-    /// Il pulsante che porta all'Output Log.
+    /// The button that leads to the Output Log.
     pub fn show_log(self) -> Self {
         self.action(tr("Show Log"), |cx| OutputLogPanel::reveal(LogView::Editor, cx))
     }
@@ -150,7 +150,7 @@ impl Toast {
         self
     }
 
-    /// Il pulsante Cancel di un'attività in corso.
+    /// The Cancel button of an activity in progress.
     pub fn cancel(mut self, run: impl Fn(&mut App) + 'static) -> Self {
         self.cancel = Some(Rc::new(run));
         self
@@ -160,8 +160,8 @@ impl Toast {
         Toasts::global(cx).update(cx, |toasts, cx| toasts.push(self, cx))
     }
 
-    /// Prende il posto di un avviso. Se era un'attività in corso ed è finita,
-    /// torna a schermo anche se l'utente l'aveva chiuso.
+    /// Takes the place of a notice. If it was an activity in progress and it is finished,
+    /// it returns to the screen even if the user had closed it.
     pub fn replace(self, id: ToastId, cx: &mut App) {
         Toasts::global(cx).update(cx, |toasts, cx| toasts.replace(id, self, cx));
     }
@@ -171,20 +171,20 @@ struct Entry {
     id: ToastId,
     toast: Toast,
     at: Instant,
-    /// A schermo; altrimenti solo nella campanellina.
+    /// On screen; otherwise only in the bell.
     visible: bool,
-    /// Non ancora visto nella campanellina.
+    /// Not yet seen in the bell.
     unread: bool,
 }
 
-/// Gli avvisi dell'editor, dal più vecchio.
+/// The editor notices, from the oldest.
 #[derive(Default)]
 pub struct Toasts {
     entries: Vec<Entry>,
     next: ToastId,
     open: bool,
-    /// Quando un click fuori ha chiuso la lista: se è quello sulla campanellina
-    /// non deve riaprirla.
+    /// When a click outside closed the list: if it is the one on the bell
+    /// it must not reopen it.
     closed_at: Option<Instant>,
 }
 
@@ -192,7 +192,7 @@ struct GlobalToasts(Entity<Toasts>);
 impl Global for GlobalToasts {}
 
 const HISTORY: usize = 50;
-/// Di più coprirebbero il viewport: i più vecchi passano nella campanellina.
+/// More would cover the viewport: the oldest move into the bell.
 const MAX_VISIBLE: usize = 4;
 const WIDTH: f32 = 340.;
 
@@ -207,7 +207,7 @@ impl Toasts {
     }
 
     fn push(&mut self, toast: Toast, cx: &mut Context<Self>) -> ToastId {
-        // Lo stesso avviso ripetuto non si accumula.
+        // The same notice repeated does not pile up.
         let same = |entry: &Entry| entry.toast.progress.is_none() && (entry.toast.kind, &entry.toast.title, &entry.toast.text) == (toast.kind, &toast.title, &toast.text);
         self.entries.retain(|entry| !same(entry));
         self.next += 1;
@@ -234,12 +234,12 @@ impl Toasts {
             entry.visible = true;
             entry.unread = true;
         }
-        // L'esito di un'attività lunga resta finché non lo si chiude: chi la
-        // aspettava può essere altrove.
+        // The outcome of a long activity stays until it is closed: whoever
+        // was waiting for it may be elsewhere.
         cx.notify();
     }
 
-    /// Quanti restano a schermo, e fino a quando.
+    /// How many stay on screen, and until when.
     fn settle(&mut self, id: ToastId, cx: &mut Context<Self>) {
         let extra = self.entries.iter().filter(|entry| entry.visible).count().saturating_sub(MAX_VISIBLE);
         for entry in self.entries.iter_mut().filter(|entry| entry.visible && entry.toast.progress.is_none()).take(extra) {
@@ -251,7 +251,7 @@ impl Toasts {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             this.update(cx, |this, cx| {
-                // Sostituito nel frattempo: conta il suo nuovo tempo.
+                // Replaced in the meantime: its new time counts.
                 if this.entries.iter().any(|entry| entry.id == id && entry.at == at) {
                     this.dismiss(id, cx);
                 }
@@ -277,7 +277,7 @@ impl Toasts {
     fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
         if open {
-            // Quello che si vede nella lista non serve anche a schermo.
+            // What is seen in the list is not needed on screen as well.
             for entry in &mut self.entries {
                 entry.visible = false;
                 entry.unread = false;
@@ -302,7 +302,7 @@ impl Toasts {
     }
 }
 
-/// Interrompe l'attività dell'avviso.
+/// Interrupts the activity of the notice.
 fn run_cancel(id: ToastId, cx: &mut App) -> bool {
     let run = Toasts::global(cx).read(cx).entries.iter().find(|entry| entry.id == id).and_then(|entry| entry.toast.cancel.clone());
     let Some(run) = run else { return false };
@@ -332,7 +332,7 @@ fn ago(at: Instant) -> SharedString {
     }
 }
 
-/// Un avviso, a schermo o nella lista della campanellina.
+/// A notice, on screen or in the bell list.
 fn card(entry: &Entry, listed: bool) -> AnyElement {
     let (id, toast) = (entry.id, &entry.toast);
     let color = toast.kind.color();
@@ -422,7 +422,7 @@ fn card(entry: &Entry, listed: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// Gli avvisi a schermo, o la lista della campanellina se è aperta, sopra tutto il resto della finestra principale.
+/// The on-screen notices, or the bell list if it is open, above everything else in the main window.
 pub fn render_visible(bottom: f32, cx: &mut App) -> Option<AnyElement> {
     let toasts = Toasts::global(cx);
     if toasts.read(cx).open {
@@ -453,8 +453,8 @@ fn percent(fraction: f32) -> String {
     format!("{:.0}%", fraction.clamp(0., 1.) * 100.)
 }
 
-/// Accanto alla campanellina: che cosa sta lavorando, a che punto è, e il
-/// pulsante per interromperlo. Un click apre la lista.
+/// Next to the bell: what is working, how far along it is, and the
+/// button to interrupt it. A click opens the list.
 pub fn activity(cx: &mut App) -> Option<impl IntoElement + use<>> {
     let toasts = Toasts::global(cx);
     let state = toasts.read(cx);
@@ -499,7 +499,7 @@ pub fn activity(cx: &mut App) -> Option<impl IntoElement + use<>> {
     )
 }
 
-/// La campanellina della barra di stato.
+/// The bell of the status bar.
 pub fn bell(cx: &mut App) -> impl IntoElement + use<> {
     let toasts = Toasts::global(cx);
     let state = toasts.read(cx);
@@ -585,7 +585,7 @@ fn history(bottom: f32, cx: &mut App) -> impl IntoElement + use<> {
 
 // ---- Control API --------------------------------------------------------------
 
-/// `toast.*`; `Some` se il metodo è di questo modulo.
+/// `toast.*`; `Some` if the method belongs to this module.
 pub fn control(method: &str, params: &Value, cx: &mut App) -> Option<Result<Value>> {
     use oxide_protocol::editor_control::methods;
     let id = || params.get("id").and_then(Value::as_u64).context("missing integer parameter \"id\"");

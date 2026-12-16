@@ -1,14 +1,14 @@
-//! Facet: i cluster dei materiali Masked a grafo, raggruppati per materiale
-//! dopo il culling di ogni passata.
+//! Facet: the clusters of the Masked graph materials, grouped by material
+//! after the culling of each pass.
 //!
-//! La maschera di un grafo è codice suo: il raster comune (hardware e
-//! software) salta questi cluster e ogni gruppo si disegna con la pipeline
-//! del suo grafo (`graph_raster_vertex` in `facet/graph.rs`), sempre nel
-//! raster hardware. Qui si contano i cluster per gruppo (`bin_count`), si
-//! calcolano gli argomenti dei draw e dove comincia ogni gruppo (`bin_offsets`),
-//! poi si scrivono gli indici dei cluster nella lista dei visibili (`bin_scatter`).
-//! Il gruppo di un cluster è `raster_bin` del materiale della sua istanza
-//! (0 = nessuno).
+//! A graph's mask is its own code: the common raster (hardware and
+//! software) skips these clusters and each group is drawn with the pipeline
+//! of its graph (`graph_raster_vertex` in `facet/graph.rs`), always in the
+//! hardware raster. Here the clusters are counted per group (`bin_count`), the
+//! draw arguments are computed together with where each group starts (`bin_offsets`),
+//! then the cluster indices are written into the visible list (`bin_scatter`).
+//! The group of a cluster is `raster_bin` of the material of its instance
+//! (0 = none).
 
 struct Instance {
     world_from_local: mat4x4<f32>,
@@ -34,16 +34,16 @@ struct AlphaMaterial {
 
 @group(0) @binding(1) var<storage, read> visible: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> instances: array<Instance>;
-/// Argomenti di questa passata (dopo `finish`) e di quella prima (zeri nella 1).
+/// Arguments of this pass (after `finish`) and of the one before (zeros in 1).
 @group(0) @binding(16) var<storage, read> args: array<u32>;
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
-/// Per gruppo: argomenti del draw (4 parole), poi gli inizi in `binned`, poi
-/// i cursori della scrittura, poi i cluster che non ci stavano.
+/// Per group: draw arguments (4 words), then the starts in `binned`, then
+/// the write cursors, then the clusters that did not fit.
 @group(0) @binding(33) var<storage, read_write> bins: array<atomic<u32>>;
 @group(0) @binding(34) var<storage, read_write> binned: array<u32>;
 @group(1) @binding(30) var<storage, read> alpha_materials: array<AlphaMaterial>;
 
-// Come in `facet.wesl` e `render.rs`.
+// As in `facet.wesl` and `render.rs`.
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const ARGS_DRAW: u32 = 132u;
 const ARGS_SOFTWARE: u32 = 140u;
@@ -53,12 +53,12 @@ const BIN_OFFSETS: u32 = 256u;
 const BIN_CURSORS: u32 = 320u;
 const BIN_OVERFLOW: u32 = 384u;
 const BINNED_CAPACITY: u32 = 1048576u;
-/// Thread delle dispatch `bin_count` e `bin_scatter` (256 workgroup da 64): ognuno
-/// prende un cluster ogni `THREADS`.
+/// Threads of the `bin_count` and `bin_scatter` dispatches (256 workgroups of 64): each one
+/// takes one cluster every `THREADS`.
 const THREADS: u32 = 16384u;
 
-/// Il cluster `t` di questa passata: prima quelli del raster software (dal
-/// fondo della lista), poi quelli dell'hardware (dalla cima).
+/// Cluster `t` of this pass: first those of the software raster (from the
+/// bottom of the list), then those of the hardware (from the top).
 fn cluster(t: u32, software: u32) -> u32 {
     if t < software {
         return first_args[ARGS_SOFTWARE + 3u] + t;

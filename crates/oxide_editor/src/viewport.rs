@@ -1,5 +1,5 @@
-//! Tiene la finestra di gioco allineata al pannello viewport dell'editor,
-//! anche quando il pannello passa da una finestra all'altra.
+//! Keeps the game window aligned with the editor viewport panel,
+//! even when the panel moves from one window to another.
 
 use crate::brp::BrpClient;
 use gpui::{Bounds, Pixels};
@@ -11,13 +11,13 @@ use std::time::Duration;
 
 enum Message {
     State(ViewportAttach),
-    /// Il gioco è stato riavviato: nuovo client, e lo stato va rimandato.
+    /// The game was restarted: new client, and the state must be sent again.
     Client(Option<Arc<BrpClient>>),
 }
 
-/// Riceve lo stato voluto del viewport (finestra ospite, posizione,
-/// visibilità) e lo inoltra al gioco da un thread dedicato, così il disegno
-/// dell'interfaccia non aspetta mai la rete.
+/// Receives the wanted state of the viewport (host window, position,
+/// visibility) and forwards it to the game from a dedicated thread, so the drawing
+/// of the interface never waits for the network.
 #[derive(Clone)]
 pub struct ViewportSync {
     last: Arc<Mutex<Option<ViewportAttach>>>,
@@ -35,8 +35,8 @@ impl ViewportSync {
                 let mut client: Option<Arc<BrpClient>> = None;
                 let mut pending: Option<ViewportAttach> = None;
                 loop {
-                    // Con un invio fallito in sospeso (il gioco non è ancora
-                    // pronto) si riprova a intervalli; altrimenti si aspetta.
+                    // With a failed send pending (the game is not yet
+                    // ready) it is retried at intervals; otherwise it waits.
                     let received = match &pending {
                         Some(_) => receiver.recv_timeout(Duration::from_millis(100)),
                         None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -50,7 +50,7 @@ impl ViewportSync {
                         Err(RecvTimeoutError::Timeout) => {}
                         Err(RecvTimeoutError::Disconnected) => return,
                     }
-                    // Durante un resize arrivano molti valori: conta solo l'ultimo.
+                    // During a resize many values arrive: only the last counts.
                     while let Ok(message) = receiver.try_recv() {
                         match message {
                             Message::State(state) => pending = Some(state),
@@ -75,9 +75,9 @@ impl ViewportSync {
         let _ = self.sender.send(Message::Client(client));
     }
 
-    /// Da chiamare a ogni disegno del pannello viewport.
-    /// `clip_bottom`: dove comincia, in coordinate della finestra, qualcosa
-    /// dell'editor disegnato sopra il viewport (il cassetto dell'Output Log).
+    /// To call at every draw of the viewport panel.
+    /// `clip_bottom`: where something of the editor drawn over the viewport
+    /// begins, in window coordinates (the Output Log drawer).
     pub fn update(
         &self,
         parent_hwnd: isize,
@@ -94,13 +94,13 @@ impl ViewportSync {
             height: physical(bounds.size.height).max(1.0) as u32,
         };
         let clip_height = clip_bottom.map(|bottom| physical(bottom).max(0.0) as i32 - bounds.y).filter(|height| *height < bounds.height as i32).map(|height| height.max(0) as u32);
-        // In un'istruzione a sé: `send` riprende lo stesso lucchetto.
+        // In a statement of its own: `send` takes the same lock again.
         let holes = self.last.lock().unwrap().as_ref().map(|last| last.holes.clone()).unwrap_or_default();
         self.send(ViewportAttach { parent_hwnd, bounds, visible, clip_height, holes });
     }
 
-    /// I rettangoli della finestra `parent_hwnd`, in coordinate sue, dove
-    /// l'editor disegna sopra il gioco.
+    /// The rectangles of the `parent_hwnd` window, in its coordinates, where
+    /// the editor draws over the game.
     pub fn set_holes(&self, parent_hwnd: isize, holes: Vec<Bounds<Pixels>>, scale_factor: f32) {
         let last = self.last.lock().unwrap().clone();
         let Some(state) = last.filter(|last| last.parent_hwnd == parent_hwnd) else { return };
@@ -115,8 +115,8 @@ impl ViewportSync {
         self.send(ViewportAttach { holes, ..state });
     }
 
-    /// Nasconde la finestra di gioco lasciandola dov'è (scheda non visibile,
-    /// pannello chiuso).
+    /// Hides the game window leaving it where it is (tab not visible,
+    /// panel closed).
     pub fn hide(&self) {
         let last = self.last.lock().unwrap().clone();
         if let Some(state) = last {
@@ -124,9 +124,9 @@ impl ViewportSync {
         }
     }
 
-    /// Chiede al gioco di agganciarsi a `parent_hwnd`, nascosto. Serve prima
-    /// di chiudere la finestra che lo ospita: solo il gioco può spostare la
-    /// propria finestra.
+    /// Asks the game to attach to `parent_hwnd`, hidden. Needed before
+    /// closing the window that hosts it: only the game can move its
+    /// own window.
     pub fn park(&self, parent_hwnd: isize) {
         let bounds = self.last.lock().unwrap().as_ref().map(|state| state.bounds).unwrap_or_default();
         self.send(ViewportAttach {
@@ -142,7 +142,7 @@ impl ViewportSync {
         let mut last = self.last.lock().unwrap();
         if last.as_ref() != Some(&state) {
             *last = Some(state.clone());
-            // Fallisce solo se il thread è morto: non c'è nulla da recuperare qui.
+            // It fails only if the thread is dead: there is nothing to recover here.
             let _ = self.sender.send(Message::State(state));
         }
     }

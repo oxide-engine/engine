@@ -1,13 +1,13 @@
-//! Il ciclo di sviluppo dei giochi Oxide, senza Bevy.
+//! The development loop of Oxide games, without Bevy.
 //!
-//! - [`cargo`]: build con `cargo build --message-format=json`;
-//! - [`diagnostics`]: errori e warning strutturati (file, riga, colonna, livello);
-//! - [`session`]: hot-restart (snapshot via BRP → riavvio → ripristino);
-//! - [`watch`]: osservazione dei sorgenti;
+//! - [`cargo`]: build with `cargo build --message-format=json`;
+//! - [`diagnostics`]: structured errors and warnings (file, line, column, level);
+//! - [`session`]: hot-restart (snapshot via BRP → restart → restore);
+//! - [`watch`]: watching the sources;
 //! - [`template`]: project templates (`templates/<id>/`) and new games;
-//! - [`engine`]: la copia dell'engine usata da un gioco.
+//! - [`engine`]: the copy of the engine used by a game.
 //!
-//! Lo usano il binario `oxide-dev` e, dopo il merge, l'editor e la CLI.
+//! It is used by the `oxide-dev` binary and, after the merge, by the editor and the CLI.
 
 pub mod brp;
 pub mod cargo;

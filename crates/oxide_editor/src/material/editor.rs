@@ -1,15 +1,15 @@
-//! L'editor a nodi di un materiale o di una funzione di materiale: canvas al
-//! centro, anteprima e dettagli a sinistra, parametri / libreria dei nodi /
-//! problemi a destra. Vive dentro una scheda dell'Asset Editor.
+//! The node editor of a material or a material function: canvas in the
+//! centre, preview and details on the left, parameters / node library /
+//! problems on the right. It lives inside a tab of the Asset Editor.
 //!
-//! Mouse sul canvas:
-//! - sinistro su un nodo: seleziona (Ctrl/Shift aggiunge) e trascina;
-//! - sinistro su un pin: tira un filo; rilasciato su un pin lo collega,
-//!   rilasciato nel vuoto apre la ricerca dei nodi compatibili;
-//! - sinistro nel vuoto: rettangolo di selezione;
-//! - destro o centrale: trascina la vista; destro senza trascinare: ricerca
-//!   dei nodi; rotella: zoom sul cursore;
-//! - Alt+click su un pin o un filo: lo scollega; doppio click su un filo: reroute.
+//! Mouse on the canvas:
+//! - left on a node: selects (Ctrl/Shift adds) and drags;
+//! - left on a pin: pulls a wire; released on a pin it connects it,
+//!   released on empty space it opens the search for compatible nodes;
+//! - left on empty space: selection rectangle;
+//! - right or middle: pans the view; right without dragging: node search;
+//!   wheel: zoom on the cursor;
+//! - Alt+click on a pin or a wire: disconnects it; double click on a wire: reroute.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::document::Document;
@@ -39,19 +39,19 @@ use std::time::{Duration, Instant};
 
 pub const MIN_ZOOM: f32 = 0.15;
 pub const MAX_ZOOM: f32 = 2.5;
-/// Passo della griglia a cui si agganciano i nodi (Ctrl lo disattiva).
+/// Grid step the nodes snap to (Ctrl turns it off).
 pub const SNAP: f32 = 10.;
-/// Pixel di movimento prima che un click destro diventi uno spostamento della vista.
+/// Pixels of movement before a right click becomes a pan of the view.
 const PAN_THRESHOLD: f32 = 4.;
-/// Miniature di nodi al più (come il gioco).
+/// At most this many node thumbnails (like the game).
 const MAX_THUMBNAILS: usize = 64;
 
-/// A che cosa scrive un campo dei pannelli laterali.
+/// What a field of the side panels writes to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// Componente `index` della proprietà `name` del nodo.
+    /// Component `index` of property `name` of the node.
     Prop { node: NodeId, name: String, index: usize },
-    /// Componente `index` del valore del pin d'ingresso non collegato.
+    /// Component `index` of the value of the unconnected input pin.
     Input { node: NodeId, pin: String, index: usize },
     Note(NodeId),
     CommentTitle(NodeId),
@@ -71,20 +71,20 @@ pub enum SideTab {
 pub(super) enum Drag {
     Pan { start_mouse: Point<Pixels>, start_pan: [f32; 2], moved: bool, button: MouseButton },
     Nodes { start: layout::Point, origins: BTreeMap<NodeId, layout::Point>, moved: bool },
-    /// Un filo tirato da `from` (un'uscita se `output`), con il capo libero in `mouse`.
+    /// A wire pulled from `from` (an output if `output`), with the free end at `mouse`.
     Wire { from: PinRef, output: bool, mouse: layout::Point },
     Select { start: layout::Point, current: layout::Point, add: bool },
     ResizeComment { id: NodeId, start: layout::Point, size: layout::Point },
     Orbit { last: Point<Pixels> },
 }
 
-/// La ricerca dei nodi aperta sul canvas.
+/// The node search open on the canvas.
 pub(super) struct NodeMenu {
-    /// Dove sta, in pixel dal canto del canvas.
+    /// Where it sits, in pixels from the corner of the canvas.
     pub at: Point<Pixels>,
-    /// Dove nasce il nodo, nel grafo.
+    /// Where the node is born, in the graph.
     pub graph: layout::Point,
-    /// Il pin da cui è stato tirato il filo: filtra i nodi e viene collegato.
+    /// The pin the wire was pulled from: it filters the nodes and gets connected.
     pub wire: Option<(PinRef, bool)>,
     pub search: Entity<InputState>,
     pub query: String,
@@ -92,7 +92,7 @@ pub(super) struct NodeMenu {
     _subscription: Subscription,
 }
 
-/// Una voce della ricerca dei nodi.
+/// An entry of the node search.
 #[derive(Clone)]
 pub(super) enum MenuEntry {
     Node { def: &'static NodeDef, pin: Option<String> },
@@ -148,30 +148,30 @@ impl MenuEntry {
 pub struct MaterialEditor {
     pub(super) focus: FocusHandle,
     pub doc: Document,
-    /// Schermo = grafo × zoom + pan (dal canto del canvas).
+    /// Screen = graph × zoom + pan (from the corner of the canvas).
     pub(super) pan: [f32; 2],
     pub(super) zoom: f32,
     pub(super) canvas: Rc<Cell<Bounds<Pixels>>>,
     pub(super) drag: Option<Drag>,
     pub(super) menu: Option<NodeMenu>,
-    /// Il color picker aperto e dove sta nella finestra.
+    /// The open colour picker and where it sits in the window.
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
-    /// La versione del grafo che l'anteprima conosce.
+    /// The version of the graph the preview knows.
     previewed: u64,
-    /// Il campione premuto: se il nodo non si trascina, si apre il picker.
+    /// The pressed swatch: if the node is not dragged, the picker opens.
     pressed_swatch: Option<NodeId>,
     fields: Fields<Target>,
     side_tab: SideTab,
     palette_query: String,
     pub(crate) preview: Preview,
-    /// Le modifiche vanno subito alle mesh della scena che usano il materiale.
+    /// Edits go straight to the scene meshes that use the material.
     live: bool,
     live_sent: Option<u64>,
     live_pending: bool,
     toast: Option<(SharedString, bool, Instant)>,
-    /// La vista va inquadrata sul grafo al primo disegno.
+    /// The view must be framed on the graph at the first draw.
     needs_frame: bool,
-    /// L'ultimo punto del mouse sul canvas, nel grafo (dove si incolla).
+    /// The last mouse point on the canvas, in the graph (where pasting goes).
     pub(super) cursor: layout::Point,
     ron: (u64, String),
     window: Option<gpui::WindowId>,
@@ -183,12 +183,12 @@ impl MaterialEditor {
         let project = ProjectState::global(cx);
         let session = Session::global(cx);
         let observers = vec![
-            // Un reimport può aver cambiato le funzioni chiamate dal grafo.
+            // A reimport may have changed the functions called by the graph.
             cx.observe(&project, |this, _, cx| {
                 this.doc.reload_functions();
                 cx.notify();
             }),
-            // Il gioco è ripartito: la versione dal vivo va rimandata.
+            // The game restarted: the live version must be sent again.
             cx.observe(&session, |this, session, cx| {
                 if session.read(cx).client().is_none() && this.live_sent.is_some() {
                     this.live_sent = None;
@@ -232,7 +232,7 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    /// Il testo RON del grafo, ricalcolato solo quando cambia.
+    /// The RON text of the graph, recomputed only when it changes.
     fn graph_ron(&mut self) -> String {
         if self.ron.0 != self.doc.revision {
             self.ron = (self.doc.revision, self.doc.graph.to_ron());
@@ -240,7 +240,7 @@ impl MaterialEditor {
         self.ron.1.clone()
     }
 
-    // ----- coordinate ------------------------------------------------------
+    // ----- coordinates -----------------------------------------------------
 
     pub(super) fn to_graph(&self, position: Point<Pixels>) -> layout::Point {
         let origin = self.canvas.get().origin;
@@ -256,7 +256,7 @@ impl MaterialEditor {
         [(f32::from(size.width) * 0.5 - self.pan[0]) / self.zoom, (f32::from(size.height) * 0.5 - self.pan[1]) / self.zoom]
     }
 
-    /// Inquadra i nodi dati (tutti, se l'insieme è vuoto).
+    /// Frames the given nodes (all of them, if the set is empty).
     pub fn frame(&mut self, selection_only: bool) {
         let size = self.canvas.get().size;
         let (width, height) = (f32::from(size.width), f32::from(size.height));
@@ -271,8 +271,8 @@ impl MaterialEditor {
         let Some((origin, extent)) = layout::bounds_of(&self.doc.graph, &self.doc.pins, ids.into_iter()) else { return };
         let margin = 60.;
         let fit = ((width - margin * 2.) / extent[0].max(1.)).min((height - margin * 2.) / extent[1].max(1.));
-        // Tutto il grafo, ma non così lontano da non leggere più i nodi: un
-        // grafo grande si apre leggibile, centrato su Material Output.
+        // The whole graph, but not so far away that the nodes can no longer be
+        // read: a big graph opens readable, centred on Material Output.
         let zoom = fit.clamp(if selection_only { MIN_ZOOM } else { 0.5 }, 1.);
         let (origin, extent) = if zoom > fit + 0.001 && !selection_only {
             match self.doc.graph.output_node().map(|node| node.pos) {
@@ -287,7 +287,7 @@ impl MaterialEditor {
         self.needs_frame = false;
     }
 
-    /// Porta un nodo al centro della vista (dalla lista dei problemi).
+    /// Brings a node to the centre of the view (from the problems list).
     pub fn reveal(&mut self, node: NodeId, cx: &mut Context<Self>) {
         self.doc.select_only(node);
         self.frame(true);
@@ -299,9 +299,9 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    // ----- salvataggio e dal vivo -----------------------------------------
+    // ----- saving and live -------------------------------------------------
 
-    /// Salva il grafo nel suo file. `false` se la scrittura fallisce.
+    /// Saves the graph to its file. `false` if the write fails.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         match self.doc.save() {
             Ok(()) => {
@@ -312,7 +312,7 @@ impl MaterialEditor {
                 } else {
                     self.toast(tr("Saved"), false, cx);
                 }
-                // Il watcher del progetto reimporta il file e il gioco lo ricarica.
+                // The project watcher reimports the file and the game reloads it.
                 let path = self.doc.path.clone();
                 ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
                 true
@@ -324,13 +324,13 @@ impl MaterialEditor {
         }
     }
 
-    /// Torna al file com'era all'ultimo salvataggio (si può annullare).
+    /// Goes back to the file as of the last save (can be undone).
     pub fn revert(&mut self, cx: &mut Context<Self>) {
         self.doc.revert();
         self.toast(tr("Reverted to the saved file"), false, cx);
     }
 
-    /// Manda al gioco il grafo com'è ora, al posto del file (se "Live" è acceso).
+    /// Sends the game the graph as it is now, in place of the file (if "Live" is on).
     fn push_live(&mut self, cx: &mut Context<Self>) {
         if self.live_pending {
             return;
@@ -339,7 +339,7 @@ impl MaterialEditor {
         if self.live_sent == wanted || (wanted.is_none() && self.live_sent.is_none()) {
             return;
         }
-        // Un grafo con errori non si manda: nella scena resta l'ultima versione buona.
+        // A graph with errors is not sent: the scene keeps the last good version.
         if self.live && self.doc.errors() > 0 {
             return;
         }
@@ -347,7 +347,7 @@ impl MaterialEditor {
         let request = protocol::SetLive { path: self.doc.path.clone(), graph: self.live.then(|| self.graph_ron()), instance: None };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
-            // Un invio alla volta: le modifiche arrivate intanto partono insieme dopo.
+            // One send at a time: edits that arrive meanwhile go out together afterwards.
             let result = cx
                 .background_executor()
                 .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
@@ -357,14 +357,14 @@ impl MaterialEditor {
                 if result.is_ok() {
                     this.live_sent = wanted;
                 }
-                // Nel frattempo il grafo può essere cambiato ancora.
+                // The graph may have changed again in the meantime.
                 cx.notify();
             });
         })
         .detach();
     }
 
-    /// Chiusa la scheda: il gioco torna al file.
+    /// The tab is closed: the game goes back to the file.
     pub fn release_live(&mut self, cx: &mut App) {
         if self.live_sent.take().is_none() {
             return;
@@ -380,7 +380,7 @@ impl MaterialEditor {
             .detach();
     }
 
-    /// Assegna il materiale alle entità selezionate nella scena.
+    /// Assigns the material to the entities selected in the scene.
     fn apply_to_selection(&mut self, cx: &mut Context<Self>) {
         let selection = Session::global(cx).read(cx).selection.clone();
         if selection.is_empty() {
@@ -395,7 +395,7 @@ impl MaterialEditor {
         });
     }
 
-    // ----- comandi ---------------------------------------------------------
+    // ----- commands --------------------------------------------------------
 
     fn undo(&mut self, cx: &mut Context<Self>) {
         match self.doc.undo() {
@@ -435,15 +435,15 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    /// Node Preview vale per tutti i nodi di tutti i grafi, e si ricorda.
+    /// Node Preview applies to all nodes of all graphs, and is remembered.
     fn toggle_node_previews(&mut self, cx: &mut Context<Self>) {
         crate::settings::update(cx, |settings| settings.material_node_previews ^= true);
         cx.notify();
     }
 
-    // ----- ricerca dei nodi ------------------------------------------------
+    // ----- node search -----------------------------------------------------
 
-    /// Le funzioni di materiale del progetto (non quella aperta: chiamerebbe se stessa).
+    /// The material functions of the project (not the open one: it would call itself).
     fn project_functions(&self, cx: &App) -> Vec<(String, String)> {
         let state = ProjectState::global(cx).read(cx);
         let Some(open) = state.current.as_ref() else { return Vec::new() };
@@ -463,7 +463,7 @@ impl MaterialEditor {
             .collect()
     }
 
-    /// Le voci della ricerca: filtrate per testo e, con un filo in mano, per tipo.
+    /// The search entries: filtered by text and, with a wire in hand, by type.
     pub(super) fn menu_entries(&self, query: &str, wire: Option<&(PinRef, bool)>, cx: &App) -> Vec<MenuEntry> {
         let mut entries: Vec<MenuEntry> = match wire {
             Some((pin, output)) => self.doc.compatible_nodes(pin, *output).into_iter().map(|(def, pin)| MenuEntry::Node { def, pin: Some(pin) }).collect(),
@@ -472,7 +472,7 @@ impl MaterialEditor {
                 let mut entries: Vec<MenuEntry> = nodes::all()
                     .iter()
                     .filter(|def| def.kind != nodes::FUNCTION_CALL && def.kind != nodes::MATERIAL_OUTPUT)
-                    // Ingressi e uscite di funzione solo nelle funzioni.
+                    // Function inputs and outputs only in functions.
                     .filter(|def| !def.hidden || (function_graph && def.kind != nodes::MATERIAL_OUTPUT))
                     .map(|def| MenuEntry::Node { def, pin: None })
                     .collect();
@@ -484,7 +484,7 @@ impl MaterialEditor {
             entries.extend(self.project_functions(cx).into_iter().map(|(path, description)| MenuEntry::Function { path, description }));
         }
         entries.retain(|entry| entry.matches(query));
-        // Con una ricerca: prima i titoli che cominciano col testo.
+        // With a search: titles that start with the text come first.
         if !query.is_empty() {
             let query = query.to_lowercase();
             entries.sort_by_key(|entry| !entry.title().to_lowercase().starts_with(&query));
@@ -556,7 +556,7 @@ impl MaterialEditor {
             MenuEntry::Node { def, pin } => (self.doc.add_node(def.kind, at), pin.clone()),
             MenuEntry::Function { path, .. } => {
                 let node = self.doc.add_function_call(path, at);
-                // Con un filo in mano si collega alla prima uscita della funzione.
+                // With a wire in hand it connects to the first output of the function.
                 let pin = self.doc.pins.get(&node).and_then(|pins| pins.outputs.first()).map(|(name, _, _)| name.clone());
                 (node, pin)
             }
@@ -566,7 +566,7 @@ impl MaterialEditor {
             if let Err(problem) = result {
                 self.toast(tr_dyn(&problem), true, cx);
             }
-            // Il nodo nasce con il pin collegato sotto il cursore.
+            // The node is born with the connected pin under the cursor.
             if let Some(position) = self.doc.graph.node(node).and_then(|n| layout::pin_position(n, self.doc.pins.get(&node)?, &pin, !output)) {
                 let node_pos = self.doc.position_of(node).unwrap_or(at);
                 let offset = [at[0] - position[0], at[1] - position[1]];
@@ -580,7 +580,7 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    /// Un nodo dalla libreria a destra: nasce al centro della vista.
+    /// A node from the library on the right: born at the centre of the view.
     fn add_from_palette(&mut self, entry: MenuEntry, cx: &mut Context<Self>) {
         let center = self.view_center();
         let at = [(center[0] - 90.).round(), (center[1] - 40.).round()];
@@ -598,7 +598,7 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    // ----- mouse sul canvas ------------------------------------------------
+    // ----- mouse on the canvas ---------------------------------------------
 
     fn canvas_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus.focus(window, cx);
@@ -628,7 +628,7 @@ impl MaterialEditor {
                 if event.modifiers.alt {
                     self.doc.disconnect_pin(node, &pin, output);
                 } else if !output && let Some(source) = self.doc.graph.source_of(node, &pin).cloned() {
-                    // Un ingresso già collegato: si stacca il filo e lo si porta altrove.
+                    // An already connected input: the wire is detached and carried elsewhere.
                     self.doc.checkpoint("Move Link");
                     self.doc.edit_live(|graph| graph.disconnect_input(&PinRef::new(node, &pin)));
                     self.drag = Some(Drag::Wire { from: source, output: true, mouse: p });
@@ -676,7 +676,7 @@ impl MaterialEditor {
     }
 
     fn double_click(&mut self, id: NodeId, cx: &mut Context<Self>) {
-        // Doppio click su una chiamata a funzione: apre la funzione.
+        // Double click on a function call: opens the function.
         let function = self.doc.graph.node(id).filter(|node| node.kind == nodes::FUNCTION_CALL).and_then(|node| node.prop_text("function")).map(str::to_owned);
         if let Some(path) = function.filter(|path| !path.trim().is_empty()) {
             cx.defer(move |cx| {
@@ -745,7 +745,7 @@ impl MaterialEditor {
                     self.drag = Some(Drag::Pan { start_mouse, start_pan: self.pan, moved, button });
                     return;
                 }
-                // Destro senza trascinare: la ricerca dei nodi.
+                // Right without dragging: the node search.
                 if !moved && button == MouseButton::Right {
                     let origin = self.canvas.get().origin;
                     self.open_menu(point(event.position.x - origin.x, event.position.y - origin.y), None, window, cx);
@@ -761,7 +761,7 @@ impl MaterialEditor {
                     self.open_node_picker(node, event.position, window, cx);
                 }
                 self.doc.discard_checkpoint_if_unchanged();
-                // Solo ora pin e validazione (uno spostamento non li cambia, ma il salvataggio sì).
+                // Only now pins and validation (a move does not change them, but saving does).
                 self.doc.edit_live(|_| {});
             }
             Drag::Wire { from, output, .. } => {
@@ -780,7 +780,7 @@ impl MaterialEditor {
                         self.doc.discard_checkpoint_if_unchanged();
                     }
                     Hit::Empty | Hit::Link(_) | Hit::CommentTitle(_) | Hit::CommentResize(_) => {
-                        // Nel vuoto: la ricerca dei nodi compatibili col filo.
+                        // On empty space: the search for nodes compatible with the wire.
                         let origin = self.canvas.get().origin;
                         self.open_menu(point(event.position.x - origin.x, event.position.y - origin.y), Some((from, output)), window, cx);
                     }
@@ -799,15 +799,15 @@ impl MaterialEditor {
         }
         let before = self.to_graph(event.position);
         self.zoom = (self.zoom * 1.0015f32.powf(delta * 3.)).clamp(MIN_ZOOM, MAX_ZOOM);
-        // Il punto sotto il cursore resta dov'è.
+        // The point under the cursor stays where it is.
         let origin = self.canvas.get().origin;
         self.pan = [f32::from(event.position.x - origin.x) - before[0] * self.zoom, f32::from(event.position.y - origin.y) - before[1] * self.zoom];
         cx.notify();
     }
 
-    // ----- colori ----------------------------------------------------------
+    // ----- colours ---------------------------------------------------------
 
-    /// Apre il color picker sul valore di `target`, accanto a `at` (nella finestra).
+    /// Opens the colour picker on the value of `target`, next to `at` (in the window).
     pub fn open_picker(&mut self, target: Target, value: &Value, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rgba) = fields::as_rgba(value) else { return };
         let picker = cx.new(|cx| ColorPicker::new(rgba, !matches!(value, Value::Vec3(_)), cx));
@@ -815,7 +815,7 @@ impl MaterialEditor {
         let (like, written) = (value.clone(), target.clone());
         let subscription = cx.subscribe_in(&picker, window, move |this, _, event: &PickerEvent, window, cx| {
             match event {
-                // Un solo passo di annulla per tutto il trascinamento.
+                // A single undo step for the whole drag.
                 PickerEvent::Begin => this.doc.checkpoint("Edit Color"),
                 PickerEvent::Change(rgba) => {
                     let value = fields::with_rgba(&like, *rgba);
@@ -837,12 +837,12 @@ impl MaterialEditor {
         cx.notify();
     }
 
-    /// Apre il picker del campione disegnato su un nodo.
+    /// Opens the picker of the swatch drawn on a node.
     fn open_node_picker(&mut self, node: NodeId, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(node) = self.doc.graph.node(node) else { return };
         let Some(name) = layout::color_prop(&node.kind) else { return };
         let Some(value) = node.props.get(name).cloned() else { return };
-        // Sotto il campione, così si vede cambiare.
+        // Under the swatch, so that it can be seen changing.
         let at = match layout::swatch_rect(node) {
             Some((origin, size)) => {
                 let corner = self.to_screen([node.pos[0] + origin[0], node.pos[1] + origin[1] + size[1]]);
@@ -853,8 +853,8 @@ impl MaterialEditor {
         self.open_picker(Target::Prop { node: node.id, name: name.to_owned(), index: 0 }, &value, at, window, cx);
     }
 
-    /// Un colore scritto come 0–255 (255, 0, 0): una riga che lo porta nella
-    /// scala giusta con un click.
+    /// A colour written as 0–255 (255, 0, 0): a row that brings it to the
+    /// right scale with one click.
     fn byte_color_hint(&self, node: NodeId, prop: &str, value: &Value, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rgba = fields::as_rgba(value).and_then(fields::from_bytes)?;
         let (prop, like) = (prop.to_owned(), value.clone());
@@ -880,7 +880,7 @@ impl MaterialEditor {
         )
     }
 
-    // ----- pannelli --------------------------------------------------------
+    // ----- panels ----------------------------------------------------------
 
     fn toolbar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let dirty = self.doc.is_dirty();
@@ -893,7 +893,7 @@ impl MaterialEditor {
         if self.toast.is_some() && toast.is_none() {
             self.toast = None;
         } else if toast.is_some() {
-            // Il messaggio sparisce da solo.
+            // The message disappears by itself.
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_secs(5)).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
@@ -972,7 +972,7 @@ impl MaterialEditor {
         ui::property_row(ui::property_label(label.into(), 0), editor)
     }
 
-    /// L'editor di un valore: numeri, bool, testo, scelta, texture, funzione.
+    /// The editor of a value: numbers, bool, text, choice, texture, function.
     #[allow(clippy::too_many_arguments)]
     fn value_editor(
         &mut self,
@@ -1023,7 +1023,7 @@ impl MaterialEditor {
             }
             (Value::Text(current) | Value::Texture(current), kind) => {
                 use oxide_project::AssetKind;
-                // Texture e funzioni sono asset: si scelgono dall'elenco.
+                // Textures and functions are assets: picked from the list.
                 let wanted = match (value, kind) {
                     (Value::Texture(_), _) | (_, PropKind::Texture) => vec![AssetKind::Texture, AssetKind::HdrTexture],
                     (_, PropKind::Function) => vec![AssetKind::MaterialFunction],
@@ -1037,7 +1037,7 @@ impl MaterialEditor {
 
     fn details(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex().flex_col();
-        // Un commento selezionato.
+        // A selected comment.
         let comment = self.doc.selection.iter().find_map(|id| self.doc.graph.comments.iter().find(|c| c.id == *id)).filter(|_| self.doc.selection.len() == 1).cloned();
         if let Some(comment) = comment {
             let title = fields::text_field(self, &format!("comment|{}", comment.id), &comment.title, "", Target::CommentTitle(comment.id), window, cx);
@@ -1055,7 +1055,7 @@ impl MaterialEditor {
         if let Some(def) = def {
             body = body.child(div().px_2().py_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr_dyn(def.description)));
         }
-        // Errori e avvisi del nodo.
+        // Errors and warnings of the node.
         for diagnostic in self.doc.validation.errors_of(node.id) {
             let color = if diagnostic.severity == Severity::Error { ui::ERROR } else { ui::WARN };
             body = body.child(div().mx_2().my(px(2.)).px_2().py_1().rounded(px(3.)).bg(ui::with_alpha(color, 0.15)).text_xs().text_color(rgb(color)).child(tr_dyn(&diagnostic.message)));
@@ -1063,10 +1063,10 @@ impl MaterialEditor {
         if node.kind == nodes::MATERIAL_OUTPUT {
             body = body.child(self.settings_rows(window, cx));
         }
-        // Proprietà.
+        // Properties.
         if let Some(def) = def {
             for prop in &def.props {
-                // Il tipo del default di un Function Input segue il tipo scelto.
+                // The default type of a Function Input follows the chosen type.
                 if node.kind == nodes::FUNCTION_INPUT && prop.name == "texture" && node.prop_text("type") != Some("Texture 2D") {
                     continue;
                 }
@@ -1102,7 +1102,7 @@ impl MaterialEditor {
                 }
             }
         }
-        // Valori dei pin non collegati.
+        // Values of the unconnected pins.
         let pins = self.doc.pins.get(&node.id).cloned().unwrap_or_default();
         let mut inputs = div().flex().flex_col();
         let mut any_input = false;
@@ -1117,7 +1117,7 @@ impl MaterialEditor {
             let Some(value) = node.inputs.get(&pin.name).cloned().or(default) else { continue };
             any_input = true;
             let (id, pin_name) = (node.id, pin.name.clone());
-            // Le quantità da 0 a 1 (metallico, ruvidità, opacità…) hanno la barra.
+            // Quantities from 0 to 1 (metallic, roughness, opacity…) get the bar.
             let options = if unit_pin(&pin.name) { fields::NumberOptions::default().slider(0., 1., 1.) } else { fields::NumberOptions::default() };
             let editor = self.value_editor(
                 &format!("input|{}|{}", node.id, pin.name),
@@ -1141,7 +1141,7 @@ impl MaterialEditor {
         body.into_any_element()
     }
 
-    /// Le impostazioni del materiale (o la descrizione della funzione).
+    /// The material settings (or the function description).
     fn settings_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let title = if self.is_function() { tr("Material Function") } else { tr("Material") };
         let description = self.doc.graph.description.clone();
@@ -1406,7 +1406,7 @@ impl MaterialEditor {
 
     fn problems_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut body = div().flex().flex_col();
-        // Gli errori dello shader li vede solo il gioco, quando compila il WESL.
+        // Only the game sees the shader errors, when it compiles the WESL.
         if let Some(status) = self.preview.status.as_ref().filter(|status| status.state == protocol::MaterialState::Failed) {
             for diagnostic in status.diagnostics.iter().filter(|d| d.node.is_none()) {
                 body = body.child(div().px_2().py_1().text_xs().text_color(rgb(ui::ERROR)).child(SharedString::from(diagnostic.message.clone())));
@@ -1463,7 +1463,7 @@ impl FieldHost for MaterialEditor {
     }
 
     fn apply_field(&mut self, target: &Target, edit: FieldEdit, live: bool, _: &mut Window, cx: &mut Context<Self>) {
-        // Durante un trascinamento il checkpoint è già stato preso.
+        // During a drag the checkpoint has already been taken.
         let scrubbing = self.fields.scrubbing() || live;
         let change = |doc: &mut Document, label: &str, apply: &dyn Fn(&mut MaterialGraph)| {
             if scrubbing {
@@ -1478,7 +1478,7 @@ impl FieldHost for MaterialEditor {
                 let def = nodes::find(&current.kind);
                 let default = def.and_then(|def| def.props.iter().find(|p| p.name == name)).map(|p| p.default.clone());
                 let mut before = current.props.get(name).cloned().or(default).unwrap_or(Value::Float(0.));
-                // Il default di un Function Input ha il tipo scelto nel nodo.
+                // The default of a Function Input has the type chosen in the node.
                 if current.kind == nodes::FUNCTION_INPUT && name == "default" {
                     let ty = nodes::input_type_of(current.prop_text("type").unwrap_or("Float"));
                     before = before.coerce(ty).unwrap_or_else(|| Value::default_for(ty));
@@ -1567,14 +1567,14 @@ impl PreviewHost for MaterialEditor {
             .filter_map(|node| self.doc.pins.get(&node.id)?.outputs.first().map(|(pin, _, _)| (node.id, pin.clone())))
             .take(MAX_THUMBNAILS)
             .collect();
-        // Una funzione non ha Material Output: si mostra la sua prima uscita, senza luce.
+        // A function has no Material Output: its first output is shown, unlit.
         let graph = if self.is_function() { function_preview_graph(&self.doc.graph) } else { self.graph_ron() };
         PreviewSource { session: self.doc.path.clone(), graph: Some(graph), instance: None, nodes }
     }
 }
 
-/// Il grafo di una funzione come materiale, per l'anteprima: la prima uscita
-/// collegata a Emissive di un Material Output aggiunto in fondo.
+/// The graph of a function as a material, for the preview: the first output
+/// connected to Emissive of a Material Output added at the end.
 fn function_preview_graph(function: &MaterialGraph) -> String {
     let mut graph = function.clone();
     graph.kind = GraphKind::Material;
@@ -1606,7 +1606,7 @@ impl Render for MaterialEditor {
             self.preview.touch();
         }
         layout::set_node_previews(Settings::global(cx).material_node_previews);
-        // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
+        // In another window (detached document) the text boxes are recreated.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
             self.window = Some(window_id);
@@ -1620,7 +1620,7 @@ impl Render for MaterialEditor {
         super::set_dirty(&self.doc.path, self.doc.is_dirty(), cx);
         preview::tick(self, window, cx);
         self.push_live(cx);
-        // Le caselle dei nodi non più selezionati si buttano.
+        // The boxes of nodes no longer selected are dropped.
         let selected: Vec<String> = self.doc.selection.iter().map(|id| format!("|{id}|")).collect();
         self.fields.retain(|key| {
             let scoped = key.starts_with("prop|") || key.starts_with("input|") || key.starts_with("note|") || key.starts_with("comment|");
@@ -1725,8 +1725,8 @@ impl Render for MaterialEditor {
                     .child(side),
             )
             .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
-            // Durante un trascinamento il mouse si segue in tutta la finestra. Si
-            // ascolta sempre: in un click veloce il rilascio arriva prima di un disegno.
+            // During a drag the mouse is followed across the whole window. It
+            // always listens: in a fast click the release arrives before a draw.
             .map(|root| {
                 let editor = cx.entity().downgrade();
                 root.child(
@@ -1755,12 +1755,12 @@ impl Render for MaterialEditor {
     }
 }
 
-/// Il picker sopra tutto il resto, dentro la finestra.
+/// The picker above everything else, inside the window.
 pub fn picker_overlay(picker: Entity<ColorPicker>, at: Point<Pixels>) -> impl IntoElement {
     gpui::deferred(gpui::anchored().position(point(at.x + px(14.), at.y + px(10.))).snap_to_window_with_margin(px(8.)).child(picker)).with_priority(2)
 }
 
-/// Il colore di un tipo di pin.
+/// The colour of a pin type.
 pub fn type_color(ty: Option<PinType>) -> u32 {
     match ty {
         Some(PinType::Float) => 0x9ad45c,
@@ -1775,12 +1775,12 @@ pub fn type_color(ty: Option<PinType>) -> u32 {
     }
 }
 
-/// I pin che di solito vanno da 0 a 1: il campo mostra la barra (oltre si scrive).
+/// The pins that usually go from 0 to 1: the field shows the bar (beyond it you type).
 fn unit_pin(name: &str) -> bool {
     matches!(name, "metallic" | "roughness" | "specular" | "opacity" | "opacity_mask" | "ambient_occlusion" | "occlusion" | "alpha")
 }
 
-/// Una riga di testo per il valore di un pin non collegato ("0.5", "(1, 0, 0)").
+/// A line of text for the value of an unconnected pin ("0.5", "(1, 0, 0)").
 pub fn short_value(value: &Value) -> String {
     let n = |x: &f32| fields::format_number(f64::from((*x * 100.).round() / 100.));
     match value {

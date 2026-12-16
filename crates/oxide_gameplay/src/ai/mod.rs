@@ -1,21 +1,21 @@
-//! AI: blackboard, behavior tree e macchine a stati.
+//! AI: blackboard, behavior trees and state machines.
 //!
-//! Le definizioni (alberi e macchine) sono dati: si scrivono in codice o in
-//! file RON, si registrano per nome ([`BehaviorTrees`], [`StateMachines`]) e
-//! si possono sostituire a runtime (anche via BRP). Lo stato di ogni agente
-//! sta in componenti `Reflect` ([`BehaviorTreeRunner`], [`StateMachine`],
-//! [`Blackboard`]), quindi si vede nell'inspector e si salva.
+//! The definitions (trees and machines) are data: they are written in code or in
+//! RON files, registered by name ([`BehaviorTrees`], [`StateMachines`]) and
+//! can be replaced at runtime (also via BRP). The state of each agent
+//! lives in `Reflect` components ([`BehaviorTreeRunner`], [`StateMachine`],
+//! [`Blackboard`]), so it shows in the inspector and is saved.
 //!
-//! Il gioco collega l'AI al mondo in due modi:
+//! The game connects the AI to the world in two ways:
 //!
-//! - scrive fatti nel [`Blackboard`] ("sees_player" = true), che le
-//!   condizioni leggono;
-//! - implementa le **azioni** come sistemi normali: un sistema guarda
-//!   [`BehaviorTreeRunner::is_running`] per la sua azione, fa il lavoro e
-//!   chiama `succeed()` o `fail()` quando ha finito.
+//! - it writes facts into the [`Blackboard`] ("sees_player" = true), which the
+//!   conditions read;
+//! - it implements the **actions** as normal systems: a system watches
+//!   [`BehaviorTreeRunner::is_running`] for its action, does the work and
+//!   calls `succeed()` or `fail()` when it is done.
 //!
-//! Alberi e macchine si aggiornano in parallelo (un agente per task) in
-//! [`AiSystems`], prima di `GameplaySystems`.
+//! Trees and machines are updated in parallel (one agent per task) in
+//! [`AiSystems`], before `GameplaySystems`.
 
 pub mod bt;
 pub mod fsm;
@@ -30,7 +30,7 @@ pub use fsm::{StateChanged, StateDef, StateMachine, StateMachineDef, StateMachin
 
 use crate::flow::GameplaySystems;
 
-/// Un valore del blackboard.
+/// A blackboard value.
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum BbValue {
     Bool(bool),
@@ -71,7 +71,7 @@ impl From<&str> for BbValue {
 }
 
 impl BbValue {
-    /// Il valore come numero, se lo è (i booleani valgono 0 o 1).
+    /// The value as a number, if it is one (booleans are 0 or 1).
     pub fn as_f32(&self) -> Option<f32> {
         match self {
             Self::Bool(b) => Some(*b as u8 as f32),
@@ -82,7 +82,7 @@ impl BbValue {
     }
 }
 
-/// La memoria di un agente: fatti con un nome, letti dalle condizioni.
+/// An agent's memory: named facts, read by the conditions.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Blackboard {
@@ -93,7 +93,7 @@ impl Blackboard {
     pub fn set(&mut self, key: impl Into<String>, value: impl Into<BbValue>) {
         let key = key.into();
         let value = value.into();
-        // Non toccare la mappa se il valore è uguale: la change detection resta pulita.
+        // Do not touch the map if the value is the same: change detection stays clean.
         if self.values.get(&key) != Some(&value) {
             self.values.insert(key, value);
         }
@@ -107,7 +107,7 @@ impl Blackboard {
         self.values.remove(key);
     }
 
-    /// Vero se la chiave c'è e vale `true` (o un numero diverso da zero).
+    /// True if the key exists and is `true` (or a non-zero number).
     pub fn flag(&self, key: &str) -> bool {
         self.get(key).and_then(BbValue::as_f32).is_some_and(|v| v != 0.0)
     }
@@ -124,25 +124,25 @@ impl Blackboard {
     }
 }
 
-/// Una verifica su una chiave del blackboard.
+/// A check on a blackboard key.
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum Test {
-    /// Vale `true` (o un numero ≠ 0).
+    /// Is `true` (or a number ≠ 0).
     IsTrue,
-    /// Manca, o vale `false` / 0.
+    /// Missing, or is `false` / 0.
     IsFalse,
-    /// Numero maggiore di.
+    /// Number greater than.
     Greater(f32),
-    /// Numero minore di.
+    /// Number less than.
     Less(f32),
     Equals(BbValue),
     Exists,
     Missing,
 }
 
-/// Una condizione su una chiave del blackboard. Le combinazioni si fanno con
-/// i nodi dell'albero (`Sequence` = e, `Selector` = o) e, nelle macchine a
-/// stati, con più condizioni in una transizione (tutte vere).
+/// A condition on a blackboard key. Combinations are made with
+/// the tree nodes (`Sequence` = and, `Selector` = or) and, in state
+/// machines, with several conditions in a transition (all true).
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Condition {
     pub key: String,
@@ -175,7 +175,7 @@ impl Condition {
         }
     }
 
-    /// Testo leggibile, per debug e inspector.
+    /// Readable text, for debug and inspector.
     pub fn label(&self) -> String {
         match &self.test {
             Test::IsTrue => self.key.clone(),
@@ -189,7 +189,7 @@ impl Condition {
     }
 }
 
-/// Aggiornamento di alberi e macchine, in `Update` prima del gameplay.
+/// Update of trees and machines, in `Update` before gameplay.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AiSystems;
 
@@ -201,7 +201,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(Update, (fsm::tick_machines, bt::tick_trees).chain().in_set(AiSystems));
 }
 
-/// Comodità per registrare definizioni mentre si costruisce l'app.
+/// Convenience for registering definitions while building the app.
 pub trait AiAppExt {
     fn add_behavior_tree(&mut self, tree: BehaviorTree) -> &mut Self;
     fn add_state_machine(&mut self, machine: StateMachineDef) -> &mut Self;

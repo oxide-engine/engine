@@ -1,4 +1,4 @@
-//! Lexer per Tarsia (`.ox`) con supporto a commenti `///`, unità (`s`, `ms`, `deg`, `rad`) e recovery.
+//! Lexer for Tarsia (`.ox`) with support for `///` comments, units (`s`, `ms`, `deg`, `rad`) and recovery.
 
 use crate::diagnostic::Diagnostic;
 use crate::span::{FileId, Span};
@@ -164,9 +164,9 @@ pub enum TokenKind {
     Keyword(Keyword),
     Int(i64),
     Float(f32),
-    /// Durata espressa in secondi (`1.5s`, `200ms`).
+    /// Duration expressed in seconds (`1.5s`, `200ms`).
     Duration(f32),
-    /// Angolo espresso in radianti (`90deg`, `0.5rad`).
+    /// Angle expressed in radians (`90deg`, `0.5rad`).
     Angle(f32),
     String(String),
 
@@ -357,7 +357,7 @@ impl<'a> Lexer<'a> {
         if depth > 0 {
             self.diagnostics.push(Diagnostic::error(
                 "T0001",
-                "Commento a blocco non chiuso",
+                "Unterminated block comment",
                 self.span(start, self.pos),
             ));
         }
@@ -485,7 +485,7 @@ impl<'a> Lexer<'a> {
         let num_end = self.pos;
         let cleaned: String = self.src[start..num_end].chars().filter(|&c| c != '_').collect();
 
-        // Controllo suffisso unità: ms, s, deg, rad
+        // Unit suffix check: ms, s, deg, rad
         if self.peek().is_some_and(is_ident_start) {
             let unit_start = self.pos;
             while let Some(b) = self.peek() {

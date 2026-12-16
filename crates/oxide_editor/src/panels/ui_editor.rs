@@ -1,15 +1,15 @@
-//! Il UI Editor: il documento di un `.oxui` (doppio click nel Content
-//! Browser) ha tre pannelli invece di Preview e Details:
+//! The UI Editor: the document of a `.oxui` (double click in the Content
+//! Browser) has three panels instead of Preview and Details:
 //!
-//! - **Hierarchy**: l'albero dei widget; aggiunge, toglie, riordina,
-//!   annulla e ripete;
-//! - **UI Preview**: il gioco dal vivo, con il documento in anteprima sopra
-//!   tutto; lingua e risoluzione simulate; in modalità Pick un click sul
-//!   gioco seleziona il widget;
-//! - **Widget**: le proprietà del widget selezionato (tipo, parametri,
-//!   classi, stile, binding, azioni) e del documento.
+//! - **Hierarchy**: the widget tree; adds, removes, reorders,
+//!   undoes and redoes;
+//! - **UI Preview**: the live game, with the document previewed on top of
+//!   everything; simulated language and resolution; in Pick mode a click on
+//!   the game selects the widget;
+//! - **Widget**: the properties of the selected widget (type, parameters,
+//!   classes, style, bindings, actions) and of the document.
 //!
-//! Lo stato condiviso è in [`crate::ui_editor::UiEditorState`].
+//! The shared state is in [`crate::ui_editor::UiEditorState`].
 
 use gpui_component::scroll::ScrollableElement as _;
 use std::cell::RefCell;
@@ -39,7 +39,7 @@ pub const PREVIEW_NAME: &str = "oxide.ui_preview";
 pub const WIDGET_NAME: &str = "oxide.ui_widget";
 
 thread_local! {
-    /// Il documento che si sta costruendo (come in `asset_document`).
+    /// The document being built (as in `asset_document`).
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -53,8 +53,8 @@ pub fn register(cx: &mut App) {
     register_panel(cx, WIDGET_NAME, |_, _, cx| panel_handle(cx.new(|cx| UiWidgetPanel::new(building(), cx))));
 }
 
-/// Il dock del documento di un `.oxui`: Hierarchy, anteprima, proprietà (o
-/// il layout ricordato per i documenti della UI).
+/// The dock of a `.oxui` document: Hierarchy, preview, properties (or
+/// the remembered layout for UI documents).
 pub fn fill_area(area: &Entity<DockArea>, path: &str, window: &mut Window, cx: &mut App) {
     UiEditorState::open(path, cx);
     let saved = crate::settings::Settings::global(cx)
@@ -120,7 +120,7 @@ fn glyph(kind: &WidgetKind) -> &'static str {
     }
 }
 
-/// Testo breve che descrive il widget nell'albero.
+/// Short text that describes the widget in the tree.
 fn summary(kind: &WidgetKind) -> String {
     match kind {
         WidgetKind::Text { text } | WidgetKind::Button { text } | WidgetKind::Toggle { text } => text.clone(),
@@ -282,8 +282,8 @@ impl UiPreviewPanel {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let session = Session::global(cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
-        // Passando a un'altra scheda l'interfaccia non resta sopra il gioco.
-        // Al ritorno la rimette `render`.
+        // When switching to another tab the interface does not stay over the game.
+        // On return `render` puts it back.
         if let Some(workspace) = Workspace::try_global(cx) {
             cx.observe(&workspace, move |this, workspace, cx| {
                 if !workspace.read(cx).shows_asset(&path) {
@@ -385,7 +385,7 @@ impl Render for UiPreviewPanel {
         let connected = session.read(cx).state.is_connected();
         let window_id = window.window_handle().window_id();
         let blocked = Workspace::viewport_hidden(window_id, cx);
-        // Il pannello si disegna: l'anteprima va mostrata.
+        // The panel is drawn: the preview must be shown.
         if self.active && connected && !self.state.read(cx).previewing {
             let state = self.state.clone();
             cx.defer(move |cx| state.update(cx, |state, cx| state.set_previewing(true, cx)));
@@ -439,21 +439,21 @@ impl Render for UiPreviewPanel {
     }
 }
 
-// ---- Widget (proprietà) -------------------------------------------------------
+// ---- Widget (properties) ------------------------------------------------------
 
-/// Come si mostra e si legge un campo.
+/// How a field is shown and read.
 #[derive(Clone, Copy, PartialEq)]
 enum Field {
-    /// Testo; vuoto toglie il campo se `optional`.
+    /// Text; empty removes the field if `optional`.
     Text { optional: bool },
     Number { optional: bool },
-    /// Nome di una variante (`Row`, `Center`...); vuoto toglie.
+    /// Name of a variant (`Row`, `Center`...); empty removes it.
     Variant,
-    /// Lista di testi separati da virgole.
+    /// List of texts separated by commas.
     List,
-    /// JSON (parametri composti).
+    /// JSON (compound parameters).
     Json,
-    /// RON del tipo indicato.
+    /// RON of the given type.
     Ron(RonType),
 }
 
@@ -529,14 +529,14 @@ fn parse(field: Field, text: &str) -> Result<Value, String> {
     }
 }
 
-/// Dove va il campo: nel widget selezionato o nel documento.
+/// Where the field goes: into the selected widget or the document.
 #[derive(Clone, PartialEq)]
 enum Target {
     Widget(String),
     Document(&'static str),
 }
 
-/// I campi che indicano un asset.
+/// The fields that point to an asset.
 fn asset_kinds(target: &Target) -> Option<Vec<oxide_project::AssetKind>> {
     use oxide_project::AssetKind;
     match target {
@@ -568,7 +568,7 @@ impl UiWidgetPanel {
         }
     }
 
-    /// La casella di un campo; il testo segue il documento finché non ci si scrive.
+    /// The input box of a field; the text follows the document until you type in it.
     fn input(&mut self, key: &str, target: Target, field: Field, window: &mut Window, cx: &mut Context<Self>) -> Entity<InputState> {
         let text = display(field, &self.current(&target, cx));
         self.specs.insert(key.to_owned(), (target, field));
@@ -718,7 +718,7 @@ impl Render for UiWidgetPanel {
         if let Some(widget) = widget {
             body.push(header(&format!("{}  {}", glyph(&widget.kind), widget.kind.class())));
             body.push(self.row("id", "id", Target::Widget("id".into()), Field::Text { optional: false }, window, cx));
-            // Tipo: si cambia dal menu.
+            // Type: changed from the menu.
             let state = self.state.clone();
             let kind_menu = Button::new("ui-kind").label(SharedString::from(format!("{} ▾", widget.kind.class()))).xsmall().dropdown_menu(
                 move |mut menu, _, _| {
@@ -747,7 +747,7 @@ impl Render for UiWidgetPanel {
                     .child(kind_menu)
                     .into_any_element(),
             );
-            // Parametri del tipo.
+            // Parameters of the type.
             let params = serde_json::to_value(&widget.kind)
                 .ok()
                 .and_then(|v| v.as_object().and_then(|o| o.values().next().cloned()))

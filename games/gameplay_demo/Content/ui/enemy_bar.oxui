@@ -1,5 +1,5 @@
-// Barra della vita sopra le guardie (UI nel mondo). `self:` è la guardia:
-// la radice UI è un suo figlio.
+// Health bar above the guards (UI in the world). `self:` is the guard:
+// the UI root is a child of it.
 (
     root: (
         id: "enemy_bar",

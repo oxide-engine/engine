@@ -1,9 +1,9 @@
-//! Il menu Help: "Keyboard Shortcuts" (tutte le scorciatoie, per area, lette
-//! dalla stessa tabella dei comandi personalizzabili, quindi sempre
-//! aggiornate) e "About OxideEngine" (marchio, versione, crediti).
+//! The Help menu: "Keyboard Shortcuts" (all the shortcuts, by area, read
+//! from the same table as the customizable commands, so always
+//! up to date) and "About OxideEngine" (brand, version, credits).
 //!
-//! Sono finestre a sé, come le Editor Preferences: se sono già aperte
-//! vengono portate in primo piano.
+//! They are windows of their own, like the Editor Preferences: if they are already open
+//! they are brought to the front.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::actions;
@@ -31,7 +31,7 @@ fn window_options(title: SharedString, width: f32, height: f32, cx: &App) -> Win
     }
 }
 
-/// La testata delle finestre di Help: icona, titolo, trascinamento, pulsanti.
+/// The header of the Help windows: icon, title, dragging, buttons.
 fn header(icon: &'static str, title: SharedString, id: &'static str, window: &Window) -> impl IntoElement {
     div()
         .flex()
@@ -62,7 +62,7 @@ pub fn open_shortcuts(cx: &mut App) {
     }
 }
 
-/// Le scorciatoie fisse del viewport (le gestisce il gioco, non la tabella).
+/// The fixed shortcuts of the viewport (the game handles them, not the table).
 const VIEWPORT_KEYS: &[(&str, &str)] = &[
     ("Right mouse button + move", "Look around (fly camera)"),
     ("Right mouse button + W / A / S / D", "Fly forward, left, back, right"),
@@ -78,14 +78,14 @@ struct ShortcutsView;
 impl Render for ShortcutsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
-        // Aree nell'ordine della tabella dei comandi.
+        // Areas in the order of the command table.
         let mut categories: Vec<&'static str> = Vec::new();
         for command in actions::COMMANDS {
             if !categories.contains(&command.category) {
                 categories.push(command.category);
             }
         }
-        // Help in fondo, come nel menu.
+        // Help at the bottom, as in the menu.
         categories.sort_by_key(|category| *category == "Help");
         let mut body = div().id("shortcuts-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().flex().flex_col().pb_4();
         for category in categories {
@@ -208,7 +208,7 @@ pub fn version_label() -> String {
     trf("Version {version} ({build})", &[("version", &env!("CARGO_PKG_VERSION")), ("build", &build)])
 }
 
-/// Librerie e risorse di terzi, con licenza e sito.
+/// Third-party libraries and resources, with license and site.
 const CREDITS: &[(&str, &str, &str)] = &[
     ("Bevy", "MIT / Apache-2.0", "https://bevy.org"),
     ("GPUI", "Apache-2.0", "https://www.gpui.rs"),

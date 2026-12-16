@@ -1,11 +1,11 @@
-//! I campi di modifica dell'editor dei materiali: numeri (trascinabili come
-//! nel pannello Details: click e trascina, Shift fine, Ctrl grosso; un click
-//! senza trascinare apre la casella di testo), testo, e i valori dei grafi
-//! (`Value`: scalari, vettori, colori, bool, texture).
+//! The edit fields of the material editor: numbers (draggable as in the
+//! Details panel: click and drag, Shift fine, Ctrl coarse; a click without
+//! dragging opens the text box), text, and the values of the graphs
+//! (`Value`: scalars, vectors, colours, bool, texture).
 //!
-//! Chi li ospita ([`FieldHost`]) riceve le modifiche con il bersaglio che
-//! aveva indicato disegnando il campo: durante un trascinamento con
-//! `live = true`, alla fine con `live = false` (un solo passo di annulla).
+//! Whoever hosts them ([`FieldHost`]) receives the edits with the target it
+//! gave when drawing the field: during a drag with `live = true`, at the
+//! end with `live = false` (a single undo step).
 
 use crate::number_box::{self, DragSpec, FIELD_HEIGHT, FIELD_RADIUS, Gauge, NumberLook, SCRUB_THRESHOLD};
 use crate::ui;
@@ -18,7 +18,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use oxide_render::material_graph::core::Value;
 use std::collections::HashMap;
 
-/// Che cosa l'utente ha scritto o trascinato.
+/// What the user typed or dragged.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldEdit {
     Number(f64),
@@ -30,13 +30,13 @@ pub trait FieldHost: Sized + 'static {
 
     fn fields(&mut self) -> &mut Fields<Self::Target>;
 
-    /// Applica una modifica. `live` durante un trascinamento.
+    /// Applies an edit. `live` during a drag.
     fn apply_field(&mut self, target: &Self::Target, edit: FieldEdit, live: bool, window: &mut Window, cx: &mut Context<Self>);
 
-    /// Un click sul campione di un colore: chi ospita apre il color picker.
+    /// A click on a colour swatch: the host opens the colour picker.
     fn open_color(&mut self, _target: &Self::Target, _value: &Value, _at: gpui::Point<Pixels>, _window: &mut Window, _cx: &mut Context<Self>) {}
 
-    /// Un trascinamento comincia: è il momento di salvare lo stato per l'annulla.
+    /// A drag begins: time to save the state for undo.
     fn begin_scrub(&mut self, _target: &Self::Target, _cx: &mut Context<Self>) {}
 }
 
@@ -61,7 +61,7 @@ pub struct Fields<T> {
     inputs: HashMap<String, (Entity<InputState>, Subscription)>,
     bindings: HashMap<String, Binding<T>>,
     scrub: Option<Scrub<T>>,
-    /// Il campo numerico aperto come casella di testo.
+    /// The numeric field open as a text box.
     editing: Option<String>,
 }
 
@@ -76,22 +76,22 @@ impl<T> Fields<T> {
         self.scrub.is_some()
     }
 
-    /// Butta le caselle dei campi che non si disegnano più (cambio di selezione).
+    /// Drops the boxes of the fields that are no longer drawn (selection change).
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.inputs.retain(|key, _| keep(key));
         self.bindings.retain(|key, _| keep(key));
     }
 }
 
-/// Il numero più corto (per le etichette dei nodi e i messaggi); i campi
-/// usano [`number_box::format`].
+/// The shortest number (for node labels and messages); the fields use
+/// [`number_box::format`].
 pub fn format_number(value: f64) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" || text == "-0" { "0".to_owned() } else { text.to_owned() }
 }
 
-/// Il passo di trascinamento: più piccolo per i valori piccoli.
+/// The drag step: smaller for small values.
 fn scrub_step(start: f64) -> f64 {
     let magnitude = start.abs();
     if magnitude < 2. {
@@ -103,12 +103,12 @@ fn scrub_step(start: f64) -> f64 {
     }
 }
 
-/// La casella di testo con l'altezza e gli angoli dei campi numerici.
+/// The text box with the height and corners of the numeric fields.
 pub fn text_box(input: &Entity<InputState>) -> Input {
     Input::new(input).xsmall().h(px(FIELD_HEIGHT)).rounded(px(FIELD_RADIUS)).bg(rgb(ui::INPUT_BG)).border_color(rgb(number_box::BORDER))
 }
 
-/// La casella di testo per `key`, creata se manca; segue `text` finché non ha il fuoco.
+/// The text box for `key`, created if missing; it follows `text` until it has focus.
 fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, window: &mut Window, cx: &mut Context<H>) -> Entity<InputState> {
     if let Some((input, _)) = host.fields().inputs.get(key) {
         let input = input.clone();
@@ -141,7 +141,7 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
             return;
         }
         if numeric {
-            // Testo non valido: resta il valore di prima.
+            // Invalid text: the previous value stays.
             if let Some(mut value) = number_box::parse(&text) {
                 if options.integer {
                     value = value.round();
@@ -164,14 +164,14 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
     input
 }
 
-/// Una casella di testo.
+/// A text box.
 pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, target: H::Target, window: &mut Window, cx: &mut Context<H>) -> AnyElement {
     host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.to_owned(), value: 0., numeric: false, options: NumberOptions::default() });
     let input = input_for(host, key, text, placeholder, window, cx);
     div().flex_1().min_w(px(40.)).child(text_box(&input)).into_any_element()
 }
 
-/// Un asset del progetto, da scegliere dall'elenco.
+/// A project asset, to pick from the list.
 pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_project::AssetKind>, target: H::Target, cx: &mut Context<H>) -> AnyElement {
     let host = cx.entity().downgrade();
     let pick = move |path: String, window: &mut Window, cx: &mut gpui::App| {
@@ -180,40 +180,40 @@ pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_proj
     crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), current, kinds, pick, cx)
 }
 
-/// Opzioni di un campo numerico.
+/// Options of a numeric field.
 #[derive(Clone, Copy, Default)]
 pub struct NumberOptions {
-    /// Limiti che il valore non passa, né scritto né trascinato.
+    /// Limits the value does not cross, neither typed nor dragged.
     pub min: Option<f64>,
     pub max: Option<f64>,
-    /// Passo di trascinamento (per pixel) senza barra; `None` = dal valore.
+    /// Drag step (per pixel) without a bar; `None` = from the value.
     pub step: Option<f64>,
-    /// Un vettore che è un colore: si mostra il campione.
+    /// A vector that is a colour: the swatch is shown.
     pub color: bool,
-    /// L'intervallo della barra, quando non è `min..max` (come i limiti
-    /// dello slider di Unreal: oltre si va scrivendo il numero).
+    /// The range of the bar, when it is not `min..max` (like the limits of
+    /// Unreal's slider: beyond it you type the number).
     pub slider: Option<(f64, f64)>,
-    /// Oltre 1: la barra dà più spazio ai valori piccoli.
+    /// Above 1: the bar gives more room to small values.
     pub power: f64,
-    /// Il valore va a multipli di `snap`.
+    /// The value goes in multiples of `snap`.
     pub snap: Option<f64>,
     pub integer: bool,
-    /// Gradi: il campo mostra il quadrante.
+    /// Degrees: the field shows the dial.
     pub angle: bool,
-    /// L'unità, dopo il numero.
+    /// The unit, after the number.
     pub unit: Option<&'static str>,
-    /// Niente barra anche con `min` e `max` (una misura, non una quantità
-    /// da dosare: la larghezza del terreno).
+    /// No bar even with `min` and `max` (a measure, not a quantity to
+    /// dose: the width of the terrain).
     pub no_bar: bool,
 }
 
 impl NumberOptions {
-    /// Fra `min` e `max`, con la barra.
+    /// Between `min` and `max`, with the bar.
     pub fn range(min: f64, max: f64) -> Self {
         Self { min: Some(min), max: Some(max), ..Default::default() }
     }
 
-    /// La barra va da `min` a `max`, ma scrivendo si va fino ai limiti.
+    /// The bar goes from `min` to `max`, but typing reaches the limits.
     pub fn slider(self, min: f64, max: f64, power: f64) -> Self {
         Self { slider: Some((min, max)), power, ..self }
     }
@@ -230,8 +230,8 @@ impl NumberOptions {
     }
 }
 
-/// Un campo numerico trascinabile, con una lettera colorata opzionale (X, Y, R…),
-/// la barra se ha un intervallo e il quadrante se è un angolo.
+/// A draggable numeric field, with an optional coloured letter (X, Y, R…),
+/// the bar if it has a range and the dial if it is an angle.
 #[allow(clippy::too_many_arguments)]
 pub fn number_field<H: FieldHost>(
     host: &mut H,
@@ -312,11 +312,11 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
     if scrub.moved {
         host.apply_field(&scrub.target, FieldEdit::Number(scrub.current), false, window, cx);
     } else if let Some((input, _)) = host.fields().inputs.get(&scrub.key) {
-        // Click senza trascinare: modifica testuale, con tutto selezionato.
+        // Click without dragging: text edit, with everything selected.
         let input = input.clone();
         host.fields().editing = Some(scrub.key.clone());
         input.update(cx, |input, cx| input.focus(window, cx));
-        // La casella riceve le azioni solo dopo il suo primo disegno.
+        // The box receives actions only after its first draw.
         window.on_next_frame(|window, _| {
             window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
         });
@@ -324,9 +324,9 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
     cx.notify();
 }
 
-/// Durante un trascinamento il mouse si segue in tutta la finestra: chi
-/// ospita i campi aggiunge sempre questo elemento, perché in un click veloce
-/// il rilascio arriva prima del disegno che segue la pressione.
+/// During a drag the mouse is followed across the whole window: whoever
+/// hosts the fields always adds this element, because in a fast click the
+/// release arrives before the draw that follows the press.
 pub fn scrub_listeners<H: FieldHost>(cx: &mut Context<H>) -> AnyElement {
     let host = cx.entity().downgrade();
     canvas(
@@ -351,7 +351,7 @@ pub fn scrub_listeners<H: FieldHost>(cx: &mut Context<H>) -> AnyElement {
     .into_any_element()
 }
 
-/// Il valore con la componente `index` sostituita (o tutto, per gli scalari).
+/// The value with component `index` replaced (or all of it, for scalars).
 pub fn with_component(value: &Value, index: usize, number: f64) -> Value {
     let x = number as f32;
     let set = |components: &mut [f32]| {
@@ -382,7 +382,7 @@ pub fn with_component(value: &Value, index: usize, number: f64) -> Value {
     }
 }
 
-/// Il campione di un colore accanto ai suoi canali: un quadrato alto due righe.
+/// The swatch of a colour next to its channels: a square two rows tall.
 pub fn color_swatch(id: SharedString, color: impl Into<gpui::Fill>) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
@@ -396,7 +396,7 @@ pub fn color_swatch(id: SharedString, color: impl Into<gpui::Fill>) -> gpui::Sta
         .bg(color)
 }
 
-/// Lineare → sRGB, per mostrare a schermo un colore del grafo.
+/// Linear → sRGB, to show a graph colour on screen.
 pub fn linear_to_srgb(x: f32) -> f32 {
     let x = x.clamp(0., 1.);
     if x <= 0.003_130_8 { x * 12.92 } else { 1.055 * x.powf(1. / 2.4) - 0.055 }
@@ -406,7 +406,7 @@ pub fn swatch_color(rgba: [f32; 4]) -> Hsla {
     gpui::Rgba { r: linear_to_srgb(rgba[0]), g: linear_to_srgb(rgba[1]), b: linear_to_srgb(rgba[2]), a: 1. }.into()
 }
 
-/// Il valore come colore RGBA lineare, se ha almeno tre componenti.
+/// The value as a linear RGBA colour, if it has at least three components.
 pub fn as_rgba(value: &Value) -> Option<[f32; 4]> {
     match value {
         Value::Vec3([r, g, b]) => Some([*r, *g, *b, 1.]),
@@ -415,7 +415,7 @@ pub fn as_rgba(value: &Value) -> Option<[f32; 4]> {
     }
 }
 
-/// Un colore nel tipo del valore che sostituisce.
+/// A colour in the type of the value it replaces.
 pub fn with_rgba(value: &Value, rgba: [f32; 4]) -> Value {
     match value {
         Value::Vec3(_) => Value::Vec3([rgba[0], rgba[1], rgba[2]]),
@@ -424,22 +424,22 @@ pub fn with_rgba(value: &Value, rgba: [f32; 4]) -> Value {
     }
 }
 
-/// Più luminoso del bianco: il campione da solo non lo può mostrare.
+/// Brighter than white: the swatch alone cannot show it.
 pub fn is_bright(rgba: [f32; 4]) -> bool {
     rgba[..3].iter().any(|x| *x > 1.0001)
 }
 
-/// Un colore scritto nella scala 0–255 invece che 0–1 (numeri interi, almeno
-/// uno ben oltre il bianco), riportato in quella giusta.
+/// A colour written on the 0–255 scale instead of 0–1 (whole numbers, at
+/// least one well beyond white), brought back to the right one.
 pub fn from_bytes(rgba: [f32; 4]) -> Option<[f32; 4]> {
     let bytes = rgba[..3].iter().all(|x| x.fract() == 0. && (0. ..=255.).contains(x)) && rgba[..3].iter().any(|x| *x >= 16.);
     let linear = |x: f32| super::picker::srgb_to_linear(x / 255.);
     bytes.then(|| [linear(rgba[0]), linear(rgba[1]), linear(rgba[2]), if rgba[3] > 1. { rgba[3] / 255. } else { rgba[3] }])
 }
 
-/// L'editor di un [`Value`] numerico: una casella per componente (più il
-/// campione per i colori). `target(i)` è il bersaglio della componente `i`.
-/// Per bool, testo e texture restituisce `None`: li disegna chi ospita.
+/// The editor of a numeric [`Value`]: one box per component (plus the
+/// swatch for colours). `target(i)` is the target of component `i`.
+/// For bool, text and texture it returns `None`: the host draws them.
 pub fn value_numbers<H: FieldHost>(
     host: &mut H,
     key: &str,
@@ -453,7 +453,7 @@ pub fn value_numbers<H: FieldHost>(
         Value::Float(x) => (vec![*x], &[""]),
         Value::Int(i) => (vec![*i as f32], &[""]),
         Value::Vec2(v) => (v.to_vec(), &["X", "Y"]),
-        // I pin di colore del materiale sono vettori: si leggono come colori.
+        // The colour pins of the material are vectors: they read as colours.
         Value::Vec3(v) if key.ends_with("color") || key.ends_with("emissive") => (v.to_vec(), &["R", "G", "B"]),
         Value::Vec3(v) => (v.to_vec(), &["X", "Y", "Z"]),
         Value::Vec4(v) => (v.to_vec(), &["X", "Y", "Z", "W"]),
@@ -462,8 +462,8 @@ pub fn value_numbers<H: FieldHost>(
     };
     let is_color = matches!(value, Value::Color(_)) || options.color || (letters.len() == 3 && letters[0] == "R");
     let is_int = matches!(value, Value::Int(_));
-    // Se lo spazio non basta per leggere tutti i numeri, vanno a capo. I
-    // colori: il campione grande a sinistra e un canale per riga.
+    // If there is not enough room to read all the numbers, they wrap. For
+    // colours: the big swatch on the left and one channel per row.
     let mut row = div().flex().flex_wrap().flex_1().min_w(px(0.)).gap_1().items_center();
     let mut swatch = None;
     if is_color && let Some(rgba) = as_rgba(value) {
@@ -479,7 +479,7 @@ pub fn value_numbers<H: FieldHost>(
         let axis = (!letter.is_empty()).then(|| (letter, Hsla::from(rgb([ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index]))));
         let mut options = options;
         if is_color {
-            // I canali: la barra va da 0 a 1, oltre (HDR) si scrive.
+            // The channels: the bar goes from 0 to 1, beyond (HDR) you type.
             options.min = Some(0.);
             options.step = Some(0.004);
             options.slider = Some((0., 1.));

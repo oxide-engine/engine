@@ -1,9 +1,9 @@
-//! L'anteprima degli effetti di particelle per l'editor.
+//! The preview of particle effects for the editor.
 //!
-//! Ogni documento aperto ha uno studio: l'effetto, un pavimento a griglia e una
-//! camera che gli gira intorno, su un render layer solo suo. L'immagine è grande
-//! quanto il pannello dell'editor e gli arriva in memoria condivisa. Senza
-//! richieste per qualche secondo lo studio si smonta.
+//! Each open document has a studio: the effect, a grid floor and a
+//! camera that orbits it, on a render layer of its own. The image is as big
+//! as the editor panel and reaches it in shared memory. With no
+//! requests for a few seconds the studio is dismantled.
 
 use super::{EffectClock, EffectCounter, EffectDef, EffectPictures, ParticleEffect, RestartEffect};
 use crate::axes::{MeshFromYUpShape, UP, look, y_up};
@@ -29,22 +29,22 @@ use oxide_protocol::shared_image::SharedImageWriter;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Il layer del primo studio; gli altri lo seguono.
+/// The layer of the first studio; the others follow it.
 const FIRST_LAYER: usize = 40;
-/// Senza richieste per questo tempo lo studio si smonta.
+/// With no requests for this time the studio is dismantled.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Immagini al secondo, al massimo.
+/// Images per second, at most.
 const MAX_FPS: f32 = 60.0;
-/// In pausa si disegna ancora per qualche frame dopo l'ultimo cambiamento.
+/// While paused it still draws for a few frames after the last change.
 const SETTLE_FRAMES: u32 = 30;
-/// Un effetto finito aspetta un attimo prima di ricominciare.
+/// A finished effect waits a moment before starting again.
 const LOOP_GAP: f32 = 0.35;
 const BACKGROUND: Color = Color::srgb(0.045, 0.047, 0.055);
 /// The studio's light, for lit particles.
 const PREVIEW_SUN_LUX: f32 = 2000.0;
 const FLOOR_SIZE: f32 = 60.0;
 
-/// Che cosa mostrare e da dove.
+/// What to show and from where.
 #[derive(Clone, PartialEq, Debug)]
 pub struct PreviewView {
     pub definition: EffectDef,
@@ -74,7 +74,7 @@ impl PreviewView {
     }
 }
 
-/// Dove sono l'immagine e l'effetto adesso.
+/// Where the image and the effect are now.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct PreviewState {
     pub shared: String,
@@ -111,15 +111,15 @@ struct Studio {
 #[derive(Resource, Default)]
 pub struct EffectPreviews {
     previews: HashMap<String, Preview>,
-    /// Blocchi condivisi creati: ognuno ha un nome nuovo.
+    /// Shared blocks created: each has a new name.
     blocks: u32,
-    /// Da smontare all'inizio del frame dopo: Bevy accoda comandi sulle camere.
+    /// To dismantle at the start of the next frame: Bevy queues commands on the cameras.
     graveyard: Vec<Entity>,
     floor: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
 }
 
 impl EffectPreviews {
-    /// Aggiorna (o apre) l'anteprima di un documento.
+    /// Updates (or opens) the preview of a document.
     pub fn request(&mut self, session: &str, mut view: PreviewView) -> PreviewState {
         view.size = view.size.clamp(UVec2::splat(64), UVec2::splat(2560));
         view.speed = if view.speed.is_finite() { view.speed.clamp(0.0, 8.0) } else { 1.0 };
@@ -258,11 +258,11 @@ fn drive(
                     RenderTarget::Image(image.clone().into()),
                     Msaa::Off,
                     Hdr,
-                    // Serve alle soft particles.
+                    // Needed by the soft particles.
                     DepthPrepass,
                     Tonemapping::TonyMcMapface,
                     Projection::Perspective(PerspectiveProjection { fov: 40f32.to_radians(), near: 0.02, ..default() }),
-                    // Il pavimento sfuma nello sfondo.
+                    // The floor fades into the background.
                     DistanceFog { color: BACKGROUND, falloff: FogFalloff::Linear { start: 8.0, end: 24.0 }, ..default() },
                     view.eye(),
                     layer,
@@ -278,14 +278,14 @@ fn drive(
             studio.size = view.size;
             studio.image = images.add(target_image(view.size));
             commands.entity(studio.camera).try_insert(RenderTarget::Image(studio.image.clone().into()));
-            // Le letture in volo sono della dimensione di prima.
+            // The reads in flight are of the previous size.
             graveyard.push(studio.reader);
             studio.reader = commands.spawn((Name::new("Effect Preview Readback"), RenderInternal, ChildOf(studio.root))).id();
             share(preview, &mut previews.blocks);
         }
         let Some(studio) = &mut preview.studio else { continue };
 
-        // ----- l'effetto
+        // ----- the effect
         if studio.pictures != view.pictures {
             studio.pictures = view.pictures.clone();
             let pictures = view
@@ -314,7 +314,7 @@ fn drive(
             shown.set_if_neq(if view.floor { Visibility::Inherited } else { Visibility::Hidden });
         }
 
-        // ----- la camera e la lettura dell'immagine
+        // ----- the camera and the reading of the image
         let drawing = !view.paused || preview.settle > 0;
         preview.settle = preview.settle.saturating_sub(1);
         if let Ok((mut camera, mut transform, mut fog)) = cameras.get_mut(studio.camera) {
@@ -322,7 +322,7 @@ fn drive(
                 camera.is_active = drawing;
             }
             transform.set_if_neq(view.eye());
-            // Il pavimento si vede anche attorno a un effetto grande.
+            // The floor is seen also around a large effect.
             let reach = view.distance.max(3.0);
             fog.falloff = FogFalloff::Linear { start: reach * 1.6, end: reach * 5.0 };
         }
@@ -337,7 +337,7 @@ fn drive(
     }
 }
 
-/// Un blocco condiviso nuovo, grande quanto l'immagine.
+/// A new shared block, as big as the image.
 fn share(preview: &mut Preview, blocks: &mut u32) {
     *blocks += 1;
     let name = format!("Local\\OxideEffectPreview-{}-{}", std::process::id(), blocks);
@@ -369,7 +369,7 @@ fn receive(event: On<ReadbackComplete>, mut previews: ResMut<EffectPreviews>) {
         }
         let UVec2 { x: width, y: height } = studio.size;
         let stride = (width as usize * 4).next_multiple_of(256);
-        // Lo sfondo è opaco: con alpha 0 la camera non ha ancora disegnato.
+        // The background is opaque: with alpha 0 the camera has not drawn yet.
         if event.data.get(3).is_none_or(|alpha| *alpha == 0) {
             return;
         }
@@ -377,7 +377,7 @@ fn receive(event: On<ReadbackComplete>, mut previews: ResMut<EffectPreviews>) {
         if let Some(shared) = &mut preview.shared
             && shared.write(frame, width, height, stride, &event.data)
         {
-            // Il nome di un blocco si dice solo quando dentro c'è un'immagine.
+            // The name of a block is told only when there is an image in it.
             if preview.state.shared != shared.name() {
                 preview.state.shared = shared.name().to_owned();
             }
@@ -388,14 +388,14 @@ fn receive(event: On<ReadbackComplete>, mut previews: ResMut<EffectPreviews>) {
 }
 
 fn target_image(size: UVec2) -> Image {
-    // BGRA come la vuole l'interfaccia dell'editor: nessuna conversione.
+    // BGRA as the editor interface wants it: no conversion.
     let mut image = Image::new_target_texture(size.x, size.y, TextureFormat::Bgra8UnormSrgb, None);
     image.asset_usage = RenderAssetUsages::default();
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     image
 }
 
-/// Un'immagine com'è su disco. Le altre (HDR, KTX2) passano dall'import.
+/// An image as it is on disk. The others (HDR, KTX2) go through the import.
 fn read_picture(file: &Path) -> Option<Image> {
     let extension = file.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
@@ -405,8 +405,8 @@ fn read_picture(file: &Path) -> Option<Image> {
     Image::from_buffer(&bytes, ImageType::Extension(&extension), CompressedImageFormats::NONE, true, ImageSampler::linear(), RenderAssetUsages::RENDER_WORLD).ok()
 }
 
-/// Una cella della griglia del pavimento (un metro), con i mip: da lontano le
-/// linee non sfarfallano.
+/// A cell of the floor grid (one metre), with mips: from afar the
+/// lines do not flicker.
 fn grid_image() -> Image {
     const SIZE: usize = 128;
     let mut level: Vec<f32> = (0..SIZE * SIZE)
