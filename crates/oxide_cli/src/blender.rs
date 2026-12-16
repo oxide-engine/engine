@@ -53,8 +53,10 @@ pub fn run(args: BlenderArgs) -> anyhow::Result<()> {
 fn list(engine: Option<&Path>, json: bool) -> anyhow::Result<()> {
     let installations = blender::find_installations();
     let available = engine.is_some_and(blender::addon_available);
+    let version = engine.and_then(blender::addon_version);
     if json {
-        println!("{}", serde_json::to_string_pretty(&json!({ "installations": installations, "addon_available": available }))?);
+        let status = json!({ "installations": installations, "addon_available": available, "addon_version": version });
+        println!("{}", serde_json::to_string_pretty(&status)?);
         return Ok(());
     }
     if installations.is_empty() {
@@ -63,7 +65,9 @@ fn list(engine: Option<&Path>, json: bool) -> anyhow::Result<()> {
     for installation in &installations {
         println!("{:<14} {}  ({})", installation.label(), installation.exe.display(), installation.method());
     }
-    if !available {
+    if available {
+        println!("add-on {} available", version.as_deref().unwrap_or("(unknown version)"));
+    } else {
         println!("the add-on is not in this engine copy: run `git submodule update --init tools/blender`");
     }
     Ok(())
