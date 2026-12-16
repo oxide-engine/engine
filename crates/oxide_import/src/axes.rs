@@ -85,6 +85,14 @@ pub fn convert(doc: &mut Value, bin: Option<&[u8]>, buffer: &dyn Fn(&str) -> any
     document.pack()
 }
 
+/// Drops the accessors and buffer views that nothing uses any more and packs
+/// the rest in one buffer, which it returns (as [`convert`] does, without
+/// converting anything). `bin` is the GLB's binary chunk.
+pub fn prune(doc: &mut Value, bin: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let document = Document { doc, buffers: vec![bin.to_vec()], added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() };
+    document.pack()
+}
+
 /// The binary chunk of a GLB, if it has one.
 pub fn glb_bin(bytes: &[u8]) -> Option<&[u8]> {
     let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
@@ -121,15 +129,15 @@ pub fn write_glb(doc: &Value, bin: &[u8]) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
-fn array(value: &Value) -> &[Value] {
+pub(crate) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 
-fn index(value: &Value) -> Option<usize> {
+pub(crate) fn index(value: &Value) -> Option<usize> {
     value.as_u64().map(|index| index as usize)
 }
 
-fn floats<const N: usize>(value: &Value) -> Option<[f32; N]> {
+pub(crate) fn floats<const N: usize>(value: &Value) -> Option<[f32; N]> {
     let values: Vec<f32> = value.as_array()?.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect();
     values.try_into().ok()
 }

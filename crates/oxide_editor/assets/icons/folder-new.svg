@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>folder-new</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M4 24 L4 12 L24 12 L30 18 L60 18 L60 24 Z M4 54 L4 28 L60 28 L60 54 Z M31 31 C29.895 31 29 31.895 29 33 L29 38 L24 38 C22.895 38 22 38.895 22 40 L22 42 C22 43.105 22.895 44 24 44 L29 44 L29 49 C29 50.105 29.895 51 31 51 L33 51 C34.105 51 35 50.105 35 49 L35 44 L40 44 C41.105 44 42 43.105 42 42 L42 40 C42 38.895 41.105 38 40 38 L35 38 L35 33 C35 31.895 34.105 31 33 31 Z" fill="#ffffff"/>
+  </g>
+</svg>

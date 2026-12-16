@@ -911,6 +911,10 @@ impl Render for DetailsPanel {
         self.bindings.clear();
 
         let mut body = div().flex().flex_col();
+        // Edit Pivot in progress: the marker is selected, the bar says what to do.
+        if !pinned && session.read(cx).pivot_edit.is_some() {
+            body = body.child(pivot_edit_bar(cx));
+        }
         match (selected, details) {
             (None, _) => {
                 body = body.child(empty_message(
@@ -943,6 +947,18 @@ impl Render for DetailsPanel {
                     if !pinned && (query.is_empty() || matches_query(&tr("Materials"), &query)) {
                         body = body.child(material_slots(entity, &slots, cx));
                     }
+                }
+                // A model placed in the level: its pivot can be moved by hand.
+                let model = values
+                    .iter()
+                    .find(|(name, _)| name.ends_with("::AssetInstance"))
+                    .and_then(|(_, value)| value.get("path").and_then(Value::as_str))
+                    .filter(|path| {
+                        let lower = path.to_ascii_lowercase();
+                        lower.ends_with(".glb") || lower.ends_with(".gltf")
+                    });
+                if !pinned && model.is_some() && session.read(cx).pivot_edit.is_none() && matches_query(&tr("Pivot"), &query) {
+                    body = body.child(pivot_row(entity));
                 }
                 if !pinned && query.is_empty() {
                     body = body.children(used_assets(entity, &values, &components.assets, cx));
@@ -1375,6 +1391,48 @@ fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mu
         section = section.child(asset_row(label, field));
     }
     section.into_any_element()
+}
+
+/// The Pivot row of a model placed in the level: Edit Pivot.
+fn pivot_row(entity: u64) -> AnyElement {
+    let button = ui::icon_button(
+        SharedString::from(format!("edit-pivot-{entity}")),
+        "edit-pivot",
+        Some(tr("Edit Pivot")),
+        false,
+        move |_, _, cx| Session::global(cx).update(cx, |session, cx| session.start_pivot_edit(entity, cx)),
+    )
+    .tooltip(ui::tooltip(tr("Move the pivot of this model by hand: a marker appears on it, move it with the gizmo and press Apply. Every instance of the model gets the new pivot.")));
+    ui::property_row(ui::property_label(tr("Pivot"), 0), div().flex().child(button)).into_any_element()
+}
+
+/// The bar of Edit Pivot: what to do, Apply and Cancel.
+fn pivot_edit_bar(cx: &mut Context<DetailsPanel>) -> AnyElement {
+    let name = Session::global(cx).read(cx).pivot_edit.as_ref().map(|edit| crate::project::file_name(&edit.path).to_owned()).unwrap_or_default();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .bg(rgb(ui::SECTION_BG))
+        .border_b_1()
+        .border_color(rgb(ui::ACCENT))
+        .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(trf("Edit Pivot: {name}", &[("name", &name)])))
+        .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Move the Pivot marker with the gizmo to where the origin of the model goes, then Apply.")))
+        .child(
+            div()
+                .flex()
+                .gap_1()
+                .child(
+                    ui::tool_button("edit-pivot-apply", tr("Apply"), true, |_, _, cx| Session::global(cx).update(cx, |session, cx| session.apply_pivot_edit(cx)))
+                        .tooltip(ui::tooltip(tr("The marker becomes the pivot of the model"))),
+                )
+                .child(
+                    ui::tool_button("edit-pivot-cancel", tr("Cancel"), false, |_, _, cx| Session::global(cx).update(cx, |session, cx| session.cancel_pivot_edit(cx)))
+                        .tooltip(ui::tooltip(tr("The pivot stays where it was"))),
+                ),
+        )
+        .into_any_element()
 }
 
 fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {

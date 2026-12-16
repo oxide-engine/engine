@@ -87,7 +87,8 @@ pub fn changed_paths(before: &Manifest, after: &Manifest) -> Vec<String> {
 pub struct ImportReport {
     pub textures_processed: usize,
     pub textures_cached: usize,
-    /// Textures not used by any glTF: they are not processed.
+    /// Textures nothing uses yet: processed with the role their name
+    /// suggests, so they are ready when a material picks them.
     pub textures_unreferenced: usize,
     pub gltf_processed: usize,
     pub lights_removed: usize,
@@ -200,13 +201,16 @@ pub fn import(
         .filter(|r| r.kind == AssetKind::Texture)
         .filter_map(|record| {
             let settings = record.texture.clone().unwrap_or_default();
-            let role = settings.role.or_else(|| roles.get(&record.guid).copied())?;
+            let role = settings.role.or_else(|| roles.get(&record.guid).copied()).unwrap_or_else(|| role_from_name(&record.path));
             let max_size = settings.max_size.or(project.config.import.max_texture_size);
             Some((record, TextureJob { role, max_size }))
         })
         .collect();
-    report.textures_unreferenced =
-        db.assets.values().filter(|r| r.kind == AssetKind::Texture).count() - jobs.len();
+    report.textures_unreferenced = db
+        .assets
+        .values()
+        .filter(|r| r.kind == AssetKind::Texture && r.texture.as_ref().is_none_or(|t| t.role.is_none()) && !roles.contains_key(&r.guid))
+        .count();
 
     let processed = AtomicUsize::new(0);
     let source_bytes = AtomicU64::new(0);
@@ -355,6 +359,27 @@ pub(crate) fn write_blob(imported: &Path, source: AssetGuid, path: &str, bytes: 
     Ok(ManifestEntry { source, blob, size: bytes.len() as u64 })
 }
 
+/// The role of a texture nothing uses yet, from the words in its name
+/// (`Rock_Normal.png`, `Rock_ORM.png`, `Rock_BaseColor.png`).
+pub fn role_from_name(path: &str) -> TextureRole {
+    let stem = path.rsplit('/').next().unwrap_or(path);
+    let stem = stem.rsplit_once('.').map_or(stem, |(stem, _)| stem).to_lowercase();
+    let words: Vec<&str> = stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    let has = |names: &[&str]| words.iter().any(|word| names.contains(word)) || names.iter().any(|name| name.len() > 3 && stem.contains(name));
+    if has(&["basecolor", "albedo", "diffuse", "color", "colour", "col", "diff"]) {
+        TextureRole::ColorAlpha
+    } else if has(&["normal", "nrm", "nor", "normalgl", "normaldx", "n"]) {
+        TextureRole::Normal
+    } else if has(&[
+        "orm", "arm", "rma", "mra", "roughness", "rough", "metallic", "metalness", "metal", "occlusion", "ao", "ambientocclusion",
+        "height", "displacement", "disp", "bump", "mask", "specular", "spec", "gloss", "glossiness",
+    ]) {
+        TextureRole::Linear
+    } else {
+        TextureRole::ColorAlpha
+    }
+}
+
 /// The role of the textures used by effects, materials, functions and graph instances:
 /// normal map for those read with Normal Map or Triplanar Normal, color with
 /// alpha for the others. A file that cannot be read is a warning, not an error
@@ -364,6 +389,7 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
     use oxide_render::material_graph::core::usage::{TextureUse, texture_usage};
     use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, Value, instance};
     let role = |usage: TextureUse| match usage {
+        TextureUse::Data => TextureRole::Linear,
         TextureUse::Color => TextureRole::ColorAlpha,
         TextureUse::Normal => TextureRole::Normal,
     };
@@ -497,7 +523,8 @@ fn convert_gltf(
     report: &mut ImportReport,
 ) -> anyhow::Result<(Value, std::path::PathBuf)> {
     let source = serde_json::to_vec(&doc)?;
-    let mut parts = vec!["gltf".to_owned(), crate::axes::GLTF_PIPELINE_VERSION.to_string(), record.path.clone(), blake3::hash(&source).to_hex().to_string()];
+    let settings = record.gltf.clone().unwrap_or_default();
+    let mut parts = vec!["gltf".to_owned(), crate::axes::GLTF_PIPELINE_VERSION.to_string(), record.path.clone(), blake3::hash(&source).to_hex().to_string(), settings.pivot_key()];
     let buffers = record.dependencies.iter().filter_map(|guid| db.get(*guid)).filter(|dep| dep.kind == AssetKind::Buffer);
     parts.extend(buffers.map(|buffer| buffer.hash.clone()));
     let key = cache_key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
@@ -512,6 +539,7 @@ fn convert_gltf(
         if !bin.is_empty() {
             doc["buffers"][0]["uri"] = Value::String(buffer_uri(bin_path));
         }
+        crate::objects::apply_pivot(&mut doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
         report.source_bytes += bin.len() as u64;
         // The buffer first: who finds the document finds the buffer too.
         write_atomic(&bin_out, &bin)?;
@@ -531,13 +559,15 @@ fn convert_gltf(
 
 /// Writes a GLB in the engine's axes.
 fn convert_glb(content: &Path, imported: &Path, record: &AssetRecord, force: bool) -> anyhow::Result<ManifestEntry> {
-    let key = cache_key(&["glb", &crate::axes::GLTF_PIPELINE_VERSION.to_string(), &record.hash]);
+    let settings = record.gltf.clone().unwrap_or_default();
+    let key = cache_key(&["glb", &crate::axes::GLTF_PIPELINE_VERSION.to_string(), &record.hash, &settings.pivot_key()]);
     let blob = format!("{key}.glb");
     let out = imported.join(&blob);
     if force || !out.is_file() {
         let bytes = std::fs::read(content.join(&record.path))?;
         let mut doc = gltf::parse_document(&bytes)?;
         let bin = crate::axes::convert(&mut doc, crate::axes::glb_bin(&bytes), &|uri| bail!("a GLB with the external buffer {uri}"))?;
+        crate::objects::apply_pivot(&mut doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
         write_atomic(&out, &crate::axes::write_glb(&doc, &bin)?)?;
     }
     let size = std::fs::metadata(&out)?.len();
@@ -800,6 +830,19 @@ fn compile_tarsia_scripts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_name_suggests_the_role_of_an_unused_texture() {
+        use super::role_from_name;
+        use oxide_project::TextureRole::*;
+        assert_eq!(role_from_name("cocco/Cocco_LUI_BaseColor.png"), ColorAlpha);
+        assert_eq!(role_from_name("cocco/Cocco_LUI_Normal.png"), Normal);
+        assert_eq!(role_from_name("cocco/Cocco_LUI_OcclusionRoughnessMetallic.png"), Linear);
+        assert_eq!(role_from_name("rock_ORM.png"), Linear);
+        assert_eq!(role_from_name("rock-n.jpg"), Normal);
+        assert_eq!(role_from_name("MetalPlate_BaseColor.png"), ColorAlpha);
+        assert_eq!(role_from_name("sky.png"), ColorAlpha);
+    }
+
     use super::*;
 
     #[test]

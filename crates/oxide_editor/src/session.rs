@@ -28,6 +28,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 mod folders;
+pub mod pivot;
 pub mod level;
 pub mod show;
 pub use level::Code;
@@ -154,6 +155,8 @@ pub struct Session {
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
     pub entities: Vec<EntityRow>,
+    /// Edit Pivot in progress ([`pivot`]).
+    pub pivot_edit: Option<pivot::PivotEdit>,
     /// The toast that asks to wait while the game compiles.
     compile_toast: Option<crate::toasts::ToastId>,
     /// The progress the compile toast shows now.
@@ -306,6 +309,7 @@ impl Session {
                 output: None,
                 log: LogBuffer::default(),
                 entities: Vec::new(),
+                pivot_edit: None,
                 compile_toast: None,
                 compile_toast_percent: None,
                 empty_folders: Default::default(),

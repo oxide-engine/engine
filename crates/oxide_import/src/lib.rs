@@ -9,6 +9,7 @@ pub mod facet;
 pub mod fbx;
 pub mod import;
 pub mod lights;
+pub mod objects;
 pub mod package;
 mod sound;
 pub mod splat;

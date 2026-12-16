@@ -3,6 +3,7 @@
 //! captures, exit, projects (`project.*`) and Content Browser (`content.*`).
 
 use crate::asset_actions::{self, NewAsset};
+use crate::content_ops::Item;
 use crate::control::{Step, client, short_status};
 use crate::i18n::tr;
 use crate::project::{self, OpenProject, ProjectState};
@@ -127,14 +128,74 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({ "path": path })))
         })(),
         methods::CONTENT_DUPLICATE => (|| Ok(Step::Done(json!({ "path": asset_actions::duplicate(str_param(params, "path")?, cx)? }))))(),
-        methods::CONTENT_RENAME => {
-            (|| Ok(Step::Done(json!({ "path": asset_actions::rename(str_param(params, "path")?, str_param(params, "name")?, cx)? }))))()
-        }
+        methods::CONTENT_RENAME => (|| {
+            let (path, name) = (str_param(params, "path")?, str_param(params, "name")?);
+            let item = content_item(path, cx)?;
+            let renamed = match item {
+                Item::Asset(path) => asset_actions::rename(&path, name, cx)?,
+                Item::Folder(path) => crate::content_ops::rename_folder(&path, name, cx)?,
+            };
+            Ok(Step::Done(json!({ "path": renamed })))
+        })(),
         methods::CONTENT_DELETE => (|| {
-            let path = str_param(params, "path")?;
-            let used_by = asset_actions::users(open_project(ProjectState::global(cx).read(cx).current.as_ref())?, path);
-            asset_actions::delete(path, cx)?;
+            let items = content_items(params, cx)?;
+            let used_by: std::collections::BTreeSet<String> = {
+                let state = ProjectState::global(cx).read(cx);
+                let open = open_project(state.current.as_ref())?;
+                items
+                    .iter()
+                    .flat_map(|item| match item {
+                        Item::Asset(path) => vec![path.clone()],
+                        Item::Folder(folder) => open.assets(folder, true, "", None).into_iter().map(|record| record.path.clone()).collect(),
+                    })
+                    .flat_map(|path| asset_actions::users(open, &path))
+                    .filter(|user| !items.iter().any(|item| user == item.path() || user.starts_with(&format!("{}/", item.path()))))
+                    .collect()
+            };
+            crate::content_ops::delete_items(&items, cx)?;
             Ok(Step::Done(json!({ "used_by": used_by })))
+        })(),
+        methods::MODEL_EDIT_PIVOT => (|| {
+            let session = Session::global(cx);
+            if params.get("apply").and_then(Value::as_bool) == Some(true) {
+                if session.read(cx).pivot_edit.is_none() {
+                    bail!("no Edit Pivot in progress: start it with {{ \"entity\": <id> }}");
+                }
+                session.update(cx, |session, cx| session.apply_pivot_edit(cx));
+                return Ok(Step::Done(json!({ "applied": true, "note": "the model is reimported: poll project.status until busy is null" })));
+            }
+            if params.get("cancel").and_then(Value::as_bool) == Some(true) {
+                session.update(cx, |session, cx| session.cancel_pivot_edit(cx));
+                return Ok(Step::Done(json!({ "cancelled": true })));
+            }
+            if let Some(entity) = params.get("entity").and_then(Value::as_u64) {
+                session.update(cx, |session, cx| session.start_pivot_edit(entity, cx));
+                return Ok(Step::Done(json!({ "started": true, "note": "call model.edit_pivot {} to read the marker" })));
+            }
+            let edit = session.read(cx).pivot_edit.clone();
+            Ok(Step::Done(match edit {
+                Some(edit) => json!({ "model": edit.model, "path": edit.path, "marker": edit.marker }),
+                None => Value::Null,
+            }))
+        })(),
+        methods::CONTENT_SPLIT => (|| {
+            let (folder, paths) = crate::content_ops::split_model(str_param(params, "path")?, cx)?;
+            Ok(Step::Done(json!({ "folder": folder, "paths": paths })))
+        })(),
+        methods::CONTENT_CREATE_FOLDER => (|| {
+            let parent = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
+            if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&parent) {
+                anyhow::bail!("the folder `{parent}` does not exist");
+            }
+            Ok(Step::Done(json!({ "path": crate::content_ops::create_folder(&parent, str_param(params, "name")?, cx)? })))
+        })(),
+        methods::CONTENT_MOVE => (|| {
+            let items = content_items(params, cx)?;
+            let folder = str_param(params, "folder")?.trim_matches('/').to_owned();
+            if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
+                anyhow::bail!("the folder `{folder}` does not exist");
+            }
+            Ok(Step::Done(json!({ "paths": crate::content_ops::move_items(&items, &folder, cx)? })))
         })(),
         methods::CONTENT_LIST => (|| {
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
@@ -212,6 +273,11 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 }
                 kinds = Some(parsed);
             }
+            // `select`: one path or a list, of assets and folders.
+            let select: Vec<Item> = match params.get("select") {
+                Some(Value::String(_)) | Some(Value::Array(_)) => content_items(&json!({ "paths": params["select"].clone() }), cx)?,
+                _ => Vec::new(),
+            };
             // `in_level`: only the `.ox` files that run in the open level.
             let in_level = params.get("in_level").and_then(Value::as_bool);
             let paths = crate::level_scripts::in_level_paths(cx);
@@ -230,9 +296,9 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                     state.kind_filter = kinds;
                 }
                 match params.get("select") {
-                    Some(Value::String(path)) => state.selected = Some(path.clone()),
-                    Some(Value::Null) => state.selected = None,
-                    _ => {}
+                    Some(Value::Null) => state.select(Vec::new(), None, cx),
+                    Some(_) => state.select(select.clone(), None, cx),
+                    None => {}
                 }
                 cx.notify();
             });
@@ -243,6 +309,10 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 "kind": s.kind_filter.first().copied().map(project::kind_key),
                 "kinds": s.kind_filter.iter().copied().map(project::kind_key).collect::<Vec<_>>(),
                 "selected": s.selected,
+                "selection": s.selection().iter().map(|item| match item {
+                    Item::Asset(path) => json!({ "path": path, "folder": false }),
+                    Item::Folder(path) => json!({ "path": path, "folder": true }),
+                }).collect::<Vec<_>>(),
                 "in_level": s.in_level_only,
                 "visible": s.visible_assets().len(),
             })))
@@ -268,8 +338,10 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                     _ => bail!("files: a path or a list of paths"),
                 };
                 let folder = params.get("folder").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| state.read(cx).folder.clone());
-                let assets = crate::import_files::import(files, folder, cx)?;
-                return Ok(Step::Done(json!({ "assets": assets, "note": "importing: poll project.status until busy is null" })));
+                let split = params.get("split").and_then(Value::as_bool).unwrap_or(false);
+                let copied = crate::import_files::import_with(files, folder, split, cx)?;
+                let missing: Vec<Value> = copied.missing_textures.iter().map(|(file, textures)| json!({ "file": file, "textures": textures })).collect();
+                return Ok(Step::Done(json!({ "assets": copied.assets, "missing_textures": missing, "note": "importing: poll project.status until busy is null" })));
             }
             state.update(cx, |state, cx| state.import_all(tr("control API").to_string(), cx));
             Ok(Step::Done(json!("importing: poll project.status until busy is null")))
@@ -346,6 +418,23 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
 
 fn open_project(open: Option<&OpenProject>) -> Result<&OpenProject> {
     open.context("no project is open: use project.open or project.new")
+}
+
+/// The asset or folder at a content path.
+fn content_item(path: &str, cx: &App) -> Result<Item> {
+    let state = ProjectState::global(cx).read(cx);
+    let open = open_project(state.current.as_ref())?;
+    Item::resolve(open, path).ok_or_else(|| anyhow::anyhow!("no asset or folder at `{path}`"))
+}
+
+/// `path` or `paths` (a string or a list): assets and folders.
+fn content_items(params: &Value, cx: &App) -> Result<Vec<Item>> {
+    let paths: Vec<&str> = match (params.get("paths"), params.get("path")) {
+        (Some(Value::Array(list)), _) => list.iter().map(|path| path.as_str().ok_or_else(|| anyhow::anyhow!("paths: a list of content paths"))).collect::<Result<_>>()?,
+        (Some(Value::String(path)), _) | (None, Some(Value::String(path))) => vec![path.as_str()],
+        _ => bail!("path or paths required"),
+    };
+    paths.into_iter().map(|path| content_item(path, cx)).collect()
 }
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
@@ -474,6 +563,20 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         Some(Value::String(key)) => Some(Some(SplatAxes::from_key(key).with_context(|| format!("unknown axes {key:?}: y_up, y_down"))?)),
         Some(_) => bail!("axes must be \"y_up\", \"y_down\" or null"),
     };
+    let pivot = match params.get("pivot") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(key)) => Some(Some(oxide_project::Pivot::from_key(key).with_context(|| format!("unknown pivot {key:?}: file, center, bottom_center"))?)),
+        Some(_) => bail!("pivot must be \"file\", \"center\", \"bottom_center\" or null"),
+    };
+    let pivot_offset = match params.get("pivot_offset") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => {
+            let offset: [f32; 3] = serde_json::from_value(value.clone()).context("pivot_offset: [x, y, z] in metres, or null")?;
+            Some((offset != [0.0; 3]).then_some(offset))
+        }
+    };
     let sh_degree = optional_u32(params, "max_sh_degree")?;
     if let Some(Some(degree)) = sh_degree
         && degree > 3
@@ -486,12 +589,12 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
     };
     let texture_change = role.is_some() || max_size.is_some();
-    let gltf_change = merge.is_some() || lights.is_some();
+    let gltf_change = merge.is_some() || lights.is_some() || pivot.is_some() || pivot_offset.is_some();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
-        bail!("merge_point_lights and max_point_lights apply to glTF files only");
+        bail!("merge_point_lights, max_point_lights, pivot and pivot_offset apply to models (glTF, GLB) only");
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
     if splat_change && kind != oxide_project::AssetKind::Splat {
@@ -517,6 +620,12 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(lights) = lights {
                         gltf.max_point_lights = lights;
+                    }
+                    if let Some(pivot) = pivot {
+                        gltf.pivot = pivot;
+                    }
+                    if let Some(offset) = pivot_offset {
+                        gltf.pivot_offset = offset;
                     }
                 }
                 if splat_change {
