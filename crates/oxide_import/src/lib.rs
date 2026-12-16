@@ -6,6 +6,7 @@
 
 pub mod axes;
 pub mod facet;
+pub mod fbx;
 pub mod import;
 pub mod lights;
 pub mod package;

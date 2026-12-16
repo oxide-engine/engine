@@ -7,6 +7,7 @@
 //! - A folder is copied whole, with its subfolders.
 //! - A `.gltf` with its own buffers and images goes into a folder of its own,
 //!   with the files it names, so their relative paths still work.
+//! - An `.fbx` becomes a `.glb` with the same name: the game reads glTF only.
 //! - Files the engine does not use (`.txt`, licences…) are left out.
 
 use anyhow::{Context as _, Result};
@@ -68,6 +69,12 @@ fn split(file: &str) -> (&str, &str) {
 
 fn copy_file(source: &Path, target: &Path, content: &Path, copied: &mut Copied) -> Result<()> {
     let file = source.file_name().context("a file without a name")?.to_string_lossy().to_string();
+    if is_fbx(&file) {
+        let destination = target.join(unique(target, split(&file).0, "glb"));
+        convert_fbx(source, &destination)?;
+        copied.assets.push(content_path(destination.strip_prefix(content)?));
+        return Ok(());
+    }
     let Some(kind) = AssetKind::from_path(&file) else {
         copied.skipped.push(source.to_path_buf());
         return Ok(());
@@ -109,6 +116,10 @@ fn copy_dir(source: &Path, destination: &Path, content: &Path, copied: &mut Copi
         let to = destination.join(entry.file_name());
         if path.is_dir() {
             copy_dir(&path, &to, content, copied)?;
+        } else if is_fbx(&entry.file_name().to_string_lossy()) {
+            let to = to.with_extension("glb");
+            convert_fbx(&path, &to)?;
+            copied.assets.push(content_path(to.strip_prefix(content)?));
         } else {
             // Inside a folder every file comes along: a glTF's buffers and
             // images are not assets of their own but it needs them.
@@ -120,6 +131,15 @@ fn copy_dir(source: &Path, destination: &Path, content: &Path, copied: &mut Copi
         }
     }
     Ok(())
+}
+
+fn is_fbx(file: &str) -> bool {
+    split(file).1.eq_ignore_ascii_case("fbx")
+}
+
+fn convert_fbx(source: &Path, destination: &Path) -> Result<()> {
+    let glb = oxide_import::fbx::to_glb(source)?;
+    std::fs::write(destination, glb).with_context(|| format!("cannot write {}", destination.display()))
 }
 
 /// The relative files a `.gltf` names (buffers, images), without `data:` URIs.

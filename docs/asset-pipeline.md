@@ -106,11 +106,12 @@ Content/ (source)  ──scan──▶  index.db (GUID, hash, dependencies, sear
 | Source | Processed |
 |---|---|
 | glTF + `.bin` | glTF with image URIs rewritten to `.ktx2`, lights with intensity 0 removed, `range` computed for lights that lack it; `.bin` identical |
-| GLB | copied as it is (embedded buffers and images: no BCn for internal textures, no virtual geometry) |
+| GLB | turned to the engine's axes; quantized meshes (`KHR_mesh_quantization`, gltfpack) are written back as float, which the game's loader requires (embedded images: no BCn, no virtual geometry) |
 | `.oxanim` | copied as it is; depends on the glTFs it names (see [animation.md](animation.md)) |
 | PNG / JPEG | KTX2, BC7 (color/data) or BC5 (normal), full mips, zstd supercompression |
 | HDR / EXR | copied (BC6H and cubemap: to do) |
-| FBX, USD | not supported: convert them to glTF outside the engine (Blender) until it is really needed |
+| FBX | converted to a `.glb` with the same name when it is imported from outside (Content Browser drop, Import button, `content.import`), by `oxide_import::fbx` (ufbx): static meshes, materials, base color textures (embedded or next to the file, PNG/JPEG). Skeletons and animations are not converted yet. |
+| USD | not supported: convert it to glTF outside the engine (Blender) |
 
 - The **cache key** is the hash of (source hash, effective settings, importer version). Renaming a source rebuilds nothing. Changing a setting redoes only the assets it touches. Changing `TEXTURE_PIPELINE_VERSION` redoes the textures. The blob of a glTF is addressed by the JSON produced, so it needs no version.
 - **Lights without `range`**: glTF allows it and Bevy uses 20 m. The import writes the distance at which illuminance falls below 0.1 lux (`√(I/0.1)` with I in candelas), so the clustering can discard them.
