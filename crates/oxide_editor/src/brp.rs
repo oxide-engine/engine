@@ -63,6 +63,8 @@ pub struct EntityComponents {
     pub assets: Vec<String>,
     /// The settings of the entity's Tarsia script (`oxide.tarsia.fields`).
     pub script_fields: Option<Value>,
+    /// The material slots of a model placed in the level (an asset instance).
+    pub material_slots: Option<Vec<oxide_protocol::material::Slot>>,
 }
 
 impl BrpClient {
@@ -215,6 +217,12 @@ impl BrpClient {
         self.call("registry.schema", Some(json!({})))
     }
 
+    /// The material slots of an asset instance, and the slot of `part`.
+    pub fn material_slots(&self, entity: u64, part: Option<u64>) -> Result<oxide_protocol::material::Slots> {
+        let params = oxide_protocol::material::SlotsParams { entity, part };
+        Ok(serde_json::from_value(self.call(oxide_protocol::material::methods::SLOTS, Some(serde_json::to_value(params)?))?)?)
+    }
+
     pub fn entity_components(&self, entity: u64) -> Result<EntityComponents> {
         let names = self.call("world.list_components", Some(json!({ "entity": entity })))?;
         let names: Vec<String> = serde_json::from_value(names)?;
@@ -238,6 +246,11 @@ impl BrpClient {
         // A game compiled with an older engine cannot say it.
         if let Ok(used) = self.call(oxide_protocol::editing::methods::ENTITY_ASSETS, Some(json!({ "entity": entity }))) {
             out.assets = serde_json::from_value::<oxide_protocol::editing::EntityAssets>(used)?.assets;
+        }
+        if out.values.iter().any(|(name, _)| name.ends_with("::AssetInstance"))
+            && let Ok(slots) = self.material_slots(entity, None)
+        {
+            out.material_slots = Some(slots.slots);
         }
         if out.values.iter().any(|(name, _)| name == TARSIA_SCRIPT) {
             out.script_fields = self.call(oxide_protocol::editing::methods::TARSIA_FIELDS, Some(json!({ "entity": entity }))).ok();

@@ -422,6 +422,11 @@ enum Resolved {
     Failed,
 }
 
+/// The material a mesh had before its graph material (the one of its glTF):
+/// it comes back when the graph material is removed.
+#[derive(Component, Clone)]
+pub struct OriginalMaterial(pub Handle<StandardMaterial>);
+
 struct Built {
     source: GraphMaterial,
     generation: u64,
@@ -435,7 +440,8 @@ struct Built {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_graph_materials(
     mut commands: Commands,
-    entities: Query<(Entity, &GraphMaterial, Option<&crate::facet::FacetMesh3d>)>,
+    entities: Query<(Entity, &GraphMaterial, Option<&crate::facet::FacetMesh3d>, Option<&MeshMaterial3d<StandardMaterial>>, Has<OriginalMaterial>)>,
+    originals: Query<&OriginalMaterial>,
     facet_assets: Res<Assets<crate::facet::FacetAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
     assets: Res<AssetServer>,
@@ -471,8 +477,12 @@ fn build_graph_materials(
     }
 
     let mut seen = Vec::new();
-    for (entity, source, facet) in &entities {
+    for (entity, source, facet, standard_material, has_original) in &entities {
         seen.push(entity);
+        // Only the first time: later the mesh may carry the error material.
+        if !has_original && !built.contains_key(&entity) && let Some(original) = standard_material {
+            commands.entity(entity).insert(OriginalMaterial(original.0.clone()));
+        }
         if built.get(&entity).is_some_and(|b| b.settled && b.generation == state.generation && &b.source == source) {
             continue;
         }
@@ -544,12 +554,14 @@ fn build_graph_materials(
         state.materials.clear();
         state.generation += 1;
     }
-    // With the component removed, the mesh goes back to a default `StandardMaterial`.
+    // With the component removed, the mesh goes back to the material it had
+    // (that of its glTF), or to a default `StandardMaterial`.
     let gone: Vec<Entity> = built.keys().copied().filter(|e| !seen.contains(e)).collect();
     for entity in gone {
         built.remove(&entity);
+        let material = originals.get(entity).map(|original| original.0.clone()).unwrap_or_else(|_| standard.add(StandardMaterial::default()));
         if let Ok(mut e) = commands.get_entity(entity) {
-            e.remove::<MeshMaterial3d<GraphMaterialAsset>>().insert(MeshMaterial3d(standard.add(StandardMaterial::default())));
+            e.remove::<(MeshMaterial3d<GraphMaterialAsset>, OriginalMaterial)>().insert(MeshMaterial3d(material));
         }
     }
 }

@@ -221,11 +221,13 @@ fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     let physical = Vec2::new(request.x, request.y);
     let scale = world.query_filtered::<&Window, With<PrimaryWindow>>().single(world).map(Window::scale_factor).unwrap_or(1.0);
-    let hit = picking::pick(world, physical / scale);
+    let found = picking::pick_part(world, physical / scale);
+    let hit = found.map(|(entity, _)| entity);
     let mut state = world.resource_mut::<EditorState>();
     state.select(hit.into_iter().collect());
     to_json(PickResult {
         entity: hit.map(Entity::to_bits),
+        part: found.and_then(|(_, part)| part).map(Entity::to_bits),
     })
 }
 

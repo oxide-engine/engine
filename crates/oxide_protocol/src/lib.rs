@@ -119,6 +119,10 @@ pub struct PickRequest {
 pub struct PickResult {
     /// The entity hit, in the `Entity` bit format used by BRP.
     pub entity: Option<u64>,
+    /// When the entity is the instance of an asset (a glTF): the mesh of it
+    /// under the point.
+    #[serde(default)]
+    pub part: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

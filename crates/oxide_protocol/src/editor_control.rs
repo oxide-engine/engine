@@ -656,9 +656,14 @@ pub mod methods {
     /// `{ "path", "parent"?, "name"?, "value"?: <json> | null }`: changes the
     /// parent or the override of a parameter (`null` removes it).
     pub const MATERIAL_INSTANCE_SET: &str = "material.instance_set";
-    /// `{ "entity", "material": <.oxmat | .oxmatinst | ""> }`: assigns the
-    /// material to a mesh of the scene (empty: removes it), with undo.
+    /// `{ "entity", "material": <.oxmat | .oxmatinst | "">, "slot"? }`:
+    /// assigns the material to a mesh of the scene (empty: removes it), with
+    /// undo. With `slot`, the entity is a model placed in the level and the
+    /// material goes to that slot (see `material.slots`), saved on the model.
     pub const MATERIAL_ASSIGN: &str = "material.assign";
+    /// `{ "entity" }`: the material slots of a model placed in the level, one
+    /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes" }] }`.
+    pub const MATERIAL_SLOTS: &str = "material.slots";
     /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: runs a command as from the menu or the palette.
@@ -1031,7 +1036,8 @@ pub mod methods {
         (MATERIAL_REVERT, r#"{ "path" }"#),
         (MATERIAL_INSTANCE_STATE, r#"{ "path": <.oxmatinst> }"#),
         (MATERIAL_INSTANCE_SET, r#"{ "path", "parent"?: <content path>, "name"?: <parameter>, "value"?: <json> | null }"#),
-        (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "" }"#),
+        (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "", "slot"?: <slot name> }"#),
+        (MATERIAL_SLOTS, r#"{ "entity": <id> }"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
         (GAME_TRACY, r#"{ "enabled"?: bool }"#),
