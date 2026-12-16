@@ -9,11 +9,12 @@ use crate::panels::PanelKind;
 use crate::session::Session;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
+    AnyElement, App, Context, DispatchPhase, Entity, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Subscription, Window,
     anchored, canvas, deferred, div, prelude::*, px, rgb,
 };
 use super::documents::{DocumentId, DocumentKind};
 use gpui_component::dock::{DockArea, DockEvent, DragPanel};
+use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
 type MenuAction = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -183,6 +184,9 @@ impl EditorWindow {
             "add.cylinder",
             "add.capsule",
             "",
+            "add.physics_cube",
+            "add.physics_sphere",
+            "",
             "add.terrain",
             "",
             "add.directional_light",
@@ -271,7 +275,9 @@ impl EditorWindow {
         cx.notify();
     }
 
-    fn render_menu_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `max_height`: how tall an open menu can be before it scrolls (the Add
+    /// menu does not fit on a laptop screen).
+    fn render_menu_bar(&mut self, max_height: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let menus = self.menus(cx);
         let mut bar = div().flex().items_center().h_full().text_sm();
         for (index, (title, entries)) in menus.into_iter().enumerate() {
@@ -300,7 +306,7 @@ impl EditorWindow {
             if open {
                 button = button.child(
                     div().absolute().top(px(26.)).left_0().child(deferred(
-                        anchored().child(self.render_menu_list(entries, cx)),
+                        anchored().child(self.render_menu_list(entries, max_height, cx)),
                     )),
                 );
             }
@@ -309,13 +315,12 @@ impl EditorWindow {
         bar
     }
 
-    fn render_menu_list(&mut self, entries: Vec<MenuEntry>, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = div()
+    fn render_menu_list(&mut self, entries: Vec<MenuEntry>, max_height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let frame = div()
             .id("menu-list")
             .relative()
             .occlude()
             .min_w(px(220.))
-            .py_1()
             .bg(rgb(0x262626))
             .border_1()
             .border_color(rgb(0x4a4a4a))
@@ -323,6 +328,7 @@ impl EditorWindow {
             .shadow_lg()
             .text_sm()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.set_menu(None, cx)));
+        let mut list = div().id("menu-items").flex().flex_col().py_1();
         for (index, entry) in entries.into_iter().enumerate() {
             list = list.child(match entry {
                 MenuEntry::Separator => div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)).into_any_element(),
@@ -360,7 +366,7 @@ impl EditorWindow {
                     .into_any_element(),
             });
         }
-        list.into_any_element()
+        frame.child(list.max_h(max_height).overflow_y_scrollbar()).into_any_element()
     }
 
     /// The header of the main window, as in Unreal: logo on the left,
@@ -400,7 +406,7 @@ impl EditorWindow {
                             .flex()
                             .items_center()
                             .h(px(titlebar::ROW_HEIGHT))
-                            .child(self.render_menu_bar(cx))
+                            .child(self.render_menu_bar(window.viewport_size().height - px(MENU_MARGIN), cx))
                             .child(titlebar::drag_area("header-drag-top"))
                             .children(project.as_ref().map(|(name, root)| titlebar::project_tab(name, root)))
                             .child(titlebar::window_controls(window)),
@@ -846,6 +852,12 @@ fn level_status(cx: &App) -> impl IntoElement {
 fn command_tooltip(id: &str) -> Option<&'static str> {
     Some(match id {
         "tools.install_blender_addon" => "Install OxideEngine Link in Blender, to send models from Blender to this project",
+        "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => {
+            "A shape that blocks: characters and physics actors collide with it"
+        }
+        "add.physics_cube" => "A cube that falls and can be pushed when you press Play",
+        "add.physics_sphere" => "A ball that falls, rolls and can be pushed when you press Play",
+        "add.audio_emitter" => "A sound in the level: choose its clip in Details, or drag a sound from the Content Browser",
         _ => return None,
     })
 }
@@ -862,6 +874,8 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "edit.browse" => "browse",
         "add.empty" => "empty",
         "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
+        "add.physics_cube" => "physics-cube",
+        "add.physics_sphere" => "physics-sphere",
         "add.directional_light" => "light-directional",
         "add.point_light" => "light-point",
         "add.spot_light" => "light-spot",
@@ -928,6 +942,9 @@ fn document_icon(kind: &DocumentKind) -> DocumentIcon {
 
 /// The space to the right of the document tabs from which the window is dragged.
 const DOCUMENT_BAR_DRAG: f32 = 40.;
+/// Room left under an open menu of the menu bar: the header above it and
+/// a gap from the bottom edge of the window.
+const MENU_MARGIN: f32 = 2. * titlebar::ROW_HEIGHT + 8.;
 /// A narrower document tab: icon, a bit of title and the X.
 const DOCUMENT_TAB_MIN: f32 = 96.;
 /// Extra for the active tab: the button to detach it and a bit of title.
