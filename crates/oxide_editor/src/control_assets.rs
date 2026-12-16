@@ -259,6 +259,18 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         methods::CONTENT_IMPORT => (|| {
             let state = ProjectState::global(cx);
             open_project(state.read(cx).current.as_ref())?;
+            // `files`: files or folders from outside, copied into `folder`
+            // (the open one by default) as a drop from Explorer would.
+            if let Some(files) = params.get("files") {
+                let files: Vec<std::path::PathBuf> = match files {
+                    Value::String(file) => vec![file.into()],
+                    Value::Array(items) => items.iter().map(|item| item.as_str().map(Into::into).context("files must be strings")).collect::<Result<_>>()?,
+                    _ => bail!("files: a path or a list of paths"),
+                };
+                let folder = params.get("folder").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| state.read(cx).folder.clone());
+                let assets = crate::import_files::import(files, folder, cx)?;
+                return Ok(Step::Done(json!({ "assets": assets, "note": "importing: poll project.status until busy is null" })));
+            }
             state.update(cx, |state, cx| state.import_all(tr("control API").to_string(), cx));
             Ok(Step::Done(json!("importing: poll project.status until busy is null")))
         })(),

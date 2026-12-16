@@ -16,7 +16,7 @@ use crate::session::Session;
 use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
+    AnyElement, App, Context, DispatchPhase, ExternalPaths, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
     Point, Render, ScrollEvent, ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, canvas, deferred, div, img, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
@@ -510,9 +510,21 @@ impl ContentBrowserPanel {
             )
             .child({
                 let state = state.clone();
-                ui::icon_button("content-import", "restart", Some(tr("Import")), false, move |_, _, cx| {
-                    state.update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
+                ui::icon_button("content-import", "import", Some(tr("Import")), false, move |_, _, cx| {
+                    if state.read(cx).current.is_some() {
+                        let folder = state.read(cx).folder.clone();
+                        crate::import_files::pick_and_import(folder, cx);
+                    }
                 })
+                .tooltip(ui::tooltip(tr("Import files into this folder (or drop them here from Explorer)")))
+                .when(!has_project, |this| this.opacity(0.5))
+            })
+            .child({
+                let state = state.clone();
+                ui::icon_button("content-rescan", "restart", None, false, move |_, _, cx| {
+                    state.update(cx, |state, cx| state.import_all(tr("Rescan Content").to_string(), cx))
+                })
+                .tooltip(ui::tooltip(tr("Rescan Content: import the files added or changed outside the editor")))
                 .when(!has_project || busy.is_some(), |this| this.opacity(0.5))
             })
             .child(div().w(px(220.)).child(Input::new(search).xsmall()))
@@ -577,8 +589,14 @@ impl ContentBrowserPanel {
                 let selected = row.path == current;
                 let open = row.open || (selected && !row.has_children);
                 let (folder, toggled) = (row.path.clone(), row.path.clone());
+                let drop_folder = row.path.clone();
                 div()
                     .id(("content-folder", index))
+                    .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.35)))
+                    .on_drop(move |paths: &ExternalPaths, _, cx| {
+                        cx.stop_propagation();
+                        let _ = crate::import_files::import(paths.paths().to_vec(), drop_folder.clone(), cx);
+                    })
                     .relative()
                     .flex()
                     .items_center()
@@ -960,11 +978,18 @@ impl ContentBrowserPanel {
             .children(header)
             .child(
                 div()
+                    .id("content-grid-drop")
                     .relative()
                     .flex_1()
                     .min_h(px(0.))
                     .flex()
                     .flex_col()
+                    // Files from Explorer go into the open folder.
+                    .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.12)))
+                    .on_drop(|paths: &ExternalPaths, _, cx| {
+                        let folder = ProjectState::global(cx).read(cx).folder.clone();
+                        let _ = crate::import_files::import(paths.paths().to_vec(), folder, cx);
+                    })
                     .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
                         let this = if list { this.flex().flex_col().pr_3() } else { this.flex().flex_wrap().content_start().gap_2().p_2().pr_4() };
                         this.on_mouse_down(MouseButton::Right, cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, None, cx)))
@@ -1126,7 +1151,14 @@ impl ContentBrowserPanel {
                 .child(div().size(px(thumb)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, (thumb * 0.6).round())))
                 .child(label)
         };
+        let drop_folder = folder.clone();
         item
+            // Files from Explorer dropped on a folder go into it.
+            .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.35)))
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                let _ = crate::import_files::import(paths.paths().to_vec(), drop_folder.clone(), cx);
+            })
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() >= 2 {
                     open_folder(&folder, cx);

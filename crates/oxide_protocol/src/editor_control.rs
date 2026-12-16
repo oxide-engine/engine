@@ -735,6 +735,8 @@ pub mod methods {
     /// `{ "path" }`: to the Recycle Bin, without asking. Answers with whoever used it.
     pub const CONTENT_DELETE: &str = "content.delete";
     /// `{}`: scan and import of the whole project (with the cache).
+    /// `{ "files": [<file or folder>], "folder"? }`: copies files from outside
+    /// into `Content/<folder>` (the open folder by default) and imports them.
     pub const CONTENT_IMPORT: &str = "content.import";
     /// `{ "path" | "paths": [..] }`: redoes the processed files even if the cache is valid.
     pub const CONTENT_REIMPORT: &str = "content.reimport";
@@ -1070,7 +1072,7 @@ pub mod methods {
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),
         (CONTENT_DELETE, r#"{ "path": <content path> }"#),
-        (CONTENT_IMPORT, "{}"),
+        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path>], "folder"?: <content folder> }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
