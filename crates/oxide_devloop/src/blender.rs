@@ -226,6 +226,14 @@ pub fn addon_available(engine_root: &Path) -> bool {
     addon_dir(engine_root).is_ok()
 }
 
+/// The version of the add-on in this engine copy (`version` of its
+/// `blender_manifest.toml`; the add-on is versioned on its own, from 1.0.0).
+pub fn addon_version(engine_root: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(addon_dir(engine_root).ok()?.join("blender_manifest.toml")).ok()?;
+    let manifest: toml::Table = manifest.parse().ok()?;
+    manifest.get("version")?.as_str().map(str::to_owned)
+}
+
 /// Zips the add-on into `out`, under a top folder `oxide_link/`: the file
 /// Blender's "Install from Disk" takes, as an extension or as a legacy add-on.
 pub fn addon_zip(engine_root: &Path, out: &Path) -> anyhow::Result<PathBuf> {
@@ -427,6 +435,7 @@ mod tests {
         let error = addon_dir(&root).unwrap_err().to_string();
         assert!(error.contains("git submodule update --init tools/blender"), "{error}");
         assert!(!addon_available(&root));
+        assert_eq!(addon_version(&root), None);
     }
 
     #[test]
@@ -436,7 +445,7 @@ mod tests {
         std::fs::create_dir_all(addon.join("__pycache__")).unwrap();
         std::fs::create_dir_all(addon.join("ops")).unwrap();
         std::fs::write(addon.join("__init__.py"), "bl_info = {}\n").unwrap();
-        std::fs::write(addon.join("blender_manifest.toml"), "id = \"oxide_link\"\n").unwrap();
+        std::fs::write(addon.join("blender_manifest.toml"), "schema_version = \"1.0.0\"\nid = \"oxide_link\"\nversion = \"1.0.0\"\n").unwrap();
         std::fs::write(addon.join("ops").join("export.py"), "pass\n").unwrap();
         std::fs::write(addon.join("ops").join("export.cpython-313.pyc"), "x").unwrap();
         std::fs::write(addon.join("__pycache__").join("__init__.cpython-313.pyc"), "x").unwrap();
@@ -452,7 +461,8 @@ mod tests {
         );
         let mut text = String::new();
         std::io::Read::read_to_string(&mut archive.by_name("oxide_link/blender_manifest.toml").unwrap(), &mut text).unwrap();
-        assert_eq!(text, "id = \"oxide_link\"\n");
+        assert!(text.contains("version = \"1.0.0\""), "{text}");
+        assert_eq!(addon_version(&root).as_deref(), Some("1.0.0"));
         drop(archive);
         std::fs::remove_dir_all(&root).unwrap();
     }

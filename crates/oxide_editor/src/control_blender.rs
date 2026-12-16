@@ -38,8 +38,10 @@ fn engine_root() -> Result<PathBuf> {
 /// The installations and whether the add-on is in this engine copy.
 fn status() -> Value {
     let installations = blender::find_installations();
-    let available = oxide_devloop::template::engine_root().is_some_and(|root| blender::addon_available(&root));
-    json!({ "installations": installations, "addon_available": available })
+    let root = oxide_devloop::template::engine_root();
+    let available = root.as_deref().is_some_and(blender::addon_available);
+    let version = root.as_deref().and_then(blender::addon_version);
+    json!({ "installations": installations, "addon_available": available, "addon_version": version })
 }
 
 /// Installs the add-on in `installation` in the background; the result is a notice.

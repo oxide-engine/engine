@@ -705,7 +705,8 @@ pub mod methods {
     /// `{}`: the Blender installations of this computer and whether this
     /// engine copy has the OxideEngine Link add-on: `{ "installations": [{
     /// "exe", "version", "label", "method": "extension" | "addon" }],
-    /// "addon_available": bool }`.
+    /// "addon_available": bool, "addon_version": "1.0.0" | null }` (the add-on's
+    /// own version, from its `blender_manifest.toml`).
     pub const BLENDER_STATUS: &str = "blender.status";
     /// `{ "blender"?: <blender.exe> }`: installs and enables the add-on in that
     /// Blender (the newest one without `blender`). Runs in the background:
