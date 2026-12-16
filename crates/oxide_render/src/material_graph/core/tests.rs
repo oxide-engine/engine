@@ -882,7 +882,17 @@ fn texture_usage_tells_colors_from_normal_maps() {
     let loose = graph.add_node("texture_object", [0.0, 0.0]);
     graph.set_prop(loose, "texture", Value::Texture("tex/mask.png".into()));
 
+    // A packed occlusion/roughness/metallic map: numbers, also through a node.
+    let orm = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(orm, "texture", Value::Texture("tex/orm.png".into()));
+    graph.link(orm, "r", out, "ambient_occlusion");
+    let scale = graph.add_node("multiply", [0.0, 0.0]);
+    graph.link(orm, "g", scale, "a");
+    graph.link(scale, "out", out, "roughness");
+    graph.link(orm, "b", out, "metallic");
+
     let usage = texture_usage(&graph);
+    assert_eq!(usage.paths.get("tex/orm.png"), Some(&TextureUse::Data));
     assert_eq!(usage.paths.get("tex/albedo.png"), Some(&TextureUse::Color));
     assert_eq!(usage.paths.get("tex/normal.png"), Some(&TextureUse::Normal));
     assert_eq!(usage.paths.get("tex/mask.png"), Some(&TextureUse::Color));
@@ -1012,4 +1022,17 @@ fn one_shader_shows_every_node() {
     for cell in [0, 2] {
         assert!(compiled.body.contains(&format!("== {cell}u")), "{}", compiled.body);
     }
+}
+
+#[test]
+fn a_texture_straight_into_normal_is_a_warning() {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let sample = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(sample, "texture", Value::Texture("tex/normal.png".into()));
+    graph.link(sample, "rgb", out, "normal");
+    let diagnostics = validate(&graph, &NoFunctions).diagnostics;
+    assert!(diagnostics.iter().any(|d| d.pin.as_deref() == Some("normal") && d.message.contains("Normal Map")), "{diagnostics:?}");
+    use super::usage::{TextureUse, texture_usage};
+    assert_eq!(texture_usage(&graph).paths.get("tex/normal.png"), Some(&TextureUse::Normal));
 }

@@ -297,6 +297,9 @@ pub struct GraphMaterials {
     preview_unlit: bool,
     status: BTreeMap<String, MaterialStatus>,
     failed_textures: HashSet<String>,
+    /// The handles of the failed textures, kept alive: when the import
+    /// produces the file and the editor reloads it, the texture comes back.
+    failed_handles: Vec<(String, Handle<Image>)>,
     samplers: Option<(Handle<Image>, Handle<Image>)>,
     /// Grows with every change that forces rebuilding the materials.
     generation: u64,
@@ -368,6 +371,7 @@ impl GraphMaterials {
         self.variants.clear();
         self.materials.clear();
         self.failed_textures.clear();
+        self.failed_handles.clear();
         self.generation += 1;
     }
 
@@ -470,8 +474,26 @@ fn build_graph_materials(
     if !newly_failed.is_empty() {
         for path in newly_failed {
             error!("Material graph: texture '{path}' not found or not imported, using white");
+            let handle = built.values().flat_map(|entry| &entry.textures).find(|(texture, _)| *texture == path).map(|(_, handle)| handle.clone());
+            state.failed_handles.extend(handle.map(|handle| (path.clone(), handle)));
             state.failed_textures.insert(path);
         }
+        state.materials.clear();
+        state.generation += 1;
+    }
+    // A texture that failed and has loaded since (imported later, reloaded).
+    let back: Vec<String> = state
+        .failed_handles
+        .iter()
+        .filter(|(_, handle)| matches!(assets.get_load_state(handle.id()), Some(LoadState::Loaded)))
+        .map(|(path, _)| path.clone())
+        .collect();
+    if !back.is_empty() {
+        for path in &back {
+            info!("Material graph: texture '{path}' is there now");
+            state.failed_textures.remove(path);
+        }
+        state.failed_handles.retain(|(path, _)| !back.contains(path));
         state.materials.clear();
         state.generation += 1;
     }

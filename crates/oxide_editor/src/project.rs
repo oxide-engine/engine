@@ -59,6 +59,8 @@ pub struct OpenProject {
     pub last_import: Option<ImportSummary>,
     /// At least one import has finished: the game can start.
     pub imported: bool,
+    /// The folders of `Content` on disk, also the empty ones ("" is the root).
+    pub dirs: Arc<Vec<String>>,
 }
 
 impl OpenProject {
@@ -88,9 +90,9 @@ impl OpenProject {
             .collect()
     }
 
-    /// All the `Content` folders that contain assets, sorted ("" is the root).
+    /// All the `Content` folders, the empty ones too, sorted ("" is the root).
     pub fn folders(&self) -> Vec<String> {
-        let mut folders = BTreeSet::new();
+        let mut folders: BTreeSet<String> = self.dirs.iter().cloned().collect();
         folders.insert(String::new());
         for record in self.db.assets.values() {
             let mut path = record.path.as_str();
@@ -260,6 +262,7 @@ impl ImportRequest {
 
 /// What the worker thread returns after scan and import.
 struct ImportOutcome {
+    dirs: Vec<String>,
     db: AssetDatabase,
     manifest: Manifest,
     roles: HashMap<AssetGuid, TextureRole>,
@@ -277,8 +280,17 @@ pub struct ProjectState {
     /// several events), and since when.
     dirty: Option<(Instant, Vec<String>)>,
     pub thumbnails: Thumbnails,
-    /// The asset selected in the Content Browser.
+    /// The asset selected in the Content Browser: the one Details and
+    /// Import Settings show, the last clicked of a multiple selection.
     pub selected: Option<String>,
+    /// The folder selected in the Content Browser, when no asset is.
+    pub selected_folder: Option<String>,
+    /// The whole multiple selection (Ctrl and Shift click). It counts only
+    /// while it holds the selected asset or folder: a selection made
+    /// elsewhere (Show in Content Browser) replaces it.
+    pub picked: Vec<crate::content_ops::Item>,
+    /// Where a Shift+click range starts.
+    pub anchor: Option<crate::content_ops::Item>,
     /// The folder open in the Content Browser ("" is `Content/`).
     pub folder: String,
     /// Search text of the Content Browser: with a text it also searches
@@ -333,6 +345,9 @@ impl ProjectState {
                 dirty: None,
                 thumbnails: Thumbnails::new(),
                 selected: None,
+                selected_folder: None,
+                picked: Vec::new(),
+                anchor: None,
                 folder: String::new(),
                 search: String::new(),
                 open_when_imported: None,
@@ -384,6 +399,7 @@ impl ProjectState {
             log(Level::Warn, err.clone(), cx);
         }
         crate::settings::remember_project(&project.root, project.name(), cx);
+        let dirs = Arc::new(content_dirs(&project.content_dir()));
         self.current = Some(OpenProject {
             project,
             db: Arc::new(db),
@@ -392,6 +408,7 @@ impl ProjectState {
             game_dir,
             last_import: None,
             imported: false,
+            dirs,
         });
         self.selected = None;
         self.folder = String::new();
@@ -568,6 +585,7 @@ impl ProjectState {
             Session::global(cx).update(cx, |session, cx| session.reload_assets(changed, cx));
         }
         open.db = Arc::new(outcome.db);
+        open.dirs = Arc::new(outcome.dirs);
         self.thumbnails.forget_keys();
         open.manifest = Arc::new(outcome.manifest);
         open.roles = Arc::new(outcome.roles);
@@ -629,6 +647,36 @@ impl ProjectState {
         if changed {
             cx.notify();
         }
+    }
+
+    /// The item clicked last: the selected asset, else the selected folder.
+    pub fn primary(&self) -> Option<crate::content_ops::Item> {
+        use crate::content_ops::Item;
+        self.selected.clone().map(Item::Asset).or_else(|| self.selected_folder.clone().map(Item::Folder))
+    }
+
+    /// Everything selected in the Content Browser.
+    pub fn selection(&self) -> Vec<crate::content_ops::Item> {
+        match self.primary() {
+            Some(primary) if self.picked.contains(&primary) => self.picked.clone(),
+            Some(primary) => vec![primary],
+            None => Vec::new(),
+        }
+    }
+
+    /// Selects `items`; `primary` (the last clicked) is the one Details shows.
+    pub fn select(&mut self, items: Vec<crate::content_ops::Item>, primary: Option<crate::content_ops::Item>, cx: &mut Context<Self>) {
+        use crate::content_ops::Item;
+        let primary = primary.or_else(|| items.last().cloned());
+        self.selected = None;
+        self.selected_folder = None;
+        match &primary {
+            Some(Item::Asset(path)) => self.selected = Some(path.clone()),
+            Some(Item::Folder(path)) => self.selected_folder = Some(path.clone()),
+            None => {}
+        }
+        self.picked = items;
+        cx.notify();
     }
 
     /// The assets the Content Browser shows now (folder, search, filter).
@@ -740,6 +788,26 @@ fn log(level: Level, text: String, cx: &mut App) {
     });
 }
 
+/// The folders under `content`, as content paths, without the hidden ones
+/// (a name starting with a dot), which the scan skips too.
+pub fn content_dirs(content: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            walk(&entry.path(), &path, out);
+            out.push(path);
+        }
+    }
+    let mut out = Vec::new();
+    walk(content, "", &mut out);
+    out.sort();
+    out
+}
+
 fn start_watcher(content: &Path) -> Result<(notify::RecommendedWatcher, Receiver<PathBuf>)> {
     let (sender, receiver) = mpsc::channel();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
@@ -747,8 +815,11 @@ fn start_watcher(content: &Path) -> Result<(notify::RecommendedWatcher, Receiver
         if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)) {
             return;
         }
+        // A folder counts when it appears, goes or is renamed (it shows in the
+        // Content Browser even when empty), not when a file inside it changes.
+        let folder_change = !matches!(event.kind, EventKind::Modify(notify::event::ModifyKind::Data(_) | notify::event::ModifyKind::Metadata(_) | notify::event::ModifyKind::Any));
         for path in event.paths {
-            let ignored = path.extension().is_some_and(|ext| ext == "tmp") || path.is_dir();
+            let ignored = path.extension().is_some_and(|ext| ext == "tmp") || (path.is_dir() && !folder_change);
             if !ignored {
                 let _ = sender.send(path);
             }
@@ -842,7 +913,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         seconds: 0.0,
         scan_changes: scan.added.len() + scan.changed.len() + scan.moved.len() + scan.removed.len(),
     };
-    Ok(ImportOutcome { db, manifest: after, roles, summary, scan_lines })
+    Ok(ImportOutcome { dirs: content_dirs(&project.content_dir()), db, manifest: after, roles, summary, scan_lines })
 }
 
 /// The role of every texture deduced from the glTF materials (as the import does).

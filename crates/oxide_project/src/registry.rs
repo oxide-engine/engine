@@ -169,6 +169,22 @@ impl AssetRegistry {
         Ok(())
     }
 
+    /// Several assets moved at once (a folder renamed or moved): one write.
+    pub fn rename_many(content: &Path, moves: &[(String, String)]) -> anyhow::Result<()> {
+        let mut registry = Self::load(content)?;
+        let mut changed = false;
+        for (from, to) in moves {
+            if let Some(meta) = registry.assets.remove(from) {
+                registry.assets.insert(to.clone(), meta);
+                changed = true;
+            }
+        }
+        if changed {
+            registry.save(content)?;
+        }
+        Ok(())
+    }
+
     /// A copy gets the settings of the original and a GUID of its own.
     pub fn duplicate(content: &Path, from: &str, to: &str) -> anyhow::Result<()> {
         let mut registry = Self::load(content)?;
@@ -231,6 +247,14 @@ pub struct GltfSettings {
     /// masks) and not a tint. It applies to the primitives drawn by Facet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_vertex_colors: Option<bool>,
+    /// Where the origin of the model goes; `file` (the default) leaves it
+    /// where the file has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<Pivot>,
+    /// Moves the pivot further, in metres in the model's own axes (X
+    /// forward, Y right, Z up): what Edit Pivot in the level writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_offset: Option<[f32; 3]>,
 }
 
 impl GltfSettings {
@@ -240,6 +264,42 @@ impl GltfSettings {
             && self.virtual_geometry.is_none()
             && self.alpha_blend_as_mask.is_none()
             && self.ignore_vertex_colors.is_none()
+            && self.pivot.is_none()
+            && self.pivot_offset.is_none()
+    }
+
+    /// The pivot settings in words, for the cache key of the converted file.
+    pub fn pivot_key(&self) -> String {
+        format!("{:?}{:?}", self.pivot.unwrap_or_default(), self.pivot_offset.unwrap_or_default())
+    }
+}
+
+/// Where the origin (pivot) of an imported model goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pivot {
+    /// Where the file has it.
+    #[default]
+    File,
+    /// The centre of the model's bounds.
+    Center,
+    /// The centre of the bottom of the bounds: the model stands on its origin.
+    BottomCenter,
+}
+
+impl Pivot {
+    pub const ALL: [Pivot; 3] = [Pivot::File, Pivot::Center, Pivot::BottomCenter];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Pivot::File => "file",
+            Pivot::Center => "center",
+            Pivot::BottomCenter => "bottom_center",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Pivot> {
+        Pivot::ALL.into_iter().find(|pivot| pivot.key() == key)
     }
 }
 

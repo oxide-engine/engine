@@ -15,6 +15,7 @@
 
 mod actions;
 mod asset_actions;
+mod content_ops;
 mod asset_picker;
 mod brp;
 mod build_animation;

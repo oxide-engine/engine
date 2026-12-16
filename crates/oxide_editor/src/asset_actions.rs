@@ -161,11 +161,11 @@ pub fn split_extension(name: &str) -> (&str, &str) {
     name.rsplit_once('.').unwrap_or((name, ""))
 }
 
-fn join(folder: &str, name: &str) -> String {
+pub(crate) fn join(folder: &str, name: &str) -> String {
     if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
 }
 
-fn open(cx: &App) -> Result<PathBuf> {
+pub(crate) fn open(cx: &App) -> Result<PathBuf> {
     Ok(ProjectState::global(cx).read(cx).current.as_ref().context(tr("No project open"))?.content_dir())
 }
 
@@ -262,7 +262,7 @@ pub fn duplicate(path: &str, cx: &mut App) -> Result<String> {
 
 /// The files that go with an asset: where they are and where they would be
 /// under the other name.
-fn companions(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
+pub(crate) fn companions(from: &Path, to: &Path) -> Vec<(PathBuf, PathBuf)> {
     let data = |path: &Path| oxide_project::companions(&path.to_string_lossy()).into_iter().map(PathBuf::from);
     data(from).zip(data(to)).filter(|(from, _)| from.is_file()).collect()
 }
@@ -299,12 +299,12 @@ pub fn users(project: &OpenProject, path: &str) -> Vec<String> {
 
 /// The engine's text formats (levels, materials, scripts, UI…) name paths
 /// in their text. glTFs don't: they use relative names, known to the database.
-fn is_text(kind: AssetKind) -> bool {
+pub(crate) fn is_text(kind: AssetKind) -> bool {
     kind.is_text()
 }
 
 /// `text` with every quoted mention of `from` (`"from"`, `"from#part"`) pointing to `to`.
-fn rewrite_path(text: &str, from: &str, to: &str) -> String {
+pub(crate) fn rewrite_path(text: &str, from: &str, to: &str) -> String {
     text.replace(&format!("\"{from}\""), &format!("\"{to}\"")).replace(&format!("\"{from}#"), &format!("\"{to}#"))
 }
 
@@ -333,7 +333,7 @@ pub fn fix_moved_references(content: &Path, db: &oxide_project::AssetDatabase, m
 }
 
 /// `"path"` or `"path#part"` in quotes.
-fn mentions(text: &str, path: &str) -> bool {
+pub(crate) fn mentions(text: &str, path: &str) -> bool {
     text.contains(&format!("\"{path}\"")) || text.contains(&format!("\"{path}#"))
 }
 

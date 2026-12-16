@@ -664,6 +664,13 @@ pub mod methods {
     /// `{ "entity" }`: the material slots of a model placed in the level, one
     /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes" }] }`.
     pub const MATERIAL_SLOTS: &str = "material.slots";
+    /// Edit Pivot on a model placed in the level. `{ "entity" }` starts it: a
+    /// marker (answered as `marker`) appears on the pivot, to move with
+    /// `game.brp` or the gizmo. `{ "apply": true }` writes where the marker is
+    /// as the model's pivot (`pivot_offset` in its import settings; the
+    /// instances in the level stay where they are), `{ "cancel": true }`
+    /// removes the marker. `{}` answers the edit in progress.
+    pub const MODEL_EDIT_PIVOT: &str = "model.edit_pivot";
     /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
     /// `{ "command": id }`: runs a command as from the menu or the palette.
@@ -719,8 +726,10 @@ pub mod methods {
     pub const CONTENT_FIND: &str = "content.find";
     /// `{ "path" }`: an asset with settings, processed files, dependencies.
     pub const CONTENT_INFO: &str = "content.info";
-    /// `{ "folder"?, "search"?, "kind"?: type | null, "kinds"?: [type], "select"?: path | null }`:
-    /// changes what the Content Browser (and Import Settings) shows.
+    /// `{ "folder"?, "search"?, "kind"?: type | null, "kinds"?: [type],
+    /// "select"?: path | [path] | null }`: changes what the Content Browser
+    /// (and Import Settings) shows. `select` takes assets and folders; with a
+    /// list the last one is the one Details shows. Answers with `selection`.
     pub const CONTENT_BROWSE: &str = "content.browse";
     /// `{ "thumbnail_size"?: n }`: how big the Content Browser draws its
     /// thumbnails, in pixels; 0 is the list view. Other sizes snap to the
@@ -735,21 +744,38 @@ pub mod methods {
     pub const CONTENT_CREATE: &str = "content.create";
     /// `{ "path" }`: a copy next to the original.
     pub const CONTENT_DUPLICATE: &str = "content.duplicate";
-    /// `{ "path", "name" }`: without extension; updates whoever uses it.
+    /// `{ "path", "name" }`: an asset (name without extension) or a folder;
+    /// updates whoever uses what moved.
     pub const CONTENT_RENAME: &str = "content.rename";
-    /// `{ "path" }`: to the Recycle Bin, without asking. Answers with whoever used it.
+    /// `{ "path" } | { "paths": [..] }`: assets and folders (with everything
+    /// inside) to the Recycle Bin, without asking. Answers with whoever used them.
     pub const CONTENT_DELETE: &str = "content.delete";
+    /// `{ "name", "folder"?: parent }`: a new, empty folder. Answers `{ "path" }`.
+    pub const CONTENT_CREATE_FOLDER: &str = "content.create_folder";
+    /// `{ "paths": [asset or folder], "folder": destination }`: moves them,
+    /// keeping their GUIDs and settings and updating whoever names them.
+    /// Answers `{ "paths" }`, the new paths.
+    pub const CONTENT_MOVE: &str = "content.move";
     /// `{}`: scan and import of the whole project (with the cache).
     /// `{ "files": [<file or folder>], "folder"? }`: copies files from outside
-    /// into `Content/<folder>` (the open folder by default) and imports them.
+    /// into `Content/<folder>` (the open folder by default) and imports them;
+    /// with `"split": true` a model with several objects becomes one per object.
+    /// Answers `{ "assets", "missing_textures": [{ "file", "textures" }] }`:
+    /// the textures an FBX names that were neither inside it nor next to it.
     pub const CONTENT_IMPORT: &str = "content.import";
     /// `{ "path" | "paths": [..] }`: redoes the processed files even if the cache is valid.
     pub const CONTENT_REIMPORT: &str = "content.reimport";
     /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
     ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
-    ///   "max_point_lights"?: n | null }`: import settings of the asset
-    /// (in the asset registry, `Content/.oxassets`), then reimport.
+    ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
+    ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null }`: import
+    /// settings of the asset (in the asset registry, `Content/.oxassets`),
+    /// then reimport. The pivot settings move the origin of a model.
     pub const CONTENT_SETTINGS: &str = "content.settings";
+    /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
+    /// a folder named after it next to it; the file itself stays. Answers
+    /// `{ "folder", "paths" }`.
+    pub const CONTENT_SPLIT: &str = "content.split";
     /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
     ///   "max_point_lights"?: n | null }`: `[import]` of the project file.
     pub const CONTENT_PROJECT_SETTINGS: &str = "content.project_settings";
@@ -1038,6 +1064,7 @@ pub mod methods {
         (MATERIAL_INSTANCE_SET, r#"{ "path", "parent"?: <content path>, "name"?: <parameter>, "value"?: <json> | null }"#),
         (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "", "slot"?: <slot name> }"#),
         (MATERIAL_SLOTS, r#"{ "entity": <id> }"#),
+        (MODEL_EDIT_PIVOT, r#"{ "entity": <id> } | { "apply": true } | { "cancel": true } | {}"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
         (GAME_TRACY, r#"{ "enabled"?: bool }"#),
@@ -1071,16 +1098,19 @@ pub mod methods {
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
-        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <content path> | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
+        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
         (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
-        (CONTENT_RENAME, r#"{ "path": <content path>, "name": string }"#),
-        (CONTENT_DELETE, r#"{ "path": <content path> }"#),
-        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path>], "folder"?: <content folder> }"#),
+        (CONTENT_RENAME, r#"{ "path": <asset or folder>, "name": string }"#),
+        (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),
+        (CONTENT_CREATE_FOLDER, r#"{ "name": string, "folder"?: <parent folder> }"#),
+        (CONTENT_SPLIT, r#"{ "path": <GLB> }"#),
+        (CONTENT_MOVE, r#"{ "paths": [<asset or folder>], "folder": <destination folder> }"#),
+        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path>], "folder"?: <content folder>, "split"?: bool (one model per object) }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
