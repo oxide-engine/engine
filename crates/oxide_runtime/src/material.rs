@@ -18,10 +18,12 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(protocol::methods::SET_LIVE, set_live_method)
         .with_method(protocol::methods::PREVIEW, preview_method)
         .with_method(protocol::methods::ASSIGN, assign_method)
+        .with_method(protocol::methods::SLOTS, slots_method)
 }
 
 pub fn build(app: &mut App) {
     app.init_resource::<PreviewSessions>();
+    app.register_type::<ModelMaterials>().add_systems(PostUpdate, apply_model_materials);
     // Inside the editor, value changes must not recompile the shaders.
     app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>| {
         materials.live_values = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
@@ -224,4 +226,126 @@ fn assign_method(
     component.material = material;
     commands.entity(entity).insert(component);
     Ok(Value::Null)
+}
+
+/// The materials chosen for a model placed in the level, by the name of the
+/// glTF material each one replaces. It sits on the instance and is saved with
+/// the level: the meshes of the glTF are not, the game creates them again.
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default, Clone, PartialEq)]
+pub struct ModelMaterials {
+    pub slots: Vec<MaterialSlot>,
+}
+
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct MaterialSlot {
+    /// The name of the glTF material.
+    pub slot: String,
+    /// `.oxmat` or `.oxmatinst` in the Content.
+    pub material: String,
+}
+
+impl ModelMaterials {
+    pub fn get(&self, slot: &str) -> Option<&str> {
+        self.slots.iter().find(|s| s.slot == slot).map(|s| s.material.as_str()).filter(|m| !m.is_empty())
+    }
+}
+
+/// On the meshes that took their material from a slot.
+#[derive(Component)]
+struct FromSlot;
+
+type PartMaterial<'a> = (Option<&'a bevy::gltf::GltfMaterialName>, Option<&'a MeshMaterial3d<StandardMaterial>>, Option<&'a material_graph::OriginalMaterial>);
+
+/// The slot of a mesh of a glTF: the name of its material, or its label
+/// (`Material0`) when it has none.
+fn slot_name((name, standard, original): PartMaterial) -> String {
+    if let Some(name) = name {
+        return name.0.clone();
+    }
+    let handle = original.map(|o| &o.0).or(standard.map(|s| &s.0));
+    handle.and_then(|h| h.path()).and_then(|p| p.label().map(str::to_owned)).unwrap_or_else(|| "Default".to_owned())
+}
+
+#[allow(clippy::type_complexity)]
+fn apply_model_materials(
+    mut commands: Commands,
+    models: Query<Ref<ModelMaterials>>,
+    added: Query<&oxide_remote::AssetPart, Added<oxide_remote::AssetPart>>,
+    mut removed: RemovedComponents<ModelMaterials>,
+    parts: Query<(Entity, &oxide_remote::AssetPart, PartMaterial, Option<&GraphMaterial>, Has<FromSlot>), Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>>,
+) {
+    let mut dirty: Vec<Entity> = added.iter().map(|part| part.instance).collect();
+    dirty.extend(removed.read());
+    if dirty.is_empty() && !models.iter().any(|m| m.is_changed()) {
+        return;
+    }
+    for (entity, part, material, graph, from_slot) in &parts {
+        let model = models.get(part.instance).ok();
+        if !dirty.contains(&part.instance) && !model.as_ref().is_some_and(|m| m.is_changed()) {
+            continue;
+        }
+        match model.as_ref().and_then(|m| m.get(&slot_name(material))) {
+            Some(chosen) => {
+                if graph.is_none_or(|g| g.material != chosen) {
+                    commands.entity(entity).insert((GraphMaterial::new(chosen), FromSlot));
+                }
+            }
+            None if from_slot => {
+                commands.entity(entity).remove::<(GraphMaterial, FromSlot)>();
+            }
+            None => {}
+        }
+    }
+}
+
+/// `oxide.material.slots`: the material slots of an asset instance.
+fn slots_method(
+    In(params): In<Option<Value>>,
+    models: Query<&ModelMaterials>,
+    parts: Query<(Entity, &oxide_remote::AssetPart, PartMaterial), Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>>,
+) -> BrpResult {
+    let request: protocol::SlotsParams = parse_params(params)?;
+    let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    let model = models.get(entity).ok();
+    let mut reply = protocol::Slots::default();
+    for (part, owner, material) in &parts {
+        if owner.instance != entity {
+            continue;
+        }
+        let name = slot_name(material);
+        if request.part == Some(part.to_bits()) {
+            reply.part_slot = Some(name.clone());
+        }
+        match reply.slots.iter_mut().find(|slot| slot.name == name) {
+            Some(slot) => slot.meshes += 1,
+            None => reply.slots.push(protocol::Slot {
+                material: model.and_then(|m| m.get(&name)).unwrap_or_default().to_owned(),
+                name,
+                meshes: 1,
+            }),
+        }
+    }
+    reply.slots.sort_by(|a, b| a.name.cmp(&b.name));
+    serde_json::to_value(reply).map_err(BrpError::internal)
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn the_slot_systems_have_no_access_conflicts() {
+        IntoSystem::into_system(apply_model_materials).initialize(&mut World::new());
+        IntoSystem::into_system(slots_method).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn an_empty_slot_has_no_material() {
+        let model = ModelMaterials { slots: vec![MaterialSlot { slot: "Bark".into(), material: "materials/bark.oxmat".into() }, MaterialSlot { slot: "Leaf".into(), material: String::new() }] };
+        assert_eq!(model.get("Bark"), Some("materials/bark.oxmat"));
+        assert_eq!(model.get("Leaf"), None);
+        assert_eq!(model.get("Other"), None);
+    }
 }

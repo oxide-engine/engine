@@ -528,14 +528,22 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
         methods::MATERIAL_ASSIGN => {
             let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
             let path = str_param(params, "material")?.replace('\\', "/");
+            let slot = params.get("slot").and_then(Value::as_str).map(str::to_owned);
             Session::global(cx).update(cx, |session, cx| {
-                if path.is_empty() {
+                if let Some(slot) = slot {
+                    session.assign_slot_material(entity, slot, path, cx);
+                } else if path.is_empty() {
                     session.remove_component(entity, oxide_protocol::material::GRAPH_MATERIAL.to_owned(), cx);
                 } else {
                     session.assign_material(entity, path, cx);
                 }
             });
             Ok(Value::Null)
+        }
+        methods::MATERIAL_SLOTS => {
+            let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
+            let slots = crate::control::client(cx)?.material_slots(entity, None)?;
+            Ok(json!({ "slots": slots.slots }))
         }
         other => bail!("unknown method '{other}'"),
     }

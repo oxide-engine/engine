@@ -937,6 +937,13 @@ impl Render for DetailsPanel {
                         .and_then(|(_, value)| value.get("material").and_then(Value::as_str).map(str::to_owned));
                     body = body.child(material_row(entity, current, cx));
                 }
+                // A model placed in the level: one material per glTF material, as in Unreal.
+                if let Some(slots) = components.material_slots.filter(|slots| !slots.is_empty()) {
+                    values.retain(|(name, _)| name != oxide_protocol::material::MODEL_MATERIALS);
+                    if !pinned && (query.is_empty() || matches_query(&tr("Materials"), &query)) {
+                        body = body.child(material_slots(entity, &slots, cx));
+                    }
+                }
                 if !pinned && query.is_empty() {
                     body = body.children(used_assets(entity, &values, &components.assets, cx));
                 }
@@ -1338,6 +1345,36 @@ fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPa
         cx,
     );
     asset_row(tr("Material"), field)
+}
+
+/// The Materials section of a model placed in the level: a row per material
+/// of its glTF. Empty is the glTF's own material.
+fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mut Context<DetailsPanel>) -> AnyElement {
+    use oxide_project::AssetKind;
+    let header = div()
+        .id(SharedString::from(format!("material-slots-{entity}")))
+        .flex()
+        .items_center()
+        .px_2()
+        .h(px(24.))
+        .bg(rgb(ui::SECTION_BG))
+        .border_t_1()
+        .border_color(rgb(ui::BORDER))
+        .text_sm()
+        .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0xe8e8e8)).child(tr("Materials")))
+        .tooltip(ui::tooltip(tr("A material for each material of the model: pick one, or drop it from the Content Browser on the model or on its row. None keeps the model's own.")));
+    let mut section = div().flex().flex_col().child(header);
+    for (index, slot) in slots.iter().enumerate() {
+        let name = slot.name.clone();
+        let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
+            let name = name.clone();
+            Session::global(cx).update(cx, |session, cx| session.assign_slot_material(entity, name, path, cx));
+        };
+        let field = crate::asset_picker::field(format!("details-slot-{entity}-{index}"), &slot.material, vec![AssetKind::Material, AssetKind::MaterialInstance], pick, cx);
+        let label: SharedString = if slot.meshes > 1 { format!("{} ({})", slot.name, slot.meshes).into() } else { slot.name.clone().into() };
+        section = section.child(asset_row(label, field));
+    }
+    section.into_any_element()
 }
 
 fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {
