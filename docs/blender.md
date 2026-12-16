@@ -42,7 +42,7 @@ The installed engine has the add-on in `Engine\tools\blender\` (`tools/release/s
 
 ## Releases
 
-In the add-on repository: bump the version, tag `v<version>`, push the tag. Its CI (`.gitlab-ci.yml`) builds `oxide_link-<version>.zip` with `build.py`, uploads it as a generic package, creates the GitLab release and runs the pipeline of `altercode/oxideengine-site`, whose `scripts/fetch-blender.sh` copies the latest zip into `public/download/blender/` with `release.json`, under its own name and as `oxide_link.zip`, like the engine installer. The add-on project allows the site project in its CI/CD job token permissions.
+In the add-on repository: bump the version, tag `v<version>`, push the tag. On the docs page (`web-docs/content/3.content/5.blender.md`), add the version's entry to the changelog at the end and change the version in the download button and its `?v=` (the zip keeps one name and is cached for hours, so a new `?v=` is what makes browsers and the CDN fetch the new one). Its CI (`.gitlab-ci.yml`) builds `oxide_link-<version>.zip` with `build.py`, uploads it as a generic package, creates the GitLab release and runs the pipeline of `altercode/oxideengine-site`, whose `scripts/fetch-blender.sh` copies the latest zip into `public/download/blender/` with `release.json`, under its own name and as `oxide_link.zip`, like the engine installer. The add-on project allows the site project in its CI/CD job token permissions.
 
 ## Testing
 
