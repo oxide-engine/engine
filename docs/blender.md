@@ -1,6 +1,6 @@
 # Blender add-on (OxideEngine Link)
 
-Status: version 1.0.0, Send to Oxide. Next steps in [roadmap.md](roadmap.md).
+Status: version 1.1.0, Send to Oxide. Next steps in [roadmap.md](roadmap.md).
 
 A Blender add-on with one button, **Send to Oxide**: the selection, or a collection, becomes a glTF in the `Content/` of the project open in the editor; the editor imports it, puts it in the level the first time, and the game reloads it at every new send. The user documentation is the page *Blender add-on* of the documentation site (`web-docs/content/3.content/5.blender.md`).
 
@@ -16,6 +16,7 @@ Nothing new on the engine side: the add-on uses the editor's control API (`oxide
 
 1. The port comes from the discovery file (`%LOCALAPPDATA%\OxideEngine\editor-control.json`) or from the add-on preferences; `project.status` gives the project's `root` and `content`.
 2. The glTF exporter writes `.gltf` + `.bin` + images (not a GLB: embedded images get neither BCn nor Facet) into `<root>/.oxide/blender/<name>/`, outside the watched `Content`. Then the files are moved into `Content/<folder>/<name>/`, buffers and images first, the `.gltf` last; files of the previous send that are no longer named are removed.
+   Before the move, `materials.repair` compares the staged `.gltf` with the Blender materials. Where the Base Color, Metallic or Roughness socket is fed by nodes the exporter cannot read (a ColorRamp on a Layer Weight, noise, mixes: the usual procedural car paint), the exporter leaves the value out, and glTF then reads white, full metal, fully rough. The add-on writes a plain value instead: for the colour, the nearest colour found walking up the nodes (an RGB node, a ColorRamp at 0.5, the mean of an image, an unconnected colour field, through node groups), otherwise the viewport display colour; for metallic and roughness, the material's viewport values. The send's message and the editor's toast (a warning then) name the materials changed; the `.blend` is not touched. The clear coat travels as `KHR_materials_clearcoat`.
 3. `content.import { files: [<the .gltf>] }` imports it at once (a file already in `Content` is not copied), the add-on waits for `project.status.busy` to clear on a Blender timer, then — for a new asset with *Place in Level* — `content.spawn { path, position }`, and `toast.show`.
 4. An asset already in the level reloads by itself: the import changes its processed file and the editor sends the game `oxide.asset.reload` (hot reload, [asset-pipeline.md](asset-pipeline.md)).
 
