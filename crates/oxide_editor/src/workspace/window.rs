@@ -845,7 +845,7 @@ fn level_status(cx: &App) -> impl IntoElement {
 /// The hover text of the menu commands that explain themselves (English key for `tr`).
 fn command_tooltip(id: &str) -> Option<&'static str> {
     Some(match id {
-        "tools.install_blender_addon" => "Install OxideEngine Link in Blender, to send models and levels from Blender to this editor",
+        "tools.install_blender_addon" => "Install OxideEngine Link in Blender, to send models from Blender to this project",
         _ => return None,
     })
 }
