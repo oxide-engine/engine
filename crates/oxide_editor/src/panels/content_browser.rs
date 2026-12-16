@@ -379,8 +379,9 @@ impl ContentBrowserPanel {
         const REFERENCES: (&str, &str, MenuAction) = ("references", "Show References", |_, path, _, cx| {
             super::reference_viewer::show_references(crate::references::RefNode::asset(path), cx)
         });
-        const IMPORT: (&str, &str, MenuAction) = ("restart", "Import", |_, _, _, cx| {
-            ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("Import button").to_string(), cx))
+        const IMPORT: (&str, &str, MenuAction) = ("import", "Import…", |_, _, _, cx| {
+            let folder = ProjectState::global(cx).read(cx).folder.clone();
+            crate::import_files::pick_and_import(folder, cx);
         });
         let groups: Vec<Vec<(&str, &str, MenuAction)>> = match asset.as_deref().map(AssetKind::from_path) {
             None => vec![vec![CREATE], vec![IMPORT, EXPLORER]],
