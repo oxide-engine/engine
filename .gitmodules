@@ -10,3 +10,7 @@
 	path = web-media
 	url = ../oxideengine-media.git
 	update = none
+[submodule "tools/blender"]
+	path = tools/blender
+	url = ../oxideengine-blender.git
+	update = none

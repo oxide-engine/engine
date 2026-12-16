@@ -1,0 +1,53 @@
+# Blender add-on (OxideEngine Link)
+
+Status: version 1.0.0, Send to Oxide. Next steps in [roadmap.md](roadmap.md).
+
+A Blender add-on with one button, **Send to Oxide**: the selection, or a collection, becomes a glTF in the `Content/` of the project open in the editor; the editor imports it, puts it in the level the first time, and the game reloads it at every new send. The user documentation is the page *Blender add-on* of the documentation site (`web-docs/content/3.content/5.blender.md`).
+
+## Where it lives
+
+- The code is in its own private repository, `altercode/oxideengine-blender`, mounted here as the **optional** submodule `tools/blender` (`update = none`, like `web-docs`): `git submodule update --init tools/blender` to have it. The engine builds without it.
+- `tools/blender/oxide_link/` is the add-on: Python, standard library only. The same folder is an **Extension** (Blender 4.2+, `blender_manifest.toml`) and a **classic add-on** (Blender 3.6–4.1, `bl_info` in `__init__.py`), so one zip installs everywhere.
+- The add-on has its **own version**, starting at 1.0.0 (manifest and `bl_info`, kept equal; `build.py` refuses a mismatch).
+
+## How a send works
+
+Nothing new on the engine side: the add-on uses the editor's control API (`oxide_protocol::editor_control`).
+
+1. The port comes from the discovery file (`%LOCALAPPDATA%\OxideEngine\editor-control.json`) or from the add-on preferences; `project.status` gives the project's `root` and `content`.
+2. The glTF exporter writes `.gltf` + `.bin` + images (not a GLB: embedded images get neither BCn nor Facet) into `<root>/.oxide/blender/<name>/`, outside the watched `Content`. Then the files are moved into `Content/<folder>/<name>/`, buffers and images first, the `.gltf` last; files of the previous send that are no longer named are removed.
+3. `content.import { files: [<the .gltf>] }` imports it at once (a file already in `Content` is not copied), the add-on waits for `project.status.busy` to clear on a Blender timer, then — for a new asset with *Place in Level* — `content.spawn { path, position }`, and `toast.show`.
+4. An asset already in the level reloads by itself: the import changes its processed file and the editor sends the game `oxide.asset.reload` (hot reload, [asset-pipeline.md](asset-pipeline.md)).
+
+The `.blend` keeps the Content path in the custom property `oxide_asset` of the object or collection sent, so the next send overwrites the same file: the asset keeps its GUID.
+
+Without an editor (no answer on the port), the add-on writes into the `Content` of the project folder set in its preferences (`[content] dir` of the `.oxideprj`), and the editor imports it when the project opens.
+
+## Axes
+
+The add-on writes standard glTF (Y up) and converts nothing: the engine's import does ([axes.md](axes.md)). Blender (Z up, right-handed, front along −Y) ends up as: Blender −Y → engine +X (forward), Blender −X → engine +Y (right), Z → Z. The placement in the level uses the same mapping, `(-y, -x, z)` of the Blender point (`export.engine_position`).
+
+With *Export at Origin* (selection only), the roots of the export are moved so that the active object's origin is at the world origin during the export, then put back.
+
+## Installing
+
+| Way | Who does it |
+|---|---|
+| Editor command *Install Blender Add-on…*, control API `blender.install` | `oxide_devloop::blender`: finds Blender (Program Files, the `.blend` association, `PATH`), zips `tools/blender/oxide_link` and runs Blender in the background: `--command extension install-file -r user_default --enable` for 4.2+, `preferences.addon_install` + `addon_enable` + `save_userpref` for older versions |
+| `oxide blender list` / `install` / `zip` | the same, from the CLI, without the editor |
+| By hand | the zip from `https://oxideengine.com/download/blender/oxide_link.zip`, *Install from Disk* (4.2+) or *Add-ons › Install* (older) |
+
+The installed engine has the add-on in `Engine\tools\blender\` (`tools/release/stage.ps1` archives the submodule, which `git archive` skips).
+
+## Releases
+
+In the add-on repository: bump the version, tag `v<version>`, push the tag. Its CI (`.gitlab-ci.yml`) builds `oxide_link-<version>.zip` with `build.py`, uploads it as a generic package, creates the GitLab release and runs the pipeline of `altercode/oxideengine-site`, whose `scripts/fetch-blender.sh` copies the latest zip into `public/download/blender/` with `release.json`, under its own name and as `oxide_link.zip`, like the engine installer. The add-on project allows the site project in its CI/CD job token permissions.
+
+## Testing
+
+```powershell
+cd tools\blender
+& "C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" --background --factory-startup --python tests/send_test.py -- A:\<your folder>
+```
+
+The test makes a project in that folder and sends models without the editor: files written, the place in the engine's axes, no duplicates at the second send, collections with hidden objects, selection put back. With `--port <n>` it sends to an editor started on that port (`oxide editor launch --port <n> --project …`) and checks that the editor imported the asset. Install tests use `BLENDER_USER_RESOURCES` pointing to a scratch folder, never the user's Blender profile.
