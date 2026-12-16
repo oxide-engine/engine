@@ -20,10 +20,45 @@ pub mod methods {
     /// [`super::Assign`]: puts (or removes, with an empty path) the
     /// `GraphMaterial` component on an entity.
     pub const ASSIGN: &str = "oxide.material.assign";
+    /// [`super::SlotsParams`] → [`super::Slots`]: the material slots of a
+    /// model placed in the level (an asset instance).
+    pub const SLOTS: &str = "oxide.material.slots";
 }
 
 /// Path of the component (for BRP and scenes).
 pub const GRAPH_MATERIAL: &str = "oxide_render::material_graph::runtime::GraphMaterial";
+
+/// The materials chosen for the slots of a model placed in the level,
+/// `{ "slots": [{ "slot", "material" }] }`: saved with the level on the
+/// instance, since the meshes of a glTF are not.
+pub const MODEL_MATERIALS: &str = "oxide_runtime::material::ModelMaterials";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SlotsParams {
+    /// The asset instance.
+    pub entity: u64,
+    /// A mesh of the instance: the reply names its slot.
+    #[serde(default)]
+    pub part: Option<u64>,
+}
+
+/// A material of a glTF, which its meshes share.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Slot {
+    /// The name of the glTF material.
+    pub name: String,
+    /// The material chosen for it (`.oxmat` or `.oxmatinst`), empty if none.
+    pub material: String,
+    /// How many meshes use it.
+    pub meshes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Slots {
+    pub slots: Vec<Slot>,
+    /// The slot of `part`, when it was asked.
+    pub part_slot: Option<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StatusParams {

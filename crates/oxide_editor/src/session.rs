@@ -2036,6 +2036,10 @@ impl Session {
     /// Puts the material (`.oxmat` or `.oxmatinst`) on the entity. If it already has a
     /// `GraphMaterial` only the path changes (the per-entity parameters stay).
     pub fn assign_material(&mut self, entity: u64, material: String, cx: &mut Context<Self>) {
+        // A model placed in the level has no mesh of its own: its slots take it.
+        if self.details.as_ref().is_some_and(|details| details.entity == entity && details.components.material_slots.as_ref().is_some_and(|slots| !slots.is_empty())) {
+            return self.assign_slot_material(entity, None, material, cx);
+        }
         let component = oxide_protocol::material::GRAPH_MATERIAL;
         let name = crate::project::file_name(&material).to_owned();
         self.run_brp(
@@ -2073,12 +2077,67 @@ impl Session {
 
     /// Puts the material on the entity under the viewport point (from 0 to 1):
     /// an asset dragged from the Content Browser.
+    /// Puts a material in a slot of a model placed in the level, with undo (an
+    /// empty `material`: the glTF's own material again). The choice is saved
+    /// on the model, since the meshes of a glTF are not saved.
+    pub fn assign_slot_material(&mut self, entity: u64, slot: impl Into<Option<String>>, material: String, cx: &mut Context<Self>) {
+        let component = oxide_protocol::material::MODEL_MATERIALS;
+        let slot: Option<String> = slot.into();
+        let name = if material.is_empty() { slot.clone().unwrap_or_default() } else { crate::project::file_name(&material).to_owned() };
+        self.run_brp(
+            "Assign Material",
+            cx,
+            move |client| {
+                let before = client.entity_components(entity)?.values.into_iter().find(|(name, _)| name == component).map(|(_, value)| value);
+                // No slot: every slot of the model (Apply to Selection on the model).
+                let slots = match slot {
+                    Some(slot) => vec![slot],
+                    None => client.material_slots(entity, None)?.slots.into_iter().map(|slot| slot.name).collect(),
+                };
+                let mut after = before.as_ref().and_then(|value| value.get("slots")).cloned().unwrap_or_else(|| json!([]));
+                for slot in &slots {
+                    after = slots_with(Some(&json!({ "slots": after })), slot, &material);
+                }
+                match &before {
+                    Some(_) => client.write_field(entity, component, ".slots", after.clone())?,
+                    None => client.insert_component(entity, component, json!({ "slots": after }))?,
+                }
+                Ok((before, after))
+            },
+            move |this, (before, after), cx| {
+                let command = match before {
+                    Some(before) => Command::Write(Edit {
+                        label: trf("Assign {name}", &[("name", &name)]),
+                        entity,
+                        component: component.to_owned(),
+                        path: ".slots".to_owned(),
+                        before: before.get("slots").cloned().unwrap_or_else(|| json!([])),
+                        after,
+                    }),
+                    None => Command::AddComponent { entity, component: component.to_owned(), value: json!({ "slots": after }) },
+                };
+                this.undo.record(command);
+                this.log.editor(Level::Info, trf("Assigned {name} to {entity}", &[("name", &name), ("entity", &this.display_name(entity))]));
+                this.refresh_details(cx);
+            },
+        );
+    }
+
     pub fn assign_material_at(&mut self, material: String, viewport: [f32; 2], cx: &mut Context<Self>) {
         self.run_brp(
             "Assign Material",
             cx,
-            move |client| Ok((client.pick(viewport[0], viewport[1])?.entity, material)),
-            |this, (entity, material), cx| match entity {
+            move |client| {
+                let hit = client.pick(viewport[0], viewport[1])?;
+                // A mesh of a model placed in the level: its slot, on the model.
+                let slot = match (hit.entity, hit.part) {
+                    (Some(entity), Some(part)) => client.material_slots(entity, Some(part))?.part_slot,
+                    _ => None,
+                };
+                Ok((hit.entity, slot, material))
+            },
+            |this, (entity, slot, material), cx| match entity {
+                Some(entity) if let Some(slot) = slot => this.assign_slot_material(entity, slot, material, cx),
                 Some(entity) => this.assign_material(entity, material, cx),
                 None => {
                     this.log.editor(Level::Warn, tr("Drop the material on a mesh to assign it").to_string());
@@ -2099,4 +2158,31 @@ pub fn level_patches_call(
     let result: oxide_protocol::live::LevelPatchesResult = serde_json::from_value(value)?;
     let group = if result.created { Some(client.serialize_entities(&[result.entity])?) } else { None };
     Ok((result, group))
+}
+
+/// The slots of `ModelMaterials` (`before`) with `slot` set to `material`
+/// (removed when it is empty), sorted by slot.
+fn slots_with(before: Option<&Value>, slot: &str, material: &str) -> Value {
+    let mut slots: Vec<Value> = before.and_then(|value| value.get("slots")).and_then(Value::as_array).cloned().unwrap_or_default();
+    slots.retain(|entry| entry.get("slot").and_then(Value::as_str) != Some(slot));
+    if !material.is_empty() {
+        slots.push(json!({ "slot": slot, "material": material }));
+    }
+    slots.sort_by(|a, b| a.get("slot").and_then(Value::as_str).cmp(&b.get("slot").and_then(Value::as_str)));
+    Value::Array(slots)
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_is_set_replaced_and_cleared() {
+        let one = slots_with(None, "Bark", "materials/bark.oxmat");
+        assert_eq!(one, json!([{ "slot": "Bark", "material": "materials/bark.oxmat" }]));
+        let two = slots_with(Some(&json!({ "slots": one })), "Leaf", "materials/leaf.oxmat");
+        let replaced = slots_with(Some(&json!({ "slots": two })), "Bark", "materials/oak.oxmat");
+        assert_eq!(replaced, json!([{ "slot": "Bark", "material": "materials/oak.oxmat" }, { "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
+        assert_eq!(slots_with(Some(&json!({ "slots": replaced })), "Bark", ""), json!([{ "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
+    }
 }

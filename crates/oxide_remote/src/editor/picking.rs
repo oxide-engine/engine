@@ -21,8 +21,9 @@ impl Picker<'_, '_> {
         camera.viewport_to_world(camera_transform, logical).ok()
     }
 
-    /// The entity hit and its distance.
-    fn cast(&mut self, ray: Ray3d) -> Option<(Entity, f32)> {
+    /// The entity hit, its distance, and the mesh hit when it is a piece of an
+    /// asset (the entity is then the instance).
+    fn cast_part(&mut self, ray: Ray3d) -> Option<(Entity, f32, Option<Entity>)> {
         let editor_only = &self.editor_only;
         let parents = &self.parents;
         // An editor entity, or a child of one, is not selected.
@@ -35,7 +36,10 @@ impl Picker<'_, '_> {
             .with_filter(&filter);
         let (hit, distance) = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance))?;
         // A piece of an asset (a mesh of a glTF): the whole instance is selected.
-        Some((self.parts.get(hit).map(|part| part.instance).unwrap_or(hit), distance))
+        Some(match self.parts.get(hit) {
+            Ok(part) => (part.instance, distance, Some(hit)),
+            Err(_) => (hit, distance, None),
+        })
     }
 }
 
@@ -53,19 +57,26 @@ impl SurfaceRaycasts {
 
 /// The entity under a viewport point, in logical pixels.
 pub fn pick(world: &mut World, logical: Vec2) -> Option<Entity> {
+    pick_part(world, logical).map(|(entity, _)| entity)
+}
+
+/// The entity under a viewport point and, for the instance of an asset, the
+/// mesh of it under the point.
+pub fn pick_part(world: &mut World, logical: Vec2) -> Option<(Entity, Option<Entity>)> {
     let (ray, mesh) = world.run_system_cached_with(pick_mesh, logical).ok()??;
     let surface = SurfaceRaycasts::cast(world, ray);
     match (mesh, surface) {
-        (Some(mesh), Some(surface)) if surface.1 < mesh.1 => Some(surface.0),
-        (mesh, surface) => mesh.or(surface).map(|hit| hit.0),
+        (Some(mesh), Some(surface)) if surface.1 < mesh.1 => Some((surface.0, None)),
+        (Some(mesh), _) => Some((mesh.0, mesh.2)),
+        (None, surface) => surface.map(|hit| (hit.0, None)),
     }
 }
 
-type MeshHit = Option<(Entity, f32)>;
+type MeshHit = Option<(Entity, f32, Option<Entity>)>;
 
 fn pick_mesh(In(logical): In<Vec2>, mut picker: Picker) -> Option<(Ray3d, MeshHit)> {
     let ray = picker.ray(logical)?;
-    Some((ray, picker.cast(ray)))
+    Some((ray, picker.cast_part(ray)))
 }
 
 /// Left click in the viewport (not on the gizmo nor with the camera in flight):
