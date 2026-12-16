@@ -12,6 +12,7 @@
 //! oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip]
 //! oxide material new|check|wesl|nodes|examples …      (see `material.rs`)
 //! oxide track   analyze|show|edit <track> …           (see `track.rs`)
+//! oxide blender list|install|zip …                   (see `blender.rs`)
 //! oxide editor  <method> [<json> | key=value …]       (see `editor.rs`)
 //! ```
 
@@ -26,6 +27,7 @@ use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
 use oxide_devloop::template;
 use oxide_project::{AssetDatabase, Project, ScanReport};
 
+mod blender;
 mod editor;
 mod material;
 mod tarsia;
@@ -147,6 +149,13 @@ fn run() -> anyhow::Result<()> {
             force: args.flag("force"),
         })?,
         "track" => track::run(&args.positional, args.value("project"), args.flag("json"))?,
+        "blender" => blender::run(blender::BlenderArgs {
+            positional: &args.positional,
+            engine: engine_root(&args),
+            blender: args.value("blender"),
+            out: args.value("out"),
+            json: args.flag("json"),
+        })?,
         "tarsia" => tarsia::run(tarsia::TarsiaArgs {
             positional: &args.positional,
             project: args.value("project"),
