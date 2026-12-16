@@ -19,7 +19,7 @@ use oxide_axes::glam::{Mat4, Quat, Vec3, Vec4};
 use serde_json::{Value, json};
 
 /// Changes with the conversion: invalidates the processed glTF.
-pub const GLTF_PIPELINE_VERSION: u32 = 2;
+pub const GLTF_PIPELINE_VERSION: u32 = 3;
 
 const FLOAT: u64 = 5126;
 const UNSIGNED_INT: u64 = 5125;
@@ -75,6 +75,13 @@ pub fn convert(doc: &mut Value, bin: Option<&[u8]>, buffer: &dyn Fn(&str) -> any
     document.skins()?;
     document.animations()?;
     document.nodes()?;
+    // KHR_mesh_quantization (gltfpack, glTF-Transform): every attribute it
+    // touches is now float, and Bevy's loader refuses a file that requires it.
+    for list in ["extensionsRequired", "extensionsUsed"] {
+        if let Some(names) = document.doc.get_mut(list).and_then(Value::as_array_mut) {
+            names.retain(|name| name.as_str() != Some("KHR_mesh_quantization"));
+        }
+    }
     document.pack()
 }
 
@@ -179,7 +186,25 @@ impl Document<'_> {
     fn attributes(&mut self, attributes: &mut Value) -> anyhow::Result<()> {
         self.replace(attributes, "POSITION", Role::Point)?;
         self.replace(attributes, "NORMAL", Role::Point)?;
-        self.replace(attributes, "TANGENT", Role::Tangent)
+        self.replace(attributes, "TANGENT", Role::Tangent)?;
+        // Quantized texture coordinates (KHR_mesh_quantization) become float:
+        // Bevy reads only float or normalized unsigned ones.
+        let names: Vec<String> = attributes.as_object().map(|map| map.keys().filter(|name| name.starts_with("TEXCOORD_")).cloned().collect()).unwrap_or_default();
+        for name in names {
+            let Some(accessor) = index(&attributes[&name]) else { continue };
+            if self.doc["accessors"][accessor]["componentType"].as_u64() != Some(FLOAT) {
+                attributes[&name] = json!(self.floats(accessor, 2)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// The same values as float, with no change of axes.
+    fn floats(&mut self, accessor: usize, components: usize) -> anyhow::Result<usize> {
+        let values = self.read(accessor, components)?;
+        let kind = if components == 2 { "VEC2" } else { "VEC3" };
+        let bytes: Vec<u8> = values.iter().flat_map(|value| value.to_le_bytes()).collect();
+        Ok(self.add(json!({ "componentType": FLOAT, "count": values.len() / components, "type": kind }), &bytes))
     }
 
     fn skins(&mut self) -> anyhow::Result<()> {
@@ -639,6 +664,32 @@ mod tests {
     /// The left hand of a model that faces +Z, as glTF wants: a triangle that
     /// looks forward.
     const HAND: [&[f32]; 3] = [&[1.0, 0.0, 0.0], &[2.0, 0.0, 0.0], &[1.0, 1.0, 0.0]];
+
+    #[test]
+    fn quantized_meshes_load_in_the_game() {
+        // As gltfpack writes them: integer positions, normalized byte normals,
+        // short texture coordinates, KHR_mesh_quantization required.
+        let mut source = Source::new();
+        let positions: Vec<u8> = [[0u16, 0, 0, 0], [100, 0, 0, 0], [0, 100, 0, 0]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let position = source.accessor("VEC3", UNSIGNED_SHORT, 3, &positions);
+        source.doc["bufferViews"][0]["byteStride"] = json!(8);
+        let normal = source.accessor("VEC3", BYTE, 3, &[0, 0, 127, 0, 0, 0, 127, 0, 0, 0, 127, 0]);
+        source.doc["bufferViews"][1]["byteStride"] = json!(4);
+        source.doc["accessors"][normal]["normalized"] = json!(true);
+        let uv: Vec<u8> = [[0i16, 0], [32767, 0], [0, 32767]].iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let uv = source.accessor("VEC2", SHORT, 3, &uv);
+        source.doc["accessors"][uv]["normalized"] = json!(true);
+        source.doc["meshes"] = json!([{ "primitives": [{ "attributes": { "POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv } }] }]);
+        source.doc["extensionsUsed"] = json!(["KHR_mesh_quantization"]);
+        source.doc["extensionsRequired"] = json!(["KHR_mesh_quantization"]);
+        let out = source.convert();
+        assert!(out.doc.get("extensionsRequired").is_none());
+        let primitive = &out.doc["meshes"][0]["primitives"][0];
+        assert_eq!(out.vectors(&primitive["attributes"]["POSITION"])[1], LEFT * 100.0);
+        let uv = &out.doc["accessors"][index(&primitive["attributes"]["TEXCOORD_0"]).unwrap()];
+        assert_eq!(uv["componentType"], json!(FLOAT));
+        assert_eq!(out.reader(|d| d.read(index(&primitive["attributes"]["TEXCOORD_0"]).unwrap(), 2).unwrap())[2], 1.0);
+    }
 
     #[test]
     fn a_triangle_keeps_facing_forward() {
