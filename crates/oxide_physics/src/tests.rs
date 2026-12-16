@@ -1,5 +1,5 @@
-//! Test senza finestra: la fisica gira con `MinimalPlugins` e il tempo
-//! avanza di un passo fisso a ogni `update`.
+//! Tests without a window: physics runs with `MinimalPlugins` and time
+//! advances by one fixed step at every `update`.
 
 use crate::*;
 use bevy::ecs::system::RunSystemOnce;
@@ -78,7 +78,7 @@ fn velocity_written_by_the_game_moves_the_body() {
     app.world_mut().get_mut::<Velocity>(body).unwrap().linear = Vec3::new(3.0, 0.0, 0.0);
     steps(&mut app, 60);
     let x = app.world().get::<Transform>(body).unwrap().translation.x;
-    assert!((x - 3.0).abs() < 0.15, "1 s a 3 m/s: {x}");
+    assert!((x - 3.0).abs() < 0.15, "1 s at 3 m/s: {x}");
 }
 
 #[test]
@@ -436,4 +436,104 @@ fn a_character_stands_on_a_heightfield() {
     assert!((at.z - 0.9 - 2.5).abs() < 0.2, "{at}");
     assert!(state.grounded && state.ground_normal.abs_diff_eq(Vec3::new(-0.25, 0.0, 1.0).normalize(), 0.02), "{state:?}");
     assert_eq!(app.world().get::<Children>(ground).unwrap().len(), 1, "one shape, updated in place");
+}
+
+/// With more frames than fixed steps, a walking character is drawn a little
+/// further at every frame (no frame where it stands still, none where it
+/// jumps), and it still covers the distance its speed says.
+#[test]
+fn a_character_is_drawn_between_fixed_steps() {
+    let mut app = app();
+    // 240 frames a second over a 60 Hz step.
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 240.0)));
+    floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 240);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 6.0;
+    steps(&mut app, 60);
+    let start = app.world().get::<Transform>(character).unwrap().translation.x;
+    let mut drawn = app.world().get::<GlobalTransform>(character).unwrap().translation().x;
+    for frame in 0..240 {
+        app.update();
+        let now = app.world().get::<GlobalTransform>(character).unwrap().translation().x;
+        let advance = now - drawn;
+        assert!((advance - 6.0 / 240.0).abs() < 0.005, "frame {frame}: drawn {advance} m further");
+        drawn = now;
+    }
+    let walked = app.world().get::<Transform>(character).unwrap().translation.x - start;
+    assert!((walked - 6.0).abs() < 0.15, "walked {walked} m in a second at 6 m/s");
+    // A teleport is shown at once, not swept.
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::ZERO;
+    app.world_mut().get_mut::<Transform>(character).unwrap().translation = Vec3::new(-10.0, 3.0, 1.2);
+    app.update();
+    let drawn = app.world().get::<GlobalTransform>(character).unwrap().translation();
+    assert!(drawn.distance(Vec3::new(-10.0, 3.0, 1.2)) < 0.05, "{drawn}");
+    steps(&mut app, 8);
+    let at = app.world().get::<Transform>(character).unwrap().translation;
+    assert!(at.distance(Vec3::new(-10.0, 3.0, 1.2)) < 0.3, "{at}");
+}
+
+#[test]
+fn character_picture_systems_initialize() {
+    IntoSystem::into_system(character::show_between_steps).initialize(&mut World::new());
+    IntoSystem::into_system(character::put_back_after_showing).initialize(&mut World::new());
+}
+
+/// A level opens paused in the editor and Play starts the simulation: the
+/// character that was put on the floor stays where it lands, at every step.
+/// (Rapier's controller, asked to move by zero from that height, sank the
+/// capsule 12 cm into the floor every fourth step.)
+#[test]
+fn a_standing_character_stays_still_after_a_paused_start() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .add_plugins((TransformPlugin, OxidePhysicsPlugin))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 144.0)));
+    app.finish();
+    app.cleanup();
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    app.world_mut().spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::new(22.0, 22.0, 0.2) }, Transform::from_xyz(0.0, 0.0, -0.1)));
+    let character = app
+        .world_mut()
+        .spawn((CharacterController::default(), Collider::Capsule { radius: 0.4, height: 1.0 }, Transform::from_xyz(0.0, 0.0, 0.5)))
+        .id();
+    steps(&mut app, 50);
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    steps(&mut app, 40);
+    let rest = app.world().get::<Transform>(character).unwrap().translation;
+    assert!((rest.z - 0.51).abs() < 0.005, "rests at {rest}");
+    for frame in 0..400 {
+        app.update();
+        let real = app.world().get::<Transform>(character).unwrap().translation;
+        let drawn = app.world().get::<GlobalTransform>(character).unwrap().translation();
+        assert!(real.distance(rest) < 1e-4 && drawn.distance(rest) < 1e-4, "frame {frame}: at {real}, drawn at {drawn}");
+    }
+    assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
+    // It still walks, jumps and falls from there.
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 3.0;
+    steps(&mut app, 144);
+    let walked = app.world().get::<Transform>(character).unwrap().translation.x;
+    assert!((walked - 3.0).abs() < 0.15, "walked {walked} m");
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::ZERO;
+    steps(&mut app, 30);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().jump_speed = 6.0;
+    steps(&mut app, 30);
+    assert!(app.world().get::<Transform>(character).unwrap().translation.z > 1.0, "it jumps");
+    steps(&mut app, 300);
+    let landed = app.world().get::<Transform>(character).unwrap().translation.z;
+    assert!((landed - 0.51).abs() < 0.01, "lands at {landed}");
+}
+
+/// The floor goes away under a character that stands still: it falls.
+#[test]
+fn a_standing_character_falls_when_the_floor_goes() {
+    let mut app = app();
+    let ground = floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 120);
+    assert!(app.world().get::<CharacterState>(character).unwrap().grounded);
+    app.world_mut().despawn(ground);
+    steps(&mut app, 60);
+    let z = app.world().get::<Transform>(character).unwrap().translation.z;
+    assert!(z < 0.0, "still at {z}");
 }
