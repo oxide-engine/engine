@@ -1,12 +1,12 @@
-//! Dallo schema di reflection del gioco (`registry.schema`) e dai valori dei
-//! componenti (`world.get_components`) a un albero di campi modificabili per
-//! l'inspector.
+//! From the game's reflection schema (`registry.schema`) and the values of the
+//! components (`world.get_components`) to a tree of editable fields for
+//! the inspector.
 //!
-//! I valori arrivano nella forma in cui il gioco li serializza: i tipi con
-//! `Serialize` (per esempio `Vec3`, `Quat`) come array, gli altri come oggetti
-//! guidati dalla reflection. Lo schema dice di che tipo è ogni campo; il
-//! valore dice in che forma è arrivato. Ogni campo porta il proprio percorso
-//! di reflection (`.translation`, `.0`, `.size`) per riscriverlo con
+//! The values arrive in the form the game serializes them: types with
+//! `Serialize` (for example `Vec3`, `Quat`) as arrays, the others as objects
+//! driven by reflection. The schema says what type each field is; the
+//! value says the form it arrived in. Every field carries its own reflection
+//! path (`.translation`, `.0`, `.size`) to write it back with
 //! `world.mutate_components`.
 
 use serde_json::{Map, Value, json};
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 pub const COLOR: &str = "bevy_color::color::Color";
 const QUAT: &str = "glam::Quat";
 
-/// Lo schema di tutti i tipi registrati, per nome completo del tipo.
+/// The schema of all the registered types, by full type name.
 #[derive(Default)]
 pub struct Schema {
     types: HashMap<String, Value>,
@@ -34,7 +34,7 @@ impl Schema {
         self.types.get(type_path)
     }
 
-    /// I percorsi di tutti i componenti registrati.
+    /// The paths of all the registered components.
     pub fn component_paths(&self) -> impl Iterator<Item = String> + '_ {
         self.types
             .iter()
@@ -47,8 +47,8 @@ impl Schema {
             .map(|(path, _)| path.clone())
     }
 
-    /// I componenti che si possono aggiungere da "Add Component": registrati
-    /// con `ReflectComponent` e `ReflectDefault`, in ordine di nome breve.
+    /// The components that can be added from "Add Component": registered
+    /// with `ReflectComponent` and `ReflectDefault`, in short name order.
     pub fn addable_components(&self) -> Vec<String> {
         let mut out: Vec<String> = self
             .types
@@ -69,10 +69,10 @@ impl Schema {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     pub label: String,
-    /// Percorso di reflection dentro il componente; vuoto per il componente intero.
+    /// Reflection path inside the component; empty for the whole component.
     pub path: String,
     pub kind: FieldKind,
-    /// Il valore come è arrivato, da riscrivere con le stesse chiavi.
+    /// The value as it arrived, to be written back with the same keys.
     pub raw: Value,
 }
 
@@ -82,16 +82,16 @@ pub enum FieldKind {
     Int(i64),
     Bool(bool),
     Text(String),
-    /// Vettore di numeri in forma di array (`Vec2`, `Vec3`, `Vec4`...).
+    /// Vector of numbers in array form (`Vec2`, `Vec3`, `Vec4`...).
     Vector { values: Vec<f64>, labels: Vec<String> },
     /// Quaternione `[x, y, z, w]`, mostrato in gradi euleriani.
     Rotation([f64; 4]),
-    /// `Color`: una variante (`Srgba`, `LinearRgba`...) con quattro canali.
+    /// `Color`: a variant (`Srgba`, `LinearRgba`...) with four channels.
     Color { variant: String, channels: Vec<(String, f64)> },
-    /// Enum senza dati: una scelta fra nomi.
+    /// Enum without data: a choice among names.
     Choice { selected: String, options: Vec<String> },
     Group(Vec<Field>),
-    /// Una lista: gli elementi e, se si sa farne uno, un elemento nuovo.
+    /// A list: the elements and, if one can be made, a new element.
     List { items: Vec<Field>, new: Option<Value> },
     ReadOnly(String),
 }
@@ -104,8 +104,8 @@ fn type_ref(field_schema: &Value) -> Option<&str> {
         .map(|reference| reference.trim_start_matches("#/$defs/"))
 }
 
-/// I campi di uno struct nell'ordine dichiarato (quello di `required`), poi
-/// gli eventuali altri in ordine alfabetico.
+/// The fields of a struct in declared order (that of `required`), then
+/// any others in alphabetical order.
 fn ordered_properties(schema: &Value) -> Vec<(String, Option<String>)> {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
         return Vec::new();
@@ -141,7 +141,7 @@ fn summary(value: &Value) -> String {
     }
 }
 
-/// Costruisce il campo di un valore di tipo `type_path`.
+/// Builds the field of a value of type `type_path`.
 pub fn build_field(schema: &Schema, type_path: Option<&str>, label: &str, path: &str, value: &Value) -> Field {
     let kind = build_kind(schema, type_path, path, value);
     Field {
@@ -162,8 +162,8 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
         return color;
     }
 
-    // Un newtype (`BaseColor(Color)`) si mostra come il suo unico campo. Può
-    // arrivare avvolto in un array di un elemento (reflection) o no (serde).
+    // A newtype (`BaseColor(Color)`) is shown as its only field. It may
+    // arrive wrapped in a one-element array (reflection) or not (serde).
     if matches!(kind, "TupleStruct" | "Tuple")
         && matches!(value, Value::Object(_) | Value::Array(_))
         && let Some(items) = type_schema.and_then(|s| s.get("prefixItems")).and_then(Value::as_array)
@@ -205,7 +205,7 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
                 .iter()
                 .enumerate()
                 .map(|(index, item)| {
-                    // Chi ha un nome si presenta con quello.
+                    // Whoever has a name presents itself with it.
                     let name = item.get("name").and_then(Value::as_str).filter(|name| !name.is_empty());
                     let label = name.map_or_else(|| index.to_string(), str::to_owned);
                     build_field(schema, item_type, &label, &format!("{path}[{index}]"), item)
@@ -266,7 +266,7 @@ fn struct_fields(schema: &Schema, type_schema: Option<&Value>, path: &str, map: 
             Some(build_field(schema, ty.as_deref(), name, &format!("{path}.{name}"), value))
         })
         .collect();
-    // Campi arrivati ma non descritti dallo schema: si mostrano comunque.
+    // Fields that arrived but are not described by the schema: they are shown anyway.
     for (name, value) in map {
         if !properties.iter().any(|(known, _)| known == name) {
             fields.push(build_field(schema, None, name, &format!("{path}.{name}"), value));
@@ -275,7 +275,7 @@ fn struct_fields(schema: &Schema, type_schema: Option<&Value>, path: &str, map: 
     fields
 }
 
-/// Un valore di partenza per un tipo, nella forma in cui il gioco lo legge.
+/// A starting value for a type, in the form the game reads it.
 fn default_value(schema: &Schema, type_path: &str, depth: usize) -> Option<Value> {
     match type_path {
         "glam::Vec2" => return Some(json!([0.0, 0.0])),
@@ -328,7 +328,7 @@ fn unit_variants(type_schema: Option<&Value>) -> Option<Vec<String>> {
     names.filter(|names| !names.is_empty())
 }
 
-/// Un enum con dati arriva come `{ "Variante": contenuto }`.
+/// An enum with data arrives as `{ "Variant": content }`.
 fn enum_kind(schema: &Schema, type_schema: Option<&Value>, path: &str, map: &Map<String, Value>) -> Option<FieldKind> {
     if map.len() != 1 {
         return None;
@@ -359,7 +359,7 @@ fn enum_kind(schema: &Schema, type_schema: Option<&Value>, path: &str, map: &Map
                 build_field(schema, ty.as_deref(), &index.to_string(), &format!("{path}.{index}"), item)
             }));
         }
-        // Una variante newtype serializzata da serde arriva senza array.
+        // A newtype variant serialized by serde arrives without an array.
         (Some("Tuple"), single) => {
             let ty = variant_schema
                 .get("prefixItems")
@@ -381,7 +381,7 @@ fn color_kind(value: &Value) -> Option<FieldKind> {
         return None;
     }
     let (variant, content) = map.iter().next()?;
-    // Serde e reflection possono avvolgere il contenuto in un array di un elemento.
+    // Serde and reflection can wrap the content in a one-element array.
     let content = match content {
         Value::Array(items) if items.len() == 1 => &items[0],
         other => other,
@@ -395,7 +395,7 @@ fn color_kind(value: &Value) -> Option<FieldKind> {
     if channels.len() != 4 {
         return None;
     }
-    // Ordine stabile: i canali di colore come li conosce chi edita, alpha in fondo.
+    // Stable order: the color channels as the editor knows them, alpha last.
     let rank = |name: &str| match name {
         "red" | "hue" | "lightness" | "x" => 0,
         "green" | "saturation" | "chroma" | "a" | "y" => 1,
@@ -410,8 +410,8 @@ fn color_kind(value: &Value) -> Option<FieldKind> {
     })
 }
 
-/// Il nuovo valore di un colore con un canale cambiato, nella stessa forma
-/// in cui era arrivato.
+/// The new value of a color with a channel changed, in the same form
+/// it had arrived in.
 pub fn color_with_channel(raw: &Value, channel: &str, value: f64) -> Option<Value> {
     let mut raw = raw.clone();
     let map = raw.as_object_mut()?;
@@ -424,7 +424,7 @@ pub fn color_with_channel(raw: &Value, channel: &str, value: f64) -> Option<Valu
     Some(raw)
 }
 
-/// Colore sRGB (0..1) da mostrare nella pastiglia, se la variante è RGB.
+/// sRGB color (0..1) to show in the swatch, if the variant is RGB.
 pub fn color_preview(variant: &str, channels: &[(String, f64)]) -> Option<[f32; 4]> {
     let get = |name: &str| channels.iter().find(|(n, _)| n == name).map(|(_, v)| *v as f32);
     let (r, g, b, a) = (get("red")?, get("green")?, get("blue")?, get("alpha").unwrap_or(1.0));
@@ -597,7 +597,7 @@ mod tests {
         let FieldKind::Group(fields) = &items[0].kind else { panic!() };
         assert!(fields.iter().any(|field| field.path == ".parts[0].size"));
         assert_eq!(new, Some(value[1].clone()));
-        // Da una lista vuota si parte dai valori di default.
+        // From an empty list one starts from the default values.
         let empty = build_field(&schema(), Some("Parts"), "parts", ".parts", &json!([]));
         assert_eq!(empty.kind, FieldKind::List { items: vec![], new: Some(json!({ "size": [0.0, 0.0, 0.0], "name": "" })) });
     }

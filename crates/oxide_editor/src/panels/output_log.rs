@@ -1,4 +1,4 @@
-//! Output Log: l'output del processo di gioco e i messaggi dell'editor.
+//! Output Log: the output of the game process and the editor's messages.
 
 use crate::i18n::{tr, trf};
 use super::log_map::{self, Mark};
@@ -20,7 +20,7 @@ use gpui_component::scroll::{ScrollableElement as _, ScrollbarHandle};
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Quale log si guarda.
+/// Which log is being viewed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogView {
     Editor,
@@ -36,42 +36,42 @@ pub struct OutputLogPanel {
     seen_revision: u64,
     show_editor: bool,
     min_level: Level,
-    /// A capo automatico. Senza, le righe lunghe scorrono in orizzontale.
+    /// Automatic word wrap. Without it, long lines scroll horizontally.
     wrap: bool,
     wrap_scroll: ScrollHandle,
-    /// Dove sta la barra con l'anteprima.
+    /// Where the bar with the preview is.
     map_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// Trascinamento della barra: a che altezza è stata presa la parte in vista.
+    /// Dragging the bar: at what height the visible part was grabbed.
     map_drag: Option<f32>,
-    /// La riga di console in fondo (console variables).
+    /// The console line at the bottom (console variables).
     console: Console,
 }
 
-/// La riga di console: comandi `nome`, `nome valore`, `nome ?` sulle
-/// console variables (vedi `crate::cvars`).
+/// The console line: commands `name`, `name value`, `name ?` on the
+/// console variables (see `crate::cvars`).
 #[derive(Default)]
 struct Console {
     input: Option<(Entity<InputState>, Vec<gpui::Subscription>)>,
-    /// La finestra in cui è stata creata la casella.
+    /// The window in which the input box was created.
     window: Option<gpui::WindowId>,
     text: String,
     history: Vec<String>,
-    /// La riga della cronologia mostrata (`None`: quella che si sta scrivendo).
+    /// The history line being shown (`None`: the one being typed).
     history_at: Option<usize>,
-    /// La proposta evidenziata nella tendina.
+    /// The suggestion highlighted in the dropdown.
     highlight: usize,
-    /// Esc chiude la tendina finché non si scrive di nuovo.
+    /// Esc closes the dropdown until something is typed again.
     dismissed: bool,
-    /// Il testo messo da qui (cronologia, completamento): il suo `Change`
-    /// non conta come scrittura.
+    /// The text set from here (history, completion): its `Change`
+    /// does not count as typing.
     programmatic: Option<String>,
 }
 
-/// Quante proposte mostra la tendina.
+/// How many suggestions the dropdown shows.
 const SUGGESTIONS: usize = 8;
 
-/// Con il ritorno a capo le righe hanno altezze diverse e non si usa la
-/// lista uniforme: si mostrano solo le ultime righe.
+/// With word wrap the lines have different heights and the uniform
+/// list is not used: only the last lines are shown.
 const WRAP_MAX_LINES: usize = 2000;
 
 impl OutputLogPanel {
@@ -133,7 +133,7 @@ impl OutputLogPanel {
             InputEvent::PressEnter { .. } => this.console_enter(window, cx),
             _ => {}
         });
-        // Frecce, Tab ed Esc prima della casella, che le userebbe per sé.
+        // Arrows, Tab and Esc before the input box, which would use them itself.
         let panel = cx.entity().downgrade();
         let watched = input.downgrade();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
@@ -158,7 +158,7 @@ impl OutputLogPanel {
         input
     }
 
-    /// Le proposte per la riga com'è adesso.
+    /// The suggestions for the line as it is now.
     fn suggestions(&self, cx: &App) -> Vec<crate::cvars::Suggestion> {
         if self.console.dismissed {
             return Vec::new();
@@ -184,7 +184,7 @@ impl OutputLogPanel {
         self.set_console_text(format!("{name} "), window, cx);
     }
 
-    /// Frecce, Tab, Esc nella riga di console. `true` se il tasto è suo.
+    /// Arrows, Tab, Esc in the console line. `true` if the key is handled here.
     fn console_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let suggestions = self.suggestions(cx);
         if !suggestions.is_empty() {
@@ -222,7 +222,7 @@ impl OutputLogPanel {
         }
     }
 
-    /// Invio: completa il nome se la tendina è aperta, altrimenti esegue.
+    /// Enter: completes the name if the dropdown is open, otherwise runs.
     fn console_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let suggestions = self.suggestions(cx);
         if let Some(entry) = suggestions.get(self.console.highlight.min(suggestions.len().saturating_sub(1))) {
@@ -243,7 +243,7 @@ impl OutputLogPanel {
         cx.defer(move |cx| crate::cvars::run(&line, cx));
     }
 
-    /// La riga di console con la tendina delle proposte sopra.
+    /// The console line with the suggestions dropdown above it.
     fn console_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let input = self.ensure_console(window, cx);
         let focused = input.focus_handle(cx).is_focused(window);
@@ -301,7 +301,7 @@ impl OutputLogPanel {
             .into_any_element()
     }
 
-    /// Mostra l'Output Log, dov'è, sul log chiesto.
+    /// Shows the Output Log, wherever it is, on the requested log.
     pub fn reveal(view: LogView, cx: &mut App) {
         let panel = cx.global::<super::Panels>().output_log.clone();
         panel.update(cx, |this, cx| {
@@ -319,7 +319,7 @@ impl OutputLogPanel {
         }
     }
 
-    /// Indici delle righe visibili con i filtri correnti.
+    /// Indices of the rows visible with the current filters.
     fn visible_rows(&self, cx: &Context<Self>) -> Vec<usize> {
         let log = self.log(cx);
         (0..log.len())
@@ -340,7 +340,7 @@ fn line_color(level: Level) -> u32 {
     }
 }
 
-/// Una riga del log; quelle di separazione vanno da un bordo all'altro.
+/// One log line; divider lines run from edge to edge.
 fn line(entry: &LogEntry, view: LogView) -> Div {
     let row = div().px_2().text_xs().font_family(crate::settings::MONO_FONT).text_color(rgb(line_color(entry.level)));
     if entry.source == Source::Divider {
@@ -356,7 +356,7 @@ fn line(entry: &LogEntry, view: LogView) -> Div {
             .bg(ui::with_alpha(color, 0.22))
             .child(rule().w(px(24.)))
             .child(entry.text.clone())
-            // Più lunga di qualunque finestra: il resto lo taglia l'elenco.
+            // Longer than any window: the list clips the rest.
             .child(rule().flex_none().w(px(6000.)));
     }
     let prefix = if entry.source == Source::Editor && view == LogView::Editor { "[Editor] " } else { "" };
@@ -368,8 +368,8 @@ impl OutputLogPanel {
         if self.wrap { Rc::new(self.wrap_scroll.clone()) } else { Rc::new(self.scroll.clone()) }
     }
 
-    /// Scorrere in su ferma l'inseguimento delle righe nuove, tornare in fondo
-    /// lo riprende.
+    /// Scrolling up stops following new lines, going back to the bottom
+    /// resumes it.
     fn follow_if_at_bottom(&mut self, cx: &mut Context<Self>) {
         let (view, content, scrolled) = log_map::measure(&*self.scrollbar());
         self.follow = scrolled + view >= content - 4.;
@@ -382,7 +382,7 @@ impl OutputLogPanel {
             self.follow = false;
             cx.notify();
         } else if !self.follow {
-            // Dopo che l'elenco si è mosso.
+            // After the list has moved.
             cx.defer_in(window, |this, _, cx| this.follow_if_at_bottom(cx));
         }
     }
@@ -393,7 +393,7 @@ impl OutputLogPanel {
         let y = f32::from(event.position.y - bounds.top());
         let Some(thumb) = log_map::thumb(count, f32::from(bounds.size.height), view, content, scrolled) else { return };
         let inside = y >= thumb.top && y <= thumb.top + thumb.height;
-        // Un click fuori porta lì il centro della parte in vista.
+        // A click outside brings the centre of the visible part there.
         self.map_drag = Some(if inside { y - thumb.top } else { thumb.height / 2. });
         self.map_move(event.position.y, count, cx);
     }
@@ -414,7 +414,7 @@ impl OutputLogPanel {
         cx.notify();
     }
 
-    /// La barra di scorrimento con l'anteprima del log.
+    /// The scrollbar with the log preview.
     fn map(&self, rows: &[usize], cx: &mut Context<Self>) -> AnyElement {
         let log = self.log(cx);
         let skip = if self.wrap { rows.len().saturating_sub(WRAP_MAX_LINES) } else { 0 };
@@ -441,13 +441,13 @@ impl OutputLogPanel {
                         if !dragging {
                             return;
                         }
-                        // Durante il trascinamento il mouse si segue in tutta la finestra.
+                        // While dragging, the mouse is followed over the whole window.
                         let moved = panel.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase == DispatchPhase::Capture {
                                 let _ = moved.update(cx, |this, cx| match event.pressed_button {
                                     Some(MouseButton::Left) => this.map_move(event.position.y, count, cx),
-                                    // Un click veloce finisce prima che si cominci ad ascoltare.
+                                    // A quick click ends before listening begins.
                                     _ => this.map_release(cx),
                                 });
                             }
@@ -471,8 +471,8 @@ impl OutputLogPanel {
             .into_any_element()
     }
 
-    /// Righe su una riga sola: la lista è larga quanto la riga più lunga e
-    /// scorre in orizzontale (Shift+rotellina o trackpad).
+    /// Single-line rows: the list is as wide as the longest line and
+    /// scrolls horizontally (Shift+wheel or trackpad).
     fn scrolling_list(&self, rows: Vec<usize>, cx: &mut Context<Self>) -> AnyElement {
         let count = rows.len();
         let widest = {
@@ -501,7 +501,7 @@ impl OutputLogPanel {
         .into_any_element()
     }
 
-    /// Righe a capo: altezze diverse, quindi un elenco normale delle ultime righe.
+    /// Wrapped rows: different heights, so a normal list of the last lines.
     fn wrapped_list(&self, rows: &[usize], cx: &mut Context<Self>) -> AnyElement {
         let log = self.log(cx);
         let skip = rows.len().saturating_sub(WRAP_MAX_LINES);
@@ -536,8 +536,8 @@ impl Render for OutputLogPanel {
             }
         }
         let session = Session::global(cx);
-        // Chi guarda l'Output Log ha visto gli avvisi e gli errori arrivati
-        // fin qui: il pulsante della barra di stato smette di segnalarli.
+        // Whoever looks at the Output Log has seen the warnings and errors
+        // that arrived so far: the status bar button stops flagging them.
         if self.view == LogView::Editor {
             let counts = session.read(cx).log.problem_counts();
             crate::workspace::OutputDrawer::global(cx).update(cx, |drawer, _| drawer.mark_seen(counts));
@@ -586,7 +586,7 @@ impl Render for OutputLogPanel {
                     .border_color(rgb(ui::BORDER))
                     .child(view("log-view-editor", "Editor", LogView::Editor))
                     .child(view("log-view-package", "Package", LogView::Package).when(packaging, |this| {
-                        // Sta lavorando adesso.
+                        // It is working right now.
                         this.flex().items_center().gap_1().child(div().size(px(6.)).rounded_full().bg(rgb(ui::WARN)))
                     }))
                     .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(ui::BORDER)))
@@ -641,7 +641,7 @@ impl Render for OutputLogPanel {
                             .min_w(px(0.))
                             .h_full()
                             .on_scroll(cx.listener(Self::wheel))
-                            // La barra orizzontale sta sotto le righe, non sopra l'ultima.
+                            // The horizontal bar sits below the rows, not over the last one.
                             .when(!self.wrap, |this| this.pb(px(14.)))
                             .child(list)
                             .when(!self.wrap, |this| this.horizontal_scrollbar(&self.scroll)),

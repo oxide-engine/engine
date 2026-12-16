@@ -1,11 +1,11 @@
-//! Licenze di terze parti, ricavate da `cargo metadata`.
+//! Third-party licenses, taken from `cargo metadata`.
 //!
-//! Fa il lavoro essenziale di `cargo about` senza richiedere uno strumento
-//! esterno: percorre il grafo delle dipendenze *normali* del gioco per il
-//! target Windows (le dipendenze di build, di sviluppo e le proc-macro non
-//! finiscono nell'eseguibile), raccoglie l'espressione SPDX di ogni crate e i
-//! file di licenza che il crate pubblica (`LICENSE*`, `COPYING*`, `NOTICE*`…),
-//! e scrive un unico `THIRD_PARTY_LICENSES.txt` con i testi deduplicati.
+//! It does the essential work of `cargo about` without needing an external
+//! tool: it walks the graph of the game's *normal* dependencies for the
+//! Windows target (build and dev dependencies and proc-macros do not
+//! end up in the executable), collects the SPDX expression of each crate and the
+//! license files the crate publishes (`LICENSE*`, `COPYING*`, `NOTICE*`…),
+//! and writes a single `THIRD_PARTY_LICENSES.txt` with the deduplicated texts.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -32,7 +32,7 @@ struct Package {
     license_file: Option<String>,
     repository: Option<String>,
     manifest_path: PathBuf,
-    /// `None` per i pacchetti locali (path), cioè l'engine e il gioco.
+    /// `None` for local packages (path), that is the engine and the game.
     source: Option<String>,
     targets: Vec<Target>,
 }
@@ -66,17 +66,17 @@ struct DepKind {
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct LicenseReport {
-    /// Crate di terze parti inclusi.
+    /// Third-party crates included.
     pub crates: usize,
-    /// Espressione SPDX → numero di crate.
+    /// SPDX expression → number of crates.
     pub by_license: BTreeMap<String, usize>,
-    /// Crate senza file di licenza propri: per loro vale il testo standard
-    /// della licenza dichiarata.
+    /// Crates without license files of their own: for them the standard text
+    /// of the declared license applies.
     pub without_text: Vec<String>,
     pub without_license: Vec<String>,
 }
 
-/// Scrive il file delle licenze e restituisce il riepilogo.
+/// Writes the licenses file and returns the summary.
 pub fn write_third_party(game: &GamePackage, product: &str, out: &Path) -> anyhow::Result<LicenseReport> {
     let mut command = Command::new(std::env::var_os("CARGO").map(std::path::PathBuf::from).unwrap_or_else(oxide_devloop::cargo::cargo_program));
     oxide_devloop::cargo::no_console_window(&mut command);
@@ -100,7 +100,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     let packages: HashMap<&str, &Package> = meta.packages.iter().map(|p| (p.id.as_str(), p)).collect();
     let nodes: HashMap<&str, &Node> = meta.resolve.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 
-    // Visita del grafo: solo archi "normali", senza entrare nelle proc-macro.
+    // Graph walk: only "normal" edges, without entering proc-macros.
     let mut shipped: BTreeSet<&str> = BTreeSet::new();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -118,7 +118,7 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     let mut report = LicenseReport::default();
     let mut engine = Vec::new();
     let mut by_license: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    // Testo → crate che lo pubblicano. Molti crate condividono lo stesso testo.
+    // Text → crates that publish it. Many crates share the same text.
     let mut texts: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
 
     let mut sorted: Vec<&Package> = shipped.iter().map(|id| packages[id]).collect();
@@ -194,8 +194,8 @@ fn render(meta: &Metadata, root: &str, product: &str) -> anyhow::Result<(String,
     Ok((out, report))
 }
 
-/// I file di licenza di un crate: `license-file` dal manifest più quelli con
-/// nomi convenzionali nella radice del pacchetto.
+/// The license files of a crate: `license-file` from the manifest plus those with
+/// conventional names in the package root.
 fn license_files(pkg: &Package) -> Vec<PathBuf> {
     let dir = pkg.manifest_path.parent().unwrap();
     let mut files = BTreeSet::new();
@@ -242,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn solo_dipendenze_che_finiscono_nel_binario() {
+    fn only_dependencies_that_end_up_in_the_binary() {
         let reg = Some("registry+https://github.com/rust-lang/crates.io-index");
         let meta = Metadata {
             packages: vec![

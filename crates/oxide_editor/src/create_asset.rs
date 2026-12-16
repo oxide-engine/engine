@@ -1,5 +1,5 @@
-//! La finestra "Create" del Content Browser: si cerca o si sceglie il tipo di
-//! asset da una lista di card, poi il nome e la cartella.
+//! The "Create" window of the Content Browser: search or pick the type of
+//! asset from a list of cards, then the name and the folder.
 
 use crate::asset_actions::{self, NewAsset};
 use crate::i18n::{tr, trf};
@@ -17,7 +17,7 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::{Root, Sizable as _};
 use oxide_project::AssetKind;
 
-/// Il verde di "Create".
+/// The green of "Create".
 pub const GREEN: u32 = 0x2f8f4e;
 
 struct OpenCreate(WindowHandle<Root>, Entity<CreateView>);
@@ -88,11 +88,11 @@ struct CreateView {
     what: NewAsset,
     search: Entity<InputState>,
     name: Entity<InputState>,
-    /// Il nome è ancora quello proposto: cambiando tipo cambia anche lui.
+    /// The name is still the proposed one: changing type changes it too.
     suggested: SharedString,
     folder: String,
-    /// L'asset da cui si parte (il materiale di un'istanza, il personaggio di
-    /// una macchina a stati).
+    /// The asset to start from (the material of an instance, the character of
+    /// a state machine).
     parent: Option<String>,
     error: Option<SharedString>,
     /// Opened by a field: the types it takes and what it does with the new asset.
@@ -113,7 +113,7 @@ impl CreateView {
         let (search, name) = (input(tr("Search what to create…")), input(tr("Name")));
         let subscriptions = [
             cx.subscribe_in(&search, window, |this, _, event: &InputEvent, window, cx| match event {
-                // La prima card trovata diventa la scelta.
+                // The first card found becomes the choice.
                 InputEvent::Change => {
                     let found = this.found(cx);
                     if let Some(first) = found.first().filter(|_| !found.contains(&this.what)) {
@@ -254,7 +254,7 @@ fn usual_folder(what: NewAsset, project: &crate::project::OpenProject) -> Option
     counts.into_iter().max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0))).map(|(folder, _)| folder)
 }
 
-/// Come si chiama l'asset da cui parte un nuovo asset di questo tipo.
+/// What the asset a new asset of this type starts from is called.
 fn needs_parent(what: NewAsset) -> Option<&'static str> {
     match what {
         NewAsset::MaterialInstance => Some("Material"),
@@ -285,7 +285,7 @@ fn field(label: SharedString, control: impl IntoElement) -> impl IntoElement {
     div().flex().items_center().gap_3().child(div().w(px(80.)).flex_none().text_sm().text_color(rgb(0xb0b0b0)).child(label)).child(control)
 }
 
-/// Un riquadro che dice che il valore si può cambiare.
+/// A box saying that the value can be changed.
 fn boxed(control: impl IntoElement) -> gpui::Div {
     div().rounded(px(4.)).border_1().border_color(rgb(0x3c3c3c)).bg(rgb(ui::PANEL_BG)).child(control)
 }
@@ -301,7 +301,7 @@ impl Render for CreateView {
         let cards: Vec<_> = found.iter().enumerate().map(|(index, what)| self.card(index, *what, cx).into_any_element()).collect();
         let folders = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.folders()).unwrap_or_default();
         let this = cx.entity();
-        // Una scelta da un elenco: la cartella, l'asset di partenza.
+        // A choice from a list: the folder, the starting asset.
         let picker = |id: &'static str, label: SharedString, items: Vec<(SharedString, String)>, pick: fn(&mut Self, String)| {
             let this = this.clone();
             Button::new(id).label(SharedString::from(format!("{label} ▾"))).small().dropdown_menu(move |mut menu, _, _| {

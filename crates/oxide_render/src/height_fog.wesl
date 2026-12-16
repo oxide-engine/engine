@@ -166,7 +166,7 @@ fn henyey_greenstein(cos_theta: f32) -> f32 {
     return FRAC_1_4_PI * (1.0 - g * g) / (denom * sqrt(denom));
 }
 
-/// Quanto del sole arriva al punto: 1 fuori dalle cascate.
+/// How much of the sun reaches the point: 1 outside the cascades.
 fn sun_visibility(world: vec3<f32>, view_z: f32) -> f32 {
     let light = &lights.directional_lights[0];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
@@ -184,8 +184,8 @@ fn sun_visibility(world: vec3<f32>, view_z: f32) -> f32 {
     return sample_shadow_map_hardware(local.xy, local.z, i32((*light).depth_texture_base_index + cascade));
 }
 
-/// La luce delle luci puntiformi e spot del cluster che arriva in `world`
-/// (con le loro ombre e la fase verso `direction`), già per l'esposizione.
+/// The light of the cluster's point and spot lights that reaches `world`
+/// (with their shadows and the phase towards `direction`), already for the exposure.
 fn local_lights(world: vec3<f32>, view_z: f32, frag: vec2<f32>, direction: vec3<f32>) -> vec3<f32> {
     let is_orthographic = view.clip_from_view[3].w == 1.0;
     let cluster = clustering::view_fragment_cluster_index(frag, view_z, is_orthographic);
@@ -229,7 +229,7 @@ fn spot_direction(light_id: u32) -> vec3<f32> {
     return spot_dir;
 }
 
-/// Ombra di una luce puntiforme senza normale (come la nebbia volumetrica di Bevy).
+/// Shadow of a point light without normal (like Bevy's volumetric fog).
 fn point_shadow(light_id: u32, world: vec3<f32>, frag: vec2<f32>) -> f32 {
     let light = &clustered_lights.data[light_id];
     let surface_to_light = (*light).position_radius.xyz - world;
@@ -243,7 +243,7 @@ fn point_shadow(light_id: u32, world: vec3<f32>, frag: vec2<f32>) -> f32 {
     return sample_shadow_cubemap(frag_ls * vec3(1.0, 1.0, -1.0), distance_to_light, zw.x / zw.y, light_id, frag);
 }
 
-/// Ombra di una spot senza normale.
+/// Shadow of a spot without normal.
 fn spot_shadow(light_id: u32, world: vec3<f32>, frag: vec2<f32>, spot_dir: vec3<f32>) -> f32 {
     let light = &clustered_lights.data[light_id];
     let surface_to_light = (*light).position_radius.xyz - world;
@@ -251,7 +251,7 @@ fn spot_shadow(light_id: u32, world: vec3<f32>, frag: vec2<f32>, spot_dir: vec3<
     let projected = offset_position * orthonormalize(-spot_dir);
     let f_div_minus_z = 1.0 / ((*light).spot_light_tan_angle * -projected.z);
     let uv = projected.xy * f_div_minus_z * vec2(0.5, -0.5) + vec2(0.5);
-    // 0.1 come POINT_LIGHT_NEAR_Z di Bevy.
+    // 0.1 as Bevy's POINT_LIGHT_NEAR_Z.
     let depth = 0.1 / -projected.z;
     return sample_shadow_map(uv, depth, i32(light_id) + lights.spot_light_shadowmap_offset, frag, SPOT_SHADOW_TEXEL_SIZE);
 }

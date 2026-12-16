@@ -1,22 +1,22 @@
-//! La macchina a stati, senza Bevy: parametri, transizioni, dissolvenze,
-//! blend space e tempi delle clip. Il risultato di un aggiornamento è il peso
-//! e il tempo di ogni nodo del grafo di Bevy, più i dati per eventi e root
+//! The state machine, without Bevy: parameters, transitions, cross-fades,
+//! blend spaces and clip times. The result of an update is the weight
+//! and time of each node of Bevy's graph, plus the data for events and root
 //! motion.
 //!
-//! Dissolvenze: ogni layer tiene gli stati attivi in una pila, l'ultimo è
-//! quello corrente. Quando parte una transizione, i pesi del momento degli
-//! stati già attivi diventano la loro base e scendono insieme come
-//! `base × (1 − α)`, mentre lo stato nuovo sale come `α` (lineare nel tempo
-//! della transizione). Così una transizione che ne interrompe un'altra parte
-//! dalla posa che si vede, senza salti.
+//! Cross-fades: each layer keeps the active states in a stack, the last one is
+//! the current one. When a transition starts, the weights at that moment of the
+//! states already active become their base and go down together as
+//! `base × (1 − α)`, while the new state rises as `α` (linear over the
+//! transition time). So a transition that interrupts another starts
+//! from the pose that is seen, without jumps.
 
 use crate::blend::{BlendSpace2D, weights_1d};
 use bevy::math::Vec2;
 use oxide_protocol::animation::{ANY_STATE, AnimGraphDef, LayerMode, Motion, ParamValue, Test};
 use smallvec::SmallVec;
 
-/// Peso minimo dei layer sotto un layer `Override` a peso pieno: con peso zero
-/// Bevy salterebbe le loro clip anche sulle ossa fuori dalla maschera.
+/// Minimum weight of the layers under an `Override` layer at full weight: with weight zero
+/// Bevy would skip their clips even on the bones outside the mask.
 const UNDER_OVERRIDE_FLOOR: f32 = 1e-4;
 
 #[derive(Clone, Debug)]
@@ -58,7 +58,7 @@ pub struct StateRt {
     pub motion: MotionRt,
     pub speed: f32,
     pub speed_param: Option<usize>,
-    /// Il nodo del grafo per ogni clip di `motion`, nello stesso ordine.
+    /// The graph node for each clip of `motion`, in the same order.
     pub nodes: Vec<u32>,
 }
 
@@ -83,22 +83,22 @@ pub struct LayerRt {
     pub transitions: Vec<TransitionRt>,
 }
 
-/// La parte della definizione che serve alla macchina, con i nomi risolti in
-/// indici. I nodi del grafo li assegna chi costruisce l'`AnimationGraph`.
+/// The part of the definition the machine needs, with names resolved to
+/// indices. The graph nodes are assigned by whoever builds the `AnimationGraph`.
 #[derive(Clone, Debug, Default)]
 pub struct MachineDef {
     pub params: Vec<(String, ParamValue)>,
     pub clips: Vec<ClipRt>,
     pub layers: Vec<LayerRt>,
-    /// Il nodo "anteprima" di ogni clip (peso pieno, nessuna maschera).
+    /// The "preview" node of each clip (full weight, no mask).
     pub preview_nodes: Vec<u32>,
-    /// Numero di nodi del grafo (indici validi `0..node_count`).
+    /// Number of graph nodes (valid indices `0..node_count`).
     pub node_count: usize,
 }
 
 impl MachineDef {
-    /// Risolve i nomi. `durations` sono le durate delle clip, nell'ordine di
-    /// `def.clips`. La definizione deve essere valida (`validate` vuoto).
+    /// Resolves the names. `durations` are the clip durations, in the order of
+    /// `def.clips`. The definition must be valid (`validate` empty).
     pub fn from_def(def: &AnimGraphDef, durations: &[f32]) -> Self {
         let param = |name: &str| def.parameters.iter().position(|p| p.name == name);
         let clip = |name: &str| def.clips.iter().position(|c| c.name == name).unwrap_or(0);
@@ -175,8 +175,8 @@ impl MachineDef {
     }
 }
 
-/// Valori correnti dei parametri, allineati a `MachineDef::params`. Per i
-/// `Trigger` il valore è `Bool(acceso)`.
+/// Current values of the parameters, aligned with `MachineDef::params`. For
+/// `Trigger`s the value is `Bool(on)`.
 pub type ParamValues = Vec<ParamValue>;
 
 pub fn default_params(def: &MachineDef) -> ParamValues {
@@ -199,29 +199,29 @@ fn boolean(values: &ParamValues, index: usize) -> bool {
     }
 }
 
-/// Posizione nel tempo di una clip dentro uno stato.
+/// Position in time of a clip inside a state.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClipCursor {
-    /// Secondi nella clip, dopo l'aggiornamento.
+    /// Seconds in the clip, after the update.
     pub time: f32,
-    /// Secondi nella clip prima dell'aggiornamento.
+    /// Seconds in the clip before the update.
     pub prev: f32,
-    /// Quante volte la clip è ripartita da capo in questo aggiornamento.
+    /// How many times the clip restarted from the beginning in this update.
     pub wraps: u32,
-    /// Peso dentro lo stato (blend space).
+    /// Weight inside the state (blend space).
     pub weight: f32,
 }
 
 #[derive(Clone, Debug)]
 pub struct StateInstance {
     pub state: usize,
-    /// Secondi nello stato.
+    /// Seconds in the state.
     pub time: f32,
-    /// Cicli percorsi (frazione = posizione nel ciclo).
+    /// Cycles covered (fraction = position in the cycle).
     pub phase: f32,
     pub fade_in: f32,
     pub fade_elapsed: f32,
-    /// Peso all'inizio dell'ultima transizione (per chi sta uscendo).
+    /// Weight at the start of the last transition (for the one exiting).
     pub base_weight: f32,
     pub weight: f32,
     pub cursors: SmallVec<[ClipCursor; 4]>,
@@ -242,7 +242,7 @@ impl StateInstance {
         }
     }
 
-    /// Frazione del ciclo (0–1): per le clip che non ripartono resta a 1.
+    /// Fraction of the cycle (0–1): for clips that do not restart it stays at 1.
     pub fn normalized(&self, def: &MachineDef, layer: usize) -> f32 {
         let state = &def.layers[layer].states[self.state];
         let looping = state.motion.clips().iter().all(|&c| def.clips[c].looping);
@@ -252,17 +252,17 @@ impl StateInstance {
 
 #[derive(Clone, Debug, Default)]
 pub struct LayerState {
-    /// Stati attivi; l'ultimo è il corrente.
+    /// Active states; the last one is the current one.
     pub stack: Vec<StateInstance>,
-    /// Peso effettivo del layer (segue quello voluto con `fade`).
+    /// Effective weight of the layer (follows the wanted one with `fade`).
     pub weight: f32,
 }
 
-/// Lo stato di una macchina per un'entità.
+/// The state of a machine for an entity.
 #[derive(Clone, Debug, Default)]
 pub struct MachineState {
     pub layers: Vec<LayerState>,
-    /// Anteprima di una sola clip: (clip, cursore).
+    /// Preview of a single clip: (clip, cursor).
     pub preview: Option<(usize, ClipCursor)>,
 }
 
@@ -286,7 +286,7 @@ impl MachineState {
         self.layers.get(layer)?.stack.last()
     }
 
-    /// Passa subito a uno stato (editor, gioco), con una dissolvenza.
+    /// Switches immediately to a state (editor, game), with a cross-fade.
     pub fn force_state(&mut self, def: &MachineDef, layer: usize, state: usize, duration: f32) {
         if let Some(l) = self.layers.get_mut(layer) {
             start_transition(def, layer, l, state, duration);
@@ -294,39 +294,39 @@ impl MachineState {
     }
 }
 
-/// Contributo di una clip in un aggiornamento: per eventi e root motion.
+/// Contribution of a clip in an update: for events and root motion.
 #[derive(Clone, Copy, Debug)]
 pub struct Contribution {
     pub layer: usize,
     pub clip: usize,
     pub node: u32,
-    /// Peso finale del nodo (quello dato a Bevy).
+    /// Final weight of the node (the one given to Bevy).
     pub weight: f32,
-    /// Peso dentro il layer (somma 1 sugli stati e sulle clip del layer).
+    /// Weight inside the layer (sums to 1 over the layer's states and clips).
     pub layer_weight: f32,
     pub cursor: ClipCursor,
-    /// Lo stato è il corrente del layer (non uno in uscita).
+    /// The state is the layer's current one (not one exiting).
     pub newest: bool,
-    /// La clip più pesante del suo stato (in un blend space, una sola).
+    /// The heaviest clip of its state (in a blend space, only one).
     pub dominant: bool,
 }
 
 impl Contribution {
-    /// Gli eventi scattano dalla clip dominante di ogni stato: subito per lo
-    /// stato corrente, finché pesa almeno metà per quelli in uscita. Così due
-    /// clip di un blend space non doppiano i passi.
+    /// Events fire from the dominant clip of each state: immediately for the
+    /// current state, as long as it weighs at least half for the exiting ones. So two
+    /// clips of a blend space do not double the steps.
     pub fn fires_events(&self) -> bool {
         self.dominant && (self.newest || self.layer_weight >= 0.5)
     }
 }
 
-/// L'uscita di un aggiornamento.
+/// The output of an update.
 #[derive(Clone, Debug, Default)]
 pub struct FrameOutput {
-    /// Peso e tempo di ogni nodo del grafo (peso 0 = spento).
+    /// Weight and time of each graph node (weight 0 = off).
     pub nodes: Vec<(f32, f32)>,
     pub contributions: Vec<Contribution>,
-    /// Transizioni partite: (layer, da, a).
+    /// Transitions started: (layer, from, to).
     pub transitions: Vec<(usize, usize, usize)>,
 }
 
@@ -355,7 +355,7 @@ fn conditions_hold(conditions: &[(usize, Test)], params: &ParamValues) -> bool {
     })
 }
 
-/// Avanza la macchina di `dt` secondi. I `Trigger` si spengono alla fine.
+/// Advances the machine by `dt` seconds. `Trigger`s are turned off at the end.
 pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValues, dt: f32, out: &mut FrameOutput) {
     out.nodes.clear();
     out.nodes.resize(def.node_count, (0.0, 0.0));
@@ -386,7 +386,7 @@ pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValu
     let mut consumed: SmallVec<[usize; 4]> = SmallVec::new();
     for (li, layer_def) in def.layers.iter().enumerate() {
         let layer = &mut state.layers[li];
-        // Transizioni dallo stato corrente, in ordine.
+        // Transitions from the current state, in order.
         if let Some(current) = layer.stack.last() {
             let normalized = current.normalized(def, li);
             let from = current.state;
@@ -405,7 +405,7 @@ pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValu
                 out.transitions.push((li, from, to));
             }
         }
-        // Peso del layer.
+        // Weight of the layer.
         let target = layer_target_weight(layer_def, params);
         layer.weight = if layer_def.fade > 0.0 {
             let step = dt / layer_def.fade;
@@ -413,7 +413,7 @@ pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValu
         } else {
             target
         };
-        // Dissolvenza degli stati.
+        // Cross-fade of the states.
         let newest = layer.stack.len() - 1;
         let alpha = {
             let top = &mut layer.stack[newest];
@@ -426,7 +426,7 @@ pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValu
         if alpha >= 1.0 && newest > 0 {
             layer.stack.drain(..newest);
         }
-        // Tempo e pesi dentro gli stati.
+        // Time and weights inside the states.
         for instance in &mut layer.stack {
             advance_state(def, li, instance, params, dt);
         }
@@ -438,10 +438,10 @@ pub fn update(def: &MachineDef, state: &mut MachineState, params: &mut ParamValu
     }
     clear_triggers(def, params);
 
-    // Pesi dei nodi. Layer Override: piatti sotto un solo nodo Blend di Bevy,
-    // ognuno moltiplicato per (1 − peso) dei layer Override sopra di lui: con
-    // le maschere annidate (corpo intero, parte superiore, braccio) è la stessa
-    // cosa di una sovrapposizione per osso.
+    // Node weights. Override layers: flat under a single Bevy Blend node,
+    // each multiplied by (1 − weight) of the Override layers above it: with
+    // nested masks (full body, upper body, arm) it is the same
+    // thing as a per-bone overlay.
     let override_weights: SmallVec<[f32; 8]> =
         def.layers.iter().zip(&state.layers).map(|(d, s)| if d.mode == LayerMode::Override { s.weight } else { 0.0 }).collect();
     for (li, layer_def) in def.layers.iter().enumerate() {
@@ -492,7 +492,7 @@ fn clear_triggers(def: &MachineDef, params: &mut ParamValues) {
     }
 }
 
-/// Avanza un cursore di `delta` secondi della clip.
+/// Advances a cursor by `delta` seconds of the clip.
 pub fn advance_cursor(cursor: &mut ClipCursor, clip: &ClipRt, delta: f32) {
     cursor.prev = cursor.time;
     cursor.wraps = 0;
@@ -536,9 +536,9 @@ fn advance_state(def: &MachineDef, layer: usize, instance: &mut StateInstance, p
     }
 }
 
-/// Blend space: una sola fase per tutte le clip, che avanza con la media
-/// pesata delle loro velocità di ciclo. Le clip restano allineate (i passi
-/// cadono insieme) anche se durano diversamente.
+/// Blend space: a single phase for all clips, which advances with the weighted
+/// average of their cycle speeds. Clips stay aligned (steps
+/// land together) even if they last differently.
 fn sync_blend(def: &MachineDef, instance: &mut StateInstance, clips: &[usize], weights: &crate::blend::Weights, dt: f32) {
     let rate: f32 = weights.iter().map(|&(i, w)| w * def.clips[clips[i]].speed / def.clips[clips[i]].duration).sum();
     let previous = instance.phase;
@@ -557,15 +557,15 @@ fn sync_blend(def: &MachineDef, instance: &mut StateInstance, clips: &[usize], w
     }
 }
 
-/// Gli eventi di una clip passati fra `prev` e `time` (con i giri completi).
+/// The events of a clip passed between `prev` and `time` (with full loops).
 pub fn crossed_events<'a>(clip: &'a ClipRt, cursor: &ClipCursor) -> impl Iterator<Item = &'a EventRt> + 'a {
     let (prev, time, wraps) = (cursor.prev, cursor.time, cursor.wraps);
     clip.events.iter().filter(move |e| {
         if wraps == 0 {
-            // Al primo aggiornamento (prev = time = 0) l'evento a 0 conta.
+            // At the first update (prev = time = 0) the event at 0 counts.
             (e.time > prev || (prev == 0.0 && e.time == 0.0 && time > 0.0)) && e.time <= time
         } else {
-            // Dalla posizione di prima alla fine, poi dall'inizio a ora.
+            // From the previous position to the end, then from the start to now.
             e.time > prev || e.time <= time
         }
     })
@@ -625,7 +625,7 @@ mod tests {
     fn machine() -> MachineDef {
         let (def, durations) = def();
         let mut m = MachineDef::from_def(&def, &durations);
-        // Nodi: Move (3 clip) = 0..3, Jump = 3, Wave = 4.
+        // Nodes: Move (3 clips) = 0..3, Jump = 3, Wave = 4.
         m.layers[0].states[0].nodes = vec![0, 1, 2];
         m.layers[0].states[1].nodes = vec![3];
         m.layers[1].states[0].nodes = vec![4];
@@ -634,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn blend_space_in_fase() {
+    fn blend_space_in_phase() {
         let m = machine();
         let mut s = MachineState::new(&m);
         let mut p = default_params(&m);
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn trigger_transizione_e_uscita() {
+    fn trigger_transition_and_exit() {
         let m = machine();
         let mut s = MachineState::new(&m);
         let mut p = default_params(&m);
@@ -678,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn trigger_non_usato_si_spegne() {
+    fn unused_trigger_turns_off() {
         let m = machine();
         let mut s = MachineState::new(&m);
         s.force_state(&m, 0, 1, 0.0);
@@ -691,7 +691,7 @@ mod tests {
     }
 
     #[test]
-    fn layer_override_pesi_annidati() {
+    fn override_layer_nested_weights() {
         let m = machine();
         let mut s = MachineState::new(&m);
         let mut p = default_params(&m);
@@ -709,21 +709,21 @@ mod tests {
     }
 
     #[test]
-    fn eventi_attraversati_con_giro() {
+    fn events_crossed_with_loop() {
         let (_, durations) = def();
         let (d, _) = def();
         let m = MachineDef::from_def(&d, &durations);
         let walk = &m.clips[1];
         let mut cursor = ClipCursor { time: 0.9, ..Default::default() };
-        advance_cursor(&mut cursor, walk, 0.25); // 0,9 → 0,15 passando dallo 0
+        advance_cursor(&mut cursor, walk, 0.25); // 0.9 → 0.15 passing through 0
         assert_eq!(cursor.wraps, 1);
         assert_eq!(crossed_events(walk, &cursor).count(), 1);
-        advance_cursor(&mut cursor, walk, 0.25); // 0,15 → 0,4
+        advance_cursor(&mut cursor, walk, 0.25); // 0.15 → 0.4
         assert_eq!(crossed_events(walk, &cursor).count(), 0);
     }
 
     #[test]
-    fn anteprima_di_una_clip() {
+    fn preview_of_a_clip() {
         let mut m = machine();
         m.preview_nodes = vec![0, 1, 2, 3, 4];
         let mut s = MachineState::new(&m);

@@ -1,4 +1,4 @@
-//! Sonda: avvia il renderer, stampa cosa offre la GPU per Facet ed esce.
+//! Probe: starts the renderer, prints what the GPU offers for Facet and exits.
 //!
 //! ```powershell
 //! cargo run -p oxide_render --example facet_probe

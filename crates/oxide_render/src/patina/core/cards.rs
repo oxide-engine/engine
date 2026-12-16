@@ -1,44 +1,44 @@
-//! Generazione delle card di una mesh (cap. 02, "Build-time card generation").
+//! Card generation for a mesh (ch. 02, "Build-time card generation").
 //!
-//! Una card è un box orientato nello spazio della mesh, allineato agli assi, che
-//! guarda in una delle 6 direzioni: la sua proiezione ortografica cattura una
-//! parte della superficie. L'algoritmo segue la specifica:
-//! 1. griglia di voxel da 10 cm (al massimo 64 per lato);
-//! 2. surfel: per ogni colonna della griglia 32 raggi lungo la direzione, che
-//!    attraversano tutte le intersezioni; scartati quelli dentro la geometria
-//!    (test emisferico);
-//! 3. cluster: per ogni direzione la card esterna, poi le interne in modo
-//!    greedy finché ce ne sono di valide;
-//! 4. al massimo 12 card per mesh.
+//! A card is an oriented box in mesh space, axis-aligned, that looks in one of
+//! the 6 directions: its orthographic projection captures a part of the
+//! surface. The algorithm follows the specification:
+//! 1. grid of 10 cm voxels (at most 64 per side);
+//! 2. surfels: for each column of the grid 32 rays along the direction, which
+//!    cross all the intersections; those inside the geometry are discarded
+//!    (hemispherical test);
+//! 3. clusters: for each direction the outer card, then the inner ones
+//!    greedily as long as valid ones remain;
+//! 4. at most 12 cards per mesh.
 
 use super::bvh::{TriangleBvh, Vec3, add, dot, length_sq, scale, sub};
 use rayon::prelude::*;
 
-/// Voxel della griglia (10 unità della specifica).
+/// Voxel of the grid (10 units of the specification).
 pub const TARGET_VOXEL: f32 = super::units::CARD_BUILD_VOXEL;
 pub const DEFAULT_MAX_VOXELS: u32 = 64;
 pub const RAYS_PER_COLUMN: u32 = 32;
 pub const MAX_SURFELS: usize = 10_000;
 /// `r.MeshCardRepresentation.NormalTreshold`.
 pub const NORMAL_THRESHOLD: f32 = 0.25;
-/// `r.MeshCardRepresentation.MinDensity`, usata divisa per 3.
+/// `r.MeshCardRepresentation.MinDensity`, used divided by 3.
 pub const MIN_DENSITY: f32 = 0.2;
 pub const DEFAULT_MAX_CARDS: usize = 12;
-/// Al massimo 32 card per mesh (maschera a 32 bit per direzione nella specifica).
+/// At most 32 cards per mesh (32-bit mask per direction in the specification).
 pub const MAX_CARDS: usize = 32;
 
-/// Una card nello spazio della mesh.
+/// A card in mesh space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Card {
     pub center: Vec3,
-    /// Semi-estensioni lungo gli assi della card: x, y (nel piano), z (normale).
+    /// Half-extents along the axes of the card: x, y (in the plane), z (normal).
     pub extent: Vec3,
-    /// 0 −X, 1 +X, 2 −Y, 3 +Y, 4 −Z, 5 +Z: la direzione in cui la card guarda.
+    /// 0 −X, 1 +X, 2 −Y, 3 +Y, 4 −Z, 5 +Z: the direction the card looks in.
     pub direction: u8,
 }
 
 impl Card {
-    /// Gli assi della card nello spazio della mesh: x e y nel piano, z = normale uscente.
+    /// The axes of the card in mesh space: x and y in the plane, z = outgoing normal.
     pub fn axes(&self) -> [Vec3; 3] {
         direction_axes(self.direction)
     }
@@ -65,7 +65,7 @@ pub fn direction_axes(direction: u8) -> [Vec3; 3] {
 #[derive(Clone, Copy, Debug)]
 pub struct CardSettings {
     pub max_cards: usize,
-    /// "Generate as if two-sided": solo le card esterne (vegetazione).
+    /// "Generate as if two-sided": only the outer cards (vegetation).
     pub two_sided: bool,
 }
 
@@ -89,12 +89,12 @@ struct Grid {
     size: [u32; 3],
 }
 
-/// Base di una direzione: x, y nel piano della card, z verso l'interno della mesh.
+/// Basis of a direction: x, y in the plane of the card, z towards the inside of the mesh.
 struct Basis {
     x: usize,
     y: usize,
     axis: usize,
-    /// +1 se la direzione è positiva (la colonna parte dalla faccia massima).
+    /// +1 if the direction is positive (the column starts from the maximum face).
     positive: bool,
 }
 
@@ -113,7 +113,7 @@ impl Basis {
         grid.size[self.axis]
     }
 
-    /// Punto della griglia in coordinate della base (in voxel, z dall'esterno).
+    /// Point of the grid in basis coordinates (in voxels, z from the outside).
     fn point(&self, grid: &Grid, x: f32, y: f32, z: f32) -> Vec3 {
         let mut p = grid.min;
         p[self.x] += x * grid.voxel;
@@ -123,7 +123,7 @@ impl Basis {
         p
     }
 
-    /// Direzione dei raggi: verso l'interno della mesh.
+    /// Direction of the rays: towards the inside of the mesh.
     fn inward(&self) -> Vec3 {
         scale(unit(self.axis), if self.positive { -1.0 } else { 1.0 })
     }
@@ -139,7 +139,7 @@ fn normalized(v: Vec3) -> Vec3 {
     if len > 0.0 { scale(v, 1.0 / len) } else { [0.0, 0.0, 1.0] }
 }
 
-/// 32 direzioni stratificate e uniformi sull'emisfero di `n`, sempre le stesse.
+/// 32 stratified directions, uniform on the hemisphere of `n`, always the same.
 fn hemisphere(n: Vec3, i: u32) -> Vec3 {
     let u = ((i % 4) as f32 + 0.5) / 4.0;
     let v = ((i / 4) as f32 + 0.5) / 8.0;
@@ -152,7 +152,7 @@ fn hemisphere(n: Vec3, i: u32) -> Vec3 {
     add(add(scale(b1, sin_theta * phi.cos()), scale(b2, sin_theta * phi.sin())), scale(n, cos_theta))
 }
 
-/// Surfel di una direzione.
+/// Surfels of a direction.
 fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Vec<Surfel> {
     let basis = Basis::new(direction);
     let dir = basis.inward();
@@ -163,7 +163,7 @@ fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Ve
         .into_par_iter()
         .flat_map_iter(|column| {
             let (x, y) = (column % sx, column / sx);
-            // (cella z, min_ray_z, posizione, normale)
+            // (z cell, min_ray_z, position, normal)
             let mut samples: Vec<(u32, u32, Vec3, Vec3)> = Vec::new();
             for i in 0..RAYS_PER_COLUMN {
                 let jx = (i as f32 + 0.5) / RAYS_PER_COLUMN as f32;
@@ -206,8 +206,8 @@ fn surfels(bvh: &TriangleBvh, grid: &Grid, direction: u8, two_sided: bool) -> Ve
                     let mut hits = 0;
                     let mut back = 0;
                     for k in 0..32u32 {
-                        // Più di 6 raggi liberi: non può essere "dentro" (>80% di colpi).
-                        // La visibilità resta stimata sui raggi provati.
+                        // More than 6 free rays: it cannot be "inside" (>80% of hits).
+                        // Visibility stays estimated on the rays tried.
                         if k >= 8 && (k - hits) > 6 {
                             let tested = k;
                             hits = hits * 32 / tested.max(1);
@@ -277,10 +277,10 @@ fn build_cluster(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u3
     Some(Cluster { direction, min, max, weighted, members }).filter(|_| density > MIN_DENSITY / 3.0)
 }
 
-/// I cluster di un piano, uno per gruppo connesso di colonne (8-vicinato nel
-/// piano della card). Con un solo box per piano, in una mesh densa i surfel
-/// sparsi su tutto il piano davano una densità troppo bassa: nessuna card e
-/// superfici intere senza copertura (le pareti interne di Sponza).
+/// The clusters of a plane, one per connected group of columns (8-neighbourhood
+/// in the plane of the card). With a single box per plane, in a dense mesh the
+/// surfels scattered over the whole plane gave a density that was too low: no
+/// card and whole surfaces without coverage (the inner walls of Sponza).
 fn build_clusters(surfels: &[Surfel], assigned: &[bool], direction: u8, plane: u32) -> Vec<Cluster> {
     let mut columns: std::collections::HashMap<(u32, u32), Vec<usize>> = std::collections::HashMap::new();
     for (i, s) in surfels.iter().enumerate() {
@@ -344,7 +344,7 @@ fn min_coverage(plane: u32, size: [u32; 3]) -> f32 {
     15.0f32.min(0.5 * average_face_area)
 }
 
-/// Genera le card di una mesh. `None` se la mesh non ha triangoli.
+/// Generates the cards of a mesh. `None` if the mesh has no triangles.
 pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) -> Option<Vec<Card>> {
     if settings.max_cards == 0 {
         return Some(Vec::new());
@@ -354,14 +354,14 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         return None;
     }
     let bounds = bvh.bounds();
-    // Mai degeneri: `extent = max(extent + 1, 1)` unità della specifica.
+    // Never degenerate: `extent = max(extent + 1, 1)` units of the specification.
     let pad = super::units::spec(1.0);
     let size_world: Vec3 = bounds.extent().map(|e| (e + pad).max(pad));
     let center = scale(add(bounds.min, bounds.max), 0.5);
     let max_dim = size_world[0].max(size_world[1]).max(size_world[2]);
 
-    // Le mesh molto dense (vegetazione) superano quasi sempre il budget di
-    // surfel a 64 voxel e la specifica rifà tutto a 32: si parte già da lì.
+    // Very dense meshes (vegetation) almost always exceed the surfel budget at
+    // 64 voxels and the specification redoes everything at 32: we start from there.
     let mut max_voxels = if bvh.triangle_count() > 100_000 { DEFAULT_MAX_VOXELS / 2 } else { DEFAULT_MAX_VOXELS };
     let (grid, per_direction) = loop {
         let size_max = ((max_dim / TARGET_VOXEL + 0.5) as u32).clamp(1, max_voxels);
@@ -410,7 +410,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         clusters.push(found);
     }
 
-    // Limite di card: si toglie il cluster più piccolo in coda tra le direzioni.
+    // Card limit: the smallest cluster at the tail among the directions is removed.
     let limit = settings.max_cards.min(MAX_CARDS);
     while clusters.iter().map(Vec::len).sum::<usize>() > limit {
         let smallest = clusters
@@ -427,7 +427,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
     let mut cards = Vec::new();
     for cluster in clusters.into_iter().flatten() {
         let basis = Basis::new(cluster.direction);
-        // Nella base: mezzo voxel davanti al piano vicino e dietro il surfel più profondo.
+        // In the basis: half a voxel in front of the near plane and behind the deepest surfel.
         let lo = [cluster.min[0] as f32, cluster.min[1] as f32, cluster.min[2] as f32 - 0.5];
         let hi = [cluster.max[0] as f32 + 1.0, cluster.max[1] as f32 + 1.0, cluster.max[2] as f32 + 1.5];
         let a = basis.point(&grid, lo[0], lo[1], lo[2]);
@@ -438,7 +438,7 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
             min[i] = a[i].min(b[i]);
             max[i] = a[i].max(b[i]);
         }
-        // X/Y dentro i bounds della mesh; Z dentro i bounds più 10 unità.
+        // X/Y inside the mesh bounds; Z inside the bounds plus 10 units.
         for (axis, margin) in [(basis.x, 0.0), (basis.y, 0.0), (basis.axis, z_margin)] {
             min[axis] = min[axis].max(bounds.min[axis] - margin);
             max[axis] = max[axis].min(bounds.max[axis] + margin);
@@ -450,8 +450,8 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
         }
         let center = scale(add(min, max), 0.5);
         let half = scale(sub(max, min), 0.5);
-        // Gli assi della card sono quelli di `direction_axes`: y è l'asse Z (o Y
-        // per le card che guardano lungo Z), x l'altro asse del piano.
+        // The axes of the card are those of `direction_axes`: y is the Z axis (or Y
+        // for the cards that look along Z), x the other axis of the plane.
         let y_axis = if basis.axis == 2 { 1 } else { 2 };
         let x_axis = 3 - basis.axis - y_axis;
         cards.push(Card {
@@ -464,10 +464,10 @@ pub fn generate(positions: &[Vec3], indices: &[u32], settings: &CardSettings) ->
 }
 
 const MAGIC: &[u8; 4] = b"PCRD";
-/// Versione del formato delle card: cambia la chiave della cache.
+/// Format version of the cards: it changes the cache key.
 pub const FORMAT_VERSION: u32 = 3;
 
-/// Serializzazione delle card per la cache su disco.
+/// Serialization of the cards for the disk cache.
 pub fn to_bytes(cards: &[Card]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + cards.len() * 28);
     out.extend_from_slice(MAGIC);
@@ -508,7 +508,7 @@ pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Card>> {
 mod tests {
     use super::*;
 
-    /// Box chiuso con le facce verso l'esterno, centrato in `c` con semi-lati `h`.
+    /// Closed box with the faces towards the outside, centred in `c` with half-sides `h`.
     fn cuboid(c: Vec3, h: Vec3, positions: &mut Vec<Vec3>, indices: &mut Vec<u32>) {
         let base = positions.len() as u32;
         for z in [-1.0, 1.0] {
@@ -518,7 +518,7 @@ mod tests {
                 }
             }
         }
-        // Vertici: bit 0 = x, bit 1 = y, bit 2 = z.
+        // Vertices: bit 0 = x, bit 1 = y, bit 2 = z.
         let faces = [
             [0, 2, 3, 1], // -z
             [4, 5, 7, 6], // +z
@@ -540,14 +540,14 @@ mod tests {
         let mut directions: Vec<u8> = cards.iter().map(|c| c.direction).collect();
         directions.sort();
         assert_eq!(directions, vec![0, 1, 2, 3, 4, 5], "{cards:?}");
-        // La card +X copre tutta la faccia +X.
+        // The +X card covers the whole +X face.
         let px = cards.iter().find(|c| c.direction == 1).unwrap();
         assert!((px.extent[0] - 0.5).abs() < 0.11 && (px.extent[1] - 0.75).abs() < 0.11, "{px:?}");
     }
 
-    /// Copertura delle card su geometria vera, senza GPU. Le mesh si leggono da
-    /// `PATINA_MESHES` (per mesh: lunghezza del nome, vertici, indici, poi nome,
-    /// posizioni f32×3 e indici u32). Uso:
+    /// Coverage of the cards on real geometry, without GPU. The meshes are read from
+    /// `PATINA_MESHES` (per mesh: name length, vertices, indices, then name,
+    /// f32×3 positions and u32 indices). Usage:
     /// `cargo test -p oxide_render --no-default-features --release --lib card_coverage -- --ignored --nocapture`
     #[test]
     #[ignore = "needs a mesh file"]
@@ -569,7 +569,7 @@ mod tests {
             at += count * 4;
             meshes.push((label, positions, indices));
         }
-        // Per mesh: area totale, coperta, senza card rivolte, fuori dai box, e card.
+        // Per mesh: total area, covered, with no facing card, outside the boxes, and cards.
         let mut rows: Vec<(String, [f32; 4], usize, usize)> = meshes
             .par_iter()
             .map(|(label, positions, indices)| {
@@ -645,8 +645,8 @@ mod tests {
 
     #[test]
     fn room_gets_inner_cards() {
-        // Una stanza: pavimento e quattro pareti spesse, aperta in alto. Le
-        // facce interne delle pareti si vedono solo con card interne.
+        // A room: floor and four thick walls, open at the top. The inner
+        // faces of the walls are only seen with inner cards.
         let (mut p, mut i) = (Vec::new(), Vec::new());
         cuboid([0.0, -0.1, 0.0], [2.0, 0.1, 2.0], &mut p, &mut i);
         cuboid([-1.9, 1.0, 0.0], [0.1, 1.0, 2.0], &mut p, &mut i);

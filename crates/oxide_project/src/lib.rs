@@ -1,20 +1,20 @@
-//! Progetto e database degli asset di Oxide.
+//! Project and asset database of Oxide.
 //!
-//! Questo crate non dipende né da Bevy né da GPUI: lo usano la CLI, la build,
-//! l'editor (che legge il database direttamente) e il runtime (che legge solo
-//! il manifest dei processati).
+//! This crate depends on neither Bevy nor GPUI: it is used by the CLI, the build,
+//! the editor (which reads the database directly) and the runtime (which reads
+//! only the manifest of the processed assets).
 //!
-//! Struttura di un progetto:
+//! Layout of a project:
 //!
 //! ```text
-//! MioGioco/
-//!   <Nome>.oxideprj     configurazione del progetto (TOML)
+//! MyGame/
+//!   <Name>.oxideprj      project configuration (TOML)
 //!   Content/            sources (glTF, PNG, HDR…), and `.oxassets`: GUIDs and
 //!                       import settings of every asset (`registry`)
 //!   .oxide/             local cache, never in git
 //!     index.db          asset index: hashes, dependencies, search (SQLite)
-//!     imported/         processati indirizzati per contenuto + manifest.json
-//!   Build/              output del packaging
+//!     imported/         processed assets addressed by content + manifest.json
+//!   Build/              packaging output
 //! ```
 
 pub mod cvars;
@@ -36,6 +36,6 @@ pub use manifest::{Manifest, ManifestEntry};
 pub use registry::{AssetMeta, AssetRegistry, GltfSettings, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 pub use project::{BuildConfiguration, Project, ProjectConfig};
 
-/// Percorso di un asset relativo alla cartella `Content`, sempre con `/`.
-/// È anche il percorso logico con cui il gioco carica il processato.
+/// Path of an asset relative to the `Content` folder, always with `/`.
+/// It is also the logical path the game uses to load the processed asset.
 pub type ContentPath = String;

@@ -1,24 +1,24 @@
-//! La UI di gioco di Oxide: interfacce descritte da file del Content.
+//! Oxide's game UI: interfaces described by Content files.
 //!
-//! - **Documenti `.oxui`** (RON, modello in [`oxide_protocol::ui`]): alberi di
-//!   widget con layout flex e griglia, classi di stile, binding ai dati del
-//!   gioco e azioni. Si mettono in scena con [`UiRoot`]; si ricaricano a caldo.
-//! - **Temi `.oxtheme`**: colori, font, misure e classi di stile riusabili, con
-//!   gli stati hover/pressed/focus/disabled/checked.
-//! - **Stringhe `.oxloc`**: una tabella per lingua; la lingua è nelle
-//!   impostazioni del giocatore ([`GameSettings`]).
-//! - **Widget**: testo, immagine (anche 9-slice), bottone, toggle, slider,
-//!   barra di progresso, campo di testo, lista scorrevole (anche generata dai
-//!   dati), dropdown, schede, finestra, tasto rimappabile.
-//! - **Navigazione** con tastiera e gamepad tramite le azioni di input del
-//!   gameplay framework (contesto `ui`), focus e schermate impilate.
-//! - **Scala** per DPI e risoluzione ([`UiScaling`]); **UI nel mondo** sopra
-//!   le entità ([`UiWorldAnchor`]).
-//! - **Schermate standard** ([`screens`]): menu principale, pausa,
-//!   impostazioni, salvataggi, HUD.
+//! - **`.oxui` documents** (RON, model in [`oxide_protocol::ui`]): widget
+//!   trees with flex and grid layout, style classes, bindings to the game's
+//!   data and actions. They are staged with [`UiRoot`]; they hot-reload.
+//! - **`.oxtheme` themes**: reusable colours, fonts, measures and style classes, with
+//!   hover/pressed/focus/disabled/checked states.
+//! - **`.oxloc` strings**: one table per language; the language is in the
+//!   player's settings ([`GameSettings`]).
+//! - **Widgets**: text, image (also 9-slice), button, toggle, slider,
+//!   progress bar, text field, scrolling list (also generated from
+//!   data), dropdown, tabs, window, remappable key.
+//! - **Navigation** with keyboard and gamepad through the input actions of the
+//!   gameplay framework (`ui` context), focus and stacked screens.
+//! - **Scale** for DPI and resolution ([`UiScaling`]); **UI in the world** above
+//!   entities ([`UiWorldAnchor`]).
+//! - **Standard screens** ([`screens`]): main menu, pause,
+//!   settings, saves, HUD.
 //!
-//! È costruita su `bevy_ui` e `bevy_ui_widgets` (vedi `docs/ui.md`).
-//! `oxide_runtime` la aggiunge con la feature `ui`, attiva di default.
+//! It is built on `bevy_ui` and `bevy_ui_widgets` (see `docs/ui.md`).
+//! `oxide_runtime` adds it with the `ui` feature, on by default.
 
 pub mod actions;
 pub mod assets;
@@ -49,12 +49,12 @@ pub use root::{UiCommandsExt, UiRoot, UiRootState, UiScreen, UiTree, UiWidget};
 pub use settings::{GameSettings, GraphicsQuality, SettingsFile};
 pub use world::{UiScaling, UiWorldAnchor};
 
-/// Configurazione della UI.
+/// UI configuration.
 #[derive(Resource, Debug, Clone)]
 pub struct UiConfig {
-    /// Cartella delle tabelle di stringhe nel Content.
+    /// Folder of the string tables in the Content.
     pub locale_dir: String,
-    /// Tema dei documenti che non ne indicano uno.
+    /// Theme of documents that do not specify one.
     pub default_theme: String,
 }
 
@@ -64,18 +64,18 @@ impl Default for UiConfig {
     }
 }
 
-/// Gli insiemi di sistemi della UI, in `PostUpdate` prima del layout di `bevy_ui`.
+/// The UI system sets, in `PostUpdate` before `bevy_ui` layout.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum UiSystems {
-    /// Input di navigazione e azioni (in `Update`).
+    /// Navigation input and actions (in `Update`).
     Input,
-    /// Costruzione degli alberi dai documenti.
+    /// Construction of trees from documents.
     Build,
-    /// Binding, stati e stili.
+    /// Bindings, states and styles.
     Sync,
 }
 
-/// Tutta la UI.
+/// The whole UI.
 #[derive(Default)]
 pub struct OxideUiPlugin;
 
@@ -112,7 +112,7 @@ impl Plugin for OxideUiPlugin {
     }
 }
 
-/// Tutto quello che serve a un gioco.
+/// Everything a game needs.
 pub mod prelude {
     pub use crate::assets::UiAppExt;
     pub use crate::model::{UiAction, UiDocument, Widget, WidgetKind};

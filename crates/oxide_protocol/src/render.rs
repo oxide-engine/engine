@@ -1,22 +1,22 @@
-//! Rendering della scena dall'editor: stato per i pannelli Render Settings e
-//! Lights, bake delle reflection probe.
+//! Rendering of the scene from the editor: state for the Render Settings and
+//! Lights panels, reflection probe bake.
 //!
-//! I valori si modificano con i metodi generici dei componenti (BRP
-//! `world.mutate_components`): questi metodi danno solo ciò che serve a
-//! trovarli e le azioni che non sono un campo (bake).
+//! Values are changed with the generic component methods (BRP
+//! `world.mutate_components`): these methods only provide what is needed to
+//! find them and the actions that are not a field (bake).
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::RenderState`].
+    /// No parameters. Replies with [`super::RenderState`].
     pub const STATE: &str = "oxide.render.state";
-    /// [`super::BakeProbe`] → [`super::BakeStarted`]. Il bake dura qualche
-    /// frame; a lavoro finito il campo `cubemap` della probe punta al file e
-    /// [`super::RenderState::last_bake`] lo riporta.
+    /// [`super::BakeProbe`] → [`super::BakeStarted`]. The bake takes a few
+    /// frames; when it is done the probe's `cubemap` field points to the file and
+    /// [`super::RenderState::last_bake`] reports it.
     pub const BAKE_PROBE: &str = "oxide.render.bake_probe";
 }
 
-/// Percorso del componente delle impostazioni di rendering (per BRP e scene).
+/// Path of the rendering settings component (for BRP and scenes).
 pub const RENDER_SETTINGS: &str = "oxide_render::settings::RenderSettings";
 pub const REFLECTION_PROBE: &str = "oxide_render::probes::ReflectionProbe";
 pub const DECAL: &str = "oxide_render::decals::Decal";
@@ -32,9 +32,9 @@ pub struct BakeProbe {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BakeStarted {
-    /// Percorso nel Content della cubemap che il bake scriverà.
+    /// Path in the Content of the cubemap the bake will write.
     pub cubemap: String,
-    /// Dove sul disco, se il progetto è aperto in sviluppo.
+    /// Where on disk, if the project is open in development.
     pub file: Option<String>,
 }
 
@@ -51,12 +51,12 @@ pub struct LightRow {
     pub entity: u64,
     pub name: String,
     pub kind: LightKind,
-    /// Lux per le direzionali, lumen per le altre.
+    /// Lux for directional lights, lumens for the others.
     pub intensity: f32,
     /// sRGB, 0..1.
     pub color: [f32; 3],
     pub shadows: bool,
-    /// Scelta come sole del cielo fisico.
+    /// Chosen as the sun of the physical sky.
     pub sun: bool,
 }
 
@@ -64,7 +64,7 @@ pub struct LightRow {
 pub struct CameraRow {
     pub entity: u64,
     pub name: String,
-    /// Ha impostazioni di rendering sue.
+    /// Has rendering settings of its own.
     pub own_settings: bool,
     pub active: bool,
 }
@@ -83,12 +83,12 @@ pub struct ProbeBakeStatus {
     pub error: Option<String>,
 }
 
-/// Cosa c'è nella scena per il rendering.
+/// What is in the scene for rendering.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct RenderState {
-    /// L'entità con le impostazioni globali (senza camera), se c'è.
+    /// The entity with the global settings (without a camera), if there is one.
     pub global_settings: Option<u64>,
-    /// Le camere 3D del gioco (non quelle dell'editor né quelle interne).
+    /// The game's 3D cameras (not the editor's nor the internal ones).
     pub cameras: Vec<CameraRow>,
     pub lights: Vec<LightRow>,
     pub probes: Vec<EntityRow>,

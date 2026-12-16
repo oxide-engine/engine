@@ -1,4 +1,4 @@
-//! The virtual stage of the Live module (`docs/live.md`, "Palco virtuale"):
+//! The virtual stage of the Live module (`docs/live.md`, "Virtual stage"):
 //! DMX fixtures with Art-Net/sACN, projectors, screens and simulated lasers
 //! with their safety. Everything here needs the `live` feature of
 //! `oxide_runtime` (crate `oxide_live`).

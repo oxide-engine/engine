@@ -1,5 +1,5 @@
-//! I metodi `oxide.terrain.*`, il salvataggio dei terreni nel Content e la
-//! loro copia di recupero.
+//! The `oxide.terrain.*` methods, the saving of terrains in the Content and their
+//! recovery copy.
 
 use crate::core::TerrainData;
 use crate::core::heightmap::Heightmap;
@@ -17,7 +17,7 @@ use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_para
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// La cartella `Content` del progetto. Senza (gioco distribuito) non si salva.
+/// The project's `Content` folder. Without it (shipped game) nothing is saved.
 #[derive(Resource, Clone)]
 pub struct TerrainContent(pub PathBuf);
 
@@ -39,7 +39,7 @@ fn reply<T: serde::Serialize>(value: T) -> BrpResult {
     serde_json::to_value(value).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Durante il Play le modifiche sparirebbero allo Stop.
+/// During Play the edits would vanish at Stop.
 fn editing(world: &World) -> Result<(), bevy::remote::BrpError> {
     match world.get_resource::<EditorState>() {
         Some(state) if state.playing => Err(invalid_params("stop playing to edit the terrain")),
@@ -86,8 +86,8 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     reply(EntityId { entity: entity.to_bits() })
 }
 
-/// Un terreno nuovo; restituisce il nome del suo file, che si scrive quando si
-/// salva il livello.
+/// A new terrain; returns the name of its file, which is written when the
+/// level is saved.
 pub fn new_asset(world: &mut World, request: &CreateTerrain) -> Result<String, String> {
     let mut def = request.def.clone().unwrap_or_default();
     let mut data = None;
@@ -146,13 +146,13 @@ fn set(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     reply(replace(state, def, data, "Terrain Settings"))
 }
 
-/// Ciò che è dipinto segue i layer tolti e le piante tolte o rinominate.
+/// What is painted follows the removed layers and the removed or renamed plants.
 fn follow(state: &TerrainState, def: &TerrainDef) -> Option<TerrainData> {
     let (old, new) = (&state.def().layers, &def.layers);
-    // Quale manca: il primo che non corrisponde più.
+    // Which one is missing: the first that no longer matches.
     let layer = (0..old.len()).find(|&i| new.get(i) != old.get(i)).filter(|_| new.len() + 1 == old.len());
     let (old, new) = (&state.def().foliage, &def.foliage);
-    // Stesso posto, altro nome: è la stessa pianta.
+    // Same place, other name: it is the same plant.
     let renamed = |name: &String| {
         let i = old.iter().position(|kind| kind.name == *name).filter(|_| new.len() == old.len())?;
         Some(new[i].name.clone())
@@ -259,9 +259,9 @@ fn scatter(In(params): In<Option<Value>>, ground: TerrainQuery) -> BrpResult {
 }
 
 // ---------------------------------------------------------------------------
-// Salvataggio
+// Saving
 
-/// I terreni modificati che il livello usa.
+/// The modified terrains that the level uses.
 fn modified(world: &mut World) -> Vec<String> {
     let mut scene = world.query::<&Terrain>();
     let mut paths: Vec<String> = scene.iter(world).map(|terrain| normalize(&terrain.asset)).collect();
@@ -279,17 +279,17 @@ fn write(directory: &Path, files: &crate::store::TerrainFiles) -> Result<(), Str
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Prima accanto, poi al suo posto: un'interruzione non lascia mezzo file.
+        // First next to it, then in its place: an interruption does not leave half a file.
         let partial = path.with_extension("partial");
         std::fs::write(&partial, bytes)?;
         std::fs::rename(&partial, path)
     };
-    // Prima i dati: chi vede la definizione trova anche loro.
+    // First the data: whoever sees the definition finds it too.
     put(&data, &files.data).map_err(|err| format!("{}: {err}", data.display()))?;
     put(&path, files.definition.as_bytes()).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// Scrive nel Content i terreni modificati del livello. Si chiama salvando la scena.
+/// Writes the modified terrains of the level into the Content. Called when saving the scene.
 pub fn save(world: &mut World) -> Result<(), String> {
     let Some(content) = world.get_resource::<TerrainContent>().cloned() else { return Ok(()) };
     let paths = modified(world);
@@ -310,19 +310,19 @@ pub fn save(world: &mut World) -> Result<(), String> {
     Ok(())
 }
 
-/// Dove si tiene la copia dei terreni non salvati, per quando il gioco riparte.
+/// Where the copy of the unsaved terrains is kept, for when the game restarts.
 fn recovery(world: &World) -> Option<PathBuf> {
     Some(world.get_resource::<TerrainContent>()?.0.parent()?.join(".oxide/recovery/terrain"))
 }
 
-/// Copia fuori dal Content i terreni modificati: il gioco che riparte (dopo
-/// una compilazione o un errore) li riprende con [`recover`]. Con `wait` torna
-/// solo quando i file ci sono.
+/// Copies the modified terrains out of the Content: the game that restarts (after
+/// a build or an error) picks them up with [`recover`]. With `wait` it returns
+/// only when the files are there.
 pub fn keep_copy(world: &mut World, wait: bool) {
     let Some(directory) = recovery(world) else { return };
     let paths = modified(world);
     let mut terrains = world.resource_mut::<Terrains>();
-    // Le copie di terreni intanto salvati o tolti non servono più.
+    // The copies of terrains saved or removed in the meantime are no longer needed.
     let kept: Vec<PathBuf> = paths.iter().map(|path| directory.join(path)).collect();
     for old in copies(&directory) {
         if !kept.contains(&old) {
@@ -363,7 +363,7 @@ fn copies(directory: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Riprende i terreni della copia di recupero.
+/// Picks up the terrains of the recovery copy.
 pub fn recover(world: &mut World) {
     let Some(directory) = recovery(world) else { return };
     for file in copies(&directory) {
@@ -384,7 +384,7 @@ pub fn recover(world: &mut World) {
     }
 }
 
-/// Si apre un altro livello: le modifiche non salvate si perdono, come per le entità.
+/// Another level is opened: the unsaved edits are lost, as for entities.
 pub fn forget(world: &mut World) {
     if let Some(directory) = recovery(world) {
         let _ = std::fs::remove_dir_all(directory);
@@ -392,7 +392,7 @@ pub fn forget(world: &mut World) {
     world.resource_mut::<Terrains>().clear();
 }
 
-/// I terreni com'erano al Play.
+/// The terrains as they were at Play.
 #[derive(Resource)]
 struct BeforePlay(Vec<Saved>);
 

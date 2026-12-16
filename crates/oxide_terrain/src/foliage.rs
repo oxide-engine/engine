@@ -1,14 +1,14 @@
-//! La vegetazione nella scena.
+//! Vegetation in the scene.
 //!
-//! Le piante stanno a blocchi ([`CELL`] metri di lato): attorno alla camera si
-//! preparano quelli che mancano, i più vicini per primi e pochi per frame; chi
-//! resta indietro si toglie. Ogni pezzo della mesh di una pianta è un gruppo di
-//! istanze di Facet, quindi decine di migliaia di piante costano poche entità.
+//! Plants sit in blocks ([`CELL`] metres per side): around the camera the
+//! missing ones are prepared, the nearest first and a few per frame; those
+//! left behind are removed. Every piece of a plant's mesh is a group of
+//! Facet instances, so tens of thousands of plants cost few entities.
 //!
-//! La mesh arriva da una copia nascosta del glTF: così materiali, geometria
-//! virtualizzata e reimport funzionano come per gli altri oggetti. I pezzi
-//! senza geometria virtualizzata si convertono al volo; quelli con un materiale
-//! a grafo, che Facet non disegna, diventano mesh normali.
+//! The mesh comes from a hidden copy of the glTF: so materials, virtualized
+//! geometry and reimport work as for the other objects. Pieces
+//! without virtualized geometry are converted on the fly; those with a graph
+//! material, which Facet does not draw, become normal meshes.
 
 use crate::core::data::PaintedPlant;
 use crate::core::foliage::{CELL, cell_of, grow, grow_distance, transform};
@@ -28,14 +28,14 @@ use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d,
 use oxide_render::material_graph::GraphMaterial;
 use std::sync::Arc;
 
-/// Piante preparate in un frame, circa.
+/// Plants prepared in one frame, about.
 const PLANTS_PER_FRAME: f32 = 24_000.0;
-/// Piante come mesh normali in un blocco, al massimo.
+/// Plants as normal meshes in a block, at most.
 const MAX_PLAIN: usize = 2_000;
-/// Quanto si aspetta la geometria virtualizzata di una mesh, in secondi.
+/// How long the virtualized geometry of a mesh is waited for, in seconds.
 const FACET_WAIT: f32 = 20.0;
 
-/// Come il gioco chiama un file del Content (dopo un reimport cambia nome).
+/// What the game calls a Content file (after a reimport it changes name).
 #[derive(Resource, Clone)]
 pub struct AssetPaths(pub Arc<dyn Fn(&str) -> String + Send + Sync>);
 
@@ -51,13 +51,13 @@ struct Part {
     geometry: Geometry,
 }
 
-/// La copia nascosta di un glTF, da cui si prendono i pezzi.
+/// The hidden copy of a glTF, from which the pieces are taken.
 struct Loading {
     root: Entity,
     ready: bool,
     since: f32,
     converting: HashMap<Entity, Task<Option<FacetAsset>>>,
-    /// `None`: la mesh non si può virtualizzare.
+    /// `None`: the mesh cannot be virtualized.
     converted: HashMap<Entity, Option<Handle<FacetAsset>>>,
 }
 
@@ -78,14 +78,14 @@ struct CellKey {
 
 #[derive(Default)]
 struct Cell {
-    /// Un'entità per pezzo della mesh.
+    /// One entity per piece of the mesh.
     parts: Vec<Entity>,
     plants: usize,
-    /// Da rifare: il terreno o le piante sotto sono cambiati.
+    /// To redo: the terrain or the plants under it changed.
     stale: bool,
 }
 
-/// Le piante dipinte di un terreno, per tipo e per blocco.
+/// The painted plants of a terrain, by type and by block.
 #[derive(Default)]
 struct Painted {
     path: String,
@@ -123,13 +123,13 @@ pub struct Foliage {
 }
 
 impl Foliage {
-    /// Piante presenti adesso attorno alla camera.
+    /// Plants present now around the camera.
     pub fn plants(&self, terrain: Entity) -> usize {
         self.cells.iter().filter(|(key, _)| key.terrain == terrain).map(|(_, cell)| cell.plants).sum()
     }
 
-    /// Il file è cambiato: la mesh si riprende da capo, e le piante con lei.
-    /// `false` se nessuna pianta lo usa.
+    /// The file changed: the mesh is taken again from scratch, and the plants with it.
+    /// `false` if no plant uses it.
     pub fn reload(&mut self, path: &str) -> bool {
         self.prototypes.remove(&normalize(path)).is_some()
     }
@@ -173,7 +173,7 @@ type PartData<'a> = (
     Option<&'a GraphMaterial>,
 );
 
-/// Carica le mesh che servono e ne ricava i pezzi da disegnare.
+/// Loads the meshes that are needed and derives the pieces to draw from them.
 #[allow(clippy::too_many_arguments)]
 fn update_prototypes(
     mut commands: Commands,
@@ -198,7 +198,7 @@ fn update_prototypes(
         }
     }
     foliage.prototypes.retain(|path, _| used.contains(path));
-    // Copie rimaste da file tolti o ricaricati.
+    // Copies left from removed or reloaded files.
     for root in &roots {
         if !foliage.prototypes.values().any(|p| matches!(p, Prototype::Loading(loading) if loading.root == root)) {
             commands.entity(root).try_despawn();
@@ -243,7 +243,7 @@ fn update_prototypes(
                 continue;
             };
             if virtualized && recent {
-                // Facet sta per prendere il posto di questa mesh.
+                // Facet is about to take the place of this mesh.
                 waiting = true;
                 continue;
             }
@@ -276,7 +276,7 @@ fn update_prototypes(
     }
 }
 
-/// La geometria virtualizzata di una mesh che non l'ha dall'import.
+/// The virtualized geometry of a mesh that does not have it from the import.
 fn convert(mesh: &Mesh) -> Option<FacetAsset> {
     use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
@@ -322,7 +322,7 @@ fn update_cells(
     let Some(camera) = active.map(|(_, at)| at.translation()) else { return };
     let state_of = |entity: Entity| terrains.get(&scene.get(entity).ok()?.1.asset);
 
-    // Ciò che è cambiato dall'ultimo frame.
+    // What changed since the last frame.
     let mut known: HashSet<Entity> = HashSet::default();
     for (entity, terrain, at, _) in &scene {
         let Some(state) = terrains.get(&terrain.asset) else { continue };
@@ -341,7 +341,7 @@ fn update_cells(
             cells.iter_mut().filter(|(key, _)| key.terrain == entity).for_each(|(_, cell)| cell.stale = true);
         }
         if let Some(rect) = [current.heights, current.weights].into_iter().flatten().reduce(|a, b| a.union(b)) {
-            // Un campione in più: la normale guarda anche i vicini.
+            // One more sample: the normal also looks at the neighbours.
             let min = cell_of(state.scale().to_local(rect.min.as_vec2() - 1.0));
             let max = cell_of(state.scale().to_local(rect.max.as_vec2() + 1.0));
             for (key, cell) in cells.iter_mut() {
@@ -351,7 +351,7 @@ fn update_cells(
     }
     painted.retain(|entity, _| known.contains(entity));
 
-    // I blocchi che servono attorno alla camera.
+    // The blocks that are needed around the camera.
     let mut wanted: HashMap<CellKey, f32> = HashMap::default();
     for (entity, terrain, at, visible) in &scene {
         let (Some(state), Some(own)) = (terrains.get(&terrain.asset), painted.get(&entity)) else { continue };
@@ -401,7 +401,7 @@ fn update_cells(
         keep
     });
 
-    // I più vicini per primi, finché il frame ha posto.
+    // The nearest first, while the frame has room.
     let mut missing: Vec<(CellKey, f32)> = wanted.into_iter().filter(|(key, _)| cells.get(key).is_none_or(|cell| cell.stale)).collect();
     if missing.is_empty() {
         return;
@@ -457,8 +457,8 @@ fn update_cells(
                 cast_shadows: kind.cast_shadows,
                 wind: kind.wind.max(0.0),
             };
-            // Con soli pezzi Facet le entità di prima si riusano: il blocco non
-            // sparisce nemmeno per un frame mentre si modifica il terreno.
+            // With only Facet pieces the previous entities are reused: the block does not
+            // disappear even for a frame while the terrain is edited.
             let reused = if parts.iter().all(|p| matches!(p.geometry, Geometry::Facet { .. })) { old.next() } else { None };
             let entity = reused.unwrap_or_else(|| commands.spawn(EditorOnly).id());
             commands.entity(entity).try_insert(instances);
@@ -470,7 +470,7 @@ fn update_cells(
     }
 }
 
-/// Le piante di un blocco come mesh normali, per i materiali a grafo.
+/// The plants of a block as normal meshes, for graph materials.
 fn spawn_plain(commands: &mut Commands, part: &Part, plants: &[(Affine3A, f32)], shadows: bool) -> Entity {
     let root = commands.spawn((EditorOnly, Transform::default(), Visibility::default())).id();
     let Geometry::Plain { mesh, material, graph } = &part.geometry else { return root };

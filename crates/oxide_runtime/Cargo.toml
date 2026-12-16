@@ -7,42 +7,42 @@ publish.workspace = true
 
 [features]
 default = ["physics", "gameplay", "render", "audio", "ui", "animation", "tarsia", "terrain"]
-# Fisica (crate oxide_physics, motore Rapier). Vedi docs/physics.md.
+# Physics (crate oxide_physics, Rapier engine). See docs/physics.md.
 physics = ["dep:oxide_physics", "oxide_animation?/physics"]
-# Gameplay framework (crate oxide_gameplay): input, stati, salvataggi, navmesh,
-# AI. Richiede la fisica (la navmesh nasce dai collider). Vedi
+# Gameplay framework (crate oxide_gameplay): input, states, saves, navmesh,
+# AI. Requires physics (the navmesh is built from the colliders). See
 # docs/gameplay-framework.md.
 gameplay = ["physics", "dep:oxide_gameplay"]
-# Renderer di Oxide (crate oxide_render): Facet, Patina e i visualizer del viewport.
-# Vedi docs/patina-plan.md.
+# Oxide's renderer (crate oxide_render): Facet, Patina and the viewport visualizers.
+# See docs/patina-plan.md.
 render = ["dep:oxide_render"]
-# Audio (crate oxide_audio, motore kira): emitter spaziali, mixer a bus,
-# effetti. Sostituisce l'audio di Bevy (rodio). Vedi docs/audio.md.
+# Audio (crate oxide_audio, kira engine): spatial emitters, bus mixer,
+# effects. Replaces Bevy's audio (rodio). See docs/audio.md.
 audio = ["dep:oxide_audio"]
-# UI di gioco (crate oxide_ui, su bevy_ui): documenti `.oxui` nel Content,
-# temi, stringhe per lingua, schermate standard, impostazioni del giocatore.
-# Richiede il gameplay framework (azioni di input, stati, salvataggi). Vedi
+# Game UI (crate oxide_ui, on bevy_ui): `.oxui` documents in the Content,
+# themes, strings per language, standard screens, player settings.
+# Requires the gameplay framework (input actions, states, saves). See
 # docs/ui.md.
 ui = ["gameplay", "dep:oxide_ui"]
-# Animazione (crate oxide_animation): macchine a stati `.oxanim`, blend space,
-# layer, root motion, eventi, IK, retarget, anteprima dell'editor. Vedi
+# Animation (crate oxide_animation): `.oxanim` state machines, blend spaces,
+# layers, root motion, events, IK, retargeting, editor preview. See
 # docs/animation.md.
 animation = ["dep:oxide_animation"]
-# Linguaggio di gameplay Tarsia (`.ox`): compiler, VM, hot-reload.
+# Tarsia gameplay language (`.ox`): compiler, VM, hot-reload.
 tarsia = ["dep:oxide_tarsia"]
-# Terreno e vegetazione (crate oxide_terrain). Collisioni dalla fisica,
-# disegno dal renderer. Vedi docs/terrain.md.
+# Terrain and vegetation (crate oxide_terrain). Collisions from physics,
+# drawing from the renderer. See docs/terrain.md.
 terrain = ["physics", "render", "dep:oxide_terrain"]
 # Live module (docs/live.md): MIDI and OSC input, MIDI learn and the
 # runtime of the Tarsia patches (signals and binds every frame). Audio
 # analysis, clock, music player and `level.open` work without it.
 live = ["audio", "tarsia", "dep:oxide_live"]
-# Hotpatching dei sistemi con `subsecond` (richiede la CLI `dx` di Dioxus).
-# Vedi docs/gameplay.md.
+# Hotpatching of systems with `subsecond` (requires Dioxus's `dx` CLI).
+# See docs/gameplay.md.
 hotpatching = ["bevy/hotpatching"]
-# Tracy: zone di CPU di Bevy e dei sistemi, da vedere nel profiler Tracy
-# collegato al gioco. L'editor la accende con "Enable Tracy" (Editor
-# Preferences › Game) o `game.tracy`. Vedi docs/profiler.md.
+# Tracy: CPU zones of Bevy and of the systems, to see in the Tracy profiler
+# attached to the game. The editor turns it on with "Enable Tracy" (Editor
+# Preferences › Game) or `game.tracy`. See docs/profiler.md.
 tracy = ["bevy/trace_tracy"]
 
 [dependencies]
@@ -53,9 +53,9 @@ oxide_protocol.workspace = true
 oxide_remote.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Stessa versione usata da bevy_world_serialization per le scene.
+# Same version used by bevy_world_serialization for scenes.
 ron = "0.12"
-# PNG delle miniature degli asset (stessa versione di Bevy).
+# PNGs of the asset thumbnails (same version as Bevy).
 png = "0.18"
 oxide_project.workspace = true
 oxide_cvar.workspace = true
@@ -71,5 +71,5 @@ anyhow.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
-# Per scrivere [cvars] nei test delle console variables.
+# To write [cvars] in the console variables tests.
 toml = "0.9"

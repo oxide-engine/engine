@@ -1,18 +1,18 @@
-//! Gruppi di scalabilità `sg.*`: un livello (Low, Medium, High, Epic, o 0..3)
-//! che scrive insieme più `r.*` con sorgente "scalabilità" (vedi
+//! Scalability groups `sg.*`: a level (Low, Medium, High, Epic, or 0..3)
+//! that writes several `r.*` together with the "scalability" source (see
 //! `docs/console-variables.md`).
 //!
-//! - Il livello di ogni gruppo sceglie una colonna di [`TABLE`].
-//! - Epic sono i default: il gruppo toglie i suoi valori invece di scriverli,
-//!   così valgono di nuovo il default o il valore del progetto.
-//! - `sg.overall` imposta tutti i gruppi, sempre con sorgente "scalabilità": un
-//!   gruppo impostato a mano (file utente, riga di comando, sessione) resta.
-//! - Una `r.*` impostata a mano vince sul gruppo per la priorità delle sorgenti.
+//! - The level of each group picks a column of [`TABLE`].
+//! - Epic is the defaults: the group removes its values instead of writing them,
+//!   so the default or the project's value applies again.
+//! - `sg.overall` sets all the groups, always with the "scalability" source: a
+//!   group set by hand (user file, command line, session) stays.
+//! - An `r.*` set by hand wins over the group by the priority of the sources.
 
 use bevy::prelude::*;
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRegistry, CvarSource, reset_cvar, set_cvar};
 
-/// Il livello di un gruppo. Epic sono i default del motore.
+/// The level of a group. Epic is the engine defaults.
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[reflect(Default, Clone)]
 pub enum ScalabilityLevel {
@@ -36,7 +36,7 @@ impl ScalabilityLevel {
     }
 }
 
-/// I livelli dei gruppi, registrati come `sg.*`.
+/// The levels of the groups, registered as `sg.*`.
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default, Clone)]
 pub struct ScalabilityGroups {
@@ -52,7 +52,7 @@ pub struct ScalabilityGroups {
     pub gi: ScalabilityLevel,
 }
 
-/// I gruppi che scrivono variabili (`sg.overall` scrive i gruppi).
+/// The groups that write variables (`sg.overall` writes the groups).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Shadows,
@@ -83,9 +83,9 @@ impl Group {
     }
 }
 
-/// I valori di ogni livello: Low, Medium, High, Epic. Low e Medium vengono
-/// dalla qualità della vista dell'editor (`editor_quality` in `oxide_runtime`);
-/// Epic sono i default (lo verifica un test).
+/// The values of each level: Low, Medium, High, Epic. Low and Medium come
+/// from the quality of the editor view (`editor_quality` in `oxide_runtime`);
+/// Epic is the defaults (a test checks it).
 pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Shadows, "r.shadows.directional_map_size", ["512", "1024", "2048", "2048"]),
     (Group::Shadows, "r.shadows.point_map_size", ["256", "512", "512", "1024"]),
@@ -108,8 +108,8 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(PreUpdate, apply_groups);
 }
 
-/// Porta i livelli cambiati nelle variabili. Si parte da Epic: all'avvio non
-/// si scrive niente finché un gruppo non scende.
+/// Brings the changed levels into the variables. It starts from Epic: at start nothing
+/// is written until a group goes down.
 pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
     let Some(groups) = world.get_resource::<ScalabilityGroups>().cloned() else {
         return;
@@ -128,7 +128,7 @@ pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
             }
         }
     }
-    // I gruppi dopo `sg.overall`, che può averli appena cambiati.
+    // The groups after `sg.overall`, which may have just changed them.
     let groups = world.resource::<ScalabilityGroups>().clone();
     for group in Group::ALL {
         let level = group.level(&groups);
@@ -139,10 +139,10 @@ pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
     *applied = groups;
 }
 
-/// Scrive (o a Epic toglie) le variabili di un gruppo.
+/// Writes (or at Epic removes) the variables of a group.
 fn apply_group(world: &mut World, group: Group, level: ScalabilityLevel) {
     for (_, name, values) in TABLE.iter().filter(|(owner, ..)| *owner == group) {
-        // Le variabili di Patina esistono solo con il suo plugin.
+        // Patina's variables exist only with its plugin.
         if !world.resource::<CvarRegistry>().contains(name) {
             continue;
         }
@@ -187,8 +187,8 @@ mod tests {
         }
     }
 
-    /// Ogni variabile della tabella esiste e accetta i valori di ogni livello
-    /// senza portarli nei limiti.
+    /// Every variable of the table exists and accepts the values of every level
+    /// without bringing them within the limits.
     #[test]
     fn every_level_is_valid() {
         let mut app = app();
@@ -200,7 +200,7 @@ mod tests {
         }
     }
 
-    /// Epic sono i default, campo per campo.
+    /// Epic is the defaults, field by field.
     #[test]
     fn epic_is_the_default() {
         let app = app();
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(scalability.clouds.max_steps, 24);
         assert!(!scalability.clouds.shadows);
         assert_eq!(scalability.height_fog.max_steps, 12);
-        // Gli altri gruppi non si toccano.
+        // The other groups are not touched.
         assert_eq!(scalability.shadows, RenderScalability::default().shadows);
         assert_eq!(info(&app, "r.clouds.max_steps").source, CvarSource::Scalability);
     }
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn values_set_by_hand_win() {
         let mut app = app();
-        // Una r.* e un gruppo impostati a mano restano quando cambia sg.overall.
+        // An r.* and a group set by hand stay when sg.overall changes.
         set_cvar(app.world_mut(), "r.clouds.max_steps", "200", CvarSource::Runtime).unwrap();
         set_cvar(app.world_mut(), "sg.shadows", "High", CvarSource::User).unwrap();
         set_cvar(app.world_mut(), "sg.overall", "Low", CvarSource::Runtime).unwrap();
@@ -271,7 +271,7 @@ mod tests {
         assert!(!scalability.clouds.shadows);
         assert_eq!(scalability.shadows.directional_map_size, 2048);
         assert_eq!(info(&app, "sg.shadows").value.as_deref(), Some("High"));
-        // Il valore del progetto torna a valere a Epic.
+        // The project's value applies again at Epic.
         set_cvar(app.world_mut(), "r.height_fog.max_steps", "100", CvarSource::Project).unwrap();
         assert_eq!(app.world().resource::<RenderScalability>().height_fog.max_steps, 12);
         set_cvar(app.world_mut(), "sg.overall", "Epic", CvarSource::Runtime).unwrap();

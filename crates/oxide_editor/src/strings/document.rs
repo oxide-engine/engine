@@ -1,7 +1,7 @@
-//! Le string table di una cartella (`ui/locale/*.oxloc`) come un documento
-//! solo: una tabella per lingua, con annulla e salvataggio di tutte insieme.
-//! Rinominare una chiave si ricorda fino al salvataggio, quando si aggiornano
-//! anche i file che la usano.
+//! The string tables of a folder (`ui/locale/*.oxloc`) as a single
+//! document: one table per language, with undo and saving of all together.
+//! A key rename is remembered until saving, when the files that use
+//! it are updated too.
 
 use oxide_protocol::ui::StringTable;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -10,31 +10,31 @@ use std::sync::OnceLock;
 
 const MAX_UNDO: usize = 200;
 
-/// Il commento in testa a una tabella nuova.
+/// The comment at the top of a new table.
 const NEW_HEADER: &str = "// The game texts in one language: keys are the same in every language.\n";
 
-/// La lingua di riserva: un testo che manca si cerca qui.
+/// The fallback language: a missing text is looked up here.
 pub const FALLBACK: &str = "en";
 
 #[derive(Clone, Debug, PartialEq, Default)]
 struct State {
-    /// La prima è la lingua di riserva, le altre in ordine di codice.
+    /// The first is the fallback language, the others in code order.
     tables: Vec<StringTable>,
-    /// Le chiavi rinominate dall'ultimo salvataggio (vecchia → nuova).
+    /// The keys renamed since the last save (old → new).
     renames: Vec<(String, String)>,
 }
 
-/// Il file di una lingua.
+/// The file of a language.
 #[derive(Clone, Debug)]
 struct LangFile {
-    /// Percorso nel Content.
+    /// Path in the Content.
     path: String,
-    /// Il testo com'è su disco; `None` per una lingua aggiunta e non ancora salvata.
+    /// The text as it is on disk; `None` for a language that was added and not yet saved.
     saved_text: Option<String>,
 }
 
 pub struct Document {
-    /// La cartella delle tabelle nel Content (`ui/locale`).
+    /// The folder of the tables in the Content (`ui/locale`).
     pub folder: String,
     content: PathBuf,
     files: HashMap<String, LangFile>,
@@ -42,11 +42,11 @@ pub struct Document {
     saved: State,
     undo: Vec<State>,
     redo: Vec<State>,
-    /// I file che non si leggono: restano fuori e non si toccano.
+    /// The files that cannot be read: they stay out and are not touched.
     pub errors: Vec<String>,
 }
 
-/// Le tabelle standard di Oxide, incorporate: menu, impostazioni, salvataggi.
+/// Oxide's standard tables, built in: menu, settings, saves.
 pub fn builtin() -> &'static BTreeMap<String, StringTable> {
     static TABLES: OnceLock<BTreeMap<String, StringTable>> = OnceLock::new();
     TABLES.get_or_init(|| {
@@ -58,7 +58,7 @@ pub fn builtin() -> &'static BTreeMap<String, StringTable> {
     })
 }
 
-/// Una chiave valida: lettere, cifre, `_`, `-` e `.` fra le parti.
+/// A valid key: letters, digits, `_`, `-` and `.` between parts.
 pub fn valid_key(key: &str) -> bool {
     !key.is_empty()
         && !key.starts_with('.')
@@ -67,7 +67,7 @@ pub fn valid_key(key: &str) -> bool {
         && key.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-/// Un codice di lingua: `it`, `pt-BR`, `zh-Hans`.
+/// A language code: `it`, `pt-BR`, `zh-Hans`.
 pub fn valid_language(code: &str) -> bool {
     let mut parts = code.split('-');
     let first = parts.next().unwrap_or_default();
@@ -76,7 +76,7 @@ pub fn valid_language(code: &str) -> bool {
         && parts.all(|part| (2..=4).contains(&part.len()) && part.chars().all(|c| c.is_ascii_alphanumeric()))
 }
 
-/// I commenti in testa al file: restano quando si riscrive.
+/// The comments at the top of the file: they stay when it is rewritten.
 fn header(text: &str) -> &str {
     let end = text.split_inclusive('\n').take_while(|line| line.trim_start().starts_with("//") || line.trim().is_empty()).map(str::len).sum();
     &text[..end]
@@ -87,7 +87,7 @@ fn order(tables: &mut [StringTable]) {
 }
 
 impl Document {
-    /// Le tabelle della cartella di `path` (un `.oxloc` nel Content).
+    /// The tables of the folder of `path` (an `.oxloc` in the Content).
     pub fn open(path: &str, content: &Path) -> anyhow::Result<Self> {
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
         let dir = content.join(&folder);
@@ -140,7 +140,7 @@ impl Document {
         self.now.tables.iter().find(|table| table.language == language)
     }
 
-    /// Il file di una lingua nel Content.
+    /// The file of a language in the Content.
     pub fn file_of(&self, language: &str) -> String {
         self.files.get(language).map_or_else(
             || if self.folder.is_empty() { format!("{language}.oxloc") } else { format!("{}/{language}.oxloc", self.folder) },
@@ -148,7 +148,7 @@ impl Document {
         )
     }
 
-    /// Le chiavi scritte in almeno una tabella del progetto.
+    /// The keys written in at least one table of the project.
     pub fn keys(&self) -> BTreeSet<String> {
         self.now.tables.iter().flat_map(|table| table.strings.keys().cloned()).collect()
     }
@@ -157,8 +157,8 @@ impl Document {
         self.table(language).and_then(|table| table.strings.get(key)).map(String::as_str)
     }
 
-    /// Il testo che il gioco mostrerebbe in questa lingua senza la tabella
-    /// del progetto: quello standard di Oxide.
+    /// The text the game would show in this language without the project's
+    /// table: Oxide's standard one.
     pub fn inherited(key: &str, language: &str) -> Option<&'static str> {
         builtin().get(language).and_then(|table| table.strings.get(key)).map(String::as_str)
     }
@@ -179,7 +179,7 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    /// Una modifica con il suo passo di annulla, se ha cambiato qualcosa.
+    /// An edit with its undo step, if it changed something.
     fn change(&mut self, edit: impl FnOnce(&mut State) -> Result<(), String>) -> Result<(), String> {
         let before = self.now.clone();
         edit(&mut self.now).inspect_err(|_| self.now = before.clone())?;
@@ -193,7 +193,7 @@ impl Document {
         Ok(())
     }
 
-    /// Il testo di una chiave in una lingua; `None` lo toglie.
+    /// The text of a key in a language; `None` removes it.
     pub fn set(&mut self, key: &str, language: &str, text: Option<String>) -> Result<(), String> {
         if !valid_key(key) {
             return Err(format!("'{key}' is not a valid key: letters, digits, '_', '-' and '.' between parts"));
@@ -211,7 +211,7 @@ impl Document {
         })
     }
 
-    /// Una chiave nuova, con il testo nella lingua di riserva.
+    /// A new key, with the text in the fallback language.
     pub fn add_key(&mut self, key: &str, text: &str) -> Result<(), String> {
         if !valid_key(key) {
             return Err(format!("'{key}' is not a valid key: letters, digits, '_', '-' and '.' between parts"));
@@ -223,8 +223,8 @@ impl Document {
         self.set(key, &language, Some(text.to_owned()))
     }
 
-    /// Cambia nome alla chiave in tutte le lingue. Al salvataggio cambia
-    /// anche nei file che la usano.
+    /// Renames the key in all the languages. On save it is renamed
+    /// in the files that use it too.
     pub fn rename(&mut self, old: &str, new: &str) -> Result<(), String> {
         if old == new {
             return Ok(());
@@ -237,15 +237,15 @@ impl Document {
         }
         self.change(|state| {
             for table in &mut state.tables {
-                // Il testo standard di Oxide non segue il nome nuovo da solo:
-                // si copia, così chi usa la chiave vede lo stesso testo.
+                // Oxide's standard text does not follow the new name by itself:
+                // it is copied, so whoever uses the key sees the same text.
                 let text = table.strings.remove(old).or_else(|| Self::inherited(old, &table.language).map(str::to_owned));
                 if let Some(text) = text {
                     table.strings.insert(new.to_owned(), text);
                 }
             }
-            // Una catena (a → b → c) resta un passo solo, e tornare al nome
-            // di partenza non lascia niente da aggiornare.
+            // A chain (a → b → c) stays a single step, and going back to the
+            // starting name leaves nothing to update.
             match state.renames.iter().position(|(_, to)| to == old) {
                 Some(index) if state.renames[index].0 == new => {
                     state.renames.remove(index);
@@ -257,7 +257,7 @@ impl Document {
         })
     }
 
-    /// Toglie le chiavi da tutte le lingue, in un passo solo.
+    /// Removes the keys from all the languages, in a single step.
     pub fn remove(&mut self, keys: &[String]) -> Result<(), String> {
         self.change(|state| {
             for table in &mut state.tables {
@@ -269,7 +269,7 @@ impl Document {
         })
     }
 
-    /// Una lingua nuova, vuota: il suo file nasce al salvataggio.
+    /// A new, empty language: its file is created on save.
     pub fn add_language(&mut self, code: &str, name: &str) -> Result<(), String> {
         if !valid_language(code) {
             return Err(format!("'{code}' is not a language code: for example it, fr, pt-BR"));
@@ -285,9 +285,9 @@ impl Document {
         })
     }
 
-    /// Le righe di un foglio dei traduttori (vedi [`super::csv`]): una
-    /// colonna nuova è una lingua nuova, una cella vuota non cambia niente.
-    /// Restituisce quante celle sono cambiate.
+    /// The rows of a translators' sheet (see [`super::csv`]): a new
+    /// column is a new language, an empty cell changes nothing.
+    /// Returns how many cells changed.
     pub fn import(&mut self, sheet: &super::csv::Sheet) -> Result<usize, String> {
         let mut changed = 0;
         self.change(|state| {
@@ -309,7 +309,7 @@ impl Document {
                         continue;
                     }
                     let table = state.tables.iter_mut().find(|table| table.language == *code).expect("added above");
-                    // Il testo standard rimandato com'era non diventa del progetto.
+                    // The standard text sent back as it was does not become the project's.
                     let standard = !table.strings.contains_key(key) && Self::inherited(key, code) == Some(text.as_str());
                     if !standard && table.strings.get(key) != Some(text) {
                         table.strings.insert(key.clone(), text.clone());
@@ -322,10 +322,10 @@ impl Document {
         Ok(changed)
     }
 
-    /// Il foglio per i traduttori: una riga per chiave, una colonna per lingua.
-    /// Oltre alle chiavi del progetto, `used` (quelle usate, anche standard):
-    /// con i testi standard dove il progetto non ne ha, così una lingua nuova
-    /// si traduce tutta.
+    /// The sheet for translators: one row per key, one column per language.
+    /// Besides the project's keys, `used` (the ones in use, standard too):
+    /// with the standard texts where the project has none, so a new language
+    /// can be translated in full.
     pub fn export(&self, used: &BTreeSet<String>) -> super::csv::Sheet {
         let languages: Vec<(String, String)> = self.now.tables.iter().map(|table| (table.language.clone(), table.name.clone())).collect();
         let mut keys = self.keys();
@@ -355,7 +355,7 @@ impl Document {
         true
     }
 
-    /// Torna ai file salvati (si può annullare).
+    /// Goes back to the saved files (it can be undone).
     pub fn revert(&mut self) {
         let saved = self.saved.clone();
         let _ = self.change(|state| {
@@ -364,7 +364,7 @@ impl Document {
         });
     }
 
-    /// Il testo da scrivere per ogni tabella cambiata: (percorso nel Content, testo).
+    /// The text to write for each changed table: (path in the Content, text).
     pub fn changed_files(&self) -> Vec<(String, String)> {
         self.now
             .tables
@@ -381,7 +381,7 @@ impl Document {
             .collect()
     }
 
-    /// I file sono stati scritti: ora sono loro il punto di partenza.
+    /// The files were written: they are now the starting point.
     pub fn mark_saved(&mut self, written: &[(String, String)]) {
         for (path, text) in written {
             if let Some(table) = self.now.tables.iter().find(|table| self.file_of(&table.language) == *path) {
@@ -391,14 +391,14 @@ impl Document {
         }
         self.now.renames.clear();
         self.saved = self.now.clone();
-        // I passi di annulla tengono i nomi da aggiornare: dopo il salvataggio
-        // non c'è più niente da aggiornare.
+        // The undo steps hold the names to update: after saving there is
+        // nothing left to update.
         for state in self.undo.iter_mut().chain(self.redo.iter_mut()) {
             state.renames.clear();
         }
     }
 
-    /// Le tabelle sono cambiate su disco: senza modifiche in corso si seguono.
+    /// The tables changed on disk: with no edits in progress we follow them.
     pub fn follow_files(&mut self) -> bool {
         if self.is_dirty() {
             return false;
@@ -456,7 +456,7 @@ mod tests {
         assert!(doc.rename("a.y", "bad key").is_err());
         doc.rename("a.y", "a.b").unwrap();
         assert!(doc.renames().is_empty() && !doc.is_dirty());
-        // Una chiave standard rinominata porta con sé i testi standard.
+        // A renamed standard key takes the standard texts with it.
         doc.rename("pause.title", "pause.heading").unwrap();
         assert_eq!(doc.get("pause.heading", "en"), Document::inherited("pause.title", "en"));
         assert!(doc.get("pause.heading", "it").is_some());

@@ -1,11 +1,11 @@
-//! Distance field nel render world: atlas dei brick delle mesh SDF, oggetti,
-//! global SDF a clipmap composto sulla GPU e cull grid per vista.
+//! Distance field in the render world: atlas of the SDF mesh bricks, objects,
+//! clipmap global SDF composed on the GPU and cull grid per view.
 //!
-//! Semplificazioni rispetto alla specifica (cap. 05 §3), annotate in `docs/patina.md`:
-//! - clipmap del global SDF dense (non a pagine), ricomposte per intero quando
-//!   la camera si sposta di 1/8 dell'estensione o la scena cambia, una per frame;
-//! - cull grid costruita sulla CPU proiettando le sfere degli oggetti, senza il
-//!   test con la gerarchia di profondità.
+//! Simplifications with respect to the specification (ch. 05 §3), noted in `docs/patina.md`:
+//! - dense global SDF clipmaps (not paged), recomposed entirely when
+//!   the camera moves by 1/8 of the extent or the scene changes, one per frame;
+//! - cull grid built on the CPU by projecting the spheres of the objects, without the
+//!   test against the depth hierarchy.
 
 use bevy::asset::AssetId;
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -32,18 +32,18 @@ use super::settings::Patina;
 use super::surface_cache::SurfaceCacheSnapshot;
 use super::surface_cache_gpu::{LightingBinding, SurfaceCacheGpu};
 
-/// Brick dell'atlas per asse (8 campioni per lato ciascuno): 512×512×256 texel R8.
+/// Bricks of the atlas per axis (8 samples per side each): 512×512×256 R8 texels.
 pub const ATLAS_BRICKS: [u32; 3] = [64, 64, 32];
 const ATLAS_CAPACITY: u32 = ATLAS_BRICKS[0] * ATLAS_BRICKS[1] * ATLAS_BRICKS[2];
-/// Voxel per lato di ogni clipmap del global SDF.
+/// Voxels per side of each global SDF clipmap.
 pub const GLOBAL_RESOLUTION: u32 = 192;
-/// Clipmap del global SDF: half-extent 25, 50, 100, 200 m.
+/// Global SDF clipmaps: half-extent 25, 50, 100, 200 m.
 pub const GLOBAL_CLIPMAPS: usize = 4;
-/// Celle per lato della griglia di oggetti usata per comporre una clipmap.
+/// Cells per side of the object grid used to compose a clipmap.
 const COMPOSE_CELLS: u32 = 16;
-/// Fette in cui si divide la composizione di una clipmap: una per frame.
+/// Slabs a clipmap composition is divided into: one per frame.
 const COMPOSE_SLABS: u32 = 8;
-/// Lato delle tile del cull grid, in pixel (`gi.DiffuseIndirect.CullGridPixelSize`).
+/// Side of the cull grid tiles, in pixels (`gi.DiffuseIndirect.CullGridPixelSize`).
 pub const CULL_TILE: u32 = 64;
 
 #[repr(C)]
@@ -68,48 +68,48 @@ struct GpuObject {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuGlobalInfo {
     clipmaps: [[f32; 4]; GLOBAL_CLIPMAPS],
-    /// x: risoluzione; y: numero di clipmap; z: maschera delle clipmap valide.
+    /// x: resolution; y: number of clipmaps; z: mask of the valid clipmaps.
     params: [f32; 4],
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuComposeParams {
-    /// xyz: centro; w: half-extent.
+    /// xyz: centre; w: half-extent.
     clipmap: [f32; 4],
-    /// x: indice della clipmap; y: risoluzione; z: celle per lato.
+    /// x: index of the clipmap; y: resolution; z: cells per side.
     info: [u32; 4],
 }
 
-/// Una card della surface cache, per istanza (spazio della mesh).
+/// A card of the surface cache, per instance (mesh space).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCard {
-    /// xyz: centro; w: direzione (0..5).
+    /// xyz: centre; w: direction (0..5).
     center_direction: [f32; 4],
     extent: [f32; 4],
-    /// Rettangolo dell'atlas: x, y, w, h; h = 0 se la card non è catturata.
+    /// Atlas rectangle: x, y, w, h; h = 0 if the card is not captured.
     atlas: [u32; 4],
 }
 
-/// Una mesh sulla GPU: un asset (e i suoi brick) per pezzo.
+/// A mesh on the GPU: an asset (and its bricks) per chunk.
 struct GpuMesh {
     chunks: Vec<(u32, Vec<u32>)>,
 }
 
-/// Oggetto lato CPU, per il cull grid e la composizione.
+/// Object on the CPU side, for the cull grid and the composition.
 #[derive(Clone)]
 struct CpuObject {
     center: Vec3,
     radius: f32,
-    /// Box del volume nel mondo (per la griglia di composizione).
+    /// Box of the volume in the world (for the composition grid).
     world_min: Vec3,
     world_max: Vec3,
-    /// Per scartare gli oggetti lontani dalla superficie in una cella (R05-05).
+    /// To discard the objects far from the surface in a cell (R05-05).
     local_from_world: Mat4,
     scale_min: f32,
     sdf: std::sync::Arc<super::sdf::MeshData>,
-    /// Il pezzo della mesh di questo oggetto.
+    /// The chunk of the mesh of this object.
     chunk: usize,
 }
 
@@ -129,7 +129,7 @@ pub struct SdfGpu {
     compose_layout: BindGroupLayoutDescriptor,
     compose_pipeline: CachedComputePipelineId,
     sampler: Sampler,
-    /// Atlas reale, creato alla prima mesh (prima c'è un segnaposto 1×1×1).
+    /// Real atlas, created at the first mesh (before that there is a 1×1×1 placeholder).
     atlas: Option<(Texture, TextureView)>,
     dummy_3d: TextureView,
     free_bricks: Vec<u32>,
@@ -144,7 +144,7 @@ pub struct SdfGpu {
     cards_buffer: Buffer,
     objects: Vec<CpuObject>,
     surface_revision: u64,
-    /// Il bind group della scena usa gli atlas veri della surface cache.
+    /// The scene bind group uses the real atlases of the surface cache.
     scene_has_atlases: bool,
     library_revision: u64,
     instances_revision: u64,
@@ -153,34 +153,34 @@ pub struct SdfGpu {
     clipmaps: Vec<Clipmap>,
     global_info: Buffer,
     frame: u64,
-    /// Clipmap da comporre in questo frame, con la sua lista di oggetti per cella.
+    /// Clipmap to compose in this frame, with its object list per cell.
     pending_compose: Option<(usize, Buffer, Buffer, Buffer)>,
-    /// Clipmap in composizione e prossima fetta (la composizione si spalma su
-    /// `COMPOSE_SLABS` frame).
+    /// Clipmap being composed and next slab (the composition is spread over
+    /// `COMPOSE_SLABS` frames).
     composing: Option<(usize, u32)>,
-    /// Box nel mondo e trasformazione di ogni istanza al frame prima: per
-    /// ricomporre solo le clipmap toccate da quello che cambia.
+    /// World box and transform of each instance in the previous frame: to
+    /// recompose only the clipmaps touched by what changes.
     previous_instances: HashMap<Entity, (Vec3, Vec3, Mat4)>,
     pub scene_bind_group: Option<BindGroup>,
-    /// Varianti del gruppo della scena per le passate che scrivono la luce.
+    /// Variants of the scene group for the passes that write light.
     pub scene_bind_group_no_lighting: Option<BindGroup>,
     pub scene_bind_group_final_only: Option<BindGroup>,
     pub global_bind_group: Option<BindGroup>,
-    /// Griglia di oggetti di ogni clipmap: (inizio, numero) per cella e indici.
+    /// Object grid of each clipmap: (start, count) per cell and indices.
     grid_lists: Vec<(Vec<u32>, Vec<u32>)>,
     grids_stale: bool,
     grid_cells_buffer: Buffer,
     grid_objects_buffer: Buffer,
-    /// Tile 8×8 delle card catturate: 24 bit di indice della card, 4+4 di tile.
+    /// 8×8 tiles of the captured cards: 24 bits of card index, 4+4 of tile.
     pub tiles: Vec<u32>,
     pub tiles_revision: u64,
-    /// Il bind group della composizione cambia con la clipmap.
+    /// The composition bind group changes with the clipmap.
     compose_bind_group: Option<BindGroup>,
-    /// Statistiche per il log e la documentazione.
+    /// Statistics for the log and the documentation.
     pub brick_count: u32,
 }
 
-/// Cull grid di una vista.
+/// Cull grid of a view.
 #[derive(Component)]
 pub struct SdfCullGrid {
     pub bind_group: BindGroup,
@@ -213,7 +213,7 @@ fn storage_buffer(device: &RenderDevice, label: &'static str, size: u64) -> Buff
     })
 }
 
-/// Scrive `data` nel buffer, ricreandolo (più grande) se non ci sta.
+/// Writes `data` into the buffer, recreating it (larger) if it does not fit.
 fn upload(device: &RenderDevice, queue: &RenderQueue, buffer: &mut Buffer, label: &'static str, data: &[u8]) -> bool {
     let mut recreated = false;
     if data.len() as u64 > buffer.size() {
@@ -241,7 +241,7 @@ pub(super) fn init_sdf_gpu(
     {
         TextureFormat::R16Float
     } else {
-        // Formato di storage garantito e filtrabile.
+        // Guaranteed and filterable storage format.
         TextureFormat::Rgba16Float
     };
     let scene_layout = BindGroupLayoutDescriptor::new(
@@ -254,13 +254,13 @@ pub(super) fn init_sdf_gpu(
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
-                // Surface cache: card, albedo, normale, emissivo, profondità.
+                // Surface cache: cards, albedo, normal, emissive, depth.
                 storage_buffer_read_only_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
-                // Luce della surface cache: diretta, indiretta (rgb9e5), finale.
+                // Surface cache light: direct, indirect (rgb9e5), final.
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Uint),
                 texture_2d(TextureSampleType::Float { filterable: false }),
@@ -275,7 +275,7 @@ pub(super) fn init_sdf_gpu(
                 texture_3d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 uniform_buffer_sized(false, None),
-                // Griglia di oggetti per clipmap (per trovare l'oggetto a un hit).
+                // Object grid per clipmap (to find the object at a hit).
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
             ),
@@ -478,7 +478,7 @@ impl SdfGpu {
         self.meshes.insert(id, GpuMesh { chunks });
     }
 
-    /// Carica il distance field di un pezzo: (asset, brick).
+    /// Loads the distance field of a chunk: (asset, brick).
     fn add_chunk(&mut self, queue: &RenderQueue, sdf: &MeshSdf) -> Option<(u32, Vec<u32>)> {
         let (atlas, _) = self.atlas.as_ref()?;
         let atlas = atlas.clone();
@@ -525,15 +525,15 @@ impl SdfGpu {
                 self.free_bricks.extend(bricks);
                 self.free_assets.push(asset);
             }
-            // L'indirezione resta (spazio perso finché non si ricompatta).
+            // The indirection stays (space lost until it is recompacted).
         }
     }
 }
 
-/// Copia i brick nell'atlas: i brick con slot consecutivi nella stessa riga
-/// dell'atlas diventano una sola copia. Un `write_texture` per brick (512 byte)
-/// con Sponza erano decine di migliaia di copie in un frame; con il validation
-/// layer delle build debug il frame durava minuti.
+/// Copies the bricks into the atlas: bricks with consecutive slots in the same row
+/// of the atlas become a single copy. One `write_texture` per brick (512 bytes)
+/// with Sponza meant tens of thousands of copies in a frame; with the validation
+/// layer of debug builds the frame lasted minutes.
 fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slots: &[u32], data: &[u8]) {
     const BRICK_BYTES: usize = (BRICK_SIZE * BRICK_SIZE * BRICK_SIZE) as usize;
     let side = BRICK_SIZE as usize;
@@ -545,7 +545,7 @@ fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slots: &[u32], data: &[u8
             end += 1;
         }
         let run = end - start;
-        // Da [brick][z][y][x] a [z][y][brick][x].
+        // From [brick][z][y][x] to [z][y][brick][x].
         let mut packed = vec![0u8; run * BRICK_BYTES];
         for b in 0..run {
             let brick = &data[(start + b) * BRICK_BYTES..(start + b + 1) * BRICK_BYTES];
@@ -577,8 +577,8 @@ fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slots: &[u32], data: &[u8
     }
 }
 
-/// Brick caricati nell'atlas per frame: la libreria che arriva tutta insieme
-/// dalla cache su disco si distribuisce su più frame.
+/// Bricks loaded into the atlas per frame: the library that arrives all at once
+/// from the disk cache is spread over several frames.
 const BRICKS_PER_FRAME: usize = 65_536;
 
 fn prepare_sdf_scene(
@@ -614,8 +614,8 @@ fn prepare_sdf_scene(
                 continue;
             }
             let count: usize = data.chunks.iter().map(|c| c.sdf.brick_count()).sum();
-            // Chi non ci sta si salta prima di caricarne metà: riprovarci a ogni
-            // frame costava 150 ms e memoria che non tornava più.
+            // Those that do not fit are skipped before loading half of one: retrying at every
+            // frame cost 150 ms and memory that never came back.
             if count > gpu.free_brick_count() {
                 left_out = (left_out.0 + 1, left_out.1 + count);
                 continue;
@@ -631,7 +631,7 @@ fn prepare_sdf_scene(
         upload(&device, &queue, &mut gpu.assets_buffer, "patina_sdf_assets", &assets);
         let indirection = bytemuck::cast_slice(&gpu.indirection).to_vec();
         upload(&device, &queue, &mut gpu.indirection_buffer, "patina_sdf_indirection", &indirection);
-        // Se il budget non è bastato si riprende al frame dopo.
+        // If the budget was not enough, it resumes in the next frame.
         if complete {
             gpu.library_revision = snapshot.library_revision;
             if left_out.0 > 0 {
@@ -660,12 +660,12 @@ fn prepare_sdf_scene(
             let m = instance.world_from_local;
             let (scale, _, _) = m.to_scale_rotation_translation();
             let scale = scale.abs();
-            // Le card dell'entità sono quelle dei pezzi in fila.
+            // The cards of the entity are those of the chunks in a row.
             let list = surface.as_ref().and_then(|s| s.cards.get(&instance.entity));
             let mut card_cursor = 0usize;
             let mut entity_min = Vec3::splat(f32::MAX);
             let mut entity_max = Vec3::splat(f32::MIN);
-            // Un oggetto per pezzo: stesso transform, distance field e card del pezzo.
+            // One object per chunk: same transform, distance field and cards of the chunk.
             for (chunk_index, (asset_index, _)) in mesh.chunks.iter().enumerate() {
                 let asset = &gpu.assets[*asset_index as usize];
                 let min = Vec3::from_slice(&asset.volume_min_voxel[..3]);
@@ -708,7 +708,7 @@ fn prepare_sdf_scene(
                         }
                         cards.push(GpuCard {
                             center_direction: [card.center[0], card.center[1], card.center[2], card.direction as f32],
-                            // w: indice dell'oggetto (bit di un u32).
+                            // w: index of the object (bits of a u32).
                             extent: [card.extent[0], card.extent[1], card.extent[2], f32::from_bits(objects.len() as u32)],
                             atlas,
                         });
@@ -761,7 +761,7 @@ fn prepare_sdf_scene(
         gpu.tiles_revision += 1;
         if instances_changed {
             gpu.instances_revision = snapshot.instances_revision;
-            // Solo le clipmap che contengono qualcosa di aggiunto, tolto o mosso.
+            // Only the clipmaps that contain something added, removed or moved.
             let mut changed: Vec<(Vec3, Vec3)> = Vec::new();
             for (entity, now) in &bounds {
                 match gpu.previous_instances.get(entity) {
@@ -787,14 +787,14 @@ fn prepare_sdf_scene(
                 }
             }
             gpu.previous_instances = bounds;
-            // Gli indici degli oggetti cambiano: le griglie di tutte le clipmap si
-            // ricostruiscono (sulla CPU, costa poco), il SDF solo dove serve.
+            // The object indices change: the grids of all the clipmaps are
+            // rebuilt (on the CPU, cheap), the SDF only where needed.
             gpu.grids_stale = true;
         }
     }
 
-    // Le clipmap seguono la camera Patina: si ricentrano quando la camera esce
-    // di 1/8 dell'estensione dal centro, agganciate a una griglia di 1/16.
+    // The clipmaps follow the Patina camera: they recentre when the camera leaves
+    // the centre by 1/8 of the extent, snapped to a grid of 1/16.
     gpu.ensure_global(&device);
     let Some(view) = views.iter().next() else { return };
     let camera = view.world_from_view.translation();
@@ -805,9 +805,9 @@ fn prepare_sdf_scene(
             clipmap.dirty = true;
         }
     }
-    // Una clipmap alla volta, a fette di 1/COMPOSE_SLABS per frame: la sporca
-    // aggiornata da più tempo. Mentre si compone non è valida (i raggi usano
-    // la clipmap più grossolana).
+    // One clipmap at a time, in slabs of 1/COMPOSE_SLABS per frame: the dirty one
+    // updated longest ago. While it is being composed it is not valid (rays use
+    // the coarser clipmap).
     let frame = gpu.frame;
     if let Some((index, _)) = gpu.composing
         && gpu.clipmaps[index].dirty
@@ -831,8 +831,8 @@ fn prepare_sdf_scene(
         clipmap.valid = false;
         clipmap.last_update = frame;
     }
-    // Griglie di oggetti: quella della clipmap in composizione, e tutte quando
-    // gli indici degli oggetti sono cambiati.
+    // Object grids: that of the clipmap being composed, and all of them when
+    // the object indices have changed.
     let mut grids_changed = false;
     for index in 0..GLOBAL_CLIPMAPS {
         let restart = gpu.composing == Some((index, 0));
@@ -883,9 +883,9 @@ fn prepare_sdf_scene(
             contents: bytemuck::cast_slice(flat),
             usage: BufferUsages::STORAGE,
         });
-        // La fetta avanza solo quando `compose_global_sdf` l'ha davvero composta:
-        // all'avvio pipeline e bind group possono non essere pronti, e una
-        // clipmap segnata valida senza composizione restava vuota per sempre.
+        // The slab advances only when `compose_global_sdf` really composed it:
+        // at startup the pipeline and bind group may not be ready, and a
+        // clipmap marked valid without composition stayed empty forever.
         gpu.pending_compose = Some((index, params_buffer, ranges_buffer, objects_buffer));
     }
 
@@ -1010,32 +1010,32 @@ struct GpuCullInfo {
     size: [u32; 4],
 }
 
-/// Oggetti per cella del cull grid: quanti ne scorrono i raggi negli shader.
+/// Objects per cull grid cell: how many the rays walk through in the shaders.
 const MAX_CULL_OBJECTS: u32 = 64;
 
-/// Numero di slice del cull grid fino alla distanza di fine del trace delle card.
+/// Number of cull grid slices up to the end distance of the card trace.
 pub fn cull_slices() -> u32 {
     ((units::CARD_TRACE_END_DISTANCE_FROM_CAMERA).log2() * 4.0).max(0.0) as u32 + 1
 }
 
 struct CullProjection {
-    /// Scala di proiezione in x e y.
+    /// Projection scale in x and y.
     scale: Vec2,
     size: Vec2,
     tiles: UVec2,
     slices: u32,
 }
 
-/// Una slice del cull grid in costruzione; la memoria si riusa fra i frame.
+/// A cull grid slice under construction; the memory is reused between frames.
 #[derive(Default)]
 struct CullSlice {
     counts: Vec<u32>,
-    /// `MAX_CULL_OBJECTS` posti per cella.
+    /// `MAX_CULL_OBJECTS` places per cell.
     objects: Vec<u32>,
 }
 
 impl CullSlice {
-    /// `spheres`: centro in spazio di vista, raggio allargato, indice; dalla più vicina.
+    /// `spheres`: centre in view space, enlarged radius, index; from the nearest.
     fn fill(&mut self, slice: u32, spheres: &[(Vec3, f32, u32)], projection: &CullProjection) {
         let tiles = projection.tiles;
         let cells = (tiles.x * tiles.y) as usize;
@@ -1051,12 +1051,12 @@ impl CullSlice {
             if depth + r < slice_near || (depth - r > slice_far && !last) {
                 continue;
             }
-            // Il rettangolo della sfera dentro la slice, non quello di tutta la
-            // sfera: gli oggetti vicini alla camera non coprono più tutto lo
-            // schermo in ogni slice.
+            // The rectangle of the sphere inside the slice, not that of the whole
+            // sphere: objects near the camera no longer cover the whole
+            // screen in every slice.
             let near = slice_near.max(depth - r).max(0.05);
             let far = if last { (depth + r).max(near) } else { slice_far.min(depth + r).max(near) };
-            // Raggio della sezione della sfera più grande dentro la slice.
+            // Radius of the section of the largest sphere inside the slice.
             let closest = depth.clamp(near, far);
             let section = (r * r - (closest - depth) * (closest - depth)).max(0.0).sqrt();
             let mut lo = Vec2::splat(f32::MAX);
@@ -1067,7 +1067,7 @@ impl CullSlice {
                 lo = lo.min(a).min(b);
                 hi = hi.max(a).max(b);
             }
-            // Da NDC a pixel (y verso il basso).
+            // From NDC to pixels (y down).
             let p0 = (Vec2::new(lo.x, hi.y) * Vec2::new(0.5, -0.5) + 0.5) * projection.size;
             let p1 = (Vec2::new(hi.x, lo.y) * Vec2::new(0.5, -0.5) + 0.5) * projection.size;
             if p1.x < 0.0 || p1.y < 0.0 || p0.x >= projection.size.x || p0.y >= projection.size.y {
@@ -1111,8 +1111,8 @@ fn prepare_cull_grids(
         let trace = units::MESH_SDF_TRACE_DISTANCE;
         let far = units::CARD_TRACE_END_DISTANCE_FROM_CAMERA;
         let min_radius = units::MIN_OBJECT_RADIUS / patina.scene_detail.clamp(0.125, 8.0);
-        // Gli oggetti dal più vicino, in spazio di vista: le celle tengono i primi
-        // MAX_CULL_OBJECTS, quanti ne guardano i raggi (gather e riflessioni).
+        // Objects from the nearest, in view space: the cells keep the first
+        // MAX_CULL_OBJECTS, as many as the rays look at (gather and reflections).
         let mut spheres: Vec<(Vec3, f32, u32)> = gpu
             .objects
             .iter()
@@ -1128,8 +1128,8 @@ fn prepare_cull_grids(
             tiles,
             slices,
         };
-        // Le slice sono indipendenti: una per task. Su Sponza (circa 1500 pezzi)
-        // un thread solo ci metteva più di 4 ms per frame.
+        // The slices are independent: one per task. On Sponza (about 1500 chunks)
+        // a single thread took more than 4 ms per frame.
         scratch.resize_with(slices as usize, CullSlice::default);
         ComputeTaskPool::get().scope(|scope| {
             for (slice, out) in scratch.iter_mut().enumerate() {
@@ -1179,8 +1179,8 @@ fn prepare_cull_grids(
     }
 }
 
-/// Griglia di oggetti di una clipmap (16³ celle): per cella (primo, numero) e
-/// gli indici degli oggetti il cui box, allargato della banda, la tocca.
+/// Object grid of a clipmap (16³ cells): per cell (first, count) and
+/// the indices of the objects whose box, enlarged by the band, touches it.
 fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<u32>) {
     let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
     let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
@@ -1195,8 +1195,8 @@ fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<
         }
         let lo = lo.max(Vec3::ZERO).as_uvec3();
         let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
-        // Una cella entra solo se la superficie dell'oggetto è abbastanza vicina
-        // al suo centro (R05-05): le mesh grandi coprono molte celle vuote.
+        // A cell enters only if the surface of the object is close enough
+        // to its centre (R05-05): large meshes cover many empty cells.
         let cell_reach = 0.5 * cell_size * 3f32.sqrt() + band;
         for z in lo.z..=hi.z {
             for y in lo.y..=hi.y {
@@ -1204,8 +1204,8 @@ fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<
                     let cell_center = corner + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell_size;
                     let local = object.local_from_world.transform_point3(cell_center);
                     let distance = object.sdf.chunks[object.chunk].sdf.sample(local.to_array());
-                    // `sample` vale la banda fuori dal volume e lontano dalla
-                    // superficie: serve il box per non scartare per sbaglio.
+                    // `sample` is the band outside the volume and far from the
+                    // surface: the box is needed to avoid discarding by mistake.
                     let band_local = object.sdf.chunks[object.chunk].sdf.band();
                     let near = if distance < band_local * 0.999 {
                         distance * object.scale_min <= cell_reach
@@ -1217,7 +1217,7 @@ fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<
                         .distance_sq(local.to_array())
                         .sqrt()
                             * object.scale_min;
-                        // Fuori dalla banda: la superficie dista almeno la banda (o il box).
+                        // Outside the band: the surface is at least the band away (or the box).
                         box_distance.max(band_local * object.scale_min) <= cell_reach
                     };
                     if near {

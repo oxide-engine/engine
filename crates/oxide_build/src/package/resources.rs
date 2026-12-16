@@ -1,9 +1,9 @@
-//! Risorse Windows dell'eseguibile: icona, `VERSIONINFO` e manifest.
+//! Windows resources of the executable: icon, `VERSIONINFO` and manifest.
 //!
-//! Generiamo noi il `.rc` e lo compiliamo con `rc.exe` del Windows SDK. Il
-//! `.res` risultante va al linker come input (`-C link-arg=risorse.res`).
-//! Crate come `winresource` o `embed-resource` fanno la stessa cosa ma da uno
-//! script di build del gioco, e noi non vogliamo toccare il gioco.
+//! We generate the `.rc` ourselves and compile it with `rc.exe` from the Windows SDK. The
+//! resulting `.res` goes to the linker as input (`-C link-arg=resources.res`).
+//! Crates like `winresource` or `embed-resource` do the same thing but from a
+//! build script of the game, and we do not want to touch the game.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -13,9 +13,9 @@ use anyhow::{Context, bail};
 
 use super::config::ProductInfo;
 
-/// Il manifest: DPI per-monitor v2, percorsi lunghi, UTF-8 come code page
-/// ANSI, controlli comuni v6 (per finestre di dialogo moderne) e nessuna
-/// richiesta di privilegi.
+/// The manifest: per-monitor v2 DPI, long paths, UTF-8 as the ANSI code
+/// page, common controls v6 (for modern dialogs) and no privilege
+/// request.
 pub fn manifest_xml() -> &'static str {
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
@@ -28,7 +28,7 @@ pub fn manifest_xml() -> &'static str {
   </trustInfo>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
-      <!-- Windows 10 e 11 -->
+      <!-- Windows 10 and 11 -->
       <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
     </application>
   </compatibility>
@@ -50,14 +50,14 @@ pub fn manifest_xml() -> &'static str {
 "#
 }
 
-/// Il sorgente `.rc`. I percorsi sono relativi alla cartella del `.rc`.
+/// The `.rc` source. Paths are relative to the folder of the `.rc`.
 pub fn rc_source(info: &ProductInfo, icon: Option<&str>, manifest: &str) -> String {
     let [a, b, c, d] = info.version_parts();
     let mut rc = String::new();
-    // UTF-8: nomi con accenti finiscono giusti nei metadati.
+    // UTF-8: names with accents end up right in the metadata.
     rc.push_str("#pragma code_page(65001)\n\n");
     if let Some(icon) = icon {
-        // L'icona con l'ID più basso è quella che Esplora risorse mostra.
+        // The icon with the lowest ID is the one File Explorer shows.
         let _ = writeln!(rc, "1 ICON \"{}\"", escape(icon));
     }
     // 24 = RT_MANIFEST, 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID.
@@ -87,12 +87,12 @@ pub fn rc_source(info: &ProductInfo, icon: Option<&str>, manifest: &str) -> Stri
     rc
 }
 
-/// Nelle stringhe `.rc` le virgolette si raddoppiano e `\` è un escape.
+/// In `.rc` strings quotes are doubled and `\` is an escape.
 fn escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\"\"")
 }
 
-/// Scrive `.rc`, manifest e icona in `work_dir` e li compila in un `.res`.
+/// Writes `.rc`, manifest and icon into `work_dir` and compiles them into a `.res`.
 pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(work_dir)?;
     std::fs::write(work_dir.join("app.manifest"), manifest_xml())?;
@@ -126,7 +126,7 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(res_path)
 }
 
-/// Controllo minimo: rc.exe dà errori poco chiari su file che non sono `.ico`.
+/// Minimal check: rc.exe gives unclear errors on files that are not `.ico`.
 fn check_icon(path: &Path) -> anyhow::Result<()> {
     let bytes = std::fs::read(path).with_context(|| format!("cannot read the icon {}", path.display()))?;
     // ICONDIR: reserved = 0, type = 1 (icona), count > 0.
@@ -136,8 +136,8 @@ fn check_icon(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Trova `rc.exe`: `OXIDE_RC`, poi il PATH (prompt di Visual Studio), poi la
-/// versione più recente del Windows 10/11 SDK.
+/// Finds `rc.exe`: `OXIDE_RC`, then the PATH (Visual Studio prompt), then the
+/// latest version of the Windows 10/11 SDK.
 pub fn find_rc() -> anyhow::Result<PathBuf> {
     if let Some(path) = std::env::var_os("OXIDE_RC") {
         return Ok(PathBuf::from(path));
@@ -191,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn rc_contiene_versione_e_stringhe() {
+    fn rc_contains_version_and_strings() {
         let rc = rc_source(&info(), Some("app.ico"), "app.manifest");
         assert!(rc.contains("FILEVERSION 1,2,3,0"));
         assert!(rc.contains("VALUE \"ProductName\", \"Game \"\"Nice\"\"\""));
@@ -201,13 +201,13 @@ mod tests {
     }
 
     #[test]
-    fn versioni_sdk() {
+    fn sdk_versions() {
         assert_eq!(parse_sdk_version("10.0.26100.0"), Some(vec![10, 0, 26100, 0]));
         assert_eq!(parse_sdk_version("arm64"), None);
     }
 
     #[test]
-    fn manifest_ha_dpi_e_long_path() {
+    fn manifest_has_dpi_and_long_path() {
         let xml = manifest_xml();
         assert!(xml.contains("PerMonitorV2"));
         assert!(xml.contains("<longPathAware"));

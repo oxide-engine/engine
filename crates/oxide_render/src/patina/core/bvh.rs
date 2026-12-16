@@ -1,7 +1,7 @@
-//! BVH di triangoli per le query di punto più vicino del bake dei distance field.
+//! Triangle BVH for the nearest-point queries of the distance field bake.
 //!
-//! Costruzione con split a metà sull'asse più lungo dei centroidi, foglie
-//! piccole, attraversamento con pila e potatura per distanza dal box.
+//! Built by splitting at the median along the longest axis of the centroids,
+//! small leaves, traversal with a stack and pruning by distance from the box.
 
 pub type Vec3 = [f32; 3];
 
@@ -59,7 +59,7 @@ impl Aabb {
         sub(self.max, self.min)
     }
 
-    /// Distanza al quadrato da un punto (0 dentro).
+    /// Squared distance from a point (0 inside).
     #[inline]
     pub fn distance_sq(&self, p: Vec3) -> f32 {
         let mut d = 0.0;
@@ -74,16 +74,16 @@ impl Aabb {
 #[derive(Clone, Copy, Debug)]
 struct Node {
     bounds: Aabb,
-    /// Foglia: primo triangolo in `order`. Nei nodi interni il figlio sinistro
-    /// è il nodo successivo, il destro è `right`.
+    /// Leaf: first triangle in `order`. In inner nodes the left child is the
+    /// next node, the right one is `right`.
     first: u32,
-    /// Foglia: numero di triangoli; nodo interno: 0.
+    /// Leaf: number of triangles; inner node: 0.
     count: u32,
-    /// Nodo interno: indice del figlio destro (il sinistro è subito dopo il nodo).
+    /// Inner node: index of the right child (the left one is right after the node).
     right: u32,
 }
 
-/// Il triangolo più vicino a un punto.
+/// The triangle closest to a point.
 #[derive(Clone, Copy, Debug)]
 pub struct Nearest {
     pub distance_sq: f32,
@@ -96,7 +96,7 @@ pub struct TriangleBvh {
     triangles: Vec<[u32; 3]>,
     order: Vec<u32>,
     nodes: Vec<Node>,
-    /// I vertici dei triangoli nell'ordine delle foglie: accesso contiguo nei raggi.
+    /// The triangle vertices in leaf order: contiguous access for rays.
     leaf_vertices: Vec<[Vec3; 3]>,
 }
 
@@ -139,7 +139,7 @@ impl TriangleBvh {
         [self.positions[t[0] as usize], self.positions[t[1] as usize], self.positions[t[2] as usize]]
     }
 
-    /// Normale (non normalizzata, lunghezza = 2 × area) del triangolo.
+    /// Normal (not normalized, length = 2 × area) of the triangle.
     pub fn face_normal(&self, index: u32) -> Vec3 {
         let [a, b, c] = self.triangle(index);
         cross(sub(b, a), sub(c, a))
@@ -173,7 +173,7 @@ impl TriangleBvh {
             2
         };
         if extent[axis] <= 0.0 {
-            // Centroidi coincidenti: una foglia grande è meglio di una ricorsione infinita.
+            // Coincident centroids: one big leaf is better than infinite recursion.
             return index;
         }
         let mid = (start + end) / 2;
@@ -188,7 +188,7 @@ impl TriangleBvh {
         index
     }
 
-    /// Il punto della mesh più vicino a `p`, entro `max_distance`.
+    /// The point of the mesh closest to `p`, within `max_distance`.
     pub fn nearest(&self, p: Vec3, max_distance: f32) -> Option<Nearest> {
         let limit_sq = max_distance * max_distance;
         let mut best = Nearest { distance_sq: limit_sq, point: p, triangle: u32::MAX };
@@ -204,9 +204,9 @@ impl TriangleBvh {
         (best.triangle != u32::MAX).then_some(best)
     }
 
-    /// Somma delle normali (pesate per area) dei triangoli che stanno entro
-    /// `radius` da `p`: approssima la pseudo-normale quando il punto più vicino
-    /// cade su uno spigolo o su un vertice.
+    /// Sum of the normals (weighted by area) of the triangles within `radius`
+    /// of `p`: approximates the pseudo-normal when the closest point falls on
+    /// an edge or on a vertex.
     pub fn normal_sum_within(&self, p: Vec3, radius: f32) -> Vec3 {
         let mut sum = [0.0; 3];
         let radius_sq = radius * radius;
@@ -242,7 +242,7 @@ impl TriangleBvh {
                 }
                 continue;
             }
-            // Prima il figlio più vicino: pota di più.
+            // Closest child first: it prunes more.
             let left = index + 1;
             let right = node.right;
             let dl = self.nodes[left as usize].bounds.distance_sq(p);
@@ -258,7 +258,7 @@ impl TriangleBvh {
     }
 }
 
-/// Intersezione di un raggio con la mesh.
+/// Intersection of a ray with the mesh.
 #[derive(Clone, Copy, Debug)]
 pub struct RayHit {
     pub t: f32,
@@ -266,7 +266,7 @@ pub struct RayHit {
 }
 
 impl TriangleBvh {
-    /// Il primo triangolo colpito con `t` in `(t_min, t_max)`, saltando `skip`.
+    /// The first triangle hit with `t` in `(t_min, t_max)`, skipping `skip`.
     pub fn ray_closest(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32, skip: u32) -> Option<RayHit> {
         if self.nodes.is_empty() {
             return None;
@@ -274,7 +274,7 @@ impl TriangleBvh {
         let inv = [1.0 / dir[0], 1.0 / dir[1], 1.0 / dir[2]];
         let mut best: Option<RayHit> = None;
         let mut limit = t_max;
-        // Pila sullo stack: niente allocazioni per raggio.
+        // Stack on the stack: no allocations per ray.
         let mut stack = [0u32; 96];
         let mut top = 1usize;
         while top > 0 {
@@ -303,7 +303,7 @@ impl TriangleBvh {
             let right = node.right;
             let tl = ray_box_entry(origin, inv, &self.nodes[left as usize].bounds, t_min, limit);
             let tr = ray_box_entry(origin, inv, &self.nodes[right as usize].bounds, t_min, limit);
-            // Prima il figlio più vicino (in cima alla pila).
+            // Closest child first (on top of the stack).
             match (tl, tr) {
                 (Some(l), Some(r)) => {
                     if top + 2 > stack.len() {
@@ -329,7 +329,7 @@ impl TriangleBvh {
     }
 }
 
-/// Ingresso del raggio nel box entro `(t_min, t_max)`, se lo attraversa.
+/// Entry of the ray into the box within `(t_min, t_max)`, if it crosses it.
 fn ray_box_entry(origin: Vec3, inv: Vec3, bounds: &Aabb, t_min: f32, t_max: f32) -> Option<f32> {
     let mut near = t_min;
     let mut far = t_max;
@@ -350,7 +350,7 @@ fn ray_box_entry(origin: Vec3, inv: Vec3, bounds: &Aabb, t_min: f32, t_max: f32)
     Some(near)
 }
 
-/// Möller–Trumbore, a doppia faccia.
+/// Möller–Trumbore, double-sided.
 pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<f32> {
     let e1 = sub(b, a);
     let e2 = sub(c, a);
@@ -373,7 +373,7 @@ pub fn ray_triangle(origin: Vec3, dir: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Optio
     Some(dot(e2, q) * inv_det)
 }
 
-/// Punto più vicino a `p` sul triangolo `abc` (Ericson, Real-Time Collision Detection 5.1.5).
+/// Closest point to `p` on the triangle `abc` (Ericson, Real-Time Collision Detection 5.1.5).
 pub fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     let ab = sub(b, a);
     let ac = sub(c, a);
@@ -422,7 +422,7 @@ mod tests {
 
     #[test]
     fn nearest_matches_brute_force() {
-        // Una griglia di triangoli su un piano ondulato.
+        // A grid of triangles on an undulating plane.
         let n = 20;
         let mut positions = Vec::new();
         for z in 0..=n {

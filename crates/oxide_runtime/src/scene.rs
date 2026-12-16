@@ -1,16 +1,16 @@
-//! Salvataggio e caricamento delle scene.
+//! Saving and loading of scenes.
 //!
-//! È l'unico punto dell'engine che conosce il formato: un `DynamicWorld` di
-//! Bevy (il vecchio `DynamicScene`, rinominato in Bevy 0.20) scritto in RON,
-//! con estensione `.scn.ron`. L'editor chiede solo "salva qui" e "carica da
-//! qui" attraverso `oxide.scene.save` e `oxide.scene.load`.
+//! It is the only place in the engine that knows the format: a Bevy
+//! `DynamicWorld` (the old `DynamicScene`, renamed in Bevy 0.20) written in RON,
+//! with extension `.scn.ron`. The editor only asks "save here" and "load from
+//! here" through `oxide.scene.save` and `oxide.scene.load`.
 //!
-//! Cosa entra in una scena: le entità con un `Transform` che non sono
-//! dell'editor ([`EditorOnly`]), con i loro componenti riflessi. Di Bevy si
-//! salvano solo i componenti che descrivono la scena (vedi
-//! [`BEVY_AUTHORING_COMPONENTS`]): il resto si ricostruisce da solo. I
-//! componenti che non si possono serializzare (per esempio gli handle di asset
-//! creati a runtime) restano fuori e vengono elencati.
+//! What goes into a scene: the entities with a `Transform` that do not belong
+//! to the editor ([`EditorOnly`]), with their reflected components. Of Bevy only
+//! the components that describe the scene are saved (see
+//! [`BEVY_AUTHORING_COMPONENTS`]): the rest rebuilds itself. Components
+//! that cannot be serialized (for example asset handles
+//! created at runtime) stay out and are listed.
 
 use crate::instances::ImportedScene;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
@@ -28,7 +28,7 @@ use serde::de::DeserializeSeed;
 use serde_json::Value;
 use std::path::Path;
 
-/// Estensione dei file di scena.
+/// Extension of scene files.
 pub const SCENE_EXTENSION: &str = "scn.ron";
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -77,14 +77,14 @@ fn new_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(SceneLoaded { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Le modifiche non salvate ai terreni vanno con il livello che si chiude.
+/// Unsaved changes to the terrains go with the level that closes.
 fn forget_terrains(_world: &mut World) {
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::forget(_world);
 }
 
-/// Al posto della scena corrente, una luce e una camera. Restituisce il numero
-/// di entità create.
+/// In place of the current scene, a light and a camera. Returns the number
+/// of entities created.
 pub fn new_scene(world: &mut World) -> usize {
     clear(world);
     let light = crate::editing::create(world, EntityKind::DirectionalLight, None);
@@ -103,14 +103,14 @@ pub fn new_scene(world: &mut World) -> usize {
 
 fn clear(world: &mut World) {
     for entity in scene_entities(world) {
-        // Le figlie possono essere già sparite con il genitore.
+        // The children may already be gone along with the parent.
         if let Ok(entity) = world.get_entity_mut(entity) {
             entity.despawn();
         }
     }
 }
 
-/// Le entità che appartengono alla scena.
+/// The entities that belong to the scene.
 pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
     world
         .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>, Without<AssetPart>)>()
@@ -118,15 +118,15 @@ pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
         .collect()
 }
 
-/// Serializza la scena corrente in RON.
+/// Serializes the current scene to RON.
 pub fn serialize(world: &mut World) -> Result<(String, SceneSaved), String> {
     let entities = scene_entities(world);
     serialize_entities(world, entities, &EntityHashSet::default())
 }
 
-/// Serializza alcune entità (copia, eliminazione con annulla). Alle entità in
-/// `detach` si toglie `ChildOf`: sono le radici del gruppo, e il loro
-/// genitore non viaggia con loro.
+/// Serializes some entities (copy, deletion with undo). `ChildOf` is removed from the
+/// entities in `detach`: they are the roots of the group, and their
+/// parent does not travel with them.
 pub fn serialize_entities(
     world: &mut World,
     mut entities: Vec<Entity>,
@@ -134,9 +134,9 @@ pub fn serialize_entities(
 ) -> Result<(String, SceneSaved), String> {
     let (reloadable, parts) = crate::instances::reloadable_scenes(world, &entities);
     entities.retain(|entity| !parts.contains(entity));
-    // Le mesh create dal codice (`meshes.add(...)`) hanno un handle senza
-    // percorso: la scena non le può salvare e al caricamento l'entità resta
-    // senza mesh. Si segnalano insieme ai componenti saltati.
+    // Meshes created by code (`meshes.add(...)`) have a handle with no
+    // path: the scene cannot save them and on loading the entity stays
+    // without a mesh. They are reported together with the skipped components.
     let code_meshes: Vec<String> = entities
         .iter()
         .filter_map(|&entity| {
@@ -157,8 +157,8 @@ pub fn serialize_entities(
     let mut skipped = Vec::new();
     for entity in &mut scene.entities {
         let root = detach.contains(&entity.entity);
-        // I figli di un'istanza di asset sono i pezzi del glTF, che non si
-        // salvano: la loro lista punterebbe a entità che non esistono.
+        // The children of an asset instance are the pieces of the glTF, which are not
+        // saved: their list would point to entities that do not exist.
         let mut instance = entity.components.iter().any(|component| component.reflect_type_path() == ASSET_INSTANCE);
         if let Some(path) = reloadable.get(&entity.entity) {
             entity.components.retain(|component| !component.represents::<ImportedScene>());
@@ -166,7 +166,7 @@ pub fn serialize_entities(
             instance = true;
         }
         entity.components.retain(|component| {
-            // I pezzi di un glTF creato dal gioco tengono mesh e materiale.
+            // The pieces of a glTF created by the game keep mesh and material.
             if comes_from_file(component.as_ref()) {
                 return true;
             }
@@ -203,15 +203,15 @@ pub fn serialize_entities(
     ))
 }
 
-/// Dei componenti di Bevy si salvano solo quelli che descrivono la scena.
-/// Gli altri sono stato calcolato (frustum, cascate, entità visibili,
-/// parametri di rendering della camera) o arrivano da soli come componenti
-/// richiesti: salvarli scriverebbe uno stato vecchio che al caricamento
-/// confonde il rendering. I componenti del gioco e dell'engine si salvano tutti.
+/// Of Bevy's components only those that describe the scene are saved.
+/// The others are computed state (frustum, cascades, visible entities,
+/// camera rendering parameters) or arrive by themselves as required
+/// components: saving them would write old state that confuses rendering
+/// on load. Game and engine components are all saved.
 const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_ecs::name::Name",
-    // Entrambi i lati della gerarchia: scrivendo una scena Bevy salta gli
-    // hook delle relazioni, quindi `Children` non si ricostruisce da `ChildOf`.
+    // Both sides of the hierarchy: when writing a scene Bevy skips the
+    // relationship hooks, so `Children` is not rebuilt from `ChildOf`.
     "bevy_ecs::hierarchy::ChildOf",
     "bevy_ecs::hierarchy::Children",
     "bevy_transform::components::transform::Transform",
@@ -224,8 +224,8 @@ const BEVY_AUTHORING_COMPONENTS: &[&str] = &[
     "bevy_light::point_light::PointLight",
     "bevy_light::spot_light::SpotLight",
     "bevy_light::cascade::CascadeShadowConfig",
-    // Nebbia volumetrica: le scatole di nebbia. La `VolumetricLight` del sole
-    // la mettono le impostazioni di rendering (`RenderSettings`), non si salva.
+    // Volumetric fog: the fog boxes. The sun's `VolumetricLight` is
+    // set by the rendering settings (`RenderSettings`), it is not saved.
     "bevy_light::volumetric::FogVolume",
 ];
 
@@ -234,7 +234,7 @@ pub(crate) const CHILDREN: &str = "bevy_ecs::hierarchy::Children";
 const ASSET_INSTANCE: &str = "oxide_runtime::instances::AssetInstance";
 
 pub(crate) fn is_authoring(type_path: &str) -> bool {
-    // I componenti interni del motore di fisica si ricostruiscono dai nostri.
+    // The internal components of the physics engine are rebuilt from ours.
     #[cfg(feature = "physics")]
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
         return false;
@@ -242,8 +242,8 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
 }
 
-/// Una mesh o un materiale con un percorso (`casa.gltf#Mesh0/Primitive0`): la
-/// scena salva il percorso e al caricamento l'handle torna.
+/// A mesh or a material with a path (`house.gltf#Mesh0/Primitive0`): the
+/// scene saves the path and on loading the handle comes back.
 fn comes_from_file(component: &dyn PartialReflect) -> bool {
     component.try_downcast_ref::<Mesh3d>().is_some_and(|mesh| mesh.0.path().is_some())
         || component.try_downcast_ref::<MeshMaterial3d<StandardMaterial>>().is_some_and(|material| material.0.path().is_some())
@@ -265,7 +265,7 @@ pub fn save(world: &mut World, path: &Path) -> Result<SceneSaved, String> {
     Ok(saved)
 }
 
-/// Legge una scena da testo RON.
+/// Reads a scene from RON text.
 pub fn deserialize(world: &World, text: &str) -> Result<DynamicWorld, String> {
     let registry = world.resource::<AppTypeRegistry>().read();
     let mut asset_server = world.get_resource::<AssetServer>().cloned();
@@ -283,7 +283,7 @@ pub fn deserialize(world: &World, text: &str) -> Result<DynamicWorld, String> {
     .map_err(|err| err.to_string())
 }
 
-/// Sostituisce la scena corrente con quella nel file.
+/// Replaces the current scene with the one in the file.
 pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
     let entities = replace_scene(world, &text)?;
@@ -291,11 +291,11 @@ pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     Ok(SceneLoaded { entities })
 }
 
-/// Il livello iniziale del progetto (`[game] start_level`), caricato quando il
-/// gioco gira da solo: distribuito, o lanciato fuori dall'editor. Dentro
-/// l'editor i livelli li apre l'editor. Prende il posto di ciò che il codice
-/// del gioco ha creato in `Startup`, come succede aprendo il livello
-/// nell'editor; lo stato dell'hot-restart, se c'è, viene dopo.
+/// The initial level of the project (`[game] start_level`), loaded when the
+/// game runs on its own: shipped, or launched outside the editor. Inside
+/// the editor the editor opens the levels. It takes the place of what the game
+/// code created in `Startup`, as happens when opening the level
+/// in the editor; the hot-restart state, if any, comes after.
 pub struct StartLevelPlugin {
     pub hosted: bool,
 }
@@ -327,8 +327,8 @@ fn load_start_level(world: &mut World) {
     }
 }
 
-/// Sostituisce la scena corrente con quella descritta da `text`. Restituisce
-/// il numero di entità create.
+/// Replaces the current scene with the one described by `text`. Returns
+/// the number of entities created.
 pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     let scene = deserialize(world, text)?;
     clear(world);
@@ -340,8 +340,8 @@ pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     Ok(scene.entities.len())
 }
 
-/// I figli di un'istanza di asset: la sua lista `Children` non si salva, e
-/// scrivendo una scena Bevy non la ricava da `ChildOf`.
+/// The children of an asset instance: its `Children` list is not saved, and
+/// when writing a Bevy scene it is not derived from `ChildOf`.
 fn link_children(world: &mut World, entities: &EntityHashMap<Entity>) {
     let mut written: Vec<Entity> = entities.values().copied().collect();
     written.sort();
@@ -355,8 +355,8 @@ fn link_children(world: &mut World, entities: &EntityHashMap<Entity>) {
     }
 }
 
-/// Aggiunge al mondo le entità descritte da `text` (senza togliere nulla).
-/// Restituisce la corrispondenza fra gli id nei dati e quelli nuovi.
+/// Adds to the world the entities described by `text` (without removing anything).
+/// Returns the mapping between the ids in the data and the new ones.
 pub fn spawn_from_text(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
     let scene = deserialize(world, text)?;
     let mut entity_map = EntityHashMap::default();
@@ -367,7 +367,7 @@ pub fn spawn_from_text(world: &mut World, text: &str) -> Result<EntityHashMap<En
     Ok(entity_map)
 }
 
-/// Senza `AssetServer` (nei test) gli handle per percorso non si possono creare.
+/// Without an `AssetServer` (in tests) handles by path cannot be created.
 struct NoAssets;
 
 impl bevy::asset::LoadFromPath for NoAssets {

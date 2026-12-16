@@ -1,9 +1,9 @@
-//! Azioni dei widget (click, cambi di valore) e aggiornamento dei binding.
+//! Widget actions (click, value changes) and binding updates.
 //!
-//! Le interazioni finiscono in una coda ([`UiActionQueue`]) che un sistema
-//! esclusivo svuota: scrive i valori nei dati del gioco (binding con `write`)
-//! ed esegue le azioni del documento (flusso di gioco, salvataggi, schermate,
-//! rimappatura, lingua, eventi per il gioco).
+//! Interactions end up in a queue ([`UiActionQueue`]) that an exclusive
+//! system empties: it writes values into the game's data (bindings with `write`)
+//! and runs the document's actions (game flow, saves, screens,
+//! remapping, language, events for the game).
 
 use bevy::prelude::*;
 use oxide_gameplay::flow::GameFlow;
@@ -18,15 +18,15 @@ use crate::root::{UiCovered, UiRoot, UiRootState, UiScreen, UiWidget, layers};
 use crate::settings::{GameSettings, SaveSettingsRequest};
 use crate::widgets::{UiBindings, apply_condition, apply_value};
 
-/// Un'azione `Event(nome)` di un documento: per il codice del gioco. Arriva
-/// sia come messaggio sia come evento (observer).
+/// An `Event(name)` action of a document: for the game's code. It arrives
+/// both as a message and as an event (observer).
 #[derive(Message, Event, Clone, Debug, PartialEq)]
 pub struct UiEvent {
     pub name: String,
-    /// Il widget che l'ha generata (se c'è) e la sua radice.
+    /// The widget that generated it (if any) and its root.
     pub widget: Option<Entity>,
     pub root: Option<Entity>,
-    /// L'`id` del widget.
+    /// The widget's `id`.
     pub id: String,
 }
 
@@ -37,29 +37,29 @@ enum Queued {
     Action { root: Option<Entity>, widget: Option<Entity>, action: UiAction },
 }
 
-/// Interazioni da elaborare.
+/// Interactions to process.
 #[derive(Resource, Default)]
 pub struct UiActionQueue {
     queue: Vec<Queued>,
 }
 
 impl UiActionQueue {
-    /// Un click su un widget: le sue azioni `on_click`.
+    /// A click on a widget: its `on_click` actions.
     pub fn click(&mut self, widget: Entity) {
         self.queue.push(Queued::Click(widget));
     }
 
-    /// Un valore cambiato dall'utente: binding in scrittura e `on_change`.
+    /// A value changed by the user: bindings to write and `on_change`.
     pub fn change(&mut self, widget: Entity, value: UiValue) {
         self.queue.push(Queued::Change(widget, value));
     }
 
-    /// Un'azione qualsiasi, nel contesto di una radice.
+    /// Any action, in the context of a root.
     pub fn action(&mut self, root: Option<Entity>, action: UiAction) {
         self.queue.push(Queued::Action { root, widget: None, action });
     }
 
-    /// Chiude una schermata.
+    /// Closes a screen.
     pub fn close(&mut self, root: Entity) {
         self.action(Some(root), UiAction::Close);
     }
@@ -69,26 +69,26 @@ impl UiActionQueue {
     }
 }
 
-/// Le azioni di un widget.
+/// The actions of a widget.
 #[derive(Component, Clone, Debug, Default)]
 pub struct UiActions {
     pub click: Vec<UiAction>,
     pub change: Vec<UiAction>,
 }
 
-/// I binding dell'input com'erano all'avvio (per `ResetBindings`).
+/// The input bindings as they were at startup (for `ResetBindings`).
 #[derive(Resource, Clone)]
 pub struct DefaultBindings(pub oxide_gameplay::input::SavedBindings);
 
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<UiActionQueue>()
         .add_message::<UiEvent>()
-        // Prima di `load_bindings` (PostStartup): i binding del gioco, non quelli salvati.
+        // Before `load_bindings` (PostStartup): the game's bindings, not the saved ones.
         .add_systems(Startup, |mut commands: Commands, map: Res<InputMap>| {
             commands.insert_resource(DefaultBindings(map.bindings()));
         })
         .add_systems(Update, run_queue.in_set(crate::UiSystems::Input).after(crate::nav::NavSystems))
-        // Anche dopo i sistemi di PostUpdate (cambi arrivati dagli observer dei widget).
+        // Also after the PostUpdate systems (changes coming from the widgets' observers).
         .add_systems(PostUpdate, run_queue.in_set(crate::UiSystems::Build).before(crate::build::build_dirty));
 }
 
@@ -128,7 +128,7 @@ fn run_actions(world: &mut World, widget: Entity, actions: Vec<UiAction>) {
     }
 }
 
-/// I binding in scrittura del widget ricevono il valore.
+/// The widget's write bindings receive the value.
 fn write_bindings(world: &mut World, widget: Entity, value: &UiValue) {
     let Some(root) = world.get::<UiWidget>(widget).map(|w| w.root) else { return };
     let targets: Vec<Source> = world
@@ -145,7 +145,7 @@ fn write_bindings(world: &mut World, widget: Entity, value: &UiValue) {
             warn!("ui: binding {}{}: {err}", source.type_name, source.field);
         }
     }
-    // Il valore è già nel widget: non serve rileggerlo.
+    // The value is already in the widget: no need to reread it.
     if let Some(mut bindings) = world.get_mut::<UiBindings>(widget) {
         for slot in &mut bindings.0 {
             if slot.binding.write {
@@ -155,7 +155,7 @@ fn write_bindings(world: &mut World, widget: Entity, value: &UiValue) {
     }
 }
 
-/// Esegue un'azione.
+/// Runs an action.
 pub fn run_action(world: &mut World, root: Option<Entity>, widget: Option<Entity>, action: &UiAction) -> Result<(), String> {
     match action {
         UiAction::StartMatch => flow(world, GameFlow::StartMatch),
@@ -252,7 +252,7 @@ fn flow(world: &mut World, message: GameFlow) -> Result<(), String> {
     Ok(())
 }
 
-/// Apre una schermata sopra `opener` (che si nasconde).
+/// Opens a screen above `opener` (which hides).
 pub fn open_screen(world: &mut World, opener: Option<Entity>, path: &str) -> Entity {
     let layer = opener.and_then(|o| world.get::<UiRoot>(o)).map_or(layers::SCREEN, |r| r.layer.max(layers::SCREEN) + 1);
     let screen = world
@@ -266,8 +266,8 @@ pub fn open_screen(world: &mut World, opener: Option<Entity>, path: &str) -> Ent
     screen
 }
 
-/// Chiude una schermata: torna a quella che l'aveva aperta. Le radici che non
-/// sono schermate (HUD, radici della scena) si nascondono.
+/// Closes a screen: goes back to the one that opened it. Roots that are not
+/// screens (HUD, scene roots) are hidden.
 pub fn close_screen(world: &mut World, root: Entity) {
     if world.get::<UiScreen>(root).is_some() {
         if let Some(opener) = world.get::<UiScreen>(root).and_then(|s| s.opened_by)
@@ -284,7 +284,7 @@ pub fn close_screen(world: &mut World, root: Entity) {
     }
 }
 
-/// Rilegge i binding dei widget e aggiorna quelli cambiati.
+/// Rereads the widgets' bindings and updates the changed ones.
 pub(crate) fn update_bindings(world: &mut World) {
     let generation = world.resource::<Localization>().generation;
     let mut last = world.get_resource_or_init::<BindingGeneration>();
@@ -348,8 +348,8 @@ pub(crate) fn update_bindings(world: &mut World) {
 #[derive(Resource, Default)]
 struct BindingGeneration(u64);
 
-/// Il testo di un binding: modello (anche `@chiave`) con i segnaposto. Un
-/// valore di testo che è una `@chiave` si traduce anche lui.
+/// The text of a binding: template (also `@key`) with placeholders. A
+/// text value that is a `@key` is translated too.
 fn format_binding(world: &mut World, root: Entity, format: &str, value: &UiValue, language: Option<&str>) -> String {
     let (template, value) = {
         let localization = world.resource::<Localization>();

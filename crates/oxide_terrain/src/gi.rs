@@ -1,8 +1,8 @@
-//! Il terreno visto dalla luce indiretta.
+//! The terrain seen by indirect light.
 //!
-//! Patina ricava la sua scena da mesh normali, e i chunk disegnati non lo sono.
-//! Ogni blocco di terreno ha quindi una controfigura: una mesh rada con lo stesso
-//! materiale, su un layer che nessuna camera di gioco disegna.
+//! Patina derives its scene from normal meshes, and the drawn chunks are not.
+//! Every block of terrain therefore has a stand-in: a sparse mesh with the same
+//! material, on a layer that no game camera draws.
 
 use crate::core::Scale;
 use crate::core::data::{TerrainData, normal_of};
@@ -21,22 +21,22 @@ use oxide_protocol::terrain::CHUNK_QUADS;
 use oxide_remote::EditorOnly;
 use oxide_render::patina::Patina;
 
-/// Chunk per lato di un blocco.
+/// Chunks per side of a block.
 const BLOCK: u32 = 4;
-/// Campioni saltati fra un vertice e l'altro.
+/// Samples skipped between one vertex and the next.
 const STEP: u32 = 4;
-/// Il layer delle controfigure: le camere stanno sullo 0, le catture di Patina
-/// aggiungono il loro.
+/// The layer of the stand-ins: cameras sit on 0, Patina's captures
+/// add their own.
 const LAYER: usize = 23;
-/// Secondi senza modifiche prima di rifare i blocchi: ogni mesh nuova costa a
-/// Patina un distance field.
+/// Seconds without edits before the blocks are redone: every new mesh costs
+/// Patina a distance field.
 const QUIET: f32 = 3.0;
-/// Metri per unità della controfigura. Patina decide voxel, pezzi e card nelle
-/// unità della mesh: in metri un blocco da 256 m chiederebbe 600 000 brick (più
-/// dell'atlas intero, 131 072) e migliaia di pezzi con le loro card, ognuna una
-/// vista da catturare. Con unità da 32 m un blocco sono 4 pezzi e voxel di
-/// circa 3 m: per la luce diffusa di colline e valli basta. Nella valle della
-/// demo il frame passa da 22,9 ms (unità da 8 m) a 8,9 ms.
+/// Metres per unit of the stand-in. Patina decides voxels, pieces and cards in
+/// the mesh's units: in metres a 256 m block would ask for 600,000 bricks (more
+/// than the whole atlas, 131,072) and thousands of pieces with their cards, each
+/// a view to capture. With 32 m units a block is 4 pieces and voxels of
+/// about 3 m: for the diffuse light of hills and valleys that is enough. In the
+/// demo valley the frame goes from 22.9 ms (8 m units) to 8.9 ms.
 const UNIT: f32 = 32.0;
 
 struct Proxies {
@@ -55,7 +55,7 @@ fn blocks(chunks: UVec2) -> UVec2 {
     chunks.map(|n| n.div_ceil(BLOCK))
 }
 
-/// La superficie di un blocco, nello spazio del terreno.
+/// The surface of a block, in terrain space.
 fn block_mesh(data: &TerrainData, scale: &Scale, block: UVec2) -> Mesh {
     let quads = data.chunks() * CHUNK_QUADS;
     let size = (quads + 1).as_vec2();
@@ -152,7 +152,7 @@ pub(crate) fn update_proxies(
             let Some(done) = block_on(future::poll_once(task)) else { continue };
             own.task = None;
             for (block, mesh) in done {
-                // Un'entità nuova: Patina lega le sue card a entità e mesh.
+                // A new entity: Patina binds its cards to entities and meshes.
                 let spawned = commands
                     .spawn((
                         EditorOnly,
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(blocks(data.chunks()), UVec2::new(2, 1));
         let mesh = block_mesh(&data, &scale, UVec2::new(1, 0));
         let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        // Il secondo blocco è largo un solo chunk.
+        // The second block is just one chunk wide.
         assert_eq!(positions.len() as u32, (CHUNK_QUADS / STEP + 1) * (BLOCK * CHUNK_QUADS / STEP + 1));
         let Some(Indices::U32(indices)) = mesh.indices() else { panic!() };
         let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[indices[i] as usize]));

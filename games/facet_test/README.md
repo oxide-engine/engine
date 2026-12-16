@@ -1,17 +1,17 @@
 # facet_test
 
-Scena di prova di Facet (geometria virtualizzata): i Megascans del progetto
-`C:\OxideProjects\FacetTest` in sei file, con sei copie ciascuno a distanza
-crescente perché si veda il LOD.
+Test scene for Facet (virtualized geometry): the Megascans of the project
+`C:\OxideProjects\FacetTest` in six files, with six copies each at increasing
+distance so the LOD can be seen.
 
-Il progetto ha `[game] dir` verso questa cartella, quindi si apre
-dall'editor (`oxide editor launch --project C:\OxideProjects\FacetTest`) e da
-riga di comando:
+The project has `[game] dir` pointing to this folder, so it opens
+from the editor (`oxide editor launch --project C:\OxideProjects\FacetTest`) and from
+the command line:
 
 ```powershell
 cargo run --release -p facet_test -- --oxide-project C:\OxideProjects\FacetTest
 ```
 
-Opzioni di Facet: `--facet-view clusters|lod_level|pages|…`, `--facet-stats`,
-`--facet-off`. Lo stesso contenuto senza editor è anche nell'esempio
+Facet options: `--facet-view clusters|lod_level|pages|…`, `--facet-stats`,
+`--facet-off`. The same content without the editor is also in the example
 `cargo run -p oxide_runtime --example facet_megascans --release -- --oxide-project C:/OxideProjects/FacetTest`.

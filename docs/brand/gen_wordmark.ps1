@@ -1,8 +1,8 @@
-# Genera i comandi VectorCraft per il logo con la scritta "OxideEngine" (Lato Bold + Light).
-#   -Layout horizontal  segno a sinistra, scritta a destra
-#   -Layout stacked     segno sopra, scritta sotto, centrati
-#   -Layout text        solo la scritta
-# Senza fondo la tela è stretta sull'inchiostro; con il fondo c'è un margine attorno.
+# Generates the VectorCraft commands for the logo with the "OxideEngine" wordmark (Lato Bold + Light).
+#   -Layout horizontal  mark on the left, wordmark on the right
+#   -Layout stacked     mark above, wordmark below, centred
+#   -Layout text        wordmark only
+# Without a background the canvas is tight around the ink; with one there is a margin around it.
 param([string]$Out,
       [ValidateSet('horizontal', 'stacked', 'text')][string]$Layout = 'horizontal',
       [string]$MarkColor = '#DB4316', [string]$TextColor = '#1A1715',
@@ -17,7 +17,7 @@ switch ($Layout) {
         $inkW = $Word.Width * $size
         $W = 2 * $pad + $D + $gap + $inkW; $H = 2 * $pad + $D
         $cy = $pad + $D / 2
-        # Linea di base scelta perché le maiuscole stiano a metà del disco.
+        # Baseline chosen so the capitals sit at the middle of the disc.
         $base = $cy + $Word.Cap * $size / 2
         $tx = $pad + $D + $gap - $Word.Left * $size
     }

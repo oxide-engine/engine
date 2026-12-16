@@ -1,13 +1,13 @@
-//! Macchine a stati finiti.
+//! Finite state machines.
 //!
-//! Una macchina è un dato ([`StateMachineDef`], da codice o RON): stati con
-//! transizioni in uscita. Una transizione scatta quando tutte le sue
-//! condizioni sul [`Blackboard`] sono vere e lo stato dura da almeno
-//! `after_secs`. Si controllano in ordine e scatta la prima.
+//! A machine is data ([`StateMachineDef`], from code or RON): states with
+//! outgoing transitions. A transition fires when all its
+//! conditions on the [`Blackboard`] are true and the state has lasted at least
+//! `after_secs`. They are checked in order and the first one fires.
 //!
-//! Uno stato può nominare un behavior tree (`tree`): entrando nello stato il
-//! [`BehaviorTreeRunner`] dell'entità passa a quell'albero. Lo stato corrente
-//! è anche nel blackboard alla chiave `"state"`.
+//! A state can name a behavior tree (`tree`): on entering the state the
+//! entity's [`BehaviorTreeRunner`] switches to that tree. The current state
+//! is also in the blackboard under the key `"state"`.
 //!
 //! ```ron
 //! (
@@ -33,10 +33,10 @@ use super::bt::BehaviorTreeRunner;
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Transition {
     pub to: String,
-    /// Tutte vere (vuoto = sempre).
+    /// All true (empty = always).
     #[serde(default)]
     pub when: Vec<Condition>,
-    /// Lo stato deve durare almeno tanto.
+    /// The state must last at least this long.
     #[serde(default)]
     pub after_secs: f32,
 }
@@ -46,7 +46,7 @@ pub struct StateDef {
     pub name: String,
     #[serde(default)]
     pub transitions: Vec<Transition>,
-    /// Behavior tree da eseguire in questo stato.
+    /// Behavior tree to run in this state.
     #[serde(default)]
     pub tree: Option<String>,
 }
@@ -71,7 +71,7 @@ impl StateMachineDef {
         Self::from_ron(&text).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    /// Ogni transizione va verso uno stato che esiste, e così lo stato iniziale.
+    /// Every transition goes to a state that exists, and so does the initial state.
     pub fn validate(&self) -> Result<(), String> {
         let known = |name: &str| self.states.iter().any(|s| s.name == name);
         if !known(&self.initial) {
@@ -92,7 +92,7 @@ impl StateMachineDef {
     }
 }
 
-/// Le macchine registrate, per nome.
+/// The registered machines, by name.
 #[derive(Resource, Default, Clone)]
 pub struct StateMachines(pub HashMap<String, Arc<StateMachineDef>>);
 
@@ -106,19 +106,19 @@ impl StateMachines {
     }
 }
 
-/// Esegue una macchina a stati su questa entità.
+/// Runs a state machine on this entity.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(Blackboard)]
 pub struct StateMachine {
-    /// Nome della macchina in [`StateMachines`].
+    /// Name of the machine in [`StateMachines`].
     pub machine: String,
     pub enabled: bool,
-    /// Stato corrente (vuoto finché non parte).
+    /// Current state (empty until it starts).
     pub current: String,
     pub previous: String,
     pub time_in_state: f32,
-    /// Vero nel frame in cui si è entrati nello stato.
+    /// True in the frame in which the state was entered.
     pub just_entered: bool,
 }
 
@@ -145,7 +145,7 @@ impl StateMachine {
     }
 }
 
-/// Una macchina ha cambiato stato.
+/// A machine changed state.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct StateChanged {
     pub entity: Entity,
@@ -153,7 +153,7 @@ pub struct StateChanged {
     pub to: String,
 }
 
-/// Un passo della macchina: restituisce il nuovo stato se è cambiato.
+/// One step of the machine: returns the new state if it changed.
 pub fn step(def: &StateMachineDef, machine: &mut StateMachine, blackboard: &Blackboard, dt: f32) -> Option<String> {
     machine.just_entered = false;
     if machine.current.is_empty() || def.state(&machine.current).is_none() {
@@ -183,7 +183,7 @@ pub(crate) fn tick_machines(
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
-        return; // in pausa
+        return; // paused
     }
     let transitions = std::sync::Mutex::new(Vec::new());
     agents.par_iter_mut().for_each(|(entity, mut machine, mut blackboard, runner)| {
@@ -232,7 +232,7 @@ mod tests {
         bb.set("sees_player", true);
         assert_eq!(step(&def, &mut machine, &bb, 0.1).as_deref(), Some("Chase"));
         bb.set("sees_player", false);
-        // Resta in Chase almeno 1 s.
+        // Stays in Chase for at least 1 s.
         let mut ticks = 0;
         while step(&def, &mut machine, &bb, 0.1).is_none() {
             ticks += 1;

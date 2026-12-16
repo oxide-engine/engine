@@ -1,28 +1,28 @@
-//! Livelli di dettaglio dei chunk.
+//! Levels of detail of the chunks.
 //!
-//! Il livello `k` di un chunk disegna un campione ogni `2^k`. L'errore di un
-//! livello è la distanza verticale più grande tra la sua superficie e quella
-//! piena: si sceglie il livello più grezzo il cui errore, visto dalla camera,
-//! resta sotto un pixel. Le crepe non esistono per costruzione: il bordo verso
-//! un vicino più grezzo si aggancia ai suoi campioni (vedi lo shader).
+//! Level `k` of a chunk draws one sample every `2^k`. The error of a
+//! level is the largest vertical distance between its surface and the full
+//! one: the coarsest level is chosen whose error, seen from the camera,
+//! stays under one pixel. Cracks cannot exist by construction: the edge towards
+//! a coarser neighbour snaps to its samples (see the shader).
 
 use super::data::{Scale, TerrainData};
 use bevy::math::{UVec2, Vec3};
 use oxide_protocol::terrain::CHUNK_QUADS;
 
-/// Livelli da 64×64 quadrati a 1×1.
+/// Levels from 64×64 squares down to 1×1.
 pub const LODS: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ChunkInfo {
-    /// Quota più bassa e più alta, in metri.
+    /// Lowest and highest height, in metres.
     pub min: f32,
     pub max: f32,
-    /// Errore di ogni livello, in metri (mai decrescente).
+    /// Error of each level, in metres (never decreasing).
     pub errors: [f32; LODS],
 }
 
-/// Quote estreme ed errori di un chunk.
+/// Extreme heights and errors of a chunk.
 pub fn chunk_info(data: &TerrainData, scale: &Scale, chunk: UVec2) -> ChunkInfo {
     const N: usize = CHUNK_QUADS as usize + 1;
     let base = chunk * CHUNK_QUADS;
@@ -62,14 +62,14 @@ pub fn chunk_info(data: &TerrainData, scale: &Scale, chunk: UVec2) -> ChunkInfo 
     ChunkInfo { min: scale.height(min), max: scale.height(max), errors: errors.map(|e| e * scale.step) }
 }
 
-/// Il livello più grezzo il cui errore sta sotto `tolerance` metri per metro
-/// di distanza (un pixel: `2·tan(fov/2) / altezza in pixel`).
+/// The coarsest level whose error stays under `tolerance` metres per metre
+/// of distance (one pixel: `2·tan(fov/2) / height in pixels`).
 pub fn select(info: &ChunkInfo, distance: f32, tolerance: f32, spacing: f32) -> u8 {
     let allowed = distance * tolerance;
     let mut lod = 0;
     for (k, &error) in info.errors.iter().enumerate().skip(1) {
-        // Anche su un terreno piatto, da vicino i triangoli restano piccoli:
-        // posizioni e motion vector interpolati restano precisi.
+        // Even on a flat terrain, up close the triangles stay small:
+        // interpolated positions and motion vectors stay precise.
         let close = distance < (1 << k) as f32 * spacing;
         if error > allowed || close {
             break;
@@ -79,7 +79,7 @@ pub fn select(info: &ChunkInfo, distance: f32, tolerance: f32, spacing: f32) -> 
     lod
 }
 
-/// Distanza da un punto (nello spazio del terreno) al volume di un chunk.
+/// Distance from a point (in terrain space) to the volume of a chunk.
 pub fn distance(point: Vec3, min: Vec3, max: Vec3) -> f32 {
     point.distance(point.clamp(min, max))
 }
@@ -106,7 +106,7 @@ pub fn grid(lod: usize) -> (Vec<[f32; 2]>, Vec<u16>) {
 /// `neighbors`: levels of the neighbours towards -X, +X, -Y, +Y.
 pub fn snap(mut p: UVec2, lod: u8, neighbors: [u8; 4]) -> UVec2 {
     let end = CHUNK_QUADS;
-    // Verso l'angolo più vicino: così negli angoli i triangoli non si rovesciano.
+    // Towards the nearest corner: so at the corners the triangles do not flip.
     let along = |v: u32, n: u8| match n > lod {
         true if v > end / 2 => v.next_multiple_of(1 << n),
         true => v >> n << n,
@@ -164,8 +164,8 @@ mod tests {
 
     #[test]
     fn every_edge_matches_its_neighbor() {
-        // Per ogni coppia di livelli i vertici sul bordo comune sono gli stessi:
-        // i due chunk disegnano la stessa spezzata, senza crepe.
+        // For every pair of levels the vertices on the shared edge are the same:
+        // the two chunks draw the same polyline, without cracks.
         let edge = |lod: u8, other: u8, side: u32| -> BTreeSet<u32> {
             let step = 1 << lod;
             let neighbors = if side == 0 { [other, 0, 0, 0] } else { [0, other, 0, 0] };

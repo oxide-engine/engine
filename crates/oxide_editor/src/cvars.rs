@@ -1,11 +1,11 @@
-//! Console variables nell'editor: l'elenco letto dal gioco, i comandi della
-//! riga di console dell'Output Log e le modifiche del pannello Console
-//! Variables. Le variabili stanno nel gioco (vedi `docs/console-variables.md`):
-//! qui c'è solo una copia per mostrarle, riletta spesso.
+//! Console variables in the editor: the list read from the game, the commands of the
+//! Output Log console line and the changes of the Console
+//! Variables panel. The variables live in the game (see `docs/console-variables.md`):
+//! here there is only a copy to show them, reread often.
 //!
-//! I valori impostati da qui senza salvarli valgono per la sessione
-//! dell'editor: [`Session::cvar_overrides`] li ripassa al gioco come `--set`
-//! a ogni avvio.
+//! Values set from here without saving them are valid for the editor
+//! session: [`Session::cvar_overrides`] hands them back to the game as `--set`
+//! at every start.
 
 use crate::i18n::{tr, trf};
 use crate::log::Level;
@@ -15,18 +15,18 @@ use oxide_protocol::cvar::{CommandInfo, CommandList, CvarEntry, CvarKindInfo, Cv
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// Ogni quanto si rilegge l'elenco mentre qualcuno lo guarda.
+/// How often the list is reread while someone is looking at it.
 const REFRESH: Duration = Duration::from_millis(1000);
 
 pub struct CvarState {
     pub entries: Vec<CvarEntry>,
-    /// I comandi della console del gioco (`stat`, `screenshot`…).
+    /// The game's console commands (`stat`, `screenshot`…).
     pub commands: Vec<CommandInfo>,
     in_flight: bool,
     last: Option<Instant>,
-    /// L'ultima lettura non è arrivata: si mostra l'ultimo elenco valido.
+    /// The last read did not arrive: the last valid list is shown.
     pub stale: bool,
-    /// Il client del gioco a cui si riferisce l'elenco: cambia a ogni avvio.
+    /// The game client the list refers to: it changes at every start.
     game: Option<usize>,
 }
 
@@ -43,7 +43,7 @@ impl CvarState {
         state
     }
 
-    /// Lo stato, se esiste già (senza crearlo).
+    /// The state, if it already exists (without creating it).
     pub fn try_global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalCvars>().map(|state| state.0.clone())
     }
@@ -53,7 +53,7 @@ impl CvarState {
         self.entries.iter().find(|entry| entry.name.eq_ignore_ascii_case(name))
     }
 
-    /// Rilegge l'elenco se è passato abbastanza tempo (o subito con `force`).
+    /// Rereads the list if enough time has passed (or right away with `force`).
     pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         let session = Session::global(cx);
         let Some(client) = session.read(cx).client() else {
@@ -63,7 +63,7 @@ impl CvarState {
             }
             return;
         };
-        // Un gioco nuovo (riavvio): l'elenco vecchio non vale più.
+        // A new game (restart): the old list is no longer valid.
         let game = std::sync::Arc::as_ptr(&client) as usize;
         if self.game != Some(game) {
             self.game = Some(game);
@@ -80,7 +80,7 @@ impl CvarState {
                 .spawn(async move {
                     let value = client.call(methods::LIST, Some(json!({})))?;
                     let list: CvarList = serde_json::from_value(value)?;
-                    // Un gioco compilato prima dei comandi non li ha: elenco vuoto.
+                    // A game compiled before the commands does not have them: empty list.
                     let commands = client
                         .call(methods::COMMANDS, Some(json!({})))
                         .ok()
@@ -119,19 +119,19 @@ impl CvarState {
         .detach();
     }
 
-    /// Imposta un valore: per la sessione, o con `save` in `Saved/cvars.toml`.
-    /// L'esito (o l'errore) va nell'Output Log.
+    /// Sets a value: for the session, or with `save` in `Saved/cvars.toml`.
+    /// The outcome (or the error) goes in the Output Log.
     pub fn set(name: String, value: String, save: bool, cx: &mut App) {
         let params = json!({ "name": name, "value": value, "save": save });
         Self::call(methods::SET, params, Some(save), cx);
     }
 
-    /// Toglie i valori di questa sessione (e con `save` quello salvato).
+    /// Removes this session's values (and with `save` the saved one).
     pub fn reset(name: String, save: bool, cx: &mut App) {
         Self::call(methods::RESET, json!({ "name": name, "save": save }), None, cx);
     }
 
-    /// `setting`: `Some(save)` per un'impostazione, `None` per un reset.
+    /// `setting`: `Some(save)` for a setting, `None` for a reset.
     fn call(method: &'static str, params: Value, setting: Option<bool>, cx: &mut App) {
         let session = Session::global(cx);
         let Some(client) = session.read(cx).client() else {
@@ -172,9 +172,9 @@ impl CvarState {
     }
 }
 
-/// Il gioco vede come "riga di comando" anche i valori impostati nell'editor,
-/// che glieli ripassa con `--set` a ogni avvio: per chi usa l'editor restano
-/// valori di sessione. Quelli dati all'editor con `--set` restano riga di comando.
+/// The game sees as "command line" also the values set in the editor,
+/// which hands them back with `--set` at every start: for whoever uses the editor they stay
+/// session values. Those given to the editor with `--set` stay command line.
 fn mark_session_values(entries: &mut [CvarEntry], overrides: &std::collections::BTreeMap<String, String>, from_cli: &[(String, String)]) {
     for entry in entries {
         if entry.source == CvarSourceName::CommandLine
@@ -186,8 +186,8 @@ fn mark_session_values(entries: &mut [CvarEntry], overrides: &std::collections::
     }
 }
 
-/// Il valore di sessione che l'editor ripassa al gioco a ogni avvio (`None`
-/// lo toglie). Lo usano anche la control API (`cvar.set`, `cvar.reset`).
+/// The session value the editor hands back to the game at every start (`None`
+/// removes it). The control API (`cvar.set`, `cvar.reset`) uses it too.
 pub fn remember(name: &str, session_value: Option<String>, cx: &mut App) {
     if name.is_empty() {
         return;
@@ -202,7 +202,7 @@ pub fn remember(name: &str, session_value: Option<String>, cx: &mut App) {
     });
 }
 
-/// Gli errori del gioco senza la catena tecnica (`oxide.cvar.set: …`).
+/// The game errors without the technical chain (`oxide.cvar.set: …`).
 fn friendly_error(text: &str) -> String {
     let message = match text.find("oxide.cvar.").or_else(|| text.find("oxide.command.")) {
         Some(at) => text[at..].split_once(": ").map_or(text, |(_, rest)| rest),
@@ -220,7 +220,7 @@ fn friendly_error(text: &str) -> String {
     }
 }
 
-/// Come si chiama la sorgente nell'interfaccia.
+/// What the source is called in the interface.
 pub fn source_label(source: CvarSourceName) -> SharedString {
     match source {
         CvarSourceName::Default => tr("Default"),
@@ -232,7 +232,7 @@ pub fn source_label(source: CvarSourceName) -> SharedString {
     }
 }
 
-/// Il gruppo di una variabile nel pannello, dal prefisso.
+/// The group of a variable in the panel, from the prefix.
 pub fn group_label(prefix: &str) -> String {
     match prefix {
         "r" => "Rendering".into(),
@@ -246,7 +246,7 @@ pub fn group_label(prefix: &str) -> String {
     }
 }
 
-/// Il tipo e i valori ammessi, per l'aiuto.
+/// The type and the allowed values, for the help.
 pub fn kind_label(entry: &CvarEntry) -> String {
     let base = match &entry.kind {
         CvarKindInfo::Bool => "bool (0 or 1)".to_owned(),
@@ -265,18 +265,18 @@ fn trim_number(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.0}") } else { format!("{value}") }
 }
 
-/// Un comando della riga di console.
+/// A command of the console line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `nome`: stampa valore e sorgente.
+    /// `name`: prints value and source.
     Show(String),
-    /// `nome ?`: stampa l'aiuto.
+    /// `name ?`: prints the help.
     Help(String),
-    /// `nome valore`: imposta per la sessione.
+    /// `name value`: sets for the session.
     Set(String, String),
 }
 
-/// Legge una riga di console. Vuota: `None`.
+/// Reads a console line. Empty: `None`.
 pub fn parse_command(line: &str) -> Option<Command> {
     let line = line.trim();
     if line.is_empty() {
@@ -286,7 +286,7 @@ pub fn parse_command(line: &str) -> Option<Command> {
         Some((name, rest)) => (name.to_owned(), rest.trim()),
         None => (line.to_owned(), ""),
     };
-    // `nome = valore` come in un file.
+    // `name = value` as in a file.
     let rest = rest.strip_prefix('=').map(str::trim).unwrap_or(rest);
     Some(match rest {
         "" => Command::Show(name),
@@ -295,11 +295,11 @@ pub fn parse_command(line: &str) -> Option<Command> {
     })
 }
 
-/// Una proposta della riga di console: una variabile o un comando.
+/// A suggestion of the console line: a variable or a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Suggestion {
     pub name: String,
-    /// Il valore attuale di una variabile, gli argomenti di un comando.
+    /// The current value of a variable, the arguments of a command.
     pub detail: String,
     pub help: String,
     pub command: bool,
@@ -315,9 +315,9 @@ impl Suggestion {
     }
 }
 
-/// I nomi da proporre mentre si scrive il primo pezzo della riga, comandi e
-/// variabili insieme: prima quelli che cominciano col testo, poi quelli che
-/// lo contengono.
+/// The names to suggest while the first piece of the line is typed, commands and
+/// variables together: first those that begin with the text, then those that
+/// contain it.
 pub fn completions(entries: &[CvarEntry], commands: &[CommandInfo], typed: &str, limit: usize) -> Vec<Suggestion> {
     let typed = typed.trim_start();
     if typed.is_empty() || typed.contains(char::is_whitespace) {
@@ -330,7 +330,7 @@ pub fn completions(entries: &[CvarEntry], commands: &[CommandInfo], typed: &str,
     starts.sort_by(|a, b| a.name.cmp(&b.name));
     contains.sort_by(|a, b| a.name.cmp(&b.name));
     starts.append(&mut contains);
-    // Un nome già scritto per intero non ha bisogno di proposte.
+    // A name already written in full needs no suggestions.
     if starts.len() == 1 && starts[0].name == needle {
         return Vec::new();
     }
@@ -338,7 +338,7 @@ pub fn completions(entries: &[CvarEntry], commands: &[CommandInfo], typed: &str,
     starts
 }
 
-/// Esegue una riga di console: le risposte vanno nell'Output Log.
+/// Runs a console line: the answers go in the Output Log.
 pub fn run(line: &str, cx: &mut App) {
     let Some(command) = parse_command(line) else { return };
     let session = Session::global(cx);
@@ -352,7 +352,7 @@ pub fn run(line: &str, cx: &mut App) {
     };
     let entry = state.read(cx).find(&name).cloned();
     let Some(entry) = entry else {
-        // Non è una variabile: un comando (o `help`), lo esegue il gioco.
+        // Not a variable: a command (or `help`), the game runs it.
         run_in_game(line.trim().to_owned(), cx);
         return;
     };
@@ -386,7 +386,7 @@ pub fn run(line: &str, cx: &mut App) {
     }
 }
 
-/// Manda la riga al gioco (`oxide.command.run`) e scrive la risposta.
+/// Sends the line to the game (`oxide.command.run`) and writes the answer.
 fn run_in_game(line: String, cx: &mut App) {
     let session = Session::global(cx);
     let Some(client) = session.read(cx).client() else {
@@ -411,7 +411,7 @@ fn run_in_game(line: String, cx: &mut App) {
                 }
                 cx.notify();
             });
-            // Un comando può aver cambiato delle variabili.
+            // A command may have changed some variables.
             CvarState::global(cx).update(cx, |state, cx| state.refresh(true, cx));
         });
     })

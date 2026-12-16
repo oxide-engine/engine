@@ -1,9 +1,9 @@
-//! Gli asset che un'entità usa attraverso i suoi handle: modello, mesh,
-//! materiali, texture messi dal codice del gioco. Con la reflection, quindi
-//! anche nei componenti del gioco. L'editor li mostra in Details e li trova nel
-//! Content Browser. `oxide.level.assets` fa lo stesso per tutto il livello,
-//! con in più i testi che sembrano percorsi (lo script di un `TarsiaScript`),
-//! per il Reference Viewer.
+//! The assets that an entity uses through its handles: model, meshes,
+//! materials, textures set by the game code. Through reflection, so
+//! also in the game's components. The editor shows them in Details and finds them in the
+//! Content Browser. `oxide.level.assets` does the same for the whole level,
+//! with in addition the texts that look like paths (the script of a `TarsiaScript`),
+//! for the Reference Viewer.
 
 use bevy::asset::ReflectHandle;
 use bevy::prelude::*;
@@ -34,8 +34,8 @@ fn level_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(LevelAssets { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// I testi dei componenti che hanno la forma di un percorso di file
-/// (`ai/hunter.ox`, `Mannequin.glb#Scene0`), senza etichetta.
+/// The texts of components that have the shape of a file path
+/// (`ai/hunter.ox`, `Mannequin.glb#Scene0`), without a label.
 pub fn paths_in(world: &World, entity: Entity) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let Ok(entity) = world.get_entity(entity) else { return found };
@@ -87,12 +87,12 @@ fn assets_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     serde_json::to_value(EntityAssets { assets }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// I percorsi nel Content, senza l'etichetta interna (`#Mesh0`) né la versione
-/// di una ricarica (`@2/`).
+/// The paths in the Content, without the internal label (`#Mesh0`) nor the version
+/// of a reload (`@2/`).
 pub fn used_by(world: &World, entity: Entity) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let Ok(entity) = world.get_entity(entity) else { return found };
-    // Il modello di una scena glTF: il suo handle non passa dalla reflection.
+    // The model of a glTF scene: its handle does not go through reflection.
     if let Some(root) = entity.get::<WorldAssetRoot>() {
         add(root.0.path().map(|path| path.path().to_string_lossy().into_owned()), &mut found);
     }
@@ -117,9 +117,9 @@ fn add(path: Option<String>, found: &mut BTreeSet<String>) {
     found.insert(path);
 }
 
-/// Profondità oltre la quale un valore non si guarda più.
+/// Depth beyond which a value is no longer looked at.
 const DEPTH: usize = 6;
-/// Elementi di una lista da guardare: basta a capire che cosa usa.
+/// Elements of a list to look at: enough to understand what it uses.
 const ITEMS: usize = 64;
 
 fn walk(value: &dyn PartialReflect, registry: &TypeRegistry, depth: usize, found: &mut BTreeSet<String>) {

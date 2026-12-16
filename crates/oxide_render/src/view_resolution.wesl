@@ -1,4 +1,4 @@
-// Ingrandimento bicubico (Catmull-Rom) in nove campioni bilineari.
+// Bicubic upscale (Catmull-Rom) in nine bilinear samples.
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler: sampler;
@@ -37,6 +37,6 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
             high = max(high, s);
         }
     }
-    // Niente aloni attorno ai bordi molto contrastati.
+    // No halos around very high-contrast edges.
     return vec4(clamp(color, low, high), 1.0);
 }

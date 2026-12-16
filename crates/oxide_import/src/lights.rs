@@ -1,28 +1,28 @@
-//! Accorpamento delle luci puntiformi di un glTF.
+//! Merging of the point lights of a glTF.
 //!
-//! Le 10 000 candele di New Sponza hanno una luce ciascuna: il forward
-//! clustered di Bevy non regge (5–9 FPS), mentre la geometria da sola gira a
-//! ~100. Se un glTF ha più luci puntiformi del budget, le raggruppiamo in una
-//! griglia: ogni cella diventa una luce sola, nel baricentro pesato
-//! dall'intensità, con intensità sommata e colore medio. Da lontano è la stessa
-//! energia nello stesso posto; da vicino si perde il dettaglio delle singole
-//! fiammelle, che per luci da 1 cd è poco visibile. La cella parte da 0,5 m e
-//! raddoppia finché le luci stanno nel budget.
+//! The 10,000 candles of New Sponza have one light each: Bevy's clustered
+//! forward cannot cope (5-9 FPS), while the geometry alone runs at
+//! ~100. If a glTF has more point lights than the budget, we group them in a
+//! grid: each cell becomes a single light, at the barycenter weighted by
+//! intensity, with summed intensity and average color. From far away it is the same
+//! energy in the same place; up close the detail of the single
+//! flames is lost, which for 1 cd lights is barely visible. The cell starts at 0.5 m and
+//! doubles until the lights fit in the budget.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-/// Risultato dell'accorpamento, per il resoconto dell'import.
+/// Result of the merge, for the import report.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LightMerge {
     pub before: usize,
     pub after: usize,
-    /// Lato della cella usata, in metri.
+    /// Side of the cell used, in meters.
     pub cell: f64,
 }
 
-/// Matrice 4×4 in colonne, come in glTF.
+/// 4×4 matrix in column order, as in glTF.
 type Mat4 = [f64; 16];
 
 const IDENTITY: Mat4 = [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.];
@@ -48,7 +48,7 @@ fn local_matrix(node: &Value) -> Mat4 {
     let r = floats("rotation").unwrap_or_else(|| vec![0.0, 0.0, 0.0, 1.0]);
     let s = floats("scale").unwrap_or_else(|| vec![1.0; 3]);
     let (x, y, z, w) = (r[0], r[1], r[2], r[3]);
-    // Rotazione da quaternione, colonne scalate.
+    // Rotation from quaternion, columns scaled.
     let rot = [
         1. - 2. * (y * y + z * z), 2. * (x * y + z * w), 2. * (x * z - y * w),
         2. * (x * y - z * w), 1. - 2. * (x * x + z * z), 2. * (y * z + x * w),
@@ -62,7 +62,7 @@ fn local_matrix(node: &Value) -> Mat4 {
     ]
 }
 
-/// Luce puntiforme trovata nella scena, in coordinate mondo.
+/// Point light found in the scene, in world coordinates.
 struct Found {
     node: usize,
     position: [f64; 3],
@@ -70,8 +70,8 @@ struct Found {
     color: [f64; 3],
 }
 
-/// Accorpa le luci puntiformi se sono più di `budget`. Restituisce `None` se
-/// non serve. Le luci spot e direzionali non vengono toccate.
+/// Merges the point lights if there are more than `budget`. Returns `None` if
+/// it is not needed. Spot and directional lights are left untouched.
 pub fn merge_point_lights(doc: &mut Value, budget: usize, min_lux: f64) -> Option<LightMerge> {
     let lights = doc["extensions"]["KHR_lights_punctual"]["lights"].as_array()?.clone();
     let nodes = doc["nodes"].as_array()?.clone();
@@ -82,7 +82,7 @@ pub fn merge_point_lights(doc: &mut Value, budget: usize, min_lux: f64) -> Optio
         .filter_map(|n| n.as_u64().map(|n| n as usize))
         .collect();
 
-    // Visita della gerarchia della scena di default con le matrici mondo.
+    // Walk of the default scene hierarchy with the world matrices.
     let mut found = Vec::new();
     let mut stack: Vec<(usize, Mat4)> = roots.iter().map(|&n| (n, IDENTITY)).collect();
     while let Some((index, parent)) = stack.pop() {
@@ -127,7 +127,7 @@ pub fn merge_point_lights(doc: &mut Value, budget: usize, min_lux: f64) -> Optio
         cell *= 2.0;
     };
 
-    // Le luci originali restano definite ma non più usate da nessun nodo.
+    // The original lights stay defined but no node uses them any more.
     let first_light = lights.len();
     let mut new_lights = Vec::new();
     let mut new_nodes = Vec::new();
@@ -165,8 +165,8 @@ pub fn merge_point_lights(doc: &mut Value, budget: usize, min_lux: f64) -> Optio
             ext.remove("KHR_lights_punctual");
         }
     }
-    // I nodi che portavano solo la luce restano nel file ma escono dalla
-    // gerarchia: altrimenti diventerebbero 10 000 entità vuote nel mondo.
+    // Nodes that carried only the light stay in the file but leave the
+    // hierarchy: otherwise they would become 10,000 empty entities in the world.
     let empty: std::collections::HashSet<usize> = found
         .iter()
         .map(|l| l.node)
@@ -226,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn sotto_il_budget_non_cambia_nulla() {
+    fn under_budget_changes_nothing() {
         let mut doc = doc_with_lights(3);
         let before = doc.clone();
         assert_eq!(merge_point_lights(&mut doc, 4, 0.1), None);
@@ -234,8 +234,8 @@ mod tests {
     }
 
     #[test]
-    fn accorpa_nel_baricentro_con_intensita_sommata() {
-        // 40 luci in fila lungo X fra 0 e 0,39 m: con cella 0,5 m diventano una.
+    fn merges_at_the_barycenter_with_summed_intensity() {
+        // 40 lights in a row along X between 0 and 0.39 m: with a 0.5 m cell they become one.
         let mut doc = doc_with_lights(40);
         let merge = merge_point_lights(&mut doc, 1, 0.1).unwrap();
         assert_eq!(merge, LightMerge { before: 40, after: 1, cell: 0.5 });
@@ -245,11 +245,11 @@ mod tests {
         assert!((cluster["range"].as_f64().unwrap() - 20.0).abs() < 1e-9);
         let node = doc["nodes"].as_array().unwrap().last().unwrap().clone();
         let t: Vec<f64> = node["translation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-        // Baricentro x = 0,195; la rotazione porta z = 2 in y = 2.
+        // Barycenter x = 0.195; the rotation takes z = 2 to y = 2.
         assert!((t[0] - 0.195).abs() < 1e-9 && (t[1] - 2.0).abs() < 1e-9 && t[2].abs() < 1e-9, "{t:?}");
         assert_eq!(doc["scenes"][0]["nodes"].as_array().unwrap().len(), 2);
         assert!(doc["nodes"][1]["extensions"].get("KHR_lights_punctual").is_none());
-        // I nodi rimasti vuoti escono dalla gerarchia.
+        // Nodes left empty leave the hierarchy.
         assert!(doc["nodes"][0]["children"].as_array().unwrap().is_empty());
     }
 }

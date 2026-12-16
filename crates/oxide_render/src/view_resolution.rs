@@ -1,9 +1,9 @@
-//! La risoluzione interna di una camera: [`ViewResolution`].
+//! The internal resolution of a camera: [`ViewResolution`].
 //!
-//! La scena si disegna in meno pixel e l'immagine finale si ingrandisce. Si
-//! rimpicciolisce solo la copia della camera nel renderer: nel mondo del gioco
-//! la camera resta grande come la finestra, quindi picking, gizmo e proiezioni
-//! non se ne accorgono. A 1 non cambia niente, nemmeno un pixel.
+//! The scene is drawn in fewer pixels and the final image is upscaled. Only
+//! the renderer's copy of the camera is shrunk: in the game world
+//! the camera stays as big as the window, so picking, gizmos and projections
+//! do not notice. At 1 nothing changes, not even a pixel.
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::{CompositingSpace, NormalizedRenderTarget};
@@ -20,9 +20,9 @@ use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ExtractedView, ResolvedCompositingSpace, ViewTarget};
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 
-/// Quanta parte della risoluzione della finestra si disegna davvero, per lato:
-/// 0,5 vuol dire un quarto dei pixel. Vale per tutte le camere che disegnano
-/// sullo stesso bersaglio.
+/// How much of the window resolution is really drawn, per side:
+/// 0.5 means a quarter of the pixels. It applies to all cameras that draw
+/// on the same target.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq, ExtractComponent)]
 #[reflect(Component, Clone, PartialEq)]
 #[extract_app(RenderApp)]
@@ -40,19 +40,19 @@ impl Plugin for ViewResolutionPlugin {
             .add_systems(RenderStartup, init_layout)
             .init_resource::<TargetScales>()
             .add_systems(ExtractSchedule, extract_scales)
-            // Le camere estratte esistono solo dopo `ExtractCommands`: prima si
-            // toccherebbero quelle del frame scorso.
+            // The extracted cameras exist only after `ExtractCommands`: before that, those of
+            // the previous frame would be touched.
             .add_systems(Render, shrink.after(RenderSystems::ExtractCommands).before(RenderSystems::PrepareAssets))
             .add_systems(Core3d, enlarge.after(upscaling));
     }
 }
 
-/// Il lato rimpicciolito, mai vuoto.
+/// The shrunk side, never empty.
 fn scaled(size: UVec2, scale: f32) -> UVec2 {
     (size.as_vec2() * scale).round().as_uvec2().max(UVec2::ONE)
 }
 
-/// Di quanto si rimpicciolisce ogni bersaglio in questo frame.
+/// By how much each target is shrunk in this frame.
 #[derive(Resource, Default)]
 struct TargetScales(HashMap<NormalizedRenderTarget, f32>);
 
@@ -120,8 +120,8 @@ fn init_layout(mut commands: Commands, device: Res<RenderDevice>, fullscreen: Re
     });
 }
 
-/// Bevy ingrandisce l'immagine a quadretti: qui si ripassa con un filtro
-/// bicubico, che tiene i bordi netti.
+/// Bevy upscales the image in blocks: here it is passed again with a bicubic
+/// filter, which keeps the edges sharp.
 fn enlarge(
     view: ViewQuery<(&ViewTarget, &ViewResolution, Option<&ResolvedCompositingSpace>)>,
     layout: Option<Res<EnlargeLayout>>,

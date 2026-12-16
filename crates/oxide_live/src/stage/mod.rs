@@ -1,4 +1,4 @@
-//! The virtual stage (`docs/live.md`, "Palco virtuale"): every device has a
+//! The virtual stage (`docs/live.md`, "Virtual stage"): every device has a
 //! virtual twin in the scene, and the same data go to the (optional) real
 //! output.
 //!

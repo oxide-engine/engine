@@ -1,8 +1,8 @@
-//! Il foglio dei traduttori: CSV in UTF-8 che Excel e i fogli online aprono
-//! senza perdere gli accenti. Prima colonna la chiave, poi una per lingua;
-//! nell'intestazione `it (Italiano)`.
+//! The translators' sheet: UTF-8 CSV that Excel and online spreadsheets open
+//! without losing accents. The key is the first column, then one per language;
+//! the header reads `it (Italiano)`.
 
-/// Le lingue (codice, nome) e una riga per chiave con un testo per lingua.
+/// The languages (code, name) and one row per key with a text per language.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sheet {
     pub languages: Vec<(String, String)>,
@@ -34,8 +34,8 @@ pub fn write(sheet: &Sheet) -> String {
     out
 }
 
-/// Le celle, con il separatore che usa il file (`,` o `;`, come salva Excel
-/// in italiano).
+/// The cells, with the separator the file uses (`,` or `;`, as Excel saves
+/// with an Italian locale).
 fn cells(text: &str) -> Result<Vec<Vec<String>>, String> {
     let text = text.trim_start_matches(BOM);
     let first = text.lines().next().unwrap_or_default();

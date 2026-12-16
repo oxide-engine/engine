@@ -1,19 +1,19 @@
-//! `oxide material`: i materiali a grafo dalla riga di comando, senza editor
-//! né gioco aperti.
+//! `oxide material`: graph materials from the command line, without the editor
+//! or the game open.
 //!
 //! ```text
 //! oxide material new <file.oxmat | file.oxmatfn>
-//! oxide material new <file.oxmatinst> --parent <percorso nel Content>
-//! oxide material check <file> [--project <cartella>] [--json]
-//! oxide material wesl <file> [--project <cartella>] [--body]
+//! oxide material new <file.oxmatinst> --parent <path in Content>
+//! oxide material check <file> [--project <folder>] [--json]
+//! oxide material wesl <file> [--project <folder>] [--body]
 //! oxide material nodes [--json | --markdown]
-//! oxide material examples <cartella Content> [--force]
+//! oxide material examples <Content folder> [--force]
 //! ```
 //!
-//! `check` valida e compila: stampa errori e avvisi con il nodo, i parametri
-//! esposti e le texture, ed esce con 1 se ci sono errori. Le funzioni di
-//! materiale e i genitori delle istanze si cercano nel `Content` del progetto
-//! (quello che contiene il file, o `--project`).
+//! `check` validates and compiles: it prints errors and warnings with the node, the
+//! exposed parameters and the textures, and exits with 1 if there are errors. Material
+//! functions and the parents of instances are looked for in the project's `Content`
+//! (the one that contains the file, or `--project`).
 
 use anyhow::{Context, bail};
 use oxide_render::material_graph::core::codegen::{CompileOptions, Severity, compile, validate};
@@ -74,12 +74,12 @@ fn new(file: &Path, parent: Option<&str>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// La cartella `Content` in cui cercare funzioni e genitori.
+/// The `Content` folder to look for functions and parents in.
 fn content_dir(file: &Path, project: Option<&str>) -> PathBuf {
     let start = project.map(PathBuf::from).or_else(|| file.parent().map(Path::to_path_buf)).unwrap_or_default();
     match oxide_project::Project::discover(&start) {
         Ok(project) => project.content_dir(),
-        // Fuori da un progetto: la cartella "Content" più vicina, o quella del file.
+        // Outside a project: the nearest "Content" folder, or the file's own.
         Err(_) => start
             .ancestors()
             .find(|dir| dir.file_name().is_some_and(|name| name == "Content"))
@@ -92,7 +92,7 @@ struct Loaded {
     graph: MaterialGraph,
     options: CompileOptions,
     content: PathBuf,
-    /// La catena delle istanze, se il file è un'istanza.
+    /// The chain of instances, if the file is an instance.
     chain: Vec<String>,
 }
 
@@ -107,7 +107,7 @@ fn load(file: &Path, project: Option<&str>) -> anyhow::Result<Loaded> {
     }
     let relative = file.strip_prefix(&content).unwrap_or(file).to_string_lossy().replace('\\', "/");
     let read_instance = |path: &str| std::fs::read_to_string(content.join(path)).ok().and_then(|text| MaterialInstance::from_ron(&text).ok());
-    // Il file stesso può stare fuori dal Content: si legge dal suo percorso.
+    // The file itself may be outside Content: it is read from its own path.
     let own = MaterialInstance::from_ron(&std::fs::read_to_string(file)?).with_context(|| file.display().to_string())?;
     let load_instance = |path: &str| if path == relative { Some(own.clone()) } else { read_instance(path) };
     let resolved = instance::resolve(&relative, &load_instance).with_context(|| file.display().to_string())?;
@@ -275,7 +275,7 @@ fn node_list(as_json: bool, markdown: bool) {
     }
 }
 
-/// Le texture degli esempi, incorporate dal template.
+/// The textures of the examples, embedded by the template.
 const EXAMPLE_TEXTURES: &[(&str, &[u8])] = &[
     ("materials/textures/rock_albedo.png", include_bytes!("../../../templates/third_person/Content/materials/textures/rock_albedo.png")),
     ("materials/textures/rock_normal.png", include_bytes!("../../../templates/third_person/Content/materials/textures/rock_normal.png")),

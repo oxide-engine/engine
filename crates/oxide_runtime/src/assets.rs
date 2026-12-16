@@ -1,15 +1,15 @@
-//! Asset del progetto visti dal gioco.
+//! Project assets as the game sees them.
 //!
-//! [`ProjectAssetsPlugin`] sostituisce la sorgente di default dell'`AssetServer`
-//! con un lettore che risolve i percorsi logici (quelli di `Content`) tramite il
-//! manifest dei processati. Il gioco quindi scrive
-//! `asset_server.load("main_sponza/NewSponza_Main_glTF_003.gltf#Scene0")` e
-//! riceve il glTF processato, con le texture già in KTX2.
+//! [`ProjectAssetsPlugin`] replaces the default source of the `AssetServer`
+//! with a reader that resolves logical paths (those of `Content`) through the
+//! manifest of the processed files. The game therefore writes
+//! `asset_server.load("main_sponza/NewSponza_Main_glTF_003.gltf#Scene0")` and
+//! receives the processed glTF, with the textures already in KTX2.
 //!
-//! I loader restano quelli di Bevy: glTF e KTX2 li sa già leggere.
+//! The loaders stay Bevy's: it already knows how to read glTF and KTX2.
 //!
-//! In sviluppo i byte arrivano dai blob in `.oxide/imported`; nel gioco
-//! distribuito dall'archivio `<eseguibile>.oxpak` accanto all'eseguibile.
+//! In development the bytes come from the blobs in `.oxide/imported`; in the
+//! shipped game from the archive `<executable>.oxpak` next to the executable.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -23,19 +23,19 @@ use oxide_project::manifest::MANIFEST_FILE;
 use oxide_project::pack::PackReader;
 use oxide_project::{Manifest, Project};
 
-/// Argomento da riga di comando con la cartella del progetto. In alternativa
-/// si usa la variabile d'ambiente `OXIDE_PROJECT`.
+/// Command-line argument with the project folder. Alternatively
+/// the environment variable `OXIDE_PROJECT` is used.
 pub const PROJECT_ARG: &str = "--oxide-project";
-/// Argomento con il percorso di un archivio `.oxpak` da usare al posto del progetto.
+/// Argument with the path of an `.oxpak` archive to use in place of the project.
 pub const PACK_ARG: &str = "--oxide-pack";
 
-/// Va aggiunto prima di `AssetPlugin`:
+/// It must be added before `AssetPlugin`:
 ///
 /// ```no_run
 /// # use bevy::prelude::*;
 /// # use oxide_runtime::{OxidePlugins, assets::ProjectAssetsPlugin};
 /// App::new().add_plugins(
-///     OxidePlugins::new("Gioco")
+///     OxidePlugins::new("Game")
 ///         .build()
 ///         .add_before::<AssetPlugin>(ProjectAssetsPlugin::from_env().unwrap()),
 /// );
@@ -43,22 +43,22 @@ pub const PACK_ARG: &str = "--oxide-pack";
 pub struct ProjectAssetsPlugin {
     content: Option<PathBuf>,
     backend: Backend,
-    /// `[game] start_level` del progetto, o quello scritto nell'archivio.
+    /// `[game] start_level` of the project, or the one written in the archive.
     start_level: Option<String>,
 }
 
-/// Da dove arrivano i byte. L'interfaccia verso Bevy è la stessa.
+/// Where the bytes come from. The interface towards Bevy is the same.
 #[derive(Clone)]
 enum Backend {
-    /// Sviluppo: blob in `.oxide/imported` elencati nel manifest. Il manifest
-    /// si rilegge dopo un reimport ([`ProjectAssets::reload_manifest`]).
+    /// Development: blobs in `.oxide/imported` listed in the manifest. The manifest
+    /// is read again after a reimport ([`ProjectAssets::reload_manifest`]).
     Loose { imported: PathBuf, manifest: Arc<RwLock<Manifest>> },
-    /// Gioco distribuito: intervalli dentro l'archivio `.oxpak`.
+    /// Shipped game: ranges inside the `.oxpak` archive.
     Pack(Arc<PackReader>),
 }
 
 impl ProjectAssetsPlugin {
-    /// Apre i processati del progetto in `root`. Serve aver già lanciato `oxide import`.
+    /// Opens the processed files of the project in `root`. `oxide import` must have been run already.
     pub fn open(root: &Path) -> anyhow::Result<Self> {
         let project = Project::discover(root)?;
         let imported = project.imported_dir();
@@ -70,23 +70,23 @@ impl ProjectAssetsPlugin {
         })
     }
 
-    /// Apre un archivio scritto da `oxide pack` o `oxide package`.
+    /// Opens an archive written by `oxide pack` or `oxide package`.
     pub fn open_pack(path: &Path) -> anyhow::Result<Self> {
         let pack = PackReader::open(path)?;
         Ok(Self { content: None, start_level: pack.index().start_level.clone(), backend: Backend::Pack(Arc::new(pack)) })
     }
 
-    /// In ordine: `--oxide-pack <file>`, `--oxide-project <cartella>`,
-    /// `OXIDE_PROJECT`, `<eseguibile>.oxpak` accanto all'eseguibile (il gioco
-    /// distribuito), infine il progetto che contiene la cartella corrente.
+    /// In order: `--oxide-pack <file>`, `--oxide-project <folder>`,
+    /// `OXIDE_PROJECT`, `<executable>.oxpak` next to the executable (the shipped
+    /// game), finally the project that contains the current folder.
     pub fn from_env() -> anyhow::Result<Self> {
         Self::from_env_or(None)
     }
 
-    /// Come [`from_env`](Self::from_env), ma prima della cartella corrente prova
-    /// `dev_project`. Un gioco ci passa `option_env!("OXIDE_PROJECT")`: la build
-    /// di sviluppo trova il progetto anche quando la lancia l'editor senza
-    /// argomenti, mentre quella distribuita usa comunque il suo `.oxpak`.
+    /// Like [`from_env`](Self::from_env), but before the current folder it tries
+    /// `dev_project`. A game passes `option_env!("OXIDE_PROJECT")` to it: the development
+    /// build finds the project even when the editor launches it with no
+    /// arguments, while the shipped one still uses its own `.oxpak`.
     pub fn from_env_or(dev_project: Option<&str>) -> anyhow::Result<Self> {
         let args: Vec<String> = std::env::args().collect();
         let arg = |name: &str| {
@@ -110,10 +110,10 @@ impl ProjectAssetsPlugin {
         Self::open(&std::env::current_dir()?)
     }
 
-    /// Solo se il progetto è indicato in modo esplicito: `--oxide-pack`,
-    /// `--oxide-project`, `OXIDE_PROJECT` (l'editor lo imposta) o l'archivio
-    /// accanto all'eseguibile. `OxidePlugins` lo usa per attivare da solo gli
-    /// asset del progetto senza toccare i giochi che caricano da `assets/`.
+    /// Only if the project is given explicitly: `--oxide-pack`,
+    /// `--oxide-project`, `OXIDE_PROJECT` (the editor sets it) or the archive
+    /// next to the executable. `OxidePlugins` uses it to turn on the project
+    /// assets by itself without touching games that load from `assets/`.
     pub fn from_explicit_env() -> Option<anyhow::Result<Self>> {
         let args: Vec<String> = std::env::args().collect();
         let explicit = args.iter().any(|a| a == PACK_ARG || a == PROJECT_ARG)
@@ -122,13 +122,13 @@ impl ProjectAssetsPlugin {
         explicit.then(Self::from_env)
     }
 
-    /// Cartella delle sorgenti, solo in sviluppo: serve per confronti con il
-    /// caricamento non processato.
+    /// Folder of the sources, development only: needed for comparisons with the
+    /// unprocessed loading.
     pub fn content_dir(&self) -> Option<&Path> {
         self.content.as_deref()
     }
 
-    /// `true` se gli asset arrivano da un archivio `.oxpak`.
+    /// `true` if the assets come from an `.oxpak` archive.
     pub fn is_pack(&self) -> bool {
         matches!(self.backend, Backend::Pack(_))
     }
@@ -154,8 +154,8 @@ impl Plugin for ProjectAssetsPlugin {
     }
 }
 
-/// Letture a intervalli per le pagine di streaming di Facet: dal blob nella
-/// cartella dei processati o dalla voce dell'`.oxpak`, senza caricare il file.
+/// Range reads for Facet's streaming pages: from the blob in the
+/// processed folder or from the `.oxpak` entry, without loading the file.
 #[cfg(feature = "render")]
 struct ProjectPageReader {
     backend: Backend,
@@ -189,8 +189,8 @@ impl oxide_render::facet::FacetPageReader for ProjectPageReader {
     }
 }
 
-/// glTF che l'import ha convertito anche in geometria virtualizzata: le loro
-/// primitive le disegna Facet.
+/// glTFs that the import also converted to virtualized geometry: their
+/// primitives are drawn by Facet.
 #[cfg(feature = "render")]
 fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
     let paths: Vec<String> = match backend {
@@ -204,9 +204,9 @@ fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
     )
 }
 
-/// Mette `plugin` al posto del `ProjectAssetsPlugin` che `OxidePlugins` può
-/// aver aggiunto da solo (senza l'avviso di Bevy sui plugin sostituiti); con
-/// `None` lo toglie, per caricare dalle sorgenti.
+/// Puts `plugin` in place of the `ProjectAssetsPlugin` that `OxidePlugins` may
+/// have added by itself (without Bevy's warning about replaced plugins); with
+/// `None` it removes it, to load from the sources.
 pub fn use_project_assets(
     group: bevy::app::PluginGroupBuilder,
     plugin: Option<ProjectAssetsPlugin>,
@@ -218,23 +218,23 @@ pub fn use_project_assets(
     }
 }
 
-/// Gli asset del progetto visti dai sistemi del gioco (per la ricarica dopo
-/// un reimport). Esiste solo se c'è [`ProjectAssetsPlugin`].
+/// The project assets as the game's systems see them (for reloading after
+/// a reimport). It exists only if [`ProjectAssetsPlugin`] is present.
 #[derive(Resource, Clone)]
 pub struct ProjectAssets {
     backend: Backend,
-    /// Versione di ogni glTF ricaricato: le istanze lo caricano da
-    /// `@<versione>/<percorso>`, un percorso nuovo per l'`AssetServer`, così
-    /// glTF, buffer e texture (relative al glTF) arrivano freschi e non dalla
-    /// cache. Il lettore toglie il prefisso.
+    /// Version of every reloaded glTF: instances load it from
+    /// `@<version>/<path>`, a new path for the `AssetServer`, so
+    /// glTF, buffers and textures (relative to the glTF) arrive fresh and not from the
+    /// cache. The reader strips the prefix.
     versions: Arc<RwLock<std::collections::HashMap<String, u64>>>,
-    /// Cartella del Content del progetto (solo in sviluppo): ci scrivono i
-    /// bake (cubemap delle probe).
+    /// Content folder of the project (development only): the
+    /// bakes (probe cubemaps) are written there.
     content: Option<PathBuf>,
     start_level: Option<String>,
 }
 
-/// `@3/props/sedia.gltf` → `props/sedia.gltf`.
+/// `@3/props/chair.gltf` → `props/chair.gltf`.
 pub fn strip_version(path: &str) -> &str {
     path.strip_prefix('@')
         .and_then(|rest| rest.split_once('/'))
@@ -243,13 +243,13 @@ pub fn strip_version(path: &str) -> &str {
 }
 
 impl ProjectAssets {
-    /// Cartella del Content, se il progetto è aperto in sviluppo (non da un `.oxpak`).
+    /// Content folder, if the project is open in development (not from an `.oxpak`).
     pub fn content_dir(&self) -> Option<&Path> {
         self.content.as_deref()
     }
 
-    /// Rilegge `manifest.json` dopo un reimport. `false` per un archivio
-    /// `.oxpak`, che non cambia.
+    /// Reads `manifest.json` again after a reimport. `false` for an `.oxpak`
+    /// archive, which does not change.
     pub fn reload_manifest(&self) -> anyhow::Result<bool> {
         match &self.backend {
             Backend::Loose { imported, manifest } => {
@@ -261,8 +261,8 @@ impl ProjectAssets {
         }
     }
 
-    /// Il percorso da cui caricare `logical` adesso: con la versione, se è
-    /// stato ricaricato.
+    /// The path to load `logical` from now: with the version, if it
+    /// was reloaded.
     pub fn versioned(&self, logical: &str) -> String {
         match self.versions.read().unwrap().get(logical) {
             Some(version) => format!("@{version}/{logical}"),
@@ -270,12 +270,12 @@ impl ProjectAssets {
         }
     }
 
-    /// Una versione nuova per `logical`: il prossimo caricamento lo rilegge da disco.
+    /// A new version for `logical`: the next load reads it again from disk.
     pub fn bump(&self, logical: &str) {
         *self.versions.write().unwrap().entry(logical.to_owned()).or_default() += 1;
     }
 
-    /// I percorsi logici degli asset che cominciano con `prefix`.
+    /// The logical paths of the assets that begin with `prefix`.
     pub fn list(&self, prefix: &str) -> Vec<String> {
         match &self.backend {
             Backend::Loose { manifest, .. } => {
@@ -285,17 +285,17 @@ impl ProjectAssets {
         }
     }
 
-    /// Il livello con cui parte il gioco fuori dall'editor (`[game] start_level`).
+    /// The level the game starts with outside the editor (`[game] start_level`).
     pub fn start_level(&self) -> Option<&str> {
         self.start_level.as_deref()
     }
 
-    /// I byte processati di un asset, subito (senza l'`AssetServer`).
+    /// The processed bytes of an asset, right away (without the `AssetServer`).
     pub fn read(&self, logical: &str) -> anyhow::Result<Vec<u8>> {
         ManifestReader { backend: self.backend.clone() }.bytes(Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
     }
 
-    /// `true` se il percorso logico è fra gli asset del progetto.
+    /// `true` if the logical path is among the project's assets.
     pub fn contains(&self, logical: &str) -> bool {
         match &self.backend {
             Backend::Loose { manifest, .. } => manifest.read().unwrap().get(logical).is_some(),
@@ -304,8 +304,8 @@ impl ProjectAssets {
     }
 }
 
-/// Risolve i percorsi logici con il manifest (sviluppo) o con il TOC
-/// dell'archivio (gioco distribuito).
+/// Resolves logical paths with the manifest (development) or with the TOC
+/// of the archive (shipped game).
 struct ManifestReader {
     backend: Backend,
 }
@@ -335,7 +335,7 @@ impl AssetReader for ManifestReader {
     }
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        // I processati non hanno `.meta` di Bevy: le impostazioni sono già applicate.
+        // The processed files have no Bevy `.meta`: the settings are already applied.
         Err::<VecReader, _>(AssetReaderError::NotFound(path.into()))
     }
 

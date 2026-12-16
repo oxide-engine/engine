@@ -1,9 +1,9 @@
-//! Pezzi comuni degli studi fuori scena (miniature e visualizzatore dei
-//! modelli): un glTF su un render layer suo, il suo ingombro, le luci.
+//! Common pieces of the off-scene studios (thumbnails and the model
+//! viewer): a glTF on a render layer of its own, its bounds, the lights.
 //!
-//! Gli studi stanno lontano dalla scena (sotto il livello) e su render layer
-//! che vedono solo le loro camere: luci, ombre e GI del livello non li
-//! toccano, e loro non toccano il livello.
+//! The studios sit far from the scene (below the level) and on render layers
+//! that only their cameras see: the level's lights, shadows and GI do not
+//! touch them, and they do not touch the level.
 
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::RenderLayers;
@@ -15,7 +15,7 @@ use oxide_remote::EditorOnly;
 use oxide_render::facet::{FacetAsset, FacetMesh3d};
 use oxide_render::settings::RenderInternal;
 
-/// La radice di un glTF in uno studio: i suoi nodi vanno sul layer dato.
+/// The root of a glTF in a studio: its nodes go on the given layer.
 #[derive(Component)]
 pub struct StudioModel {
     pub layer: usize,
@@ -25,7 +25,7 @@ pub struct StudioModel {
     pub lights: bool,
 }
 
-/// La scena del glTF è comparsa.
+/// The glTF scene has appeared.
 #[derive(Component)]
 pub struct StudioModelReady;
 
@@ -62,8 +62,8 @@ pub fn spawn_model(
     (entity, scene)
 }
 
-/// I nodi della scena vanno sul layer dello studio e restano fuori da
-/// Outliner, scene salvate e GI.
+/// The scene nodes go on the studio layer and stay out of the
+/// Outliner, saved scenes and GI.
 fn mark_model_parts(ready: On<WorldInstanceReady>, models: Query<&StudioModel>, children: Query<&Children>, mut commands: Commands) {
     let model = ready.entity;
     let Ok(studio) = models.get(model) else { return };
@@ -77,7 +77,7 @@ fn mark_model_parts(ready: On<WorldInstanceReady>, models: Query<&StudioModel>, 
     commands.entity(model).insert(StudioModelReady);
 }
 
-/// Che cosa c'è in un modello e quanto è grande.
+/// What is in a model and how big it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ModelInfo {
     pub min: Vec3,
@@ -92,13 +92,13 @@ impl ModelInfo {
         (self.min + self.max) * 0.5
     }
 
-    /// Raggio della sfera che contiene la scatola (mai zero).
+    /// Radius of the sphere that contains the box (never zero).
     pub fn radius(&self) -> f32 {
         ((self.max - self.min).length() * 0.5).max(0.01)
     }
 }
 
-/// Le parti di un modello: mesh normali (con la loro scatola) o di Facet.
+/// The parts of a model: normal meshes (with their box) or Facet ones.
 #[derive(SystemParam)]
 pub struct ModelParts<'w, 's> {
     children: Query<'w, 's, &'static Children>,
@@ -119,8 +119,8 @@ pub struct ModelParts<'w, 's> {
 }
 
 impl ModelParts<'_, '_> {
-    /// L'ingombro in coordinate del mondo. `None` se non c'è ancora nessuna
-    /// parte con una scatola.
+    /// The bounds in world coordinates. `None` if there is not yet any
+    /// part with a box.
     pub fn info(&self, model: Entity) -> Option<ModelInfo> {
         let mut info = ModelInfo { min: Vec3::INFINITY, max: Vec3::NEG_INFINITY, ..default() };
         let mut materials: Vec<String> = Vec::new();
@@ -211,13 +211,13 @@ pub fn orbit(target: Vec3, yaw: f32, pitch: f32, distance: f32) -> Transform {
     Transform::from_translation(target + away * distance).looking_at(target, oxide_axes::UP)
 }
 
-/// La distanza a cui una sfera di raggio `radius` riempie (quasi) un campo
-/// visivo verticale di `fov` radianti.
+/// The distance at which a sphere of radius `radius` (almost) fills a vertical
+/// field of view of `fov` radians.
 pub fn fit_distance(radius: f32, fov: f32) -> f32 {
     radius / (fov * 0.5).sin() * 1.04
 }
 
-/// Righe senza il padding della lettura dalla GPU (multipli di 256 byte).
+/// Rows without the padding of the GPU read (multiples of 256 bytes).
 pub fn unpad(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     let row = width as usize * 4;
     let padded = row.next_multiple_of(256);
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn a_sphere_fills_the_view() {
         let distance = fit_distance(1.0, 30f32.to_radians());
-        // Il bordo della sfera sta appena dentro il mezzo campo visivo.
+        // The edge of the sphere sits just inside the half field of view.
         let half = (1.0 / distance).asin();
         assert!(half < 15f32.to_radians() && half > 14f32.to_radians(), "{}", half.to_degrees());
     }

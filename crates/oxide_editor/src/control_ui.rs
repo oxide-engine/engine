@@ -1,5 +1,5 @@
-//! La control API del UI Editor (`ui.*`): gli stessi comandi dei pannelli,
-//! per la CLI e gli agenti.
+//! The UI Editor control API (`ui.*`): the same commands as the panels,
+//! for the CLI and agents.
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Entity};
@@ -12,7 +12,7 @@ use crate::project::ProjectState;
 use crate::ui_editor::UiEditorState;
 use crate::workspace::Workspace;
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
     let result = match method {
         methods::UI_OPEN => open(params, cx),
@@ -38,7 +38,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 }
                 None => {
                     state.update(cx, |state, cx| state.add_widget(kind, cx)).map_err(|err| anyhow!(err))?;
-                    // Il widget nuovo è quello selezionato.
+                    // The new widget is the selected one.
                     if !id.is_empty() {
                         let selected = state.read(cx).selected.clone();
                         edit(&state, cx, move |doc| doc.set_field(&selected, "id", json!(id)).map(|_| None))?;
@@ -168,7 +168,7 @@ fn new(params: &Value, cx: &mut App) -> Result<Value> {
     Ok(json!({ "created": file, "path": path, "next": "ui.open once the import has seen it (about a second)" }))
 }
 
-/// Lo stato del documento: aperto se serve (deve essere nel Content).
+/// The document state: opened if needed (it must be in the Content).
 fn state(params: &Value, cx: &mut App) -> Result<Entity<UiEditorState>> {
     let path = path_param(params)?;
     if let Some(state) = UiEditorState::get(&path, cx) {
@@ -178,7 +178,7 @@ fn state(params: &Value, cx: &mut App) -> Result<Entity<UiEditorState>> {
     UiEditorState::get(&path, cx).context("the UI Editor did not open")
 }
 
-/// Il widget indicato da `widget` (indirizzo) o `id`.
+/// The widget given by `widget` (address) or `id`.
 fn widget(params: &Value, state: &Entity<UiEditorState>, cx: &App) -> Result<Vec<usize>> {
     let doc = &state.read(cx).document;
     if let Some(id) = params.get("id").and_then(Value::as_str) {

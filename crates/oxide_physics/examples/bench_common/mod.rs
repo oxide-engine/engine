@@ -1,19 +1,19 @@
-//! Parte comune dei benchmark di fisica (`bench_avian`, `bench_rapier`).
+//! Common part of the physics benchmarks (`bench_avian`, `bench_rapier`).
 //!
-//! Ogni motore costruisce le stesse due scene con le stesse posizioni:
+//! Each engine builds the same two scenes with the same positions:
 //!
-//! - `pile`: migliaia di box e sfere che cadono in una vasca e si impilano;
-//! - `queries`: migliaia di collider statici interrogati a ogni passo con
-//!   raycast, shape cast e overlap, eseguiti in parallelo sul `ComputeTaskPool`.
+//! - `pile`: thousands of boxes and spheres that fall into a tub and stack up;
+//! - `queries`: thousands of static colliders queried at every step with
+//!   raycast, shape cast and overlap, run in parallel on the `ComputeTaskPool`.
 //!
-//! Il tempo avanza di 1/60 s a ogni `app.update()` e la fisica gira nello
-//! schedule fisso: un update = un passo. Si misura il tempo di parete di ogni
-//! update e il tempo di CPU del processo, il cui rapporto dice quanti core
-//! sono stati occupati davvero.
+//! Time advances by 1/60 s at every `app.update()` and physics runs in the fixed
+//! schedule: one update = one step. The wall time of every update and the CPU
+//! time of the process are measured, and their ratio tells how many cores
+//! were really busy.
 //!
-//! Il numero di thread va scelto all'avvio del processo (il pool globale di
-//! rayon si configura una volta sola): per confrontare 1, 4 e N thread si
-//! lancia il binario più volte, come fa `crates/oxide_physics/bench.ps1`, o a mano:
+//! The number of threads must be chosen at process start (rayon's global pool
+//! is configured only once): to compare 1, 4 and N threads the binary is
+//! launched several times, as `crates/oxide_physics/bench.ps1` does, or by hand:
 //!
 //! ```text
 //! cargo run --release -p oxide_physics --example bench_avian -- --scene pile --threads 4
@@ -44,7 +44,7 @@ pub struct Args {
     pub rays: usize,
     pub shape_casts: usize,
     pub overlaps: usize,
-    /// Solo Avian: sotto-passi del solver (default del motore se assente).
+    /// Avian only: solver sub-steps (the engine's default if absent).
     pub substeps: Option<u32>,
 }
 
@@ -114,8 +114,8 @@ pub fn available_threads() -> usize {
     std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
 }
 
-/// App senza finestra con il numero di thread chiesto, sia per i pool di Bevy
-/// sia per quello globale di rayon (che Rapier e parry usano con `parallel`).
+/// App without a window with the requested number of threads, both for Bevy's pools
+/// and for rayon's global one (which Rapier and parry use with `parallel`).
 pub fn headless_app(threads: usize) -> App {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
@@ -140,23 +140,23 @@ pub fn headless_app(threads: usize) -> App {
     app
 }
 
-/// Un corpo della scena `pile`.
+/// A body of the `pile` scene.
 #[derive(Clone, Copy)]
 pub struct BodySpawn {
     pub position: Vec3,
     pub is_box: bool,
-    /// Metà del lato per i box, raggio per le sfere.
+    /// Half the side for boxes, radius for spheres.
     pub size: f32,
 }
 
-/// Larghezza interna della vasca della scena `pile`.
+/// Inner width of the tub of the `pile` scene.
 pub fn pile_half_extent(bodies: usize) -> f32 {
-    // Circa 12 corpi per metro quadro di fondo per strato, ~20 strati.
+    // About 12 bodies per square metre of floor per layer, ~20 layers.
     ((bodies as f32 / 20.0).sqrt() * 0.6).max(4.0)
 }
 
-/// Posizioni deterministiche: una griglia sopra la vasca, con un piccolo
-/// sfasamento per evitare pile perfette (e instabili) di oggetti allineati.
+/// Deterministic positions: a grid above the tub, with a small
+/// offset to avoid perfect (and unstable) piles of aligned objects.
 pub fn pile_bodies(bodies: usize) -> Vec<BodySpawn> {
     let half = pile_half_extent(bodies) - 0.5;
     let per_side = ((half * 2.0) / 0.9).floor().max(1.0) as usize;
@@ -174,7 +174,7 @@ pub fn pile_bodies(bodies: usize) -> Vec<BodySpawn> {
         .collect()
 }
 
-/// Pareti statiche della vasca: (centro, metà delle dimensioni).
+/// Static walls of the tub: (centre, half of the dimensions).
 pub fn pile_walls(bodies: usize) -> Vec<(Vec3, Vec3)> {
     let h = pile_half_extent(bodies);
     let height = 40.0;
@@ -187,7 +187,7 @@ pub fn pile_walls(bodies: usize) -> Vec<(Vec3, Vec3)> {
     ]
 }
 
-/// Collider statici della scena `queries`: una griglia 3D sparsa.
+/// Static colliders of the `queries` scene: a sparse 3D grid.
 pub fn static_colliders(count: usize) -> Vec<BodySpawn> {
     let side = (count as f32).cbrt().ceil() as usize;
     let mut rng = Lcg(7);
@@ -206,19 +206,19 @@ pub fn static_colliders(count: usize) -> Vec<BodySpawn> {
         .collect()
 }
 
-/// Lato del cubo occupato dai collider statici.
+/// Side of the cube occupied by the static colliders.
 pub fn static_extent(count: usize) -> f32 {
     (count as f32).cbrt().ceil() * 2.0
 }
 
-/// Una interrogazione della scena `queries`: origine e direzione.
+/// A query of the `queries` scene: origin and direction.
 #[derive(Clone, Copy)]
 pub struct Probe {
     pub origin: Vec3,
     pub direction: Dir3,
 }
 
-/// Raggi che partono da una faccia del volume e lo attraversano.
+/// Rays that start from a face of the volume and cross it.
 pub fn probes(count: usize, extent: f32, seed: u64) -> Vec<Probe> {
     let mut rng = Lcg(seed);
     (0..count)
@@ -230,31 +230,31 @@ pub fn probes(count: usize, extent: f32, seed: u64) -> Vec<Probe> {
         .collect()
 }
 
-/// Punti per le query di overlap, dentro il volume.
+/// Points for the overlap queries, inside the volume.
 pub fn overlap_points(count: usize, extent: f32) -> Vec<Vec3> {
     let mut rng = Lcg(99);
     (0..count).map(|_| Vec3::new(rng.next(), rng.next(), rng.next()) * extent).collect()
 }
 
-/// Generatore pseudo-casuale minimo e deterministico.
+/// Minimal deterministic pseudo-random generator.
 pub struct Lcg(pub u64);
 
 impl Lcg {
-    /// Un numero in [0, 1).
+    /// A number in [0, 1).
     pub fn next(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         ((self.0 >> 40) as f32) / ((1u64 << 24) as f32)
     }
 }
 
-/// Tempo speso nelle interrogazioni durante l'ultimo passo, e quante hanno colpito.
+/// Time spent in queries during the last step, and how many hit.
 #[derive(Resource, Default)]
 pub struct QueryStats {
     pub last: Duration,
     pub hits: usize,
 }
 
-/// Esegue i passi e stampa i risultati.
+/// Runs the steps and prints the results.
 pub fn run(engine: &str, args: &Args, mut app: App, extra: &str) {
     app.init_resource::<QueryStats>();
     app.finish();
@@ -299,7 +299,7 @@ pub fn run(engine: &str, args: &Args, mut app: App, extra: &str) {
     );
 }
 
-/// Tempo di CPU (utente + kernel) di tutto il processo.
+/// CPU time (user + kernel) of the whole process.
 pub fn process_cpu_time() -> Duration {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};

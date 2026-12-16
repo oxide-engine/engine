@@ -1,4 +1,4 @@
-//! Metodi BRP `oxide.ui.*` (nomi e parametri in `oxide_protocol::ui`).
+//! `oxide.ui.*` BRP methods (names and parameters in `oxide_protocol::ui`).
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;

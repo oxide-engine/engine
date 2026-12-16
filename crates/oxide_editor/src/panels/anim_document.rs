@@ -1,25 +1,25 @@
-//! L'editor di un asset di animazione: un `.oxanim` (macchina a stati) o un
-//! glTF con clip. Si apre come gli altri documenti degli asset (doppio click
-//! nel Content Browser) e ha quattro pannelli suoi:
+//! The editor of an animation asset: an `.oxanim` (state machine) or a
+//! glTF with clips. It opens like the other asset documents (double click
+//! in the Content Browser) and has four panels of its own:
 //!
-//! - **Preview**: il modello animato, reso dal gioco in uno studio fuori dalla
-//!   scena (`oxide.animation.preview.*`) e mostrato qui come immagine; sotto,
-//!   la timeline con play/pausa, loop, scrub e il tempo; trascinando
-//!   sull'immagine si gira intorno al personaggio, la rotella avvicina.
-//! - **Clips**: le clip (durata, loop, root motion, retarget); un click la
-//!   suona da sola, "State Machine" torna alla macchina a stati. Per un glTF,
-//!   "Create State Machine" scrive un `.oxanim` con una clip per stato.
-//! - **Skeleton**: l'albero delle ossa; quello scelto si evidenzia nell'anteprima.
-//! - **State Machine**: parametri modificabili dal vivo, layer con lo stato
-//!   corrente evidenziato, tabella degli stati e delle transizioni (niente
-//!   editor a nodi), inspector dell'elemento scelto. I valori modificati
-//!   diventano la bozza del documento, come per shader ed effetti: ● sulla
-//!   scheda, Save / Revert, conferma alla chiusura. Save scrive il RON nel
-//!   Content (i commenti del file non restano), il Content lo reimporta e il
-//!   gioco lo ricarica a caldo.
+//! - **Preview**: the animated model, rendered by the game in a studio outside
+//!   the scene (`oxide.animation.preview.*`) and shown here as an image; below,
+//!   the timeline with play/pause, loop, scrub and the time; dragging
+//!   on the image orbits around the character, the wheel zooms in.
+//! - **Clips**: the clips (duration, loop, root motion, retarget); a click plays
+//!   one on its own, "State Machine" goes back to the state machine. For a glTF,
+//!   "Create State Machine" writes an `.oxanim` with one clip per state.
+//! - **Skeleton**: the tree of bones; the chosen one is highlighted in the preview.
+//! - **State Machine**: parameters editable live, layers with the current
+//!   state highlighted, table of states and transitions (no node
+//!   editor), inspector of the chosen element. The edited values
+//!   become the draft of the document, as for shaders and effects: ● on the
+//!   tab, Save / Revert, confirmation on close. Save writes the RON into
+//!   Content (the comments of the file are not kept), Content reimports it and the
+//!   game hot-reloads it.
 //!
-//! I pannelli condividono una [`AnimSession`] per asset. Lo studio del
-//! gioco è uno solo: lo prende il documento disegnato per ultimo.
+//! The panels share one [`AnimSession`] per asset. The game's studio
+//! is only one: the document drawn last takes it.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::anim_edit;
@@ -53,24 +53,24 @@ pub const CLIPS_NAME: &str = "oxide.anim_clips";
 pub const SKELETON_NAME: &str = "oxide.anim_skeleton";
 pub const GRAPH_NAME: &str = "oxide.anim_graph";
 
-/// Immagini al secondo chieste al gioco.
+/// Frames per second asked of the game.
 const FRAME_INTERVAL: Duration = Duration::from_millis(33);
-/// Di quanti pixel deve cambiare il pannello per chiedere un'immagine nuova, e
-/// ogni quanto al massimo: mentre si trascina un bordo non se ne rifà una al frame.
+/// By how many pixels the panel must change to ask for a new image, and
+/// how often at most: while dragging an edge one is not redone every frame.
 const RESIZE_STEP: u32 = 8;
 const RESIZE_INTERVAL: Duration = Duration::from_millis(250);
-/// Ogni quanto si rilegge la definizione (clip, errori).
+/// How often the definition (clips, errors) is read again.
 const INFO_INTERVAL: Duration = Duration::from_millis(1500);
-/// Quanto si aspetta che il gioco ricarichi il file appena salvato.
+/// How long to wait for the game to reload the file just saved.
 const SAVED_HOLD: Duration = Duration::from_secs(15);
-/// Passi di annulla tenuti per documento.
+/// Undo steps kept per document.
 const MAX_UNDO: usize = 100;
 
 thread_local! {
     static BUILDING: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// `true` se l'asset si apre con l'editor delle animazioni.
+/// `true` if the asset opens with the animation editor.
 pub fn handles(path: &str, kind: oxide_project::AssetKind, cx: &App) -> bool {
     match kind {
         oxide_project::AssetKind::AnimGraph => true,
@@ -81,8 +81,8 @@ pub fn handles(path: &str, kind: oxide_project::AssetKind, cx: &App) -> bool {
     }
 }
 
-/// `true` se lo stato salvato di un dock contiene i nostri pannelli (il layout
-/// degli editor di animazione non si ricorda: è sempre quello di default).
+/// `true` if the saved state of a dock contains our panels (the layout
+/// of the animation editors is not remembered: it is always the default).
 pub fn is_anim_layout(state: &Value) -> bool {
     let text = state.to_string();
     text.contains(PREVIEW_NAME) || text.contains(CLIPS_NAME) || text.contains(SKELETON_NAME) || text.contains(GRAPH_NAME)
@@ -107,7 +107,7 @@ pub fn register(cx: &mut App) {
     });
 }
 
-/// Clips a sinistra, Preview al centro, State Machine e Details a destra.
+/// Clips on the left, Preview in the middle, State Machine and Details on the right.
 pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_component::dock::BasePanelView>, window: &mut Window, cx: &mut App) {
     BUILDING.with(|b| *b.borrow_mut() = Some(path.to_owned()));
     let preview = panel_handle(cx.new(|cx| AnimPreviewPanel::new(path.to_owned(), cx)));
@@ -122,7 +122,7 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, details: Arc<dyn gpui_comp
     BUILDING.with(|b| *b.borrow_mut() = None);
 }
 
-/// La definizione in RON, come la scrive il gioco (`oxide_animation::asset::to_ron`).
+/// The definition in RON, as the game writes it (`oxide_animation::asset::to_ron`).
 pub fn to_ron(def: &AnimGraphDef) -> Result<String, String> {
     let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned()).struct_names(false);
     let mut text = ron::ser::to_string_pretty(def, config).map_err(|err| err.to_string())?;
@@ -138,7 +138,7 @@ fn log(level: crate::log::Level, text: String, cx: &mut App) {
 }
 
 // ---------------------------------------------------------------------------
-// Sessione condivisa
+// Shared session
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -152,27 +152,27 @@ pub struct AnimSession {
     pub is_graph: bool,
     pub info: Option<GraphInfo>,
     pub frame: Option<PreviewFrame>,
-    /// Già decodificata: la si sostituisce solo quando la nuova è pronta.
+    /// Already decoded: it is replaced only when the new one is ready.
     pub image: Option<Arc<RenderImage>>,
-    /// Immagini sostituite, da togliere dalla GPU al prossimo disegno.
+    /// Replaced images, to be removed from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
     pub show: PreviewShow,
     pub bone: Option<String>,
-    /// Pixel fisici del pannello, e quelli dell'ultima immagine chiesta.
+    /// Physical pixels of the panel, and those of the last image requested.
     wanted_size: [u32; 2],
     sent_size: [u32; 2],
     last_resize: Option<Instant>,
     pub error: Option<String>,
     pub selected_layer: usize,
     pub selection: Option<Selection>,
-    /// Definizione modificata e non ancora salvata.
+    /// Definition edited and not yet saved.
     pub edited: Option<AnimGraphDef>,
-    /// Appena salvata: vale finché il gioco non ha ricaricato il file,
-    /// altrimenti la modifica dopo partirebbe dalla versione vecchia.
+    /// Just saved: it holds until the game has reloaded the file,
+    /// otherwise the next edit would start from the old version.
     saved: Option<(AnimGraphDef, Instant)>,
     undo: Vec<AnimGraphDef>,
     redo: Vec<AnimGraphDef>,
-    /// Perché l'ultima modifica è stata rifiutata.
+    /// Why the last edit was refused.
     pub refused: Option<String>,
     pub orbit: [f32; 3],
     frame_in_flight: bool,
@@ -182,11 +182,11 @@ pub struct AnimSession {
     opening: bool,
 }
 
-/// Le sessioni aperte e quale tiene lo studio del gioco.
+/// The open sessions and which one holds the game's studio.
 #[derive(Default)]
 struct AnimSessions {
     sessions: HashMap<String, Entity<AnimSession>>,
-    /// L'asset dell'anteprima nel gioco e la porta BRP di quel gioco.
+    /// The preview asset in the game and the BRP port of that game.
     owner: Option<(String, Option<u16>)>,
 }
 
@@ -233,7 +233,7 @@ impl AnimSession {
         session
     }
 
-    /// La definizione da mostrare: quella modificata o quella del gioco.
+    /// The definition to show: the edited one or the game's one.
     pub fn def(&self) -> Option<&AnimGraphDef> {
         self.edited
             .as_ref()
@@ -241,10 +241,10 @@ impl AnimSession {
             .or_else(|| self.info.as_ref()?.graph.as_ref())
     }
 
-    /// Chiede immagini e definizione al gioco, al ritmo giusto. La chiama il
-    /// `render` dei pannelli (solo i pannelli visibili si disegnano).
+    /// Asks the game for images and the definition, at the right pace. It is called by the
+    /// `render` of the panels (only visible panels are drawn).
     pub fn tick(&mut self, cx: &mut Context<Self>) {
-        // Bozza salvata o buttata altrove (chiusura del documento, control API).
+        // Draft saved or thrown away elsewhere (document closed, control API).
         if self.edited.is_some() && !super::asset_document::is_dirty(&self.path) {
             let edited = self.edited.take().expect("checked above");
             let file = ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir().join(&self.path));
@@ -268,8 +268,8 @@ impl AnimSession {
             self.error = Some(tr("Loading…").to_string());
             return;
         };
-        // Lo studio del gioco: lo prende questo documento (anche dopo un
-        // riavvio del gioco, che cambia porta).
+        // The game's studio: this document takes it (also after a
+        // game restart, which changes the port).
         let owner = cx.global::<AnimSessions>().owner.clone();
         if owner.as_ref().map(|(p, port_)| (p.as_str(), *port_)) != Some((self.path.as_str(), port)) && !self.opening {
             self.opening = true;
@@ -296,7 +296,7 @@ impl AnimSession {
                         }
                         Err(err) => {
                             this.error = Some(format!("{err:#}"));
-                            // Riprova fra poco (il grafo può essere ancora in caricamento).
+                            // Retry shortly (the graph may still be loading).
                             this.last_frame = Some(Instant::now() + Duration::from_millis(500));
                         }
                     }
@@ -323,8 +323,8 @@ impl AnimSession {
                     .background_executor()
                     .spawn(async move {
                         let frame: PreviewFrame = serde_json::from_value(client.call(methods::PREVIEW_FRAME, None)?)?;
-                        // Si copia solo un'immagine nuova. Se non si legge (il gioco
-                        // l'ha appena ridimensionata) resta quella di prima.
+                        // Only a new image is copied. If it cannot be read (the game
+                        // has just resized it) the previous one stays.
                         let image = if !frame.shared.is_empty() && known != (frame.shared.clone(), frame.frame) {
                             oxide_protocol::shared_image::read(&frame.shared).ok().flatten().and_then(|shared| {
                                 let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
@@ -341,7 +341,7 @@ impl AnimSession {
                     match result {
                         Ok((frame, image)) => {
                             if !frame.open {
-                                // Il gioco è ripartito o lo studio è stato chiuso.
+                                // The game restarted or the studio was closed.
                                 cx.global_mut::<AnimSessions>().owner = None;
                             }
                             if let Some(image) = image {
@@ -375,7 +375,7 @@ impl AnimSession {
                 this.update(cx, |this, cx| {
                     this.info_in_flight = false;
                     if let Ok(info) = result {
-                        // Prima del caricamento completo si richiede presto.
+                        // Before the full load it is requested again soon.
                         if !info.ready && info.errors.is_empty() {
                             this.last_info = Some(Instant::now() - INFO_INTERVAL + Duration::from_millis(300));
                         }
@@ -389,7 +389,7 @@ impl AnimSession {
         }
     }
 
-    /// Manda un comando all'anteprima.
+    /// Sends a command to the preview.
     pub fn send(&mut self, method: &'static str, params: Value, cx: &mut Context<Self>) {
         let Some(client) = Session::global(cx).read(cx).client() else { return };
         cx.spawn(async move |this, cx| {
@@ -410,8 +410,8 @@ impl AnimSession {
         self.send(methods::PREVIEW_SET, params, cx);
     }
 
-    /// Salva la bozza nel file del Content, come per shader ed effetti: il
-    /// Content la reimporta e il gioco la ricarica a caldo.
+    /// Saves the draft into the Content file, as for shaders and effects: Content
+    /// reimports it and the game hot-reloads it.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = super::asset_document::save_draft(&self.path, cx) {
             self.error = Some(format!("{err:#}"));
@@ -423,7 +423,7 @@ impl AnimSession {
         cx.notify();
     }
 
-    /// Butta le modifiche non salvate.
+    /// Throws away the unsaved edits.
     pub fn revert(&mut self, cx: &mut Context<Self>) {
         super::asset_document::discard_draft(&self.path);
         self.edited = None;
@@ -432,13 +432,13 @@ impl AnimSession {
         cx.notify();
     }
 
-    /// Modifica la definizione: la copia modificata diventa la bozza del
-    /// documento (● sulla scheda, Save/Revert, conferma alla chiusura).
+    /// Edits the definition: the edited copy becomes the draft of the
+    /// document (● on the tab, Save/Revert, confirmation on close).
     pub fn edit(&mut self, change: impl FnOnce(&mut AnimGraphDef), cx: &mut Context<Self>) {
         self.try_edit(|def| { change(def); Ok(()) }, cx);
     }
 
-    /// Come `edit`, ma la modifica può essere rifiutata: allora non cambia nulla.
+    /// Like `edit`, but the edit may be refused: then nothing changes.
     pub fn try_edit<R>(&mut self, change: impl FnOnce(&mut AnimGraphDef) -> Result<R, String>, cx: &mut Context<Self>) -> Option<R> {
         let before = self.def()?.clone();
         let mut def = before.clone();
@@ -484,7 +484,7 @@ impl AnimSession {
         let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
         let Some(def) = from.pop() else { return };
         to.push(now);
-        // Gli indici della selezione possono non esistere più.
+        // The selection indices may no longer exist.
         self.selection = None;
         self.refused = None;
         self.put_draft(def, cx);
@@ -620,7 +620,7 @@ impl Render for AnimPreviewPanel {
             .relative()
             .bg(rgb(0x202124))
             .child(
-                // Quanti pixel fisici ha il pannello: l'immagine si rende così.
+                // How many physical pixels the panel has: the image is rendered at that size.
                 gpui::canvas(
                     move |bounds, window, cx| {
                         let scale = window.scale_factor();
@@ -734,7 +734,7 @@ impl AnimClipsPanel {
 
 anim_panel!(AnimClipsPanel, CLIPS_NAME, "Clips");
 
-/// Il menu "Show" dell'anteprima.
+/// The "Show" menu of the preview.
 fn preview_show_menu(session: Entity<AnimSession>) -> impl IntoElement {
     type Field = fn(&mut PreviewShow) -> &mut bool;
     const ITEMS: [(&str, Field); 4] = [
@@ -790,7 +790,7 @@ impl Render for AnimSkeletonPanel {
         if bones.is_empty() {
             list = list.child(dim(tr("Loading…")));
         }
-        // I genitori vengono sempre prima dei figli.
+        // Parents always come before their children.
         let mut depth = vec![0usize; bones.len()];
         let mut hidden = vec![false; bones.len()];
         let mut has_children = vec![false; bones.len()];
@@ -836,7 +836,7 @@ impl Render for AnimSkeletonPanel {
                     )))
                     .child(div().text_sm().whitespace_nowrap().child(label))
                     .on_click(move |_, _, cx| {
-                        // Un secondo click toglie la selezione.
+                        // A second click clears the selection.
                         let name = if active { String::new() } else { name.clone() };
                         session.update(cx, |s, cx| {
                             s.bone = (!name.is_empty()).then(|| name.clone());
@@ -849,7 +849,7 @@ impl Render for AnimSkeletonPanel {
     }
 }
 
-/// Una macchina a stati di partenza per un glTF: una clip per stato.
+/// A starting state machine for a glTF: one clip per state.
 fn starter_graph(model: &str, info: &GraphInfo) -> AnimGraphDef {
     let clips: Vec<ClipDef> = info.clips.iter().map(|c| ClipDef { name: c.name.clone(), source: c.source.clone(), ..Default::default() }).collect();
     let states: Vec<StateDef> = clips.iter().map(|c| StateDef { name: c.name.clone(), motion: Motion::Clip(c.name.clone()), ..Default::default() }).collect();
@@ -982,7 +982,7 @@ pub struct AnimGraphPanel {
     focus: FocusHandle,
     session: Entity<AnimSession>,
     sliders: ParamSliders,
-    /// Il campo del nome dell'elemento scelto.
+    /// The name field of the chosen element.
     name: Option<(Selection, String, Entity<InputState>, Subscription)>,
     _observe: Subscription,
 }
@@ -1010,8 +1010,8 @@ impl AnimGraphPanel {
         self.session.update(cx, |s, cx| s.edit(change, cx));
     }
 
-    /// Il nome dell'elemento scelto, modificabile: Invio o l'uscita dal campo
-    /// lo applicano a tutti i riferimenti.
+    /// The name of the chosen element, editable: Enter or leaving the field
+    /// applies it to all the references.
     fn name_field(&mut self, selection: Selection, current: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.name.as_ref().is_none_or(|(of, name, ..)| *of != selection || name != current) {
             let input = cx.new(|cx| {
@@ -1039,7 +1039,7 @@ impl AnimGraphPanel {
                     )
                 });
                 if done.is_none() {
-                    // Nome rifiutato: il campo torna a quello vero.
+                    // Name refused: the field goes back to the real one.
                     this.name = None;
                 }
             });
@@ -1049,7 +1049,7 @@ impl AnimGraphPanel {
         field_row(tr("Name"), div().flex_1().child(Input::new(input).small())).into_any_element()
     }
 
-    /// Cancella l'elemento scelto (pulsante Delete o tasto Canc).
+    /// Deletes the chosen element (Delete button or Del key).
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| {
             let Some(selection) = s.selection else { return };
@@ -1104,7 +1104,7 @@ fn field_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
     div().flex().items_center().gap_2().px_2().py_1().child(div().w(px(110.)).flex_none().text_xs().child(label)).child(control)
 }
 
-/// Un menu a tendina: etichetta corrente e voci con il loro valore.
+/// A dropdown menu: current label and items with their value.
 fn choice<T: Clone + PartialEq + 'static>(
     id: impl Into<gpui::ElementId>,
     label: String,
@@ -1135,7 +1135,7 @@ fn test_label(test: Test) -> &'static str {
     }
 }
 
-/// Un campo numerico con − e +, mai sotto zero.
+/// A numeric field with − and +, never below zero.
 fn stepper(id: &'static str, value: f32, step: f32, on_change: impl Fn(f32, &mut App) + Clone + 'static) -> impl IntoElement {
     signed_stepper(id, value, step, move |v, cx| on_change(v.max(0.0), cx))
 }
@@ -1168,7 +1168,7 @@ impl Render for AnimGraphPanel {
         let Some(def) = def else {
             return div().track_focus(&self.focus).size_full().bg(rgb(ui::PANEL_BG)).child(dim(tr("Loading…"))).into_any_element();
         };
-        // Salvataggio.
+        // Saving.
         if is_graph {
             let save = self.session.clone();
             let revert = self.session.clone();
@@ -1195,7 +1195,7 @@ impl Render for AnimGraphPanel {
         if let Some(reason) = refused {
             body = body.child(div().px_2().pt_1().text_xs().text_color(rgb(ui::WARN)).child(reason));
         }
-        // Parametri della macchina: un click li apre nell'inspector.
+        // Parameters of the machine: a click opens them in the inspector.
         if is_graph {
             let add = self.session.clone();
             let mut chips = div().flex().flex_wrap().gap_1().px_2();
@@ -1219,11 +1219,11 @@ impl Render for AnimGraphPanel {
             }));
             body = body.child(section(tr("Parameters"))).child(chips);
         }
-        // Parametri dal vivo.
+        // Live parameters.
         if let Some(state) = &state {
             body = body.child(section(tr("Parameters (live)"))).child(div().px_2().child(params_view(self, &state.params, info.as_ref(), window, cx)));
         }
-        // Layer.
+        // Layers.
         let mut tabs = div().flex().gap_1().px_2().pt_2();
         for (li, layer) in def.layers.iter().enumerate() {
             let s = self.session.clone();
@@ -1256,7 +1256,7 @@ impl Render for AnimGraphPanel {
             if layer.weight_param.is_empty() { String::new() } else { format!(" × {}", layer.weight_param) },
             if layer.mask.is_empty() { String::new() } else { format!(" · mask: {}", layer.mask.join(", ")) },
         )));
-        // Stati.
+        // States.
         body = body.child(section(tr("States")));
         for (si, st) in layer.states.iter().enumerate() {
             let current = live.as_ref().is_some_and(|l| l.state == st.name);
@@ -1300,7 +1300,7 @@ impl Render for AnimGraphPanel {
                 })
             }))));
         }
-        // Transizioni.
+        // Transitions.
         body = body.child(section(tr("Transitions")));
         for (ti, t) in layer.transitions.iter().enumerate() {
             let selected = selection == Some(Selection::Transition(selected_layer, ti));
@@ -1460,7 +1460,7 @@ impl Render for AnimGraphPanel {
                                     None,
                                     tests.into_iter().map(|test| (test_label(test).to_owned(), test)).collect(),
                                     move |test, cx| {
-                                        // Cambiando verso il numero resta quello.
+                                        // When switching to a numeric test, the number is kept.
                                         let test = match (test, value) {
                                             (Test::Greater(_), Some(value)) => Test::Greater(value),
                                             (Test::Less(_), Some(value)) => Test::Less(value),

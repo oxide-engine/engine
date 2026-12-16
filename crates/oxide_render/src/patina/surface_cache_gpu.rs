@@ -1,5 +1,5 @@
-//! Surface cache nel render world: gli atlas (albedo, normale, emissivo,
-//! profondità) e la copia del G-buffer delle camere di cattura.
+//! Surface cache in the render world: the atlases (albedo, normal, emissive,
+//! depth) and the copy of the G-buffer of the capture cameras.
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -20,34 +20,34 @@ pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const EMISSIVE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
-/// Luce diretta (irradianza pre-esposta).
+/// Direct light (pre-exposed irradiance).
 pub const DIRECT_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-/// Luce indiretta (irradianza pre-esposta, rgb9e5 in un u32: si legge e si
-/// scrive nella stessa passata per l'accumulo temporale).
+/// Indirect light (pre-exposed irradiance, rgb9e5 in a u32: it is read and
+/// written in the same pass for the temporal accumulation).
 pub const INDIRECT_FORMAT: TextureFormat = TextureFormat::R32Uint;
-/// Luce finale (radianza pre-esposta): quello che leggono i raggi.
+/// Final light (pre-exposed radiance): what the rays read.
 pub const FINAL_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
-/// Tile da 8×8 texel dell'atlas.
+/// 8×8 texel tiles of the atlas.
 pub const TILES_PER_SIDE: u32 = ATLAS_SIZE / 8;
 
-/// Quali atlas di luce si legano al gruppo della scena: chi scrive un atlas non
-/// può anche leggerlo nella stessa passata.
+/// Which light atlases are bound to the scene group: whoever writes an atlas
+/// cannot also read it in the same pass.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LightingBinding {
-    /// Visualizer e consumatori: tutto.
+    /// Visualizer and consumers: everything.
     All,
-    /// Passata della luce diretta e composizione: nessun atlas di luce.
+    /// Direct light pass and composition: no light atlas.
     None,
-    /// Radiosity: legge solo la luce finale (agli hit dei raggi).
+    /// Radiosity: reads only the final light (at the ray hits).
     FinalOnly,
 }
 
 #[derive(Resource)]
 pub struct SurfaceCacheGpu {
-    /// Albedo, normale, emissivo, profondità, diretta, indiretta, finale:
-    /// creati alla prima cattura.
+    /// Albedo, normal, emissive, depth, direct, indirect, final:
+    /// created at the first capture.
     atlases: Option<[(Texture, TextureView); 7]>,
-    /// Frame di radiosity accumulati per tile (R04-20).
+    /// Radiosity frames accumulated per tile (R04-20).
     pub radiosity_frames: Option<Buffer>,
     dummy: TextureView,
     dummy_u32: TextureView,
@@ -56,8 +56,8 @@ pub struct SurfaceCacheGpu {
 }
 
 impl SurfaceCacheGpu {
-    /// Le viste da campionare (o segnaposti 1×1 prima che esistano gli atlas):
-    /// albedo, normale, emissivo, profondità, diretta, indiretta, finale.
+    /// The views to sample (or 1×1 placeholders before the atlases exist):
+    /// albedo, normal, emissive, depth, direct, indirect, final.
     pub fn views(&self, lighting: LightingBinding) -> [&TextureView; 7] {
         let Some(a) = &self.atlases else {
             let d = &self.dummy;
@@ -71,7 +71,7 @@ impl SurfaceCacheGpu {
         [&a[0].1, &a[1].1, &a[2].1, &a[3].1, direct, indirect, final_]
     }
 
-    /// Gli atlas di luce per le passate che li scrivono: diretta, indiretta, finale.
+    /// The light atlases for the passes that write them: direct, indirect, final.
     pub fn lighting_views(&self) -> Option<[&TextureView; 3]> {
         self.atlases.as_ref().map(|a| [&a[4].1, &a[5].1, &a[6].1])
     }
@@ -196,7 +196,7 @@ fn create_atlases(device: &RenderDevice) -> [(Texture, TextureView); 7] {
     })
 }
 
-/// Copia del G-buffer di una camera di cattura nel rettangolo della sua card.
+/// Copy of the G-buffer of a capture camera into the rectangle of its card.
 fn capture_cards(
     view: ViewQuery<(&CardCaptureCamera, &ViewPrepassTextures)>,
     gpu: Option<ResMut<SurfaceCacheGpu>>,

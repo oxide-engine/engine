@@ -6,7 +6,7 @@ use crate::ui;
 use gpui::{Bounds, PathBuilder, Pixels, Rgba, Window, fill, point, px, rgb, size};
 use oxide_render::effect_model::{ColorOverLife, SizeOverLife};
 
-/// Il colore a `t` (0..1) della vita, come lo calcola lo shader.
+/// The colour at `t` (0..1) of the life, as the shader computes it.
 pub fn color_at(color: &ColorOverLife, t: f32) -> [f32; 4] {
     let mid = color.middle_time.clamp(0.001, 0.999);
     let (a, b, x) = if t < mid { (color.start.0, color.middle.0, t / mid) } else { (color.middle.0, color.end.0, (t - mid) / (1. - mid)) };
@@ -26,7 +26,7 @@ fn checker(bounds: Bounds<Pixels>, window: &mut Window) {
     }
 }
 
-/// La barra dei colori, sulla scacchiera che mostra l'opacità.
+/// The colour bar, over the checkerboard that shows the opacity.
 pub fn paint_gradient(bounds: Bounds<Pixels>, color: &ColorOverLife, window: &mut Window) {
     const STRIPS: usize = 72;
     checker(bounds, window);
@@ -39,12 +39,12 @@ pub fn paint_gradient(bounds: Bounds<Pixels>, color: &ColorOverLife, window: &mu
     }
 }
 
-/// La dimensione massima del grafico: un po' di aria sopra la curva.
+/// The maximum size of the graph: a bit of room above the curve.
 pub fn size_top(size: &SizeOverLife) -> f32 {
     (size.start.max(size.end) * (1. + size.random.clamp(0., 1.)) * 1.1).max(0.02)
 }
 
-/// La curva della dimensione, con la fascia della variazione casuale.
+/// The size curve, with the band of the random variation.
 pub fn paint_size(bounds: Bounds<Pixels>, size_over_life: &SizeOverLife, top: f32, window: &mut Window) {
     let at = |t: f32, value: f32| point(bounds.origin.x + bounds.size.width * t, bounds.origin.y + bounds.size.height * (1. - (value / top).clamp(0., 1.)));
     for line in 1..4 {

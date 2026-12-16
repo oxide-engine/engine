@@ -1,8 +1,8 @@
-//! Il componente di camera [`Patina`] e le impostazioni globali [`PatinaSettings`].
+//! The camera component [`Patina`] and the global settings [`PatinaSettings`].
 //!
-//! I nomi dei campi seguono i tunable della specifica (`gi.X.Y` → `patina.X.Y`):
-//! nella documentazione di ogni campo c'è il tunable corrispondente. Sono tipi
-//! riflessi, quindi si cambiano dall'editor e via BRP
+//! The field names follow the tunables of the specification (`gi.X.Y` → `patina.X.Y`):
+//! the documentation of each field gives the matching tunable. They are
+//! reflected types, so they can be changed from the editor and via BRP
 //! (`world.mutate_resources` / `world.mutate_components`).
 
 use bevy::camera::Hdr;
@@ -15,41 +15,41 @@ use oxide_cvar::{CvarHelp, CvarRange};
 
 use super::core::units;
 
-/// Accende Patina su una camera 3D.
+/// Turns Patina on for a 3D camera.
 ///
-/// Richiede HDR, il prepass di profondità, il prepass deferred (il G-buffer) e i
-/// motion vector; il prepass deferred costringe `Msaa::Off`.
+/// Requires HDR, the depth prepass, the deferred prepass (the G-buffer) and
+/// motion vectors; the deferred prepass forces `Msaa::Off`.
 #[derive(Component, Reflect, Clone, Debug, ExtractComponent)]
 #[reflect(Component, Default, Clone)]
 #[extract_app(RenderApp)]
 #[require(Hdr, DepthPrepass, DeferredPrepass, MotionVectorPrepass)]
 pub struct Patina {
-    /// Distanza massima dei raggi, in metri (post-process `MaxTraceDistance`,
-    /// scalata da `gi.TraceDistanceScale`).
+    /// Maximum ray distance, in metres (post-process `MaxTraceDistance`,
+    /// scaled by `gi.TraceDistanceScale`).
     pub max_trace_distance: f32,
-    /// Dettaglio della scena proxy (post-process `LumenSceneDetail`), limitato a [0.125, 8].
+    /// Detail of the proxy scene (post-process `LumenSceneDetail`), clamped to [0.125, 8].
     pub scene_detail: f32,
-    /// Velocità di aggiornamento della luce della cache (post-process), limitata a [0.5, 16].
+    /// Update speed of the cache light (post-process), clamped to [0.5, 16].
     pub scene_lighting_update_speed: f32,
-    /// Livello di scalabilità (R01-29): vedi [`PatinaQuality`].
+    /// Scalability level (R01-29): see [`PatinaQuality`].
     pub quality: PatinaQuality,
 }
 
-/// I livelli di scalabilità di Patina (R01-29, cap. 01 §1.3). "Spento" è
-/// togliere il componente [`Patina`] dalla camera (Bevy usa la sua luce).
+/// The scalability levels of Patina (R01-29, ch. 01 §1.3). "Off" is
+/// removing the [`Patina`] component from the camera (Bevy uses its own light).
 #[derive(Reflect, Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 #[reflect(Default, Clone, PartialEq)]
 pub enum PatinaQuality {
-    /// Gather a irradiance field (probe della radiance cache, niente screen
-    /// probe) e luce della surface cache aggiornata a metà velocità.
+    /// Gather as an irradiance field (radiance cache probes, no screen
+    /// probes) and surface cache light updated at half speed.
     Low,
-    /// Screen probe senza mesh SDF (solo global SDF), niente raggi di riflessione.
+    /// Screen probes without mesh SDFs (global SDF only), no reflection rays.
     Medium,
-    /// Screen probe con mesh SDF e riflessioni.
+    /// Screen probes with mesh SDFs and reflections.
     #[default]
     High,
-    /// Come High, più il ray tracing hardware se la GPU lo permette e il
-    /// doppio dei probe della radiance cache per frame.
+    /// Like High, plus hardware ray tracing if the GPU allows it and
+    /// twice the radiance cache probes per frame.
     Epic,
 }
 
@@ -64,19 +64,19 @@ impl Default for Patina {
     }
 }
 
-/// Formato delle texture che contengono luce (`gi.LightingDataFormat`, R01-08).
+/// Format of the textures that hold light (`gi.LightingDataFormat`, R01-08).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum LightingDataFormat {
-    /// 11:11:10 float. Il default della specifica; se la GPU non lo sa scrivere
-    /// come storage, Patina ripiega su `Float16` (vedi `docs/patina.md`).
+    /// 11:11:10 float. The default of the specification; if the GPU cannot write it
+    /// as storage, Patina falls back to `Float16` (see `docs/patina.md`).
     #[default]
     Float11_11_10,
     Float16,
-    /// Riferimento: 32 bit per canale.
+    /// Reference: 32 bits per channel.
     Float32,
 }
 
-/// Impostazioni globali di Patina.
+/// Global settings of Patina.
 #[derive(Resource, Reflect, Clone, Debug, ExtractResource)]
 #[reflect(Resource, Default, Clone)]
 #[extract_app(RenderApp)]
@@ -84,20 +84,20 @@ pub struct PatinaSettings {
     /// `gi.LightingDataFormat`.
     #[reflect(@CvarHelp("Precision of the cached lighting (Float11_11_10 is the lightest)."))]
     pub lighting_data_format: LightingDataFormat,
-    /// `r.EyeAdaptation.CachedLightingPreExposure`: EV della pre-esposizione fissa
-    /// con cui si salva tutta la luce in cache (R01-08). Limitato a [-16, 16].
+    /// `r.EyeAdaptation.CachedLightingPreExposure`: EV of the fixed pre-exposure
+    /// with which all the light is stored in the cache (R01-08). Clamped to [-16, 16].
     #[reflect(@CvarRange::new(-16.0, 16.0), @CvarHelp("Fixed exposure, in EV, used to store cached lighting."))]
     pub cached_lighting_pre_exposure_ev: f32,
-    /// `gi.TraceDistanceScale`: scala tutte le distanze dei raggi (scalabilità).
+    /// `gi.TraceDistanceScale`: scales all ray distances (scalability).
     #[reflect(@CvarHelp("Scales how far global illumination rays travel (lower is faster)."))]
     pub trace_distance_scale: f32,
-    /// `gi.ScreenProbeGather.RadianceCache`: il final gather traccia solo fino a
-    /// due celle e prende il resto dalla radiance cache.
+    /// `gi.ScreenProbeGather.RadianceCache`: the final gather traces only up to
+    /// two cells and takes the rest from the radiance cache.
     #[reflect(@CvarHelp("Reuse distant lighting from the radiance cache (0 traces every ray in full)."))]
     pub radiance_cache: bool,
-    /// `gi.HardwareRayTracing`: i raggi attraversano la TLAS con le ray query
-    /// invece delle distance field, se la GPU lo permette (R01-04). Spento di
-    /// default: richiede una copia RT di ogni mesh.
+    /// `gi.HardwareRayTracing`: rays go through the TLAS with ray queries
+    /// instead of the distance fields, if the GPU allows it (R01-04). Off by
+    /// default: it requires an RT copy of every mesh.
     #[reflect(@CvarHelp("Trace global illumination with hardware ray tracing when the GPU supports it."))]
     pub hardware_ray_tracing: bool,
 }
@@ -115,7 +115,7 @@ impl Default for PatinaSettings {
 }
 
 impl PatinaSettings {
-    /// `preExposure = 1 / 2^EV`: moltiplica la luce prima di salvarla in cache.
+    /// `preExposure = 1 / 2^EV`: multiplies the light before storing it in the cache.
     pub fn cached_lighting_pre_exposure(&self) -> f32 {
         (-self.cached_lighting_pre_exposure_ev.clamp(-16.0, 16.0)).exp2()
     }

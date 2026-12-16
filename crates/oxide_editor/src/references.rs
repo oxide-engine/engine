@@ -1,36 +1,36 @@
-//! Il grafo dei riferimenti per il Reference Viewer: chi usa chi fra gli
-//! asset del Content, il codice Rust del gioco, le entità del livello aperto e
-//! le impostazioni del progetto.
+//! The reference graph for the Reference Viewer: who uses whom among the
+//! Content assets, the game's Rust code, the entities of the open level and
+//! the project settings.
 //!
-//! - **Asset → asset**: le dipendenze del database (glTF, materiali, grafi di
-//!   animazione...) più i percorsi fra virgolette nei testi degli asset
-//!   (scene, materiali, effetti, UI) e i `use` degli script Tarsia.
-//! - **Codice → asset**: i percorsi fra virgolette nei `.rs` del gioco
+//! - **Asset → asset**: the database dependencies (glTF, materials, animation
+//!   graphs...) plus the quoted paths in the asset texts
+//!   (scenes, materials, effects, UI) and the `use`s of the Tarsia scripts.
+//! - **Code → asset**: the quoted paths in the game's `.rs` files
 //!   (`"ai/hunter.ox"`, `include_str!("../Content/ui/hud.oxui")`).
-//! - **Entità → asset**: quello che ogni entità del livello usa, chiesto al
-//!   gioco (`oxide.level.assets`): modelli, materiali, lo script di un
+//! - **Entity → asset**: what each entity of the level uses, asked of the
+//!   game (`oxide.level.assets`): models, materials, the script of a
 //!   `TarsiaScript`.
-//! - **Progetto → livello**: il livello di partenza del file di progetto.
+//! - **Project → level**: the start level of the project file.
 //!
-//! Le frecce vanno sempre da chi usa a chi è usato: nel grafo chi usa sta a
-//! sinistra, chi è usato a destra. Niente GPUI qui: il pannello sta in
+//! Arrows always go from the user to the used: in the graph the user is on the
+//! left, the used on the right. No GPUI here: the panel is in
 //! `panels::reference_viewer`.
 
 use oxide_project::AssetKind;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// Un nodo del grafo.
+/// A node of the graph.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RefNode {
-    /// Un asset del Content (percorso relativo a `Content/`).
+    /// A Content asset (path relative to `Content/`).
     Asset { path: String },
-    /// Un file del codice del gioco (relativo alla cartella del gioco).
+    /// A game code file (relative to the game folder).
     Code { path: String },
-    /// Un'entità del livello aperto.
+    /// An entity of the open level.
     Entity { id: u64, name: String },
-    /// Le impostazioni del progetto (il file `.oxideprj`).
+    /// The project settings (the `.oxideprj` file).
     Project,
 }
 
@@ -47,28 +47,28 @@ impl RefNode {
     }
 }
 
-/// Un asset come lo vede l'indice.
+/// An asset as the index sees it.
 pub struct AssetInfo {
     pub path: String,
     pub kind: AssetKind,
-    /// Le dipendenze note al database (percorsi).
+    /// The dependencies known to the database (paths).
     pub dependencies: Vec<String>,
-    /// Il testo, per gli asset che nominano altri asset nel testo.
+    /// The text, for assets that name other assets in their text.
     pub text: Option<String>,
 }
 
-/// Tutto quello da cui si costruisce l'indice.
+/// Everything the index is built from.
 #[derive(Default)]
 pub struct IndexInput {
     pub assets: Vec<AssetInfo>,
-    /// I file del codice del gioco: (percorso relativo, testo).
+    /// The game code files: (relative path, text).
     pub code: Vec<(String, String)>,
     pub start_level: Option<String>,
-    /// Le entità del livello: (id, nome, asset usati come percorsi del Content).
+    /// The entities of the level: (id, name, assets used as Content paths).
     pub entities: Vec<(u64, String, Vec<String>)>,
 }
 
-/// Tutti i riferimenti del progetto, nei due versi.
+/// All the references of the project, in both directions.
 #[derive(Default, Debug)]
 pub struct ReferenceIndex {
     uses: BTreeMap<RefNode, BTreeSet<RefNode>>,
@@ -115,7 +115,7 @@ impl ReferenceIndex {
         index
     }
 
-    /// `from` usa l'asset `path`, se esiste ed è un altro.
+    /// `from` uses the asset `path`, if it exists and is another one.
     fn link(&mut self, from: &RefNode, path: &str) {
         if !self.kinds.contains_key(path) || from.asset_path() == Some(path) {
             return;
@@ -137,8 +137,8 @@ impl ReferenceIndex {
         self.used_by.get(node).into_iter().flatten()
     }
 
-    /// I nodi attorno a `focus`: chi lo usa (a sinistra, fino a
-    /// `referencers` passi) e cosa usa (a destra, fino a `dependencies`).
+    /// The nodes around `focus`: who uses it (on the left, up to
+    /// `referencers` steps) and what it uses (on the right, up to `dependencies`).
     pub fn neighborhood(&self, focus: &RefNode, options: &GraphOptions) -> RefGraph {
         let visible = |node: &RefNode| match node {
             RefNode::Asset { .. } => true,
@@ -199,8 +199,8 @@ impl ReferenceIndex {
         RefGraph { nodes, edges, hidden }
     }
 
-    /// Ogni colonna in ordine di vicinanza ai nodi della colonna più interna
-    /// (baricentro), così le frecce si incrociano poco.
+    /// Every column in order of closeness to the nodes of the innermost column
+    /// (barycenter), so the arrows cross little.
     fn order_columns(&self, columns: &mut BTreeMap<i32, Vec<RefNode>>) {
         let keys: Vec<i32> = columns.keys().copied().collect();
         let mut outward: Vec<i32> = keys.iter().copied().filter(|c| *c > 0).collect();
@@ -222,8 +222,8 @@ impl ReferenceIndex {
         }
     }
 
-    /// Prima il livello e i suoi script, poi gli altri asset per tipo, poi il
-    /// codice; a parità per nome.
+    /// First the level and its scripts, then the other assets by type, then the
+    /// code; by name when equal.
     fn sort_key(&self, node: &RefNode) -> (u8, String) {
         match node {
             RefNode::Project => (0, String::new()),
@@ -252,16 +252,16 @@ fn kind_rank(kind: AssetKind) -> u8 {
     }
 }
 
-/// Quanti passi e che cosa mostrare.
+/// How many steps and what to show.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphOptions {
     pub referencers: usize,
     pub dependencies: usize,
-    /// Codice del gioco e impostazioni del progetto.
+    /// Game code and project settings.
     pub code: bool,
-    /// Entità del livello aperto.
+    /// Entities of the open level.
     pub level: bool,
-    /// Nodi al massimo per colonna: gli altri si contano.
+    /// Nodes at most per column: the others are counted.
     pub per_column: usize,
 }
 
@@ -271,27 +271,27 @@ impl Default for GraphOptions {
     }
 }
 
-/// Il pezzo di grafo da disegnare.
+/// The piece of graph to draw.
 #[derive(Debug, Default)]
 pub struct RefGraph {
     pub nodes: Vec<PlacedNode>,
-    /// (chi usa, chi è usato), indici in `nodes`.
+    /// (user, used), indices into `nodes`.
     pub edges: Vec<(usize, usize)>,
-    /// Nodi non mostrati per colonna (oltre `per_column`).
+    /// Nodes not shown per column (beyond `per_column`).
     pub hidden: BTreeMap<i32, usize>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PlacedNode {
     pub node: RefNode,
-    /// 0 è il nodo al centro; negativo chi lo usa, positivo cosa usa.
+    /// 0 is the node in the center; negative the users, positive what it uses.
     pub column: i32,
     pub row: usize,
-    /// Quanti nodi ha la sua colonna.
+    /// How many nodes its column has.
     pub rows: usize,
 }
 
-/// Il nome breve di un nodo.
+/// The short name of a node.
 pub fn title(node: &RefNode) -> String {
     match node {
         RefNode::Asset { path } | RefNode::Code { path } => path.rsplit('/').next().unwrap_or(path).to_owned(),
@@ -300,9 +300,9 @@ pub fn title(node: &RefNode) -> String {
     }
 }
 
-/// I percorsi fra virgolette in un testo, senza la parte dopo `#`. Un
-/// percorso dentro `Content/` (`include_str!("../Content/ai/hunter.ox")`)
-/// diventa relativo al Content.
+/// The quoted paths in a text, without the part after `#`. A
+/// path inside `Content/` (`include_str!("../Content/ai/hunter.ox")`)
+/// becomes relative to the Content.
 pub fn quoted_paths(text: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let mut rest = text;
@@ -324,9 +324,9 @@ pub fn quoted_paths(text: &str) -> BTreeSet<String> {
     out
 }
 
-/// I moduli che uno script importa: `use ai.common.{Helper}` → `ai.common`.
-/// Senza graffe (`use ai.common.Helper`) l'ultimo pezzo può essere il nome
-/// importato: lo scioglie [`resolve_module`].
+/// The modules a script imports: `use ai.common.{Helper}` → `ai.common`.
+/// Without braces (`use ai.common.Helper`) the last piece may be the imported
+/// name: [`resolve_module`] sorts it out.
 pub fn script_uses(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
@@ -340,8 +340,8 @@ pub fn script_uses(text: &str) -> Vec<String> {
     out
 }
 
-/// Nome del modulo → percorso dello script (`ai/hunter.ox` è `ai.hunter`; il
-/// prefisso `scripts.` si può omettere, come nel compilatore).
+/// Module name → script path (`ai/hunter.ox` is `ai.hunter`; the
+/// `scripts.` prefix can be omitted, as in the compiler).
 fn script_modules<'a>(paths: impl Iterator<Item = &'a str>) -> HashMap<String, String> {
     let mut modules = HashMap::new();
     for path in paths {
@@ -402,7 +402,7 @@ mod tests {
         assert_eq!(index.uses(&hunter).cloned().collect::<Vec<_>>(), [RefNode::asset("ai/common.ox")]);
         assert_eq!(index.uses(&RefNode::Project).cloned().collect::<Vec<_>>(), [RefNode::asset("levels/main.scn.ron")]);
         assert_eq!(index.uses(&RefNode::asset("props/rock.glb")).cloned().collect::<Vec<_>>(), [RefNode::asset("props/rock.png")]);
-        // Solo gli asset che esistono.
+        // Only the assets that exist.
         assert_eq!(index.uses(&RefNode::Entity { id: 7, name: "Hunter".into() }).count(), 1);
     }
 
@@ -416,12 +416,12 @@ mod tests {
         assert_eq!(column(RefNode::asset("ai/common.ox")), Some(1));
         assert_eq!(column(RefNode::asset("levels/main.scn.ron")), Some(-1));
         assert_eq!(column(RefNode::Project), Some(-2));
-        // Ogni freccia va da sinistra a destra.
+        // Every arrow goes from left to right.
         for &(from, to) in &graph.edges {
             assert!(graph.nodes[from].column < graph.nodes[to].column);
         }
         assert!(graph.edges.iter().any(|&(from, to)| graph.nodes[from].node == RefNode::Project && graph.nodes[to].column == -1));
-        // Senza codice e livello restano solo gli asset.
+        // Without code and level only the assets remain.
         let only_assets = index.neighborhood(&RefNode::asset("ai/hunter.ox"), &GraphOptions { level: false, code: false, ..options });
         assert!(only_assets.nodes.iter().all(|placed| matches!(placed.node, RefNode::Asset { .. })));
     }

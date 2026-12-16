@@ -1,5 +1,5 @@
 //! The runtime of the Tarsia patches: signals and binds every frame
-//! (`docs/live.md`, "Decisioni sui segnali").
+//! (`docs/live.md`, "Decisions on signals").
 //!
 //! Tarsia compiles each `patch` twice: its states and handlers become a
 //! `system` that runs at the fixed tick (with the signals as fields), its

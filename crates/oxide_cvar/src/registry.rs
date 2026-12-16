@@ -1,10 +1,10 @@
-//! Il registro delle console variables: nomi, sorgenti dei valori e priorità.
+//! The console variables registry: names, value sources and priority.
 //!
-//! Il registro non sa dove sta il valore: ogni variabile ha un [`CvarAccess`]
-//! che lo legge e lo scrive nel `World`. La prima implementazione scrive nei
-//! campi delle `Resource` riflesse ([`crate::reflected`]); altri registri (per
-//! esempio quello di Tarsia, i cui tipi non hanno un `TypeId`) potranno
-//! fornire la loro.
+//! The registry does not know where the value lives: each variable has a [`CvarAccess`]
+//! that reads and writes it in the `World`. The first implementation writes into the
+//! fields of reflected `Resource`s ([`crate::reflected`]); other registries (for
+//! example Tarsia's, whose types have no `TypeId`) will be able to
+//! provide their own.
 
 use crate::value::{CvarKind, CvarRange, CvarValue};
 use bevy::prelude::*;
@@ -12,20 +12,20 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::fmt;
 
-/// Da dove viene un valore. L'ordine è la priorità: vince la sorgente più alta
-/// che ha un valore.
+/// Where a value comes from. The order is the priority: the highest source
+/// that has a value wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CvarSource {
-    /// Il `Default` della risorsa.
+    /// The resource's `Default`.
     Default,
-    /// Sezione `[cvars]` del file di progetto (`.oxideprj`).
+    /// `[cvars]` section of the project file (`.oxideprj`).
     Project,
-    /// Preset dei gruppi di qualità.
+    /// Quality group presets.
     Scalability,
-    /// `Saved/cvars.toml`, locale alla macchina.
+    /// `Saved/cvars.toml`, local to the machine.
     User,
-    /// `--set nome=valore` all'avvio.
+    /// `--set name=value` at startup.
     CommandLine,
     /// Console, control API, BRP.
     Runtime,
@@ -52,23 +52,23 @@ impl fmt::Display for CvarSource {
     }
 }
 
-/// Opzioni di una variabile: `#[reflect(@CvarFlags::DEV)]`, combinabili con
+/// Options of a variable: `#[reflect(@CvarFlags::DEV)]`, combinable with
 /// [`CvarFlags::with`].
 #[derive(Reflect, Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
 pub struct CvarFlags(u8);
 
 impl CvarFlags {
     pub const NONE: Self = Self(0);
-    /// Solo sviluppo: rifiutata quando [`CvarRegistry::allow_dev`] è spento
-    /// (gioco pacchettizzato).
+    /// Development only: rejected when [`CvarRegistry::allow_dev`] is off
+    /// (packaged game).
     pub const DEV: Self = Self(1);
-    /// Solo lettura: statistiche, capacità della GPU.
+    /// Read-only: statistics, GPU capabilities.
     pub const READ_ONLY: Self = Self(2);
-    /// Letta solo all'avvio: dopo l'avvio il valore si salva ma vale al
-    /// prossimo avvio.
+    /// Read only at startup: after startup the value is saved but takes effect at the
+    /// next startup.
     pub const RESTART: Self = Self(4);
-    /// Tocca la simulazione: dopo l'avvio un cambio vale dall'inizio del
-    /// prossimo tick fisso, così la simulazione resta riproducibile.
+    /// Touches the simulation: after startup a change takes effect from the start of the
+    /// next fixed tick, so the simulation stays reproducible.
     pub const GAMEPLAY: Self = Self(8);
 
     const NAMES: [(Self, &'static str); 4] =
@@ -87,27 +87,27 @@ impl CvarFlags {
     }
 }
 
-/// Testo di aiuto di una variabile, in inglese come la UI dell'editor:
-/// `#[reflect(@CvarHelp("Scales every trace distance."))]`. I commenti `///`
-/// non si usano: servirebbe la feature `reflect_documentation`, che
-/// ricompila tutto Bevy.
+/// Help text of a variable, in English like the editor UI:
+/// `#[reflect(@CvarHelp("Scales every trace distance."))]`. `///` comments
+/// are not used: it would need the `reflect_documentation` feature, which
+/// recompiles all of Bevy.
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarHelp(pub &'static str);
 
-/// Esclude un campo dalle console variables: `#[reflect(@CvarSkip)]`.
+/// Excludes a field from the console variables: `#[reflect(@CvarSkip)]`.
 #[derive(Reflect, Clone, Copy, Debug)]
 pub struct CvarSkip;
 
-/// Legge e scrive il valore di una variabile nel `World`.
+/// Reads and writes the value of a variable in the `World`.
 pub trait CvarAccess: Send + Sync + 'static {
     fn read(&self, world: &World) -> Option<CvarValue>;
     fn write(&self, world: &mut World, value: &CvarValue) -> Result<(), String>;
 }
 
-/// Cosa serve per registrare una variabile.
+/// What is needed to register a variable.
 #[derive(Clone, Debug)]
 pub struct CvarDesc {
-    /// Nome completo, minuscolo, con i punti: `r.patina.radiance_cache`.
+    /// Full name, lowercase, with dots: `r.patina.radiance_cache`.
     pub name: String,
     pub help: String,
     pub kind: CvarKind,
@@ -117,10 +117,10 @@ pub struct CvarDesc {
 
 struct Entry {
     desc: CvarDesc,
-    /// Un valore per sorgente, indicizzato con `CvarSource as usize`.
+    /// One value per source, indexed with `CvarSource as usize`.
     layers: [Option<CvarValue>; 6],
     access: Box<dyn CvarAccess>,
-    /// Valore cambiato dopo l'avvio che vale solo al prossimo avvio.
+    /// Value changed after startup that only takes effect at the next startup.
     pending_restart: bool,
 }
 
@@ -134,15 +134,15 @@ impl Entry {
     }
 }
 
-/// Errore di un'operazione su una variabile. Il testo va all'utente (console,
-/// CLI), quindi è in inglese.
+/// Error of an operation on a variable. The text goes to the user (console,
+/// CLI), so it is in English.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CvarError {
     Unknown { name: String, suggestions: Vec<String> },
     ReadOnly(String),
     DevOnly(String),
     Invalid { name: String, reason: String },
-    /// Il default non si imposta: viene dalla risorsa.
+    /// The default cannot be set: it comes from the resource.
     DefaultSource,
     Write { name: String, reason: String },
 }
@@ -165,38 +165,38 @@ impl fmt::Display for CvarError {
 
 impl std::error::Error for CvarError {}
 
-/// Quando vale un valore appena impostato.
+/// When a just-set value takes effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "when", content = "source", rename_all = "snake_case")]
 pub enum CvarApplied {
     Now,
-    /// Variabile `GAMEPLAY` dopo l'avvio.
+    /// `GAMEPLAY` variable after startup.
     NextFixedTick,
-    /// Variabile `RESTART` dopo l'avvio.
+    /// `RESTART` variable after startup.
     NextRestart,
-    /// Una sorgente più alta ha già un valore: questo resta in attesa.
+    /// A higher source already has a value: this one stays pending.
     Overridden(CvarSource),
 }
 
-/// Esito di [`set_cvar`].
+/// Outcome of [`set_cvar`].
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CvarSetReport {
     pub name: String,
     pub value: String,
-    /// Il valore era fuori dai limiti ed è stato portato al limite.
+    /// The value was out of bounds and was brought to the limit.
     pub clamped: bool,
     pub applied: CvarApplied,
 }
 
-/// Stato di una variabile, per la console, la control API e la documentazione.
+/// State of a variable, for the console, the control API and the documentation.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CvarInfo {
     pub name: String,
-    /// Valore attuale letto dal `World` (può differire da quello del registro
-    /// se il codice cambia la risorsa direttamente).
+    /// Current value read from the `World` (may differ from the registry's
+    /// if code changes the resource directly).
     pub value: Option<String>,
     pub default: String,
-    /// La sorgente che decide il valore.
+    /// The source that decides the value.
     pub source: CvarSource,
     pub help: String,
     pub kind: CvarKind,
@@ -205,8 +205,8 @@ pub struct CvarInfo {
     pub pending_restart: bool,
 }
 
-/// Notifica: il valore effettivo di una variabile è cambiato nel `World`
-/// (scritto dal registro). Non scatta se il codice cambia la risorsa da sé.
+/// Notification: the effective value of a variable changed in the `World`
+/// (written by the registry). It does not fire if code changes the resource by itself.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct CvarChanged {
     pub name: String,
@@ -214,20 +214,20 @@ pub struct CvarChanged {
     pub source: CvarSource,
 }
 
-/// Il registro. Si usa con le funzioni libere ([`set_cvar`], [`cvar_info`]…),
-/// che hanno bisogno del `World` per leggere e scrivere i valori.
+/// The registry. Used with the free functions ([`set_cvar`], [`cvar_info`]…),
+/// which need the `World` to read and write the values.
 #[derive(Resource)]
 pub struct CvarRegistry {
     entries: Vec<Entry>,
     index: HashMap<String, usize>,
-    /// Valori arrivati prima della registrazione della variabile (riga di
-    /// comando, file): si applicano quando la variabile si registra.
+    /// Values that arrived before the variable was registered (command
+    /// line, file): they are applied when the variable registers.
     presets: Vec<(String, String, CvarSource)>,
-    /// Variabili `GAMEPLAY` da applicare al prossimo tick fisso.
+    /// `GAMEPLAY` variables to apply at the next fixed tick.
     gameplay_queue: Vec<usize>,
-    /// Permette le variabili `DEV`. Spento nel gioco pacchettizzato.
+    /// Allows `DEV` variables. Off in the packaged game.
     pub allow_dev: bool,
-    /// L'avvio è finito: da qui `RESTART` e `GAMEPLAY` aspettano.
+    /// Startup is over: from here `RESTART` and `GAMEPLAY` wait.
     started: bool,
 }
 
@@ -257,7 +257,7 @@ impl CvarRegistry {
         self.index.contains_key(&normalize(name))
     }
 
-    /// I nomi registrati, in ordine alfabetico.
+    /// The registered names, in alphabetical order.
     pub fn names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.entries.iter().map(|entry| entry.desc.name.as_str()).collect();
         names.sort_unstable();
@@ -273,7 +273,7 @@ impl CvarRegistry {
         self.index.get(&name).copied().ok_or_else(|| CvarError::Unknown { suggestions: self.suggest(&name), name })
     }
 
-    /// Fino a cinque nomi simili: stesso ultimo segmento, o che contengono il testo.
+    /// Up to five similar names: same last segment, or containing the text.
     fn suggest(&self, name: &str) -> Vec<String> {
         let last = name.rsplit('.').next().unwrap_or(name);
         let mut found: Vec<String> = self
@@ -293,8 +293,8 @@ fn normalize(name: &str) -> String {
     name.trim().to_ascii_lowercase()
 }
 
-/// Registra una variabile. Il default è il valore che `access` legge adesso.
-/// Un nome già registrato viene ignorato con un avviso.
+/// Registers a variable. The default is the value that `access` reads now.
+/// A name already registered is ignored with a warning.
 pub fn register_cvar(world: &mut World, mut desc: CvarDesc, access: Box<dyn CvarAccess>) {
     desc.name = normalize(&desc.name);
     let Some(default) = access.read(world) else {
@@ -313,7 +313,7 @@ pub fn register_cvar(world: &mut World, mut desc: CvarDesc, access: Box<dyn Cvar
     registry.entries.push(Entry { desc, layers, access, pending_restart: false });
     registry.index.insert(name.clone(), slot);
 
-    // Valori arrivati prima (riga di comando, file di progetto).
+    // Values that arrived earlier (command line, project file).
     let mut waiting = Vec::new();
     registry.presets.retain(|(preset, value, source)| {
         if *preset == name {
@@ -330,8 +330,8 @@ pub fn register_cvar(world: &mut World, mut desc: CvarDesc, access: Box<dyn Cvar
     }
 }
 
-/// Imposta un valore da una sorgente. Il valore vale subito solo se la
-/// sorgente è la più alta fra quelle che ne hanno uno (vedi [`CvarApplied`]).
+/// Sets a value from a source. The value takes effect immediately only if the
+/// source is the highest among those that have one (see [`CvarApplied`]).
 pub fn set_cvar(world: &mut World, name: &str, text: &str, source: CvarSource) -> Result<CvarSetReport, CvarError> {
     if source == CvarSource::Default {
         return Err(CvarError::DefaultSource);
@@ -368,8 +368,8 @@ pub fn set_cvar(world: &mut World, name: &str, text: &str, source: CvarSource) -
     })
 }
 
-/// Toglie il valore di una sorgente: torna a valere quello della sorgente
-/// più alta rimasta (al limite il default).
+/// Removes the value of a source: the value of the highest remaining
+/// source applies again (at worst the default).
 pub fn reset_cvar(world: &mut World, name: &str, source: CvarSource) -> Result<CvarApplied, CvarError> {
     if source == CvarSource::Default {
         return Err(CvarError::DefaultSource);
@@ -386,8 +386,8 @@ pub fn reset_cvar(world: &mut World, name: &str, source: CvarSource) -> Result<C
     })
 }
 
-/// Porta nel `World` il valore effettivo di una variabile, o lo mette in
-/// attesa se l'avvio è finito e la variabile lo richiede.
+/// Brings the effective value of a variable into the `World`, or puts it on
+/// hold if startup is over and the variable requires it.
 fn apply(world: &mut World, registry: &mut CvarRegistry, slot: usize, started: bool) -> Result<CvarApplied, CvarError> {
     let flags = registry.entries[slot].desc.flags;
     if started && flags.contains(CvarFlags::RESTART) {
@@ -406,8 +406,8 @@ fn apply(world: &mut World, registry: &mut CvarRegistry, slot: usize, started: b
     Ok(CvarApplied::Now)
 }
 
-/// Scrive il valore effettivo solo se è diverso da quello attuale, così il
-/// change detection non scatta per niente.
+/// Writes the effective value only if it differs from the current one, so
+/// change detection does not fire for nothing.
 fn write_effective(world: &mut World, entry: &Entry) -> Result<(), CvarError> {
     let (source, value) = entry.effective();
     if entry.access.read(world).as_ref() == Some(value) {
@@ -417,16 +417,16 @@ fn write_effective(world: &mut World, entry: &Entry) -> Result<(), CvarError> {
         .access
         .write(world, value)
         .map_err(|reason| CvarError::Write { name: entry.desc.name.clone(), reason })?;
-    // Senza `CvarPlugin` (test, strumenti) non c'è chi ascolta.
+    // Without `CvarPlugin` (tests, tools) nobody is listening.
     if world.contains_resource::<Messages<CvarChanged>>() {
         world.write_message(CvarChanged { name: entry.desc.name.clone(), value: value.to_string(), source });
     }
     Ok(())
 }
 
-/// Imposta un valore di avvio (riga di comando, file). Se la variabile non è
-/// ancora registrata, il valore aspetta la sua registrazione; alla fine
-/// dell'avvio i nomi mai registrati finiscono nel log.
+/// Sets a startup value (command line, file). If the variable is not
+/// registered yet, the value waits for its registration; at the end
+/// of startup the names never registered end up in the log.
 pub fn preset_cvar(world: &mut World, name: &str, text: &str, source: CvarSource) -> Result<(), CvarError> {
     let known = world.get_resource_or_init::<CvarRegistry>().contains(name);
     if known {
@@ -439,15 +439,15 @@ pub fn preset_cvar(world: &mut World, name: &str, text: &str, source: CvarSource
     Ok(())
 }
 
-/// Lo stato di una variabile.
+/// The state of a variable.
 pub fn cvar_info(world: &World, name: &str) -> Result<CvarInfo, CvarError> {
     let registry = world.resource::<CvarRegistry>();
     let slot = registry.find(name)?;
     Ok(info(world, &registry.entries[slot]))
 }
 
-/// Tutte le variabili il cui nome comincia con `prefix` (vuoto: tutte), in
-/// ordine alfabetico.
+/// All variables whose name starts with `prefix` (empty: all), in
+/// alphabetical order.
 pub fn list_cvars(world: &World, prefix: &str) -> Vec<CvarInfo> {
     let Some(registry) = world.get_resource::<CvarRegistry>() else {
         return Vec::new();
@@ -478,8 +478,8 @@ fn info(world: &World, entry: &Entry) -> CvarInfo {
     }
 }
 
-/// Fine dell'avvio: da qui `RESTART` e `GAMEPLAY` aspettano, e i valori di
-/// avvio per nomi mai registrati finiscono nel log.
+/// End of startup: from here `RESTART` and `GAMEPLAY` wait, and the startup
+/// values for never-registered names end up in the log.
 pub(crate) fn finish_startup(world: &mut World) {
     let mut registry = world.resource_mut::<CvarRegistry>();
     registry.started = true;
@@ -489,7 +489,7 @@ pub(crate) fn finish_startup(world: &mut World) {
     }
 }
 
-/// Applica le variabili `GAMEPLAY` cambiate dall'ultimo tick fisso.
+/// Applies the `GAMEPLAY` variables changed since the last fixed tick.
 pub(crate) fn apply_gameplay_cvars(world: &mut World) {
     world.resource_scope(|world, mut registry: Mut<CvarRegistry>| {
         for slot in std::mem::take(&mut registry.gameplay_queue) {

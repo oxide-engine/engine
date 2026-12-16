@@ -1,15 +1,15 @@
-//! La barra delle schede del dock, disegnata dall'editor.
+//! The dock tab bar, drawn by the editor.
 //!
-//! Tutto il resto del dock (cornici, split, indicatori di drop, pannelli)
-//! resta quello di `gpui-component` (`DockSkin`); qui cambia solo la barra:
-//! schede a forma di "card" (angoli in alto arrotondati, piede svasato in
-//! basso a destra) e una X su ogni scheda. Con molte schede si restringono
-//! (titolo con "…", intero nel tooltip) o, se l'utente lo sceglie, vanno a
-//! capo su più righe (`Settings::wrap_tabs`).
+//! All the rest of the dock (frames, splits, drop indicators, panels)
+//! stays that of `gpui-component` (`DockSkin`); only the bar changes here:
+//! "card"-shaped tabs (rounded top corners, flared foot at the
+//! bottom right) and an X on every tab. With many tabs they shrink
+//! (title with "…", whole in the tooltip) or, if the user chooses, wrap
+//! onto several rows (`Settings::wrap_tabs`).
 //!
-//! Il dock di `gpui-base` non lascia chiudere né trascinare l'ultima scheda di
-//! un'area. In una finestra flottante la sua X chiude la finestra; nella
-//! finestra principale è spenta.
+//! The `gpui-base` dock does not let the last tab of an area be closed or dragged.
+//! In a floating window its X closes the window; in the main
+//! window it is off.
 
 use super::Workspace;
 use crate::panels::{PanelKind, Panels};
@@ -32,11 +32,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 const TAB_HEIGHT: f32 = 28.;
-/// Raggio dell'angolo in alto a sinistra.
+/// Radius of the top left corner.
 const CORNER: f32 = 9.;
-/// Larghezza del piede svasato in basso a destra.
+/// Width of the flared foot at the bottom right.
 const FOOT: f32 = 10.;
-/// Spazio fra le righe di schede quando vanno a capo.
+/// Space between the rows of tabs when they wrap.
 const ROW_GAP: f32 = 3.;
 const TAB_PAD_LEFT: f32 = 12.;
 const TAB_PAD_RIGHT: f32 = FOOT + 4.;
@@ -44,17 +44,17 @@ const ICON_SIZE: f32 = 13.;
 const ICON_GAP: f32 = 6.;
 const CLOSE_SIZE: f32 = 16.;
 const CLOSE_GAP: f32 = 8.;
-/// La scheda più stretta: icona e X restano sempre in vista, più un filo di
-/// titolo per i puntini.
+/// The narrowest tab: icon and X always stay in view, plus a bit of
+/// title for the dots.
 const TAB_MIN_WIDTH: f32 = TAB_PAD_LEFT + ICON_SIZE + ICON_GAP + 14. + CLOSE_GAP + CLOSE_SIZE + TAB_PAD_RIGHT;
 
 const BAR_BG: u32 = 0x151515;
-// Stesso colore della barra in cima a ogni pannello: la scheda attiva ci si raccorda.
+// Same color as the bar at the top of every panel: the active tab blends into it.
 const TAB_ACTIVE: u32 = ui::HEADER_BG;
 const TAB_IDLE: u32 = 0x1e1e1e;
 const TAB_HOVER: u32 = 0x2a2a2a;
 
-/// `DockSkin` con la nostra barra delle schede.
+/// `DockSkin` with our tab bar.
 pub struct OxideDockSkin {
     inner: Rc<DockSkin>,
     tabs: Rc<OxideTabs>,
@@ -111,8 +111,8 @@ impl DockAreaRenderer for OxideDockSkin {
 
 struct OxideTabs {
     inner: Rc<dyn TabGroupRenderer>,
-    /// Lo scorrimento delle schede di ogni gruppo, e l'ultima scheda attiva
-    /// portata in vista: con più schede di quante ne stanno, la barra scorre.
+    /// The scroll of the tabs of each group, and the last active tab
+    /// brought into view: with more tabs than fit, the bar scrolls.
     scroll: RefCell<HashMap<u64, (ScrollHandle, Option<usize>)>>,
 }
 
@@ -146,14 +146,14 @@ impl TabGroupRenderer for OxideTabs {
         let node = group.node();
         let wrap = crate::settings::Settings::global(cx).wrap_tabs;
 
-        // Su una riga le schede si restringono fino a icona e X; se non bastano
-        // ancora scorrono in orizzontale (rotellina), e la scheda attiva viene
-        // portata in vista quando cambia. Su più righe vanno a capo.
+        // On one row the tabs shrink down to icon and X; if they still do not
+        // fit they scroll horizontally (wheel), and the active tab is
+        // brought into view when it changes. On several rows they wrap.
         let scroll = {
             let mut handles = self.scroll.borrow_mut();
             let (handle, shown) = handles.entry(node.as_u64()).or_default();
-            // Anche quando il gruppo cambia larghezza (finestra, split): la
-            // scheda attiva deve restare tutta in vista, non solo quando cambia.
+            // Also when the group changes width (window, split): the
+            // active tab must stay fully in view, not only when it changes.
             let view = handle.bounds();
             let clipped = handle
                 .bounds_for_item(active)
@@ -175,7 +175,7 @@ impl TabGroupRenderer for OxideTabs {
 
         for (ix, panel) in group.panels().iter().enumerate() {
             let id = panel.panel_id(cx);
-            // I pannelli dei documenti degli asset non sono fra i pannelli fissi.
+            // The panels of the asset documents are not among the fixed panels.
             let title = crate::i18n::tr(Panels::kind_of(id, cx).map(PanelKind::title).unwrap_or_else(|| {
                 match panel.panel_name(cx) {
                     crate::panels::asset_document::PREVIEW_NAME => "Preview",
@@ -214,7 +214,7 @@ impl TabGroupRenderer for OxideTabs {
             titles.push((title.clone(), icon_name));
             let selected = ix == active;
             let closable = group.is_panel_closable(id, cx);
-            // L'ultima scheda di una finestra flottante chiude la finestra.
+            // The last tab of a floating window closes the window.
             let closes_window = !closable && floating && count == 1;
             let close_enabled = closable || closes_window;
 
@@ -246,9 +246,9 @@ impl TabGroupRenderer for OxideTabs {
                 })
                 .child("\u{E8BB}");
 
-            // La scheda si restringe (con le altre, in proporzione) fino a
-            // lasciare solo icona e X; il titolo si accorcia con "…" e intero
-            // si legge nel tooltip.
+            // The tab shrinks (with the others, proportionally) until
+            // only icon and X are left; the title is shortened with "…" and whole
+            // it can be read in the tooltip.
             let mut tab = div()
                 .id(("tab", ix))
                 .group("tab")
@@ -308,7 +308,7 @@ impl TabGroupRenderer for OxideTabs {
             bar = bar.child(tab);
         }
 
-        // Spazio vuoto dopo le schede: ci si lascia cadere una scheda in fondo.
+        // Empty space after the tabs: a tab can be dropped there at the end.
         let mut rest = div().id("tab-bar-rest").flex_1().min_w(px(24.)).when(wrap, |this| this.h(px(TAB_HEIGHT))).when(!wrap, |this| this.h_full());
         if droppable {
             rest = rest
@@ -322,7 +322,7 @@ impl TabGroupRenderer for OxideTabs {
                 });
         }
         let bar = bar.child(rest);
-        // "▾": l'elenco di tutte le schede del gruppo, anche quelle fuori vista.
+        // "▾": the list of all the tabs of the group, also those out of view.
         let list = {
             let group = group.clone();
             gpui_component::button::Button::new(("tab-list", node.as_u64()))
@@ -346,8 +346,8 @@ impl TabGroupRenderer for OxideTabs {
                     )
                 })
         };
-        // Accanto a "▾": l'interruttore fra schede strette su una riga e
-        // schede intere su più righe (vale per tutti i riquadri).
+        // Next to "▾": the switch between narrow tabs on one row and
+        // whole tabs on several rows (applies to all the panes).
         let wrap_toggle = div()
             .id(("tab-wrap", node.as_u64()))
             .flex_none()
@@ -386,14 +386,14 @@ impl TabGroupRenderer for OxideTabs {
     }
 }
 
-/// Schede su più righe o strette su una riga: una preferenza dell'editor.
+/// Tabs on several rows or narrow on one row: an editor preference.
 fn toggle_wrap(cx: &mut App) {
     crate::settings::update(cx, |settings| settings.wrap_tabs ^= true);
 }
 
-/// Lo sfondo della scheda: angolo in alto a sinistra arrotondato, angolo in
-/// alto a destra appena smussato, piede svasato in basso a destra che si
-/// raccorda con il pannello sotto.
+/// The tab background: top left corner rounded, top
+/// right corner just softened, flared foot at the bottom right that blends
+/// into the panel below.
 fn tab_shape(selected: bool) -> impl IntoElement {
     let layer = |color: u32| {
         canvas(
@@ -415,7 +415,7 @@ fn tab_shape(selected: bool) -> impl IntoElement {
         .left_0()
         .size_full()
         .child(layer(if selected { TAB_ACTIVE } else { TAB_IDLE }))
-        // Al passaggio del mouse una scheda non attiva si schiarisce.
+        // On mouse hover an inactive tab brightens.
         .when(!selected, |this| {
             this.child(
                 div()
@@ -436,8 +436,8 @@ fn card_path(bounds: Bounds<Pixels>) -> Option<gpui::Path> {
     let w = bounds.size.width;
     let h = bounds.size.height;
     let body = w - px(FOOT);
-    // Lo stesso raggio sui due angoli in alto, ma mai più di quanto ci sta:
-    // metà della larghezza del corpo e l'altezza sopra il piede.
+    // The same radius on the two top corners, but never more than fits:
+    // half the body width and the height above the foot.
     let r = px(corner_radius(f32::from(body), f32::from(h)));
     let mut builder = PathBuilder::fill();
     builder.move_to(point(x, y + h));
@@ -455,7 +455,7 @@ fn corner_radius(body: f32, height: f32) -> f32 {
     CORNER.min(body / 2.).min(height - FOOT).max(0.)
 }
 
-/// Quello che segue il cursore mentre si trascina una scheda.
+/// What follows the cursor while a tab is dragged.
 struct TabPreview {
     title: gpui::SharedString,
 }
@@ -490,9 +490,9 @@ mod tests {
 
     #[test]
     fn top_corners_are_rounded_even_when_narrow() {
-        // Una scheda di misura normale: tutti e due gli angoli col raggio pieno.
+        // A tab of normal size: both corners with the full radius.
         assert_eq!(corner_radius(120., TAB_HEIGHT), CORNER);
-        // Una scheda strettissima: il raggio si riduce ma non diventa negativo.
+        // A very narrow tab: the radius shrinks but does not go negative.
         assert_eq!(corner_radius(10., TAB_HEIGHT), 5.);
         assert_eq!(corner_radius(-4., TAB_HEIGHT), 0.);
         let narrow = Bounds::new(point(px(0.), px(0.)), size(px(TAB_MIN_WIDTH), px(TAB_HEIGHT)));

@@ -1,16 +1,16 @@
-//! Import: dalle sorgenti in `Content` ai processati in `.oxide/imported`.
+//! Import: from the sources in `Content` to the processed files in `.oxide/imported`.
 //!
-//! - Texture PNG/JPEG → KTX2 BCn con mip e supercompressione zstd, via `ctt`
-//!   (lo stesso compressore del `CompressedImageSaver` di Bevy 0.20). Il ruolo
-//!   (colore, alpha, normal, lineare) arriva dai materiali glTF che la usano.
-//! - glTF → stesso JSON con gli URI delle immagini riscritti in `.ktx2` e le
-//!   luci a intensità zero rimosse. I `.bin` restano identici.
-//! - HDR → copiati così come sono.
+//! - PNG/JPEG textures → KTX2 BCn with mips and zstd supercompression, via `ctt`
+//!   (the same compressor as Bevy 0.20's `CompressedImageSaver`). The role
+//!   (color, alpha, normal, linear) comes from the glTF materials that use it.
+//! - glTF → the same JSON with the image URIs rewritten to `.ktx2` and the
+//!   zero-intensity lights removed. The `.bin` files stay identical.
+//! - HDR → copied as they are.
 //! - Gaussian splats (`.ply`, `.spz`) → `.oxsplat` (see `splat`).
 //!
-//! Ogni processato è un blob il cui nome è l'hash di (sorgente, impostazioni,
-//! versione della pipeline): rinominare una sorgente non costa nulla, cambiare
-//! un'impostazione rifà solo ciò che serve.
+//! Each processed file is a blob whose name is the hash of (source, settings,
+//! pipeline version): renaming a source costs nothing, changing
+//! a setting redoes only what is needed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -29,14 +29,14 @@ use serde_json::Value;
 
 pub use ctt::Quality;
 
-/// Cambia quando cambia la compressione delle texture: invalida i loro blob.
-/// I glTF non ne hanno bisogno, il loro blob è indirizzato dal JSON prodotto.
+/// Changes whenever the texture compression changes: it invalidates their blobs.
+/// glTF files do not need it, their blob is addressed by the JSON produced.
 pub const TEXTURE_PIPELINE_VERSION: u32 = 1;
 
 #[derive(Clone, Debug)]
 pub struct ImportOptions {
     pub quality: ctt::Quality,
-    /// Ignora la cache e rifà tutto.
+    /// Ignores the cache and redoes everything.
     pub force: bool,
 }
 
@@ -47,7 +47,7 @@ impl Default for ImportOptions {
 }
 
 impl ImportOptions {
-    /// Le opzioni scritte nel file di progetto (`[import] quality`).
+    /// The options written in the project file (`[import] quality`).
     pub fn for_project(project: &Project) -> anyhow::Result<Self> {
         let quality = match project.config.import.quality.as_deref() {
             Some(name) => parse_quality(name)?,
@@ -57,7 +57,7 @@ impl ImportOptions {
     }
 }
 
-/// Nomi delle qualità di compressione, dalla più veloce alla migliore.
+/// Names of the compression qualities, from the fastest to the best.
 pub const QUALITY_NAMES: [&str; 6] = ["ultrafast", "veryfast", "fast", "basic", "slow", "veryslow"];
 
 pub fn parse_quality(name: &str) -> anyhow::Result<ctt::Quality> {
@@ -72,8 +72,8 @@ pub fn parse_quality(name: &str) -> anyhow::Result<ctt::Quality> {
     })
 }
 
-/// I percorsi logici il cui processato è cambiato fra due manifest (nuovi o
-/// con un blob diverso): quelli da ricaricare nel gioco.
+/// The logical paths whose processed file changed between two manifests (new or
+/// with a different blob): the ones to reload in the game.
 pub fn changed_paths(before: &Manifest, after: &Manifest) -> Vec<String> {
     after
         .entries
@@ -87,21 +87,21 @@ pub fn changed_paths(before: &Manifest, after: &Manifest) -> Vec<String> {
 pub struct ImportReport {
     pub textures_processed: usize,
     pub textures_cached: usize,
-    /// Texture non usate da nessun glTF: non vengono processate.
+    /// Textures not used by any glTF: they are not processed.
     pub textures_unreferenced: usize,
     pub gltf_processed: usize,
     pub lights_removed: usize,
-    /// glTF le cui luci puntiformi sono state accorpate: (percorso, risultato).
+    /// glTF files whose point lights were merged: (path, result).
     pub lights_merged: Vec<(String, crate::lights::LightMerge)>,
     pub source_bytes: u64,
     pub output_bytes: u64,
     pub texture_time: Duration,
     pub total_time: Duration,
     pub warnings: Vec<String>,
-    /// glTF convertiti in geometria virtualizzata (Facet) e presi dalla cache.
+    /// glTF files converted to virtualized geometry (Facet) and taken from the cache.
     pub facet_processed: usize,
     pub facet_cached: usize,
-    /// Triangoli sorgente delle primitive convertite in questo import.
+    /// Source triangles of the primitives converted in this import.
     pub facet_triangles: u64,
     pub facet_time: Duration,
     /// Gaussian splats converted in this import and taken from the cache.
@@ -115,7 +115,7 @@ pub struct ImportReport {
     pub track_time: Duration,
 }
 
-/// Impostazioni effettive di una texture: entrano nella chiave della cache.
+/// Effective settings of a texture: they go into the cache key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TextureJob {
     role: TextureRole,
@@ -134,7 +134,7 @@ pub fn import(
     let mut report = ImportReport::default();
     let mut manifest = Manifest::new();
 
-    // 1. Ruolo di ogni texture, raccolto da tutti i glTF che la usano.
+    // 1. Role of each texture, collected from all the glTF files that use it.
     let mut documents = Vec::new();
     let mut glbs = Vec::new();
     let mut roles: HashMap<AssetGuid, TextureRole> = HashMap::new();
@@ -167,15 +167,15 @@ pub fn import(
         documents.push((record, doc));
     }
 
-    // 1b. Le texture usate da materiali a grafo ed effetti: senza un glTF che le usi
-    //     non avrebbero un ruolo e non verrebbero importate.
+    // 1b. Textures used by graph materials and effects: without a glTF that uses them
+    //     they would have no role and would not be imported.
     for (path, role) in material_texture_roles(db, &content, &mut report) {
         if let Some(texture) = db.by_path(&path) {
             roles.entry(texture.guid).or_insert(role);
         }
     }
 
-    // 1c. E quelle dei layer dei terreni.
+    // 1c. And those of the terrain layers.
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Terrain) {
         let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
         match oxide_protocol::terrain::TerrainDef::from_ron(&text) {
@@ -192,7 +192,7 @@ pub fn import(
         }
     }
 
-    // 2. Texture, in parallelo.
+    // 2. Textures, in parallel.
     let texture_start = Instant::now();
     let jobs: Vec<(&AssetRecord, TextureJob)> = db
         .assets
@@ -242,7 +242,7 @@ pub fn import(
     report.source_bytes += source_bytes.into_inner();
     report.texture_time = texture_start.elapsed();
 
-    // 3. glTF riscritti e i loro buffer.
+    // 3. Rewritten glTF files and their buffers.
     for (record, mut doc) in documents {
         report.lights_removed += rewrite_gltf(&mut doc);
         let settings = record.gltf.clone().unwrap_or_default();
@@ -293,9 +293,9 @@ pub fn import(
         }
     }
 
-    // 4. HDR: copiati. E così shader, effetti di particelle, suoni, mixer audio,
-    // scene, i file della UI (documenti, temi, stringhe, font) e le macchine a
-    // stati di animazione.
+    // 4. HDR: copied. So are shaders, particle effects, sounds, audio mixers,
+    // scenes, the UI files (documents, themes, strings, fonts) and the animation
+    // state machines.
     for record in db.assets.values().filter(|r| {
         matches!(
             r.kind,
@@ -335,7 +335,7 @@ pub fn import(
     // 4b. Gaussian splats → `.oxsplat`.
     crate::splat::import_splats(project, db, options, &mut manifest, &mut report)?;
 
-    // 5. Script Tarsia (`.ox`) -> bytecode `.oxbc` senza includere sorgenti nel pacchetto.
+    // 5. Tarsia scripts (`.ox`) -> `.oxbc` bytecode without including sources in the package.
     compile_tarsia_scripts(&content, &imported, db, options.force, &mut manifest)?;
 
     report.output_bytes = manifest.entries.values().map(|e| e.size).sum();
@@ -355,10 +355,10 @@ pub(crate) fn write_blob(imported: &Path, source: AssetGuid, path: &str, bytes: 
     Ok(ManifestEntry { source, blob, size: bytes.len() as u64 })
 }
 
-/// Il ruolo delle texture usate da effetti, materiali, funzioni e istanze a grafo:
-/// normal map per chi le legge con Normal Map o Triplanar Normal, colore con
-/// alpha per le altre. Un file che non si legge è un avviso, non un errore
-/// dell'import (lo segnala l'editor sul materiale).
+/// The role of the textures used by effects, materials, functions and graph instances:
+/// normal map for those read with Normal Map or Triplanar Normal, color with
+/// alpha for the others. A file that cannot be read is a warning, not an error
+/// of the import (the editor reports it on the material).
 fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut ImportReport) -> Vec<(String, TextureRole)> {
     use oxide_render::effect_model::{AssetHint, EffectDef};
     use oxide_render::material_graph::core::usage::{TextureUse, texture_usage};
@@ -381,7 +381,7 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
                     report.warnings.push(format!("{}: invalid material instance", record.path));
                     continue;
                 };
-                // L'uso di un parametro texture lo decide il grafo in cima alla catena.
+                // The use of a texture parameter is decided by the graph at the top of the chain.
                 let parameters = instance::resolve(&record.path, &read_instance)
                     .ok()
                     .and_then(|resolved| read_graph(&resolved.graph))
@@ -397,7 +397,7 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
                 }
             }
             AssetKind::Effect => {
-                // Testo non valido: lo dice l'editor dell'effetto.
+                // Invalid text: the effect editor reports it.
                 let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
                 if let Ok(effect) = EffectDef::from_ron(&text) {
                     roles.extend(
@@ -411,10 +411,10 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
     roles
 }
 
-/// Geometria virtualizzata di un glTF: `<percorso>.facet` (gerarchia, tabelle,
-/// pagine radice) e `<percorso>.facet_pages` (pagine di streaming). La chiave
-/// dipende dal glTF sorgente, dai suoi buffer, dalla precisione e dalla
-/// versione della pipeline di Facet.
+/// Virtualized geometry of a glTF: `<path>.facet` (hierarchy, tables,
+/// root pages) and `<path>.facet_pages` (streaming pages). The key
+/// depends on the source glTF, its buffers, the precision and the
+/// version of the Facet pipeline.
 fn import_facet(
     project: &Project,
     db: &AssetDatabase,
@@ -551,7 +551,7 @@ pub(crate) fn cache_key(parts: &[&str]) -> String {
         hasher.update(part.as_bytes());
         hasher.update(&[0]);
     }
-    // 128 bit bastano e tengono corti i nomi dei file.
+    // 128 bits are enough and keep the file names short.
     hasher.finalize().to_hex()[..32].to_owned()
 }
 
@@ -588,18 +588,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Illuminamento sotto cui una luce senza `range` smette di contare.
+/// Illuminance below which a light without `range` stops counting.
 const MIN_LUX: f64 = 0.1;
 
-/// Luci puntiformi per glTF oltre le quali si accorpano (`[import] max_point_lights`).
+/// Point lights per glTF beyond which they are merged (`[import] max_point_lights`).
 pub const DEFAULT_POINT_LIGHT_BUDGET: u32 = 256;
 
-/// Riscrive il glTF processato. Restituisce il numero di luci tolte.
+/// Rewrites the processed glTF. Returns the number of lights removed.
 fn rewrite_gltf(doc: &mut Value) -> usize {
     // Only the images a material uses are converted to KTX2: the others go, with
     // their textures, so the loader never looks for a file the import did not write.
     gltf::prune_unused_textures(doc);
-    // Attenzione: `doc["chiave"]` in contesto mutabile inserisce `null` se manca.
+    // Careful: `doc["key"]` in a mutable context inserts `null` if it is missing.
     if let Some(images) = doc.get_mut("images").and_then(Value::as_array_mut) {
         for image in images {
             let Some(uri) = image["uri"].as_str() else { continue };
@@ -613,9 +613,9 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
         }
     }
 
-    // Luci puntiformi e spot senza `range`: Bevy userebbe 20 m per tutte e il
-    // clustering non scarterebbe nulla. Il raggio diventa la distanza a cui
-    // l'illuminamento scende sotto MIN_LUX (intensità glTF in candele: E = I / d²).
+    // Point and spot lights without `range`: Bevy would use 20 m for all of them and the
+    // clustering would discard nothing. The radius becomes the distance at which
+    // the illuminance falls below MIN_LUX (glTF intensity in candelas: E = I / d²).
     let lights = doc
         .get_mut("extensions")
         .and_then(|e| e.get_mut("KHR_lights_punctual"))
@@ -631,8 +631,8 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
             light["range"] = serde_json::json!(range);
         }
     }
-    // Gli esportatori a volte perdono le unità fotometriche e scrivono
-    // intensità 0: luci spente che costano comunque nel clustering.
+    // Exporters sometimes lose the photometric units and write
+    // intensity 0: switched-off lights that still cost in the clustering.
     let mut removed = 0;
     if let Some(nodes) = doc.get_mut("nodes").and_then(Value::as_array_mut) {
         for node in nodes {
@@ -648,7 +648,7 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
     removed
 }
 
-/// Decodifica, eventualmente riduce, e comprime in KTX2.
+/// Decodes, possibly downsizes, and compresses to KTX2.
 fn compress_texture(
     source: &[u8],
     job: &TextureJob,
@@ -666,7 +666,7 @@ fn compress_texture(
     }
     let (width, height) = rgba.dimensions();
 
-    // ctt vuole il formato UNORM: la variante sRGB la ricava dallo spazio colore.
+    // ctt wants the UNORM format: it derives the sRGB variant from the color space.
     use ctt::{AlphaMode, ColorSpace, Format};
     let (input_format, color_space, target, alpha) = match job.role {
         TextureRole::Color => {
@@ -721,7 +721,7 @@ fn compress_texture(
     }
 }
 
-/// Statistiche per la CLI: quanti asset per tipo e quanto pesano.
+/// Statistics for the CLI: how many assets per kind and how much they weigh.
 pub fn summarize(db: &AssetDatabase) -> BTreeMap<AssetKind, (usize, u64)> {
     let mut out = BTreeMap::new();
     for record in db.assets.values() {
@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn riscrittura_gltf() {
+    fn gltf_rewrite() {
         let mut doc: Value = serde_json::from_str(
             r#"{
               "images": [{"uri": "textures/a.png", "mimeType": "image/png"}, {"uri": "data:x"}],
@@ -835,21 +835,21 @@ mod tests {
     }
 
     #[test]
-    fn riscrittura_senza_immagini_non_aggiunge_chiavi() {
+    fn rewrite_without_images_adds_no_keys() {
         let mut doc: Value = serde_json::from_str(r#"{"asset": {"version": "2.0"}}"#).unwrap();
         assert_eq!(rewrite_gltf(&mut doc), 0);
         assert_eq!(doc, serde_json::json!({"asset": {"version": "2.0"}}));
     }
 
     #[test]
-    fn compressione_normal_map() {
+    fn normal_map_compression() {
         let mut png = Vec::new();
         let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([128, 128, 255, 255]));
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let job = TextureJob { role: TextureRole::Normal, max_size: Some(32) };
         let ktx2 = compress_texture(&png, &job, ctt::Quality::UltraFast).unwrap();
         assert_eq!(&ktx2[..12], b"\xABKTX 20\xBB\r\n\x1A\n");
-        // vkFormat subito dopo l'identificatore: BC5 UNORM.
+        // vkFormat right after the identifier: BC5 UNORM.
         assert_eq!(u32::from_le_bytes(ktx2[12..16].try_into().unwrap()), 141);
     }
 }

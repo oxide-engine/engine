@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 const SIDE: std::ops::RangeInclusive<f32> = 330. ..=760.;
-/// Pixel di movimento prima che un click su un colore diventi un trascinamento.
+/// Pixels of movement before a click on a colour becomes a drag.
 const CLICK_SLOP: f32 = 3.;
 
 type Measured = Rc<Cell<Bounds<Pixels>>>;
@@ -42,7 +42,7 @@ pub struct Target {
 enum Drag {
     Orbit(Point<Pixels>),
     Pan(Point<Pixels>),
-    /// Il bordo fra anteprima e moduli.
+    /// The border between preview and modules.
     Side { start: Pixels, width: f32 },
     /// The middle colour of a Color over Life: dragged it moves, clicked it changes.
     Middle { module: String, bounds: Bounds<Pixels>, start: Point<Pixels>, moved: bool },
@@ -52,9 +52,9 @@ enum Drag {
 
 struct TextMode {
     editor: Entity<EditorState>,
-    /// Il testo che la casella mostra.
+    /// The text the box shows.
     shown: String,
-    /// La prima modifica ha già preso il suo passo di annulla.
+    /// The first edit has already taken its undo step.
     edited: bool,
     _subscription: Subscription,
 }
@@ -73,13 +73,13 @@ pub struct EffectEditor {
     /// The stage whose list of modules to add is open.
     adding: Option<Stage>,
     side: f32,
-    /// Il testo al posto dei moduli.
+    /// The text in place of the modules.
     as_text: bool,
     text: Option<TextMode>,
     window: Option<gpui::WindowId>,
 }
 
-/// Stessi caratteri, a parte i fine riga.
+/// Same characters, apart from line endings.
 fn same_text(a: &str, b: &str) -> bool {
     a == b || a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
 }
@@ -94,7 +94,7 @@ fn number_of(value: &Value) -> f32 {
 
 impl EffectEditor {
     pub fn new(doc: Document, cx: &mut Context<Self>) -> Self {
-        // Il file può cambiare altrove (pannello Particles, un editor esterno).
+        // The file may change elsewhere (Particles panel, an external editor).
         cx.observe(&ProjectState::global(cx), |this, _, cx| {
             if this.doc.follow_file() {
                 this.picker = None;
@@ -105,7 +105,7 @@ impl EffectEditor {
         Self {
             focus: cx.focus_handle(),
             preview: Preview::new(doc.model()),
-            // Un file che non si legge si può solo correggere come testo.
+            // A file that cannot be read can only be fixed as text.
             as_text: doc.error.is_some(),
             doc,
             fields: Fields::default(),
@@ -124,7 +124,7 @@ impl EffectEditor {
         self.as_text
     }
 
-    /// Fra i moduli e il testo. Un testo non valido resta un testo.
+    /// Between the modules and the text. An invalid text stays a text.
     pub fn set_as_text(&mut self, on: bool, cx: &mut Context<Self>) -> bool {
         if !on && self.doc.error.is_some() {
             return false;
@@ -167,7 +167,7 @@ impl EffectEditor {
         cx.notify();
     }
 
-    /// Il testo intero del file, sostituito.
+    /// The whole text of the file, replaced.
     pub fn replace_text(&mut self, text: String, cx: &mut Context<Self>) {
         self.reset_editing();
         self.doc.replace_text(text);
@@ -175,7 +175,7 @@ impl EffectEditor {
         cx.notify();
     }
 
-    /// Scrive il file: il gioco aggiorna gli effetti della scena.
+    /// Writes the file: the game updates the effects of the scene.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         self.sync_draft(cx);
         let path = self.doc.path.clone();
@@ -203,7 +203,7 @@ impl EffectEditor {
         cx.defer(move |cx| workspace.update(cx, |_, cx| cx.notify()));
     }
 
-    /// La bozza del documento segue ciò che si vede (pallino, conferma alla chiusura).
+    /// The document's draft follows what is shown (dot, confirmation on close).
     pub fn sync_draft(&mut self, cx: &mut Context<Self>) {
         if self.doc.sync_draft() {
             Self::tab_changed(cx);
@@ -279,8 +279,8 @@ impl EffectEditor {
         cx.notify();
     }
 
-    /// Il movimento e il rilascio si ascoltano sempre: con un click veloce il
-    /// rilascio arriva prima del disegno che segue la pressione.
+    /// Movement and release are always listened to: with a fast click the
+    /// release arrives before the draw that follows the press.
     fn mouse_listeners(cx: &mut Context<Self>) -> AnyElement {
         let editor = cx.entity().downgrade();
         canvas(
@@ -305,7 +305,7 @@ impl EffectEditor {
         .into_any_element()
     }
 
-    // ----- barre e anteprima
+    // ----- bars and preview
 
     fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let dirty = self.doc.is_dirty();
@@ -447,7 +447,7 @@ impl EffectEditor {
             .bg(rgb(0x15161a))
             .cursor(CursorStyle::OpenHand)
             .child(
-                // Quanti pixel fisici ha il pannello: l'immagine si rende così.
+                // How many physical pixels the panel has: the image is rendered at that size.
                 canvas(
                     move |bounds, window, cx| {
                         let scale = window.scale_factor();
@@ -1089,7 +1089,7 @@ impl EffectEditor {
                     }
                     let typed = editor.read(cx).value().to_string();
                     let Some(mode) = &mut this.text else { return };
-                    // Il testo messo da qui (annulla, Revert) non è una modifica.
+                    // Text set from here (undo, Revert) is not an edit.
                     if same_text(&typed, &mode.shown) {
                         return;
                     }
@@ -1156,7 +1156,7 @@ impl Focusable for EffectEditor {
 
 impl Render for EffectEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // In un'altra finestra (documento staccato) le caselle di testo si rifanno.
+        // In another window (detached document) the text boxes are rebuilt.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
             self.window = Some(window_id);

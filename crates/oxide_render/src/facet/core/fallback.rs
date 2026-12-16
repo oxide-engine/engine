@@ -1,25 +1,25 @@
-//! Mesh di ripiego (spec §3.5): una mesh normale e leggera presa da un taglio
-//! del DAG, per chi non sa usare i cluster (ray tracing, campi di distanza,
-//! cattura delle card della GI, collisioni approssimate).
+//! Fallback mesh (spec §3.5): a normal, light mesh taken from a cut
+//! of the DAG, for those who cannot use clusters (ray tracing, distance fields,
+//! capture of the GI cards, approximate collisions).
 //!
-//! Il taglio è uniforme: un cluster entra se il suo errore è al più `e` e
-//! quello del genitore lo supera. Errori monotoni ⇒ ogni parte della mesh è
-//! coperta da un solo cluster, come per la selezione a runtime, e la mesh
-//! resta senza crepe. La soglia `e` è la più piccola che sta nel budget di
-//! triangoli.
+//! The cut is uniform: a cluster enters if its error is at most `e` and
+//! its parent's exceeds it. Monotonic errors ⇒ every part of the mesh is
+//! covered by a single cluster, as for runtime selection, and the mesh
+//! stays free of cracks. The threshold `e` is the smallest one that fits in the
+//! triangle budget.
 
 use std::collections::HashMap;
 
 use super::dag::{Dag, SourceMesh};
 
-/// Mesh di ripiego, indicizzata.
+/// Fallback mesh, indexed.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FallbackMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
-    /// Errore del taglio, in unità della mesh.
+    /// Error of the cut, in mesh units.
     pub error: f32,
 }
 
@@ -29,7 +29,7 @@ impl FallbackMesh {
     }
 }
 
-/// Budget di default: un sedicesimo dei triangoli, fra 128 e 65 536.
+/// Default budget: one sixteenth of the triangles, between 128 and 65,536.
 pub fn default_budget(source_triangles: usize) -> usize {
     (source_triangles / 16).clamp(128, 65_536)
 }
@@ -38,8 +38,8 @@ fn in_cut(lod_error: f32, parent_error: f32, threshold: f32) -> bool {
     lod_error <= threshold && parent_error > threshold
 }
 
-/// Taglio uniforme con al più `budget` triangoli (o le radici, se già quelle
-/// li superano).
+/// Uniform cut with at most `budget` triangles (or the roots, if those alone
+/// already exceed it).
 pub fn build(source: &SourceMesh, dag: &Dag, budget: usize) -> FallbackMesh {
     let triangles_at = |threshold: f32| -> usize {
         dag.clusters
@@ -48,7 +48,7 @@ pub fn build(source: &SourceMesh, dag: &Dag, budget: usize) -> FallbackMesh {
             .map(|c| c.triangle_count())
             .sum()
     };
-    // Soglie candidate: gli errori dei cluster. Più è alta, meno triangoli.
+    // Candidate thresholds: the errors of the clusters. The higher, the fewer triangles.
     let mut thresholds: Vec<f32> = dag.clusters.iter().map(|c| c.lod_error).collect();
     thresholds.sort_by(f32::total_cmp);
     thresholds.dedup();
@@ -97,7 +97,7 @@ mod tests {
             let fallback = build(&mesh, &d, budget);
             assert!(fallback.triangle_count() <= budget, "{} > {budget}", fallback.triangle_count());
             assert!(fallback.triangle_count() > budget / 4, "too few: {}", fallback.triangle_count());
-            // Ricostruisco il taglio come selezione di cluster per il controllo delle crepe.
+            // I rebuild the cut as a cluster selection for the crack check.
             let selection: Vec<u32> = (0..d.clusters.len() as u32)
                 .filter(|&c| {
                     let c = &d.clusters[c as usize];

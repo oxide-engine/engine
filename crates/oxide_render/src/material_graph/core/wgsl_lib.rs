@@ -1,7 +1,7 @@
-//! Le funzioni WGSL di supporto dei nodi (rumore, triplanar, normali…). Nel
-//! codice generato entra solo quello che il grafo usa, con le sue dipendenze.
+//! The WGSL support functions of the nodes (noise, triplanar, normals…). Only what the
+//! graph uses enters the generated code, with its dependencies.
 
-/// Una funzione di supporto: nome, dipendenze, sorgente.
+/// A support function: name, dependencies, source.
 pub struct Helper {
     pub name: &'static str,
     pub deps: &'static [&'static str],
@@ -12,7 +12,7 @@ pub fn find(name: &str) -> Option<&'static Helper> {
     HELPERS.iter().find(|h| h.name == name)
 }
 
-/// Il sorgente degli helper richiesti, dipendenze prima, senza doppioni.
+/// The source of the required helpers, dependencies first, without duplicates.
 pub fn collect(names: impl IntoIterator<Item = &'static str>) -> String {
     fn visit(name: &'static str, done: &mut Vec<&'static str>, out: &mut String) {
         if done.contains(&name) {

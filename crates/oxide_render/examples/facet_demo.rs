@@ -1,5 +1,5 @@
-//! Scena di prova di Facet: mesh procedurali convertite all'avvio, accanto a
-//! mesh normali di Bevy per controllare le intersezioni di profondità.
+//! Facet test scene: procedural meshes converted at start, next to
+//! plain Bevy meshes to check depth intersections.
 //!
 //! ```powershell
 //! cargo run -p oxide_render --example facet_demo -- --facet-view clusters
@@ -57,7 +57,7 @@ fn setup(
     let gold_sphere = commands
         .spawn((FacetMesh3d { asset: sphere.clone(), mesh: 0 }, MeshMaterial3d(gold), Transform::from_xyz(0.0, 0.0, 1.0), Spin))
         .id();
-    // `--layer-test`: la sfera d'oro su un altro layer, la camera non la deve vedere.
+    // `--layer-test`: the golden sphere on another layer, the camera must not see it.
     if std::env::args().any(|a| a == "--layer-test") {
         commands.entity(gold_sphere).insert(bevy::camera::visibility::RenderLayers::layer(1));
     }
@@ -73,7 +73,7 @@ fn setup(
         FacetMesh3d { asset: islands, mesh: 0 },
         Transform::from_xyz(10.0, -30.0, 0.3).with_scale(Vec3::splat(0.25)),
     ));
-    // Dietro un muro (mesh normale): l'occlusione le deve scartare senza cambiare l'immagine.
+    // Behind a wall (plain mesh): occlusion must discard them without changing the image.
     for i in 0..12 {
         let y = -11.0 + i as f32 * 2.0;
         commands.spawn((
@@ -101,19 +101,19 @@ fn setup(
     let camera = commands
         .spawn((Camera3d::default(), Msaa::Off, Transform::from_xyz(-4.5, 2.5, 2.4).looking_at(Vec3::new(1.0, 0.0, 0.8), UP)))
         .id();
-    // `--decal`: una forward decal sulla sfera d'oro (Facet) e sul pavimento.
+    // `--decal`: a forward decal on the golden sphere (Facet) and on the floor.
     if std::env::args().any(|a| a == "--decal") {
         commands.spawn((
             oxide_render::decals::Decal { color: Color::srgba(0.1, 0.9, 0.3, 0.9), ..default() },
             Transform::from_xyz(-0.6, 0.0, 1.6).with_scale(Vec3::new(1.6, 1.6, 2.0)),
         ));
     }
-    // `--taa`: TAA di Bevy, che legge i motion vector (con `--facet-deferred`
-    // anche quelli scritti da Facet).
+    // `--taa`: Bevy's TAA, which reads the motion vectors (with `--facet-deferred`
+    // the ones written by Facet too).
     if std::env::args().any(|a| a == "--taa") {
         commands.entity(camera).insert(bevy::anti_alias::taa::TemporalAntiAliasing::default());
     }
-    // `--ortho`: camera ortografica (come quelle di cattura delle card di Patina).
+    // `--ortho`: orthographic camera (like Patina's card capture ones).
     if std::env::args().any(|a| a == "--ortho") {
         commands.entity(camera).insert(Projection::Orthographic(OrthographicProjection {
             scaling_mode: bevy::camera::ScalingMode::FixedVertical { viewport_height: 6.0 },

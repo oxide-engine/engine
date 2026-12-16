@@ -1,9 +1,9 @@
-//! I collider del terreno: un campo di altezze per chunk.
+//! The terrain colliders: one heightfield per chunk.
 //!
-//! Al caricamento si preparano tutti insieme, su tutti i thread, così niente
-//! cade attraverso un terreno non ancora pronto. Durante una modifica i chunk
-//! toccati si rifanno in un thread di lavoro, un giro alla volta: finché il
-//! nuovo non è pronto vale il vecchio. La navmesh segue da sola.
+//! At load they are all prepared together, on all threads, so nothing
+//! falls through a terrain that is not ready yet. During an edit the touched
+//! chunks are redone on a worker thread, one round at a time: until the
+//! new one is ready the old one stands. The navmesh follows by itself.
 
 use crate::core::TerrainData;
 use crate::core::data::Scale;
@@ -20,7 +20,7 @@ use oxide_remote::EditorOnly;
 struct Colliders {
     path: String,
     generation: u64,
-    /// Uno per chunk, riga per riga.
+    /// One per chunk, row by row.
     chunks: Vec<Entity>,
     dirty: HashSet<UVec2>,
     task: Option<Task<Vec<(UVec2, HeightfieldCollider)>>>,
@@ -31,7 +31,7 @@ pub(crate) struct TerrainColliders(EntityHashMap<Colliders>);
 
 const SAMPLES: usize = CHUNK_QUADS as usize + 1;
 
-/// Le altezze di un chunk, copiate per un altro thread.
+/// The heights of a chunk, copied for another thread.
 fn chunk_heights(data: &TerrainData, scale: &Scale, chunk: UVec2) -> Heightfield {
     let base = chunk * CHUNK_QUADS;
     let mut heights = Vec::with_capacity(SAMPLES * SAMPLES);
@@ -61,7 +61,7 @@ fn build_all(state: &TerrainState) -> Vec<HeightfieldCollider> {
     .collect()
 }
 
-/// Dove sta il collider di un chunk: il motore lo vuole centrato.
+/// Where the collider of a chunk sits: the engine wants it centred.
 fn place(terrain: &GlobalTransform, scale: &Scale, chunk: UVec2) -> Transform {
     let center = scale.to_local((chunk.as_vec2() + 0.5) * CHUNK_QUADS as f32);
     (*terrain * Transform::from_translation(over_ground(center, 0.0))).compute_transform()

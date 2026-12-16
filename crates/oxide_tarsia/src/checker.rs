@@ -1,4 +1,4 @@
-//! Type-checker, risoluzione simboli, inferenza accessi ECS e insight di gameplay per Tarsia.
+//! Type checker, symbol resolution, ECS access inference and gameplay insights for Tarsia.
 
 use std::collections::{HashMap, HashSet};
 
@@ -1374,7 +1374,7 @@ impl<'a> Checker<'a> {
             return ty;
         }
 
-        // Componente della propria entità (richiesto via `requires` o componente Rust noto)
+        // Component of the entity itself (required via `requires` or a known Rust component)
         if ctx.requires.contains(&id.name) || self.schema.components.contains_key(&id.name) {
             self.record_component_ref(id);
             ctx.reads.insert(id.name.clone());
@@ -1447,7 +1447,7 @@ impl<'a> Checker<'a> {
 
         match unwrapped {
             Type::Entity(_) => {
-                // Accesso a componente su entità: `target.Transform`
+                // Component access on an entity: `target.Transform`
                 self.record_component_ref(field);
                 ctx.reads.insert(field.name.clone());
                 if base_ty.is_optional() {
@@ -1556,7 +1556,7 @@ impl<'a> Checker<'a> {
 
         match callee {
             Expr::Ident(id) => {
-                // Evento o request
+                // Event or request
                 if self.events.contains_key(&id.name) || self.imports.events.contains_key(&id.name) {
                     return Type::Named(id.name.clone());
                 }
@@ -1567,7 +1567,7 @@ impl<'a> Checker<'a> {
                     return ret.clone();
                 }
 
-                // Funzione/task locale al componente o globale o importata o builtin
+                // Function/task local to the component or global or imported or builtin
                 let mut target = self.fn_spans.get(&id.name).copied().map(ReferenceTarget::SameFile);
                 let found = self
                     .components
@@ -1663,7 +1663,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_task_cycles(&mut self) {
-        // Verifica che nessun `task` sia ricorsivo (diretto o mutuo) -> garantisce layout piatto zero-heap
+        // Checks that no `task` is recursive (directly or mutually) -> guarantees a flat zero-heap layout
         let mut visiting = HashSet::new();
         let mut visited = HashSet::new();
         let keys: Vec<String> = self.task_calls.keys().cloned().collect();
@@ -1698,7 +1698,7 @@ impl<'a> Checker<'a> {
     }
 
     fn check_module_insights(&mut self, module: &Module) {
-        // Segnala gli stati non `initial` che non sono mai bersaglio di `become`
+        // Reports the non-`initial` states that are never the target of `become`
         for item in &module.items {
             let (name, members) = match item {
                 Item::Component(c) => (&c.name.name, &c.members),

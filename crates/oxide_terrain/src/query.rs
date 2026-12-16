@@ -1,6 +1,6 @@
-//! Le domande sul terreno che servono al gameplay e alla generazione
-//! procedurale: quota, pendenza, layer, distanza, zone e punti distribuiti.
-//! Tutto è in coordinate del mondo.
+//! The questions about the terrain that gameplay and procedural generation
+//! need: height, slope, layer, distance, areas and scattered points.
+//! Everything is in world coordinates.
 
 use crate::core::brush::hash;
 use crate::store::{Terrain, TerrainState, Terrains};
@@ -11,14 +11,14 @@ use bevy::tasks::ComputeTaskPool;
 use oxide_axes::{UP, ground, over_ground};
 use oxide_protocol::terrain::{MAX_LAYERS, TerrainArea, TerrainScatter};
 
-/// Posti provati da una distribuzione, al massimo: oltre, i punti si diradano.
+/// Spots tried by a distribution, at most: beyond that, the points thin out.
 const MAX_PLACES: f32 = 4_000_000.0;
 
-/// Le domande sul terreno, da qualunque sistema.
+/// The questions about the terrain, from any system.
 ///
 /// ```ignore
 /// fn fall(ground: TerrainQuery, bird: Single<&GlobalTransform, With<Bird>>) {
-///     if ground.distance(bird.translation()).is_some_and(|d| d < 2.0) { /* sta per atterrare */ }
+///     if ground.distance(bird.translation()).is_some_and(|d| d < 2.0) { /* about to land */ }
 /// }
 /// ```
 #[derive(SystemParam)]
@@ -27,25 +27,25 @@ pub struct TerrainQuery<'w, 's> {
     scene: Query<'w, 's, (Entity, &'static Terrain, &'static GlobalTransform)>,
 }
 
-/// Un punto del terreno.
+/// A point of the terrain.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TerrainPoint {
-    /// L'entità con il componente [`Terrain`].
+    /// The entity with the [`Terrain`] component.
     pub terrain: Entity,
     pub position: Vec3,
     pub normal: Vec3,
-    /// Peso dei layer, 0–1, nell'ordine del terreno.
+    /// Layer weights, 0–1, in the terrain's order.
     pub layers: [f32; MAX_LAYERS],
 }
 
 impl TerrainPoint {
-    /// Pendenza in gradi: 0 in piano, 90 su una parete.
+    /// Slope in degrees: 0 on the flat, 90 on a wall.
     pub fn slope(&self) -> f32 {
         self.normal.z.clamp(-1.0, 1.0).acos().to_degrees()
     }
 }
 
-/// Un terreno della scena, con le sue trasformazioni.
+/// A terrain of the scene, with its transforms.
 struct Ground<'a> {
     entity: Entity,
     state: &'a TerrainState,
@@ -63,14 +63,14 @@ impl Ground<'_> {
         Some(TerrainPoint {
             terrain: self.entity,
             position: self.world.transform_point3(over_ground(local, height)),
-            // Le normali seguono la scala al contrario.
+            // The normals follow the scale inversely.
             normal: self.local.matrix3.transpose().mul_vec3(normal).normalize_or(UP),
             layers: std::array::from_fn(|i| if i < count { self.state.data().weight_at(grid, i).unwrap_or(0.0) } else { 0.0 }),
         })
     }
 }
 
-/// Dove due terreni si sovrappongono vale il più alto.
+/// Where two terrains overlap the higher one wins.
 fn top(grounds: &[Ground], at: Vec2) -> Option<(TerrainPoint, usize)> {
     let points = grounds.iter().enumerate().filter_map(|(i, ground)| Some((ground.point(at)?, i)));
     points.max_by(|(a, _), (b, _)| a.position.z.total_cmp(&b.position.z))
@@ -84,20 +84,20 @@ impl TerrainQuery<'_, '_> {
         })
     }
 
-    /// Il terreno sulla verticale di `position` (il più vicino in altezza).
-    /// `None` fuori dai terreni.
+    /// The terrain on the vertical of `position` (the closest in height).
+    /// `None` outside the terrains.
     pub fn point(&self, position: Vec3) -> Option<TerrainPoint> {
         self.grounds()
             .filter_map(|terrain| terrain.point(ground(position)))
             .min_by(|a, b| (a.position.z - position.z).abs().total_cmp(&(b.position.z - position.z).abs()))
     }
 
-    /// Metri fra `position` e il terreno, in verticale. Sotto terra è negativa.
+    /// Metres between `position` and the terrain, vertically. Negative underground.
     pub fn distance(&self, position: Vec3) -> Option<f32> {
         self.point(position).map(|point| position.z - point.position.z)
     }
 
-    /// Il primo punto colpito da un raggio, entro `max` metri.
+    /// The first point hit by a ray, within `max` metres.
     pub fn raycast(&self, ray: Ray3d, max: f32) -> Option<TerrainPoint> {
         let hits = self.grounds().filter_map(|terrain| {
             let (origin, direction) = (terrain.local.transform_point3(ray.origin), terrain.local.transform_vector3(*ray.direction));
@@ -107,7 +107,7 @@ impl TerrainQuery<'_, '_> {
         hits.min_by(|(a, _), (b, _)| a.total_cmp(b)).map(|(_, point)| point)
     }
 
-    /// Il peso (0–1) di un layer, per nome, sulla verticale di `position`.
+    /// The weight (0–1) of a layer, by name, on the vertical of `position`.
     pub fn layer(&self, position: Vec3, name: &str) -> Option<f32> {
         let point = self.point(position)?;
         let state = self.terrains.get(&self.scene.get(point.terrain).ok()?.1.asset)?;
@@ -115,7 +115,7 @@ impl TerrainQuery<'_, '_> {
         Some(point.layers[layer])
     }
 
-    /// Quote, pendenze e layer di una zona tonda.
+    /// Heights, slopes and layers of a round area.
     pub fn area(&self, center: Vec2, radius: f32) -> Option<TerrainArea> {
         const SIDE: i32 = 16;
         let grounds: Vec<Ground> = self.grounds().collect();
@@ -146,10 +146,10 @@ impl TerrainQuery<'_, '_> {
         Some(area)
     }
 
-    /// Punti distribuiti sul terreno, mai più vicini di `spacing`.
+    /// Points scattered on the terrain, never closer than `spacing`.
     ///
-    /// Dipendono solo dal seme e dal posto: due zone che si toccano combaciano,
-    /// quindi si può generare un pezzo di mondo alla volta.
+    /// They depend only on the seed and the place: two areas that touch fit together,
+    /// so a piece of the world can be generated at a time.
     pub fn scatter(&self, request: &TerrainScatter) -> Vec<TerrainPoint> {
         let grounds: Vec<Ground> = self.grounds().collect();
         let center = Vec2::from(request.center);
@@ -186,14 +186,14 @@ impl TerrainQuery<'_, '_> {
     }
 }
 
-/// Lato, in quadrati, dei riquadri che si calcolano da soli.
+/// Side, in squares, of the tiles that are computed by themselves.
 const TILE: i32 = 64;
-/// Giri di scelta: ognuno riempie i buchi lasciati dal precedente.
+/// Rounds of choice: each fills the holes left by the previous one.
 const ROUNDS: i32 = 3;
-/// Quadrati attorno al riquadro da cui la scelta può dipendere.
+/// Squares around the tile on which the choice may depend.
 const MARGIN: i32 = ROUNDS * 4;
 
-/// Il punto proposto da un quadrato della griglia, e quanto conta.
+/// The point proposed by a square of the grid, and how much it counts.
 fn candidate(home: IVec2, cell: f32, seed: u32) -> (Vec2, u32) {
     let a = hash(home.x as u32 ^ seed.wrapping_mul(0x9E37_79B1), home.y as u32);
     let b = hash(a, 1);
@@ -201,13 +201,13 @@ fn candidate(home: IVec2, cell: f32, seed: u32) -> (Vec2, u32) {
     ((home.as_vec2() + Vec2::new(unit(a), unit(b))) * cell, hash(a, 2))
 }
 
-/// I punti di un riquadro, a distanza minima fra loro e da quelli dei riquadri
-/// accanto: fra i vicini vince chi conta di più, qualunque sia la zona chiesta.
+/// The points of a tile, at minimum distance from each other and from those of the neighbouring
+/// tiles: among neighbours the one that counts more wins, whatever area is asked.
 fn places(tile: IVec2, cell: f32, spacing: f32, seed: u32) -> Vec<Vec2> {
     let side = TILE + MARGIN * 2;
     let corner = tile * TILE - MARGIN;
     let all: Vec<(Vec2, u32)> = (0..side * side).map(|i| candidate(corner + IVec2::new(i % side, i / side), cell, seed)).collect();
-    // 0: in attesa, 1: scelto, 2: troppo vicino a uno scelto.
+    // 0: waiting, 1: chosen, 2: too close to a chosen one.
     let mut state = vec![0u8; all.len()];
     let near = |i: usize| {
         let (x, y) = (i as i32 % side, i as i32 / side);
@@ -279,7 +279,7 @@ mod tests {
                 }
                 let flat = ground.scatter(&TerrainScatter { slope: [0.0, 45.0], ..request.clone() });
                 assert_eq!(flat, points.iter().copied().filter(|p| p.slope() <= 45.0).collect::<Vec<_>>());
-                // Una zona spostata ritrova gli stessi punti dove si sovrappone.
+                // A shifted area finds the same points where it overlaps.
                 let moved = ground.scatter(&TerrainScatter { center: [120.0, 0.0], ..request.clone() });
                 let shared = |p: &&TerrainPoint| on_map(p).distance(Vec2::new(120.0, 0.0)) < 59.9;
                 assert!(points.iter().filter(shared).all(|p| moved.contains(p)));

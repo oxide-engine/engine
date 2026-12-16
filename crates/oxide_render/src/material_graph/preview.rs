@@ -1,23 +1,22 @@
-//! Anteprima dei materiali per l'editor, renderizzata dal gioco.
+//! Material preview for the editor, rendered by the game.
 //!
-//! Due piccoli "studi" interni, su render layer loro, invisibili alle camere
-//! del gioco e dell'editor:
+//! Two small internal "studios", on render layers of their own, invisible to the cameras
+//! of the game and of the editor:
 //!
-//! - **materiale**: una mesh (sfera, cubo, piano, cilindro) con il materiale in
-//!   anteprima, due luci, una mappa d'ambiente a gradiente e un fondale a
-//!   scacchi (per vedere le trasparenze), ripresa da una camera orbitale;
-//! - **miniature dei nodi**: una griglia di quadrati, uno per nodo, ognuno con
-//!   il materiale "anteprima del nodo" (l'uscita del nodo come colore senza
-//!   luce), ripresa da una camera ortografica in un'unica immagine.
-//!
+//! - **material**: a mesh (sphere, cube, plane, cylinder) with the material being
+//!   previewed, two lights, a gradient environment map and a checkered
+//!   backdrop (to see transparency), shot by an orbiting camera;
+//! - **node thumbnails**: a grid of squares, one per node, each with
+//!   the "node preview" material (the node's output as unlit
+//!   color), shot by an orthographic camera into a single image.
 //! The studio is laid out as a photographer would (right, up, towards the
 //! camera) and carried into the world with [`y_up::point`]: with no yaw the
 //! camera faces the front of the mesh (+X).
 //!
-//! Le immagini si leggono dalla GPU a ogni frame ([`PreviewFrame`], RGBA8
-//! sRGB) e l'editor le chiede via BRP (`oxide.material.preview`). Senza
-//! richieste per qualche secondo gli studi si smontano: a editor chiuso non
-//! costano nulla.
+//! The images are read from the GPU on every frame ([`PreviewFrame`], RGBA8
+//! sRGB) and the editor asks for them via BRP (`oxide.material.preview`). With no
+//! requests for a few seconds the studios are dismantled: with the editor closed they
+//! cost nothing.
 
 use super::core::codegen::CELL_PARAM;
 use super::runtime::{GraphMaterial, GraphMaterials};
@@ -35,24 +34,24 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::render::view::Msaa;
 use std::time::{Duration, Instant};
 
-/// Da ferma, ogni quanti frame l'anteprima si ridisegna comunque (texture e
-/// shader che finiscono di caricarsi).
+/// When still, every how many frames the preview is redrawn anyway (textures and
+/// shaders that finish loading).
 const IDLE_FRAMES: u32 = 48;
-/// E per quanti frame di fila.
+/// And for how many frames in a row.
 const IDLE_BURST: u32 = 6;
-/// Quanti frame lasciar passare dopo un cambio di materiale prima di leggere
-/// l'immagine: i primi possono ancora mostrare quello di prima.
+/// How many frames to let pass after a material change before reading
+/// the image: the first ones may still show the previous one.
 const WARM_FRAMES: u32 = 3;
 
-/// Render layer dello studio del materiale.
+/// Render layer of the material studio.
 pub const PREVIEW_LAYER: usize = 30;
-/// Render layer della griglia delle miniature dei nodi.
+/// Render layer of the node thumbnail grid.
 pub const THUMBNAIL_LAYER: usize = 29;
-/// Prefisso dei percorsi "dal vivo" usati dalle anteprime (non sono file).
+/// Prefix of the "live" paths used by the previews (they are not files).
 pub const PREVIEW_PREFIX: &str = "@preview/";
-/// Senza richieste per questo tempo gli studi si smontano.
+/// With no requests for this time the studios are dismantled.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-/// Miniature al più (uno shader solo per tutte, una cella dell'immagine ciascuna).
+/// Thumbnails at most (one shader for all of them, one cell of the image each).
 pub const MAX_THUMBNAILS: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -75,26 +74,26 @@ impl PreviewMesh {
     }
 }
 
-/// Che cosa l'editor vuole vedere.
+/// What the editor wants to see.
 #[derive(Clone, PartialEq, Debug)]
 pub struct PreviewRequest {
-    /// Il materiale (percorso del Content o chiave dal vivo) sulla mesh.
+    /// The material (Content path or live key) on the mesh.
     pub material: String,
     pub mesh: PreviewMesh,
-    /// Lato dell'immagine, in pixel.
+    /// Side of the image, in pixels.
     pub size: u32,
     /// Orbit of the camera, in degrees: around the vertical axis (0 in front of
     /// the mesh, positive towards the right of the picture) and above the horizon.
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
-    /// Senza luce: i colori arrivano all'immagine così come sono.
+    /// Unlit: the colors reach the image as they are.
     pub unlit: bool,
-    /// Il materiale delle miniature dei nodi e quante sono: ogni cella sceglie
-    /// la sua con il parametro [`CELL_PARAM`].
+    /// The material of the node thumbnails and how many there are: each cell picks
+    /// its own with the [`CELL_PARAM`] parameter.
     pub thumbnails: String,
     pub thumbnail_count: usize,
-    /// Lato di una miniatura, in pixel.
+    /// Side of a thumbnail, in pixels.
     pub thumbnail_size: u32,
 }
 
@@ -108,13 +107,13 @@ impl PreviewRequest {
     }
 }
 
-/// Un'immagine letta dalla GPU: RGBA8 sRGB, righe senza padding.
+/// An image read from the GPU: RGBA8 sRGB, rows without padding.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewFrame {
     pub width: u32,
     pub height: u32,
     pub data: Vec<u8>,
-    /// Cambia a ogni immagine diversa dalla precedente, anche se il gioco riparte.
+    /// Changes with every image different from the previous one, even if the game restarts.
     pub serial: u64,
 }
 
@@ -122,33 +121,33 @@ pub struct PreviewFrame {
 pub struct MaterialPreview {
     request: Option<PreviewRequest>,
     touched: Option<Instant>,
-    /// L'ultima immagine dello studio del materiale.
+    /// The last image of the material studio.
     pub frame: Option<PreviewFrame>,
-    /// L'ultima immagine della griglia delle miniature.
+    /// The last image of the thumbnail grid.
     pub thumbnails: Option<PreviewFrame>,
-    /// Colonne della griglia delle miniature.
+    /// Columns of the thumbnail grid.
     pub thumbnail_columns: u32,
     studio: Option<Studio>,
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
     backdrop: Option<Handle<StandardMaterial>>,
-    /// Che cosa mostrano gli studi (richiesta e generazione dei materiali) e
-    /// per quanti frame vanno ancora ridisegnati.
+    /// What the studios show (request and generation of the materials) and
+    /// for how many frames they still need redrawing.
     drawn: Option<(PreviewRequest, u64)>,
     studio_fresh: u32,
     grid_fresh: u32,
     frames: u32,
-    /// Il numero dell'ultima immagine.
+    /// The number of the last image.
     serial: u64,
-    /// Studi da smontare all'inizio del prossimo frame (vedi [`bury`]).
+    /// Studios to dismantle at the start of the next frame (see [`bury`]).
     graveyard: Vec<Entity>,
 }
 
 impl MaterialPreview {
-    /// Chiede (o rinnova) l'anteprima. Va richiamata a intervalli: senza
-    /// richieste l'anteprima si spegne.
+    /// Asks for (or renews) the preview. It must be called again at intervals: with no
+    /// requests the preview turns off.
     pub fn request(&mut self, request: PreviewRequest) {
-        // Un'immagine vale solo per il materiale con cui è stata resa.
+        // An image is valid only for the material it was rendered with.
         if self.request.as_ref().is_none_or(|old| old.material != request.material) {
             self.frame = None;
         }
@@ -159,9 +158,9 @@ impl MaterialPreview {
         self.touched = Some(Instant::now());
     }
 
-    /// La camera dello studio e dove deve stare. Le richieste arrivano a fine
-    /// frame: chi le riceve la sposta subito, così l'immagine di questo frame è
-    /// già quella giusta.
+    /// The studio camera and where it must be. The requests arrive at the end of the
+    /// frame: whoever receives them moves it right away, so the image of this frame is
+    /// already the right one.
     pub fn camera(&self) -> Option<(Entity, GlobalTransform)> {
         Some((self.studio.as_ref()?.camera, GlobalTransform::from(self.request.as_ref()?.eye())))
     }
@@ -184,14 +183,14 @@ struct Studio {
     unlit: bool,
 }
 
-/// Con la luce l'immagine è quella del gioco; senza, il colore del materiale
-/// arriva intatto, uguale al campione nel nodo.
+/// With the light the image is the game's; without it, the color of the material
+/// arrives intact, equal to the sample in the node.
 fn tonemapping(unlit: bool) -> Tonemapping {
     if unlit { Tonemapping::None } else { Tonemapping::TonyMcMapface }
 }
 
-/// Chi rilegge un'immagine dalla GPU. A ogni cambio di materiale se ne fa uno
-/// nuovo: le letture ancora in volo sono di quello vecchio e non contano.
+/// Whoever reads an image back from the GPU. On every material change a new one
+/// is made: the reads still in flight are of the old one and do not count.
 struct Reader {
     entity: Entity,
     reading: bool,
@@ -217,8 +216,8 @@ struct Grid {
     rows: u32,
 }
 
-/// Le camere dell'anteprima: non sono la camera dell'editor (niente Patina
-/// né impostazioni di rendering della scena).
+/// The preview cameras: they are not the editor camera (no Patina
+/// or scene rendering settings).
 #[derive(Component, Default)]
 pub struct PreviewCamera;
 
@@ -229,9 +228,9 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, update_preview.before(super::runtime::MaterialGraphSystems));
 }
 
-/// Smonta gli studi messi da parte. All'inizio del frame, non quando si decide:
-/// Bevy accoda comandi sulle camere (i componenti del deferred) nello stesso
-/// frame, e su un'entità già sparita vanno in panico.
+/// Dismantles the studios set aside. At the start of the frame, not when it is decided:
+/// Bevy queues commands on the cameras (the deferred components) in the same
+/// frame, and on an entity that is already gone they panic.
 fn bury(mut commands: Commands, mut preview: ResMut<MaterialPreview>) {
     for root in std::mem::take(&mut preview.graveyard) {
         if let Ok(mut entity) = commands.get_entity(root) {
@@ -279,7 +278,7 @@ fn update_preview(
     }
     let request = preview.request.clone().expect("checked above");
 
-    // ----- studio del materiale
+    // ----- material studio
     let size = request.size.clamp(64, 1024).next_multiple_of(64);
     if preview.studio.as_ref().is_some_and(|s| s.size != size || s.mesh != request.mesh) {
         if let Some(studio) = preview.studio.take() {
@@ -324,7 +323,7 @@ fn update_preview(
                 ChildOf(root),
             ))
             .id();
-        // Fondale a scacchi dietro il soggetto, figlio della camera.
+        // Checkered backdrop behind the subject, child of the camera.
         commands.spawn((
             Name::new("Material Preview Backdrop"),
             RenderInternal,
@@ -364,8 +363,8 @@ fn update_preview(
             }
         }
         if studio.material != request.material {
-            // Una mesh nuova: quella vecchia terrebbe il suo materiale finché
-            // l'altro non è pronto.
+            // A new mesh: the old one would keep its material until
+            // the other is ready.
             preview.graveyard.extend([studio.subject, studio.reader.entity]);
             studio.material = request.material.clone();
             studio.subject = spawn_subject(&mut commands, studio.root, studio.shape.clone(), &request.material);
@@ -374,7 +373,7 @@ fn update_preview(
         }
     }
 
-    // ----- miniature dei nodi
+    // ----- node thumbnails
     let count = request.thumbnail_count.min(MAX_THUMBNAILS);
     let cell_size = request.thumbnail_size.clamp(32, 256);
     let columns = (count as f32).sqrt().ceil().max(1.0) as u32;
@@ -443,7 +442,7 @@ fn update_preview(
         preview.thumbnail_columns = grid.columns;
     }
 
-    // ----- quando disegnare
+    // ----- when to draw
     let generation = materials_state.generation();
     let (same_view, same_materials, same_nodes) = match &preview.drawn {
         Some((drawn, seen)) => (
@@ -454,7 +453,7 @@ fn update_preview(
         None => (false, false, false),
     };
     if !same_view || !same_materials {
-        // Chi sta girando la vista la girerà ancora: la camera resta accesa.
+        // Whoever is turning the view will turn it again: the camera stays on.
         preview.studio_fresh = 20;
         preview.drawn = Some((request.clone(), generation));
     }
@@ -462,10 +461,10 @@ fn update_preview(
         preview.grid_fresh = IDLE_BURST;
     }
     preview.frames = preview.frames.wrapping_add(1);
-    // Fuori da Play il tempo è fermo, e con lui anche i materiali animati.
+    // Outside Play time is stopped, and with it the animated materials too.
     let animated = !time.is_some_and(|time| time.is_paused()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
     let studio_now = preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST;
-    // Le miniature non nello stesso frame dello studio, quando sono ferme.
+    // The thumbnails not in the same frame as the studio, when still.
     let grid_now = preview.grid_fresh > 0 || (preview.frames + IDLE_FRAMES / 2) % IDLE_FRAMES < IDLE_BURST;
     preview.studio_fresh = preview.studio_fresh.saturating_sub(1);
     preview.grid_fresh = preview.grid_fresh.saturating_sub(1);
@@ -492,9 +491,9 @@ fn spawn_subject(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, mate
         .id()
 }
 
-/// Disegna (e rilegge) uno studio solo nei frame in cui serve.
+/// Draws (and reads back) a studio only in the frames in which it is needed.
 fn wake(commands: &mut Commands, cameras: &mut Query<&mut Camera, With<PreviewCamera>>, camera: Entity, reader: &mut Reader, image: &Handle<Image>, on: bool) {
-    // Nel frame in cui nasce la camera non c'è ancora: è già accesa.
+    // In the frame in which the camera is born it is not there yet: it is already on.
     if let Ok(mut camera) = cameras.get_mut(camera)
         && camera.is_active != on
     {
@@ -515,21 +514,21 @@ fn wake(commands: &mut Commands, cameras: &mut Query<&mut Camera, With<PreviewCa
     }
 }
 
-/// Un'immagine con dentro nulla, nemmeno il fondale: tutta del colore di sfondo
-/// (scuro, appena più blu che rosso), che nessun materiale lascia da solo.
+/// An image with nothing in it, not even the backdrop: all of the background color
+/// (dark, slightly more blue than red), which no material leaves on its own.
 fn is_blank(data: &[u8]) -> bool {
     let Some(first) = data.first_chunk::<4>() else { return true };
     first[0] < 32 && first[2] > first[0] && data.chunks_exact(4).all(|pixel| pixel == first)
 }
 
-/// Le immagini lette dalla GPU: via il padding delle righe (multipli di 256 byte).
+/// The images read from the GPU: without the row padding (multiples of 256 bytes).
 fn collect_frame(
     event: On<ReadbackComplete>,
     images: Res<Assets<Image>>,
     mut preview: ResMut<MaterialPreview>,
 ) {
     let preview = preview.as_mut();
-    // La richiesta può essere già di un altro materiale, e lo studio non ancora.
+    // The request may already be for another material, and the studio not yet.
     let Some(request) = &preview.request else { return };
     let studio = preview.studio.as_ref().filter(|s| s.reader.entity == event.entity && s.material == request.material);
     let grid = preview.grid.as_ref().filter(|g| g.reader.entity == event.entity && g.material == request.thumbnails);
@@ -548,15 +547,15 @@ fn collect_frame(
     for row in 0..height {
         data.extend_from_slice(&event.data[row * padded..row * padded + width * 4]);
     }
-    // Solo il colore di sfondo: il gioco sta ancora preparando i suoi shader.
+    // Only the background color: the game is still preparing its shaders.
     if studio.is_some() && is_blank(&data) {
         return;
     }
-    // Un'immagine uguale a quella di prima non è nuova: l'editor non la riscarica.
+    // An image equal to the previous one is not new: the editor does not download it again.
     if slot.as_ref().is_some_and(|frame| frame.data == data) {
         return;
     }
-    // Da un numero che cresce anche se il gioco riparte.
+    // From a number that grows even if the game restarts.
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
     preview.serial = now.max(preview.serial + 1);
     *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
@@ -605,13 +604,13 @@ pub fn environment_cubemap() -> Image {
     image
 }
 
-/// `f32` → half float (valori finiti e non negativi piccoli: basta per i colori).
+/// `f32` → half float (finite, small non-negative values: enough for colors).
 fn f32_to_f16(value: f32) -> u16 {
     let bits = value.max(0.0).min(65504.0).to_bits();
     let exponent = ((bits >> 23) & 0xff) as i32 - 127 + 15;
     let mantissa = bits & 0x007f_ffff;
     if exponent <= 0 {
-        // Sotto il minimo normale dei half: zero (il denormale non serve qui).
+        // Below the normal minimum of the halves: zero (the denormal is not needed here).
         0
     } else if exponent >= 31 {
         0x7bff
@@ -646,7 +645,7 @@ mod tests {
     #[test]
     fn only_the_empty_background_is_blank() {
         assert!(is_blank(&[17, 17, 19, 255].repeat(16)));
-        // Un materiale nero che riempie l'immagine è un'immagine vera.
+        // A black material that fills the image is a real image.
         assert!(!is_blank(&[0, 0, 0, 255].repeat(16)));
         let mut drawn = [17, 17, 19, 255].repeat(16);
         drawn[20] = 90;

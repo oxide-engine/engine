@@ -1,17 +1,17 @@
-//! Il renderer di Oxide sopra Bevy.
+//! Oxide's renderer on top of Bevy.
 //!
-//! - [`facet`]: geometria virtualizzata (cluster, DAG di LOD, streaming).
-//! - [`patina`]: illuminazione globale dinamica e riflessioni.
-//! - [`material_graph`]: i materiali a grafo (`.oxmat`), dal modello al WESL.
-//! - [`effect_model`]: gli effetti di particelle (`.oxfx`) come li vede l'editor.
+//! - [`facet`]: virtualized geometry (clusters, LOD DAG, streaming).
+//! - [`patina`]: dynamic global illumination and reflections.
+//! - [`material_graph`]: graph materials (`.oxmat`), from the model to WESL.
+//! - [`effect_model`]: particle effects (`.oxfx`) as the editor sees them.
 //! - [`splat`]: Gaussian splats, from `.ply`/`.spz` to the GPU sort and draw.
-//! - [`view_style`]: come una camera mostra la scena (Lit, Unlit, Wireframe).
-//! - [`visualize`]: i visualizer del viewport (buffer intermedi), condivisi da
-//!   tutti i sottosistemi del renderer.
+//! - [`view_style`]: how a camera shows the scene (Lit, Unlit, Wireframe).
+//! - [`visualize`]: the viewport visualizers (intermediate buffers), shared by
+//!   all the renderer's subsystems.
 //!
-//! Con `default-features = false` il crate non dipende da Bevy e offre solo i
-//! nuclei CPU (`facet::core`, `patina::core`, `material_graph::core`, `effect_model`): li usano l'import degli asset,
-//! la CLI e l'editor.
+//! With `default-features = false` the crate does not depend on Bevy and offers only the
+//! CPU cores (`facet::core`, `patina::core`, `material_graph::core`, `effect_model`): used by the asset importer,
+//! the CLI and the editor.
 
 /// The axes of the world: cameras, generated meshes, conversions.
 #[cfg(feature = "bevy")]
@@ -41,12 +41,12 @@ pub mod probes;
 pub mod profiler;
 #[cfg(feature = "bevy")]
 pub mod scalability;
-/// Gruppi di scalabilità `sg.*`.
+/// Scalability groups `sg.*`.
 #[cfg(feature = "bevy")]
 pub mod scalability_groups;
 #[cfg(feature = "bevy")]
 pub mod settings;
-/// Il cielo del livello: ora del giorno, sole e meteo.
+/// The sky of the level: time of day, sun and weather.
 #[cfg(feature = "bevy")]
 pub mod sky;
 #[cfg(feature = "bevy")]
@@ -65,10 +65,10 @@ pub use plugin::OxideRenderPlugin;
 mod plugin {
     use bevy::prelude::*;
 
-    /// Tutto il renderer di Oxide: i visualizer, Facet e Patina.
+    /// The whole Oxide renderer: the visualizers, Facet and Patina.
     pub struct OxideRenderPlugin {
-        /// Materiali opachi deferred per tutte le camere (serve a Patina). Si
-        /// spegne con l'argomento `--oxide-forward`, per confronto.
+        /// Opaque deferred materials for all cameras (Patina needs it). It is
+        /// turned off with the `--oxide-forward` argument, for comparison.
         pub deferred_by_default: bool,
     }
 

@@ -1,9 +1,9 @@
-//! Costruzione degli alberi di nodi dai documenti.
+//! Construction of node trees from documents.
 //!
-//! Gira in un sistema esclusivo: legge i dati del gioco (liste generate,
-//! opzioni dei dropdown) mentre crea le entità. Un albero si rifà da capo
-//! quando cambia il documento, il tema o la lunghezza di una lista; il focus
-//! torna sul widget con lo stesso indirizzo.
+//! Runs in an exclusive system: it reads the game's data (generated lists,
+//! dropdown options) while creating entities. A tree is rebuilt from scratch
+//! when the document, the theme or the length of a list changes; focus
+//! goes back to the widget with the same address.
 
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ use crate::style::{SharedTheme, ThemeCtx};
 use crate::widgets::*;
 use crate::world::UiWorldAnchor;
 
-/// Ricostruisce le radici da rifare.
+/// Rebuilds the roots that need redoing.
 pub(crate) fn build_dirty(world: &mut World) {
     let mut query = world.query::<(Entity, &UiRootState)>();
     let dirty: Vec<Entity> = query.iter(world).filter(|(_, s)| s.dirty).map(|(e, _)| e).collect();
@@ -61,7 +61,7 @@ fn document(world: &World, root: Entity) -> Ready<UiDocument> {
     }
 }
 
-/// Il tema del documento sopra quello predefinito, più gli stili del documento.
+/// The document's theme on top of the default one, plus the document's styles.
 fn theme(world: &mut World, root: Entity, document: &UiDocument) -> Ready<Theme> {
     let path = document.theme.clone().unwrap_or_else(|| world.resource::<crate::UiConfig>().default_theme.clone());
     let content = world.resource::<UiContent>().clone();
@@ -112,7 +112,7 @@ fn build_root(world: &mut World, root: Entity) {
     let (ctx, mut errors) = ThemeCtx::new(&theme, server, content);
     let ctx: SharedTheme = Arc::new(ctx);
 
-    // Il widget col focus, per ritrovarlo nel nuovo albero.
+    // The widget with focus, to find it again in the new tree.
     let focused = world.resource::<UiFocus>().entity.and_then(|e| world.get::<UiWidget>(e)).filter(|w| w.root == root).map(|w| w.path.clone());
     let old = world.get::<UiRootState>(root).and_then(|s| s.tree);
     if let Some(old) = old
@@ -138,7 +138,7 @@ fn build_root(world: &mut World, root: Entity) {
     errors.append(&mut builder.errors);
     let focusable = builder.focusable;
 
-    // Prima costruzione: le azioni `on_open` del documento.
+    // First construction: the document's `on_open` actions.
     if old.is_none() {
         let mut queue = world.resource_mut::<crate::actions::UiActionQueue>();
         for action in &document.on_open {
@@ -158,7 +158,7 @@ fn build_root(world: &mut World, root: Entity) {
     world.resource_mut::<UiFocus>().rebuilt.push((root, focused));
 }
 
-/// Un elemento di una lista generata: il percorso dell'elemento.
+/// An element of a generated list: the path of the element.
 #[derive(Clone)]
 struct Item {
     base: String,
@@ -189,7 +189,7 @@ impl Builder<'_> {
             .id()
     }
 
-    /// Una parte interna con lo stile di una classe del tema (senza stati).
+    /// An internal part with the style of a theme class (without states).
     fn part(&mut self, parent: Entity, class: &str, adjust: impl FnOnce(&mut Style)) -> Entity {
         let mut style = self.ctx.class(class);
         adjust(&mut style);
@@ -200,8 +200,8 @@ impl Builder<'_> {
             .id()
     }
 
-    /// Un'entità attivabile interna (intestazione di scheda, X della
-    /// finestra) con lo stile di una classe e gli stati.
+    /// An internal activatable entity (tab header, window's
+    /// X) with the style of a class and the states.
     fn internal_button(&mut self, parent: Entity, class: &str, label: &str) -> (Entity, Entity) {
         let style = self.ctx.class(class);
         let entity = self
@@ -475,7 +475,7 @@ impl Builder<'_> {
                 let options = self.dropdown_options(options, source);
                 self.world.entity_mut(entity).insert((bevy::ui_widgets::Button, Hovered::default()));
                 let label = self.text_entity("", entity);
-                // La freccia: `›` ruotato (il font predefinito non ha `▾`).
+                // The arrow: rotated `›` (the default font does not have `▾`).
                 let arrow = self.text_entity("›", entity);
                 self.world.entity_mut(arrow).insert(UiTransform::from_rotation(Rot2::degrees(90.0)));
                 let value = options.first().map(|(v, _)| v.clone()).unwrap_or_default();
@@ -554,7 +554,7 @@ impl Builder<'_> {
         BindingSlot { binding, source, last_tick: None, last: None, last_text: None, extra }
     }
 
-    /// Le opzioni di un dropdown: quelle scritte e quelle dal gioco.
+    /// The options of a dropdown: the written ones and those from the game.
     fn dropdown_options(&mut self, options: &[oxide_protocol::ui::DropdownOption], source: &str) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = options.iter().map(|o| (o.value.clone(), o.text.clone())).collect();
         match source {
@@ -568,7 +568,7 @@ impl Builder<'_> {
                 }
             }
             "@resolutions" => {
-                // Vuoto: la dimensione della finestra all'avvio.
+                // Empty: the window size at startup.
                 out.push((String::new(), "@settings.resolution.window".into()));
                 for (w, h) in crate::settings::resolutions(self.world) {
                     out.push((format!("{w}x{h}"), format!("{w} × {h}")));
@@ -580,7 +580,7 @@ impl Builder<'_> {
                 }
             }
             path => {
-                // Una lista di testi nei dati del gioco.
+                // A list of texts in the game's data.
                 let len = match binding::read_path(self.world, path, self.root) {
                     Some(UiValue::List(n)) => n,
                     _ => 0,
@@ -595,7 +595,7 @@ impl Builder<'_> {
     }
 }
 
-/// `item.campo` → `Sorgente[3].campo` dentro una lista.
+/// `item.field` → `Source[3].field` inside a list.
 fn item_path(path: &str, item: Option<&Item>) -> String {
     match item {
         Some(item) if path == "item" => item.base.clone(),

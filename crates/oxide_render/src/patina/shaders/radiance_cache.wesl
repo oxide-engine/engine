@@ -1,9 +1,9 @@
-// Aggiornamento della radiance cache (cap. 06 §2.3), istanza opaca degli screen
-// probe. Un passo per entry point, nell'ordine:
+// Radiance cache update (ch. 06 §2.3), opaque instance of the screen
+// probes. One pass per entry point, in order:
 //   clear → (reset) → mark → carry → allocate → select → emit → finalize
 //   → trace → filter → border.
-// I passi di gestione (PASS_UPDATE) condividono un layout; trace, filter e
-// border hanno il loro perché leggono e scrivono gli stessi atlas.
+// The management passes (PASS_UPDATE) share a layout; trace, filter and
+// border have their own because they read and write the same atlases.
 
 import package::patina::shaders::radiance_cache_common::{
     CacheParams, ProbeRecord, RC_CLIPMAPS, RC_GRID, RC_RES, RC_FINAL_RES, RC_MAX_PROBES, RC_TEMP_PROBES_X,
@@ -19,20 +19,20 @@ import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 @group(0) @binding(0) var<uniform> params: CacheParams;
 
-// ---- Gestione dei probe ----------------------------------------------------
+// ---- Probe management ------------------------------------------------------
 
 struct CacheState {
-    // Argomenti del dispatch indiretto di trace, filter e border.
+    // Arguments of the indirect dispatch of trace, filter and border.
     dispatch_x: u32,
     dispatch_y: u32,
     dispatch_z: u32,
-    // Il più alto indice mai assegnato.
+    // The highest index ever assigned.
     allocator: atomic<u32>,
-    // Indici liberi nella free list (con segno: può scendere sotto zero durante l'allocazione).
+    // Free indices in the free list (signed: it can drop below zero during allocation).
     free_count: atomic<i32>,
     trace_count: atomic<u32>,
     selected_bucket: u32,
-    // Quanti probe del bucket selezionato si possono ancora tracciare.
+    // How many probes of the selected bucket can still be traced.
     last_bucket_budget: atomic<i32>,
     histogram: array<atomic<u32>, 16>,
 };
@@ -57,7 +57,7 @@ struct ScreenProbe {
 
 const TEXELS: u32 = RC_GRID * RC_GRID * RC_GRID * RC_CLIPMAPS;
 
-// Indirezione vuota; azzera i contatori del frame.
+// Empty indirection; clears the frame counters.
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -73,8 +73,8 @@ fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// Cache non persistente (primo frame, cambio globale di luce): tutti i probe
-// si liberano e si riallocano da zero (§2.3.1).
+// Non-persistent cache (first frame, global light change): all the probes
+// are freed and reallocated from zero (§2.3.1).
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn reset(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -87,7 +87,7 @@ fn reset(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// Ogni screen probe marca gli otto probe che l'interpolazione leggerà (§2.3.2).
+// Each screen probe marks the eight probes that the interpolation will read (§2.3.2).
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -111,8 +111,8 @@ fn mark(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// I probe del frame prima sopravvivono se sono ancora nella loro clipmap e sono
-// marcati, o lo erano da meno di RC_FRAMES_TO_KEEP frame (§2.3.3).
+// The probes of the previous frame survive if they are still in their clipmap and are
+// marked, or were so less than RC_FRAMES_TO_KEEP frames ago (§2.3.3).
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn carry(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -148,8 +148,8 @@ fn carry(@builtin(global_invocation_id) id: vec3<u32>) {
     records[index] = ProbeRecord(0u, 0u, 0u, 0u);
 }
 
-// Un thread per cella: le marcate ricevono un probe nuovo (dalla free list o
-// dall'allocatore), tutte calcolano priorità e costo (§2.3.4).
+// One thread per cell: the marked ones receive a new probe (from the free list or
+// from the allocator), all compute priority and cost (§2.3.4).
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -174,7 +174,7 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
             probe = atomicAdd(&state.allocator, 1u);
         }
         if probe >= RC_MAX_PROBES {
-            // Atlas pieno: il probe si perde.
+            // Atlas full: the probe is lost.
             atomicStore(&indirection[index], RC_EMPTY);
             return;
         }
@@ -193,8 +193,8 @@ fn allocate(@builtin(global_invocation_id) id: vec3<u32>) {
     atomicAdd(&state.histogram[bucket], 1u);
 }
 
-// Un thread: l'ultimo bucket che sta nel budget e quanto ne resta (§2.3.5).
-// I probe nuovi (bucket 0) si tracciano sempre.
+// One thread: the last bucket that fits in the budget and how much is left (§2.3.5).
+// New probes (bucket 0) are always traced.
 @if(PASS_UPDATE)
 @compute @workgroup_size(1, 1, 1)
 fn select_buckets() {
@@ -218,7 +218,7 @@ fn select_buckets() {
     atomicStore(&state.last_bucket_budget, last);
 }
 
-// Un thread per probe: lista dei probe da tracciare in questo frame.
+// One thread per probe: list of the probes to trace in this frame.
 @if(PASS_UPDATE)
 @compute @workgroup_size(64, 1, 1)
 fn emit(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -246,7 +246,7 @@ fn emit(@builtin(global_invocation_id) id: vec3<u32>) {
     records[index].last_traced = params.info.x;
 }
 
-// Un thread: argomenti del dispatch indiretto e contatori riportati nei limiti.
+// One thread: arguments of the indirect dispatch and counters brought back within the limits.
 @if(PASS_UPDATE)
 @compute @workgroup_size(1, 1, 1)
 fn finalize() {
@@ -259,7 +259,7 @@ fn finalize() {
     atomicStore(&state.allocator, min(atomicLoad(&state.allocator), RC_MAX_PROBES));
 }
 
-// ---- Tracciamento (§2.3.9): un gruppo per probe, un thread per direzione ----
+// ---- Tracing (§2.3.9): one group per probe, one thread per direction ---------
 
 
 @if(PASS_TRACE)
@@ -278,14 +278,14 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     let record = trace_records[probe];
     let clipmap = params.clipmaps[rc_level(record)];
     let center = rc_probe_center(clipmap, rc_coord(record));
-    // Il centro del texel, senza jitter.
+    // The centre of the texel, without jitter.
     let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
-    // Irradiance field: i probe si leggono direttamente, quindi dal loro centro.
+    // Irradiance field: the probes are read directly, so from their centre.
     let t_min = select(rc_probe_t_min(clipmap.w), 0.0, (params.info.z & RC_FLAG_IRRADIANCE) != 0u);
     var radiance = params.sky.rgb * params.values.x;
     var distance = 1e30;
     var hardware = false;
-    // info.z bit 2: probe tracciati con la TLAS (F7).
+    // info.z bit 2: probes traced with the TLAS (F7).
     @if(HARDWARE_RT)
     {
         hardware = (params.info.z & 4u) != 0u;
@@ -306,7 +306,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
             distance = hit.t;
         }
     }
-    // Lo stesso limite d'intensità dei raggi del gather.
+    // The same intensity limit as the gather rays.
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     let texel = vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy);
@@ -314,7 +314,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     textureStore(depth_out, texel, vec4(distance, 0.0, 0.0, 0.0));
 }
 
-// ---- Filtro spaziale e accumulo temporale (§2.3.10) ------------------------
+// ---- Spatial filter and temporal accumulation (§2.3.10) ---------------------
 
 @if(PASS_FILTER)
 @group(0) @binding(1) var<storage, read> filter_indirection: array<u32>;
@@ -331,14 +331,14 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
 @if(PASS_FILTER)
 @group(0) @binding(7) var filtered_out: texture_storage_2d<rgba16float, write>;
 
-// Distanza dell'hit di un probe in una direzione (texel più vicino).
+// Distance of the hit of a probe in a direction (closest texel).
 @if(PASS_FILTER)
 fn probe_depth(probe: u32, dir: vec3<f32>) -> f32 {
     let texel = min(vec2<u32>(rc_sphere_to_square(dir) * f32(RC_RES)), vec2(RC_RES - 1u));
     return textureLoad(traced_depth, vec2<i32>(rc_atlas_origin(probe, RC_RES) + texel), 0).r;
 }
 
-// Il probe vede il punto `point`?
+// Does the probe see the point `point`?
 @if(PASS_FILTER)
 fn probe_sees(probe: u32, center: vec3<f32>, point: vec3<f32>) -> bool {
     let offset = point - center;
@@ -361,7 +361,7 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
     let own_depth = textureLoad(traced_depth, texel, 0).r;
     var sum = textureLoad(traced_radiance, texel, 0).rgb;
     var total = 1.0;
-    // Inizio dei raggi per il test di visibilità tra probe: 2 · TMin.
+    // Start of the rays for the visibility test between probes: 2 · TMin.
     let start = 2.0 * rc_probe_t_min(clipmap.w);
     for (var k = 0u; k < 6u; k++) {
         var offset = vec3(0);
@@ -380,12 +380,12 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
         }
         let neighbor_center = rc_probe_center(clipmap, vec3<u32>(n));
         let neighbor_texel = vec2<i32>(rc_atlas_origin(neighbor, RC_RES) + local.xy);
-        // Peso d'angolo: la distanza del vicino si limita alla nostra (ombre di contatto).
+        // Angle weight: the distance of the neighbour is limited to ours (contact shadows).
         let neighbor_depth = min(textureLoad(traced_depth, neighbor_texel, 0).r, own_depth);
         let hit = neighbor_center + dir * min(neighbor_depth, 1e4);
         let angle = acos(clamp(dot(normalize(hit - center), dir), -1.0, 1.0));
         var weight = 1.0 - saturate(angle / params.values.w);
-        // Occlusione: ognuno dei due deve vedere l'inizio del raggio dell'altro.
+        // Occlusion: each of the two must see the start of the other's ray.
         if !probe_sees(probe, center, neighbor_center + dir * start)
             || !probe_sees(neighbor, neighbor_center, center + dir * start) {
             weight = 0.0;
@@ -394,7 +394,7 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
         total += weight;
     }
     let filtered = sum / total;
-    // Accumulo: un probe nuovo riparte dal valore tracciato.
+    // Accumulation: a new probe restarts from the traced value.
     let first = (entry >> 31u) != 0u || (params.info.z & RC_FLAG_RESET) != 0u;
     let history_texel = vec2<i32>(rc_atlas_origin(probe, RC_FINAL_RES) + 1u + local.xy);
     let history = textureLoad(final_history, history_texel, 0).rgb;
@@ -404,7 +404,7 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
     textureStore(filtered_out, vec2<i32>(out), vec4(result, 1.0));
 }
 
-// ---- Bordo ottaedrico e copia nell'atlas finale (§2.3.12) ------------------
+// ---- Octahedral border and copy into the final atlas (§2.3.12) --------------
 
 @if(PASS_BORDER)
 @group(0) @binding(1) var<storage, read> border_traces: array<u32>;
@@ -413,7 +413,7 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
 @if(PASS_BORDER)
 @group(0) @binding(3) var final_out: texture_storage_2d<rgba16float, write>;
 
-// Texel del bordo → texel interno speculare (wrap ottaedrico).
+// Border texel → mirrored inner texel (octahedral wrap).
 @if(PASS_BORDER)
 fn wrap(c_in: vec2<i32>) -> vec2<i32> {
     let r = i32(RC_RES);
@@ -443,10 +443,10 @@ fn border(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_ind
     }
 }
 
-// ---- Irradianza per probe (§2.3.11, istanza a irradiance field) ------------
-// SH L1 della radianza filtrata di ogni probe tracciato, più la validità: un
-// probe con più di un quarto dei raggi che colpiscono entro 5% di cella sta
-// dentro la geometria e non si usa (al posto della rilocazione dei probe).
+// ---- Irradiance per probe (§2.3.11, irradiance field instance) --------------
+// SH L1 of the filtered radiance of each traced probe, plus the validity: a
+// probe with more than a quarter of its rays hitting within 5% of a cell is
+// inside the geometry and is not used (instead of relocating the probes).
 
 @if(PASS_IRRADIANCE)
 @group(0) @binding(1) var<storage, read> irr_traces: array<u32>;
@@ -482,7 +482,7 @@ fn irradiance(
     let radiance = textureLoad(irr_filtered, vec2<i32>(source), 0).rgb;
     let depth = textureLoad(irr_depth, vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy), 0).r;
     let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
-    // Mappa equi-area: ogni texel vale 4π / 256 di angolo solido.
+    // Equal-area map: each texel is worth 4π / 256 of solid angle.
     let basis = vec4(0.282095, 0.488603 * dir.y, 0.488603 * dir.z, 0.488603 * dir.x) * (4.0 * RC_PI / 256.0);
     irr_r[thread] = basis * radiance.r;
     irr_g[thread] = basis * radiance.g;

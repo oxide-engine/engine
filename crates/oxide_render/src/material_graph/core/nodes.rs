@@ -1,9 +1,9 @@
-//! La libreria dei nodi.
+//! The node library.
 //!
-//! Ogni tipo di nodo ha un [`NodeDef`]: pin, proprietà, e come diventa WGSL.
-//! I nodi semplici hanno un'espressione per uscita (`"({a} + {b})"`: i nomi
-//! fra graffe sono i pin d'ingresso già convertiti, `{T}` è il tipo dinamico
-//! del nodo); gli altri una funzione ([`CustomEmit`]).
+//! Each node type has a [`NodeDef`]: pins, properties, and how it becomes WGSL.
+//! Simple nodes have one expression per output (`"({a} + {b})"`: the names
+//! in braces are the input pins already converted, `{T}` is the dynamic type
+//! of the node); the others a function ([`CustomEmit`]).
 
 use super::codegen::{NodeCtx, Out, R, Stage};
 use super::types::{PinType, Value};
@@ -15,30 +15,30 @@ pub const FUNCTION_OUTPUT: &str = "function_output";
 pub const FUNCTION_CALL: &str = "function_call";
 pub const REROUTE: &str = "reroute";
 
-/// Il tipo dichiarato di un pin.
+/// The declared type of a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinKind {
     Fixed(PinType),
-    /// Numerico, largo quanto il più largo degli ingressi dinamici del nodo
-    /// (uno scalare collegato insieme a un `vec3` diventa `vec3`).
+    /// Numeric, as wide as the widest of the node's dynamic inputs
+    /// (a scalar connected together with a `vec3` becomes `vec3`).
     Dynamic,
-    /// Qualunque tipo, deciso da ciò che è collegato (reroute, funzioni).
+    /// Any type, decided by what is connected (reroute, functions).
     Any,
 }
 
-/// Che cosa vale un ingresso non collegato.
+/// What an unconnected input is worth.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PinDefault {
     Value(Value),
-    /// Le UV del primo canale.
+    /// The UVs of the first channel.
     Uv0,
     WorldPosition,
     WorldNormal,
-    /// I secondi dall'avvio.
+    /// The seconds since start.
     Time,
-    /// Va collegato: senza collegamento è un errore.
+    /// Must be connected: without a link it is an error.
     Required,
-    /// Facoltativo: il nodo sa farne a meno (texture scelta nelle proprietà).
+    /// Optional: the node can do without it (texture chosen in the properties).
     Optional,
 }
 
@@ -55,21 +55,21 @@ pub struct OutDef {
     pub name: String,
     pub label: String,
     pub kind: PinKind,
-    /// L'espressione WGSL (nodi a modello).
+    /// The WGSL expression (template nodes).
     pub expr: &'static str,
 }
 
-/// Come l'editor mostra una proprietà.
+/// How the editor shows a property.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PropKind {
-    /// Un valore del tipo del default.
+    /// A value of the type of the default.
     Value,
-    /// Una scelta fra `choices`.
+    /// A choice among `choices`.
     Choice,
     Text,
-    /// Percorso di una texture del Content.
+    /// Path of a Content texture.
     Texture,
-    /// Percorso di una funzione di materiale (`.oxmatfn`).
+    /// Path of a material function (`.oxmatfn`).
     Function,
 }
 
@@ -89,25 +89,25 @@ pub struct NodeDef {
     pub title: &'static str,
     pub category: &'static str,
     pub description: &'static str,
-    /// Altre parole con cui la ricerca dell'editor trova il nodo.
+    /// Other words with which the editor search finds the node.
     pub keywords: &'static str,
     pub inputs: Vec<PinDef>,
     pub outputs: Vec<OutDef>,
     pub props: Vec<PropDef>,
-    /// Il nodo dichiara un parametro esposto di questo tipo (proprietà `name`).
+    /// The node declares an exposed parameter of this type (property `name`).
     pub parameter: Option<PinType>,
-    /// Parametro statico: cambiarlo ricompila lo shader.
+    /// Static parameter: changing it recompiles the shader.
     pub static_parameter: bool,
-    /// Usa derivate o dati dello schermo: non vale per World Position Offset.
+    /// Uses derivatives or screen data: not valid for World Position Offset.
     pub fragment_only: bool,
-    /// Funzioni di [`super::wgsl_lib`] da includere (nodi a modello).
+    /// Functions of [`super::wgsl_lib`] to include (template nodes).
     pub helpers: &'static [&'static str],
     pub custom: Option<CustomEmit>,
-    /// Non compare nel menu "aggiungi nodo" dei materiali.
+    /// Does not appear in the "add node" menu of the materials.
     pub hidden: bool,
 }
 
-/// Le categorie, nell'ordine del menu dell'editor.
+/// The categories, in the order of the editor menu.
 pub const CATEGORIES: &[&str] =
     &["Constants", "Parameters", "Math", "Vector", "Coordinates", "Texture", "Time", "Noise", "Surface", "Logic", "Functions", "Utility"];
 
@@ -139,7 +139,7 @@ pub fn label_of(name: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Costruttori
+// Constructors
 
 use PinKind::{Any, Dynamic as D};
 const F: PinKind = PinKind::Fixed(PinType::Float);
@@ -232,19 +232,19 @@ impl NodeDef {
         self.hidden = true;
         self
     }
-    /// Le proprietà comuni dei parametri esposti.
+    /// The common properties of the exposed parameters.
     fn param(mut self, ty: PinType, default: Value) -> Self {
         self.parameter = Some(ty);
         self.p("name", "Name", Value::Text("Param".to_owned())).p("group", "Group", Value::Text(String::new())).p("default", "Default", default)
     }
 }
 
-/// Nodo con un ingresso e un'uscita dello stesso tipo dinamico.
+/// Node with one input and one output of the same dynamic type.
 fn unary(kind: &'static str, title: &'static str, description: &'static str, expr: &'static str) -> NodeDef {
     node(kind, title, "Math", description).i("value", D, f(0.0)).o("out", D, expr)
 }
 
-/// Nodo con due ingressi e un'uscita dello stesso tipo dinamico.
+/// Node with two inputs and one output of the same dynamic type.
 fn binary(kind: &'static str, title: &'static str, description: &'static str, b_default: f32, expr: &'static str) -> NodeDef {
     node(kind, title, "Math", description).i("a", D, f(0.0)).i("b", D, f(b_default)).o("out", D, expr)
 }
@@ -254,14 +254,14 @@ const SPACES: &[&str] = &["Tangent", "World", "Local", "View"];
 const COMPARE_OPS: &[&str] = &[">", ">=", "<", "<=", "==", "!="];
 const INPUT_TYPES: &[&str] = &["Float", "Vector 2", "Vector 3", "Vector 4", "Color", "Bool", "Texture 2D"];
 
-/// Il tipo scelto in un Function Input.
+/// The type chosen in a Function Input.
 pub fn input_type_of(choice: &str) -> PinType {
     PinType::ALL.into_iter().find(|ty| ty.label() == choice).unwrap_or(PinType::Float)
 }
 
 static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
     vec![
-        // ----- Uscita e funzioni --------------------------------------------
+        // ----- Output and functions ---------------------------------------
         node(MATERIAL_OUTPUT, "Material Output", "Utility", "The result of the material: every pin is a PBR property of the surface.")
             .i("base_color", V3, v3(0.8, 0.8, 0.8))
             .i("metallic", F, f(0.0))
@@ -293,7 +293,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("in", Any, PinDefault::Required)
             .o("out", Any, "")
             .custom(emit_reroute),
-        // ----- Costanti ------------------------------------------------------
+        // ----- Constants --------------------------------------------------
         node("constant", "Constant", "Constants", "A scalar value.").p("value", "Value", Value::Float(0.0)).o("out", F, "").custom(emit_constant).kw("float scalar number 1"),
         node("constant2", "Constant 2", "Constants", "A two-component vector.").p("value", "Value", Value::Vec2([0.0; 2])).o("out", V2, "").custom(emit_constant).kw("vector2 vec2 2"),
         node("constant3", "Constant 3", "Constants", "A three-component vector.").p("value", "Value", Value::Vec3([0.0; 3])).o("out", V3, "").custom(emit_constant).kw("vector3 vec3 3"),
@@ -314,7 +314,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .choice("wrap", "Wrap", WRAP_CHOICES)
             .o("sampler", SAMP, "")
             .custom(emit_sampler),
-        // ----- Parametri -----------------------------------------------------
+        // ----- Parameters -------------------------------------------------
         node("scalar_parameter", "Scalar Parameter", "Parameters", "An exposed scalar: material instances can override it and the game can change it at runtime.")
             .param(PinType::Float, Value::Float(0.0))
             .p("min", "Slider Min", Value::Float(0.0))
@@ -361,7 +361,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             def.static_parameter = true;
             def
         },
-        // ----- Matematica ----------------------------------------------------
+        // ----- Math -------------------------------------------------------
         binary("add", "Add", "A + B.", 0.0, "({a} + {b})").kw("+ sum plus"),
         binary("subtract", "Subtract", "A − B.", 0.0, "({a} - {b})").kw("- minus"),
         node("multiply", "Multiply", "Math", "A × B.").i("a", D, f(1.0)).i("b", D, f(1.0)).o("out", D, "({a} * {b})").kw("* times"),
@@ -428,7 +428,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("amount", F, f(1.0))
             .o("out", V3, "mix({color}, vec3<f32>(dot({color}, vec3<f32>(0.2126, 0.7152, 0.0722))), {amount})")
             .kw("grayscale luminance"),
-        // ----- Logica --------------------------------------------------------
+        // ----- Logic ------------------------------------------------------
         node("compare", "Compare", "Logic", "Compares two scalars.")
             .choice("op", "Operator", COMPARE_OPS)
             .i("a", F, f(0.0))
@@ -445,7 +445,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
         node("and", "And", "Logic", "True when both are true.").i("a", B, PinDefault::Value(Value::Bool(true))).i("b", B, PinDefault::Value(Value::Bool(true))).o("out", B, "({a} && {b})"),
         node("or", "Or", "Logic", "True when at least one is true.").i("a", B, PinDefault::Value(Value::Bool(false))).i("b", B, PinDefault::Value(Value::Bool(false))).o("out", B, "({a} || {b})"),
         node("not", "Not", "Logic", "Inverts a bool.").i("value", B, PinDefault::Value(Value::Bool(false))).o("out", B, "(!{value})"),
-        // ----- Vettori -------------------------------------------------------
+        // ----- Vectors ----------------------------------------------------
         node("split", "Split", "Vector", "The components of a vector (missing ones are 0).")
             .i("value", D, PinDefault::Value(Value::Vec4([0.0; 4])))
             .o("x", F, "")
@@ -482,7 +482,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .o("out", Any, "")
             .custom(emit_component_mask)
             .kw("mask channels"),
-        // ----- Coordinate ----------------------------------------------------
+        // ----- Coordinates ------------------------------------------------
         node("tex_coord", "Texture Coordinate", "Coordinates", "The UVs of the mesh, with tiling and offset.")
             .choice("channel", "Channel", &["UV 0", "UV 1"])
             .i("tiling", V2, v2(1.0, 1.0))
@@ -528,7 +528,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .o("out", V3, "")
             .custom(emit_transform_vector)
             .kw("space tangent world"),
-        // ----- Texture -------------------------------------------------------
+        // ----- Texture ----------------------------------------------------
         node("texture_sample", "Texture Sample", "Texture", "Reads a texture at the given UVs.")
             .p("texture", "Texture", Value::Texture(String::new()))
             .choice("wrap", "Wrap", WRAP_CHOICES)
@@ -609,13 +609,13 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .helpers(&["parallax"])
             .frag()
             .kw("bump offset height"),
-        // ----- Tempo ---------------------------------------------------------
+        // ----- Time -------------------------------------------------------
         node("time", "Time", "Time", "Seconds since the game started, times Scale.").i("scale", F, f(1.0)).o("out", F, "(in.time * {scale})").kw("seconds clock"),
         node("sine_time", "Sine Time", "Time", "A 0..1 wave over time: Speed in cycles per second.")
             .i("speed", F, f(1.0))
             .o("out", F, "(sin(in.time * {speed} * 6.2831853) * 0.5 + 0.5)")
             .kw("pulse oscillate"),
-        // ----- Rumore --------------------------------------------------------
+        // ----- Noise ------------------------------------------------------
         node("noise_value", "Value Noise", "Noise", "Blocky smooth noise, 0..1.")
             .i("position", D, PinDefault::WorldPosition)
             .i("scale", F, f(1.0))
@@ -643,7 +643,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .o("out", F, "")
             .custom(emit_noise)
             .kw("fractal clouds turbulence"),
-        // ----- Superficie ----------------------------------------------------
+        // ----- Surface ----------------------------------------------------
         node("fresnel", "Fresnel", "Surface", "Grows towards grazing angles: rims, glass, water.")
             .i("exponent", F, f(5.0))
             .i("base", F, f(0.04))
@@ -683,14 +683,14 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
 });
 
 // ---------------------------------------------------------------------------
-// Emettitori
+// Emitters
 
 fn out(pin: &str, expr: impl Into<String>, ty: PinType) -> Out {
     Out { pin: pin.to_owned(), expr: expr.into(), ty }
 }
 
-/// Material Output non ha uscite: qui si valutano gli ingressi per trovarne
-/// gli errori (World Position Offset lo valuta il vertex).
+/// Material Output has no outputs: here the inputs are evaluated to find
+/// their errors (the vertex evaluates World Position Offset).
 fn emit_material_output(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let pins: Vec<(String, PinType)> = ctx
         .def()
@@ -774,7 +774,7 @@ fn emit_static_switch(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let name = ctx.prop_text("name");
     let default = ctx.prop("default").as_bool().unwrap_or(false);
     let on = ctx.static_switch(&name, default)?;
-    // Solo il ramo scelto si valuta: l'altro non entra nello shader.
+    // Only the chosen branch is evaluated: the other does not enter the shader.
     let (expr, ty) = ctx.input(if on { "true" } else { "false" })?;
     Ok(vec![out("out", expr, ty)])
 }
@@ -848,7 +848,7 @@ fn emit_swizzle(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     }
     let swizzle: String = indices.iter().map(|index| ["x", "y", "z", "w"][*index]).collect();
     let expr = if count == 1 {
-        // Uno scalare non ha swizzle: si ripete.
+        // A scalar has no swizzle: it is repeated.
         let out_ty = PinType::with_components(indices.len());
         if out_ty == PinType::Float { v[0].clone() } else { format!("{}({})", out_ty.wgsl(), v[0]) }
     } else {
@@ -929,7 +929,7 @@ fn emit_transform_vector(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     Ok(vec![out("out", expr, PinType::Vec3)])
 }
 
-/// La texture di un nodo: il pin se collegato, altrimenti quella delle proprietà.
+/// The texture of a node: the pin if connected, otherwise the one in the properties.
 fn node_texture(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
     if ctx.is_connected("texture") {
         return ctx.input_as("texture", PinType::Texture2d);
@@ -952,7 +952,7 @@ fn sample(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
     let texture = node_texture(ctx)?;
     let sampler = node_sampler(ctx)?;
     let uv = ctx.input_as("uv", PinType::Vec2)?;
-    // Nel vertex non ci sono derivate: si legge il mip 0.
+    // There are no derivatives in the vertex: mip 0 is read.
     let expr = match ctx.stage() {
         Stage::Fragment => format!("textureSample({texture}, {sampler}, {uv})"),
         Stage::Vertex => format!("textureSampleLevel({texture}, {sampler}, {uv}, 0.0)"),
@@ -1014,7 +1014,7 @@ fn emit_triplanar_normal(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 }
 
 fn emit_noise(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
-    // La posizione può essere 3D (mondo) o 2D (UV).
+    // The position can be 3D (world) or 2D (UV).
     let (position, ty) = ctx.input_numeric("position")?;
     let p3 = match ty.components().unwrap_or(1) {
         1 => format!("vec3<f32>({position})"),

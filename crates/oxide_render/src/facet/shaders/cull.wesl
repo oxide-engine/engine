@@ -1,23 +1,23 @@
-//! Facet: culling e scelta del LOD sulla GPU (spec §6), in due passate per
-//! l'occlusione.
+//! Facet: culling and LOD choice on the GPU (spec §6), in two passes for
+//! occlusion.
 //!
-//! Passata 1 (occlusione con l'HZB del frame precedente, vista precedente):
-//! 1. `cull_instances`: un thread per istanza, frustum sul box della mesh,
-//!    la radice della gerarchia va nella coda del livello 0.
-//! 2. `cull_nodes`: una dispatch per livello, 4 thread per nodo (uno per slot).
-//!    Lo slot si visita se è nel frustum e l'errore massimo dei genitori
-//!    proiettato supera un pixel; i nodi interni vanno nella coda del livello
-//!    successivo, le foglie residenti nella lista delle foglie.
-//! 3. `cull_clusters`: 32 thread per foglia, il test di `residency::draws`;
-//!    i cluster scelti vanno nella lista dei visibili, metà software o hardware.
+//! Pass 1 (occlusion with the HZB of the previous frame, previous view):
+//! 1. `cull_instances`: one thread per instance, frustum on the mesh box,
+//!    the root of the hierarchy goes into the level 0 queue.
+//! 2. `cull_nodes`: one dispatch per level, 4 threads per node (one per slot).
+//!    A slot is visited if it is in the frustum and the maximum error of the parents
+//!    projected exceeds one pixel; internal nodes go into the queue of the next
+//!    level, resident leaves into the leaf list.
+//! 3. `cull_clusters`: 32 threads per leaf, the `residency::draws` test;
+//!    the chosen clusters go into the visible list, half software or hardware.
 //!
-//! Ciò che l'HZB precedente dice nascosto non si scarta: va nelle liste
-//! "post" (istanze, slot, cluster). Dopo il raster della passata 1 si
-//! ricostruisce l'HZB con la profondità attuale e la passata 2 ritesta le
-//! liste post (`cull_post_*`) e prosegue la traversata da lì; ciò che resta
-//! nascosto ora si scarta. Il risultato è conservativo anche se la scena si muove.
+//! What the previous HZB says is hidden is not discarded: it goes into the
+//! "post" lists (instances, slots, clusters). After the raster of pass 1 the
+//! HZB is rebuilt with the current depth and pass 2 retests the
+//! post lists (`cull_post_*`) and continues the traversal from there; what stays
+//! hidden now is discarded. The result is conservative even if the scene moves.
 //!
-//! Le code hanno capacità fissa: chi va oltre non scrive e conta lo sfioramento.
+//! The queues have fixed capacity: whoever goes beyond does not write and counts the overflow.
 
 import bevy_render::view::View;
 
@@ -25,12 +25,12 @@ struct Instance {
     world_from_local: mat4x4<f32>,
     local_from_world: mat4x4<f32>,
     mesh: u32,
-    /// Indice del materiale.
+    /// Material index.
     _pad0: u32,
-    /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
+    /// Distance from the camera beyond which it is not drawn (0 = always).
     draw_distance: f32,
-    /// Vento nei 16 bit bassi, nei bit 16–30 il margine del World Position
-    /// Offset in centimetri, bit 31: non proietta ombre.
+    /// Wind in the low 16 bits, in bits 16–30 the World Position
+    /// Offset margin in centimeters, bit 31: casts no shadows.
     flags: u32,
 }
 
@@ -57,23 +57,23 @@ struct Slot {
     _pad1: u32,
 }
 
-/// Vista e piramide per il test di occlusione di questa passata.
+/// View and pyramid for the occlusion test of this pass.
 struct Occlusion {
     clip_from_world: mat4x4<f32>,
-    /// Dimensione della vista in pixel.
+    /// Size of the view in pixels.
     viewport: vec2<f32>,
-    /// 0 = nessun test (primo frame o occlusione spenta).
+    /// 0 = no test (first frame or occlusion off).
     enabled: u32,
-    /// 1 o 2.
+    /// 1 or 2.
     pass_index: u32,
-    /// Livelli della piramide.
+    /// Levels of the pyramid.
     levels: u32,
-    /// Piani del frustum da testare: 5 per le camere (lati e vicino), 4 per le
-    /// viste delle ombre (chi sta dietro il piano vicino proietta comunque).
+    /// Frustum planes to test: 5 for cameras (sides and near), 4 for the
+    /// shadow views (what is behind the near plane casts anyway).
     frustum_planes: u32,
-    /// Prefetch: gli slot con errore proiettato fra questa soglia e 1 pixel
-    /// (servirebbero con la camera più vicina) chiedono le loro pagine con
-    /// priorità negativa. 0 = spento.
+    /// Prefetch: slots with projected error between this threshold and 1 pixel
+    /// (they would be needed with the camera closer) ask for their pages with
+    /// negative priority. 0 = off.
     prefetch_threshold: f32,
     /// 1: the error is the smaller of the one projected from `lod_camera` and
     /// the one projected from `camera` (shadow views, see `projected`).
@@ -99,29 +99,29 @@ struct Immediates {
 @group(0) @binding(8) var<storage, read> nodes: array<Slot>;
 @group(0) @binding(9) var<storage, read> page_table: array<u32>;
 @group(0) @binding(10) var<storage, read> group_bits: array<u32>;
-/// Code dei nodi, alternate fra i livelli: (istanza, nodo globale).
+/// Node queues, alternating between levels: (instance, global node).
 @group(0) @binding(11) var<storage, read_write> queue_a: array<vec2<u32>>;
 @group(0) @binding(12) var<storage, read_write> queue_b: array<vec2<u32>>;
-/// Foglie da esaminare: (istanza, prima parola della pagina, primo | quanti << 16, 0).
+/// Leaves to examine: (instance, first word of the page, first | count << 16, 0).
 @group(0) @binding(13) var<storage, read_write> leaves: array<vec4<u32>>;
-/// Cluster da disegnare: (istanza, prima parola della pagina, cluster, 0).
+/// Clusters to draw: (instance, first word of the page, cluster, 0).
 @group(0) @binding(14) var<storage, read_write> visible: array<vec4<u32>>;
-/// Argomenti indiretti e contatori di questa passata, vedi `ARGS_*`.
+/// Indirect arguments and counters of this pass, see `ARGS_*`.
 @group(0) @binding(15) var<storage, read_write> args: array<atomic<u32>>;
-/// Argomenti della passata 1 (nella passata 1: zeri). Danno da dove proseguono
-/// le liste dei visibili e quanti elementi hanno le liste post.
+/// Arguments of pass 1 (in pass 1: zeros). They give where the visible
+/// lists continue from and how many elements the post lists have.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
 @group(0) @binding(21) var hzb: texture_2d<f32>;
 @group(0) @binding(22) var<storage, read> occlusion: Occlusion;
-/// Liste post: istanze, slot (istanza, slot globale), cluster come `visible`.
+/// Post lists: instances, slots (instance, global slot), clusters like `visible`.
 @group(0) @binding(23) var<storage, read_write> post_instances: array<u32>;
 @group(0) @binding(24) var<storage, read_write> post_slots: array<vec2<u32>>;
 @group(0) @binding(25) var<storage, read_write> post_clusters: array<vec4<u32>>;
-/// Streaming: richieste di pagine mancanti. [0] = quante, poi per richiesta
-/// (mesh, pagina, priorità come bit di un f32 positivo).
+/// Streaming: requests for missing pages. [0] = how many, then per request
+/// (mesh, page, priority as bits of a positive f32).
 @group(0) @binding(27) var<storage, read_write> requests: array<atomic<u32>>;
-/// Streaming: per pagina (indice globale come nella tabella delle pagine)
-/// l'ultimo frame in cui la traversata l'ha usata.
+/// Streaming: per page (global index as in the page table)
+/// the last frame in which the traversal used it.
 @group(0) @binding(28) var<storage, read_write> page_usage: array<u32>;
 
 var<immediate> immediates: Immediates;
@@ -131,8 +131,8 @@ const LEAF_BIT: u32 = 0x80000000u;
 const PAGE_HEADER_WORDS: u32 = 4u;
 const CLUSTER_HEADER_WORDS: u32 = 32u;
 
-// Layout di `args` (parole): per ogni livello L, a 4L: dispatch x, y, z,
-// numero di elementi. Poi foglie, draw, sfioramenti, raster software, liste post.
+// Layout of `args` (words): for each level L, at 4L: dispatch x, y, z,
+// number of elements. Then leaves, draw, overflows, software raster, post lists.
 const MAX_LEVELS: u32 = 32u;
 const ARGS_LEAVES: u32 = 128u;
 const ARGS_DRAW: u32 = 132u;
@@ -144,22 +144,22 @@ const ARGS_POST_CLUSTERS: u32 = 152u;
 /// Triangles of the clusters chosen in this pass (statistics only).
 const ARGS_TRIANGLES: u32 = 156u;
 
-// Capacità: devono coincidere con quelle in `render.rs`.
+// Capacities: they must match those in `render.rs`.
 const NODE_CAPACITY: u32 = 1048576u;
 const LEAF_CAPACITY: u32 = 1048576u;
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const POST_CAPACITY: u32 = 1048576u;
-/// Workgroup al massimo per dimensione di una dispatch. Le code dei nodi e
-/// delle foglie possono chiederne di più (32 thread per foglia: oltre 131 070
-/// foglie): la dispatch resta a questo limite e ogni thread prende più
-/// elementi, a passo [`DISPATCH_STRIDE`].
+/// Maximum workgroups per dimension of a dispatch. The node and
+/// leaf queues may ask for more (32 threads per leaf: beyond 131,070
+/// leaves): the dispatch stays at this limit and each thread takes more
+/// elements, at stride [`DISPATCH_STRIDE`].
 const MAX_GROUPS: u32 = 65535u;
 const DISPATCH_STRIDE: u32 = 4194240u;
 const REQUEST_CAPACITY: u32 = 16384u;
-/// La lista dei visibili ha due metà: raster software dal fondo verso l'alto,
-/// hardware dalla cima verso il basso.
+/// The visible list has two halves: software raster from the bottom up,
+/// hardware from the top down.
 const HALF_CAPACITY: u32 = 1048576u;
-/// Sotto questo raggio proiettato (pixel) un cluster va al raster software.
+/// Below this projected radius (pixels) a cluster goes to the software raster.
 const SOFTWARE_RADIUS: f32 = 32.0;
 
 /// Error `err` on `sphere` (local space of `instance`) projected in pixels
@@ -193,8 +193,8 @@ fn projected(err: f32, sphere: vec4<f32>, instance: Instance) -> f32 {
     return min(error, projected_from(err, sphere, instance, occlusion.camera));
 }
 
-/// Box locale contro i piani del frustum (in mondo). Il piano lontano si
-/// ignora: con la proiezione infinita non esiste.
+/// Local box against the frustum planes (in world). The far plane is
+/// ignored: with the infinite projection it does not exist.
 fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f32>) -> bool {
     let center = (world_from_local * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
     let half = (aabb_max - aabb_min) * 0.5;
@@ -209,9 +209,9 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
     return true;
 }
 
-/// Di quanto il World Position Offset del materiale può spostare i vertici
-/// dell'istanza, per asse locale: i bit 16–30 di `flags` sono il margine in
-/// centimetri nel mondo, diviso per la scala di ciascun asse.
+/// By how much the material's World Position Offset can move the vertices
+/// of the instance, per local axis: bits 16–30 of `flags` are the margin in
+/// centimeters in the world, divided by the scale of each axis.
 fn wpo_growth(instance: Instance) -> vec3<f32> {
     let margin = f32((instance.flags >> 16u) & 0x7fffu) * 0.01;
     if margin <= 0.0 {
@@ -225,20 +225,20 @@ fn wpo_growth(instance: Instance) -> vec3<f32> {
     return margin / max(scale, vec3(1e-6));
 }
 
-/// [`in_frustum`] col box allargato dal World Position Offset.
+/// [`in_frustum`] with the box widened by the World Position Offset.
 fn instance_in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
     let grow = wpo_growth(instance);
     return in_frustum(aabb_min - grow, aabb_max + grow, instance.world_from_local);
 }
 
-/// [`occluded`] col box allargato dal World Position Offset.
+/// [`occluded`] with the box widened by the World Position Offset.
 fn instance_occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
     let grow = wpo_growth(instance);
     return occluded(aabb_min - grow, aabb_max + grow, instance.world_from_local);
 }
 
-/// Il box è sicuramente nascosto secondo la piramide di questa passata?
-/// Un box che attraversa il piano vicino non è mai nascosto (spec §6).
+/// Is the box surely hidden according to the pyramid of this pass?
+/// A box that crosses the near plane is never hidden (spec §6).
 fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f32>) -> bool {
     if occlusion.enabled == 0u {
         return false;
@@ -264,11 +264,11 @@ fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f
     lo = max(lo, vec2(0.0));
     hi = min(hi, occlusion.viewport - 1.0);
     if any(lo > hi) {
-        // Fuori dallo schermo: lo decide il frustum.
+        // Off screen: the frustum decides.
         return false;
     }
-    // Livello in cui il rettangolo copre al più 2 texel per lato (un texel del
-    // livello 0 copre 2×2 pixel).
+    // Level at which the rectangle covers at most 2 texels per side (a texel of
+    // level 0 covers 2×2 pixels).
     let span = max(hi.x - lo.x, hi.y - lo.y) * 0.5;
     let level = min(u32(max(ceil(log2(max(span, 1.0))), 0.0)), occlusion.levels - 1u);
     let size = vec2<i32>(textureDimensions(hzb, level));
@@ -291,8 +291,8 @@ fn group_available(mesh: MeshInfo, group: u32) -> bool {
     return ((group_bits[mesh.group_bits + (group >> 5u)] >> (group & 31u)) & 1u) != 0u;
 }
 
-/// Nelle code dei nodi, bit alto dell'istanza: nodo visitato solo per il
-/// prefetch (chiede pagine, non disegna).
+/// In the node queues, high bit of the instance: node visited only for
+/// prefetch (asks for pages, does not draw).
 const PREFETCH_BIT: u32 = 0x80000000u;
 
 fn push_node(level: u32, item: vec2<u32>) {
@@ -309,7 +309,7 @@ fn push_node(level: u32, item: vec2<u32>) {
     atomicMax(&args[level * 4u], min((index * 4u) / 64u + 1u, MAX_GROUPS));
 }
 
-/// Accoda un elemento a una lista post; restituisce l'indice o NONE.
+/// Appends an element to a post list; returns the index or NONE.
 fn push_post(counter: u32) -> u32 {
     let index = atomicAdd(&args[counter + 3u], 1u);
     if index >= POST_CAPACITY {
@@ -322,9 +322,9 @@ fn push_post(counter: u32) -> u32 {
 
 
 // ---------------------------------------------------------------------------
-// Istanze.
+// Instances.
 
-/// Le istanze in blocco spariscono oltre una distanza e possono non fare ombra.
+/// Bulk instances disappear beyond a distance and may cast no shadow.
 fn wanted(instance: Instance) -> bool {
     if (instance.flags & 0x80000000u) != 0u && occlusion.frustum_planes == 4u {
         return false;
@@ -338,7 +338,7 @@ fn cull_instances(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= immediates.count {
         return;
     }
-    // `level` qui è la prima istanza della serie.
+    // `level` here is the first instance of the series.
     let i = immediates.level + id.x;
     let instance = instances[i];
     if instance.mesh == NONE || !wanted(instance) {
@@ -373,11 +373,11 @@ fn cull_post_instances(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // ---------------------------------------------------------------------------
-// Gerarchia.
+// Hierarchy.
 
-/// Uno slot: LOD e frustum (se `test_lod_and_frustum`), occlusione, poi nodo
-/// o foglia. Con [`PREFETCH_BIT`] nell'istanza lo slot si visita solo per
-/// chiedere le pagine che servirebbero avvicinandosi.
+/// A slot: LOD and frustum (if `test_lod_and_frustum`), occlusion, then node
+/// or leaf. With [`PREFETCH_BIT`] in the instance the slot is visited only to
+/// ask for the pages that would be needed when getting closer.
 fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_frustum: bool) {
     let slot = nodes[global_slot];
     if slot.child == NONE {
@@ -391,7 +391,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
     if test_lod_and_frustum {
         error = projected(slot.max_parent_error, slot.parent_sphere, instance);
         if error <= 1.0 {
-            // Fuori dal taglio: si scende ancora solo per il prefetch.
+            // Outside the cut: we descend further only for the prefetch.
             if error <= occlusion.prefetch_threshold || occlusion.prefetch_threshold <= 0.0 {
                 return;
             }
@@ -401,7 +401,7 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
             return;
         }
         if prefetch {
-            // Il prefetch non entra nelle liste della passata 2.
+            // The prefetch does not enter the lists of pass 2.
             if instance_occluded(slot.aabb_min, slot.aabb_max, instance) {
                 return;
             }
@@ -426,9 +426,9 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
     let page_index = slot.child & ~LEAF_BIT;
     let page = page_table[mesh.page_table + page_index];
     if page == NONE {
-        // Pagina non residente: la si chiede, con priorità l'errore proiettato
-        // che si voleva raffinare (negativa per il prefetch: viene dopo tutte
-        // le altre). Intanto i genitori fanno da foglie di streaming.
+        // Page not resident: it is requested, with the projected error that
+        // we wanted to refine as priority (negative for prefetch: it comes after all
+        // the others). Meanwhile the parents act as streaming leaves.
         let index = atomicAdd(&requests[0], 1u);
         if index < REQUEST_CAPACITY {
             if !test_lod_and_frustum {
@@ -442,8 +442,8 @@ fn visit_slot(tagged_instance: u32, global_slot: u32, level: u32, test_lod_and_f
         return;
     }
     if prefetch {
-        // Già residente: il prefetch non la marca come usata (la si può
-        // liberare per una richiesta vera) e non disegna nulla.
+        // Already resident: the prefetch does not mark it as used (it can be
+        // freed for a real request) and draws nothing.
         return;
     }
     page_usage[mesh.page_table + page_index] = view.frame_count;
@@ -476,9 +476,9 @@ fn cull_node(thread: u32) {
     visit_slot(item.x, item.y * 4u + (thread & 3u), level, true);
 }
 
-/// Passata 2: gli slot nascosti nella passata 1. I loro figli entrano nella
-/// coda del livello 1 della traversata di questa passata (non c'è un livello
-/// precedente: si parte dal livello 0 con le istanze post).
+/// Pass 2: the slots hidden in pass 1. Their children enter the
+/// queue of level 1 of this pass's traversal (there is no previous
+/// level: we start from level 0 with the post instances).
 @compute @workgroup_size(64, 1, 1)
 fn cull_post_slots(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= min(first_args[ARGS_POST_SLOTS + 3u], POST_CAPACITY) {
@@ -489,12 +489,12 @@ fn cull_post_slots(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // ---------------------------------------------------------------------------
-// Cluster.
+// Clusters.
 
-/// Raster software se il cluster è piccolo a schermo e tutto davanti al piano
-/// vicino (il raster software non ritaglia). In `cull_clusters`
-/// `immediates.count` sceglie il raster per i confronti (`--facet-raster`):
-/// 0 automatico, 1 solo software, 2 solo hardware.
+/// Software raster if the cluster is small on screen and entirely in front of the near
+/// plane (the software raster does not clip). In `cull_clusters`
+/// `immediates.count` chooses the raster for comparisons (`--facet-raster`):
+/// 0 automatic, 1 software only, 2 hardware only.
 fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) -> bool {
     if immediates.count == 2u {
         return false;
@@ -503,7 +503,7 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     let center = (m * vec4((aabb_min + aabb_max) * 0.5, 1.0)).xyz;
     let scale = max(length(m[0].xyz), max(length(m[1].xyz), length(m[2].xyz)));
     let radius = length(aabb_max - aabb_min) * 0.5 * scale;
-    // Distanza lungo l'asse di vista: il piano vicino è perpendicolare a quello.
+    // Distance along the view axis: the near plane is perpendicular to it.
     let forward = -view.world_from_view[2].xyz;
     let orthographic = view.clip_from_view[3][3] == 1.0;
     let depth = dot(center - view.world_position, forward) - radius;
@@ -567,7 +567,7 @@ fn cull_cluster(thread: u32) {
     let instance = instances[leaf.x];
     let mesh = meshes[instance.mesh];
 
-    // Il test di `residency::draws`.
+    // The `residency::draws` test.
     let group = pages[c + 19u];
     if !group_available(mesh, group) {
         return;
@@ -599,7 +599,7 @@ fn cull_cluster(thread: u32) {
     emit_visible(item, c, aabb[0], aabb[1], instance);
 }
 
-/// Passata 2: i cluster nascosti nella passata 1, ritestati sulla piramide attuale.
+/// Pass 2: the clusters hidden in pass 1, retested on the current pyramid.
 @compute @workgroup_size(64, 1, 1)
 fn cull_post_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= min(first_args[ARGS_POST_CLUSTERS + 3u], POST_CAPACITY) {
@@ -615,18 +615,18 @@ fn cull_post_clusters(@builtin(global_invocation_id) id: vec3<u32>) {
     emit_visible(item, c, aabb[0], aabb[1], instance);
 }
 
-/// Dopo il culling di una passata: conteggi limitati alla capacità e
-/// argomenti delle dispatch che seguono.
+/// After the culling of a pass: counts limited to the capacity and
+/// arguments of the dispatches that follow.
 @compute @workgroup_size(1, 1, 1)
 fn finish() {
     let base_hw = first_args[ARGS_DRAW + 1u];
     let drawn = min(atomicLoad(&args[ARGS_DRAW + 1u]), HALF_CAPACITY - min(base_hw, HALF_CAPACITY));
     atomicStore(&args[ARGS_DRAW + 1u], drawn);
-    // Raster software: un workgroup per cluster, in 2D oltre i 65535 per dimensione.
+    // Software raster: one workgroup per cluster, in 2D beyond 65535 per dimension.
     let base_sw = first_args[ARGS_SOFTWARE + 3u];
     let software = min(atomicLoad(&args[ARGS_SOFTWARE + 3u]), HALF_CAPACITY - min(base_sw, HALF_CAPACITY));
     atomicStore(&args[ARGS_SOFTWARE + 3u], software);
     atomicStore(&args[ARGS_SOFTWARE], min(software, 65535u));
     atomicStore(&args[ARGS_SOFTWARE + 1u], max((software + 65534u) / 65535u, 1u));
-    // Le liste post (solo nella passata 1) hanno già x dagli atomicMax.
+    // The post lists (only in pass 1) already have x from the atomicMax.
 }

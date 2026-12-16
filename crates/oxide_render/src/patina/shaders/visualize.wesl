@@ -1,5 +1,5 @@
-// Visualizer di Patina: sostituisce l'immagine finale con un buffer intermedio.
-// Gira dopo il tonemapping: i valori scritti sono colori di debug lineari in [0, 1].
+// Patina visualizer: replaces the final image with an intermediate buffer.
+// It runs after tonemapping: the values written are linear debug colours in [0, 1].
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -67,8 +67,8 @@ const MODE_RADIANCE_CACHE_ATLAS: u32 = 28u;
 const MODE_RT_COMPARE: u32 = 29u;
 const MODE_TRANSLUCENCY_VOLUME: u32 = 30u;
 
-// Il froxel alla profondità visibile (32 px, slice log2(d + 1) · 4), o a 20 m
-// sul cielo: la radianza media del volume.
+// The froxel at the visible depth (32 px, slice log2(d + 1) · 4), or at 20 m
+// on the sky: the average radiance of the volume.
 fn visualize_translucency_volume(pixel: vec2<i32>) -> vec3<f32> {
     let grid = vec3<i32>(textureDimensions(translucency_volume));
     let raw = textureLoad(depth_buffer, pixel, 0);
@@ -76,18 +76,18 @@ fn visualize_translucency_volume(pixel: vec2<i32>) -> vec3<f32> {
     let slice = clamp(i32(log2(depth + 1.0) * 4.0), 0, grid.z - 1);
     let froxel = vec3(min(pixel / 32, grid.xy - 1), slice);
     var color = show_lighting(textureLoad(translucency_volume, froxel, 0).rgb);
-    // Griglia dei froxel.
+    // Froxel grid.
     if any(pixel % 32 == vec2(0)) {
         color = mix(color, vec3(0.2), 0.5);
     }
     return color;
 }
 
-// Radiance cache (F5): i probe come sfere con la loro radianza filtrata, o l'atlas.
+// Radiance cache (F5): the probes as spheres with their filtered radiance, or the atlas.
 fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(depth_buffer));
     if mode == MODE_RADIANCE_CACHE_ATLAS {
-        // L'atlas intero nello schermo, proporzioni mantenute.
+        // The whole atlas on screen, proportions kept.
         let atlas = vec2<f32>(textureDimensions(rc_atlas));
         let scale = max(atlas.x / size.x, atlas.y / size.y);
         let t = vec2<f32>(pixel) * scale;
@@ -105,7 +105,7 @@ fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         }
         return show_lighting(textureLoad(rc_atlas, vec2<i32>(texel), 0).rgb);
     }
-    // Sfondo: la scena attenuata, colorata dalla clipmap che la copre.
+    // Background: the dimmed scene, coloured by the clipmap that covers it.
     let origin = view.world_position;
     let dir = camera_ray(pixel);
     let depth = textureLoad(depth_buffer, pixel, 0);
@@ -120,8 +120,8 @@ fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         let base = pow(unpack4x8unorm(textureLoad(gbuffer, pixel, 0).x).rgb, vec3(2.2)) * 0.25;
         color = select(base, base + hue(u32(level)) * 0.2, level >= 0);
     }
-    // Marcia lungo il raggio a passi di mezza cella: le sfere degli otto probe
-    // attorno a ogni punto (raggio 0,12 celle), la più vicina vince.
+    // March along the ray in half-cell steps: the spheres of the eight probes
+    // around each point (radius 0.12 cells), the nearest wins.
     var best = scene_t;
     var t = 0.05;
     for (var i = 0u; i < 96u; i++) {
@@ -184,7 +184,7 @@ fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         return show_lighting(textureLoad(gather_irradiance, pixel, 0).rgb / 3.14159265);
     }
     if mode == MODE_SCREEN_PROBE_RADIANCE {
-        // L'atlas dei probe (8×8 texel ciascuno) è metà dello schermo: si raddoppia.
+        // The probe atlas (8×8 texels each) is half the screen: it is doubled.
         let atlas = vec2<i32>(textureDimensions(probe_radiance));
         let t = pixel / 2;
         if any(t >= atlas) {
@@ -192,7 +192,7 @@ fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         }
         return show_lighting(textureLoad(probe_radiance, t, 0).rgb);
     }
-    // Screen probes: un punto per probe sopra la base color attenuata.
+    // Screen probes: a dot per probe over the dimmed base colour.
     let probes = (size + 15u) / 16u;
     let tile = vec2<u32>(pixel) / 16u;
     let probe = screen_probes[tile.y * probes.x + tile.x];
@@ -213,8 +213,8 @@ fn visualize_gather(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     return color;
 }
 
-// Luce pre-esposta della cache → colore visibile: si toglie la pre-esposizione
-// fissa, si applica l'esposizione della vista e un tonemapping semplice.
+// Pre-exposed cache light → visible colour: the fixed pre-exposure is removed,
+// the view exposure and a simple tonemapping are applied.
 fn show_lighting(pre_exposed: vec3<f32>) -> vec3<f32> {
     let radiance = pre_exposed * 16.0 * view.exposure;
     return radiance / (1.0 + radiance);
@@ -225,11 +225,11 @@ struct FullscreenInput {
     @location(0) uv: vec2<f32>,
 };
 
-// --- Decodifica del G-buffer deferred di Bevy 0.20 (bevy_pbr/deferred) -------
+// --- Decoding of the Bevy 0.20 deferred G-buffer (bevy_pbr/deferred) -------
 // x: base color sRGB (pow 1/2.2) + perceptual roughness, unorm 4x8
-// y: emissivo rgb9e5
-// z: reflectance, metallic, occlusione, clearcoat, unorm 4x8
-// w: normale ottaedrica 2x12 bit + 8 bit di flag
+// y: emissive rgb9e5
+// z: reflectance, metallic, occlusion, clearcoat, unorm 4x8
+// w: octahedral normal 2x12 bits + 8 bits of flags
 
 fn octahedral_decode(v: vec2<f32>) -> vec3<f32> {
     let f = v * 2.0 - 1.0;
@@ -256,9 +256,9 @@ fn rgb9e5_to_vec3(v: u32) -> vec3<f32> {
     ) * scale;
 }
 
-// --- Colori di debug ----------------------------------------------------------
+// --- Debug colours ------------------------------------------------------------
 
-// Rampa "turbo" approssimata (Google, polinomio di Mikhailov), per le heatmap.
+// Approximate "turbo" ramp (Google, Mikhailov polynomial), for the heatmaps.
 fn turbo(x_in: f32) -> vec3<f32> {
     let x = saturate(x_in);
     let r = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234);
@@ -276,24 +276,24 @@ fn turbo(x_in: f32) -> vec3<f32> {
     );
 }
 
-// Il cielo (nessuna superficie) in grigio scuro a scacchi, per distinguerlo dal nero.
+// The sky (no surface) in dark checkered grey, to tell it from black.
 fn sky_pattern(pixel: vec2<i32>) -> vec3<f32> {
     let checker = ((pixel.x / 16) + (pixel.y / 16)) & 1;
     return select(vec3(0.05), vec3(0.08), checker == 1);
 }
 
-// Colore stabile per un indice (oggetto, clipmap).
+// Stable colour for an index (object, clipmap).
 fn hue(index: u32) -> vec3<f32> {
     let h = fract(f32(index) * 0.61803398875);
     return saturate(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0) * 0.6 + 0.4;
 }
 
-// Ombreggiatura semplice per leggere la forma: luce fissa dall'alto di lato.
+// Simple shading to read the shape: fixed light from above and to the side.
 fn shade(normal: vec3<f32>) -> f32 {
     return 0.35 + 0.65 * max(dot(normal, normalize(vec3(0.4, 0.8, 0.3))), 0.0);
 }
 
-// Raggio della camera per un pixel (centro del pixel), nel mondo.
+// Camera ray for a pixel (pixel centre), in the world.
 fn camera_ray(pixel: vec2<i32>) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(depth_buffer));
     let uv = (vec2<f32>(pixel) + 0.5) / size;
@@ -323,7 +323,7 @@ fn visualize_sdf(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         let n = unpack_normal(g.w);
         return turbo(f32(count) / 32.0) * shade(n);
     }
-    // Mesh SDF: tutte le slice della tile, oggetto per oggetto; vince il più vicino.
+    // SDF meshes: all the slices of the tile, object by object; the nearest wins.
     var best = MeshSdfHit(false, 1e6, vec3(0.0), 0u, 0u);
     for (var slice = 0u; slice < cull_info.size.z; slice++) {
         let cell = cull_cell(vec2<u32>(pixel), slice);
@@ -341,7 +341,7 @@ fn visualize_sdf(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     return hue(best.object) * shade(best.normal);
 }
 
-// Hit più vicino contro le mesh SDF lungo un raggio della camera.
+// Nearest hit against the SDF meshes along a camera ray.
 fn trace_view_mesh_sdf(pixel: vec2<i32>, origin: vec3<f32>, dir: vec3<f32>) -> MeshSdfHit {
     var best = MeshSdfHit(false, 1e6, vec3(0.0), 0u, 0u);
     for (var slice = 0u; slice < cull_info.size.z; slice++) {
@@ -359,11 +359,11 @@ fn trace_view_mesh_sdf(pixel: vec2<i32>, origin: vec3<f32>, dir: vec3<f32>) -> M
 
 fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     if mode == MODE_CACHE_ATLAS {
-        // L'atlas intero, quadrato, a sinistra; griglia delle pagine da 128.
+        // The whole atlas, square, on the left; grid of the 128 pages.
         let size = vec2<f32>(textureDimensions(depth_buffer));
         let side = min(size.x * 0.5, size.y);
         var uv = vec2<f32>(pixel) / side;
-        // A sinistra l'albedo, a destra la profondità salvata (viola: nessuna superficie).
+        // Albedo on the left, saved depth on the right (purple: no surface).
         let show_depth = uv.x > 1.0;
         uv.x = select(uv.x, uv.x - 1.0, show_depth);
         if uv.x > 1.0 || uv.y > 1.0 {
@@ -383,7 +383,7 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
         return select(a * a, turbo(d), show_depth);
     }
     if mode == MODE_CARD_PLACEMENT {
-        // Le card che contengono il punto visibile, colorate per direzione.
+        // The cards that contain the visible point, coloured by direction.
         let depth = textureLoad(depth_buffer, pixel, 0);
         if depth <= 0.0 {
             return sky_pattern(pixel);
@@ -428,17 +428,17 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
     let p = origin + dir * hit.t;
     let s = sample_surface_cache(hit.object, p, hit.normal, 0.2);
     if mode == MODE_CACHE_COVERAGE {
-        // Giallo: oggetto senza card; rosa: card presenti ma nessun campione valido.
+        // Yellow: object without cards; pink: cards present but no valid sample.
         if object.info.z == 0u {
             return vec3(1.0, 1.0, 0.0);
         }
-        // Come i raggi della GI: se l'oggetto non ha il campione, i vicini.
+        // Like the GI rays: if the object has no sample, the neighbours.
         if s.weight <= 0.0 && shade_mesh_hit(hit.object, p, hit.normal).w > 0.0 {
             return vec3(shade(hit.normal) * 0.4 + 0.1);
         }
         if s.weight <= 0.0 {
-            // Ciano: l'hit del distance field non è la superficie visibile
-            // (più di 30 cm dal punto del G-buffer).
+            // Cyan: the distance field hit is not the visible surface
+            // (more than 30 cm from the G-buffer point).
             let raw = textureLoad(depth_buffer, pixel, 0);
             if raw > 0.0 {
                 let size = vec2<f32>(textureDimensions(depth_buffer));
@@ -460,7 +460,7 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return s.albedo;
         }
         case MODE_CACHE_DIRECT: {
-            // Irradianza → radianza di un diffusore bianco.
+            // Irradiance → radiance of a white diffuser.
             return show_lighting(s.direct / 3.14159265);
         }
         case MODE_CACHE_INDIRECT: {
@@ -480,7 +480,7 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return turbo(s.depth);
         }
         default: {
-            // Risoluzione: lato maggiore della card più pesata, 8 → 128 texel.
+            // Resolution: longest side of the most heavily weighted card, 8 → 128 texels.
             let card = cards[s.best_card];
             let texels = f32(max(card.atlas.z, card.atlas.w));
             return turbo((log2(texels) - 3.0) / 4.0) * shade(hit.normal);
@@ -489,10 +489,10 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 }
 
 
-// Perché un punto non ha campione della surface cache (visualizer coverage):
-// rosso = nessuna card guarda la normale; arancio = card rivolte giuste ma il
-// punto è fuori dai loro box; blu = card non ancora catturata; rosa = card
-// catturata ma la profondità non torna (la superficie catturata è altrove).
+// Why a point has no surface cache sample (coverage visualizer):
+// red = no card looks at the normal; orange = cards facing the right way but the
+// point is outside their boxes; blue = card not captured yet; pink = card
+// captured but the depth does not match (the captured surface is elsewhere).
 fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -> vec3<f32> {
     let object = sdf_objects[object_index];
     let p = (object.world_to_volume * vec4(p_world, 1.0)).xyz;
@@ -503,13 +503,13 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
     var empty = 0u;
     var in_front = 0u;
     var behind = 0u;
-    // Distanza (nel mondo, circa) dal box della card rivolta più vicina.
+    // Distance (in the world, approximately) from the box of the nearest facing card.
     var nearest = 1e9;
     for (var i = 0u; i < object.info.z; i++) {
         let card = cards[object.info.y + i];
         let axes = card_axes(u32(card.center_direction.w));
-        // Solo le card che guardano davvero la superficie (entro 60°): quelle di
-        // taglio contengono il punto ma non possono vederlo.
+        // Only the cards that really look at the surface (within 60°): edge-on
+        // ones contain the point but cannot see it.
         if dot(n, axes[2]) < 0.5 {
             continue;
         }
@@ -524,7 +524,7 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
         inside += 1u;
         if card.atlas.w > 0u {
             captured += 1u;
-            // Che cosa c'è nella cattura, nel texel più vicino al punto.
+            // What is in the capture, at the texel nearest to the point.
             let uv = clamp(vec2(local.x / card.extent.x * 0.5 + 0.5, 0.5 - local.y / card.extent.y * 0.5), vec2(0.0), vec2(0.999));
             let t = vec2<i32>(card.atlas.xy) + vec2<i32>(uv * vec2<f32>(card.atlas.zw));
             let d = textureLoad(cache_depth, t, 0).r;
@@ -532,7 +532,7 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
             if d >= 1.0 {
                 empty += 1u;
             } else if d < hit_depth {
-                // La superficie catturata sta davanti al punto (un occlusore).
+                // The captured surface is in front of the point (an occluder).
                 in_front += 1u;
             } else {
                 behind += 1u;
@@ -543,14 +543,14 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
         return vec3(1.0, 0.0, 0.0);
     }
     if inside == 0u {
-        // Arancio scuro: fuori di poco (meno di 25 cm); arancio: lontano.
+        // Dark orange: slightly outside (less than 25 cm); orange: far.
         return select(vec3(1.0, 0.5, 0.0), vec3(0.45, 0.25, 0.0), nearest < 0.25);
     }
     if captured == 0u {
         return vec3(0.0, 0.3, 1.0);
     }
-    // Rosa: superficie catturata davanti al punto; verde: dietro (il distance
-    // field ha colpito dove non c'è niente); viola: texel vuoto nella cattura.
+    // Pink: captured surface in front of the point; green: behind (the distance
+    // field hit where there is nothing); purple: empty texel in the capture.
     if in_front > 0u {
         return vec3(1.0, 0.0, 1.0);
     }
@@ -561,7 +561,7 @@ fn coverage_failure(object_index: u32, p_world: vec3<f32>, n_world: vec3<f32>) -
 }
 
 fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
-    // SDF / hardware RT: il gather traccia la metà destra con le ray query.
+    // SDF / hardware RT: the gather traces the right half with ray queries.
     if mode == MODE_TRANSLUCENCY_VOLUME {
         return visualize_translucency_volume(pixel);
     }
@@ -605,14 +605,14 @@ fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return vec3(props.y);
         }
         case MODE_EMISSIVE: {
-            // L'emissivo nel G-buffer è già moltiplicato per l'esposizione della vista.
+            // The emissive in the G-buffer is already multiplied by the view exposure.
             let e = rgb9e5_to_vec3(g.y);
             return e / (1.0 + e);
         }
         case MODE_DEPTH: {
-            // Reverse-Z infinito: profondità lineare = near / depth.
+            // Infinite reverse-Z: linear depth = near / depth.
             let linear_depth = view.clip_from_view[3][2] / depth;
-            // Scala logaritmica da 0,1 m a 1 km.
+            // Logarithmic scale from 0.1 m to 1 km.
             let t = (log2(linear_depth) - log2(0.1)) / (log2(1000.0) - log2(0.1));
             return turbo(t);
         }
@@ -630,11 +630,11 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         return vec4(visualize_mode(params.mode, pixel), 1.0);
     }
 
-    // Overview: griglia 3 × 2 con l'immagine finale e i canali del G-buffer.
+    // Overview: 3 × 2 grid with the final image and the G-buffer channels.
     let grid = vec2(3.0, 2.0);
     let cell = floor(in.uv * grid);
     let local_uv = fract(in.uv * grid);
-    // Bordo di un pixel tra le tile.
+    // Edge of one pixel between the tiles.
     let tile_pixel = local_uv * size / grid;
     if any(tile_pixel < vec2(1.0)) {
         return vec4(0.0, 0.0, 0.0, 1.0);

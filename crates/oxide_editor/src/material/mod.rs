@@ -1,14 +1,14 @@
-//! I materiali a grafo nell'editor.
+//! Graph materials in the editor.
 //!
-//! - [`MaterialEditor`]: l'editor a nodi di un `.oxmat` o `.oxmatfn`;
-//! - [`InstanceEditor`]: l'editor di un `.oxmatinst` (genitore e override);
-//! - [`MaterialPanel`]: il pannello del documento che li ospita. Il documento
-//!   è quello di `workspace::documents` (una scheda accanto alla scena): qui
-//!   ci sono lo stato "modificato", Save e Revert, che `asset_document`
-//!   chiama per il pallino sulla scheda e per la conferma alla chiusura.
+//! - [`MaterialEditor`]: the node editor of an `.oxmat` or `.oxmatfn`;
+//! - [`InstanceEditor`]: the editor of an `.oxmatinst` (parent and overrides);
+//! - [`MaterialPanel`]: the document panel that hosts them. The document is
+//!   the one of `workspace::documents` (a tab next to the scene): here are
+//!   the "modified" state, Save and Revert, which `asset_document` calls
+//!   for the dot on the tab and for the confirmation on close.
 //!
-//! Gli editor vivono in un registro per percorso e non nel pannello: staccare
-//! o riagganciare un documento ricrea il pannello, non il lavoro in corso.
+//! The editors live in a registry by path and not in the panel: detaching
+//! or re-docking a document recreates the panel, not the work in progress.
 
 pub mod canvas;
 pub mod document;
@@ -43,16 +43,16 @@ pub enum OpenEditor {
 }
 
 thread_local! {
-    /// Gli editor aperti, per percorso nel Content.
+    /// The open editors, by path in the Content.
     static EDITORS: RefCell<HashMap<String, OpenEditor>> = RefCell::new(HashMap::new());
-    /// I percorsi con modifiche non salvate (lo chiede la barra dei documenti
-    /// a ogni disegno, senza un contesto).
+    /// The paths with unsaved changes (the document bar asks for it on
+    /// every draw, without a context).
     static DIRTY: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
-    /// Un asset appena creato, da aprire quando il database lo conosce.
+    /// A freshly created asset, to open once the database knows it.
     static OPEN_WHEN_IMPORTED: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-/// `true` per i tipi di asset che si aprono con questi editor.
+/// `true` for the asset kinds that open with these editors.
 pub fn handles(kind: AssetKind) -> bool {
     matches!(kind, AssetKind::Material | AssetKind::MaterialFunction | AssetKind::MaterialInstance)
 }
@@ -61,11 +61,11 @@ pub fn is_dirty(path: &str) -> bool {
     DIRTY.with(|dirty| dirty.borrow().contains(path))
 }
 
-/// Gli editor chiamano questo quando il loro stato "modificato" cambia.
+/// The editors call this when their "modified" state changes.
 pub(crate) fn set_dirty(path: &str, dirty: bool, cx: &mut App) {
     let changed = DIRTY.with(|set| if dirty { set.borrow_mut().insert(path.to_owned()) } else { set.borrow_mut().remove(path) });
     if changed {
-        // La scheda del documento mostra (o toglie) il pallino.
+        // The document tab shows (or removes) the dot.
         let workspace = Workspace::global(cx);
         cx.defer(move |cx| workspace.update(cx, |_, cx| cx.notify()));
     }
@@ -75,14 +75,14 @@ pub fn editor_for(path: &str) -> Option<OpenEditor> {
     EDITORS.with(|editors| editors.borrow().get(path).cloned())
 }
 
-/// Gli editor aperti (per la control API).
+/// The open editors (for the control API).
 pub fn open_paths() -> Vec<String> {
     let mut paths: Vec<String> = EDITORS.with(|editors| editors.borrow().keys().cloned().collect());
     paths.sort();
     paths
 }
 
-/// L'editor del percorso, creato leggendo il file se non è già aperto.
+/// The editor of the path, created by reading the file if it is not open yet.
 fn ensure_editor(path: &str, cx: &mut App) -> Result<OpenEditor, String> {
     if let Some(open) = editor_for(path) {
         return Ok(open);
@@ -104,13 +104,13 @@ fn ensure_editor(path: &str, cx: &mut App) -> Result<OpenEditor, String> {
     Ok(editor)
 }
 
-/// Crea l'editor del percorso senza aspettare che il pannello si disegni
-/// (per la control API).
+/// Creates the editor of the path without waiting for the panel to draw
+/// (for the control API).
 pub fn ensure_open(path: &str, cx: &mut App) -> Result<(), String> {
     ensure_editor(path, cx).map(|_| ())
 }
 
-/// Salva il documento (dalla conferma alla chiusura e da Save All).
+/// Saves the document (from the confirmation on close and from Save All).
 pub fn save(path: &str, cx: &mut App) -> anyhow::Result<()> {
     let saved = match editor_for(path) {
         Some(OpenEditor::Graph(editor)) => editor.update(cx, |editor, cx| editor.save(cx)),
@@ -120,8 +120,8 @@ pub fn save(path: &str, cx: &mut App) -> anyhow::Result<()> {
     if saved { Ok(()) } else { anyhow::bail!("cannot save {path}") }
 }
 
-/// Il documento è stato chiuso: l'editor si butta (con le modifiche non
-/// salvate) e il gioco torna a usare il file.
+/// The document was closed: the editor is thrown away (with the unsaved
+/// changes) and the game goes back to using the file.
 pub fn closed(path: &str, cx: &mut App) {
     DIRTY.with(|dirty| dirty.borrow_mut().remove(path));
     match EDITORS.with(|editors| editors.borrow_mut().remove(path)) {
@@ -131,7 +131,7 @@ pub fn closed(path: &str, cx: &mut App) {
     }
 }
 
-/// Registra il pannello e l'apertura differita degli asset appena creati.
+/// Registers the panel and the deferred opening of freshly created assets.
 pub fn init(cx: &mut App) {
     let project = ProjectState::global(cx);
     cx.observe(&project, |project, cx| {
@@ -149,7 +149,7 @@ pub fn init(cx: &mut App) {
     .detach();
 }
 
-/// Che cosa creare dal Content Browser.
+/// What to create from the Content Browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NewAsset {
     Material,
@@ -157,7 +157,7 @@ pub enum NewAsset {
     Instance,
 }
 
-/// Un nome di file libero nella cartella: `NewMaterial.oxmat`, `NewMaterial2.oxmat`…
+/// A free file name in the folder:`NewMaterial.oxmat`, `NewMaterial2.oxmat`…
 pub fn unique_name(dir: &std::path::Path, stem: &str, extension: &str) -> String {
     (1..)
         .map(|index| if index == 1 { format!("{stem}.{extension}") } else { format!("{stem}{index}.{extension}") })
@@ -165,7 +165,7 @@ pub fn unique_name(dir: &std::path::Path, stem: &str, extension: &str) -> String
         .unwrap_or_else(|| format!("{stem}.{extension}"))
 }
 
-/// Il testo di un asset nuovo. Per un'istanza serve il genitore.
+/// The text of a new asset. An instance needs the parent.
 pub fn new_asset_text(what: NewAsset, parent: Option<&str>) -> Option<String> {
     Some(match what {
         NewAsset::Material => MaterialGraph::new_material().to_ron(),
@@ -174,9 +174,9 @@ pub fn new_asset_text(what: NewAsset, parent: Option<&str>) -> Option<String> {
     })
 }
 
-/// Crea un materiale, una funzione o un'istanza nella cartella corrente del
-/// Content Browser e ne apre il documento appena l'import l'ha visto.
-/// Un'istanza nasce dal materiale (o dall'istanza) selezionato.
+/// Creates a material, a function or an instance in the current folder of the
+/// Content Browser and opens its document as soon as the import has seen it.
+/// An instance is born from the selected material (or instance).
 pub fn create(what: NewAsset, cx: &mut App) -> Result<String, String> {
     let project = ProjectState::global(cx);
     let (content, folder, selected) = {
@@ -211,7 +211,7 @@ pub fn create(what: NewAsset, cx: &mut App) -> Result<String, String> {
     Ok(path)
 }
 
-/// Il pannello del documento: ospita l'editor del percorso.
+/// The document panel: hosts the editor of the path.
 pub struct MaterialPanel {
     focus: FocusHandle,
     path: String,
@@ -234,7 +234,7 @@ impl EventEmitter<PanelEvent> for MaterialPanel {}
 
 impl Focusable for MaterialPanel {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        // Il fuoco va all'editor: le scorciatoie del grafo valgono subito.
+        // Focus goes to the editor: the graph shortcuts work right away.
         match editor_for(&self.path) {
             Some(OpenEditor::Graph(editor)) => editor.read(cx).focus_handle(cx),
             Some(OpenEditor::Instance(editor)) => editor.read(cx).focus_handle(cx),
@@ -279,8 +279,8 @@ impl Render for MaterialPanel {
     }
 }
 
-/// Assegna il materiale all'entità sotto il punto del viewport (0..1), dal
-/// trascinamento di un asset dal Content Browser.
+/// Assigns the material to the entity under the viewport point (0..1), from
+/// dragging an asset out of the Content Browser.
 pub fn assign_at(path: String, viewport: [f32; 2], cx: &mut App) {
     Session::global(cx).update(cx, |session, cx| session.assign_material_at(path, viewport, cx));
 }

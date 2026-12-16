@@ -1,4 +1,4 @@
-//! Osservazione dei sorgenti del gioco.
+//! Watching the game sources.
 
 use anyhow::Result;
 use notify::{EventKind, RecursiveMode, Watcher as _};
@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-/// Osserva `src/`, `Cargo.toml` e `build.rs` di un progetto più eventuali
-/// cartelle extra (per esempio i crate dell'engine durante lo sviluppo).
+/// Watches `src/`, `Cargo.toml` and `build.rs` of a project plus any extra
+/// folders (for example the engine crates during development).
 pub struct SourceWatcher {
     _watcher: notify::RecommendedWatcher,
     changes: Receiver<PathBuf>,
@@ -45,9 +45,9 @@ impl SourceWatcher {
         })
     }
 
-    /// Aspetta una modifica, poi lascia passare `quiet` senza altre modifiche
-    /// (un salvataggio genera spesso più eventi). Restituisce l'istante della
-    /// prima modifica, da cui misurare il ciclo, e i file toccati.
+    /// Waits for a change, then lets `quiet` pass without other changes
+    /// (a save often generates several events). Returns the instant of the
+    /// first change, from which to measure the cycle, and the files touched.
     pub fn wait_for_change(&self, quiet: Duration) -> (Instant, Vec<PathBuf>) {
         let Ok(first) = self.changes.recv() else {
             return (Instant::now(), Vec::new());
@@ -58,7 +58,7 @@ impl SourceWatcher {
         (at, changed)
     }
 
-    /// Modifiche arrivate nel frattempo (per esempio durante una build), senza attendere.
+    /// Changes that arrived in the meantime (for example during a build), without waiting.
     pub fn pending(&self, quiet: Duration) -> Vec<PathBuf> {
         let mut changed: Vec<PathBuf> = self.changes.try_iter().collect();
         if !changed.is_empty() {
@@ -79,8 +79,8 @@ impl SourceWatcher {
     }
 }
 
-/// Conta solo il percorso relativo al progetto: il progetto stesso può stare
-/// dentro una cartella `target` di qualcun altro.
+/// Only the path relative to the project counts: the project itself can sit
+/// inside somebody else's `target` folder.
 fn is_source(root: &Path, path: &Path) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let in_target = relative.components().any(|c| c.as_os_str() == "target");

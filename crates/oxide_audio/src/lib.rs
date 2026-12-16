@@ -1,14 +1,14 @@
-//! L'audio di Oxide, su [kira](https://docs.rs/kira) (scelta motivata in
+//! Oxide's audio, on [kira](https://docs.rs/kira) (choice explained in
 //! `docs/audio.md`).
 //!
-//! - [`AudioEmitter`]: sorgente nella scena (clip del Content, bus, volume,
-//!   pitch, loop, autoplay, spaziale con attenuazione, panning e doppler);
-//! - [`AudioListener`]: chi ascolta (di default la camera attiva);
-//! - [`PlaySound`]: colpi singoli senza entità;
-//! - [`AudioMixer`]: bus Master/Music/SFX/UI/Voice più quelli del progetto,
-//!   con volume, mute, solo ed effetti (passa-basso, passa-alto, riverbero),
-//!   salvati in un file `.oxmixer` del Content;
-//! - metodi BRP `oxide.audio.*` per l'editor;
+//! - [`AudioEmitter`]: source in the scene (Content clip, bus, volume,
+//!   pitch, loop, autoplay, spatial with attenuation, panning and Doppler);
+//! - [`AudioListener`]: who listens (by default the active camera);
+//! - [`PlaySound`]: one-shot sounds without an entity;
+//! - [`AudioMixer`]: Master/Music/SFX/UI/Voice buses plus the project's own,
+//!   with volume, mute, solo and effects (low-pass, high-pass, reverb),
+//!   saved in a `.oxmixer` file of the Content;
+//! - `oxide.audio.*` BRP methods for the editor;
 //! - [`AudioAnalysis`]: levels, bands, spectrum, onsets and tempo of every
 //!   bus, once a frame (Live module, `docs/live.md`);
 //! - [`MusicClock`]: the musical clock of the game (tempo, beats, bars, tap
@@ -18,10 +18,10 @@
 //! - [`LineIn`]: the line-in or microphone (cpal) on the "Line In" bus, with
 //!   the same analysis as the other buses (settings `a.line_in.*`).
 //!
-//! Il missaggio, gli effetti e la spazializzazione girano nel thread audio di
-//! kira; la decodifica nei thread degli asset (clip brevi) o nel thread di
-//! streaming di kira (musica); dal frame del gioco partono solo comandi, con
-//! gli aggiornamenti degli emitter in parallelo.
+//! Mixing, effects and spatialisation run in kira's audio thread;
+//! decoding in the asset threads (short clips) or in kira's streaming
+//! thread (music); from the game frame only commands are sent, with
+//! emitter updates in parallel.
 
 pub mod analysis;
 pub mod brp;
@@ -66,7 +66,7 @@ pub mod prelude {
     };
 }
 
-/// Tipi da conservare negli hot-restart (oltre a quelli delle scene).
+/// Types to keep across hot-restarts (besides those of scenes).
 pub fn persistent_type_paths() -> Vec<&'static str> {
     vec![oxide_protocol::audio::AUDIO_EMITTER, oxide_protocol::audio::AUDIO_LISTENER, LevelMusic::TYPE_PATH]
 }
@@ -76,14 +76,14 @@ pub fn persistent_type_paths() -> Vec<&'static str> {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AudioAnalysisSystems;
 
-/// I sistemi dell'audio, in `PostUpdate` dopo la propagazione dei transform.
+/// The audio systems, in `PostUpdate` after transform propagation.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AudioSystems;
 
 #[derive(Default)]
 pub struct OxideAudioPlugin {
-    /// Niente scheda audio: il backend muto di kira (test, server). Lo
-    /// impone anche `OXIDE_AUDIO=silent`.
+    /// No sound card: kira's silent backend (tests, servers).
+    /// `OXIDE_AUDIO=silent` also forces it.
     pub silent: bool,
 }
 
@@ -140,7 +140,7 @@ impl Plugin for OxideAudioPlugin {
     }
 }
 
-/// Il motore: manager di kira, tracce dei bus, listener, colpi singoli.
+/// The engine: kira manager, bus tracks, listener, one-shot sounds.
 #[derive(Resource)]
 pub struct AudioEngine {
     pub(crate) inner: SyncCell<EngineInner>,
@@ -151,7 +151,7 @@ pub(crate) struct EngineInner {
     pub tracks: MixerTracks,
     pub listener: Option<ListenerHandle>,
     pub oneshots: Vec<OneShot>,
-    /// Colpi chiesti prima che la clip fosse caricata.
+    /// Sounds requested before the clip was loaded.
     pub pending: Vec<(PlaySound, bool, f32)>,
     pub paused: bool,
     pub next_preview: u64,
@@ -179,19 +179,19 @@ impl AudioEngine {
         }
     }
 
-    /// `true` se suona su una scheda audio (non il backend muto).
+    /// `true` if it plays on a sound card (not the silent backend).
     pub fn has_device(&mut self) -> bool {
         self.inner.get().manager.is_device()
     }
 
-    /// Volume generale (sopra Master), per le opzioni del gioco.
+    /// Master volume (above Master), for the game's options.
     pub fn set_global_volume(&mut self, volume_db: f32) {
         let tween = Tween::default();
         self.inner.get().manager.main_track().set_volume(kira::Decibels(volume_db.clamp(-60.0, 12.0)), tween);
     }
 }
 
-/// Il listener di questo frame.
+/// This frame's listener.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct ListenerState {
     pub entity: Option<Entity>,
@@ -199,7 +199,7 @@ pub struct ListenerState {
     pub velocity: Vec3,
 }
 
-/// Nell'editor, fuori dal Play: niente autoplay e niente pausa dei bus.
+/// In the editor, outside Play: no autoplay and no bus pause.
 fn edit_mode(editor: &Option<Res<EditorState>>) -> bool {
     editor.as_ref().is_some_and(|state| !state.playing)
 }
@@ -218,7 +218,7 @@ fn sync_mixer(
     let paused = virtual_time.is_paused() && !edit_mode(&editor);
     inner.paused = paused;
     if inner.tracks.sync(&mut inner.manager, &mixer.config, &mixer.user_volumes, paused) {
-        // Le voci dei colpi singoli erano sulle tracce vecchie.
+        // The voices of the one-shot sounds were on the old tracks.
         inner.oneshots.clear();
     }
     let shared = line_in.existing().filter(|_| line_in_settings.enabled);
@@ -234,11 +234,11 @@ fn update_listener(
     editor: Option<Res<EditorState>>,
 ) {
     let editing = edit_mode(&editor);
-    // Staccati dalla camera del gioco (F8) si ascolta ancora da lì, anche se è spenta.
+    // Detached from the game camera (F8) you still listen from there, even if it is off.
     let ejected = editor.as_ref().is_some_and(|editor| editor.playing && editor.ejected);
     let chosen = explicit.iter().next().map(|(entity, transform, camera)| (entity, *transform, camera)).or_else(|| {
-        // La camera attiva del gioco con l'ordine più alto; nell'editor fuori
-        // dal Play si ascolta dalla camera dell'editor.
+        // The game's active camera with the highest order; in the editor outside
+        // Play you listen from the editor camera.
         let mut candidates: Vec<_> = cameras
             .iter()
             .filter(|(_, camera, _, editor_only)| (camera.is_active || ejected) && *editor_only == editing)
@@ -285,8 +285,8 @@ fn drive_emitters(
     mut was_playing: Local<bool>,
 ) {
     let inner = engine.inner.get();
-    // Finito il Play le entità restano: ciò che suonavano no, e al prossimo
-    // Play l'autoplay riparte.
+    // After Play ends the entities stay: what they were playing does not, and at the next
+    // Play autoplay restarts.
     let playing = editor.as_ref().is_some_and(|editor| editor.playing);
     if std::mem::replace(&mut *was_playing, playing) && !playing {
         for (_, mut playback, _) in &mut emitters {
@@ -318,8 +318,8 @@ fn drive_emitters(
     }
 }
 
-/// Posizioni, volume, pitch e doppler: ogni emitter ha i suoi handle, quindi
-/// si aggiornano in parallelo.
+/// Positions, volume, pitch and Doppler: each emitter has its own handles, so
+/// they are updated in parallel.
 fn update_emitters(
     mut engine: ResMut<AudioEngine>,
     mut emitters: Query<(&AudioEmitter, &mut EmitterPlayback, &GlobalTransform)>,
@@ -333,7 +333,7 @@ fn update_emitters(
     });
 }
 
-/// Quanto aspettare una clip non ancora caricata prima di rinunciare al colpo.
+/// How long to wait for a clip not yet loaded before giving up on the one-shot sound.
 const PENDING_TIMEOUT_SECS: f32 = 5.0;
 
 fn play_sounds(
@@ -374,14 +374,14 @@ pub(crate) fn start_oneshot(inner: &mut EngineInner, clip: &AudioClip, request: 
     }
 }
 
-/// Nell'editor: raggi di attenuazione degli emitter selezionati (pieno volume
-/// e silenzio), sul layer dei gizmo dell'editor.
+/// In the editor: attenuation radii of the selected emitters (full volume
+/// and silence), on the editor's gizmo layer.
 fn draw_selected_emitters(
     editor: Option<Res<EditorState>>,
     emitters: Query<(&AudioEmitter, &GlobalTransform, &EmitterPlayback)>,
-    // Opzionale: il gruppo di gizmo esiste solo se il gioco ha i plugin
-    // dell'editor (fuori dall'editor, es. negli esempi, mancherebbe e Bevy
-    // farebbe panic sulla validazione del parametro).
+    // Optional: the gizmo group exists only if the game has the editor
+    // plugins (outside the editor, e.g. in examples, it would be missing and Bevy
+    // would panic on parameter validation).
     gizmos: Option<Gizmos<oxide_remote::editor::EditorGizmos>>,
 ) {
     let (Some(editor), Some(mut gizmos)) = (editor, gizmos) else { return };

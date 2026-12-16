@@ -1,6 +1,6 @@
-//! La parte della control API che funziona anche senza le finestre
-//! dell'editor (mentre si vede il Project Browser): stato generale,
-//! catture, uscita, progetti (`project.*`) e Content Browser (`content.*`).
+//! The part of the control API that also works without the editor windows
+//! (while the Project Browser is showing): general state,
+//! captures, exit, projects (`project.*`) and Content Browser (`content.*`).
 
 use crate::asset_actions::{self, NewAsset};
 use crate::control::{Step, client, short_status};
@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
     let done = |value: Value| Some(Ok(Step::Done(value)));
     let result = match method {
@@ -41,7 +41,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             if let Some(workspace) = Workspace::try_global(cx) {
                 workspace.update(cx, |workspace, cx| workspace.save_now(cx));
             }
-            // Si chiude dopo aver risposto.
+            // It closes after replying.
             cx.spawn(async move |cx| {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
                 cx.update(|cx| cx.quit());
@@ -198,7 +198,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         })(),
         methods::CONTENT_BROWSE => (|| {
             let state = ProjectState::global(cx);
-            // `kind`: un tipo o null (tutti); `kinds`: più tipi insieme.
+            // `kind`: one type or null (all); `kinds`: several types together.
             let mut kinds: Option<Vec<AssetKind>> = match params.get("kind") {
                 Some(Value::Null) => Some(Vec::new()),
                 Some(_) => Some(kind_param(params)?.into_iter().collect()),
@@ -347,7 +347,7 @@ fn kind_param(params: &Value) -> Result<Option<oxide_project::AssetKind>> {
     }
 }
 
-/// `None` se manca, `Some(None)` per `null`, `Some(Some(n))` per un numero.
+/// `None` if missing, `Some(None)` for `null`, `Some(Some(n))` for a number.
 fn optional_u32(params: &Value, key: &str) -> Result<Option<Option<u32>>> {
     match params.get(key) {
         None => Ok(None),
@@ -574,7 +574,7 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// La cattura: una finestra dell'editor o il Project Browser.
+/// The capture: an editor window or the Project Browser.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if browser_requested || Workspace::try_global(cx).is_none() {
@@ -600,8 +600,8 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// Cambiare progetto dall'API non può chiedere niente: con modifiche non salvate
-/// (livello o asset aperti) serve `force`, altrimenti andrebbero perse in silenzio.
+/// Changing project from the API cannot ask anything: with unsaved changes
+/// (level or assets open) `force` is needed, otherwise they would be lost silently.
 fn check_unsaved(params: &Value, cx: &App) -> Result<()> {
     if params.get("force").and_then(Value::as_bool) == Some(true) {
         return Ok(());

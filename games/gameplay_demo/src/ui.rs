@@ -1,17 +1,17 @@
-//! Interfaccia: tutta in file `.oxui` del Content (`oxide_runtime::ui`).
+//! Interface: all in `.oxui` files of the Content (`oxide_runtime::ui`).
 //!
-//! - menu principale, pausa (Esc), impostazioni (video, audio, comandi con
-//!   rimappatura, lingua), salvataggi e fine partita: le schermate standard
-//!   di Oxide (`ui/screens/*.oxui`), con titolo e testi della demo nelle
-//!   tabelle `Content/ui/locale/{en,it}.oxloc`;
-//! - HUD: `Content/ui/hud.oxui` (monete, vite, tempo, cattura, prompt del
-//!   santuario, avvisi);
-//! - barre della vita sopra le guardie: `Content/ui/enemy_bar.oxui`, UI nel
-//!   mondo agganciata a ogni guardia.
+//! - main menu, pause (Esc), settings (video, audio, controls with
+//!   remapping, language), saves and game over: the standard screens
+//!   of Oxide (`ui/screens/*.oxui`), with the demo's title and texts in the
+//!   tables `Content/ui/locale/{en,it}.oxloc`;
+//! - HUD: `Content/ui/hud.oxui` (coins, lives, time, capture, shrine
+//!   prompt, notices);
+//! - health bars above the guards: `Content/ui/enemy_bar.oxui`, UI in the
+//!   world attached to each guard.
 //!
-//! I file sono anche incorporati nell'eseguibile: il gioco funziona lanciato
-//! senza progetto; con l'editor aperto vince il Content, modificabile dal
-//! vivo col UI Editor.
+//! The files are also embedded in the executable: the game works launched
+//! without a project; with the editor open the Content wins, editable
+//! live with the UI Editor.
 
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
@@ -33,9 +33,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, (add_health_bars, show_save_results).in_set(GameSet::Present));
 }
 
-/// Ogni guardia ha la sua barra della vita: una radice UI figlia, agganciata
-/// sopra la testa. Senza `Name`: non è stato del gioco (l'hot-restart e i
-/// salvataggi la ricreano da qui).
+/// Each guard has its own health bar: a child UI root, attached
+/// above the head. Without `Name`: it is not game state (hot-restart and
+/// saves recreate it from here).
 fn add_health_bars(mut commands: Commands, guards: Query<Entity, Added<Health>>) {
     for guard in &guards {
         commands.entity(guard).with_child((
@@ -45,7 +45,7 @@ fn add_health_bars(mut commands: Commands, guards: Query<Entity, Added<Health>>)
     }
 }
 
-/// L'esito di salvataggi e caricamenti come avviso nell'HUD.
+/// The outcome of saves and loads as a notice in the HUD.
 fn show_save_results(mut hud: ResMut<Hud>, mut saved: MessageReader<SaveFinished>, mut loaded: MessageReader<LoadFinished>) {
     for message in saved.read() {
         hud.toast(if message.result.is_ok() { "@toast.saved" } else { "@toast.save_failed" });

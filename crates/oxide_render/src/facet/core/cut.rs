@@ -1,15 +1,15 @@
-//! Selezione del taglio del DAG (spec §6), riferimento CPU della traversata
-//! che fa la GPU.
+//! DAG cut selection (spec §6), CPU reference of the traversal
+//! that the GPU does.
 //!
 //! ```text
 //! projected(err, sphere) = err * lodScale / max(dist(sphere) - radius, near)
-//! visita uno slot     se projected(maxParentError) > 1
-//! disegna un cluster  se projected(ownError) <= 1 e projected(parentError) > 1
+//! visit a slot     if projected(maxParentError) > 1
+//! draw a cluster   if projected(ownError) <= 1 and projected(parentError) > 1
 //! ```
 //!
-//! Errori e sfere sono monotoni salendo nel DAG, quindi lungo ogni catena
-//! foglia → radice il test cambia esito una volta sola: ogni parte della mesh
-//! è coperta da esattamente un cluster.
+//! Errors and spheres are monotonic going up the DAG, so along every
+//! leaf → root chain the test flips outcome only once: every part of the mesh
+//! is covered by exactly one cluster.
 
 use glam::Vec3;
 
@@ -17,25 +17,25 @@ use super::dag::{Cluster, Dag};
 use super::hierarchy::{ChildRef, Hierarchy, Slot};
 use super::math::Sphere;
 
-/// Parametri di una vista per la scelta del LOD, nello spazio della mesh.
+/// Parameters of a view for LOD selection, in mesh space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LodView {
     pub position: Vec3,
-    /// `0.5 · P[1][1] · altezza in pixel / pixel per errore`.
+    /// `0.5 · P[1][1] · height in pixels / pixels per error`.
     pub lod_scale: f32,
-    /// Distanza minima: evita la divisione per zero dentro la sfera.
+    /// Minimum distance: avoids division by zero inside the sphere.
     pub near: f32,
 }
 
 impl LodView {
-    /// Vista prospettica con campo verticale `fov_y` (radianti) su `height`
-    /// pixel; `pixels` è l'errore tollerato in pixel (1 nella spec).
+    /// Perspective view with vertical field `fov_y` (radians) over `height`
+    /// pixels; `pixels` is the tolerated error in pixels (1 in the spec).
     pub fn perspective(position: Vec3, fov_y: f32, height: f32, pixels: f32, near: f32) -> Self {
         let p11 = 1.0 / (fov_y * 0.5).tan();
         Self { position, lod_scale: 0.5 * p11 * height / pixels, near }
     }
 
-    /// Errore `err` della sfera proiettato in pixel (diviso la soglia).
+    /// Error `err` of the sphere projected into pixels (divided by the threshold).
     pub fn projected(&self, err: f32, sphere: &Sphere) -> f32 {
         if err == 0.0 {
             return 0.0;
@@ -54,12 +54,12 @@ impl LodView {
     }
 }
 
-/// Selezione per forza bruta su tutti i cluster (indici del DAG, ordinati).
+/// Brute-force selection over all the clusters (DAG indices, sorted).
 pub fn select_flat(dag: &Dag, view: &LodView) -> Vec<u32> {
     (0..dag.clusters.len() as u32).filter(|&c| view.draws(&dag.clusters[c as usize])).collect()
 }
 
-/// Selezione attraverso la gerarchia, come la farà la GPU (indici del DAG, ordinati).
+/// Selection through the hierarchy, as the GPU will do it (DAG indices, sorted).
 pub fn select_hierarchy(dag: &Dag, hierarchy: &Hierarchy, view: &LodView) -> Vec<u32> {
     let mut selected = Vec::new();
     let mut stack = vec![hierarchy.root_node()];
@@ -85,7 +85,7 @@ pub fn select_hierarchy(dag: &Dag, hierarchy: &Hierarchy, view: &LodView) -> Vec
     selected
 }
 
-/// Triangoli di una selezione.
+/// Triangles of a selection.
 pub fn triangles(dag: &Dag, selection: &[u32]) -> usize {
     selection.iter().map(|&c| dag.clusters[c as usize].triangle_count()).sum()
 }

@@ -1,10 +1,10 @@
-//! Verifica di alpha mask e colori per vertice in Facet.
+//! Check of alpha mask and per-vertex colors in Facet.
 //!
-//! Pannelli con una texture a fori (alpha mask 0,5) e un gradiente di colori
-//! per vertice, uno grande vicino (raster hardware) e una griglia di piccoli
-//! lontani (raster software), con ombre su un piano. La stessa geometria si
-//! disegna come mesh di Bevy (`--bevy`) o come Facet: i due screenshot vanno
-//! confrontati.
+//! Panels with a texture full of holes (alpha mask 0.5) and a gradient of
+//! per-vertex colors, one big near (hardware raster) and a grid of small
+//! far ones (software raster), with shadows on a plane. The same geometry is
+//! drawn as a Bevy mesh (`--bevy`) or as Facet: the two screenshots are to be
+//! compared.
 //!
 //! ```powershell
 //! cargo run -p oxide_render --release --example facet_alpha -- --screenshot facet.png
@@ -57,7 +57,7 @@ fn panel() -> Mesh {
     mesh
 }
 
-/// La stessa mesh come sorgente di Facet.
+/// The same mesh as a Facet source.
 fn facet_asset(mesh: &Mesh) -> FacetAsset {
     let attribute = |id| mesh.attribute(id).unwrap();
     let VertexAttributeValues::Float32x3(positions) = attribute(Mesh::ATTRIBUTE_POSITION) else { unreachable!() };
@@ -83,8 +83,8 @@ fn facet_asset(mesh: &Mesh) -> FacetAsset {
     FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming)
 }
 
-/// Texture a fori: cerchi trasparenti su una griglia 6×6, bordo morbido
-/// (l'alpha mask lo taglia a 0,5), colore bianco.
+/// Texture with holes: transparent circles on a 6×6 grid, soft edge
+/// (the alpha mask cuts it at 0.5), white color.
 fn holes() -> Image {
     let size = 256u32;
     let mut data = Vec::with_capacity((size * size * 4) as usize);
@@ -126,7 +126,7 @@ fn setup(
     let mesh = meshes.add(mesh);
     let material = materials.add(StandardMaterial {
         base_color_texture: Some(images.add(holes())),
-        // `--opaque`: stessa scena senza alpha mask, per confronto.
+        // `--opaque`: same scene without alpha mask, for comparison.
         alpha_mode: if std::env::args().any(|a| a == "--opaque") { AlphaMode::Opaque } else { AlphaMode::Mask(0.5) },
         double_sided: true,
         cull_mode: None,

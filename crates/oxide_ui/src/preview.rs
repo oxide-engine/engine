@@ -1,12 +1,12 @@
-//! Anteprima dell'editor: il UI Editor mostra il documento che sta
-//! modificando dentro il gioco, sopra tutto.
+//! Editor preview: the UI Editor shows the document being
+//! edited inside the game, above everything.
 //!
-//! - il documento arriva dal file (hot reload) o direttamente dall'editor
-//!   (`UiPreview::document`), per vedere le modifiche subito;
-//! - lingua e risoluzione simulate valgono solo per l'anteprima;
-//! - il widget selezionato nell'editor ha un riquadro;
-//! - in modalità selezione un click sull'anteprima sceglie il widget invece
-//!   di usarlo, e l'editor lo legge con `oxide.ui.poll`.
+//! - the document comes from the file (hot reload) or directly from the editor
+//!   (`UiPreview::document`), to see changes immediately;
+//! - simulated language and resolution apply only to the preview;
+//! - the widget selected in the editor has a frame;
+//! - in selection mode a click on the preview picks the widget instead
+//!   of using it, and the editor reads it with `oxide.ui.poll`.
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -15,7 +15,7 @@ use oxide_protocol::ui::{UiPreview, UiPreviewPoll, format_widget_path, parse_wid
 use crate::root::{UiRoot, UiRootState, UiScreen, UiWidget, layers};
 use crate::world::UiScaling;
 
-/// La radice dell'anteprima.
+/// The preview root.
 #[derive(Component)]
 pub struct UiPreviewRoot;
 
@@ -27,7 +27,7 @@ pub struct UiPreviewState {
     pub resolution: Option<[u32; 2]>,
     pub solo: bool,
     pub select_mode: bool,
-    /// Ultimo widget cliccato in modalità selezione (letto dal poll).
+    /// Last widget clicked in selection mode (read by the poll).
     pub picked: Option<String>,
     highlight: Option<Entity>,
     blocker: Option<Entity>,
@@ -43,7 +43,7 @@ pub(crate) fn plugin(app: &mut App) {
     );
 }
 
-/// Applica una richiesta `oxide.ui.preview`.
+/// Applies an `oxide.ui.preview` request.
 pub fn apply(world: &mut World, request: UiPreview) {
     let Some(path) = request.path.clone() else {
         stop(world);
@@ -88,7 +88,7 @@ pub fn apply(world: &mut World, request: UiPreview) {
     preview.resolution = request.resolution.filter(|[w, h]| *w > 0 && *h > 0);
     preview.solo = solo;
     preview.select_mode = request.select_mode.unwrap_or(false);
-    // Le altre radici si nascondono (o tornano visibili).
+    // The other roots are hidden (or become visible again).
     let mut query = world.query::<(Entity, &mut UiRootState)>();
     for (entity, mut state) in query.iter_mut(world) {
         let hide = solo && entity != root;
@@ -119,7 +119,7 @@ fn stop(world: &mut World) {
     }
 }
 
-/// Lo stato senza consumare il widget cliccato.
+/// The state without consuming the clicked widget.
 pub fn poll_peek(world: &mut World) -> UiPreviewPoll {
     let preview = world.resource::<UiPreviewState>();
     let root = preview.root;
@@ -129,7 +129,7 @@ pub fn poll_peek(world: &mut World) -> UiPreviewPoll {
     UiPreviewPoll { active: root.is_some(), path, picked, error }
 }
 
-/// Lo stato per il poll dell'editor.
+/// The state for the editor's poll.
 pub fn poll(world: &mut World) -> UiPreviewPoll {
     let mut preview = world.resource_mut::<UiPreviewState>();
     let picked = preview.picked.take();
@@ -139,8 +139,8 @@ pub fn poll(world: &mut World) -> UiPreviewPoll {
     UiPreviewPoll { active: root.is_some(), path, picked, error }
 }
 
-/// Risoluzione simulata: l'albero dell'anteprima sta in un riquadro con le
-/// proporzioni giuste, centrato nella finestra.
+/// Simulated resolution: the preview tree sits in a frame with the
+/// right proportions, centred in the window.
 fn layout_preview(
     mut preview: ResMut<UiPreviewState>,
     mut scaling: ResMut<UiScaling>,
@@ -181,7 +181,7 @@ fn layout_preview(
     };
     let Some(tree) = states.get(root).ok().and_then(|s| s.tree) else { return };
     let Ok((mut node, outline)) = trees.get_mut(tree) else { return };
-    // Da pixel fisici a unità della UI.
+    // From physical pixels to UI units.
     let to_ui = 1.0 / (ui_scale.0 * window.scale_factor()).max(0.0001);
     let wanted = (Val::Px(offset.x * to_ui), Val::Px(offset.y * to_ui), Val::Px(frame.x * to_ui), Val::Px(frame.y * to_ui));
     if (node.left, node.top, node.width, node.height) != wanted {
@@ -207,8 +207,8 @@ fn layout_preview(
     }
 }
 
-/// Il riquadro del widget selezionato e, in modalità selezione, il velo che
-/// intercetta i click.
+/// The frame of the selected widget and, in selection mode, the veil that
+/// intercepts clicks.
 fn update_highlight(
     mut preview: ResMut<UiPreviewState>,
     widgets: Query<(&UiWidget, &UiGlobalTransform, &ComputedNode)>,
@@ -282,7 +282,7 @@ fn update_highlight(
     }
 }
 
-/// In modalità selezione: il click sceglie il widget sotto il cursore.
+/// In selection mode: the click picks the widget under the cursor.
 fn pick_on_click(
     mut preview: ResMut<UiPreviewState>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -301,7 +301,7 @@ fn pick_on_click(
     }
 }
 
-/// Il widget più profondo di `root` sotto il punto (pixel fisici).
+/// The deepest widget of `root` under the point (physical pixels).
 pub fn pick_in<'a>(
     widgets: impl Iterator<Item = (&'a UiWidget, Vec2, Vec2, bool)>,
     root: Entity,
@@ -318,7 +318,7 @@ pub fn pick_in<'a>(
         .map(|(w, ..)| w.path.clone())
 }
 
-/// `oxide.ui.pick`: il widget dell'anteprima sotto un punto.
+/// `oxide.ui.pick`: the preview widget under a point.
 pub fn pick(world: &mut World, point: Vec2) -> Option<(Vec<usize>, String)> {
     let root = world.resource::<UiPreviewState>().root?;
     let mut query = world.query::<(&UiWidget, &UiGlobalTransform, &ComputedNode, &InheritedVisibility)>();

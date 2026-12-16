@@ -1,6 +1,6 @@
-//! La palette dei comandi (Ctrl+P): cerca ed esegue qualsiasi comando
-//! dell'editor. Si disegna sopra la finestra principale; come per i menu, il
-//! viewport si nasconde finché è aperta.
+//! The command palette (Ctrl+P): searches and runs any editor
+//! command. It is drawn over the main window; as with menus, the
+//! viewport hides while it is open.
 
 use gpui_component::scroll::ScrollableElement as _;
 use crate::actions::{self, COMMANDS, CommandDef};
@@ -16,7 +16,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 pub struct CommandPaletteState {
     open: bool,
     input: Option<(Entity<InputState>, Subscription)>,
-    /// Indice evidenziato fra i risultati.
+    /// Highlighted index among the results.
     highlighted: usize,
 }
 
@@ -24,8 +24,8 @@ struct GlobalPalette(Entity<CommandPaletteState>);
 
 impl Global for GlobalPalette {}
 
-/// I comandi che corrispondono alla ricerca: tutte le parole devono comparire
-/// nel nome (tradotto), nella categoria o nell'id.
+/// The commands that match the search: all the words must appear
+/// in the name (translated), in the category or in the id.
 pub fn matching(query: &str) -> Vec<&'static CommandDef> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     COMMANDS
@@ -60,7 +60,7 @@ impl CommandPaletteState {
         state.update(cx, |state, cx| {
             state.open = !state.open;
             state.highlighted = 0;
-            // La casella si ricrea all'apertura, vuota e con il focus.
+            // The box is recreated on open, empty and with focus.
             state.input = None;
             cx.notify();
         });
@@ -87,7 +87,7 @@ impl CommandPaletteState {
         actions::run(id, cx);
     }
 
-    /// L'overlay, disegnato dalla finestra principale quando la palette è aperta.
+    /// The overlay, drawn by the main window when the palette is open.
     pub fn render(window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = Self::global(cx);
         if state.read(cx).input.is_none() {
@@ -150,7 +150,7 @@ impl CommandPaletteState {
             list = list.child(div().px_3().py_2().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No matching command")));
         }
 
-        // Velo che copre la finestra: un click fuori chiude la palette.
+        // Veil that covers the window: a click outside closes the palette.
         div()
             .id("command-palette-veil")
             .absolute()
@@ -159,7 +159,7 @@ impl CommandPaletteState {
             .size_full()
             .flex()
             .justify_center()
-            // Senza `items_start` il riquadro si allungherebbe fino in fondo.
+            // Without `items_start` the box would stretch all the way down.
             .items_start()
             .pt(px(90.))
             .bg(ui::with_alpha(0x000000, 0.35))

@@ -1,9 +1,9 @@
-//! Immagini dal gioco all'editor in memoria condivisa, senza compressione: a
-//! 30 immagini al secondo e alla risoluzione del pannello, JPEG e base64 nel
-//! JSON di BRP costerebbero troppo. Su BRP viaggia solo il nome del blocco.
+//! Images from the game to the editor in shared memory, uncompressed: at
+//! 30 images per second and at the resolution of the panel, JPEG and base64 in
+//! the BRP JSON would cost too much. Only the name of the block travels over BRP.
 //!
-//! Un solo posto, protetto da un contatore (dispari mentre il gioco scrive):
-//! chi legge scarta l'immagine se il contatore è cambiato durante la copia.
+//! A single slot, protected by a counter (odd while the game writes):
+//! the reader discards the image if the counter changed during the copy.
 
 use std::ffi::c_void;
 use std::io;
@@ -30,18 +30,18 @@ struct Mapping {
     view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
-// SAFETY: handle e vista valgono in tutto il processo.
+// SAFETY: the handle and the view are valid in the whole process.
 unsafe impl Send for Mapping {}
-// SAFETY: le scritture passano da `&mut SharedImageWriter`.
+// SAFETY: writes go through `&mut SharedImageWriter`.
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
     fn new(handle: HANDLE, write: bool) -> io::Result<Self> {
-        // SAFETY: `handle` è un file mapping appena aperto.
+        // SAFETY: `handle` is a file mapping just opened.
         let view = unsafe { MapViewOfFile(handle, if write { FILE_MAP_WRITE } else { FILE_MAP_READ }, 0, 0, 0) };
         if view.Value.is_null() {
             let error = io::Error::last_os_error();
-            // SAFETY: l'handle è nostro.
+            // SAFETY: the handle is ours.
             unsafe { let _ = CloseHandle(handle); }
             return Err(error);
         }
@@ -56,10 +56,10 @@ impl Mapping {
         self.view.Value.cast()
     }
 
-    /// Byte della vista: la dimensione vera, non quella scritta nel blocco.
+    /// Bytes of the view: the real size, not the one written in the block.
     fn len(&self) -> usize {
         let mut info = MEMORY_BASIC_INFORMATION::default();
-        // SAFETY: la vista è valida e `info` ha la dimensione dichiarata.
+        // SAFETY: the view is valid and `info` has the declared size.
         unsafe { VirtualQuery(Some(self.view.Value as *const c_void), &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) };
         info.RegionSize
     }
@@ -67,7 +67,7 @@ impl Mapping {
 
 impl Drop for Mapping {
     fn drop(&mut self) {
-        // SAFETY: vista e handle sono nostri e non si usano più.
+        // SAFETY: view and handle are ours and are not used any more.
         unsafe {
             let _ = UnmapViewOfFile(self.view);
             let _ = CloseHandle(self.handle);
@@ -75,7 +75,7 @@ impl Drop for Mapping {
     }
 }
 
-/// Il lato del gioco. Il blocco esiste finché vive questo valore.
+/// The game side. The block exists as long as this value lives.
 pub struct SharedImageWriter {
     name: String,
     mapping: Mapping,
@@ -83,11 +83,11 @@ pub struct SharedImageWriter {
 }
 
 impl SharedImageWriter {
-    /// Un blocco per immagini fino a `width`×`height`, 4 byte per pixel.
+    /// A block for images up to `width`×`height`, 4 bytes per pixel.
     pub fn new(name: &str, width: u32, height: u32) -> io::Result<Self> {
         let capacity = width as usize * height as usize * 4;
         let total = (HEADER + capacity) as u64;
-        // SAFETY: senza file sotto (pagefile), con un nome nello spazio della sessione.
+        // SAFETY: no file underneath (pagefile), with a name in the session namespace.
         let handle = unsafe {
             CreateFileMappingW(INVALID_HANDLE_VALUE, None, PAGE_READWRITE, (total >> 32) as u32, total as u32, &HSTRING::from(name))
         }
@@ -99,8 +99,8 @@ impl SharedImageWriter {
         &self.name
     }
 
-    /// Scrive un'immagine; `stride` sono i byte per riga di `data`.
-    /// `false` se non ci sta o se i dati sono pochi.
+    /// Writes an image; `stride` is the bytes per row of `data`.
+    /// `false` if it does not fit or if the data is too short.
     pub fn write(&mut self, frame: u64, width: u32, height: u32, stride: usize, data: &[u8]) -> bool {
         let row = width as usize * 4;
         let rows = height as usize;
@@ -108,7 +108,7 @@ impl SharedImageWriter {
             return false;
         }
         let header = self.mapping.header();
-        // SAFETY: il blocco è lungo HEADER + capacity e scriviamo solo noi.
+        // SAFETY: the block is HEADER + capacity long and only we write.
         unsafe {
             let sequence = (*header).sequence.load(Ordering::Relaxed);
             (*header).sequence.store(sequence + 1, Ordering::Relaxed);
@@ -131,14 +131,14 @@ pub struct SharedImage {
     pub frame: u64,
     pub width: u32,
     pub height: u32,
-    /// Righe compatte, 4 byte per pixel.
+    /// Compact rows, 4 bytes per pixel.
     pub data: Vec<u8>,
 }
 
-/// L'ultima immagine del blocco. `None` se non c'è ancora o se il gioco la sta
-/// riscrivendo: si tiene quella di prima.
+/// The latest image of the block. `None` if there is none yet or if the game is
+/// rewriting it: the previous one is kept.
 pub fn read(name: &str) -> io::Result<Option<SharedImage>> {
-    // SAFETY: sola lettura di un blocco per nome.
+    // SAFETY: read-only access to a block by name.
     let handle = unsafe { OpenFileMappingW(FILE_MAP_READ.0, false, &HSTRING::from(name)) }.map_err(io::Error::from)?;
     let mapping = Mapping::new(handle, false)?;
     let len = mapping.len();
@@ -146,7 +146,7 @@ pub fn read(name: &str) -> io::Result<Option<SharedImage>> {
         return Ok(None);
     }
     for _ in 0..3 {
-        // SAFETY: dimensioni controllate contro la vista prima di copiare.
+        // SAFETY: sizes checked against the view before copying.
         unsafe {
             let header = mapping.header();
             let before = (*header).sequence.load(Ordering::Acquire);
@@ -183,7 +183,7 @@ mod tests {
         let name = format!("Local\\OxideTest-{}", std::process::id());
         let mut writer = SharedImageWriter::new(&name, 4, 4).unwrap();
         assert_eq!(read(&name).unwrap(), None);
-        // 2×2 con righe da 12 byte (4 di riempimento).
+        // 2×2 with 12-byte rows (4 of padding).
         let data: Vec<u8> = (0..24).collect();
         assert!(writer.write(7, 2, 2, 12, &data));
         let image = read(&name).unwrap().unwrap();

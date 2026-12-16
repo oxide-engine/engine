@@ -1,5 +1,5 @@
-//! Scena di prova di Patina: Cornell box, corridoio di rimbalzo, emissivo e
-//! Megascans. Vedi `README.md`.
+//! Patina test scene: Cornell box, bounce corridor, emissive and
+//! Megascans. See `README.md`.
 
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::light::CascadeShadowConfigBuilder;
@@ -9,7 +9,7 @@ use oxide_runtime::OxidePlugins;
 use oxide_runtime::axes::{DOWN, MeshFromYUp, MeshFromYUpShape, UP, angles_of, look_angles, look_right};
 use oxide_runtime::renderer::patina::Patina;
 
-/// I Megascans del progetto di prova: percorso logico, posizione, rotazione (gradi).
+/// The Megascans of the test project: logical path, position, rotation (degrees).
 const MEGASCANS: &[(&str, Vec3, f32)] = &[
     ("Megascans/cliff_layered_xl_02/uk5oded_tier_1.gltf", Vec3::new(-18.0, 22.0, 0.0), -20.0),
     ("Megascans/spire_large_05/ulbwebv_tier_1.gltf", Vec3::new(-20.0, -18.0, 0.0), 0.0),
@@ -26,7 +26,7 @@ fn main() -> AppExit {
     let bench = std::env::args().any(|a| a == "--bench");
     let mut app = App::new();
     app.add_plugins(OxidePlugins::new("Patina Test"));
-    // Tempi GPU delle passate: `--oxide-timing` (PatinaPlugin).
+    // GPU times of the passes: `--oxide-timing` (PatinaPlugin).
     app
         .insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() })
         .insert_resource(Bench { enabled: bench, ..default() })
@@ -41,7 +41,7 @@ struct FlyCamera {
     pitch: f32,
 }
 
-/// `--camera x,y,z,tx,ty,tz`: posizione e punto guardato.
+/// `--camera x,y,z,tx,ty,tz`: position and looked-at point.
 fn camera_from_args() -> Option<Transform> {
     let args: Vec<String> = std::env::args().collect();
     let value = args.iter().position(|a| a == "--camera").and_then(|i| args.get(i + 1))?;
@@ -76,7 +76,7 @@ fn setup(
         MeshMaterial3d(ground),
     ));
 
-    // Cornell box: 4 m di lato, aperta verso +X.
+    // Cornell box: 4 m per side, open towards +X.
     let origin = Vec3::new(-4.0, 8.0, 0.0);
     let boxes = [
         ("Cornell Floor", Vec3::new(4.0, 4.0, 0.1), Vec3::new(0.0, 0.0, 0.05), &white),
@@ -107,7 +107,7 @@ fn setup(
         Transform::from_translation(origin + Vec3::new(0.0, 0.0, 3.7)),
     ));
 
-    // Corridoio: il sole entra solo dalle aperture, il resto è rimbalzo.
+    // Corridor: the sun enters only through the openings, the rest is bounce.
     let corridor = Vec3::new(10.0, -8.0, 0.0);
     for (name, size, at) in [
         ("Corridor Left", Vec3::new(12.0, 0.2, 3.0), Vec3::new(0.0, 1.6, 1.5)),
@@ -122,8 +122,8 @@ fn setup(
         ));
     }
 
-    // Superfici lucide per le riflessioni: un pavimento davanti alla Cornell
-    // box e una sfera cromata.
+    // Glossy surfaces for reflections: a floor in front of the Cornell
+    // box and a chrome sphere.
     commands.spawn((
         Name::new("Glossy Floor"),
         Mesh3d(meshes.add(Cuboid::new(4.0, 6.0, 0.02))),
@@ -147,7 +147,7 @@ fn setup(
         Transform::from_xyz(1.0, 4.5, 0.8),
     ));
 
-    // Pannello emissivo isolato: deve illuminare il terreno intorno.
+    // Isolated emissive panel: it must light the ground around it.
     commands.spawn((
         Name::new("Emissive Panel"),
         Mesh3d(meshes.add(Cuboid::new(0.1, 2.0, 1.2))),
@@ -184,8 +184,8 @@ fn setup(
     if !std::env::args().any(|a| a == "--no-patina") {
         commands.entity(camera).insert(Patina::default());
     }
-    // `--fog`: nebbia volumetrica di Bevy in una scatola sopra la scena; con
-    // Patina la nebbia riceve anche la luce indiretta (F8).
+    // `--fog`: Bevy volumetric fog in a box above the scene; with
+    // Patina the fog also receives indirect light (F8).
     if std::env::args().any(|a| a == "--fog") {
         commands.entity(camera).insert(bevy::light::VolumetricFog { ambient_intensity: 0.0, ..default() });
         commands.spawn((
@@ -231,8 +231,8 @@ fn fly_camera(
     transform.translation += direction.normalize_or_zero() * speed * time.delta_secs();
 }
 
-/// `--bench`: attesa (caricamento e distance field), poi un giro della camera
-/// attorno alla scena misurando i frame.
+/// `--bench`: wait (loading and distance field), then one lap of the camera
+/// around the scene measuring the frames.
 #[derive(Resource, Default)]
 struct Bench {
     enabled: bool,

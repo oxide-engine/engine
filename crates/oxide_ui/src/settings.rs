@@ -1,14 +1,14 @@
-//! Le impostazioni del giocatore: lingua, video, audio.
+//! The player's settings: language, video, audio.
 //!
-//! [`GameSettings`] è una risorsa `Reflect`: le schermate la modificano con i
-//! binding (`GameSettings.audio.music`), il gioco la legge. Si salva in RON
-//! in [`SettingsFile`] (`oxide_runtime` la mette in
-//! `%LOCALAPPDATA%\<titolo>\settings.ron`) con l'azione `SaveSettings`, nel
-//! pool di IO, e si rilegge all'avvio.
+//! [`GameSettings`] is a `Reflect` resource: the screens modify it with
+//! bindings (`GameSettings.audio.music`), the game reads it. It is saved as RON
+//! in [`SettingsFile`] (`oxide_runtime` puts it in
+//! `%LOCALAPPDATA%\<title>\settings.ron`) with the `SaveSettings` action, in the
+//! IO pool, and is reread at startup.
 //!
-//! Qui si applicano lingua, finestra (risoluzione, schermo intero, vsync) e
-//! scala della UI; volumi dei bus e qualità di Patina li applica
-//! `oxide_runtime`, che conosce audio e renderer.
+//! Here language, window (resolution, fullscreen, vsync) and UI
+//! scale are applied; bus volumes and Patina quality are applied by
+//! `oxide_runtime`, which knows the audio and the renderer.
 
 use std::path::PathBuf;
 
@@ -23,7 +23,7 @@ use crate::locale::Localization;
 #[reflect(Resource, Default, Clone)]
 #[serde(default)]
 pub struct GameSettings {
-    /// Codice della lingua (`"en"`, `"it"`).
+    /// Language code (`"en"`, `"it"`).
     pub language: String,
     pub video: VideoSettings,
     pub audio: AudioSettings,
@@ -39,14 +39,14 @@ impl Default for GameSettings {
 #[reflect(Default, Clone)]
 #[serde(default)]
 pub struct VideoSettings {
-    /// `"1920x1080"`; vuoto: quella della finestra all'avvio.
+    /// `"1920x1080"`; empty: the window's at startup.
     pub resolution: String,
-    /// Schermo intero senza bordi.
+    /// Borderless fullscreen.
     pub fullscreen: bool,
     pub vsync: bool,
-    /// Qualità dell'illuminazione globale (Patina).
+    /// Global illumination quality (Patina).
     pub quality: GraphicsQuality,
-    /// Moltiplica la scala della UI (0,5–2).
+    /// Multiplies the UI scale (0.5–2).
     pub ui_scale: f32,
 }
 
@@ -56,7 +56,7 @@ impl Default for VideoSettings {
     }
 }
 
-/// Livelli di qualità, gli stessi di Patina.
+/// Quality levels, the same as Patina's.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[reflect(Default, Clone)]
 pub enum GraphicsQuality {
@@ -67,8 +67,8 @@ pub enum GraphicsQuality {
     Epic,
 }
 
-/// Volumi del giocatore, da 0 a 1, per bus del mixer. Si moltiplicano al
-/// volume di progetto del bus (quello del `.oxmixer`), che non cambia.
+/// Player volumes, from 0 to 1, per mixer bus. They multiply the
+/// bus's project volume (the `.oxmixer`'s), which does not change.
 #[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[reflect(Default, Clone)]
 #[serde(default)]
@@ -87,17 +87,17 @@ impl Default for AudioSettings {
 }
 
 impl AudioSettings {
-    /// `(bus, volume)` per i bus predefiniti del mixer.
+    /// `(bus, volume)` for the mixer's default buses.
     pub fn buses(&self) -> [(&'static str, f32); 5] {
         [("Master", self.master), ("Music", self.music), ("SFX", self.sfx), ("Voice", self.voice), ("UI", self.ui)]
     }
 }
 
-/// Dove si salvano le impostazioni.
+/// Where the settings are saved.
 #[derive(Resource, Clone, Debug)]
 pub struct SettingsFile(pub PathBuf);
 
-/// Chiede di salvare le impostazioni (azione `SaveSettings`).
+/// Asks to save the settings (`SaveSettings` action).
 #[derive(Message, Clone, Copy, Debug)]
 pub struct SaveSettingsRequest;
 
@@ -151,8 +151,8 @@ fn apply_language(settings: Res<GameSettings>, mut localization: ResMut<Localiza
     }
 }
 
-/// Risoluzione, schermo intero e vsync. Dentro l'editor la finestra è il
-/// viewport: si tocca solo il vsync.
+/// Resolution, fullscreen and vsync. Inside the editor the window is the
+/// viewport: only vsync is touched.
 fn apply_window(
     settings: Res<GameSettings>,
     mut windows: Query<&mut Window, With<PrimaryWindow>>,
@@ -187,8 +187,8 @@ pub fn parse_resolution(text: &str) -> Option<(u32, u32)> {
     Some((w.trim().parse().ok()?, h.trim().parse().ok()?))
 }
 
-/// Le risoluzioni da proporre: quelle comuni che stanno nel monitor
-/// principale, più la sua.
+/// The resolutions to offer: the common ones that fit the main
+/// monitor, plus its own.
 pub fn resolutions(world: &mut World) -> Vec<(u32, u32)> {
     let mut monitors = world.query_filtered::<&bevy::window::Monitor, With<PrimaryMonitor>>();
     let native = monitors.iter(world).next().map(|m| (m.physical_width, m.physical_height));

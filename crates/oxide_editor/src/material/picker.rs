@@ -1,14 +1,14 @@
-//! Il color picker: area saturazione/valore, barra della tinta, alpha, campi
-//! RGB (0–255) e hex, intensità, colore di prima e di adesso.
+//! The colour picker: saturation/value area, hue bar, alpha, RGB (0–255) and
+//! hex fields, intensity, previous and current colour.
 //!
-//! I colori del grafo sono lineari; qui si sceglie il colore come si vede a
-//! schermo (sRGB), che è quello dell'oggetto senza luci. I valori oltre 1
-//! (più luminosi del bianco, per le superfici che emettono luce) sono un
-//! colore normale per un'intensità.
+//! The graph colours are linear; here the colour is chosen as it appears on
+//! screen (sRGB), which is the one of the object without lights. Values above
+//! 1 (brighter than white, for surfaces that emit light) are a normal colour
+//! times an intensity.
 //!
-//! Non tocca il documento: emette [`PickerEvent`] e chi lo ospita scrive il
-//! valore. Un trascinamento intero è fra un `Begin` e un `End`: un solo passo
-//! di annulla.
+//! It does not touch the document: it emits [`PickerEvent`] and the host
+//! writes the value. A whole drag sits between a `Begin` and an `End`: a
+//! single undo step.
 
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
 use crate::i18n::tr;
@@ -26,9 +26,9 @@ const BAR: f32 = 16.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PickerEvent {
-    /// Comincia una modifica (un trascinamento o un valore scritto).
+    /// An edit begins (a drag or a typed value).
     Begin,
-    /// Il colore nuovo, RGBA lineare.
+    /// The new colour, linear RGBA.
     Change([f32; 4]),
     End,
     Close,
@@ -51,8 +51,8 @@ pub enum Field {
     Hex,
 }
 
-/// Il colore scelto: tinta, saturazione e valore di ciò che si vede (sRGB),
-/// più l'intensità e l'alpha.
+/// The chosen colour: hue, saturation and value of what is seen (sRGB),
+/// plus the intensity and the alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picked {
     pub hsv: [f32; 3],
@@ -97,7 +97,7 @@ pub fn hsv_to_rgb(hsv: [f32; 3]) -> [f32; 3] {
     [r + m, g + m, b + m]
 }
 
-/// "#RRGGBB", "RRGGBB" o "RGB" in componenti da 0 a 1.
+/// "#RRGGBB", "RRGGBB" or "RGB" as components from 0 to 1.
 pub fn parse_hex(text: &str) -> Option<[f32; 3]> {
     let text = text.trim().trim_start_matches('#');
     if !text.is_ascii() {
@@ -126,7 +126,7 @@ impl Picked {
 
     pub fn linear(&self) -> [f32; 4] {
         let c = self.seen().map(|x| {
-            // Sei decimali: i valori tornano uguali dopo un giro (255 resta 255).
+            // Six decimals: values come back equal after a round trip (255 stays 255).
             (srgb_to_linear(x) * self.intensity * 1e6).round() / 1e6
         });
         [c[0], c[1], c[2], self.alpha]
@@ -137,8 +137,8 @@ impl Picked {
         format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2])
     }
 
-    /// Cambia il colore visto tenendo la tinta quando il nuovo è un grigio:
-    /// altrimenti passando dal nero la barra della tinta salterebbe al rosso.
+    /// Changes the seen colour keeping the hue when the new one is a grey:
+    /// otherwise, passing through black, the hue bar would jump to red.
     fn set_seen(&mut self, rgb: [f32; 3]) {
         let mut hsv = rgb_to_hsv(rgb.map(|x| x.clamp(0., 1.)));
         if hsv[1] <= f32::EPSILON || hsv[2] <= f32::EPSILON {
@@ -154,10 +154,10 @@ pub struct ColorPicker {
     before: [f32; 4],
     with_alpha: bool,
     drag: Option<Part>,
-    /// Dove stanno area, tinta e alpha nella finestra.
+    /// Where the area, hue and alpha sit in the window.
     bounds: [Rc<Cell<Bounds<Pixels>>>; 3],
     fields: Fields<Field>,
-    /// Un campo numerico è in trascinamento: il `Begin` è già partito.
+    /// A numeric field is being dragged: the `Begin` has already gone out.
     scrub_open: bool,
 }
 
@@ -167,8 +167,8 @@ impl ColorPicker {
     pub fn new(value: [f32; 4], with_alpha: bool, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
-            // Un 255, 0, 0 è un rosso scritto in 0–255, non una luce: scegliendo
-            // un altro colore si torna nella scala giusta.
+            // A 255, 0, 0 is a red written in 0–255, not a light: choosing
+            // another colour goes back to the right scale.
             picked: Picked::from_linear(fields::from_bytes(value).unwrap_or(value)),
             before: value,
             with_alpha,
@@ -193,7 +193,7 @@ impl ColorPicker {
                 self.picked.hsv[1] = x;
                 self.picked.hsv[2] = 1. - y;
             }
-            // L'ultimo punto della barra è di nuovo il rosso dell'inizio.
+            // The last point of the bar is the starting red again.
             Part::Hue => self.picked.hsv[0] = x.min(0.9999),
             Part::Alpha => self.picked.alpha = x,
         }
@@ -256,7 +256,7 @@ impl FieldHost for ColorPicker {
         match (field, edit) {
             (Field::Hex, FieldEdit::Text(text)) => match parse_hex(&text) {
                 Some(rgb) => picked.set_seen(rgb),
-                // Testo non valido: la casella torna al colore di prima.
+                // Invalid text: the box goes back to the previous colour.
                 None => return cx.notify(),
             },
             (Field::Red | Field::Green | Field::Blue, FieldEdit::Number(value)) => {
@@ -294,7 +294,7 @@ impl Render for ColorPicker {
         let white = gpui::white();
         let black = gpui::black();
 
-        // Saturazione in orizzontale (bianco → tinta), valore in verticale (→ nero).
+        // Saturation horizontal (white → hue), value vertical (→ black).
         let area = div()
             .id("picker-area")
             .relative()
@@ -363,11 +363,11 @@ impl Render for ColorPicker {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(0x555555))
-            // Un click sul colore di prima lo rimette.
+            // A click on the previous colour restores it.
             .child(half("picker-before", self.before).cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
                 this.picked = Picked::from_linear(this.before);
                 cx.emit(PickerEvent::Begin);
-                // Il valore esatto di prima, senza passare dalle conversioni.
+                // The exact previous value, without going through the conversions.
                 cx.emit(PickerEvent::Change(this.before));
                 cx.emit(PickerEvent::End);
                 cx.notify();
@@ -393,7 +393,7 @@ impl Render for ColorPicker {
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Close)))
-            // Mentre si scrive in un campo Escape è un'azione del campo: la si prende prima.
+            // While typing in a field, Escape is an action of the field: we catch it first.
             .capture_action(cx.listener(|_, _: &gpui_component::input::Escape, _, cx| {
                 cx.stop_propagation();
                 cx.emit(PickerEvent::Close);
@@ -413,7 +413,7 @@ impl Render for ColorPicker {
             .children(alpha.map(|alpha| div().flex().items_center().gap_1().child(label("Opacity")).child(alpha)))
             .child(div().flex().items_center().gap_1().child(label("Intensity")).child(intensity))
             .map(|root| {
-                // Il trascinamento continua anche fuori dal picker.
+                // The drag continues outside the picker too.
                 let picker = cx.entity().downgrade();
                 root.child(
                     canvas(
@@ -471,12 +471,12 @@ mod tests {
         assert_eq!(parse_hex("#ff8000").map(|c| c.map(|x| (x * 255.) as u8)), Some([255, 128, 0]));
         assert_eq!(parse_hex("0f0"), Some([0., 1., 0.]));
         assert!(parse_hex("xyz").is_none() && parse_hex("#12345").is_none() && parse_hex("éàù").is_none());
-        // Un grigio non fa perdere la tinta scelta.
+        // A grey does not lose the chosen hue.
         let mut picked = Picked::from_linear([0., 0., 1., 1.]);
         let hue = picked.hsv[0];
         picked.set_seen([0.2, 0.2, 0.2]);
         assert_eq!(picked.hsv[0], hue);
-        // Il grigio medio a schermo è #808080 = 0,216 lineare.
+        // Mid grey on screen is #808080 = 0.216 linear.
         assert!((srgb_to_linear(128. / 255.) - 0.2159).abs() < 1e-3);
     }
 }

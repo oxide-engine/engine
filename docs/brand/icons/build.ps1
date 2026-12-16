@@ -1,10 +1,10 @@
-﻿# Rigenera le icone dell'editor (Outliner, schede, Content Browser) con VectorCraft.
-# Stile del marchio OE: forme piene e arrotondate, svuotate con i Pathfinder, un colore solo
-# (l'editor le colora da sé: lo SVG fa da maschera). Tela 64x64.
+﻿# Regenerates the editor icons (Outliner, tabs, Content Browser) with VectorCraft.
+# OE brand style: filled, rounded shapes cut with the Pathfinder, one colour only
+# (the editor tints them itself: the SVG works as a mask). 64x64 canvas.
 #
-# Uso:  .\docs\brand\icons\build.ps1
-# Scrive gli SVG in crates\oxide_editor\assets\icons\ (incorporati dall'editor, vedi src/icons.rs).
-# Per un'icona nuova: una funzione qui sotto, una riga in $icons, una riga in ICONS di icons.rs.
+# Usage:  .\docs\brand\icons\build.ps1
+# Writes the SVGs to crates\oxide_editor\assets\icons\ (embedded by the editor, see src/icons.rs).
+# For a new icon: a function below, a line in $icons, a line in ICONS of icons.rs.
 param([string[]]$Only)
 $ErrorActionPreference = 'Stop'
 $vc = 'C:\Program Files\VectorCraft\vectorcraft-cli.exe'
@@ -14,7 +14,7 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) 'oxide-icons'
 New-Item -ItemType Directory -Force $out, $tmp | Out-Null
 . "$here\..\common.ps1"
 
-# ---- primitive: restituiscono il riferimento "$N.id" ----------------------------
+# ---- primitives: they return the reference "$N.id" ----------------------------
 function Id($step) { "`$$step.id" }
 function Ell($x, $y, $w, $h) { Id (Add 'shape.ellipse' @{ x = (F $x); y = (F $y); width = (F $w); height = (F $h) }) }
 function Circ($cx, $cy, $r) { Ell ($cx - $r) ($cy - $r) (2 * $r) (2 * $r) }
@@ -25,7 +25,7 @@ function Box($x, $y, $w, $h, $r = 0, $rot = 0) {
     Id (Add 'shape.rectangle' $p)
 }
 function Path($d) { Id (Add 'path.create' @{ anchors = @(); d = $d }) }
-# Una striscia larga w da (x1, y1) a (x2, y2).
+# A strip of width w from (x1, y1) to (x2, y2).
 function Strip($x1, $y1, $x2, $y2, $w) {
     $dx = $x2 - $x1; $dy = $y2 - $y1; $len = [math]::Sqrt($dx * $dx + $dy * $dy)
     $nx = - $dy / $len * $w / 2; $ny = $dx / $len * $w / 2
@@ -34,17 +34,17 @@ function Strip($x1, $y1, $x2, $y2, $w) {
 }
 function Star($cx, $cy, $r1, $r2, $n, $rot = 0) { Id (Add 'shape.star' @{ cx = $cx; cy = $cy; radius1 = $r1; radius2 = $r2; points = $n; rotation = $rot }) }
 function Poly($cx, $cy, $r, $n, $rot = 0) { Id (Add 'shape.polygon' @{ cx = $cx; cy = $cy; radius = $r; sides = $n; rotation = $rot }) }
-# Il risultato di un Pathfinder (un oggetto) si riusa con "$N.ids.0".
+# The result of a Pathfinder (one object) is reused with "$N.ids.0".
 function Unite([string[]]$ids) { "`$$((Add 'object.pathfinder.unite' @{ ids = $ids; removeUnpainted = $false })).ids.0" }
 function Minus([string[]]$ids) { "`$$((Add 'object.pathfinder.minusFront' @{ ids = $ids; removeUnpainted = $false })).ids.0" }
 function Paint($ref) {
     Add 'paint.setFill' @{ ids = $ref; color = '#FFFFFF' } | Out-Null
     Add 'paint.setStroke' @{ ids = $ref; none = $true } | Out-Null
 }
-# Le forme nascono con riempimento e contorno predefiniti: prima dei Pathfinder si dipingono tutte.
+# Shapes are created with a default fill and stroke: before the Pathfinder they are all painted.
 function Shapes([string[]]$ids) { foreach ($i in $ids) { Add 'paint.setFill' @{ ids = @($i); color = '#FFFFFF' } | Out-Null; Add 'paint.setStroke' @{ ids = @($i); none = $true } | Out-Null }; return , $ids }
 
-# ---- le icone ----------------------------------------------------------------
+# ---- the icons ----------------------------------------------------------------
 function Icon-camera {
     $s = Shapes @((Box 6 20 36 26 6), (Path 'M40 28 L58 18 L58 48 L40 38 Z'), (Circ 15 13 7), (Circ 31 13 7))
     $body = Unite $s
@@ -62,7 +62,7 @@ function Icon-light-point {
 function Icon-light-directional {
     $parts = @((Circ 18 18 12))
     foreach ($o in -12, 0, 12) {
-        # Tre raggi paralleli verso il basso a destra.
+        # Three parallel rays towards the bottom right.
         $parts += Box (39 + $o * 0.7 - 3) (39 - $o * 0.7 - 15) 6 30 3 -45
     }
     Unite (Shapes $parts) | Out-Null
@@ -76,12 +76,12 @@ function Icon-light-spot {
 }
 function Icon-mesh {
     $hex = Shapes @((Poly 32 32 28 6 0))
-    # La Y che separa le tre facce del cubo, dal centro verso tre vertici.
+    # The Y that separates the three faces of the cube, from the centre towards three vertices.
     $y = Shapes @((Strip 32 32 32 62 4), (Strip 32 32 6 17 4), (Strip 32 32 58 17 4))
     Minus (@($hex[0]) + $y) | Out-Null
 }
 function Icon-scene {
-    # Un livello: cornice con montagne e sole.
+    # A level: a frame with mountains and a sun.
     $frame = Shapes @((Box 4 8 56 48 8))
     $hole = Shapes @((Box 10 14 44 36 4))
     $f = Minus @($frame[0], $hole[0])
@@ -89,8 +89,8 @@ function Icon-scene {
     Unite (@($f) + $land) | Out-Null
 }
 function Icon-group {
-    # Una cartella: la fessura separa la linguetta dal corpo. Minus Front toglie
-    # le forme create dopo da quella creata prima.
+    # A folder: the slit separates the tab from the body. Minus Front removes
+    # the shapes created later from the one created first.
     $all = Shapes @((Path 'M6 14 L24 14 L30 20 L58 20 L58 52 L6 52 Z'))
     $tab = Shapes @((Box 6 26 52 4))
     Minus @($all[0], $tab[0]) | Out-Null
@@ -112,13 +112,13 @@ function Icon-audio {
     $w1 = Minus @($outer[0], $outerHole[0])
     $w2 = Minus @($mid[0], $midHole[0])
     $waves = Unite @($w1, $w2)
-    # Solo la metà destra delle onde.
+    # Only the right half of the waves.
     $keep = Shapes @((Box 37 0 27 64))
     $half = Add 'object.pathfinder.intersect' @{ ids = @($waves, $keep[0]); removeUnpainted = $false }
     Unite @($speaker[0], "`$$half.ids.0") | Out-Null
 }
 function Icon-decal {
-    # Un adesivo con l'angolo piegato.
+    # A sticker with a folded corner.
     $sheet = Shapes @((Path 'M8 8 L56 8 L56 40 L40 56 L8 56 Z'))
     $fold = Shapes @((Path 'M56 40 L40 40 L40 56 Z'))
     $gap = Shapes @((Path 'M58 38 L38 38 L38 58 L58 58 Z'))
@@ -126,7 +126,7 @@ function Icon-decal {
     Unite @($s, $fold[0]) | Out-Null
 }
 function Icon-probe {
-    # Sfera riflettente: disco con il riflesso scavato e un anello attorno.
+    # Reflective sphere: a disc with the highlight cut out and a ring around it.
     $ball = Shapes @((Circ 32 32 18))
     $shine = Shapes @((Ell 20 20 10 7))
     $b = Minus @($ball[0], $shine[0])
@@ -147,7 +147,7 @@ function Icon-render-settings {
 }
 
 function Icon-material {
-    # Una sfera di materiale: disco con il riflesso scavato e l'ombra a falce in basso.
+    # A material sphere: a disc with the highlight cut out and the crescent shadow at the bottom.
     $ball = Shapes @((Circ 32 32 26))
     $shine = Shapes @((Ell 15 13 17 11))
     $b = Minus @($ball[0], $shine[0])
@@ -159,7 +159,7 @@ function Icon-material {
     Unite @($body, $crescent) | Out-Null
 }
 function Icon-material-instance {
-    # Due sfere: quella davanti è l'istanza, staccata dal genitore da una fessura.
+    # Two spheres: the front one is the instance, separated from the parent by a slit.
     $parent = Shapes @((Circ 25 25 20))
     $gap = Shapes @((Circ 43 43 18))
     $p = Minus @($parent[0], $gap[0])
@@ -169,7 +169,7 @@ function Icon-material-instance {
     Unite @($p, $c) | Out-Null
 }
 function Icon-material-function {
-    # Un nodo del grafo con dentro una sfera: cornice, due pin, il materiale al centro.
+    # A graph node with a sphere inside: a frame, two pins, the material in the middle.
     $frame = Shapes @((Box 8 10 48 44 9))
     $hole = Shapes @((Box 14 16 36 32 4))
     $f = Minus @($frame[0], $hole[0])
@@ -202,7 +202,7 @@ $icons += $TemplateIcons
 $icons += $TrackIcons
 . "$here\icons-wave.ps1"
 $icons += $WaveIcons
-# Con -Only si rigenerano solo le icone indicate.
+# With -Only only the listed icons are regenerated.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {
     $script:lines = New-Object System.Collections.Generic.List[string]
@@ -211,6 +211,6 @@ foreach ($name in $icons) {
     $jsonl = Join-Path $tmp "$name.jsonl"
     Set-Content -Path $jsonl -Value $script:lines -Encoding utf8
     & $vc run --commands $jsonl --export (Join-Path $out "$name.svg") --export (Join-Path $tmp "$name.png") | Out-Null
-    if ($LASTEXITCODE) { throw "VectorCraft non ha generato $name" }
+    if ($LASTEXITCODE) { throw "VectorCraft did not generate $name" }
 }
 Write-Output "icone scritte in $((Resolve-Path $out).Path); anteprime PNG in $tmp"

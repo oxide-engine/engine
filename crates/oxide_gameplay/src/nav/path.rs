@@ -1,9 +1,9 @@
-//! Ricerca del percorso sulla navmesh: A* sulle superfici (8 direzioni),
-//! poi accorciamento in linea retta dove la navmesh lo permette (i percorsi
-//! non seguono la griglia).
+//! Pathfinding on the navmesh: A* on the surfaces (8 directions),
+//! then shortening to a straight line where the navmesh allows it (paths
+//! do not follow the grid).
 //!
-//! Le funzioni leggono solo la [`NavMesh`], che è immutabile e condivisa
-//! (`Arc`): si chiamano da più thread insieme.
+//! The functions only read the [`NavMesh`], which is immutable and shared
+//! (`Arc`): they are called from several threads at once.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -14,9 +14,9 @@ use bevy::prelude::*;
 use super::build::DIRS;
 use super::{NO_LINK, NavMesh};
 
-/// Memoria di lavoro dell'A*, una per thread e riusata fra le ricerche: un
-/// costo e un genitore per nodo, validi solo se `stamp` è quello della
-/// ricerca in corso (così non si azzera niente fra una ricerca e l'altra).
+/// Working memory of A*, one per thread and reused between searches: one
+/// cost and one parent per node, valid only if `stamp` is that of the
+/// current search (so nothing is cleared between one search and the next).
 #[derive(Default)]
 struct Scratch {
     cost: Vec<f32>,
@@ -30,9 +30,9 @@ thread_local! {
 }
 
 impl NavMesh {
-    /// Il nodo più vicino a `p`: prima nella sua colonna (la superficie sotto,
-    /// o appena sopra entro un gradino), poi in anelli di celle sempre più
-    /// larghi fino a `max_distance`.
+    /// The node closest to `p`: first in its column (the surface below,
+    /// or just above within a step), then in rings of cells that get
+    /// wider up to `max_distance`.
     pub fn nearest_node(&self, p: Vec3, max_distance: f32) -> Option<u32> {
         let grid = self.grid?;
         let cx = ((p.x - grid.origin.x) / grid.cell).floor() as i64;
@@ -55,7 +55,7 @@ impl NavMesh {
                             continue;
                         }
                         let h = self.heights[node as usize];
-                        // Sotto i piedi (o poco sopra): preferita a ogni altra.
+                        // Under the feet (or slightly above): preferred over any other.
                         let vertical = if h <= p.z + reach { (p.z - h).max(0.0) } else { (h - p.z) * 4.0 };
                         let at = self.node_position(node);
                         let d = Vec2::new(at.x - p.x, at.y - p.y).length() + vertical;
@@ -65,7 +65,7 @@ impl NavMesh {
                     }
                 }
             }
-            // Trovato qualcosa entro questo anello: gli anelli dopo sono più lontani.
+            // Found something within this ring: later rings are farther.
             if best.is_some_and(|(d, _)| d <= ring as f32 * grid.cell) {
                 break;
             }
@@ -73,8 +73,8 @@ impl NavMesh {
         best.filter(|(d, _)| *d <= max_distance + self.settings.agent_height).map(|(_, n)| n)
     }
 
-    /// Il percorso da `from` a `to`, già accorciato. Il primo punto è `from`
-    /// portato sulla navmesh, l'ultimo `to` portato sulla navmesh.
+    /// The path from `from` to `to`, already shortened. The first point is `from`
+    /// brought onto the navmesh, the last `to` brought onto the navmesh.
     pub fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {
         let snap = (self.settings.agent_radius * 4.0).max(2.0);
         let start = self.nearest_node(from, snap)?;
@@ -85,9 +85,9 @@ impl NavMesh {
         let nodes = self.astar(start, goal)?;
         let nodes = self.smooth(&nodes);
         let mut points: Vec<Vec3> = nodes.iter().map(|&n| self.node_position(n)).collect();
-        // Estremi: le posizioni vere all'altezza della navmesh, se cadono
-        // nella cella del loro nodo (altrimenti sono fuori dalla navmesh e si
-        // tiene il centro del nodo).
+        // Endpoints: the real positions at the navmesh height, if they fall
+        // in their node's cell (otherwise they are off the navmesh and the
+        // node's centre is kept).
         let half = self.grid.map_or(0.0, |g| g.cell * 0.5);
         let inside = |p: Vec3, node: u32| {
             let at = self.node_position(node);
@@ -106,7 +106,7 @@ impl NavMesh {
         Some(points)
     }
 
-    /// A* con 8 direzioni; le diagonali solo se entrambi i lati sono liberi.
+    /// A* with 8 directions; diagonals only if both sides are free.
     fn astar(&self, start: u32, goal: u32) -> Option<Vec<u32>> {
         #[derive(PartialEq)]
         struct Open(f32, u32);
@@ -150,7 +150,7 @@ impl NavMesh {
             open.push(Open(heuristic(start), start));
             while let Some(Open(estimate, node)) = open.pop() {
                 let base = cost[node as usize];
-                // Voce vecchia: il nodo è già stato raggiunto con un costo minore.
+                // Stale entry: the node has already been reached with a lower cost.
                 if estimate - heuristic(node) > base + 1e-4 {
                     continue;
                 }
@@ -180,7 +180,7 @@ impl NavMesh {
                         continue;
                     }
                     visit(next, 1.0, &mut open);
-                    // Diagonale fra `dir` e `dir + 1`, raggiungibile da entrambi i lati.
+                    // Diagonal between `dir` and `dir + 1`, reachable from both sides.
                     let side = links[(dir + 1) % 4];
                     if side == NO_LINK {
                         continue;
@@ -196,7 +196,7 @@ impl NavMesh {
         })
     }
 
-    /// Toglie i nodi intermedi visibili in linea retta (string pulling greedy).
+    /// Removes the intermediate nodes visible in a straight line (greedy string pulling).
     fn smooth(&self, nodes: &[u32]) -> Vec<u32> {
         if nodes.len() <= 2 {
             return nodes.to_vec();
@@ -204,7 +204,7 @@ impl NavMesh {
         let mut out = vec![nodes[0]];
         let mut anchor = 0;
         while anchor < nodes.len() - 1 {
-            // Il nodo più lontano visibile dall'ancora.
+            // The farthest node visible from the anchor.
             let mut far = anchor + 1;
             for candidate in (anchor + 2..nodes.len()).rev() {
                 if self.line_of_sight(nodes[anchor], nodes[candidate]) {
@@ -218,8 +218,8 @@ impl NavMesh {
         out
     }
 
-    /// Si può andare in linea retta da `a` a `b` restando sulla navmesh?
-    /// Si cammina il segmento cella per cella seguendo i collegamenti.
+    /// Can one go in a straight line from `a` to `b` staying on the navmesh?
+    /// The segment is walked cell by cell following the links.
     pub fn line_of_sight(&self, a: u32, b: u32) -> bool {
         if a == b {
             return true;
@@ -229,8 +229,8 @@ impl NavMesh {
         let owners_b = self.node_column(b);
         let (x0, y0) = (owners_a.0 as f32 + 0.5, owners_a.1 as f32 + 0.5);
         let (x1, y1) = (owners_b.0 as f32 + 0.5, owners_b.1 as f32 + 0.5);
-        // Il segmento viene allargato del raggio dell'agente? No: l'erosione
-        // l'ha già tolto dalla navmesh. Basta restare sulle celle collegate.
+        // Is the segment widened by the agent's radius? No: erosion
+        // has already removed it from the navmesh. It is enough to stay on the linked cells.
         let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 4.0).ceil() as usize;
         let mut node = a;
         let (mut cx, mut cy) = owners_a;
@@ -244,7 +244,7 @@ impl NavMesh {
             }
             let dir = |dx: i64, dz: i64| DIRS.iter().position(|&(ddx, ddz)| ddx as i64 == dx && ddz as i64 == dz);
             node = if dx != 0 && dy != 0 {
-                // Angolo: servono entrambi i passaggi.
+                // Corner: both passages are needed.
                 let (Some(dxi), Some(dyi)) = (dir(dx, 0), dir(0, dy)) else { return false };
                 let via_x = self.links[node as usize][dxi];
                 let via_y = self.links[node as usize][dyi];

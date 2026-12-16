@@ -1,36 +1,36 @@
-//! Contratto del ciclo di sviluppo (hot-restart): l'orchestratore salva lo
-//! stato del gioco, lo ricompila, lo riavvia e gli fa ripristinare lo stato.
+//! Contract of the development loop (hot-restart): the orchestrator saves the
+//! state of the game, rebuilds it, restarts it and has it restore the state.
 //!
-//! Lo snapshot è JSON opaco per l'orchestratore: lo produce e lo consuma solo
-//! il runtime, quindi il suo formato può cambiare senza toccare questo crate.
+//! The snapshot is JSON, opaque to the orchestrator: only the runtime produces
+//! and consumes it, so its format can change without touching this crate.
 
 use serde::{Deserialize, Serialize};
 
-/// Metodi BRP del ciclo di sviluppo.
+/// BRP methods of the development loop.
 pub mod methods {
-    /// Nessun parametro. Risponde con lo snapshot del mondo (JSON opaco).
+    /// No parameters. Replies with the snapshot of the world (opaque JSON).
     pub const SNAPSHOT: &str = "oxide.snapshot";
-    /// Parametri: uno snapshot prodotto da [`SNAPSHOT`]. Risponde con
+    /// Parameters: a snapshot produced by [`SNAPSHOT`]. Replies with
     /// [`super::RestoreReport`].
     pub const RESTORE: &str = "oxide.restore";
-    /// Nessun parametro. Risponde con il [`super::RestoreReport`] del
-    /// ripristino fatto all'avvio, oppure `null` se non ce n'è stato uno.
+    /// No parameters. Replies with the [`super::RestoreReport`] of the
+    /// restore done at startup, or `null` if there was none.
     pub const RESTORE_REPORT: &str = "oxide.restore.report";
 }
 
-/// Variabile d'ambiente con il percorso di uno snapshot da ripristinare
-/// all'avvio, subito dopo `Startup` e prima del primo frame.
+/// Environment variable with the path of a snapshot to restore at startup,
+/// right after `Startup` and before the first frame.
 pub const ENV_RESTORE_SNAPSHOT: &str = "OXIDE_RESTORE_SNAPSHOT";
 
-/// Esito di un ripristino.
+/// Outcome of a restore.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RestoreReport {
-    /// Entità dello snapshot ritrovate nel nuovo mondo.
+    /// Entities of the snapshot found again in the new world.
     pub matched_entities: u32,
-    /// Entità dello snapshot che il nuovo codice non crea più.
+    /// Entities of the snapshot that the new code no longer creates.
     pub missing_entities: Vec<String>,
-    /// Componenti e risorse riapplicati.
+    /// Components and resources applied again.
     pub restored_values: u32,
-    /// Valori scartati, con il motivo (tipo rimosso o cambiato, ecc.).
+    /// Values discarded, with the reason (type removed or changed, etc.).
     pub skipped: Vec<String>,
 }

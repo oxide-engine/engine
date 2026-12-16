@@ -1,5 +1,5 @@
 //! The node graph of a Live patch, as a **view of its `.ox` text**
-//! (`docs/live.md`, "Il grafo come vista").
+//! (`docs/live.md`, "The graph as a view").
 //!
 //! The text is the only truth. [`PatchGraph::build`] draws the declarative
 //! members of a `patch` as nodes and wires:

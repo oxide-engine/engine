@@ -1,7 +1,7 @@
-//! Quale copia dell'engine usa un progetto, e come passarlo a un'altra.
+//! Which copy of the engine a project uses, and how to move it to another.
 //!
-//! Un gioco dipende da `oxide_runtime` con un percorso: se quella copia è di
-//! un'altra versione, l'editor non può parlarci.
+//! A game depends on `oxide_runtime` through a path: if that copy is of
+//! another version, the editor cannot talk to it.
 
 use crate::template::BEVY_VERSION;
 use anyhow::{Context as _, Result, bail};
@@ -10,12 +10,12 @@ use std::path::{Path, PathBuf};
 
 const RUNTIME: &str = "crates/oxide_runtime";
 
-/// La radice dell'engine usato dal gioco in `game_dir`. `None`: non dipende da
-/// `oxide_runtime` con un percorso, quindi non si sa.
+/// The root of the engine used by the game in `game_dir`. `None`: it does not depend on
+/// `oxide_runtime` through a path, so it is not known.
 pub fn engine_of(game_dir: &Path) -> Option<PathBuf> {
     match runtime_path(&std::fs::read_to_string(game_dir.join("Cargo.toml")).ok()?) {
         Some(path) => Some(game_dir.join(path).parent()?.parent()?.to_path_buf()),
-        // Dentro il repository dell'engine la dipendenza è del workspace.
+        // Inside the engine repository the dependency comes from the workspace.
         None => game_dir.ancestors().find(|dir| dir.join(RUNTIME).join("Cargo.toml").is_file()).map(Path::to_path_buf),
     }
 }
@@ -26,9 +26,9 @@ pub fn protocol_of(engine: &Path) -> Option<u32> {
     oxide_protocol::fingerprint::source_fingerprint(&engine.join("crates/oxide_protocol/src"))
 }
 
-/// Fa usare al progetto la copia dell'engine in `engine`.
+/// Makes the project use the copy of the engine in `engine`.
 pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
-    // Il gioco sta in un'altra copia dell'engine: si passa allo stesso gioco di questa.
+    // The game lives in another copy of the engine: switch to the same game in this one.
     if let Some(dir) = &project.config.game.dir
         && let dir = project.root.join(dir)
         && std::fs::read_to_string(dir.join("Cargo.toml")).map_or(true, |manifest| runtime_path(&manifest).is_none())
@@ -44,7 +44,7 @@ pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
         bail!("{} belongs to another copy of OxideEngine", game_dir.display());
     };
     std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
-    // Come alla creazione: le stesse versioni delle dipendenze dell'engine.
+    // As at creation: the same versions of the engine's dependencies.
     for (from, to) in [("Cargo.lock", "Cargo.lock"), ("rust-toolchain.toml", "rust-toolchain.toml")] {
         let from = engine.join(from);
         if from.is_file() {
@@ -67,9 +67,9 @@ fn runtime_path(manifest: &str) -> Option<String> {
     Some(dependency(&manifest, "oxide_runtime")?.get("path")?.as_str()?.to_owned())
 }
 
-/// Il `Cargo.toml` con i percorsi dell'engine e la versione di Bevy nuovi. Si
-/// cambia il testo, così commenti e ordine restano. `None` se non dipende
-/// dall'engine con un percorso.
+/// The `Cargo.toml` with the new engine paths and Bevy version. The text
+/// is changed, so comments and order stay. `None` if it does not depend
+/// on the engine through a path.
 fn retarget(text: &str, engine: &str) -> Option<String> {
     let path = runtime_path(text)?;
     let old = path.replace('\\', "/").strip_suffix("oxide_runtime")?.len();
@@ -85,13 +85,13 @@ fn retarget(text: &str, engine: &str) -> Option<String> {
     Some(updated)
 }
 
-/// Lo stesso gioco in `engine`: `<altra copia>/games/sponza` → `<engine>/games/sponza`.
+/// The same game in `engine`: `<other copy>/games/sponza` → `<engine>/games/sponza`.
 fn same_game(dir: &Path, engine: &Path) -> Option<PathBuf> {
     dir.ancestors()
         .filter_map(|ancestor| dir.strip_prefix(ancestor).ok())
         .filter(|relative| !relative.as_os_str().is_empty())
         .map(|relative| engine.join(relative))
-        // La prima è la più corta: le altre copie possono stare dentro `engine`.
+        // The first is the shortest: the other copies can sit inside `engine`.
         .find(|game| game.join("Cargo.toml").is_file())
 }
 

@@ -1,13 +1,13 @@
-//! La copia della scena che tiene l'editor, per rimetterla com'era quando il
-//! gioco riparte (dopo un errore o una compilazione).
+//! The copy of the scene that the editor keeps, to put it back as it was when the
+//! game restarts (after an error or a compilation).
 //!
-//! Non è un caricamento da file: il gioco appena ripartito ha già creato la
-//! sua scena, con mesh e materiali fatti dal codice che un file non può
-//! contenere. Le entità della copia ritrovano quelle nuove per nome, genitore
-//! e ordine fra gli omonimi; quelle trovate tengono ciò che il codice ha dato
-//! loro e riprendono i componenti di authoring della copia. Le altre si creano
-//! o si tolgono. Restituisce la corrispondenza degli id, con cui l'editor
-//! rimette selezione e annulla.
+//! It is not a load from file: the game that has just restarted has already created
+//! its scene, with meshes and materials made by code that a file cannot
+//! contain. The entities of the copy find the new ones by name, parent
+//! and order among namesakes; those found keep what the code gave
+//! them and take the authoring components of the copy. The others are created
+//! or removed. It returns the mapping of the ids, with which the editor
+//! puts selection and undo back.
 
 use crate::{play, scene};
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
@@ -46,14 +46,14 @@ fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     serde_json::to_value(SceneRecovered { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Nome e genitore di un'entità, nella copia o nel mondo.
+/// Name and parent of an entity, in the copy or in the world.
 struct Node {
     entity: Entity,
     parent: Option<Entity>,
     name: String,
 }
 
-/// Un nome che vale per entrambi i processi: `Casa#0/Porta#1`.
+/// A name that holds for both processes: `House#0/Door#1`.
 fn identities(mut nodes: Vec<Node>) -> HashMap<String, Entity> {
     nodes.sort_by_key(|node| node.entity);
     let mut seen: HashMap<(Option<Entity>, &str), usize> = HashMap::new();
@@ -105,8 +105,8 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
         old.iter().filter_map(|(identity, entity)| Some((*entity, *new.get(identity)?))).collect();
     let matched: EntityHashSet = map.values().copied().collect();
 
-    // Il contenuto di un glTF (`WorldAssetRoot`) lo ricrea la sua radice, anche
-    // più tardi: non si toglie e non si duplica.
+    // The content of a glTF (`WorldAssetRoot`) is recreated by its root, even
+    // later: it is not removed and not duplicated.
     let roots: EntityHashSet =
         map.iter().filter(|(_, new)| world.get::<WorldAssetRoot>(**new).is_some()).map(|(old, _)| *old).collect();
     let new_roots: EntityHashSet = roots.iter().map(|old| map[old]).collect();
@@ -114,7 +114,7 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
         if matched.contains(&entity) || play::inside_scene_instance(world, entity, &new_roots) {
             continue;
         }
-        // Una figlia può essere già sparita con il genitore.
+        // A child may already be gone along with the parent.
         if let Ok(entity) = world.get_entity_mut(entity) {
             entity.despawn();
         }
@@ -132,7 +132,7 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
                 play::remove_added_components(world, target, &had, &registry);
             }
             None if play::below(entity.entity, &roots, &parents) => continue,
-            // Era sotto un'entità tolta poco fa: si ricrea.
+            // It was under an entity removed a moment ago: it is recreated.
             None => {
                 map.remove(&entity.entity);
             }
@@ -144,7 +144,7 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
     scene.write_to_world_with(world, &mut map, &registry).map_err(|err| err.to_string())?;
     drop(registry);
 
-    // La gerarchia con gli hook, che aggiornano anche i `Children`.
+    // The hierarchy with the hooks, which also update the `Children`.
     for (entity, parent) in hierarchy {
         let Some(&entity) = map.get(&entity) else { continue };
         let parent = parent.and_then(|parent| map.get(&parent).copied());
@@ -177,7 +177,7 @@ mod tests {
     #[reflect(Component, Default)]
     struct Health(f32);
 
-    /// Come una mesh creata dal codice: nella copia non c'è.
+    /// Like a mesh created by code: it is not in the copy.
     #[derive(Component, PartialEq, Debug)]
     struct FromCode(u32);
 
@@ -205,7 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn la_scena_modificata_torna_in_un_processo_nuovo() {
+    fn the_edited_scene_comes_back_in_a_new_process() {
         let mut before = world();
         let house = find(&mut before, "House")[0];
         let door = find(&mut before, "Door")[0];
@@ -216,7 +216,7 @@ mod tests {
         let (data, _) = scene::serialize(&mut before).unwrap();
 
         let mut after = world();
-        // Gli id del processo nuovo sono diversi.
+        // The ids of the new process are different.
         let extra = after.spawn((Name::new("Extra"), Transform::default())).id();
         let map = recover(&mut after, &data).unwrap();
 

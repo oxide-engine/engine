@@ -1,10 +1,10 @@
-"""Icona dei file di progetto (`.oxideprj`): un foglio chiaro con l'angolo
-piegato e il segno OE arancione, come le icone dei documenti di Windows.
+"""Icon of the project files (`.oxideprj`): a light sheet with a folded corner
+and the orange OE mark, like the Windows document icons.
 
-Uso: python gen_project_icon.py
-Scrive `icon/oxideprj.ico` e `icon/oxideprj-256.png`, e copia l'icona in
-`crates/oxide_editor/assets/brand/`, dove `build.rs` la incorpora nell'editor
-(risorsa 2, quella che Esplora risorse mostra sui file).
+Usage: python gen_project_icon.py
+Writes `icon/oxideprj.ico` and `icon/oxideprj-256.png`, and copies the icon to
+`crates/oxide_editor/assets/brand/`, where `build.rs` embeds it in the editor
+(resource 2, the one File Explorer shows on the files).
 """
 
 from pathlib import Path

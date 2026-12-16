@@ -1,48 +1,48 @@
-//! Metodi BRP del gameplay framework (`oxide_gameplay`), lato gioco.
+//! BRP methods of the gameplay framework (`oxide_gameplay`), game side.
 //!
-//! Esistono solo nei giochi con la feature `gameplay` di `oxide_runtime`
-//! (attiva di default). Le risposte sono JSON descritto in
-//! `docs/gameplay-framework.md`; qui ci sono i nomi e i parametri.
+//! They exist only in games with the `gameplay` feature of `oxide_runtime`
+//! (on by default). The replies are JSON described in
+//! `docs/gameplay-framework.md`; here are the names and the parameters.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// Parametri facoltativi: [`super::GameCommand`]. Risponde con stato di
-    /// gioco, regole e partita in corso.
+    /// Optional parameters: [`super::GameCommand`]. Replies with the game
+    /// state, rules and the match in progress.
     pub const GAMEPLAY_STATE: &str = "oxide.gameplay.state";
-    /// Parametri: [`super::SaveSlot`]. Accoda un salvataggio (scritto nel
-    /// thread di IO); l'esito si legge con [`GAMEPLAY_SAVES`].
+    /// Parameters: [`super::SaveSlot`]. Queues a save (written on the
+    /// IO thread); the outcome is read with [`GAMEPLAY_SAVES`].
     pub const GAMEPLAY_SAVE: &str = "oxide.gameplay.save";
-    /// Parametri: [`super::SaveSlot`]. Accoda un caricamento.
+    /// Parameters: [`super::SaveSlot`]. Queues a load.
     pub const GAMEPLAY_LOAD: &str = "oxide.gameplay.load";
-    /// Nessun parametro. Slot su disco, operazioni in corso, ultimo esito.
+    /// No parameters. Slots on disk, operations in progress, last outcome.
     pub const GAMEPLAY_SAVES: &str = "oxide.gameplay.saves";
-    /// Nessun parametro. Contesti, azioni, binding e valori correnti.
+    /// No parameters. Contexts, actions, bindings and current values.
     pub const INPUT_ACTIONS: &str = "oxide.input.actions";
-    /// Parametri: [`super::InputRebind`].
+    /// Parameters: [`super::InputRebind`].
     pub const INPUT_REBIND: &str = "oxide.input.rebind";
-    /// Parametri: [`super::InputInject`]. Input simulato.
+    /// Parameters: [`super::InputInject`]. Simulated input.
     pub const INPUT_INJECT: &str = "oxide.input.inject";
-    /// Parametri facoltativi: [`super::DebugDraw`]; senza parametri inverte.
+    /// Optional parameters: [`super::DebugDraw`]; without parameters it toggles.
     pub const NAV_DEBUG_DRAW: &str = "oxide.nav.debug_draw";
-    /// Parametri facoltativi: [`super::NavInfo`]. Stato della navmesh e, se
-    /// chiesti, i suoi poligoni (per disegnarla nell'editor).
+    /// Optional parameters: [`super::NavInfo`]. State of the navmesh and, if
+    /// asked for, its polygons (to draw it in the editor).
     pub const NAV_INFO: &str = "oxide.nav.info";
-    /// Parametri: [`super::NavPathQuery`]. Risponde con i punti del percorso.
+    /// Parameters: [`super::NavPathQuery`]. Replies with the points of the path.
     pub const NAV_PATH: &str = "oxide.nav.path";
-    /// Nessun parametro. Rigenera la navmesh.
+    /// No parameters. Regenerates the navmesh.
     pub const NAV_REBUILD: &str = "oxide.nav.rebuild";
-    /// Nessun parametro. Le entità con behavior tree o macchina a stati.
+    /// No parameters. The entities with a behavior tree or state machine.
     pub const AI_AGENTS: &str = "oxide.ai.agents";
-    /// Parametri: [`super::AiEntity`]. Albero attivo con l'esito di ogni nodo,
-    /// azione in corso, stato della macchina e blackboard.
+    /// Parameters: [`super::AiEntity`]. Active tree with the outcome of each
+    /// node, current action, state of the machine and blackboard.
     pub const AI_INSPECT: &str = "oxide.ai.inspect";
-    /// Parametri: [`super::AiDefinition`]. Registra (o sostituisce) un albero
-    /// o una macchina scritti in RON.
+    /// Parameters: [`super::AiDefinition`]. Registers (or replaces) a tree
+    /// or a machine written in RON.
     pub const AI_DEFINE: &str = "oxide.ai.define";
 }
 
-/// Comando del flusso di gioco.
+/// Command of the game flow.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum GameCommand {
@@ -66,9 +66,9 @@ pub struct SaveSlot {
     pub label: String,
 }
 
-/// Rimappatura: `source` è un `InputSource` di `oxide_gameplay` in JSON
-/// (per esempio `{"Key": "KeyJ"}`), oppure `listen: true` per assegnare il
-/// prossimo tasto premuto nel gioco.
+/// Remap: `source` is an `InputSource` of `oxide_gameplay` in JSON
+/// (for example `{"Key": "KeyJ"}`), or `listen: true` to assign the
+/// next key pressed in the game.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InputRebind {
     pub action: String,
@@ -80,8 +80,8 @@ pub struct InputRebind {
     pub listen: bool,
 }
 
-/// Input simulato: `value` tiene premuta l'azione (`null` la rilascia),
-/// `tap` la preme per un frame.
+/// Simulated input: `value` holds the action down (`null` releases it),
+/// `tap` presses it for one frame.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InputInject {
     pub action: String,
@@ -98,7 +98,7 @@ pub struct DebugDraw {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct NavInfo {
-    /// Includi i poligoni (quadrilateri `[[x, y, z]; 4]`).
+    /// Include the polygons (quadrilaterals `[[x, y, z]; 4]`).
     #[serde(default)]
     pub polygons: bool,
 }
@@ -111,7 +111,7 @@ pub struct NavPathQuery {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiEntity {
-    /// L'entità come la scrive BRP (bit dell'`Entity`).
+    /// The entity as BRP writes it (bits of the `Entity`).
     pub entity: u64,
 }
 
@@ -125,7 +125,7 @@ pub enum AiDefinitionKind {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AiDefinition {
     pub kind: AiDefinitionKind,
-    /// Nome dell'albero (per le macchine conta il `name` nel RON).
+    /// Name of the tree (for machines the `name` in the RON counts).
     #[serde(default)]
     pub name: String,
     pub ron: String,

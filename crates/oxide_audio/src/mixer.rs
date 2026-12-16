@@ -1,16 +1,16 @@
-//! Bus e mixer.
+//! Buses and mixer.
 //!
-//! Ogni bus è una sotto-traccia di kira sotto quella del suo genitore; Master
-//! sta sotto la traccia principale. In fondo agli effetti di ogni bus ci sono
-//! il fader (volume e mute, come effetto di kira) e il misuratore: il VU è
-//! quindi dopo il fader, come in un mixer vero.
+//! Each bus is a kira sub-track under that of its parent; Master
+//! sits under the main track. At the end of each bus's effects there are
+//! the fader (volume and mute, as a kira effect) and the meter: the VU is
+//! therefore after the fader, as in a real mixer.
 //!
-//! Volume, mute, solo ed effetti già presenti cambiano al volo. Se cambia la
-//! forma del mixer (bus aggiunti o tolti, genitori, tipo o numero di effetti)
-//! le tracce si ricostruiscono e gli emitter che suonavano ripartono.
+//! Volume, mute, solo and effects already present change on the fly. If the
+//! shape of the mixer changes (buses added or removed, parents, type or number of effects)
+//! the tracks are rebuilt and the emitters that were playing restart.
 //!
-//! La configurazione sta in un file `.oxmixer` (RON) nel Content: si carica
-//! come asset, quindi si ricarica a caldo quando l'editor la reimporta.
+//! The configuration lives in a `.oxmixer` file (RON) in the Content: it is loaded
+//! as an asset, so it is hot-reloaded when the editor reimports it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,17 +30,17 @@ use crate::analysis::{AnalyzerBuilder, AnalyzerTap};
 use crate::engine::{Manager, Meter, MeterBuilder};
 use crate::line_in::{LINE_IN_BUS, LineInShared, LineInSound};
 
-/// Il mixer del gioco: configurazione corrente e da dove viene.
+/// The game's mixer: current configuration and where it comes from.
 #[derive(Resource, Debug, Clone)]
 pub struct AudioMixer {
     pub config: MixerConfig,
-    /// Percorso nel Content del file del mixer.
+    /// Path in the Content of the mixer file.
     pub path: String,
-    /// Modifiche fatte dal vivo (editor, gioco) non ancora salvate.
+    /// Changes made live (editor, game) not yet saved.
     pub dirty: bool,
-    /// Volumi del giocatore (impostazioni del gioco), lineari da 0 a 1, per
-    /// nome del bus. Si moltiplicano al volume del bus senza cambiarlo: non
-    /// finiscono nel `.oxmixer` e non lo rendono da salvare.
+    /// Player volumes (game settings), linear from 0 to 1, by
+    /// bus name. They multiply the bus volume without changing it: they do not
+    /// end up in the `.oxmixer` and do not make it need saving.
     pub user_volumes: HashMap<String, f32>,
     pub(crate) handle: Option<Handle<MixerAsset>>,
 }
@@ -58,8 +58,8 @@ impl Default for AudioMixer {
 }
 
 impl AudioMixer {
-    /// Modifica la configurazione dal codice (o dall'editor): la si applica al
-    /// frame dopo e il mixer risulta da salvare.
+    /// Changes the configuration from code (or from the editor): it is applied
+    /// the next frame and the mixer is marked as needing a save.
     pub fn edit(&mut self, change: impl FnOnce(&mut MixerConfig)) {
         change(&mut self.config);
         self.config.normalize();
@@ -83,13 +83,13 @@ impl AudioMixer {
     }
 }
 
-/// Dove sta il Content del progetto in sviluppo (per salvare il mixer) e
-/// quali file contiene. Lo riempie `oxide_runtime`; senza progetto (test,
-/// gioco distribuito) il mixer non si salva e si usa quello predefinito.
+/// Where the project's Content is in development (to save the mixer) and
+/// which files it contains. Filled by `oxide_runtime`; without a project (tests,
+/// shipped game) the mixer is not saved and the default one is used.
 #[derive(Resource, Clone, Default)]
 pub struct AudioContent {
     pub content_dir: Option<PathBuf>,
-    /// `true` se il percorso logico esiste fra gli asset del progetto.
+    /// `true` if the logical path exists among the project's assets.
     pub exists: Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>,
 }
 
@@ -99,7 +99,7 @@ impl AudioContent {
     }
 }
 
-/// Il file `.oxmixer` caricato.
+/// The loaded `.oxmixer` file.
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct MixerAsset(pub MixerConfig);
 
@@ -123,15 +123,15 @@ impl AssetLoader for MixerLoader {
     }
 }
 
-/// Legge un file `.oxmixer` (e lo normalizza: Master in testa, bus
-/// predefiniti presenti, genitori validi).
+/// Reads an `.oxmixer` file (and normalises it: Master first, default
+/// buses present, valid parents).
 pub fn from_ron(text: &str) -> Result<MixerConfig, String> {
     let mut config: MixerConfig = ron::from_str(text).map_err(|err| err.to_string())?;
     config.normalize();
     Ok(config)
 }
 
-/// Testo RON del mixer, come lo scrive l'editor.
+/// RON text of the mixer, as the editor writes it.
 pub fn to_ron(config: &MixerConfig) -> String {
     let pretty = ron::ser::PrettyConfig::new().depth_limit(4).struct_names(true);
     ron::ser::to_string_pretty(config, pretty).unwrap_or_default()
@@ -170,14 +170,14 @@ pub(crate) struct LineInTrack {
     shared: Arc<LineInShared>,
 }
 
-/// Le tracce di kira dei bus, nello stesso ordine della configurazione.
+/// The kira tracks of the buses, in the same order as the configuration.
 #[derive(Default)]
 pub(crate) struct MixerTracks {
     pub buses: Vec<BusTrack>,
     pub line_in: Option<LineInTrack>,
-    /// Firma della forma del mixer con cui sono state costruite le tracce.
+    /// Signature of the mixer's shape the tracks were built with.
     shape: Vec<(String, Option<String>, Vec<&'static str>)>,
-    /// Cresce a ogni ricostruzione: le voci delle generazioni vecchie sono morte.
+    /// Grows at each rebuild: voices of old generations are dead.
     pub generation: u64,
 }
 
@@ -199,7 +199,7 @@ fn fader_db(bus: &BusConfig, silenced: bool, user: f32) -> f32 {
     if bus.muted || silenced || user <= 0.001 {
         Decibels::SILENCE.0
     } else {
-        // Il volume del giocatore (lineare) si somma in decibel.
+        // The player's volume (linear) is added in decibels.
         (bus.volume_db + 20.0 * user.min(1.0).log10()).clamp(-60.0, 12.0)
     }
 }
@@ -214,7 +214,7 @@ impl MixerTracks {
         Some(&mut self.buses[index].track)
     }
 
-    /// Porta le tracce alla configurazione. `true` se sono state ricostruite.
+    /// Brings the tracks to the configuration. `true` if they were rebuilt.
     pub fn sync(&mut self, manager: &mut Manager, config: &MixerConfig, user: &HashMap<String, f32>, game_paused: bool) -> bool {
         let shape = shape_of(config);
         let rebuilt = shape != self.shape || self.buses.is_empty();
@@ -249,7 +249,7 @@ impl MixerTracks {
     }
 
     fn rebuild(&mut self, manager: &mut Manager, config: &MixerConfig) {
-        // Le tracce vecchie (e con loro le voci) spariscono con i loro handle.
+        // The old tracks (and with them the voices) disappear with their handles.
         self.buses.clear();
         self.generation += 1;
         for bus in &config.buses {
@@ -281,7 +281,7 @@ impl MixerTracks {
                 }),
                 Err(err) => {
                     error!("audio bus {:?} not created: {err}", bus.name);
-                    // Le posizioni devono restare allineate alla configurazione.
+                    // Positions must stay aligned with the configuration.
                     self.shape.clear();
                     return;
                 }
@@ -382,12 +382,12 @@ fn apply_effect(effect: &BusEffect, handle: &mut EffectHandle) {
             h.set_stereo_width(f64::from(stereo_width.clamp(0.0, 1.0)), tween());
             h.set_mix(Mix(mix.clamp(0.0, 1.0)), tween());
         }
-        // Tipo diverso: la forma è cambiata e le tracce sono già state ricostruite.
+        // Different type: the shape changed and the tracks were already rebuilt.
         _ => {}
     }
 }
 
-/// Carica il file del mixer all'avvio, se il progetto ce l'ha.
+/// Loads the mixer file at startup, if the project has one.
 pub(crate) fn load_mixer_file(mut mixer: ResMut<AudioMixer>, content: Option<Res<AudioContent>>, server: Res<AssetServer>) {
     let Some(content) = content else { return };
     if mixer.handle.is_none() && content.has(&mixer.path) {
@@ -395,8 +395,8 @@ pub(crate) fn load_mixer_file(mut mixer: ResMut<AudioMixer>, content: Option<Res
     }
 }
 
-/// Il file del mixer caricato o ricaricato (reimport dall'editor) prende il
-/// posto della configurazione corrente.
+/// The mixer file loaded or reloaded (reimport from the editor) takes the
+/// place of the current configuration.
 pub(crate) fn apply_mixer_file(
     mut events: MessageReader<AssetEvent<MixerAsset>>,
     assets: Res<Assets<MixerAsset>>,
@@ -419,8 +419,8 @@ pub(crate) fn apply_mixer_file(
     }
 }
 
-/// Scrive il mixer nel Content (`AudioContent::content_dir`). Risponde col
-/// file scritto.
+/// Writes the mixer to the Content (`AudioContent::content_dir`). Answers with the
+/// file written.
 pub fn save_mixer(mixer: &mut AudioMixer, content: Option<&AudioContent>, path: Option<String>) -> Result<PathBuf, String> {
     let dir = content.and_then(|c| c.content_dir.clone()).ok_or("the game is not running from a project: the mixer cannot be saved")?;
     let logical = path.unwrap_or_else(|| mixer.path.clone());

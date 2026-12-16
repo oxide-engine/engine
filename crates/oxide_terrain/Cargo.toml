@@ -14,9 +14,9 @@ oxide_render = { workspace = true, features = ["bevy"] }
 oxide_physics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Dati binari del terreno (altezze e pesi).
+# Binary terrain data (heights and weights).
 zstd = "0.13"
-# Heightmap PNG a 16 bit. Stessa versione che Bevy usa per le immagini.
+# 16-bit PNG heightmaps. Same version Bevy uses for images.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# Normali del terreno in Rg16Float.
+# Terrain normals in Rg16Float.
 half = "2"

@@ -1,14 +1,14 @@
-//! Configurazione del packaging: `oxide-package.toml` nella cartella del gioco.
+//! Packaging configuration: `oxide-package.toml` in the game folder.
 //!
-//! È provvisoria: quando la Fase 2 fissa il file di progetto (`.oxideprj`), questi campi passano
-//! nella sua sezione `[package]` e questo file sparisce. Per questo la
-//! struttura Rust è il vero contratto; il TOML è solo un modo di riempirla.
+//! It is provisional: when Phase 2 fixes the project file (`.oxideprj`), these fields move
+//! into its `[package]` section and this file goes away. For this reason the
+//! Rust structure is the real contract; the TOML is just a way of filling it.
 //!
 //! ```toml
 //! [product]
 //! name = "Oxide Sandbox"
 //! publisher = "OxideEngine"
-//! description = "Gioco di prova di OxideEngine"
+//! description = "OxideEngine test game"
 //! icon = "packaging/icon.ico"
 //!
 //! [build]
@@ -32,39 +32,39 @@ pub struct PackageConfig {
     pub build: BuildConfig,
 }
 
-/// Ciò che finisce nei metadati dell'eseguibile e nei nomi dei file.
+/// What ends up in the executable metadata and in file names.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProductConfig {
-    /// Nome del prodotto. Default: il nome del pacchetto cargo.
+    /// Product name. Default: the cargo package name.
     pub name: Option<String>,
-    /// Nome del `.exe` distribuito, senza estensione. Default: il nome del
-    /// prodotto senza spazi.
+    /// Name of the distributed `.exe`, without extension. Default: the
+    /// product name without spaces.
     pub executable: Option<String>,
-    /// Versione `x.y.z`. Default: quella del pacchetto cargo.
+    /// Version `x.y.z`. Default: the one of the cargo package.
     pub version: Option<String>,
-    /// Editore, nel campo `CompanyName`.
+    /// Publisher, in the `CompanyName` field.
     pub publisher: Option<String>,
     pub description: Option<String>,
     pub copyright: Option<String>,
-    /// Percorso di un `.ico`, relativo alla cartella del gioco.
+    /// Path of an `.ico`, relative to the game folder.
     pub icon: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildConfig {
-    /// Target binario cargo. Default: l'unico binario del pacchetto.
+    /// Cargo binary target. Default: the only binary of the package.
     pub binary: Option<String>,
-    /// Feature cargo da attivare nella build di distribuzione.
+    /// Cargo features to enable in the distribution build.
     #[serde(default)]
     pub features: Vec<String>,
-    /// Cartella degli asset, relativa alla cartella del gioco. Default: `assets`.
+    /// Asset folder, relative to the game folder. Default: `assets`.
     pub assets: Option<PathBuf>,
 }
 
 impl PackageConfig {
-    /// Legge `oxide-package.toml` se c'è; altrimenti tutti i default.
+    /// Reads `oxide-package.toml` if present; otherwise all defaults.
     pub fn load_or_default(game_dir: &Path) -> anyhow::Result<Self> {
         let path = game_dir.join(CONFIG_FILE);
         if !path.is_file() {
@@ -76,7 +76,7 @@ impl PackageConfig {
     }
 }
 
-/// I metadati definitivi, con i default già risolti.
+/// The final metadata, with defaults already resolved.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ProductInfo {
     pub name: String,
@@ -107,8 +107,8 @@ impl ProductInfo {
         }
     }
 
-    /// Le quattro parti numeriche di `VERSIONINFO`. Il pre-release semver
-    /// (`-beta.1`) non ha posto lì e resta solo nelle stringhe.
+    /// The four numeric parts of `VERSIONINFO`. The semver pre-release
+    /// (`-beta.1`) has no place there and stays only in the strings.
     pub fn version_parts(&self) -> [u16; 4] {
         let core = self.version.split(['-', '+']).next().unwrap_or("");
         let mut parts = [0u16; 4];
@@ -118,13 +118,13 @@ impl ProductInfo {
         parts
     }
 
-    /// Nome della cartella e dello zip: `Oxide Sandbox` 0.1.0 → `OxideSandbox-0.1.0-win64`.
+    /// Name of the folder and of the zip: `Oxide Sandbox` 0.1.0 → `OxideSandbox-0.1.0-win64`.
     pub fn bundle_name(&self) -> String {
         format!("{}-{}-win64", executable_name(&self.name), self.version)
     }
 }
 
-/// Un nome di file prudente: lettere, cifre, `-` e `_`.
+/// A safe file name: letters, digits, `-` and `_`.
 fn executable_name(name: &str) -> String {
     let out: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     if out.is_empty() { "game".to_owned() } else { out }
@@ -135,7 +135,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_dal_pacchetto_cargo() {
+    fn default_from_cargo_package() {
         let info = ProductInfo::resolve(&ProductConfig::default(), Path::new("g"), "sandbox", "0.1.0");
         assert_eq!(info.name, "sandbox");
         assert_eq!(info.executable, "sandbox");
@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn config_completa() {
+    fn full_config() {
         let config: PackageConfig = toml::from_str(
             r#"
             [product]
@@ -166,7 +166,7 @@ mod tests {
     }
 
     #[test]
-    fn campi_sconosciuti_rifiutati() {
+    fn unknown_fields_rejected() {
         assert!(toml::from_str::<PackageConfig>("[product]\nnome = \"x\"").is_err());
     }
 }

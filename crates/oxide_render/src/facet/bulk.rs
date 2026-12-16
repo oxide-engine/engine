@@ -1,9 +1,9 @@
-//! Istanze in blocco: migliaia di copie ferme della stessa mesh (la
-//! vegetazione) in una sola entità.
+//! Bulk instances: thousands of still copies of the same mesh (the
+//! vegetation) in a single entity.
 //!
-//! Le istanze normali si ricopiano in GPU a ogni frame; queste stanno in una
-//! parte del buffer che resta, e si scrivono solo quando un blocco cambia.
-//! L'istanza 0 non si disegna: porta agli shader il tempo, per il vento.
+//! Normal instances are re-copied to the GPU every frame; these sit in a
+//! part of the buffer that stays, and are written only when a block changes.
+//! Instance 0 is not drawn: it brings the time to the shaders, for the wind.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -19,7 +19,7 @@ use bevy::render::renderer::{RenderDevice, RenderQueue};
 use super::asset::FacetAsset;
 use super::render::{FacetGpuMeshes, GpuInstance, NO_MESH};
 
-/// Copie di una mesh, in spazio mondo: la trasformazione dell'entità non conta.
+/// Copies of a mesh, in world space: the transform of the entity does not matter.
 #[derive(Component, Clone)]
 #[require(Transform, Visibility)]
 pub struct FacetInstances {
@@ -28,18 +28,18 @@ pub struct FacetInstances {
     pub material: Handle<StandardMaterial>,
     pub instances: Arc<Vec<BulkInstance>>,
     pub cast_shadows: bool,
-    /// Quanto il vento le piega (0 = ferme, fino a 60).
+    /// How much the wind bends them (0 = still, up to 60).
     pub wind: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct BulkInstance {
     pub world_from_local: Affine3A,
-    /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
+    /// Distance from the camera beyond which it is not drawn (0 = always).
     pub draw_distance: f32,
 }
 
-/// In `flags` delle istanze: niente ombra.
+/// In the instances' `flags`: no shadow.
 const NO_SHADOW: u32 = 1 << 31;
 
 struct Batch {
@@ -51,13 +51,13 @@ struct Batch {
 #[derive(Resource)]
 pub(crate) struct BulkInstances {
     batches: HashMap<Entity, Batch>,
-    /// Blocchi da riscrivere in GPU.
+    /// Blocks to rewrite on the GPU.
     changed: Vec<Entity>,
     free: RangeAllocator,
-    /// Copia in RAM della parte che resta, per quando il buffer cresce.
+    /// Copy in RAM of the part that stays, for when the buffer grows.
     mirror: Vec<GpuInstance>,
     dirty: Vec<Range<u32>>,
-    /// Materiali delle piante: sempre per primi, così il loro indice non cambia.
+    /// Plant materials: always first, so their index does not change.
     materials: Vec<AssetId<StandardMaterial>>,
     revision: u64,
     buffer: Option<Buffer>,
@@ -110,7 +110,7 @@ impl BulkInstances {
         }
     }
 
-    /// Istanze del buffer che restano, compresa la 0.
+    /// Instances of the buffer that stay, including 0.
     pub(crate) fn len(&self) -> u32 {
         self.mirror.len() as u32
     }
@@ -123,8 +123,8 @@ impl BulkInstances {
         self.buffer.as_ref()
     }
 
-    /// Aggiorna la parte che resta e prepara il posto per `dynamic` istanze del
-    /// frame, che vanno scritte dalla posizione [`Self::len`] in poi.
+    /// Updates the part that stays and prepares room for `dynamic` instances of the
+    /// frame, which are to be written from position [`Self::len`] onward.
     pub(crate) fn prepare(
         &mut self,
         dynamic: u32,
@@ -139,7 +139,7 @@ impl BulkInstances {
             self.changed = self.batches.keys().copied().collect();
         }
         if self.batches.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
-            // Nessuna pianta: la memoria si libera.
+            // No plants: the memory is freed.
             *self = Self { revision: self.revision, ..default() };
         }
         let mut changed = std::mem::take(&mut self.changed);
@@ -176,7 +176,7 @@ impl BulkInstances {
                     continue;
                 }
                 if range.end as usize > self.mirror.len() {
-                    // Si cresce a passi: il resto del buffer si sposta di rado.
+                    // It grows in steps: the rest of the buffer rarely moves.
                     self.mirror.resize(range.end as usize, EMPTY);
                 }
                 range
@@ -210,7 +210,7 @@ impl BulkInstances {
             }));
             self.dirty = vec![0..self.mirror.len() as u32];
         }
-        // L'istanza 0: tempo di questo frame e del precedente.
+        // Instance 0: time of this frame and of the previous one.
         self.mirror[0].world_from_local[0] = [time[0], time[1], 0.0, 0.0];
         self.dirty.push(0..1);
         let Some(buffer) = &self.buffer else { return };
@@ -224,14 +224,14 @@ impl BulkInstances {
     }
 }
 
-/// Intervalli liberi dentro la parte che resta.
+/// Free ranges inside the part that stays.
 #[derive(Default)]
 struct RangeAllocator {
     free: Vec<Range<u32>>,
 }
 
 impl RangeAllocator {
-    /// Il primo buco che basta, oppure in fondo (`end`).
+    /// The first hole that is enough, or at the end (`end`).
     fn allocate(&mut self, count: u32, end: u32) -> Range<u32> {
         if let Some(i) = self.free.iter().position(|r| r.end - r.start >= count) {
             let start = self.free[i].start;
@@ -241,7 +241,7 @@ impl RangeAllocator {
             }
             return start..start + count;
         }
-        // L'ultimo buco, se tocca il fondo, fa già una parte del posto.
+        // The last hole, if it touches the end, already provides part of the room.
         let start = match self.free.last() {
             Some(last) if last.end == end => self.free.pop().map_or(end, |r| r.start),
             _ => end,
@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(take(&mut a, 12), 1..13);
         a.free(z);
         assert_eq!(a.free, [13..23]);
-        // Non basta: si allunga dal buco in fondo.
+        // Not enough: it is extended from the hole at the end.
         assert_eq!(take(&mut a, 20), 13..33);
         assert!(a.free.is_empty());
     }

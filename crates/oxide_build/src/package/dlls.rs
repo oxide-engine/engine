@@ -1,17 +1,17 @@
-//! Verifica delle DLL: l'eseguibile deve partire su un Windows pulito.
+//! DLL check: the executable must start on a clean Windows.
 //!
-//! Legge la tabella di import (e quella dei delay-load) del PE, come
-//! `dumpbin /dependents`, e classifica ogni DLL:
+//! It reads the import table (and the delay-load one) of the PE, like
+//! `dumpbin /dependents`, and classifies each DLL:
 //!
-//! - **sistema**: presente in `System32` o API set (`api-ms-win-*`,
-//!   `ext-ms-*`), quindi garantita da Windows 10/11;
-//! - **redistributable**: runtime di Visual C++ (`vcruntime140.dll`,
-//!   `msvcp140.dll`…). Spesso è in `System32` sulla macchina di sviluppo, ma
-//!   su una macchina pulita può mancare: con `+crt-static` non deve comparire;
-//! - **altro**: va distribuita accanto all'eseguibile.
+//! - **system**: present in `System32` or an API set (`api-ms-win-*`,
+//!   `ext-ms-*`), so guaranteed by Windows 10/11;
+//! - **redistributable**: Visual C++ runtime (`vcruntime140.dll`,
+//!   `msvcp140.dll`…). It is often in `System32` on the development machine,
+//!   but on a clean machine it can be missing: with `+crt-static` it must not appear;
+//! - **other**: must be shipped next to the executable.
 //!
-//! Le DLL caricate a runtime con `LoadLibrary` non compaiono negli import:
-//! quelle note per wgpu sono descritte in [`RUNTIME_LOADED`].
+//! DLLs loaded at runtime with `LoadLibrary` do not appear in the imports:
+//! the ones known for wgpu are described in [`RUNTIME_LOADED`].
 
 use std::path::{Path, PathBuf};
 
@@ -20,7 +20,7 @@ use object::LittleEndian as LE;
 use object::read::pe::PeFile64;
 use serde::Serialize;
 
-/// Runtime di Visual C++: mai dare per scontato che ci siano.
+/// Visual C++ runtime: never assume it is there.
 const REDISTRIBUTABLE: &[&str] = &[
     "vcruntime140.dll",
     "vcruntime140_1.dll",
@@ -34,7 +34,7 @@ const REDISTRIBUTABLE: &[&str] = &[
     "vcruntime140d.dll",
 ];
 
-/// DLL che wgpu/Bevy caricano a runtime, con l'esito su una macchina pulita.
+/// DLLs that wgpu/Bevy load at runtime, with the outcome on a clean machine.
 pub const RUNTIME_LOADED: &[(&str, &str)] = &[
     ("d3d12.dll, dxgi.dll", "DX12: part of Windows 10/11."),
     (
@@ -74,7 +74,7 @@ pub struct DllReport {
 }
 
 impl DllReport {
-    /// Le DLL che una macchina pulita potrebbe non avere.
+    /// The DLLs a clean machine might not have.
     pub fn problems(&self) -> impl Iterator<Item = &Dll> {
         self.dlls.iter().filter(|d| d.kind != DllKind::System)
     }
@@ -94,7 +94,7 @@ pub fn check(exe: &Path) -> anyhow::Result<DllReport> {
     Ok(DllReport { dlls })
 }
 
-/// Nomi delle DLL importate, ordinati, con il flag di delay-load.
+/// Names of the imported DLLs, sorted, with the delay-load flag.
 pub fn imported_dlls(data: &[u8]) -> anyhow::Result<Vec<(String, bool)>> {
     let pe = PeFile64::parse(data).context("not a 64-bit PE")?;
     let mut out = Vec::new();
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classificazione() {
+    fn classification() {
         let sys = system_dir();
         assert_eq!(classify("KERNEL32.dll", sys.as_deref()), DllKind::System);
         assert_eq!(classify("api-ms-win-crt-runtime-l1-1-0.dll", None), DllKind::System);
@@ -150,8 +150,8 @@ mod tests {
     }
 
     #[test]
-    fn legge_gli_import_del_test_stesso() {
-        // L'eseguibile dei test è un PE a 64 bit: importa almeno kernel32.
+    fn reads_the_imports_of_the_test_itself() {
+        // The test executable is a 64-bit PE: it imports at least kernel32.
         let exe = std::env::current_exe().unwrap();
         let dlls = imported_dlls(&std::fs::read(exe).unwrap()).unwrap();
         assert!(dlls.iter().any(|(n, _)| n.eq_ignore_ascii_case("kernel32.dll")), "{dlls:?}");

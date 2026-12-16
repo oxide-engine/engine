@@ -1,6 +1,6 @@
-//! Il documento di un effetto: il modello, il testo del file e i passi di
-//! annulla. Si modifica dai moduli o come testo; ciò che non è salvato è la
-//! bozza del documento, come per gli altri asset di testo.
+//! The document of an effect: the model, the text of the file and the undo
+//! steps. It is edited from the modules or as text; what is not saved is the
+//! draft of the document, as with the other text assets.
 
 use crate::panels::asset_document;
 use oxide_render::effect_model::EffectDef;
@@ -20,15 +20,15 @@ pub struct Document {
     file: PathBuf,
     now: Snapshot,
     saved: Snapshot,
-    /// Perché il testo non è un effetto valido: il modello resta l'ultimo buono.
+    /// Why the text is not a valid effect: the model stays the last good one.
     pub error: Option<String>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
-    /// La bozza che si è lasciata: se sparisce, qualcun altro ha salvato o buttato.
+    /// The draft we left behind: if it disappears, someone else saved or discarded it.
     drafted: bool,
 }
 
-/// I commenti in testa al file: restano anche salvando dai moduli.
+/// The comments at the top of the file: they stay even when saving from the modules.
 fn header(text: &str) -> &str {
     let end = text.split_inclusive('\n').take_while(|line| line.trim_start().starts_with("//") || line.trim().is_empty()).map(str::len).sum();
     &text[..end]
@@ -54,7 +54,7 @@ impl Document {
         &self.now.model
     }
 
-    /// L'effetto com'è nel file.
+    /// The effect as it is in the file.
     pub fn saved(&self) -> &EffectDef {
         &self.saved.model
     }
@@ -75,7 +75,7 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    /// L'inizio di una modifica: un trascinamento intero è un passo solo.
+    /// The start of an edit: a whole drag is a single step.
     pub fn checkpoint(&mut self) {
         self.undo.push(self.now.clone());
         if self.undo.len() > MAX_UNDO {
@@ -84,15 +84,15 @@ impl Document {
         self.redo.clear();
     }
 
-    /// La modifica è finita: se non ha cambiato nulla non lascia un passo.
+    /// The edit is over: if it changed nothing it leaves no step.
     pub fn settle(&mut self) {
         if self.undo.last() == Some(&self.now) {
             self.undo.pop();
         }
     }
 
-    /// Cambia un campo, senza passo di annulla. Un testo non valido si corregge
-    /// prima come testo: qui andrebbe perso.
+    /// Changes a field, without an undo step. An invalid text is fixed first
+    /// as text: here it would be lost.
     pub fn set_live(&mut self, field: &str, value: &Value) -> bool {
         if self.error.is_some() {
             return false;
@@ -101,7 +101,7 @@ impl Document {
         if !model.set(field, value) {
             return false;
         }
-        // Gli intervalli restano ordinati: un estremo spinge l'altro.
+        // Ranges stay ordered: one end pushes the other.
         if let (Some(Value::Vec2(before)), Some(Value::Vec2(mut range))) = (self.now.model.get(field), model.get(field))
             && range[0] > range[1]
         {
@@ -138,13 +138,13 @@ impl Document {
         if model == self.now.model {
             return;
         }
-        // Tornati al file: il suo testo, con i commenti e l'ordine di prima.
+        // Back to the file: its text, with the comments and the order of before.
         self.now.text =
             if model == self.saved.model { self.saved.text.clone() } else { format!("{}{}\n", header(&self.now.text), model.to_ron()) };
         self.now.model = model;
     }
 
-    /// Il testo scritto a mano. Se non è valido il modello resta com'era.
+    /// The hand-written text. If it is not valid the model stays as it was.
     pub fn set_text(&mut self, text: String) {
         match EffectDef::from_ron(&text) {
             Ok(model) => {
@@ -156,7 +156,7 @@ impl Document {
         self.now.text = text;
     }
 
-    /// Un testo intero nuovo, con il suo passo di annulla.
+    /// A whole new text, with its undo step.
     pub fn replace_text(&mut self, text: String) {
         let before = self.now.clone();
         self.set_text(text);
@@ -182,14 +182,14 @@ impl Document {
         true
     }
 
-    /// Torna al file salvato (si può annullare).
+    /// Goes back to the saved file (it can be undone).
     pub fn revert(&mut self) {
         let before = self.now.clone();
         self.restore(self.saved.clone());
         self.record(before);
     }
 
-    /// Un passo di annulla, se qualcosa è cambiato.
+    /// An undo step, if something changed.
     fn record(&mut self, before: Snapshot) {
         if before != self.now {
             self.undo.push(before);
@@ -202,12 +202,12 @@ impl Document {
         self.drafted = false;
     }
 
-    /// Tiene la bozza del documento uguale a ciò che si vede. `true` se il
-    /// pallino delle modifiche è cambiato.
+    /// Keeps the document's draft equal to what is shown. `true` if the
+    /// modified dot changed.
     pub fn sync_draft(&mut self) -> bool {
         let before = asset_document::is_dirty(&self.path);
         if self.drafted && !before {
-            // Salvata o buttata da altri (chiusura, Save All, control API).
+            // Saved or discarded by others (closing, Save All, control API).
             self.drafted = false;
             match std::fs::read_to_string(&self.file) {
                 Ok(disk) if disk == self.now.text => self.saved = self.now.clone(),
@@ -230,8 +230,8 @@ impl Document {
         *self = fresh;
     }
 
-    /// Il file è cambiato fuori da qui (pannello Particles, un altro editor):
-    /// senza modifiche in corso si segue.
+    /// The file changed outside here (Particles panel, another editor):
+    /// with no edits in progress we follow it.
     pub fn follow_file(&mut self) -> bool {
         if self.is_dirty() {
             return false;

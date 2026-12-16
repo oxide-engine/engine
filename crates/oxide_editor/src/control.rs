@@ -1,12 +1,12 @@
-//! Server di controllo esterno: la CLI (`oxide editor …`) e gli agenti AI
-//! pilotano l'editor da qui. Il contratto è in
+//! External control server: the CLI (`oxide editor …`) and the AI agents
+//! drive the editor from here. The contract is in
 //! [`oxide_protocol::editor_control`].
 //!
-//! Un thread accetta le richieste HTTP. Ogni richiesta passa al thread UI come
-//! [`Job`]: lì si legge o si cambia lo stato dell'editor. Il lavoro lento
-//! (chiamate BRP al gioco, catture) torna al thread del server come
-//! [`Step::Offload`], così l'interfaccia non si blocca mai; un eventuale
-//! seguito ([`After`]) torna poi al thread UI per aggiornare lo stato.
+//! A thread accepts the HTTP requests. Every request passes to the UI thread as a
+//! [`Job`]: there the state of the editor is read or changed. Slow work
+//! (BRP calls to the game, captures) returns to the server thread as
+//! [`Step::Offload`], so the interface never blocks; any
+//! follow-up ([`After`]) then returns to the UI thread to update the state.
 
 use crate::brp::BrpClient;
 use crate::log::{Level, LogEntry, Source};
@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::time::Duration;
 
-/// Seguito sul thread UI dopo un lavoro in background riuscito.
+/// Follow-up on the UI thread after a successful background job.
 type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
 
 pub(crate) enum Step {
@@ -50,9 +50,9 @@ enum Job {
     },
 }
 
-/// Quanto aspetta una richiesta che il thread UI la prenda in carico.
+/// How long a request waits for the UI thread to take it on.
 const UI_TIMEOUT: Duration = Duration::from_secs(15);
-/// Ogni quanto il thread UI guarda se ci sono richieste.
+/// How often the UI thread looks for requests.
 const POLL: Duration = Duration::from_millis(10);
 
 pub fn start(cx: &mut App) {
@@ -102,7 +102,7 @@ fn log_editor(level: Level, text: String, cx: &mut App) {
     });
 }
 
-/// Sul thread UI: esegue i job in arrivo.
+/// On the UI thread: runs the incoming jobs.
 fn pump(receiver: Receiver<Job>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
@@ -128,7 +128,7 @@ fn pump(receiver: Receiver<Job>, cx: &mut App) {
     .detach();
 }
 
-// ---- Thread del server ---------------------------------------------------
+// ---- Server thread -------------------------------------------------------
 
 fn serve(server: tiny_http::Server, jobs: Sender<Job>) {
     for mut request in server.incoming_requests() {
@@ -194,8 +194,8 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
 // ---- Thread UI -------------------------------------------------------------
 
 fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
-    // Stato, catture, uscita, progetti e Content Browser: anche senza le
-    // finestre dell'editor (Project Browser aperto).
+    // State, captures, exit, projects and Content Browser: also without the
+    // editor windows (Project Browser open).
     if let Some(result) = crate::toasts::control(method, &params, cx) {
         return result.map(Step::Done);
     }
@@ -213,15 +213,15 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_wave::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
-    // Gli effetti di particelle: i moduli del documento aperto.
+    // Particle effects: the modules of the open document.
     if let Some(result) = crate::control_effect::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
-    // Le string table: i testi di una cartella di `.oxloc`.
+    // String tables: the texts of a `.oxloc` folder.
     if let Some(result) = crate::control_strings::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
-    // I materiali a grafo: il grafo aperto si legge e si modifica da qui.
+    // Graph materials: the open graph is read and edited from here.
     if let Some(result) = crate::control_material::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
@@ -266,8 +266,8 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::PANEL_FLOAT => {
             let panel = panel_param(&params, "panel")?;
-            // Un pannello fuori dal dock (nel cassetto, o chiuso) si stacca
-            // aprendo una finestra nuova.
+            // A panel outside the dock (in the drawer, or closed) is detached
+            // by opening a new window.
             let Some(source) = workspace.read(cx).locate(panel, cx) else {
                 OutputDrawer::global(cx).update(cx, |drawer, cx| drawer.set_open(false, cx));
                 Workspace::float_panel(&workspace, panel, cx);
@@ -320,7 +320,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::WINDOW_DROP => {
             let source = match params.get("window").context("missing \"window\"")? {
-                // Il nome di un pannello indica la finestra che lo contiene.
+                // The name of a panel indicates the window that contains it.
                 Value::String(name) if name != "main" => {
                     let panel = parse_panel(name)?;
                     workspace.read(cx).locate(panel, cx).with_context(|| format!("panel {name} is not open"))?.id
@@ -454,8 +454,8 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let (component_after, component_undo) = (component.clone(), component.clone());
             Ok(Step::Offload {
                 work: Box::new(move || {
-                    // L'annulla lavora sull'intero componente: prima e dopo si
-                    // leggono dal gioco, così vale per qualsiasi percorso.
+                    // Undo works on the whole component: before and after are
+                    // read from the game, so it holds for any path.
                     let before = read_component(&client, entity, &component)?;
                     client.write_field(entity, &component, &path, value)?;
                     let after = read_component(&client, entity, &component_after)?;
@@ -821,7 +821,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             }
             Ok(Step::Offload {
                 work: Box::new(move || client.call(oxide_protocol::cvar::methods::RUN, Some(params))),
-                // Un comando può aver cambiato delle variabili.
+                // A command may have changed some variables.
                 after: Some(Box::new(|_: &Value, cx: &mut App| {
                     crate::cvars::CvarState::global(cx).update(cx, |state, cx| state.refresh(true, cx));
                 })),
@@ -834,13 +834,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let brp = if setting { oxide_protocol::cvar::methods::SET } else { oxide_protocol::cvar::methods::RESET };
             Ok(Step::Offload {
                 work: Box::new(move || client.call(brp, Some(params))),
-                // Il valore di runtime riparte con il gioco come `--set`; uno
-                // salvato sta già in `Saved/cvars.toml`, un reset lo toglie.
+                // The runtime value restarts with the game as `--set`; a saved
+                // one is already in `Saved/cvars.toml`, a reset removes it.
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     let Some(name) = value.get("name").and_then(Value::as_str) else { return };
                     let stored = value.get("value").and_then(Value::as_str).map(str::to_owned).filter(|_| setting && !save);
                     crate::cvars::remember(name, stored, cx);
-                    // Il pannello Console Variables si rilegge subito.
+                    // The Console Variables panel rereads right away.
                     let state = crate::cvars::CvarState::global(cx);
                     state.update(cx, |state, cx| state.refresh(true, cx));
                 })),
@@ -958,7 +958,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 work: Box::new(move || {
                     if has_params {
                         client.call(animation::methods::PREVIEW_SET, Some(params))?;
-                        // Il gioco applica il comando al frame dopo.
+                        // The game applies the command on the next frame.
                         std::thread::sleep(Duration::from_millis(80));
                     }
                     client.call(animation::methods::PREVIEW_FRAME, None)
@@ -1024,7 +1024,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 (methods::DOCUMENT_FOCUS, id) => workspace.update(cx, |workspace, cx| workspace.focus_document(id, cx)),
                 (_, None) => bail!("the scene document cannot be closed, detached or attached"),
                 (methods::DOCUMENT_CLOSE, Some(id)) => {
-                    // Senza finestre da cui chiedere: con modifiche serve save o discard.
+                    // Without windows to ask from: with changes, save or discard is needed.
                     if workspace.read(cx).document_dirty(id) {
                         let key = workspace.read(cx).document(id).map(|doc| doc.key()).unwrap_or_default();
                         if params.get("save").and_then(Value::as_bool) == Some(true) {
@@ -1053,10 +1053,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 }
                 crate::audio_preview::play(&path, open.content_dir().join(&path));
             }
-            // Il Content Browser mostra ■ sul suono che suona.
+            // The Content Browser shows ■ on the sound that is playing.
             let browser = cx.global::<crate::panels::Panels>().content_browser.clone();
             browser.update(cx, |_, cx| cx.notify());
-            // Il thread dell'anteprima risponde in pochi millisecondi.
+            // The preview thread answers in a few milliseconds.
             Ok(Step::Offload {
                 work: Box::new(|| {
                     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -1124,7 +1124,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     }
 }
 
-/// La parte di `editor.status` che riguarda gioco, scena e finestre.
+/// The part of `editor.status` about game, scene and windows.
 pub(crate) fn short_status(cx: &App) -> Value {
     let session = Session::global(cx);
     let s = session.read(cx);
@@ -1169,8 +1169,8 @@ fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Va
         "world.get_components",
         Some(json!({ "entity": entity, "components": [component], "strict": true })),
     )?;
-    // Con `strict: true` il BRP restituisce direttamente la mappa
-    // componente → valore; con `strict: false` la avvolge in `components`.
+    // With `strict: true` the BRP directly returns the component
+    // → value map; with `strict: false` it wraps it in `components`.
     result
         .get(component)
         .or_else(|| result.get("components").and_then(|components| components.get(component)))
@@ -1224,7 +1224,7 @@ fn bounds_json(bounds: Bounds<Pixels>) -> Value {
     })
 }
 
-/// Punto di drop per una zona del pannello `bounds` (coordinate della finestra).
+/// Drop point for a zone of the panel `bounds` (window coordinates).
 fn zone_point(bounds: Bounds<Pixels>, zone: &str) -> Result<gpui::Point<Pixels>> {
     let (fx, fy) = match zone {
         "center" => (0.5, 0.5),
@@ -1240,7 +1240,7 @@ fn zone_point(bounds: Bounds<Pixels>, zone: &str) -> Result<gpui::Point<Pixels>>
     ))
 }
 
-/// `"main"`, l'id di una finestra o il nome di un pannello (la sua finestra).
+/// `"main"`, the id of a window or the name of a panel (its window).
 pub(crate) fn target_hwnd(window: Option<&Value>, cx: &App) -> Result<isize> {
     let workspace = Workspace::global(cx);
     let workspace = workspace.read(cx);
@@ -1283,7 +1283,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         })
 }
 
-/// I documenti: la scena (id 0) e quelli aperti, nell'ordine della barra.
+/// The documents: the scene (id 0) and the open ones, in the order of the bar.
 fn documents_json(cx: &App) -> Value {
     let workspace = workspace::Workspace::global(cx);
     let workspace = workspace.read(cx);
@@ -1311,7 +1311,7 @@ fn documents_json(cx: &App) -> Value {
     Value::Array(out)
 }
 
-/// `id` (0 = scena), oppure `path` di un asset o `panel` di uno strumento.
+/// `id` (0 = scene), or `path` of an asset or `panel` of a tool.
 fn document_param(params: &Value, cx: &App) -> Result<Option<workspace::documents::DocumentId>> {
     let workspace = workspace::Workspace::global(cx);
     let workspace = workspace.read(cx);
@@ -1338,8 +1338,8 @@ fn document_param(params: &Value, cx: &App) -> Result<Option<workspace::document
         .with_context(|| format!("no open document {key:?}; see document.list"))
 }
 
-/// Apre un asset come il doppio click del Content Browser: una scena nel
-/// livello (con modifiche non salvate serve `force`), il resto in un documento.
+/// Opens an asset like a double click in the Content Browser: a scene in the
+/// level (with unsaved changes `force` is needed), the rest in a document.
 fn open_asset_or_scene(path: &str, params: &Value, cx: &mut App) -> Result<()> {
     let kind = {
         let state = crate::project::ProjectState::global(cx).read(cx);
@@ -1348,7 +1348,7 @@ fn open_asset_or_scene(path: &str, params: &Value, cx: &mut App) -> Result<()> {
     };
     let workspace = workspace::Workspace::global(cx);
     if kind == oxide_project::AssetKind::Scene {
-        // Senza finestre da cui chiedere: con modifiche non salvate serve force.
+        // Without windows to ask from: with unsaved changes force is needed.
         let session = Session::global(cx);
         let force = params.get("force").and_then(Value::as_bool) == Some(true);
         if session.read(cx).has_unsaved_changes() && !force {
@@ -1367,7 +1367,7 @@ fn panel_param(params: &Value, key: &str) -> Result<PanelKind> {
     parse_panel(str_param(params, key)?)
 }
 
-/// Una lista di id (`[1, 2]`); vuota se manca.
+/// A list of ids (`[1, 2]`); empty if missing.
 fn ids_param(params: &Value, key: &str) -> Vec<u64> {
     params.get(key).and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_u64).collect()).unwrap_or_default()
 }
@@ -1376,7 +1376,7 @@ fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str> {
     params.get(key).and_then(Value::as_str).with_context(|| format!("missing string parameter {key:?}"))
 }
 
-/// `entities` dai parametri, o la selezione se mancano.
+/// `entities` from the parameters, or the selection if missing.
 fn entities_param(params: &Value, cx: &App) -> Result<Vec<u64>> {
     match params.get("entities") {
         Some(Value::Array(items)) => items.iter().map(|item| item.as_u64().context("entities must be ids")).collect(),

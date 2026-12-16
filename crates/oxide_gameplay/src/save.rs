@@ -1,20 +1,20 @@
-//! Salvataggi: componenti e risorse `Reflect` in slot su disco.
+//! Saves: `Reflect` components and resources in slots on disk.
 //!
-//! - Si salvano le entità con [`Saveable`]. L'identità è `Saveable::id`, o
-//!   il `Name` se l'id è vuoto: al caricamento un'entità salvata ritrova
-//!   quella con lo stesso id; se non c'è più viene ricreata.
-//! - Di ogni entità si salvano i componenti che [`SavePolicy`] accetta: di
-//!   default quelli del gioco (crate fuori dall'engine) più `Transform`,
-//!   `Visibility` e lo stato dell'AI e della partita di questo crate. Le
-//!   risorse con lo stesso criterio.
-//! - Il file è JSON con un'intestazione: formato, versione del formato di
-//!   Oxide e versione dei dati del gioco ([`SaveSettings::data_version`]).
-//!   Un salvataggio più vecchio passa per le [`SaveMigrations`] del gioco
-//!   prima di essere applicato; uno più nuovo viene rifiutato.
-//! - La cattura dello stato è sul thread principale (serve il mondo), ma
-//!   codifica, scrittura (atomica), lettura, decodifica e migrazioni girano
-//!   nel pool di IO. I risultati arrivano come messaggi [`SaveFinished`] e
-//!   [`LoadFinished`] e sono anche in [`SaveStatus`].
+//! - Entities with [`Saveable`] are saved. The identity is `Saveable::id`, or
+//!   the `Name` if the id is empty: on loading a saved entity finds
+//!   the one with the same id; if it no longer exists it is recreated.
+//! - For each entity the components that [`SavePolicy`] accepts are saved: by
+//!   default those of the game (crates outside the engine) plus `Transform`,
+//!   `Visibility` and the AI and match state of this crate. Resources
+//!   with the same criterion.
+//! - The file is JSON with a header: format, Oxide's format version
+//!   and the game's data version ([`SaveSettings::data_version`]).
+//!   An older save goes through the game's [`SaveMigrations`]
+//!   before being applied; a newer one is rejected.
+//! - Capturing the state is on the main thread (the world is needed), but
+//!   encoding, writing (atomic), reading, decoding and migrations run
+//!   in the IO pool. Results arrive as [`SaveFinished`] and
+//!   [`LoadFinished`] messages and are also in [`SaveStatus`].
 //!
 //! ```ignore
 //! fn quick_save(keys: Res<ButtonInput<KeyCode>>, mut save: MessageWriter<SaveRequest>) {
@@ -37,16 +37,16 @@ use serde::de::DeserializeSeed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Versione del formato del file (l'involucro). I dati del gioco hanno la
-/// loro versione, [`SaveSettings::data_version`].
+/// Version of the file format (the envelope). The game's data has its
+/// own version, [`SaveSettings::data_version`].
 pub const SAVE_FORMAT_VERSION: u32 = 1;
 const SAVE_FORMAT: &str = "oxide-save";
 
-/// Un'entità da salvare.
+/// An entity to save.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct Saveable {
-    /// Identità stabile nel salvataggio; vuota = il `Name` dell'entità.
+    /// Stable identity in the save; empty = the entity's `Name`.
     pub id: String,
 }
 
@@ -56,16 +56,16 @@ impl Saveable {
     }
 }
 
-/// Dove e come si salva.
+/// Where and how to save.
 #[derive(Resource, Clone, Debug)]
 pub struct SaveSettings {
-    /// Cartella degli slot (`<slot>.json`).
+    /// Folder of the slots (`<slot>.json`).
     pub directory: PathBuf,
-    /// Versione dei dati del gioco: va aumentata quando cambiano i componenti
-    /// salvati in modo incompatibile, insieme a una migrazione.
+    /// Version of the game's data: it must be raised when the saved components
+    /// change in an incompatible way, together with a migration.
     pub data_version: u32,
-    /// Al caricamento, distrugge le entità `Saveable` che il salvataggio non
-    /// contiene (per esempio un nemico creato dopo il salvataggio).
+    /// On loading, destroys the `Saveable` entities that the save does not
+    /// contain (for example an enemy created after the save).
     pub despawn_missing: bool,
 }
 
@@ -75,15 +75,15 @@ impl Default for SaveSettings {
     }
 }
 
-/// Quali tipi finiscono nei salvataggi (stesso criterio della policy
-/// dell'hot-restart di `oxide_runtime`).
+/// Which types end up in saves (same criterion as the
+/// hot-restart policy of `oxide_runtime`).
 #[derive(Resource, Clone, Debug)]
 pub struct SavePolicy {
-    /// Tipi dell'engine da salvare comunque.
+    /// Engine types to save anyway.
     pub include: HashSet<String>,
-    /// Tipi da non salvare mai.
+    /// Types never to save.
     pub exclude: HashSet<String>,
-    /// Prefissi dei type path considerati "engine".
+    /// Prefixes of the type paths considered "engine".
     pub engine_prefixes: Vec<String>,
 }
 
@@ -125,9 +125,9 @@ impl SavePolicy {
 
 type Migration = std::sync::Arc<dyn Fn(&mut SaveFile) + Send + Sync>;
 
-/// Migrazioni dei dati del gioco: `(da_versione, funzione)`. Una migrazione
-/// porta i dati da `da_versione` a `da_versione + 1`; girano in fila nel
-/// thread di IO.
+/// Migrations of the game's data: `(from_version, function)`. A migration
+/// takes the data from `from_version` to `from_version + 1`; they run in sequence in the
+/// IO thread.
 #[derive(Resource, Default)]
 pub struct SaveMigrations(Vec<(u32, Migration)>);
 
@@ -139,30 +139,30 @@ impl SaveMigrations {
     }
 }
 
-/// Il contenuto di un file di salvataggio.
+/// The content of a save file.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SaveFile {
     pub format: String,
     pub format_version: u32,
     pub data_version: u32,
     pub slot: String,
-    /// Secondi dal 1/1/1970 (UTC).
+    /// Seconds since 1/1/1970 (UTC).
     pub saved_at: u64,
-    /// Etichetta libera per i menu ("Level 2 - 3 coins").
+    /// Free label for menus ("Level 2 - 3 coins").
     pub label: String,
     pub entities: Vec<SavedEntity>,
-    /// type path → valore.
+    /// type path → value.
     pub resources: BTreeMap<String, Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct SavedEntity {
     pub id: String,
-    /// type path → valore.
+    /// type path → value.
     pub components: BTreeMap<String, Value>,
 }
 
-/// Riassunto di uno slot, per i menu e per BRP.
+/// Summary of a slot, for menus and BRP.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Reflect)]
 pub struct SlotInfo {
     pub slot: String,
@@ -173,13 +173,13 @@ pub struct SlotInfo {
     pub bytes: u64,
 }
 
-/// Richieste al sistema di salvataggio.
+/// Requests to the save system.
 #[derive(Message, Clone, Debug, PartialEq)]
 pub enum SaveRequest {
     Save { slot: String, label: String },
     Load { slot: String },
     Delete { slot: String },
-    /// Rilegge l'elenco degli slot in [`SaveStatus::slots`].
+    /// Rereads the list of slots into [`SaveStatus::slots`].
     RefreshSlots,
 }
 
@@ -193,38 +193,38 @@ impl SaveRequest {
     }
 }
 
-/// Un salvataggio è stato scritto (o no).
+/// A save was written (or not).
 #[derive(Message, Event, Clone, Debug, PartialEq)]
 pub struct SaveFinished {
     pub slot: String,
     pub result: Result<SlotInfo, String>,
 }
 
-/// Un salvataggio è stato caricato e applicato (o no).
+/// A save was loaded and applied (or not).
 #[derive(Message, Event, Clone, Debug, PartialEq)]
 pub struct LoadFinished {
     pub slot: String,
     pub result: Result<LoadReport, String>,
 }
 
-/// Cosa ha fatto un caricamento.
+/// What a load did.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Reflect)]
 pub struct LoadReport {
     pub matched: usize,
     pub spawned: usize,
     pub despawned: usize,
     pub values: usize,
-    /// Valori non applicati, con il motivo.
+    /// Values not applied, with the reason.
     pub skipped: Vec<String>,
-    /// Migrazioni applicate (da quale versione).
+    /// Migrations applied (from which version).
     pub migrated_from: Option<u32>,
 }
 
-/// Stato del sistema di salvataggio, leggibile da UI, inspector e BRP.
+/// State of the save system, readable from the UI, inspector and BRP.
 #[derive(Resource, Reflect, Clone, Debug, Default)]
 #[reflect(Resource, Default)]
 pub struct SaveStatus {
-    /// Operazioni in corso nel thread di IO.
+    /// Operations in progress in the IO thread.
     pub pending: usize,
     pub slots: Vec<SlotInfo>,
     pub last_message: String,
@@ -252,7 +252,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(Last, (start_requests, finish_tasks).chain());
 }
 
-/// Cattura lo stato da salvare (thread principale).
+/// Captures the state to save (main thread).
 pub fn capture(world: &mut World, slot: &str, label: &str) -> SaveFile {
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
@@ -341,7 +341,7 @@ fn deserialize(registry: &TypeRegistry, type_path: &str, value: &Value) -> Resul
         .map_err(|err| format!("{type_path}: {err}"))
 }
 
-/// Applica un salvataggio al mondo (thread principale).
+/// Applies a save to the world (main thread).
 pub fn apply(world: &mut World, file: &SaveFile) -> LoadReport {
     let mut report = LoadReport::default();
     let despawn_missing = world.resource::<SaveSettings>().despawn_missing;
@@ -410,8 +410,8 @@ pub fn apply(world: &mut World, file: &SaveFile) -> LoadReport {
     report
 }
 
-/// Scrive un file in modo atomico: prima un file temporaneo accanto, poi la
-/// rinomina. Un crash a metà lascia il file vecchio intatto.
+/// Writes a file atomically: first a temporary file next to it, then the
+/// rename. A crash halfway leaves the old file intact.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -440,7 +440,7 @@ fn summary(file: &SaveFile, bytes: u64) -> SlotInfo {
     }
 }
 
-/// Legge, verifica e migra un salvataggio (thread di IO).
+/// Reads, verifies and migrates a save (IO thread).
 fn read_save(path: &Path, current: u32, migrations: &[(u32, Migration)]) -> Result<(SaveFile, Option<u32>), String> {
     let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
     let mut file: SaveFile = serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?;
@@ -624,7 +624,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, TransformPlugin)).add_plugins(plugin);
         app.register_type::<Health>().register_type::<Coins>().register_type::<Saveable>();
         app.insert_resource(SaveSettings { directory: directory.to_owned(), ..default() });
-        // I tipi di prova vivono in `oxide_gameplay::`: li si tratta da gioco.
+        // The test types live in `oxide_gameplay::`: they are treated as game types.
         app.world_mut().resource_mut::<SavePolicy>().engine_prefixes.retain(|p| p != "oxide_");
         app.world_mut().resource_mut::<SavePolicy>().exclude::<Saveable>();
         app.init_resource::<Coins>();

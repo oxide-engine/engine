@@ -1,6 +1,6 @@
-//! Integrazione di Tarsia (`.ox`) in `oxide_runtime`: registra `TarsiaPlugin`,
-//! carica automaticamente gli script da `Content/` all'avvio ed espone i metodi BRP
-//! `oxide.tarsia.reload`, `oxide.tarsia.rewind` e `oxide.tarsia.inspect`.
+//! Integration of Tarsia (`.ox`) in `oxide_runtime`: registers `TarsiaPlugin`,
+//! automatically loads the scripts from `Content/` at startup and exposes the BRP methods
+//! `oxide.tarsia.reload`, `oxide.tarsia.rewind` and `oxide.tarsia.inspect`.
 
 use std::collections::HashSet;
 use std::sync::Arc;

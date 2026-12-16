@@ -1,6 +1,6 @@
-//! Lettura e scrittura delle curve delle `AnimationClip` di Bevy: campionare
-//! traslazione e rotazione di un osso (root motion, retarget, clip additive)
-//! e costruire clip nuove da campioni.
+//! Reading and writing the curves of Bevy's `AnimationClip`s: sampling
+//! translation and rotation of a bone (root motion, retarget, additive clips)
+//! and building new clips from samples.
 
 use bevy::animation::animation_curves::{AnimatableCurve, AnimatedField};
 use bevy::animation::{AnimationClip, AnimationTargetId, VariableCurve};
@@ -10,7 +10,7 @@ use oxide_axes::ground;
 
 type Field<T> = AnimatedField<Transform, T, fn(&mut Transform) -> &mut T>;
 
-/// Le proprietà di `Transform` animate dalle clip glTF.
+/// The `Transform` properties animated by glTF clips.
 pub struct TransformFields {
     pub translation: Field<Vec3>,
     pub rotation: Field<Quat>,
@@ -49,7 +49,7 @@ impl TransformFields {
         }
     }
 
-    /// La curva di un canale di un osso, se la clip lo anima.
+    /// The curve of a channel of a bone, if the clip animates it.
     pub fn find<'a>(&self, clip: &'a AnimationClip, target: AnimationTargetId, channel: Channel) -> Option<&'a VariableCurve> {
         clip.curves_for_target(target)?.iter().find(|c| self.channel(c) == Some(channel))
     }
@@ -67,7 +67,7 @@ impl TransformFields {
     }
 }
 
-/// Una curva costante vuole almeno due campioni a tempi diversi.
+/// A constant curve needs at least two samples at different times.
 fn dedup<T: Clone>(mut samples: Vec<(f32, T)>) -> Vec<(f32, T)> {
     samples.dedup_by(|b, a| (b.0 - a.0).abs() < 1e-6);
     if samples.len() == 1 {
@@ -85,8 +85,8 @@ pub fn sample_quat(curve: &VariableCurve, t: f32) -> Option<Quat> {
     curve.0.sample_clamped(t).downcast::<Quat>().ok().map(|v| v.normalize())
 }
 
-/// La posa locale di un osso al tempo `t`: i canali che la clip non anima
-/// restano quelli di riposo.
+/// The local pose of a bone at time `t`: the channels the clip does not animate
+/// stay at their rest value.
 pub fn sample_local(fields: &TransformFields, clip: &AnimationClip, target: AnimationTargetId, rest: Transform, t: f32) -> Transform {
     let Some(curves) = clip.curves_for_target(target) else { return rest };
     let mut out = rest;
@@ -101,17 +101,17 @@ pub fn sample_local(fields: &TransformFields, clip: &AnimationClip, target: Anim
     out
 }
 
-/// I tempi dei campioni di una clip ricampionata a `fps`, ultimo compreso.
+/// The times of the samples of a clip resampled at `fps`, last included.
 pub fn sample_times(duration: f32, fps: f32) -> Vec<f32> {
     let frames = (duration * fps).ceil().max(1.0) as usize;
     (0..=frames).map(|i| (i as f32 / fps).min(duration)).collect()
 }
 
-/// La traccia dell'osso radice di una clip, per il root motion.
+/// The root bone track of a clip, for root motion.
 #[derive(Clone, Debug, Default)]
 pub struct RootTrack {
     pub fps: f32,
-    /// Posizione nello spazio del genitore dell'osso.
+    /// Position in the space of the bone's parent.
     pub translation: Vec<Vec3>,
     /// Rotation around Z from the rest pose (radians, unrolled).
     pub yaw: Vec<f32>,
@@ -131,7 +131,7 @@ impl RootTrack {
             let local = sample_local(fields, clip, target, rest, t);
             translation.push(local.translation);
             let mut y = yaw_of(local.rotation * rest.rotation.inverse());
-            // Srotolata: niente salti di 2π fra un campione e l'altro.
+            // Unwrapped: no 2π jumps between one sample and the next.
             if let Some(p) = previous {
                 while y - p > std::f32::consts::PI {
                     y -= std::f32::consts::TAU;
@@ -157,8 +157,8 @@ impl RootTrack {
         (self.translation[i].lerp(self.translation[j], f), self.yaw[i] + (self.yaw[j] - self.yaw[i]) * f)
     }
 
-    /// Spostamento (orizzontale, nello spazio del genitore) e rotazione da `prev`
-    /// a `time`, con `wraps` giri completi in mezzo.
+    /// Displacement (horizontal, in the parent's space) and rotation from `prev`
+    /// to `time`, with `wraps` full loops in between.
     pub fn delta(&self, prev: f32, time: f32, wraps: u32) -> (Vec3, f32) {
         let (p0, y0) = self.at(prev);
         let (p1, y1) = self.at(time);
@@ -173,7 +173,7 @@ impl RootTrack {
         (d.with_z(0.0), dy)
     }
 
-    /// Distanza orizzontale percorsa in un ciclo.
+    /// Horizontal distance covered in one cycle.
     pub fn distance(&self) -> f32 {
         let (Some(a), Some(b)) = (self.translation.first(), self.translation.last()) else { return 0.0 };
         ground(*b - *a).length()
@@ -203,7 +203,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn traccia_e_delta_con_giro() {
+    fn track_and_delta_with_loop() {
         let fields = TransformFields::default();
         let target = AnimationTargetId::from_name(&Name::new("root"));
         let mut clip = AnimationClip::default();
@@ -216,13 +216,13 @@ mod tests {
         assert!((track.distance() - 2.0).abs() < 1e-4);
         let (d, yaw) = track.delta(0.25, 0.75, 0);
         assert!((d.x - 1.0).abs() < 1e-3 && d.z == 0.0 && (yaw - 0.5).abs() < 1e-3, "{d} {yaw}");
-        // Da 0,9 a 0,1 passando dalla fine: 0,2 di ciclo.
+        // From 0.9 to 0.1 going through the end: 0.2 of a cycle.
         let (d, _) = track.delta(0.9, 0.1, 1);
         assert!((d.x - 0.4).abs() < 1e-3, "{d}");
     }
 
     #[test]
-    fn yaw_e_strip() {
+    fn yaw_and_strip() {
         let rest = Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2);
         let q = Quat::from_rotation_z(0.7) * rest;
         assert!((yaw_of(q * rest.inverse()) - 0.7).abs() < 1e-5);

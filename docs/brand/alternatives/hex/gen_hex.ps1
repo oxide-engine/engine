@@ -1,8 +1,8 @@
-# Genera i comandi VectorCraft per il logo di OxideEngine: dado esagonale
-# sfaccettato con foro tondo (la "O") e un taglio diagonale in alto a destra.
-# Concept da Grok Imagine, ricostruito in vettoriale con i Pathfinder di VectorCraft.
+# Generates the VectorCraft commands for the OxideEngine logo: a faceted hexagonal
+# nut with a round hole (the "O") and a diagonal cut at the top right.
+# Concept from Grok Imagine, rebuilt as vectors with VectorCraft's Pathfinder.
 #
-# Uso (segno trasparente, poi icona con fondo scuro arrotondato):
+# Usage (transparent mark, then icon on a rounded dark background):
 #   .\gen_logo.ps1 -Out mark.jsonl
 #   vectorcraft-cli run --commands mark.jsonl --export oxide-mark.svg --export oxide-mark.vectorcraft
 #   .\gen_logo.ps1 -Out icon.jsonl -Background
@@ -11,10 +11,10 @@ param([string]$Out, [switch]$Background)
 
 $inv = [Globalization.CultureInfo]::InvariantCulture
 $cx = 256.0; $cy = 256.0
-$hexR = if ($Background) { 184.0 } else { 232.0 }   # raggio dell'esagono
-$holeR = $hexR * 0.39                                    # raggio del foro
-$gap = $hexR * 0.075                                 # larghezza del taglio
-# Toni per faccia, luce da in alto a sinistra (0 = in alto a destra, in senso orario).
+$hexR = if ($Background) { 184.0 } else { 232.0 }   # radius of the hexagon
+$holeR = $hexR * 0.39                                    # radius of the hole
+$gap = $hexR * 0.075                                 # width of the cut
+# Tone per face, light from the top left (0 = top right, clockwise).
 $tones = '#D9561E', '#A83C14', '#8A3011', '#B5451A', '#C94E1C', '#EE6A2C'
 
 $lines = New-Object System.Collections.Generic.List[string]
@@ -29,7 +29,7 @@ if ($Background) {
     Add 'paint.setStroke' @{ ids = @("`$$i.id"); none = $true }
 }
 
-# Centro del taglio: a metà tra foro e bordo, nella direzione -60° (in alto a destra).
+# Centre of the cut: halfway between hole and edge, in the -60° direction (top right).
 $a = -60.0 * [math]::PI / 180
 $d = ($holeR + $hexR) / 2
 $sx = $cx + $d * [math]::Cos($a); $sy = $cy + $d * [math]::Sin($a)

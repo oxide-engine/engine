@@ -1,4 +1,4 @@
-//! Scala della UI (DPI e risoluzione) e UI agganciata a entità del mondo.
+//! UI scale (DPI and resolution) and UI attached to world entities.
 
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
@@ -7,23 +7,23 @@ use bevy::window::PrimaryWindow;
 use crate::root::{UiRoot, UiRootState};
 use crate::settings::GameSettings;
 
-/// Come la UI segue la risoluzione.
+/// How the UI follows the resolution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub enum ScaleMode {
-    /// Pixel logici: la UI segue solo i DPI del sistema.
+    /// Logical pixels: the UI only follows the system's DPI.
     None,
-    /// Segue l'altezza della finestra rispetto a `reference`.
+    /// Follows the window height relative to `reference`.
     MatchHeight,
-    /// Segue la larghezza.
+    /// Follows the width.
     MatchWidth,
-    /// Il minore dei due rapporti: tutto quello progettato per `reference` ci sta.
+    /// The smaller of the two ratios: everything designed for `reference` fits.
     #[default]
     Fit,
 }
 
-/// Scala della UI: i documenti si scrivono per una risoluzione di
-/// riferimento (1920 × 1080) e si ingrandiscono o rimpiccioliscono con la
-/// finestra, indipendentemente dai DPI. Il giocatore la moltiplica con
+/// UI scale: documents are written for a reference resolution
+/// (1920 × 1080) and grow or shrink with the
+/// window, independently of DPI. The player multiplies it with
 /// `GameSettings.video.ui_scale`.
 #[derive(Resource, Clone, Debug, Reflect)]
 #[reflect(Resource)]
@@ -32,9 +32,9 @@ pub struct UiScaling {
     pub reference: Vec2,
     pub min: f32,
     pub max: f32,
-    /// Finestra simulata (anteprima dell'editor): `(dimensione simulata,
-    /// riquadro reale in pixel fisici)`. La scala vale come se la finestra
-    /// avesse la dimensione simulata.
+    /// Simulated window (editor preview): `(simulated size,
+    /// real frame in physical pixels)`. The scale applies as if the window
+    /// had the simulated size.
     #[reflect(ignore)]
     pub simulate: Option<(Vec2, Vec2)>,
 }
@@ -46,7 +46,7 @@ impl Default for UiScaling {
 }
 
 impl UiScaling {
-    /// Pixel fisici per unità di layout con una finestra di `size` pixel fisici.
+    /// Physical pixels per layout unit with a window of `size` physical pixels.
     pub fn physical_scale(&self, size: Vec2, dpi: f32) -> f32 {
         let ratio = size / self.reference.max(Vec2::ONE);
         let scale = match self.mode {
@@ -59,16 +59,16 @@ impl UiScaling {
     }
 }
 
-/// Mette la UI di una radice sopra un punto del mondo (barre della vita, nomi).
-/// Va sulla stessa entità di [`UiRoot`]; la posizione è quella dell'entità
-/// (o del suo antenato con `GlobalTransform`) più `offset`.
+/// Puts a root's UI above a point in the world (health bars, names).
+/// It goes on the same entity as [`UiRoot`]; the position is that of the entity
+/// (or of its ancestor with `GlobalTransform`) plus `offset`.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, Clone)]
 pub struct UiWorldAnchor {
     pub offset: Vec3,
-    /// Oltre questa distanza dalla camera la UI sparisce (0: sempre visibile).
+    /// Beyond this distance from the camera the UI disappears (0: always visible).
     pub max_distance: f32,
-    /// Rimpicciolisce con la distanza: scala 1 a `reference_distance`.
+    /// Shrinks with distance: scale 1 at `reference_distance`.
     pub scale_with_distance: bool,
     pub reference_distance: f32,
 }
@@ -79,7 +79,7 @@ impl Default for UiWorldAnchor {
     }
 }
 
-/// Radici nascoste perché il loro punto è fuori vista.
+/// Roots hidden because their point is out of view.
 #[derive(Component, Default)]
 pub struct UiOffscreen(pub bool);
 
@@ -108,7 +108,7 @@ fn update_scale(
     let physical = Vec2::new(window.physical_width() as f32, window.physical_height() as f32);
     let user = settings.video.ui_scale.clamp(0.5, 2.0);
     let physical_scale = match scaling.simulate {
-        // Il riquadro reale mostra la finestra simulata rimpicciolita.
+        // The real frame shows the simulated window shrunk.
         Some((simulated, frame)) => scaling.physical_scale(simulated, dpi) * (frame.y / simulated.y.max(1.0)),
         None => scaling.physical_scale(physical, dpi),
     };
@@ -118,7 +118,7 @@ fn update_scale(
     }
 }
 
-/// Le radici agganciate seguono il loro punto sullo schermo.
+/// The attached roots follow their point on the screen.
 fn place_anchored(
     roots: Query<(Entity, &UiRoot, &UiWorldAnchor, &UiRootState)>,
     transforms: Query<&GlobalTransform>,
@@ -159,7 +159,7 @@ fn place_anchored(
         let size = computed.size * computed.inverse_scale_factor;
         let s = scale.0.max(0.01);
         let factor = if anchor.scale_with_distance { (anchor.reference_distance / distance.max(0.01)).clamp(0.25, 2.0) } else { 1.0 };
-        // In basso al centro sul punto.
+        // At the bottom centre on the point.
         let x = point.x / s - size.x * 0.5;
         let y = point.y / s - size.y;
         let translation = Val2::px(x, y);

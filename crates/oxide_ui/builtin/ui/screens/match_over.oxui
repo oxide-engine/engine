@@ -1,4 +1,4 @@
-// Fine partita standard (Oxide): si apre entrando in GameState::MatchOver.
+// Standard match over (Oxide): opens on entering GameState::MatchOver.
 (
     on_back: [ToMenu],
     root: (

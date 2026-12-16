@@ -1,25 +1,25 @@
-//! Streaming delle pagine in GPU (spec §5).
+//! Streaming of the pages to the GPU (spec §5).
 //!
-//! - Il buffer delle pagine ha una regione per le pagine radice (sempre
-//!   residenti) e un pool di slot da 128 KiB per le altre.
-//! - La GPU, traversando la gerarchia, chiede le pagine che le mancano (con la
-//!   priorità dell'errore che voleva raffinare) e marca col numero del frame
-//!   quelle che ha usato. La CPU legge entrambe le cose qualche frame dopo
-//!   senza bloccare.
-//! - Ogni frame si scelgono le pagine richieste dalla più urgente, con le loro
-//!   dipendenze (i genitori); a ognuna si riserva uno slot e la si legge su un
-//!   thread di I/O ([`Loader`]), senza fermare il render. Se il pool è pieno
-//!   si libera la pagina usata meno di recente fra quelle non usate
-//!   nell'ultimo frame e senza figli residenti o in lettura.
-//! - Una pagina letta si installa (dati nel pool, voce nella tabella) solo
-//!   quando le sue dipendenze sono residenti: i genitori restano sempre prima
-//!   dei figli anche se le letture finiscono in ordine sparso.
-//! - Prefetch: le richieste con priorità negativa (la GPU le fa per le pagine
-//!   che servirebbero avvicinandosi, vedi `cull.wesl`) usano solo slot liberi
-//!   e non liberano mai altre pagine.
-//! - Dopo ogni cambiamento si aggiornano la tabella delle pagine e i bit di
-//!   disponibilità dei gruppi ([`residency::available_groups`]): sono i
-//!   "fix-up" della spec, ricalcolati invece che applicati a pezzi.
+//! - The page buffer has a region for the root pages (always
+//!   resident) and a pool of 128 KiB slots for the others.
+//! - The GPU, traversing the hierarchy, asks for the pages it lacks (with the
+//!   priority of the error it wanted to refine) and marks with the frame number
+//!   those it used. The CPU reads both a few frames later
+//!   without blocking.
+//! - Every frame the requested pages are chosen starting from the most urgent, with their
+//!   dependencies (the parents); a slot is reserved for each and it is read on an
+//!   I/O thread ([`Loader`]), without stopping the render. If the pool is full
+//!   the least recently used page is freed among those not used
+//!   in the last frame and without resident or in-flight children.
+//! - A page that has been read is installed (data in the pool, entry in the table) only
+//!   when its dependencies are resident: the parents always stay before
+//!   the children even if the reads finish out of order.
+//! - Prefetch: requests with negative priority (the GPU makes them for the pages
+//!   that would be needed when getting closer, see `cull.wesl`) only use free slots
+//!   and never free other pages.
+//! - After every change the page table and the availability bits of the
+//!   groups ([`residency::available_groups`]) are updated: these are the
+//!   spec's "fix-ups", recomputed instead of applied piecemeal.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -30,16 +30,16 @@ use super::core::format::{MeshData, NONE, PAGE_BYTES};
 use super::core::residency;
 
 pub(crate) const PAGE_WORDS: u32 = (PAGE_BYTES / 4) as u32;
-/// Richieste lette per frame (come `REQUEST_CAPACITY` in `cull.wesl`).
+/// Requests read per frame (like `REQUEST_CAPACITY` in `cull.wesl`).
 pub(crate) const REQUEST_CAPACITY: u32 = 16384;
-/// Al più tante pagine installate per frame (16 MiB di upload).
+/// At most this many pages installed per frame (16 MiB of upload).
 const INSTALLS_PER_FRAME: usize = 128;
-/// Al più tante pagine in lettura insieme (64 MiB).
+/// At most this many pages being read at once (64 MiB).
 const MAX_IN_FLIGHT: usize = 512;
-/// Thread di I/O: le letture sono a intervalli di un file, poche alla volta bastano.
+/// I/O threads: the reads are ranges of one file, a few at a time are enough.
 const IO_THREADS: usize = 2;
 
-/// Una pagina letta: (mesh, pagina, parole o errore).
+/// A page that has been read: (mesh, page, words or error).
 type ReadResult = (u32, u32, std::io::Result<Vec<u32>>);
 
 pub(crate) struct ReadJob {
@@ -49,11 +49,11 @@ pub(crate) struct ReadJob {
     index: u32,
 }
 
-/// Chi legge le pagine: subito nel thread del render (test, confronti) o su
-/// thread di I/O, con i risultati raccolti al frame dopo.
+/// Who reads the pages: immediately on the render thread (tests, comparisons) or on
+/// I/O threads, with the results collected at the next frame.
 pub(crate) enum Loader {
     Sync,
-    /// `results` in un `Mutex` solo perché le risorse di Bevy devono essere `Sync`.
+    /// `results` in a `Mutex` only because Bevy resources must be `Sync`.
     Threads { jobs: Sender<ReadJob>, results: Mutex<Receiver<ReadResult>> },
 }
 
@@ -65,7 +65,7 @@ impl Loader {
         for k in 0..IO_THREADS {
             let job_receiver = job_receiver.clone();
             let result_sender = result_sender.clone();
-            // I thread finiscono quando lo `Streaming` (e con lui `jobs`) sparisce.
+            // The threads end when the `Streaming` (and with it `jobs`) goes away.
             let spawned = std::thread::Builder::new().name(format!("facet-io-{k}")).spawn(move || {
                 loop {
                     let job = job_receiver.lock().map_err(|_| ()).and_then(|r| r.recv().map_err(|_| ()));
@@ -84,26 +84,26 @@ impl Loader {
     }
 }
 
-/// Una mesh vista dallo streaming.
+/// A mesh as seen by the streaming.
 pub(crate) struct MeshResidency {
     pub(crate) data: Arc<MeshData>,
     asset: FacetAsset,
     index: u32,
-    /// Prima voce della mesh nella tabella delle pagine (e nell'uso).
+    /// First entry of the mesh in the page table (and in the usage).
     pub(crate) page_table: u32,
-    /// Prima parola della mesh nei bit dei gruppi.
+    /// First word of the mesh in the group bits.
     pub(crate) group_bits: u32,
     pub(crate) resident: Vec<bool>,
-    /// In lettura: lo slot è già riservato, la pagina non è ancora residente.
+    /// Being read: the slot is already reserved, the page is not resident yet.
     loading: Vec<bool>,
     slot: Vec<u32>,
     last_used: Vec<u32>,
-    /// Pagine che dipendono da questa (contengono figli dei suoi cluster).
+    /// Pages that depend on this one (they contain children of its clusters).
     dependents: Vec<Vec<u32>>,
     dirty: bool,
 }
 
-/// Numeri dello streaming.
+/// Streaming numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StreamingStats {
     pub pool_slots: u32,
@@ -111,48 +111,48 @@ pub struct StreamingStats {
     pub requested: u32,
     pub installed: u32,
     pub evicted: u32,
-    /// Richieste rimaste fuori perché il pool è pieno di pagine in uso.
+    /// Requests left out because the pool is full of pages in use.
     pub starved: u32,
-    /// Pagine in lettura sui thread di I/O.
+    /// Pages being read on the I/O threads.
     pub loading: u32,
-    /// Richieste di prefetch in questo frame, e quante sono partite.
+    /// Prefetch requests in this frame, and how many were started.
     pub prefetch_requested: u32,
     pub prefetched: u32,
 }
 
 pub(crate) struct Streaming {
     pub(crate) meshes: Vec<MeshResidency>,
-    /// Parole della regione delle pagine radice: il pool comincia lì.
+    /// Words of the root pages region: the pool starts there.
     root_words: u32,
     owner: Vec<Option<(u32, u32)>>,
     free: Vec<u32>,
-    /// Tabella delle pagine (parola d'inizio o [`NONE`]) per tutte le mesh.
+    /// Page table (start word or [`NONE`]) for all the meshes.
     pub(crate) page_table: Vec<u32>,
     pub(crate) group_bits: Vec<u32>,
-    /// Frame più recente visto nell'uso delle pagine.
+    /// Most recent frame seen in the page usage.
     now: u32,
     pub(crate) stats: StreamingStats,
     loader: Loader,
-    /// Pagine lette che aspettano le loro dipendenze (ordinate: installazione
-    /// deterministica).
+    /// Pages read that are waiting for their dependencies (sorted: deterministic
+    /// installation).
     arrived: BTreeMap<(u32, u32), Vec<u32>>,
     in_flight: usize,
-    /// Scritture da fare nel pool, pronte per [`Self::take_uploads`].
+    /// Writes to do in the pool, ready for [`Self::take_uploads`].
     uploads: Vec<(u32, Vec<u32>)>,
-    /// Tabella delle pagine e bit dei gruppi cambiati dall'ultimo [`Self::take_changed`].
+    /// Page table and group bits changed since the last [`Self::take_changed`].
     changed: bool,
-    /// Tempo peggiore dello streaming nel thread del render dall'ultimo log.
+    /// Worst streaming time on the render thread since the last log.
     pub(crate) worst_frame: std::time::Duration,
-    /// Somma delle richieste vere di tutti i frame: pagine che servivano già
-    /// e mancavano (il prefetch le fa calare).
+    /// Sum of the real requests of all the frames: pages that were already needed
+    /// and missing (prefetch makes them go down).
     pub(crate) missed_total: u64,
 }
 
-/// Una scrittura da fare nel buffer delle pagine: (parola d'inizio, dati).
+/// A write to do in the page buffer: (start word, data).
 pub(crate) type PageUpload<'a> = (u32, std::borrow::Cow<'a, [u32]>);
 
 impl Streaming {
-    /// Stato iniziale: solo le pagine radice. Restituisce anche dove scriverle.
+    /// Initial state: only the root pages. Also returns where to write them.
     pub(crate) fn new(meshes: Vec<(FacetAsset, u32)>, pool_slots: u32, loader: Loader) -> Self {
         let mut residency = Vec::new();
         let mut page_table = Vec::new();
@@ -223,13 +223,13 @@ impl Streaming {
         self.page_table.len() as u32
     }
 
-    /// Le pagine radice da caricare all'inizio.
+    /// The root pages to load at the start.
     pub(crate) fn root_uploads(&self) -> Vec<PageUpload<'_>> {
         let mut uploads = Vec::new();
         for mesh in &self.meshes {
             for (p, entry) in mesh.data.pages.iter().enumerate() {
                 if entry.root == 1 {
-                    // Le pagine radice sono nel `.facet`, in memoria: la lettura non fallisce.
+                    // The root pages are in the `.facet`, in memory: the read does not fail.
                     let words = mesh.asset.page_words(mesh.index, p as u32).expect("root page");
                     uploads.push((self.page_table[(mesh.page_table + p as u32) as usize], words));
                 }
@@ -238,9 +238,9 @@ impl Streaming {
         uploads
     }
 
-    /// Elabora un ritorno della GPU: uso delle pagine e richieste. Sceglie le
-    /// pagine da leggere e fa partire le letture; le installazioni arrivano
-    /// con [`Self::poll`] (nel modo sincrono già qui).
+    /// Processes a return from the GPU: page usage and requests. Chooses the
+    /// pages to read and starts the reads; the installations arrive
+    /// with [`Self::poll`] (in synchronous mode already here).
     pub(crate) fn update(&mut self, requests: &[u32], usage: &[u32]) {
         for mesh in &mut self.meshes {
             let base = mesh.page_table as usize;
@@ -252,7 +252,7 @@ impl Streaming {
             }
         }
 
-        // Richieste distinte, dalla più urgente (il prefetch, negativo, per ultimo).
+        // Distinct requests, from the most urgent (prefetch, negative, last).
         let count = (requests.first().copied().unwrap_or(0)).min(REQUEST_CAPACITY) as usize;
         let mut wanted: Vec<(u32, u32, f32)> = (0..count)
             .filter_map(|i| {
@@ -298,7 +298,7 @@ impl Streaming {
         self.poll();
     }
 
-    /// Raccoglie le letture finite e installa le pagine pronte, genitori prima.
+    /// Collects the finished reads and installs the ready pages, parents first.
     pub(crate) fn poll(&mut self) {
         let mut done = Vec::new();
         if let Loader::Threads { results, .. } = &self.loader
@@ -321,12 +321,12 @@ impl Streaming {
         }
     }
 
-    /// Le scritture nel pool delle pagine installate dall'ultima chiamata.
+    /// The writes to the pool of the pages installed since the last call.
     pub(crate) fn take_uploads(&mut self) -> Vec<(u32, Vec<u32>)> {
         std::mem::take(&mut self.uploads)
     }
 
-    /// Vero se tabella delle pagine o bit dei gruppi vanno ricaricati.
+    /// True if the page table or the group bits must be reloaded.
     pub(crate) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
     }
@@ -347,7 +347,7 @@ impl Streaming {
         }
     }
 
-    /// Una pagina in lettura che non si installerà: lo slot torna libero.
+    /// A page being read that will not be installed: the slot becomes free again.
     fn cancel(&mut self, mesh: u32, page: u32) {
         let m = &mut self.meshes[mesh as usize];
         m.loading[page as usize] = false;
@@ -359,8 +359,8 @@ impl Streaming {
         }
     }
 
-    /// Installa le pagine lette con tutte le dipendenze residenti; scarta
-    /// quelle che aspettano una dipendenza che non arriverà più.
+    /// Installs the pages read with all dependencies resident; discards
+    /// those waiting for a dependency that will never arrive.
     fn install_ready(&mut self) {
         loop {
             let mut progress = false;
@@ -378,7 +378,7 @@ impl Streaming {
                     let word = self.root_words + slot * PAGE_WORDS;
                     m.loading[page as usize] = false;
                     m.resident[page as usize] = true;
-                    // Appena installata conta come usata: non la si libera subito.
+                    // Just installed it counts as used: it is not freed right away.
                     m.last_used[page as usize] = self.now;
                     m.dirty = true;
                     self.page_table[(m.page_table + page) as usize] = word;
@@ -397,8 +397,8 @@ impl Streaming {
         }
     }
 
-    /// Avvia la lettura della pagina e delle sue dipendenze (genitori prima).
-    /// `evict`: per avere uno slot si può liberarne uno (non per il prefetch).
+    /// Starts reading the page and its dependencies (parents first).
+    /// `evict`: to get a slot one can be freed (not for prefetch).
     fn ensure(&mut self, mesh: u32, page: u32, evict: bool) -> bool {
         let m = &self.meshes[mesh as usize];
         if m.resident[page as usize] || m.loading[page as usize] {
@@ -441,9 +441,9 @@ impl Streaming {
         true
     }
 
-    /// Libera lo slot della pagina usata meno di recente fra quelle residenti,
-    /// non usate nell'ultimo frame e senza figli residenti o in lettura. Non
-    /// tocca `keep`.
+    /// Frees the slot of the least recently used page among the resident ones,
+    /// not used in the last frame and without resident or in-flight children. It does not
+    /// touch `keep`.
     fn evict(&mut self, keep_mesh: u32, keep_page: u32) -> Option<u32> {
         let mut best: Option<(u32, u32)> = None;
         for (slot, owner) in self.owner.iter().enumerate() {
@@ -496,7 +496,7 @@ impl Streaming {
         }
     }
 
-    /// Pagine residenti di una mesh (per il taglio CPU di confronto).
+    /// Resident pages of a mesh (for the comparison CPU cut).
     pub(crate) fn resident(&self, mesh: usize) -> &[bool] {
         &self.meshes[mesh].resident
     }
@@ -529,7 +529,7 @@ mod tests {
         }
     }
 
-    /// La GPU simulata: traversata con le pagine residenti, richieste e uso.
+    /// The simulated GPU: traversal with the resident pages, requests and usage.
     fn frame(s: &Streaming, asset: &FacetAsset, view: &LodView, now: u32) -> (Vec<u32>, Vec<u32>, Vec<(u32, u32)>) {
         let selection = residency::select(&asset.meshes[0], |p| memory(asset.page_words(0, p).unwrap()), s.resident(0), view);
         let mut requests = vec![selection.requested.len() as u32];
@@ -564,7 +564,7 @@ mod tests {
         let _ = (d, mesh);
     }
 
-    /// Ogni pagina residente ha le sue dipendenze residenti.
+    /// Every resident page has its dependencies resident.
     fn genitori_residenti(s: &Streaming) {
         for m in &s.meshes {
             for (p, &resident) in m.resident.iter().enumerate() {
@@ -606,14 +606,14 @@ mod tests {
         let (asset, _, _) = asset();
         let mut s = Streaming::new(vec![(asset.clone(), 0)], 2, Loader::Sync);
         let view = LodView::perspective(glam::Vec3::new(0.0, 0.0, 1.3), 1.0, 900.0, 1.0, 0.01);
-        // Riempie il pool con pagine vere e usate.
+        // Fills the pool with real, used pages.
         for now in 1..20 {
             let (requests, usage, _) = frame(&s, &asset, &view, now);
             s.update(&requests, &usage);
         }
         assert_eq!(s.stats.resident_slots, 2);
-        // Molti frame dopo (le pagine del pool sono liberabili) arriva solo un
-        // prefetch: non deve liberare nulla.
+        // Many frames later (the pool pages are freeable) only a
+        // prefetch arrives: it must not free anything.
         let page = (0..asset.meshes[0].pages.len() as u32).find(|&p| !s.resident(0)[p as usize]).unwrap();
         let requests = [1, 0, page, (-0.25f32).to_bits()];
         let root = asset.meshes[0].pages.iter().position(|e| e.root == 1).unwrap();
@@ -622,7 +622,7 @@ mod tests {
         s.update(&requests, &usage);
         assert_eq!((s.stats.evicted, s.stats.prefetched, s.stats.prefetch_requested), (0, 0, 1));
         assert!(!s.resident(0)[page as usize]);
-        // La stessa pagina chiesta davvero libera uno slot.
+        // The same page really requested frees a slot.
         let requests = [1, 0, page, 2.0f32.to_bits()];
         s.update(&requests, &usage);
         assert!(s.stats.evicted >= 1, "a real request can evict");
@@ -635,7 +635,7 @@ mod tests {
             let h = hierarchy::build(&d);
             encode::encode("m", &mesh, &d, &h, encode::DEFAULT_POSITION_PRECISION)
         };
-        // Un solo slot oltre le radici: la vista resta grossolana ma senza crepe.
+        // A single slot beyond the roots: the view stays coarse but without cracks.
         let mut s = Streaming::new(vec![(asset.clone(), 0)], 1, Loader::Sync);
         for (k, z) in [1.3f32, 3.0, 1.2, 8.0, 1.1].into_iter().enumerate() {
             let view = LodView::perspective(glam::Vec3::new(0.3, 0.2, z), 1.0, 900.0, 1.0, 0.01);

@@ -1,15 +1,15 @@
-//! Console variables dai campi di una `Resource` riflessa.
+//! Console variables from the fields of a reflected `Resource`.
 //!
 //! ```ignore
 //! app.register_cvars::<PatinaSettings>("r.patina");
 //! // → r.patina.trace_distance_scale, r.patina.radiance_cache, …
 //! ```
 //!
-//! Ogni campo di tipo supportato ([`CvarKind`]) diventa una variabile
-//! `prefisso.campo`; le struct annidate aggiungono un livello. Opzioni per
-//! campo con gli attributi di reflect: [`CvarRange`], [`CvarFlags`],
-//! [`CvarHelp`] (testo in inglese, come la UI dell'editor), [`CvarSkip`]. Le opzioni di un campo struct valgono anche per
-//! i campi al suo interno.
+//! Every field of a supported type ([`CvarKind`]) becomes a variable
+//! `prefix.field`; nested structs add a level. Per-field options
+//! with reflect attributes: [`CvarRange`], [`CvarFlags`],
+//! [`CvarHelp`] (text in English, like the editor UI), [`CvarSkip`]. The options of a struct field also apply to
+//! the fields inside it.
 
 use crate::registry::{CvarAccess, CvarDesc, CvarFlags, CvarHelp, CvarSkip, register_cvar};
 use crate::value::{CvarKind, CvarRange, CvarValue};
@@ -18,10 +18,10 @@ use bevy::prelude::*;
 use bevy::reflect::{GetPath, ParsedPath, TypeInfo, Typed};
 use std::marker::PhantomData;
 
-/// Registrazione delle console variables sull'`App`.
+/// Registering console variables on the `App`.
 pub trait CvarAppExt {
-    /// Inizializza la risorsa (se manca) e registra una variabile per ogni suo
-    /// campo supportato, con nome `prefix.campo`.
+    /// Initialises the resource (if missing) and registers a variable for each of its
+    /// supported fields, with the name `prefix.field`.
     fn register_cvars<R>(&mut self, prefix: &str) -> &mut Self
     where
         R: Resource + Component<Mutability = Mutable> + Reflect + Typed + FromWorld;
@@ -38,8 +38,8 @@ impl CvarAppExt for App {
     }
 }
 
-/// Come [`CvarAppExt::register_cvars`], su un `World` (test, strumenti).
-/// La risorsa deve esistere già.
+/// Like [`CvarAppExt::register_cvars`], on a `World` (tests, tools).
+/// The resource must already exist.
 pub fn register_resource_cvars<R>(world: &mut World, prefix: &str)
 where
     R: Resource + Component<Mutability = Mutable> + Reflect + Typed,
@@ -67,7 +67,7 @@ where
 }
 
 struct Field {
-    /// Percorso di reflect dentro la risorsa: `quality.probes`.
+    /// Reflect path inside the resource: `quality.probes`.
     path: String,
     desc: CvarDesc,
 }
@@ -104,7 +104,7 @@ fn collect<'a>(
         } else if let TypeInfo::Struct(inner) = info {
             collect(inner.iter(), &field_path, &field_name, flags, out);
         }
-        // Gli altri tipi (vettori, liste, Duration…) per ora non diventano variabili.
+        // The other types (vectors, lists, Duration…) do not become variables for now.
     }
 }
 
@@ -115,7 +115,7 @@ fn help(field: &bevy::reflect::NamedField) -> String {
     String::new()
 }
 
-/// Un campo di una risorsa riflessa.
+/// A field of a reflected resource.
 struct ResourceField<R> {
     path: ParsedPath,
     kind: CvarKind,

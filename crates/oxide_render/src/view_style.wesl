@@ -1,4 +1,4 @@
-// Gli stili di vista che leggono il G-buffer (`view_style.rs`).
+// The view styles that read the G-buffer (`view_style.rs`).
 
 import bevy_render::view::View;
 import bevy_pbr::render::rgb9e5::rgb9e5_to_vec3_;
@@ -21,8 +21,8 @@ fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
-// Colore base ed emissione. Il cielo e ciò che non passa dal G-buffer restano
-// come sono.
+// Base color and emission. The sky and what does not go through the G-buffer stay
+// as they are.
 @fragment
 fn unlit(in: FullscreenInput) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy);
@@ -30,12 +30,12 @@ fn unlit(in: FullscreenInput) -> @location(0) vec4<f32> {
     if textureLoad(depth_buffer, pixel, 0) <= 0.0 || all(g == vec4(0u)) {
         discard;
     }
-    // Per i materiali senza luce l'emissione è già il loro colore, e la base è nera.
+    // For unlit materials the emission is already their color, and the base is black.
     let base = pow(unpack4x8unorm(g.x).rgb, vec3(2.2));
     return vec4(base + rgb9e5_to_vec3_(g.y), 1.0);
 }
 
-// Sagoma scura della scena, con un filo di forma data dalla normale.
+// Dark silhouette of the scene, with a hint of shape given by the normal.
 @fragment
 fn wireframe_base(in: FullscreenInput) -> @location(0) vec4<f32> {
     let pixel = vec2<i32>(in.position.xy);

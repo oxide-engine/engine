@@ -1,13 +1,13 @@
-// Composizione di una clipmap del global SDF dalle mesh SDF (cap. 05 §3.2).
-// Un thread per voxel: minimo delle distanze degli oggetti della sua cella,
-// limitato alla banda di ±4 voxel della clipmap.
+// Composition of a global SDF clipmap from the SDF meshes (ch. 05 §3.2).
+// One thread per voxel: minimum of the distances of the objects of its cell,
+// limited to the ±4 voxel band of the clipmap.
 
 import package::patina::shaders::sdf_scene::object_distance;
 
 struct ComposeParams {
-    // xyz: centro; w: half-extent.
+    // xyz: centre; w: half-extent.
     clipmap: vec4<f32>,
-    // x: indice della clipmap; y: risoluzione; z: celle per lato; w: prima slice Z.
+    // x: index of the clipmap; y: resolution; z: cells per side; w: first Z slice.
     info: vec4<u32>,
 };
 
@@ -16,13 +16,13 @@ struct ComposeParams {
 @if(!GLOBAL_R16F)
 @group(0) @binding(0) var global_out: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(1) var<uniform> params: ComposeParams;
-// Per cella: (primo oggetto, numero di oggetti).
+// Per cell: (first object, number of objects).
 @group(0) @binding(2) var<storage, read> cells: array<u32>;
 @group(0) @binding(3) var<storage, read> cell_objects: array<u32>;
 
 @compute @workgroup_size(4, 4, 4)
 fn compose(@builtin(global_invocation_id) slab_id: vec3<u32>) {
-    // info.w: prima slice Z della fetta composta in questo frame.
+    // info.w: first Z slice of the slab composed in this frame.
     let id = slab_id + vec3(0u, 0u, params.info.w);
     let res = params.info.y;
     if any(id >= vec3(res)) {

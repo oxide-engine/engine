@@ -1,12 +1,12 @@
-//! Dal DAG al formato a pagine (spec §4).
+//! From the DAG to the paged format (spec §4).
 //!
-//! - Le foglie della gerarchia sono l'unità di paginazione: una foglia sta in
-//!   una pagina sola. L'ordine è quello della gerarchia, dal livello più
-//!   grossolano al più fine, quindi i genitori stanno in pagine precedenti a
-//!   quelle dei figli e le dipendenze sono acicliche.
-//! - Le pagine che contengono cluster radice sono pagine radice, sempre residenti.
-//! - Le posizioni stanno su una griglia unica per mesh, così i vertici bloccati
-//!   condivisi fra cluster decodificano agli stessi float.
+//! - The leaves of the hierarchy are the unit of paging: a leaf fits in
+//!   a single page. The order is that of the hierarchy, from the coarsest
+//!   level to the finest, so the parents sit in pages earlier than
+//!   those of their children and the dependencies are acyclic.
+//! - The pages that contain root clusters are root pages, always resident.
+//! - Positions sit on a single grid per mesh, so the locked vertices
+//!   shared between clusters decode to the same floats.
 
 use std::collections::BTreeSet;
 
@@ -17,19 +17,19 @@ use super::format::{
 };
 use super::hierarchy::{ChildRef, Hierarchy};
 
-/// Passo di griglia richiesto di default: `2^-14` m ≈ 0,06 mm.
+/// Grid step requested by default: `2^-14` m ≈ 0.06 mm.
 pub const DEFAULT_POSITION_PRECISION: i32 = 14;
-/// Bit massimi per asse di un offset dentro un cluster.
+/// Maximum bits per axis of an offset inside a cluster.
 const MAX_AXIS_BITS: u32 = 21;
 
-/// Dove è finito ogni cluster del DAG: `(pagina, indice nella pagina)`.
+/// Where each cluster of the DAG ended up: `(page, index in the page)`.
 pub type ClusterLocation = (u32, u32);
 
 pub struct Encoded {
     pub mesh: MeshData,
-    /// Pagine di streaming, da accodare al `.facet_pages`. Gli offset nelle
-    /// voci delle pagine sono relativi all'inizio di questo blob: chi accoda
-    /// li sposta con [`Encoded::relocate`].
+    /// Streaming pages, to be appended to the `.facet_pages`. The offsets in the
+    /// page entries are relative to the start of this blob: whoever appends
+    /// moves them with [`Encoded::relocate`].
     pub streaming: Vec<u8>,
     pub locations: Vec<ClusterLocation>,
 }
@@ -42,14 +42,14 @@ impl Encoded {
     }
 }
 
-/// Precisione effettiva: quella richiesta, ridotta se la mesh è così grande
-/// che un offset non starebbe in [`MAX_AXIS_BITS`] bit.
+/// Effective precision: the requested one, reduced if the mesh is so large
+/// that an offset would not fit in [`MAX_AXIS_BITS`] bits.
 pub fn effective_precision(mesh: &SourceMesh, requested: i32) -> i32 {
     let max_abs = mesh.positions.iter().flatten().fold(0.0f32, |m, v| m.max(v.abs()));
     if max_abs == 0.0 {
         return requested;
     }
-    // Estensione massima 2·max_abs: servono log2(2·max_abs·2^p) ≤ MAX_AXIS_BITS - 1.
+    // Maximum extent 2·max_abs: we need log2(2·max_abs·2^p) ≤ MAX_AXIS_BITS - 1.
     let limit = (MAX_AXIS_BITS as f32 - 2.0 - (max_abs.log2() + 1.0)).floor() as i32;
     requested.min(limit)
 }
@@ -65,7 +65,7 @@ impl ClusterLayout {
     fn new(indices: &[u32], quantized: &[[i32; 3]]) -> Self {
         let mut vertices: Vec<u32> = Vec::new();
         let mut local_indices = Vec::with_capacity(indices.len() / 3);
-        // Al più 255 vertici: la ricerca lineare costa poco.
+        // At most 255 vertices: linear search is cheap.
         let mut local = |v: u32| -> u8 {
             if let Some(i) = vertices.iter().position(|&x| x == v) {
                 i as u8
@@ -94,18 +94,18 @@ impl ClusterLayout {
 
     fn position_words(&self) -> usize {
         let stride = (self.bits[0] + self.bits[1] + self.bits[2]) as usize;
-        // Una parola in più: la lettura di un campo a cavallo legge la successiva.
+        // One more word: reading a field that straddles reads the next one.
         (self.vertices.len() * stride).div_ceil(32) + 1
     }
 
-    /// Parole del cluster in pagina; `colors`: una parola in più per vertice.
+    /// Words of the cluster in the page; `colors`: one more word per vertex.
     fn words(&self, colors: bool) -> usize {
         let per_vertex = if colors { 3 } else { 2 };
         CLUSTER_HEADER_WORDS + self.position_words() + self.vertices.len() * per_vertex + self.local_indices.len()
     }
 }
 
-/// Converte una mesh. `name` è la chiave della primitiva.
+/// Converts a mesh. `name` is the key of the primitive.
 pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy, precision: i32) -> Encoded {
     let scale = (precision as f32).exp2();
     let quantized: Vec<[i32; 3]> =
@@ -116,7 +116,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
         assert!(l.bits.iter().all(|&b| b <= MAX_AXIS_BITS), "precision too high for the mesh");
     }
 
-    // Foglie della gerarchia in ordine di intervallo.
+    // Leaves of the hierarchy in range order.
     let mut leaves: Vec<(u32, u32)> = hierarchy
         .nodes
         .iter()
@@ -127,13 +127,13 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
         })
         .collect();
     leaves.sort_unstable();
-    // Prima le foglie con i cluster radice: le pagine radice vengono per prime.
+    // Leaves with the root clusters first: the root pages come first.
     leaves.sort_by_key(|&(start, _)| !dag.clusters[hierarchy.clusters[start as usize] as usize].is_root());
 
-    // Paginazione greedy.
+    // Greedy paging.
     let page_words = PAGE_BYTES / 4;
-    let mut pages: Vec<Vec<u32>> = Vec::new(); // cluster del DAG per pagina
-    let mut used = page_words; // forza l'apertura della prima pagina
+    let mut pages: Vec<Vec<u32>> = Vec::new(); // clusters of the DAG per page
+    let mut used = page_words; // forces the opening of the first page
     let mut locations = vec![(NONE, NONE); dag.clusters.len()];
     let mut leaf_location = std::collections::HashMap::new();
     for &(start, count) in &leaves {
@@ -155,14 +155,14 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
         used += words;
     }
 
-    // Pagine radice: contengono almeno un cluster radice. Vengono per prime
-    // perché la gerarchia mette per primi i livelli grossolani.
+    // Root pages: they contain at least one root cluster. They come first
+    // because the hierarchy puts the coarse levels first.
     let is_root_page: Vec<bool> =
         pages.iter().map(|members| members.iter().any(|&c| dag.clusters[c as usize].is_root())).collect();
     let root_count = is_root_page.iter().take_while(|&&r| r).count();
     assert!(is_root_page[root_count..].iter().all(|&r| !r), "root pages not contiguous");
 
-    // Dipendenze: le pagine dei genitori dei cluster di ogni pagina.
+    // Dependencies: the pages of the parents of the clusters of each page.
     let mut page_dependencies = Vec::new();
     let mut dependency_ranges = Vec::new();
     for (p, members) in pages.iter().enumerate() {
@@ -182,7 +182,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
         page_dependencies.extend(deps);
     }
 
-    // Gruppi: pagine dei figli e gruppi dei genitori.
+    // Groups: pages of the children and groups of the parents.
     let mut group_page_ranges = Vec::with_capacity(dag.groups.len());
     let mut group_pages = Vec::new();
     let mut group_parent_ranges = Vec::with_capacity(dag.groups.len());
@@ -201,7 +201,7 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
         group_parent_groups.extend(parents);
     }
 
-    // Scrittura delle pagine.
+    // Writing the pages.
     let mut streaming = Vec::new();
     let mut entries = Vec::new();
     let mut root_page_data = Vec::new();
@@ -293,7 +293,7 @@ fn write_page(
         let cluster = &dag.clusters[c as usize];
         let layout = &layouts[c as usize];
 
-        // Posizioni: flusso di bit.
+        // Positions: bit stream.
         let position_offset = words.len() as u32;
         let mut bits = BitWriter::default();
         for &v in &layout.vertices {
@@ -305,7 +305,7 @@ fn write_page(
         stream.resize(layout.position_words(), 0);
         words.extend_from_slice(&stream);
 
-        // Attributi.
+        // Attributes.
         let attribute_offset = words.len() as u32;
         let uv = |v: u32| source.uvs.get(v as usize).copied().unwrap_or_default();
         let mut uv_min = [f32::INFINITY; 2];
@@ -327,7 +327,7 @@ fn write_page(
             words.push(unorm(rel(0)) | unorm(rel(1)) << 16);
         }
 
-        // Colori per vertice (se la mesh li ha): RGBA8 lineare, una parola.
+        // Per-vertex colors (if the mesh has them): linear RGBA8, one word.
         let color_offset = if source.colors.is_empty() {
             0
         } else {
@@ -340,7 +340,7 @@ fn write_page(
             offset
         };
 
-        // Indici.
+        // Indices.
         let index_offset = words.len() as u32;
         for t in &layout.local_indices {
             words.push(t[0] as u32 | (t[1] as u32) << 8 | (t[2] as u32) << 16);

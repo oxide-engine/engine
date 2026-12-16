@@ -1,22 +1,22 @@
-//! Regole del gioco: movimento, raccolta, guardie, sconfitta e nuova partita.
-//! Non dipende da input, rendering o UI, quindi gira anche nei test con
-//! `MinimalPlugins` (più fisica e gameplay framework).
+//! Game rules: movement, collecting, guards, defeat and new match.
+//! It does not depend on input, rendering or UI, so it also runs in tests with
+//! `MinimalPlugins` (plus physics and the gameplay framework).
 //!
-//! Il flusso (menu, partita, pausa, fine) è quello di `oxide_gameplay`
-//! ([`GameState`], [`MatchState`]); qui ci sono solo le regole di questo
-//! gioco, che girano in [`GameplaySystems`] (cioè solo in partita):
+//! The flow (menu, match, pause, end) is that of `oxide_gameplay`
+//! ([`GameState`], [`MatchState`]); here there are only the rules of this
+//! game, which run in [`GameplaySystems`] (that is, only in a match):
 //!
-//! - il personaggio usa il character controller di `oxide_physics`;
-//! - raccogliere tutte le monete fa vincere ([`GameFlow::End`]);
-//! - farsi prendere costa una vita ([`GameFlow::PlayerDied`]); dopo un attimo
-//!   si rinasce sul [`PlayerStart`], invulnerabili per qualche secondo;
-//! - le guardie rosse sono guidate dallo script Tarsia `Content/ai/guard.ox`
-//!   e si muovono con regole semplici; il cacciatore viola usa navmesh e
+//! - the character uses the character controller of `oxide_physics`;
+//! - collecting all the coins wins ([`GameFlow::End`]);
+//! - getting caught costs a life ([`GameFlow::PlayerDied`]); after a moment
+//!   you respawn on the [`PlayerStart`], invulnerable for a few seconds;
+//! - the red guards are driven by the Tarsia script `Content/ai/guard.ox`
+//!   and move with simple rules; the purple hunter uses navmesh and
 //!   Tarsia (`Content/ai/hunter.ox`).
 //!
-//! Tutto lo stato sta in componenti e risorse `Reflect`: compare
-//! nell'inspector, finisce nei salvataggi e sopravvive all'hot-restart.
-//! Per lo stesso motivo le monete raccolte non vengono distrutte ma nascoste.
+//! All the state lives in `Reflect` components and resources: it shows up
+//! in the inspector, ends up in the saves and survives hot-restart.
+//! For the same reason the collected coins are not destroyed but hidden.
 
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
@@ -25,14 +25,14 @@ use oxide_runtime::axes::{FORWARD, RIGHT, facing, ground, over_ground};
 use oxide_runtime::tarsia_lang::bevy_runtime::{TarsiaPlugin, TarsiaRuntime, TarsiaScript};
 use oxide_runtime::tarsia_lang::vm::Value;
 
-/// Metà del lato dell'arena quadrata, in metri.
+/// Half of the side of the square arena, in metres.
 pub const ARENA_HALF: f32 = 10.0;
 
-/// Sorgente Tarsia della macchina a stati delle guardie.
+/// Tarsia source of the guards' state machine.
 pub const GUARD_OX: &str = include_str!("../Content/ai/guard.ox");
 pub const GUARD_SCRIPT_PATH: &str = "ai/guard.ox";
 
-/// Componente `TarsiaScript` configurato per la guardia.
+/// `TarsiaScript` component configured for the guard.
 pub fn guard_script() -> TarsiaScript {
     TarsiaScript {
         script: GUARD_SCRIPT_PATH.into(),
@@ -41,16 +41,16 @@ pub fn guard_script() -> TarsiaScript {
     }
 }
 
-/// Il personaggio controllato dal giocatore.
+/// The character controlled by the player.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Player {
-    /// Metri al secondo.
+    /// Metres per second.
     pub speed: f32,
     pub radius: f32,
-    /// Velocità verticale del salto.
+    /// Vertical speed of the jump.
     pub jump_speed: f32,
-    /// Secondi di invulnerabilità rimasti (dopo essere rinati).
+    /// Seconds of invulnerability left (after respawning).
     pub invulnerable_secs: f32,
 }
 
@@ -60,36 +60,36 @@ impl Default for Player {
     }
 }
 
-/// Dove nasce il giocatore.
+/// Where the player spawns.
 pub const PLAYER_SPAWN: Vec3 = Vec3::new(0.0, 0.0, 0.5);
 
-/// Una moneta da raccogliere.
+/// A coin to collect.
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component, Default)]
 pub struct Coin {
     pub collected: bool,
 }
 
-/// Una guardia: pattuglia avanti e indietro e insegue il giocatore quando lo
-/// vede. Lo stato (pattuglia, inseguimento, ritorno) lo decide la macchina a
-/// stati `guard`; qui ci sono i parametri del movimento. Ha salute
-/// ([`crate::combat::Health`]): saltandoci sopra la si stordisce.
+/// A guard: it patrols back and forth and chases the player when it
+/// sees him. The state (patrol, chase, return) is decided by the state
+/// machine `guard`; here there are the movement parameters. It has health
+/// ([`crate::combat::Health`]): jumping on it stuns it.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 #[require(crate::combat::Health)]
 pub struct Enemy {
     pub patrol_speed: f32,
     pub chase_speed: f32,
-    /// Distanza entro cui vede il giocatore.
+    /// Distance within which it sees the player.
     pub sight: f32,
     pub radius: f32,
-    /// Centro della pattuglia e punto di partenza.
+    /// Centre of the patrol and starting point.
     pub home: Vec3,
     /// Direction of the patrol (on the ground).
     pub patrol_axis: Vec3,
-    /// Metà della lunghezza della pattuglia.
+    /// Half of the length of the patrol.
     pub patrol_extent: f32,
-    /// Posizione lungo la pattuglia, in secondi di cammino.
+    /// Position along the patrol, in seconds of walking.
     pub patrol_time: f32,
 }
 
@@ -108,8 +108,8 @@ impl Default for Enemy {
     }
 }
 
-/// Un ostacolo fisso a forma di scatola, che blocca le guardie (il giocatore
-/// lo blocca il suo collider).
+/// A fixed box-shaped obstacle, which blocks the guards (the player
+/// is blocked by its collider).
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Obstacle {
@@ -123,19 +123,19 @@ impl Default for Obstacle {
     }
 }
 
-/// Un oggetto dinamico che il giocatore può spingere; a ogni nuova partita
-/// torna al suo posto.
+/// A dynamic object the player can push; at every new match it
+/// goes back to its place.
 #[derive(Component, Reflect, Debug, Clone, Default)]
 #[reflect(Component, Default)]
 pub struct Pushable {
     pub home: Vec3,
 }
 
-/// Fa ruotare un'entità su se stessa (monete).
+/// Makes an entity spin on itself (coins).
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct Spinner {
-    /// Radianti al secondo.
+    /// Radians per second.
     pub speed: f32,
 }
 
@@ -145,7 +145,7 @@ impl Default for Spinner {
     }
 }
 
-/// Monete della partita in corso.
+/// Coins of the current match.
 #[derive(Resource, Reflect, Debug, Clone, Default, PartialEq, Eq)]
 #[reflect(Resource, Default)]
 pub struct Score {
@@ -153,20 +153,20 @@ pub struct Score {
     pub total: u32,
 }
 
-/// Cosa vuole fare il giocatore in questo frame. La scrive `input.rs` (o un
-/// test), la consumano le regole.
+/// What the player wants to do in this frame. It is written by `input.rs` (or a
+/// test), the rules consume it.
 #[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
 pub struct PlayerIntent {
     /// Direction as on a stick: x to the right (+Y of the world), y forward
     /// (+X). Length ≤ 1.
     pub movement: Vec2,
     pub jump: bool,
-    /// Usa l'oggetto vicino (il santuario).
+    /// Uses the nearby object (the shrine).
     pub interact: bool,
 }
 
-/// Il personaggio: regole, controller cinematico, capsula, punto di
-/// rinascita del flusso di gioco e salvataggio.
+/// The character: rules, kinematic controller, capsule, respawn point of
+/// the game flow and saving.
 pub fn player_bundle(player: Player) -> impl Bundle {
     let radius = player.radius - 0.1;
     (
@@ -180,18 +180,18 @@ pub fn player_bundle(player: Player) -> impl Bundle {
     )
 }
 
-/// Ordine dei sistemi nel frame.
+/// Order of the systems in the frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GameSet {
-    /// Lettura dell'input → [`PlayerIntent`].
+    /// Reading the input → [`PlayerIntent`].
     Input,
-    /// Regole del gioco.
+    /// Game rules.
     Simulate,
-    /// Camera, UI e altro che mostra lo stato.
+    /// Camera, UI and other things that show the state.
     Present,
 }
 
-/// Regole del gioco, senza input né grafica. Richiede `OxideGameplayPlugin`.
+/// Game rules, without input or graphics. Requires `OxideGameplayPlugin`.
 pub struct GameRulesPlugin;
 
 impl Plugin for GameRulesPlugin {
@@ -205,7 +205,7 @@ impl Plugin for GameRulesPlugin {
                 name: "Coin Rush".into(),
                 time_limit_secs: 150.0,
                 on_time_up: MatchResult::Lost,
-                score_to_win: 0, // vince chi raccoglie tutte le monete (`collect_coins`)
+                score_to_win: 0, // whoever collects all the coins wins (`collect_coins`)
                 lives: 3,
                 respawn_delay_secs: 1.0,
                 start_in_menu: true,
@@ -234,15 +234,15 @@ fn load_guard_script(mut runtime: ResMut<TarsiaRuntime>) {
     }
 }
 
-/// Il movimento vero lo fa il character controller nel passo fisso: qui si
-/// sceglie solo la velocità voluta e la direzione in cui guardare.
+/// The real movement is done by the character controller in the fixed step: here only
+/// the wanted speed and the direction to look at are chosen.
 fn move_player(
     time: Res<Time>,
     matches: Res<MatchState>,
     intent: Res<PlayerIntent>,
     mut players: Query<(&mut Player, &mut CharacterInput, &CharacterState, &mut Transform)>,
 ) {
-    // Mentre si aspetta di rinascere il personaggio è fermo.
+    // While waiting to respawn the character stands still.
     let alive = matches.respawn_in.is_none();
     let movement = if alive { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
     for (mut player, mut input, state, mut transform) in &mut players {
@@ -259,7 +259,7 @@ fn move_player(
     }
 }
 
-/// Aggiorna i campi di percezione delle guardie dentro `TarsiaRuntime`.
+/// Updates the perception fields of the guards inside `TarsiaRuntime`.
 fn sense_for_guards(
     mut runtime: ResMut<TarsiaRuntime>,
     player: Query<&Transform, (With<Player>, Without<Enemy>)>,
@@ -316,8 +316,8 @@ fn move_enemies(
     }
 }
 
-/// Il punto della pattuglia dove la guardia dovrebbe trovarsi: va avanti e
-/// indietro (onda triangolare) lungo l'asse.
+/// The point of the patrol where the guard should be: it goes back and
+/// forth (triangle wave) along the axis.
 pub fn patrol_point(enemy: &Enemy) -> Vec2 {
     let length = 2.0 * enemy.patrol_extent;
     if length <= 0.0 || enemy.patrol_speed <= 0.0 {
@@ -358,7 +358,7 @@ fn collect_coins(
     }
 }
 
-/// Il punteggio mostrato (anche fuori partita, per esempio dopo un caricamento).
+/// The score shown (also outside a match, for example after a load).
 fn count_coins(mut score: ResMut<Score>, coins: Query<&Coin>) {
     let total = coins.iter().count() as u32;
     let collected = coins.iter().filter(|c| c.collected).count() as u32;
@@ -368,7 +368,7 @@ fn count_coins(mut score: ResMut<Score>, coins: Query<&Coin>) {
     }
 }
 
-/// Raggio di cattura del cacciatore.
+/// Catch radius of the hunter.
 pub const HUNTER_RADIUS: f32 = 0.45;
 
 pub(crate) fn check_defeat(
@@ -390,7 +390,7 @@ pub(crate) fn check_defeat(
     }
     let here = planar(player_transform.translation);
     let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
-        // Sopra la testa della guardia non si viene presi: è il salto che la stordisce.
+        // Above the guard's head one is not caught: it is the jump that stuns it.
         let above = player_transform.translation.z > t.translation.z + enemy.radius * 0.9;
         !crate::combat::is_stunned(stunned) && !above && here.distance(planar(t.translation)) < player.radius + enemy.radius
     });
@@ -399,15 +399,15 @@ pub(crate) fn check_defeat(
         info!("caught by {}", if by_hunter { "the hunter" } else { "a guard" });
         flow.write(GameFlow::PlayerDied);
         if by_hunter {
-            // Il cacciatore torna alla sua tana: non aspetta il giocatore sul
-            // punto in cui rinasce.
+            // The hunter goes back to its den: it does not wait for the player at the
+            // point where he respawns.
             commands.trigger(crate::hunter::ResetHunters);
         }
     }
 }
 
-/// Nuova partita: rimette a posto il livello. Il flusso ha già riportato il
-/// giocatore sul `PlayerStart`.
+/// New match: puts the level back in place. The flow has already brought the
+/// player back to the `PlayerStart`.
 #[allow(clippy::type_complexity)]
 fn reset_level(
     started: On<MatchStarted>,
@@ -442,16 +442,16 @@ fn reset_level(
     info!("new match ({})", started.match_index);
 }
 
-/// Fuori dalla partita (pausa, fine) il personaggio non deve continuare con
-/// l'ultima velocità chiesta.
+/// Outside the match (pause, end) the character must not continue with
+/// the last speed asked.
 fn stop_player(mut players: Query<&mut CharacterInput, With<Player>>) {
     for mut input in &mut players {
         *input = CharacterInput::default();
     }
 }
 
-/// Dopo essere rinato il giocatore è invulnerabile per un po'. Gira prima di
-/// `check_defeat`, nello stesso frame in cui il flusso lo fa rinascere.
+/// After respawning the player is invulnerable for a while. It runs before
+/// `check_defeat`, in the same frame in which the flow respawns him.
 fn grant_invulnerability(mut players: Query<&mut Player>, matches: Res<MatchState>, mut was_waiting: Local<bool>) {
     let waiting = matches.respawn_in.is_some();
     if *was_waiting && !waiting {
@@ -473,7 +473,7 @@ pub fn planar(v: Vec3) -> Vec2 {
     ground(v)
 }
 
-/// Tiene un cerchio dentro l'arena e fuori dagli ostacoli.
+/// Keeps a circle inside the arena and out of the obstacles.
 fn resolve_collisions(
     mut position: Vec2,
     radius: f32,
@@ -490,8 +490,8 @@ pub fn clamp_to_arena(position: Vec2, radius: f32) -> Vec2 {
     position.clamp(Vec2::splat(-limit), Vec2::splat(limit))
 }
 
-/// Se il cerchio (`position`, `radius`) entra nella scatola, lo spinge fuori
-/// lungo la via più corta.
+/// If the circle (`position`, `radius`) enters the box, it pushes it out
+/// along the shortest way.
 pub fn push_out_of_box(position: Vec2, radius: f32, center: Vec2, half: Vec2) -> Vec2 {
     let local = position - center;
     let closest = local.clamp(-half, half);
@@ -501,10 +501,10 @@ pub fn push_out_of_box(position: Vec2, radius: f32, center: Vec2, half: Vec2) ->
         return position;
     }
     if distance > f32::EPSILON {
-        // Centro fuori dalla scatola: lo si allontana dal punto più vicino.
+        // Centre outside the box: it is moved away from the closest point.
         return center + closest + offset / distance * radius;
     }
-    // Centro dentro la scatola: si esce dal lato più vicino.
+    // Centre inside the box: it exits from the nearest side.
     let to_x = half.x - local.x.abs();
     let to_y = half.y - local.y.abs();
     if to_x < to_y {
@@ -524,9 +524,9 @@ pub(crate) mod tests {
 
     const FRAME: Duration = Duration::from_millis(20);
 
-    /// Un'app senza finestra né grafica, con fisica, gameplay framework e il
-    /// tempo che avanza di 20 ms a frame. La partita è già iniziata. C'è solo
-    /// il pavimento: muri e ostacoli li aggiunge chi serve.
+    /// A windowless, graphics-less app, with physics, gameplay framework and the
+    /// time advancing 20 ms per frame. The match has already started. There is only
+    /// the floor: walls and obstacles are added by whoever needs them.
     pub fn app() -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
@@ -536,14 +536,14 @@ pub(crate) mod tests {
             .init_resource::<ButtonInput<KeyCode>>()
             .init_resource::<ButtonInput<MouseButton>>()
             .insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
-        // Come `App::run`: alcuni plugin (l'interpolazione della fisica) si
-        // completano qui.
+        // Like `App::run`: some plugins (physics interpolation) are
+        // completed here.
         app.finish();
         app.cleanup();
         spawn_box(&mut app, Vec3::new(0.0, 0.0, -0.1), Vec3::new(30.0, 30.0, 0.2));
         app.world_mut().spawn((PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
         app.world_mut().spawn(player_bundle(Player::default()));
-        app.update(); // il primo frame ha delta zero
+        app.update(); // the first frame has zero delta
         app.world_mut().write_message(GameFlow::StartMatch);
         app.update();
         app.update();
@@ -561,7 +561,7 @@ pub(crate) mod tests {
             .id()
     }
 
-    /// Raggio della capsula del giocatore.
+    /// Radius of the player's capsule.
     fn capsule_radius() -> f32 {
         Player::default().radius - 0.1
     }
@@ -751,11 +751,11 @@ pub(crate) mod tests {
     fn push_out_of_box_cases() {
         let center = Vec2::ZERO;
         let half = Vec2::splat(1.0);
-        // Fuori e lontano: invariato.
+        // Outside and far: unchanged.
         assert_eq!(push_out_of_box(Vec2::new(3.0, 0.0), 0.5, center, half), Vec2::new(3.0, 0.0));
-        // Sovrapposto da destra: spinto a 1 + 0.5.
+        // Overlapping from the right: pushed to 1 + 0.5.
         assert_eq!(push_out_of_box(Vec2::new(1.2, 0.0), 0.5, center, half), Vec2::new(1.5, 0.0));
-        // Centro dentro, vicino al lato alto.
+        // Centre inside, near the top side.
         assert_eq!(push_out_of_box(Vec2::new(0.0, 0.9), 0.5, center, half), Vec2::new(0.0, 1.5));
     }
 }

@@ -10,10 +10,10 @@ bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
-# La navmesh si genera dai collider della fisica.
+# The navmesh is generated from the physics colliders.
 oxide_physics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Behavior tree, macchine a stati e binding dell'input su file. Stessa
-# versione di oxide_runtime (e delle scene di Bevy).
+# Behavior trees, state machines and input bindings on file. Same
+# version as oxide_runtime (and Bevy's scenes).
 ron = "0.12"

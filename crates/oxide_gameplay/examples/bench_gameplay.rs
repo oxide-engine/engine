@@ -1,8 +1,8 @@
-//! Misure del gameplay framework (vedi docs/gameplay-framework.md):
+//! Gameplay framework measurements (see docs/gameplay-framework.md):
 //!
-//! - generazione della navmesh di un livello grande con N thread;
-//! - ricerca di percorsi, in serie e in parallelo;
-//! - costo per frame dell'input con molte azioni.
+//! - navmesh generation of a large level with N threads;
+//! - pathfinding, serial and parallel;
+//! - per-frame cost of input with many actions.
 //!
 //! ```powershell
 //! cargo run --release -p oxide_gameplay --example bench_gameplay -- 16
@@ -17,7 +17,7 @@ use oxide_gameplay::input::{ActionDef, ActionKind, ActionState, InjectedInput, I
 use oxide_gameplay::nav::build::{NavGeometry, NavShape, build};
 use oxide_gameplay::nav::NavMeshSettings;
 
-/// Generatore pseudo-casuale semplice e ripetibile.
+/// Simple, repeatable pseudo-random generator.
 struct Rng(u64);
 
 impl Rng {

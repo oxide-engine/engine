@@ -1,6 +1,6 @@
-//! Control API delle string table (`strings.*`): un agente legge e cambia i
-//! testi di una cartella di `.oxloc` come farebbe l'utente nella tabella,
-//! con annulla, chiavi mancanti e inutilizzate, e il foglio dei traduttori.
+//! Control API of the string tables (`strings.*`): an agent reads and changes the
+//! texts of a `.oxloc` folder as the user would in the table,
+//! with undo, missing and unused keys, and the translators' sheet.
 
 use crate::strings::editor::{Cell, Filter, StringsEditor};
 use crate::strings::{self, references::Place};
@@ -10,7 +10,7 @@ use gpui::{App, Entity};
 use oxide_protocol::editor_control::methods;
 use serde_json::{Value, json};
 
-/// `Some` se il metodo è di questo modulo.
+/// `Some` if the method belongs to this module.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Value>> {
     method.starts_with("strings.").then(|| run(method, params, cx))
 }
@@ -23,7 +23,7 @@ fn editor(params: &Value, cx: &mut App) -> Result<Entity<StringsEditor>> {
     ensure!(strings::is_table(&path), "{path} is not a string table (.oxloc)");
     let workspace = Workspace::try_global(cx).context("no project is open")?;
     workspace.update(cx, |workspace, cx| workspace.open_asset_document(path.clone(), cx)).with_context(|| format!("{path} is not in the Content folder"))?;
-    // Il pannello crea l'editor al primo disegno: qui serve subito.
+    // The panel creates the editor on the first draw: here it is needed right away.
     strings::ensure_editor(&path, cx).map_err(|error| anyhow::anyhow!(error))
 }
 

@@ -1,19 +1,19 @@
-//! Il gameplay framework di Oxide.
+//! Oxide's gameplay framework.
 //!
-//! - [`input`]: azioni astratte con binding rimappabili, contesti, salvataggio
-//!   dei binding;
-//! - [`flow`]: stati di gioco (menu, partita, pausa, fine) e regole della
-//!   partita ([`flow::GameMode`]);
-//! - [`save`]: salvataggi di componenti e risorse `Reflect` in slot, con
-//!   versione e migrazioni, I/O nel pool di IO;
-//! - [`nav`]: navmesh generata dai collider della fisica, percorsi, agenti;
-//! - [`ai`]: behavior tree e macchine a stati, da codice o da RON;
+//! - [`input`]: abstract actions with remappable bindings, contexts, saving
+//!   of bindings;
+//! - [`flow`]: game states (menu, match, pause, end) and match
+//!   rules ([`flow::GameMode`]);
+//! - [`save`]: saves of `Reflect` components and resources in slots, with
+//!   version and migrations, I/O in the IO pool;
+//! - [`nav`]: navmesh generated from the physics colliders, paths, agents;
+//! - [`ai`]: behavior trees and state machines, from code or RON;
 //! - [`character`]: first- and third-person player controllers, set up from
 //!   the level (the project templates use them);
-//! - metodi BRP per l'editor ([`register_methods`]).
+//! - BRP methods for the editor ([`register_methods`]).
 //!
-//! `oxide_runtime` lo aggiunge da solo con la feature `gameplay` (attiva di
-//! default) e lo riesporta come `oxide_runtime::gameplay`. Vedi
+//! `oxide_runtime` adds it by itself with the `gameplay` feature (on by
+//! default) and re-exports it as `oxide_runtime::gameplay`. See
 //! `docs/gameplay-framework.md`.
 
 pub mod ai;
@@ -29,7 +29,7 @@ use bevy::reflect::TypePath;
 
 pub use brp::register_methods;
 
-/// Tutto il framework.
+/// The whole framework.
 #[derive(Default)]
 pub struct OxideGameplayPlugin;
 
@@ -39,8 +39,8 @@ impl Plugin for OxideGameplayPlugin {
     }
 }
 
-/// I tipi di questo crate che sono stato di gioco: finiscono nei salvataggi
-/// e l'hot-restart li preserva (di norma i tipi dell'engine restano fuori).
+/// The types of this crate that are game state: they end up in saves
+/// and the hot-restart preserves them (normally the engine's types stay out).
 pub fn persistent_type_paths() -> Vec<&'static str> {
     vec![
         flow::MatchState::type_path(),
@@ -51,15 +51,15 @@ pub fn persistent_type_paths() -> Vec<&'static str> {
     ]
 }
 
-/// Da preservare nell'hot-restart oltre a [`persistent_type_paths`]: anche i
-/// binding modificati durante la sessione.
+/// To preserve in the hot-restart besides [`persistent_type_paths`]: also the
+/// bindings modified during the session.
 pub fn hot_restart_type_paths() -> Vec<&'static str> {
     let mut paths = persistent_type_paths();
     paths.push(input::InputMap::type_path());
     paths
 }
 
-/// Tutto quello che serve a un gioco.
+/// Everything a game needs.
 pub mod prelude {
     pub use crate::ai::{
         AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,

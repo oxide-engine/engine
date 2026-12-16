@@ -1,11 +1,11 @@
-//! Asset della UI (`.oxui`, `.oxtheme`, `.oxloc`) e dove si trovano.
+//! UI assets (`.oxui`, `.oxtheme`, `.oxloc`) and where they are found.
 //!
-//! I file stanno nel Content del progetto: l'import li copia così come sono e
-//! l'editor, quando cambiano, chiede al gioco di ricaricarli (hot reload).
-//! Ogni file può avere anche una copia incorporata nell'eseguibile
-//! ([`UiAppExt::embed_ui_file`]): vale quando il Content non ce l'ha (gioco
-//! lanciato senza progetto, test). Il tema, i font e le stringhe predefiniti
-//! di Oxide e le schermate standard sono incorporati così.
+//! The files live in the project's Content: the import copies them as they are and
+//! the editor, when they change, asks the game to reload them (hot reload).
+//! Each file can also have a copy embedded in the executable
+//! ([`UiAppExt::embed_ui_file`]): it applies when the Content does not have it (game
+//! launched without a project, tests). Oxide's default theme, fonts and strings
+//! and the standard screens are embedded this way.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -17,9 +17,9 @@ use bevy::asset::{AssetLoader, AssetPath, LoadContext};
 use bevy::prelude::*;
 use oxide_protocol::ui::{LOCALE_EXTENSION, StringTable, THEME_EXTENSION, Theme, UI_EXTENSION, UiDocument};
 
-/// Un `.oxui` letto. Un errore di sintassi non fa fallire il caricamento:
-/// resta nell'asset, così l'anteprima dell'editor lo mostra e il gioco tiene
-/// l'ultima versione buona.
+/// A `.oxui` that has been read. A syntax error does not make loading fail:
+/// it stays in the asset, so the editor preview shows it and the game keeps
+/// the last good version.
 #[derive(Asset, TypePath, Debug, Clone)]
 pub struct UiDocumentAsset {
     pub document: Result<UiDocument, String>,
@@ -100,13 +100,13 @@ impl AssetLoader for StringTableLoader {
     }
 }
 
-/// Funzione che dice se un percorso logico esiste nel Content del progetto.
+/// Function that says whether a logical path exists in the project's Content.
 pub type ContentExists = Arc<dyn Fn(&str) -> bool + Send + Sync>;
-/// Funzione che elenca i percorsi logici del Content che cominciano con un prefisso.
+/// Function that lists the logical Content paths that start with a prefix.
 pub type ContentList = Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
-/// Dove prendere i file della UI. `oxide_runtime` collega il Content del
-/// progetto; senza progetto valgono le copie incorporate.
+/// Where to get the UI files. `oxide_runtime` connects the project's
+/// Content; without a project the embedded copies apply.
 #[derive(Resource, Clone, Default)]
 pub struct UiContent {
     exists: Option<ContentExists>,
@@ -114,11 +114,11 @@ pub struct UiContent {
     embedded: Arc<RwLock<HashSet<String>>>,
 }
 
-/// Prefisso delle copie incorporate nella sorgente `embedded://`.
+/// Prefix of the embedded copies in the `embedded://` source.
 const EMBEDDED_ROOT: &str = "oxide_ui/content";
 
 impl UiContent {
-    /// Collega il Content del progetto.
+    /// Connects the project's Content.
     pub fn set_project(&mut self, exists: ContentExists, list: ContentList) {
         self.exists = Some(exists);
         self.list = Some(list);
@@ -136,16 +136,16 @@ impl UiContent {
         self.embedded.read().unwrap().contains(logical)
     }
 
-    /// `true` se il file c'è (nel Content o incorporato).
+    /// `true` if the file exists (in the Content or embedded).
     pub fn contains(&self, logical: &str) -> bool {
         self.in_project(logical) || self.is_embedded(logical)
     }
 
-    /// Il percorso da cui caricare un file del Content:
-    /// - nel Content del progetto, se c'è (le immagini PNG/JPEG importate
-    ///   diventano `.ktx2`);
-    /// - altrimenti la copia incorporata;
-    /// - altrimenti il percorso così com'è (cartella `assets` di Bevy).
+    /// The path to load a Content file from:
+    /// - in the project's Content, if present (imported PNG/JPEG images
+    ///   become `.ktx2`);
+    /// - otherwise the embedded copy;
+    /// - otherwise the path as it is (Bevy's `assets` folder).
     pub fn resolve(&self, logical: &str) -> AssetPath<'static> {
         let logical = logical.trim_start_matches('/');
         if self.in_project(logical) {
@@ -165,7 +165,7 @@ impl UiContent {
         AssetPath::from(logical.to_owned())
     }
 
-    /// I file del Content (e incorporati) che cominciano con `prefix`.
+    /// The files of the Content (and embedded) that start with `prefix`.
     pub fn list(&self, prefix: &str) -> Vec<String> {
         let mut out: Vec<String> = self.list.as_ref().map(|list| list(prefix)).unwrap_or_default();
         out.extend(self.embedded.read().unwrap().iter().filter(|p| p.starts_with(prefix)).cloned());
@@ -174,11 +174,11 @@ impl UiContent {
         out
     }
 
-    /// Il percorso logico di un `AssetPath` caricato con [`resolve`](Self::resolve).
+    /// The logical path of an `AssetPath` loaded with [`resolve`](Self::resolve).
     pub fn logical(path: &AssetPath) -> String {
         let text = path.path().to_string_lossy().replace('\\', "/");
         let text = text.strip_prefix(&format!("{EMBEDDED_ROOT}/")).map(str::to_owned).unwrap_or(text);
-        // Le versioni dei file ricaricati (`@3/…`) del lettore del progetto.
+        // The versions of the reloaded files (`@3/…`) of the project's reader.
         match text.strip_prefix('@').and_then(|rest| rest.split_once('/')) {
             Some((version, rest)) if version.bytes().all(|b| b.is_ascii_digit()) => rest.to_owned(),
             _ => text,
@@ -186,10 +186,10 @@ impl UiContent {
     }
 }
 
-/// Incorpora file della UI nell'eseguibile.
+/// Embeds UI files in the executable.
 pub trait UiAppExt {
-    /// `logical` è il percorso nel Content (`"ui/hud.oxui"`). Se il Content
-    /// del progetto ha lo stesso file, vince quello (modificabile dal vivo).
+    /// `logical` is the path in the Content (`"ui/hud.oxui"`). If the project's
+    /// Content has the same file, that one wins (editable live).
     fn embed_ui_file(&mut self, logical: &str, bytes: impl Into<Vec<u8>>) -> &mut Self;
 }
 
@@ -204,7 +204,7 @@ impl UiAppExt for App {
     }
 }
 
-/// Il tema, i font, le stringhe e le schermate che Oxide incorpora.
+/// The theme, fonts, strings and screens that Oxide embeds.
 pub(crate) fn embed_builtin(app: &mut App) {
     for (path, text) in crate::builtin::TEXT_FILES {
         app.embed_ui_file(path, text.as_bytes().to_vec());
@@ -214,7 +214,7 @@ pub(crate) fn embed_builtin(app: &mut App) {
     }
 }
 
-/// Percorso con le barre normali, senza `./`.
+/// Path with normal slashes, without `./`.
 pub fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
     Path::new(&path).to_string_lossy().trim_start_matches("./").to_owned()

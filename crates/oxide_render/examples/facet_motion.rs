@@ -1,11 +1,11 @@
-//! Verifica di motion vector e normali del prepass sui pixel di Facet.
+//! Check of motion vectors and prepass normals on Facet pixels.
 //!
-//! Una sfera Facet a sinistra e una sfera mesh di Bevy a destra, simmetriche
-//! rispetto alla camera, salgono della stessa quantità a ogni frame; una sfera
-//! Facet ferma in alto al centro. Al frame 120 si leggono indietro le texture
-//! del prepass e si stampano le medie per regione: le due sfere in moto devono
-//! dare lo stesso motion vector (verticale; l'orizzontale è zero), la sfera
-//! ferma zero, e le normali medie devono essere speculari.
+//! A Facet sphere on the left and a Bevy mesh sphere on the right, symmetric
+//! about the camera, rise by the same amount each frame; a still Facet
+//! sphere at the top center. At frame 120 the prepass textures are read back
+//! and the averages per region are printed: the two moving spheres must
+//! give the same motion vector (vertical; the horizontal one is zero), the still
+//! sphere zero, and the mean normals must be mirror images.
 //!
 //! ```powershell
 //! cargo run -p oxide_render --release --example facet_motion
@@ -34,7 +34,7 @@ use oxide_render::facet::{FacetAsset, FacetMesh3d, FacetPlugin};
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const CAPTURE_FRAME: u32 = 120;
-/// Salita per frame delle sfere in moto, in metri.
+/// Rise per frame of the moving spheres, in meters.
 const STEP: f32 = 0.004;
 
 fn main() {
@@ -76,7 +76,7 @@ fn setup(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Senza rumore: la stessa sfera della mesh di Bevy.
+    // Without noise: the same sphere as the Bevy mesh.
     let sphere = facets.add(build(testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.0), "sphere"));
     let material = materials.add(StandardMaterial { base_color: Color::srgb(0.7, 0.7, 0.7), ..default() });
     commands.spawn((
@@ -108,7 +108,7 @@ fn setup(
     ));
 }
 
-/// Salita per frame (non per tempo): il motion vector atteso non dipende dal frame rate.
+/// Rise per frame (not per time): the expected motion vector does not depend on the frame rate.
 fn rise(mut q: Query<&mut Transform, With<Rise>>) {
     for mut t in &mut q {
         t.translation.z += STEP;
@@ -121,9 +121,9 @@ struct Capture {
     buffers: Option<(Buffer, u32, u32)>,
 }
 
-/// Le texture del prepass non si possono copiare (niente COPY_SRC): una
-/// compute le legge e le scrive in un buffer, due `vec4` per pixel (motion
-/// vector, poi normale in [0,1]).
+/// The prepass textures cannot be copied (no COPY_SRC): a
+/// compute reads them and writes them to a buffer, two `vec4` per pixel (motion
+/// vector, then normal in [0,1]).
 const COPY_SHADER: &str = r"
 @group(0) @binding(0) var motion: texture_2d<f32>;
 @group(0) @binding(1) var normal: texture_2d<f32>;
@@ -227,22 +227,22 @@ fn analyze(mut state: ResMut<Capture>, device: Res<RenderDevice>) {
     let _ = device.poll(PollType::wait_indefinitely());
     assert!(*mapped.lock().unwrap());
     let data: Vec<f32> = bytemuck::cast_slice(&buffer.slice(..).get_mapped_range().unwrap()).to_vec();
-    // Regioni: sfera Facet in moto (sinistra), mesh di Bevy in moto (destra),
-    // sfera Facet ferma (colonna centrale, in alto).
+    // Regions: moving Facet sphere (left), moving Bevy mesh (right),
+    // still Facet sphere (center column, top).
     let mut regions = [Region::default(), Region::default(), Region::default()];
     let (mut covered, mut uncovered_motion) = (0u32, 0f32);
     for y in 0..height {
         for x in 0..width {
             let i = ((y * width + x) * 8) as usize;
             let mv = Vec2::new(data[i], data[i + 1]);
-            // Bevy pulisce la normale a nero opaco: coperto = normale non nulla.
+            // Bevy clears the normal to opaque black: covered = non-zero normal.
             if data[i + 4] == 0.0 && data[i + 5] == 0.0 && data[i + 6] == 0.0 {
                 uncovered_motion = uncovered_motion.max(mv.length());
                 continue;
             }
             covered += 1;
             let normal = Vec3::new(data[i + 4], data[i + 5], data[i + 6]) * 2.0 - 1.0;
-            // La sfera ferma sta sopra le altre (fino a un terzo dell'altezza).
+            // The still sphere sits above the others (up to a third of the height).
             let region = if y < height / 3 {
                 2
             } else if x < width / 2 {

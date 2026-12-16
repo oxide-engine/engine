@@ -1,7 +1,7 @@
-//! Facet: raster nel visibility buffer e resolve.
+//! Facet: raster into the visibility buffer and resolve.
 //!
-//! Il formato delle pagine è descritto in `facet/core/format.rs`: le funzioni
-//! di decodifica qui sotto ne sono lo specchio (vedi `decode_vertex`).
+//! The page format is described in `facet/core/format.rs`: the decoding
+//! functions below mirror it (see `decode_vertex`).
 
 import bevy_render::view::View;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
@@ -12,19 +12,19 @@ import bevy_pbr::deferred::types::{
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
 
-// Le texture dell'alpha mask sono una binding array.
+// The alpha mask textures are a binding array.
 enable wgpu_binding_array;
 
 struct Instance {
     world_from_local: mat4x4<f32>,
     local_from_world: mat4x4<f32>,
     mesh: u32,
-    /// Indice del materiale.
+    /// Material index.
     _pad0: u32,
-    /// Distanza dalla camera oltre la quale non si disegna (0 = sempre).
+    /// Distance from the camera beyond which it is not drawn (0 = always).
     draw_distance: f32,
-    /// Vento nei 16 bit bassi, nei bit 16–30 il margine del World Position
-    /// Offset in centimetri, bit 31: non proietta ombre.
+    /// Wind in the low 16 bits, in bits 16–30 the World Position
+    /// Offset margin in centimeters, bit 31: casts no shadows.
     flags: u32,
 }
 
@@ -45,7 +45,7 @@ struct Immediates {
 }
 
 @group(0) @binding(0) var<storage, read> pages: array<u32>;
-/// Cluster da disegnare: (istanza, prima parola della pagina, cluster nella pagina, 0).
+/// Clusters to draw: (instance, first word of the page, cluster in the page, 0).
 @group(0) @binding(1) var<storage, read> visible: array<vec4<u32>>;
 @group(0) @binding(2) var<storage, read> instances: array<Instance>;
 @group(0) @binding(3) var<storage, read> meshes: array<MeshInfo>;
@@ -53,31 +53,31 @@ struct Immediates {
 @group(0) @binding(5) var<uniform> view: View;
 @group(0) @binding(6) var visbuffer_read: texture_storage_2d<r64uint, read>;
 @group(0) @binding(7) var visbuffer_write: texture_storage_2d<r64uint, write>;
-/// Argomenti del culling (in sola lettura): quanti cluster al raster software.
+/// Culling arguments (read only): how many clusters to the software raster.
 @group(0) @binding(16) var<storage, read> args: array<u32>;
-/// Overdraw: scritture per pixel, solo con la vista relativa. In the software
+/// Overdraw: writes per pixel, only with the relative view. In the software
 /// raster of a shadow map (`immediates.b == RASTER_SHADOW_DEPTH`) it holds the
 /// depth instead (bits of a float, reverse-Z: `atomicMax` keeps the nearest).
 @group(0) @binding(17) var overdraw_atomic: texture_storage_2d<r32uint, atomic>;
 @group(0) @binding(18) var overdraw_read: texture_storage_2d<r32uint, read>;
 @group(0) @binding(19) var overdraw_write: texture_storage_2d<r32uint, write>;
-/// Argomenti della passata 1 (nella passata 1: zeri): da dove proseguono le
-/// metà della lista dei visibili nella passata 2.
+/// Arguments of pass 1 (in pass 1: zeros): where the
+/// halves of the visible list continue in pass 2.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
 
 var<immediate> immediates: Immediates;
 
-/// `GpuAlphaMaterial` in `material.rs`: il test dell'alpha mask nel raster.
+/// `GpuAlphaMaterial` in `material.rs`: the alpha mask test in the raster.
 struct AlphaMaterial {
     uv_x: vec2<f32>,
     uv_y: vec2<f32>,
     uv_offset: vec2<f32>,
-    /// Zero o negativa: materiale opaco.
+    /// Zero or negative: opaque material.
     cutoff: f32,
     base_alpha: f32,
     texture: u32,
-    /// Gruppo del raster dei materiali Masked a grafo (`bins.wesl`), 0 = nessuno:
-    /// i cluster del gruppo li disegna la pipeline del loro grafo.
+    /// Raster group of the Masked graph materials (`bins.wesl`), 0 = none:
+    /// the clusters of the group are drawn by the pipeline of their graph.
     raster_bin: u32,
     _pad1: u32,
     _pad2: u32,
@@ -86,25 +86,25 @@ struct AlphaMaterial {
 const NO_TEXTURE: u32 = 0xffffffffu;
 
 @group(1) @binding(30) var<storage, read> alpha_materials: array<AlphaMaterial>;
-/// Texture del colore dei materiali con alpha mask (`MAX_ALPHA_TEXTURES`).
+/// Color texture of the materials with alpha mask (`MAX_ALPHA_TEXTURES`).
 @group(1) @binding(31) var alpha_textures: binding_array<texture_2d<f32>, 256>;
 @group(1) @binding(32) var alpha_sampler: sampler;
 
-/// Raster dei materiali Masked a grafo (vedi `bins.wesl`): per gruppo gli
-/// argomenti del draw, poi dove comincia il gruppo in `binned`, che ha gli
-/// indici dei cluster nella lista dei visibili.
+/// Raster of the Masked graph materials (see `bins.wesl`): per group the
+/// draw arguments, then where the group starts in `binned`, which has the
+/// cluster indices in the visible list.
 @group(0) @binding(33) var<storage, read> bins: array<u32>;
 @group(0) @binding(34) var<storage, read> binned: array<u32>;
 const BIN_OFFSETS: u32 = 256u;
 
-/// Il cluster `item` si disegna con la pipeline del suo grafo, non qui.
+/// Cluster `item` is drawn with the pipeline of its graph, not here.
 fn in_raster_bin(item: vec4<u32>) -> bool {
     return alpha_materials[instances[item.x]._pad0].raster_bin != 0u;
 }
 
 const PAGE_HEADER_WORDS: u32 = 4u;
 const CLUSTER_HEADER_WORDS: u32 = 32u;
-// Come in `cull.wesl`.
+// As in `cull.wesl`.
 const VISIBLE_CAPACITY: u32 = 2097152u;
 const ARGS_SOFTWARE: u32 = 140u;
 const ARGS_DRAW: u32 = 132u;
@@ -113,7 +113,7 @@ fn cluster_base(page: u32, cluster: u32) -> u32 {
     return page + PAGE_HEADER_WORDS + cluster * CLUSTER_HEADER_WORDS;
 }
 
-/// `count` bit (≤ 32) dal bit `bit` della pagina che inizia alla parola `page`.
+/// `count` bits (≤ 32) from bit `bit` of the page that starts at word `page`.
 fn read_bits(page: u32, bit: u32, count: u32) -> u32 {
     if count == 0u {
         return 0u;
@@ -160,7 +160,7 @@ fn decode_uv(page: u32, c: u32, vertex: u32) -> vec2<f32> {
     return uv_min + vec2(f32(t & 0xffffu), f32(t >> 16u)) / 65535.0 * uv_scale;
 }
 
-/// Colore per vertice (RGBA8 lineare); bianco se il cluster non ne ha.
+/// Per-vertex color (linear RGBA8); white if the cluster has none.
 fn decode_color(page: u32, c: u32, vertex: u32) -> vec4<f32> {
     let offset = pages[c + 23u];
     if offset == 0u {
@@ -169,7 +169,7 @@ fn decode_color(page: u32, c: u32, vertex: u32) -> vec4<f32> {
     return unpack4x8unorm(pages[page + offset + vertex]);
 }
 
-/// Test dell'alpha mask con le derivate delle UV (raster hardware e ombre).
+/// Alpha mask test with the UV derivatives (hardware raster and shadows).
 fn alpha_visible_grad(material: u32, raw_uv: vec2<f32>, raw_ddx: vec2<f32>, raw_ddy: vec2<f32>, vertex_alpha: f32) -> bool {
     let m = alpha_materials[material];
     if m.cutoff <= 0.0 {
@@ -190,7 +190,7 @@ fn triangle_indices(page: u32, c: u32, triangle: u32) -> vec3<u32> {
 }
 
 // ---------------------------------------------------------------------------
-// Pulizia del visibility buffer. immediates = dimensione della vista.
+// Clearing of the visibility buffer. immediates = size of the view.
 
 @compute @workgroup_size(16, 16, 1)
 fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -202,19 +202,19 @@ fn clear(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 // ---------------------------------------------------------------------------
-// Raster hardware: un'istanza per cluster, 128 triangoli × 3 vertici. I
-// triangoli oltre quelli del cluster diventano NaN e vengono scartati.
+// Hardware raster: one instance per cluster, 128 triangles × 3 vertices. The
+// triangles beyond those of the cluster become NaN and are discarded.
 
 struct RasterOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) @interpolate(flat) packed_ids: u32,
-    /// Slot del materiale e, solo con alpha mask, UV e alpha del vertice.
+    /// Material slot and, only with alpha mask, UV and alpha of the vertex.
     @location(1) @interpolate(flat) material: u32,
     @location(2) uv: vec2<f32>,
     @location(3) alpha: f32,
 }
 
-/// Tempo di questo frame, nell'istanza 0 (vedi `bulk.rs`).
+/// Time of this frame, in instance 0 (see `bulk.rs`).
 fn wind_time() -> f32 {
     return instances[0].world_from_local[0].x;
 }
@@ -241,7 +241,7 @@ fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
 
 @vertex
 fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_index) vertex: u32) -> RasterOutput {
-    // I cluster per il raster hardware stanno in cima alla lista, al contrario.
+    // The clusters for the hardware raster sit at the top of the list, backwards.
     let index = VISIBLE_CAPACITY - 1u - (first_args[ARGS_DRAW + 1u] + instance_index);
     let item = visible[index];
     let page = item.y;
@@ -267,7 +267,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
 
 @fragment
 fn raster_fragment(in: RasterOutput) {
-    // Derivate prima di ogni ramo (controllo di flusso uniforme).
+    // Derivatives before every branch (uniform control flow).
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
     if !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
@@ -276,7 +276,7 @@ fn raster_fragment(in: RasterOutput) {
     write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
 }
 
-/// Ombre: solo il test alpha, la profondità la scrive la pipeline.
+/// Shadows: only the alpha test, the pipeline writes the depth.
 @fragment
 fn shadow_fragment(in: RasterOutput) {
     let ddx = dpdx(in.uv);
@@ -304,23 +304,23 @@ fn write_pixel(pixel: vec2<u32>, z: f32, packed_ids: u32) {
 }
 
 // ---------------------------------------------------------------------------
-// Raster software (spec §7): un workgroup per cluster. Ogni vertice si
-// proietta una volta in memoria condivisa, poi un thread per triangolo copre
-// i pixel del suo box con le edge function in virgola fissa (8 bit di
-// sottopixel) e la regola top-left, come il raster hardware. Il triangolo è a
-// due facce come nella pipeline hardware (niente culling delle facce).
+// Software raster (spec §7): one workgroup per cluster. Each vertex is
+// projected once into shared memory, then one thread per triangle covers
+// the pixels of its box with fixed-point edge functions (8 bits of
+// subpixel) and the top-left rule, like the hardware raster. The triangle is
+// two-sided as in the hardware pipeline (no face culling).
 
 var<workgroup> screen: array<vec3<f32>, 256>;
-/// 1 / w in clip space per vertice, per interpolare le UV dell'alpha mask.
+/// 1 / w in clip space per vertex, to interpolate the alpha mask UVs.
 var<workgroup> screen_inv_w: array<f32, 256>;
 
-/// Edge function in virgola fissa: positiva a sinistra di a → b.
+/// Fixed-point edge function: positive to the left of a → b.
 fn edge(a: vec2<i32>, b: vec2<i32>, p: vec2<i32>) -> i32 {
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
 }
 
-/// Spareggio dei pixel esattamente sul lato: uno solo dei due triangoli che
-/// condividono un lato (percorso in versi opposti) lo prende.
+/// Tie-breaking of the pixels exactly on the edge: only one of the two triangles that
+/// share an edge (traversed in opposite directions) takes it.
 fn top_left_bias(a: vec2<i32>, b: vec2<i32>) -> i32 {
     let d = b - a;
     return select(-1, 0, d.y > 0 || (d.y == 0 && d.x < 0));
@@ -338,7 +338,7 @@ fn raster_software(
     }
     let slot = first_args[ARGS_SOFTWARE + 3u] + local_slot;
     let item = visible[slot];
-    // Uniforme nel workgroup (un cluster): l'uscita precede la barriera.
+    // Uniform in the workgroup (one cluster): the exit precedes the barrier.
     if in_raster_bin(item) {
         return;
     }
@@ -363,7 +363,7 @@ fn raster_software(
     let s0 = screen[tri.x];
     var s1 = screen[tri.y];
     var s2 = screen[tri.z];
-    // Vertici nell'ordine dei lati (si scambiano con s1/s2 qui sotto).
+    // Vertices in the order of the edges (they are swapped with s1/s2 below).
     var v1 = tri.y;
     var v2 = tri.z;
 
@@ -397,8 +397,8 @@ fn raster_software(
     let z = vec3(s0.z, s1.z, s2.z) / f32(area);
     let packed_ids = (slot << 7u) | lane;
 
-    // Alpha mask: UV con correzione prospettica, livello di mip unico per il
-    // triangolo (rapporto tra le aree in texel e in pixel: sono piccoli).
+    // Alpha mask: UV with perspective correction, single mip level for the
+    // triangle (ratio between the areas in texels and in pixels: they are small).
     let alpha_material = alpha_materials[instance._pad0];
     let masked = alpha_material.cutoff > 0.0;
     let uv_transform = mat2x2<f32>(alpha_material.uv_x, alpha_material.uv_y);
@@ -418,7 +418,7 @@ fn raster_software(
             let texels = vec2<f32>(textureDimensions(alpha_textures[alpha_material.texture]));
             let e1 = (uv1 - uv0) * texels;
             let e2 = (uv2 - uv0) * texels;
-            // Entrambe le aree sono doppie: il rapporto non cambia.
+            // Both areas are doubled: the ratio does not change.
             let texel_area = abs(e1.x * e2.y - e1.y * e2.x);
             let pixel_area = f32(area) / 65536.0;
             lod = max(0.5 * log2(max(texel_area, 1e-12) / max(pixel_area, 1e-12)), 0.0);
@@ -467,8 +467,8 @@ fn resolve_shadow(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
 }
 
 // ---------------------------------------------------------------------------
-// Resolve: profondità nel depth buffer della vista e colore (viste di debug o
-// ombreggiatura provvisoria). immediates.a = modo.
+// Resolve: depth into the view's depth buffer and color (debug views or
+// provisional shading). immediates.a = mode.
 
 const MODE_SHADED: u32 = 0u;
 const MODE_TRIANGLES: u32 = 1u;
@@ -505,16 +505,16 @@ fn ramp(t: f32) -> vec3<f32> {
     return clamp(vec3(1.5 - abs(4.0 * c - 3.0), 1.5 - abs(4.0 * c - 2.0), 1.5 - abs(4.0 * c - 1.0)), vec3(0.0), vec3(1.0));
 }
 
-/// Distanza in pixel di `p` dal segmento `a`-`b`.
+/// Distance in pixels of `p` from the segment `a`-`b`.
 fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     let ab = b - a;
     let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
     return length(p - a - ab * t);
 }
 
-/// I bordi dei triangoli come nella vista Wireframe delle mesh normali. Dove i
-/// triangoli sono di pochi pixel i bordi riempirebbero tutto di un colore
-/// solo: lì si vede ogni triangolo con un tono suo.
+/// The triangle edges as in the Wireframe view of normal meshes. Where the
+/// triangles are a few pixels the edges would fill everything with a single
+/// color: there each triangle is seen with a tone of its own.
 fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> {
     let instance = instances[item.x];
     let grid = meshes[instance.mesh].grid;
@@ -531,7 +531,7 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
     }
     let tone = 0.75 + 0.5 * id_color(packed).x;
     let fill = vec3(0.03, 0.033, 0.04) * tone;
-    // Un triangolo che passa dietro la camera non ha bordi sullo schermo.
+    // A triangle that passes behind the camera has no edges on screen.
     if behind {
         return fill;
     }
@@ -545,7 +545,7 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
     let area = abs(e0.x * e1.y - e0.y * e1.x);
     let height = area / max(sqrt(max(dot(e0, e0), max(dot(e1, e1), dot(e2, e2)))), 1e-3);
     let wire = vec3(1.0, 0.262, 0.01);
-    // Triangoli piccoli: dal filo pieno al tono di ogni triangolo.
+    // Small triangles: from the solid wire to the tone of each triangle.
     let dense = wire * 0.55 * (0.35 + 0.9 * id_color(packed).x);
     let line = 1.0 - smoothstep(0.35, 1.1, distance);
     return mix(dense, mix(fill, wire, line), smoothstep(2.0, 6.0, height));
@@ -576,7 +576,7 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_INSTANCES {
         color = id_color(item.x * 7919u + 1u);
     } else if mode == MODE_VIS_BUFFER {
-        // Profondità (reverse-Z) in scala logaritmica, tinta dall'id.
+        // Depth (reverse-Z) on a logarithmic scale, tinted by id.
         let d = clamp(log2(depth * 1e5) / 17.0, 0.0, 1.0);
         color = vec3(d) * mix(vec3(1.0), id_color(packed), 0.35);
     } else if mode == MODE_GROUPS {
@@ -584,15 +584,15 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_LOD_LEVEL {
         color = ramp(f32((pages[c] >> 16u) & 255u) / 12.0);
     } else if mode == MODE_RASTER {
-        // Verde: raster software. Rosso: hardware.
+        // Green: software raster. Red: hardware.
         let software = index < VISIBLE_CAPACITY / 2u;
         color = select(vec3(0.85, 0.2, 0.15), vec3(0.2, 0.8, 0.3), software) * (0.6 + 0.4 * id_color(packed).x);
     } else if mode == MODE_PAGES {
-        // Una tinta per pagina: si vedono arrivare e andare le pagine di streaming.
+        // One tint per page: the streaming pages are seen coming and going.
         color = id_color(page / 32768u + 17u);
     } else if mode == MODE_OCCLUSION_PASS {
-        // Blu: cluster recuperati dalla passata 2 (la piramide precedente li dava
-        // per nascosti). Grigio: passata 1.
+        // Blue: clusters recovered by pass 2 (the previous pyramid gave them
+        // as hidden). Gray: pass 1.
         var second = false;
         if index < VISIBLE_CAPACITY / 2u {
             second = index >= first_args[ARGS_SOFTWARE + 3u];
@@ -606,8 +606,8 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
     } else if mode == MODE_WIREFRAME {
         color = wireframe_color(in.position.xy, item, packed);
     } else {
-        // Ombreggiatura provvisoria finché non c'è il materiale: normale
-        // interpolata con le baricentriche del punto del pixel sul triangolo.
+        // Provisional shading until there is the material: normal
+        // interpolated with the barycentrics of the pixel's point on the triangle.
         let instance = instances[item.x];
         let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
@@ -644,23 +644,23 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
 }
 
 // ---------------------------------------------------------------------------
-// Materiali nel G-buffer deferred di Bevy (M7). Tre passate:
-// 1. `resolve_depth`: la profondità di Facet nella depth della vista, dove vince.
-// 2. `resolve_material`: per i pixel di Facet rimasti visibili, l'indice del
-//    materiale (+1) come profondità in una texture a parte.
-// 3. `material_vertex` / `material_fragment`: per ogni materiale un triangolo
-//    a schermo intero alla profondità del suo indice, con test Equal: solo i
-//    suoi pixel ricostruiscono gli attributi e scrivono il G-buffer, che poi
-//    illumina la passata di luce deferred di Bevy.
+// Materials in Bevy's deferred G-buffer (M7). Three passes:
+// 1. `resolve_depth`: Facet's depth into the view's depth, where it wins.
+// 2. `resolve_material`: for the Facet pixels that stay visible, the index of the
+//    material (+1) as depth in a separate texture.
+// 3. `material_vertex` / `material_fragment`: for each material a full-screen
+//    triangle at the depth of its index, with Equal test: only its
+//    pixels reconstruct the attributes and write the G-buffer, which then
+//    is lit by Bevy's deferred light pass.
 
-/// Profondità della vista (dopo `resolve_depth`), per `resolve_material`.
+/// Depth of the view (after `resolve_depth`), for `resolve_material`.
 @group(0) @binding(26) var view_depth: texture_depth_2d;
-/// Per istanza: `clip_from_local` del frame precedente, senza jitter (motion vector).
+/// Per instance: `clip_from_local` of the previous frame, without jitter (motion vectors).
 @group(0) @binding(29) var<storage, read> previous_clip_from_local: array<mat4x4<f32>>;
 
-/// Dove stava il punto nel frame precedente, in clip space. Le prime due voci
-/// sono per le istanze in blocco, che non si muovono: la vista precedente e da
-/// quale indice cominciano le altre.
+/// Where the point was in the previous frame, in clip space. The first two entries
+/// are for the bulk instances, which do not move: the previous view and from
+/// which index the others start.
 fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> {
     let first = u32(previous_clip_from_local[1][0].x);
     if index >= first {
@@ -673,7 +673,7 @@ fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> 
 struct Material {
     base_color: vec4<f32>,
     emissive: vec4<f32>,
-    /// Trasformazione delle UV: colonne x, y e traslazione.
+    /// Transform of the UVs: columns x, y and translation.
     uv_x: vec2<f32>,
     uv_y: vec2<f32>,
     uv_offset: vec2<f32>,
@@ -718,7 +718,7 @@ fn resolve_material(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
     let pixel = vec2<u32>(in.position.xy);
     let vis = textureLoad(visbuffer_read, pixel).r;
     let depth_bits = u32(vis >> 32u);
-    // Coperto da una mesh più vicina: il G-buffer lì è suo.
+    // Covered by a closer mesh: the G-buffer there is its own.
     if depth_bits == 0u || bitcast<f32>(depth_bits) < textureLoad(view_depth, pixel, 0) {
         discard;
     }
@@ -730,7 +730,7 @@ struct MaterialVertexOutput {
     @builtin(position) position: vec4<f32>,
 }
 
-/// Triangolo a schermo intero alla profondità del materiale `immediates.a`.
+/// Full-screen triangle at the depth of the material `immediates.a`.
 @vertex
 fn material_vertex(@builtin(vertex_index) vertex: u32) -> MaterialVertexOutput {
     let uv = vec2<f32>(f32(vertex >> 1u), f32(vertex & 1u)) * 2.0;
@@ -738,8 +738,8 @@ fn material_vertex(@builtin(vertex_index) vertex: u32) -> MaterialVertexOutput {
     return MaterialVertexOutput(vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), z, 1.0));
 }
 
-/// Le uscite del prepass deferred di Bevy: normale e motion vector vanno solo
-/// dove la vista ha le texture (varianti della pipeline in `render.rs`).
+/// The outputs of Bevy's deferred prepass: normal and motion vector go only
+/// where the view has the textures (pipeline variants in `render.rs`).
 struct GBuffer {
     @location(0) deferred: vec4<u32>,
     @location(1) lighting_pass_id: u32,
@@ -747,8 +747,8 @@ struct GBuffer {
     @location(3) motion_vector: vec2<f32>,
 }
 
-/// Coordinate baricentriche del punto di `ndc` sul piano del triangolo
-/// (prospetticamente corrette: interseca il raggio della vista).
+/// Barycentric coordinates of the point of `ndc` on the plane of the triangle
+/// (perspective-correct: it intersects the view ray).
 fn barycentrics(ndc: vec2<f32>, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>) -> vec3<f32> {
     let near = view.world_from_clip * vec4(ndc, 1.0, 1.0);
     let far = view.world_from_clip * vec4(ndc, 1e-6, 1.0);
@@ -790,8 +790,8 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let p1 = place(instance, l1, wind_time());
     let p2 = place(instance, l2, wind_time());
 
-    // Baricentriche nel pixel e nei vicini: le differenze danno le derivate
-    // delle UV per il livello di mip.
+    // Barycentrics in the pixel and in the neighbors: the differences give the UV
+    // derivatives for the mip level.
     let size = view.viewport.zw;
     let ndc = vec2(in.position.x / size.x * 2.0 - 1.0, 1.0 - in.position.y / size.y * 2.0);
     let step = vec2(2.0 / size.x, -2.0 / size.y);
@@ -806,7 +806,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let raw_ddy = uv0 * by.x + uv1 * by.y + uv2 * by.z - raw_uv;
     let uv_matrix = mat2x2<f32>(material.uv_x, material.uv_y);
     let uv = uv_matrix * raw_uv + material.uv_offset;
-    // Texture più leggere nella vista dell'editor (`MipBias` positivo).
+    // Lighter textures in the editor view (positive `MipBias`).
     let blur = exp2(max(view.mip_bias, 0.0));
     let ddx = uv_matrix * raw_ddx * blur;
     let ddy = uv_matrix * raw_ddy * blur;
@@ -815,7 +815,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {
         base_color *= textureSampleGrad(base_color_texture, material_sampler, uv, ddx, ddy);
     }
-    // Colori per vertice, come `StandardMaterial` con l'attributo COLOR di Bevy.
+    // Per-vertex colors, like `StandardMaterial` with Bevy's COLOR attribute.
     if pages[c + 23u] != 0u {
         base_color *= decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
             + decode_color(page, c, tri.z) * b.z;
@@ -836,13 +836,13 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         occlusion = textureSampleGrad(occlusion_texture, material_sampler, uv, ddx, ddy).r;
     }
 
-    // Normale interpolata, poi normal map nello spazio tangente del triangolo.
+    // Interpolated normal, then normal map in the tangent space of the triangle.
     let n_local = decode_normal(page, c, tri.x) * b.x + decode_normal(page, c, tri.y) * b.y
         + decode_normal(page, c, tri.z) * b.z;
     var n = normalize((m * vec4(n_local, 0.0)).xyz);
     let world = p0 * b.x + p1 * b.y + p2 * b.z;
-    // Due facce (nessun culling): sul retro del triangolo la normale si
-    // ribalta prima della normal map, come per i materiali double_sided di Bevy.
+    // Two faces (no culling): on the back of the triangle the normal
+    // is flipped before the normal map, as for Bevy's double_sided materials.
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
     }
@@ -892,8 +892,8 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         props,
         pack_24bit_normal_and_flags(octahedral_encode(n), flags),
     );
-    // Motion vector come nel prepass di Bevy: differenza delle posizioni in
-    // clip space (senza jitter) tra questo frame e il precedente.
+    // Motion vector as in Bevy's prepass: difference of the positions in
+    // clip space (without jitter) between this frame and the previous one.
     let local = l0 * b.x + l1 * b.y + l2 * b.z;
     let clip = view.unjittered_clip_from_world * vec4(world, 1.0);
     let previous = previous_clip(item.x, instance, local);

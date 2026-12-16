@@ -1,8 +1,8 @@
-//! Collider a campo di altezze: i pezzi di terreno.
+//! Height-field collider: the terrain pieces.
 //!
-//! Non è una variante di [`Collider`](crate::Collider) perché porta migliaia di
-//! valori: lo crea chi ha il terreno (`oxide_terrain`), anche in un thread di
-//! lavoro, e le scene non lo salvano.
+//! It is not a variant of [`Collider`](crate::Collider) because it carries thousands of
+//! values: whoever has the terrain (`oxide_terrain`) creates it, also in a
+//! worker thread, and scenes do not save it.
 
 use crate::components::STAND;
 use bevy::prelude::*;
@@ -10,7 +10,7 @@ use bevy_rapier3d::prelude as rp;
 use oxide_remote::EditorOnly;
 use std::sync::Arc;
 
-/// Una griglia regolare di quote, centrata sull'entità.
+/// A regular grid of heights, centred on the entity.
 #[derive(Debug, PartialEq)]
 pub struct Heightfield {
     /// Samples along X and Y.
@@ -45,7 +45,7 @@ impl Heightfield {
     }
 }
 
-/// Il collider di un [`Heightfield`], già pronto per il motore.
+/// The collider of a [`Heightfield`], ready for the engine.
 #[derive(Component, Clone)]
 pub struct HeightfieldCollider {
     pub field: Arc<Heightfield>,
@@ -53,7 +53,7 @@ pub struct HeightfieldCollider {
 }
 
 impl HeightfieldCollider {
-    /// Prepara il collider. Si può chiamare da qualsiasi thread.
+    /// Prepares the collider. It can be called from any thread.
     pub fn new(field: Heightfield) -> Self {
         // Rapier's height field stands along Y, with its rows along Z and its
         // columns along X, stored column by column. Turned by `STAND` the rows
@@ -67,8 +67,8 @@ impl HeightfieldCollider {
     }
 }
 
-/// L'entità che il gioco deve vedere al posto di questo collider: i pezzi di
-/// terreno rispondono ai raggi come il terreno intero.
+/// The entity the game must see in place of this collider: terrain
+/// pieces answer rays like the whole terrain.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct ColliderOf(pub Entity);
 

@@ -27,7 +27,7 @@ impl Default for Shape {
     }
 }
 
-/// Colore base del materiale standard.
+/// Base colour of the standard material.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct BaseColor(pub Color);
@@ -72,8 +72,8 @@ fn build_materials(
     colors: Query<(Entity, &BaseColor, Option<&MeshMaterial3d<StandardMaterial>>), Changed<BaseColor>>,
 ) {
     for (entity, color, existing) in &colors {
-        // Si aggiorna il materiale esistente invece di crearne uno nuovo a ogni
-        // modifica dall'inspector.
+        // The existing material is updated instead of creating a new one on every
+        // change from the inspector.
         if let Some(mut material) = existing.and_then(|handle| materials.get_mut(&handle.0)) {
             material.base_color = color.0;
             continue;

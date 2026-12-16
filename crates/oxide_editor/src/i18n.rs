@@ -1,9 +1,9 @@
-//! Lingua dell'interfaccia.
+//! Interface language.
 //!
-//! L'editor è scritto in inglese: il testo inglese è anche la chiave. Ogni
-//! altra lingua è una tabella JSON in `locales/<codice>.json` che associa al
-//! testo inglese la sua traduzione; ciò che manca resta in inglese. Per ora
-//! esiste solo l'inglese.
+//! The editor is written in English: the English text is also the key. Every
+//! other language is a JSON table in `locales/<code>.json` that maps the
+//! English text to its translation; what is missing stays in English. For now
+//! only English exists.
 //!
 //! ```ignore
 //! tr("Save Scene")
@@ -16,16 +16,16 @@ use std::fmt::Display;
 use std::sync::{OnceLock, RwLock};
 
 pub struct Language {
-    /// Codice BCP 47 (`en`, `it`...), quello salvato nelle impostazioni.
+    /// BCP 47 code (`en`, `it`...), the one saved in the settings.
     pub code: &'static str,
-    /// Il nome della lingua scritto in quella lingua.
+    /// The name of the language written in that language.
     pub name: &'static str,
-    /// Le traduzioni, come JSON `{ "testo inglese": "traduzione" }`.
+    /// The translations, as JSON `{ "English text": "translation" }`.
     table: &'static str,
 }
 
-/// Le lingue disponibili. Per aggiungerne una: un file in `locales/` e una
-/// riga qui.
+/// The available languages. To add one: a file in `locales/` and a
+/// row here.
 pub const LANGUAGES: &[Language] = &[Language {
     code: "en",
     name: "English",
@@ -45,7 +45,7 @@ fn active() -> &'static RwLock<Active> {
     })
 }
 
-/// Cambia lingua. Un codice sconosciuto torna all'inglese.
+/// Changes language. An unknown code goes back to English.
 pub fn set_language(code: &str) {
     let language = LANGUAGES
         .iter()
@@ -55,7 +55,7 @@ pub fn set_language(code: &str) {
     *active().write().unwrap() = Active { table };
 }
 
-/// Il testo nella lingua corrente.
+/// The text in the current language.
 pub fn tr(text: &'static str) -> SharedString {
     match active().read().unwrap().table.get(text) {
         Some(translated) => SharedString::from(translated.clone()),
@@ -63,8 +63,8 @@ pub fn tr(text: &'static str) -> SharedString {
     }
 }
 
-/// Come [`tr`] per un testo non statico (nomi di nodi, messaggi del
-/// validatore): tradotto se la tabella lo conosce, altrimenti com'è.
+/// Like [`tr`] for a non-static text (node names, validator
+/// messages): translated if the table knows it, otherwise as is.
 pub fn tr_dyn(text: &str) -> SharedString {
     match active().read().unwrap().table.get(text) {
         Some(translated) => SharedString::from(translated.clone()),
@@ -72,7 +72,7 @@ pub fn tr_dyn(text: &str) -> SharedString {
     }
 }
 
-/// Come [`tr`], poi sostituisce i segnaposto `{nome}` con i valori.
+/// Like [`tr`], then replaces the `{name}` placeholders with the values.
 pub fn trf(text: &'static str, args: &[(&str, &dyn Display)]) -> String {
     let mut out = tr(text).to_string();
     for (name, value) in args {

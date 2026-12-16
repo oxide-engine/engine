@@ -1,28 +1,28 @@
-//! Azioni di input astratte, con binding rimappabili e contesti.
+//! Abstract input actions, with remappable bindings and contexts.
 //!
-//! Il gioco non legge tasti: legge **azioni** ("move", "jump", "pause")
-//! dalla risorsa [`ActionState`]. Quali tasti, bottoni del mouse, assi e
-//! bottoni del gamepad producono un'azione lo dice la risorsa [`InputMap`],
-//! che è un dato: si definisce da codice, si cambia a runtime (rimappatura,
-//! anche dall'inspector), si salva e si ricarica da file RON.
+//! The game does not read keys: it reads **actions** ("move", "jump", "pause")
+//! from the [`ActionState`] resource. Which keys, mouse buttons, axes and
+//! gamepad buttons produce an action is said by the [`InputMap`] resource,
+//! which is data: it is defined from code, changed at runtime (remapping,
+//! also from the inspector), saved and reloaded from a RON file.
 //!
-//! - Un'azione è un **bottone** (premuto / appena premuto / rilasciato), un
-//!   **asse 1D** o un **asse 2D**. Il valore è sempre un `Vec2`; i bottoni e
-//!   gli assi 1D usano la x.
-//! - Ogni azione appartiene a un **contesto** ("gameplay", "menu"). Un
-//!   contesto si accende e si spegne ([`InputMap::set_context_active`]); i
-//!   contesti attivi si leggono in ordine di priorità e un ingresso usato da un
-//!   contesto più prioritario non arriva a quelli sotto (il menu di pausa
-//!   "mangia" Invio prima del gameplay).
-//! - [`InjectedInput`] somma valori dall'esterno: test, BRP, agenti.
-//! - [`Rebinding`] ascolta il prossimo tasto premuto e lo assegna a
-//!   un'azione; [`BindingsFile`] salva i binding in un thread di lavoro.
+//! - An action is a **button** (pressed / just pressed / released), a
+//!   **1D axis** or a **2D axis**. The value is always a `Vec2`; buttons and
+//!   1D axes use the x.
+//! - Each action belongs to a **context** ("gameplay", "menu"). A
+//!   context is turned on and off ([`InputMap::set_context_active`]); active
+//!   contexts are read in priority order and an input used by a
+//!   higher-priority context does not reach those below (the pause menu
+//!   "eats" Enter before gameplay).
+//! - [`InjectedInput`] adds values from outside: tests, BRP, agents.
+//! - [`Rebinding`] listens for the next key pressed and assigns it to
+//!   an action; [`BindingsFile`] saves the bindings in a worker thread.
 //!
-//! Perché non `bevy_enhanced_input` o `leafwing-input-manager`: vedi
-//! `docs/gameplay-framework.md`. In breve: i binding devono essere dati
-//! `Reflect` e serializzabili (inspector, file, BRP), le due librerie
-//! cambiano API a ogni versione e il costo per frame qui è un ciclo piatto
-//! sui binding (pochi microsecondi anche con centinaia di azioni).
+//! Why not `bevy_enhanced_input` or `leafwing-input-manager`: see
+//! `docs/gameplay-framework.md`. In short: the bindings must be `Reflect`
+//! data and serialisable (inspector, file, BRP), the two libraries
+//! change API with every version and the per-frame cost here is a flat loop
+//! over the bindings (a few microseconds even with hundreds of actions).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,44 +33,44 @@ use bevy::prelude::*;
 use bevy::tasks::IoTaskPool;
 use serde::{Deserialize, Serialize};
 
-/// Che tipo di valore produce un'azione.
+/// What kind of value an action produces.
 #[derive(Reflect, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ActionKind {
-    /// Premuto o no (con `just_pressed`, `just_released`, durata).
+    /// Pressed or not (with `just_pressed`, `just_released`, duration).
     #[default]
     Button,
-    /// Un valore in [-1, 1] (grilletti, timone).
+    /// A value in [-1, 1] (triggers, rudder).
     Axis1D,
-    /// Un vettore di lunghezza ≤ 1 (movimento, mira).
+    /// A vector of length ≤ 1 (movement, aiming).
     Axis2D,
 }
 
-/// Da dove viene un valore.
+/// Where a value comes from.
 #[derive(Reflect, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum InputSource {
     Key(KeyCode),
     MouseButton(MouseButton),
     GamepadButton(GamepadButton),
-    /// Un asse del gamepad, in [-1, 1].
+    /// A gamepad axis, in [-1, 1].
     GamepadAxis(GamepadAxis),
-    /// Asse 1D da due tasti.
+    /// 1D axis from two keys.
     KeyAxis { negative: KeyCode, positive: KeyCode },
-    /// Asse 2D da quattro tasti (y verso l'alto/avanti).
+    /// 2D axis from four keys (y towards up/forward).
     Keys2D { up: KeyCode, down: KeyCode, left: KeyCode, right: KeyCode },
     LeftStick,
     RightStick,
     DPad,
-    /// Movimento del mouse in questo frame, in pixel (y verso l'alto). Non
-    /// viene limitato a 1.
+    /// Mouse movement in this frame, in pixels (y towards up). It is not
+    /// limited to 1.
     MouseMotion,
-    /// Rotella in questo frame (righe o pixel).
+    /// Wheel in this frame (lines or pixels).
     MouseWheel,
 }
 
 impl InputSource {
     /// WASD.
     pub const WASD: Self = Self::Keys2D { up: KeyCode::KeyW, down: KeyCode::KeyS, left: KeyCode::KeyA, right: KeyCode::KeyD };
-    /// Le frecce.
+    /// The arrow keys.
     pub const ARROWS: Self =
         Self::Keys2D { up: KeyCode::ArrowUp, down: KeyCode::ArrowDown, left: KeyCode::ArrowLeft, right: KeyCode::ArrowRight };
 
@@ -78,7 +78,7 @@ impl InputSource {
         matches!(self, Self::MouseMotion | Self::MouseWheel)
     }
 
-    /// Un nome leggibile per la UI ("Space", "Gamepad South", "WASD").
+    /// A readable name for the UI ("Space", "Gamepad South", "WASD").
     pub fn label(&self) -> String {
         fn key(code: &KeyCode) -> String {
             let text = format!("{code:?}");
@@ -104,15 +104,15 @@ fn one() -> Vec2 {
     Vec2::ONE
 }
 
-/// Un ingresso legato a un'azione.
+/// An input bound to an action.
 #[derive(Reflect, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Binding {
     pub source: InputSource,
-    /// Moltiplica il valore, componente per componente. Con un tasto su
-    /// un'azione 2D dice la direzione: `Vec2::Y` per "avanti".
+    /// Multiplies the value, component by component. With a key on a
+    /// 2D action it gives the direction: `Vec2::Y` for "forward".
     #[serde(default = "one")]
     pub scale: Vec2,
-    /// Sotto questa intensità il valore conta come zero (levette).
+    /// Below this intensity the value counts as zero (sticks).
     #[serde(default)]
     pub dead_zone: f32,
 }
@@ -173,12 +173,12 @@ impl From<GamepadButton> for Binding {
     }
 }
 
-/// Un'azione e i suoi binding.
+/// An action and its bindings.
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ActionDef {
     pub name: String,
     pub kind: ActionKind,
-    /// Il contesto a cui appartiene.
+    /// The context it belongs to.
     pub context: String,
     pub bindings: Vec<Binding>,
 }
@@ -194,17 +194,17 @@ impl ActionDef {
     }
 }
 
-/// Un gruppo di azioni che si accende e si spegne insieme.
+/// A group of actions that is turned on and off together.
 #[derive(Reflect, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct InputContext {
     pub name: String,
-    /// I contesti più prioritari leggono gli ingressi per primi.
+    /// Higher-priority contexts read the inputs first.
     pub priority: i32,
     pub active: bool,
 }
 
-/// Contesti e azioni del gioco: tutto quello che serve per tradurre l'hardware
-/// in azioni. È un dato modificabile a runtime.
+/// Contexts and actions of the game: everything needed to translate the hardware
+/// into actions. It is data that can be modified at runtime.
 #[derive(Resource, Reflect, Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct InputMap {
@@ -213,7 +213,7 @@ pub struct InputMap {
 }
 
 impl InputMap {
-    /// Aggiunge (o sostituisce) un contesto.
+    /// Adds (or replaces) a context.
     pub fn add_context(&mut self, name: impl Into<String>, priority: i32, active: bool) -> &mut Self {
         let name = name.into();
         self.contexts.retain(|c| c.name != name);
@@ -221,7 +221,7 @@ impl InputMap {
         self
     }
 
-    /// Aggiunge (o sostituisce) un'azione.
+    /// Adds (or replaces) an action.
     pub fn add_action(&mut self, action: ActionDef) -> &mut Self {
         self.actions.retain(|a| a.name != action.name);
         self.actions.push(action);
@@ -246,8 +246,8 @@ impl InputMap {
         self.contexts.iter().any(|c| c.name == name && c.active)
     }
 
-    /// Sostituisce il binding `slot` dell'azione (o lo aggiunge se `slot` è
-    /// oltre la fine). Falso se l'azione non esiste.
+    /// Replaces the `slot` binding of the action (or adds it if `slot` is
+    /// past the end). False if the action does not exist.
     pub fn rebind(&mut self, action: &str, slot: usize, source: InputSource) -> bool {
         let Some(action) = self.action_mut(action) else {
             return false;
@@ -259,7 +259,7 @@ impl InputMap {
         true
     }
 
-    /// Solo i binding, per azione: è quello che si salva su file.
+    /// Only the bindings, per action: this is what is saved to file.
     pub fn bindings(&self) -> SavedBindings {
         SavedBindings {
             version: SavedBindings::VERSION,
@@ -267,8 +267,8 @@ impl InputMap {
         }
     }
 
-    /// Applica binding salvati alle azioni che esistono ancora; le altre
-    /// restano con i loro default. Restituisce quante azioni ha cambiato.
+    /// Applies saved bindings to the actions that still exist; the others
+    /// keep their defaults. Returns how many actions it changed.
     pub fn apply_bindings(&mut self, saved: &SavedBindings) -> usize {
         let mut changed = 0;
         for (name, bindings) in &saved.actions {
@@ -281,7 +281,7 @@ impl InputMap {
     }
 }
 
-/// I binding scritti su file (RON), con la versione del formato.
+/// The bindings written to file (RON), with the format version.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SavedBindings {
     pub version: u32,
@@ -304,23 +304,23 @@ impl SavedBindings {
     }
 }
 
-/// Lo stato di un'azione in questo frame.
+/// The state of an action in this frame.
 #[derive(Reflect, Clone, Debug, Default, PartialEq)]
 pub struct ActionValue {
     pub name: String,
     pub kind: ActionKind,
-    /// Valore combinato dei binding (la x per bottoni e assi 1D).
+    /// Combined value of the bindings (the x for buttons and 1D axes).
     pub value: Vec2,
     pub pressed: bool,
     pub just_pressed: bool,
     pub just_released: bool,
-    /// Da quanti secondi è premuta (0 se non lo è).
+    /// For how many seconds it has been pressed (0 if it is not).
     pub held_secs: f32,
-    /// Il suo contesto è attivo (o c'è input iniettato).
+    /// Its context is active (or there is injected input).
     pub active: bool,
 }
 
-/// Lo stato di tutte le azioni, aggiornato in `PreUpdate` dopo l'input di Bevy.
+/// The state of all actions, updated in `PreUpdate` after Bevy's input.
 #[derive(Resource, Reflect, Clone, Debug, Default)]
 #[reflect(Resource, Default)]
 pub struct ActionState {
@@ -346,7 +346,7 @@ impl ActionState {
         self.get(name).is_some_and(|a| a.just_released)
     }
 
-    /// Valore di un asse 1D (o di un bottone: 0 o 1).
+    /// Value of a 1D axis (or of a button: 0 or 1).
     pub fn value(&self, name: &str) -> f32 {
         self.get(name).map_or(0.0, |a| a.value.x)
     }
@@ -355,8 +355,8 @@ impl ActionState {
         self.get(name).map_or(Vec2::ZERO, |a| a.value)
     }
 
-    /// Dimentica pressioni e valori: dopo un cambio di contesto, così un tasto
-    /// tenuto premuto non "rimbalza" nel contesto nuovo.
+    /// Forgets presses and values: after a context change, so a held-down
+    /// key does not "bounce" into the new context.
     pub fn clear(&mut self) {
         for action in &mut self.actions {
             let name = std::mem::take(&mut action.name);
@@ -365,14 +365,14 @@ impl ActionState {
     }
 }
 
-/// Valori sommati agli ingressi veri: pilotano il gioco da test, BRP o agenti.
+/// Values added to the real inputs: they drive the game from tests, BRP or agents.
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct InjectedInput {
-    /// Valori tenuti finché non si tolgono (nome dell'azione → valore).
+    /// Values held until removed (action name → value).
     pub held: HashMap<String, Vec2>,
-    /// Pressioni di un frame: l'azione risulta premuta per un frame e poi
-    /// rilasciata.
+    /// One-frame presses: the action counts as pressed for one frame and then
+    /// released.
     pub taps: Vec<String>,
 }
 
@@ -390,9 +390,9 @@ impl InjectedInput {
     }
 }
 
-/// Rimappatura interattiva: con `target` impostato, il prossimo tasto,
-/// bottone del mouse o del gamepad premuto diventa il binding `slot`
-/// dell'azione. Esc annulla.
+/// Interactive remapping: with `target` set, the next key,
+/// mouse or gamepad button pressed becomes the `slot` binding
+/// of the action. Esc cancels.
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct Rebinding {
@@ -415,7 +415,7 @@ impl Rebinding {
     }
 }
 
-/// Un binding è cambiato (rimappatura interattiva o da BRP).
+/// A binding changed (interactive remapping or from BRP).
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct BindingChanged {
     pub action: String,
@@ -423,12 +423,12 @@ pub struct BindingChanged {
     pub source: InputSource,
 }
 
-/// Dove salvare i binding. Se c'è, all'avvio i binding salvati sostituiscono
-/// i default e ogni rimappatura li riscrive (in un thread di IO).
+/// Where to save the bindings. If present, at startup the saved bindings replace
+/// the defaults and every remapping rewrites them (in an IO thread).
 #[derive(Resource, Clone, Debug)]
 pub struct BindingsFile(pub PathBuf);
 
-/// Aggiornamento delle azioni, in `PreUpdate` dopo l'input di Bevy.
+/// Update of the actions, in `PreUpdate` after Bevy's input.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InputActionSystems;
 
@@ -446,7 +446,7 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// Comodità per dichiarare contesti e azioni mentre si costruisce l'app.
+/// Convenience for declaring contexts and actions while building the app.
 pub trait InputAppExt {
     fn add_input_context(&mut self, name: impl Into<String>, priority: i32, active: bool) -> &mut Self;
     fn add_input_action(&mut self, action: ActionDef) -> &mut Self;
@@ -464,7 +464,7 @@ impl InputAppExt for App {
     }
 }
 
-/// Lo stato dell'hardware in questo frame, letto una volta per tutte le azioni.
+/// The state of the hardware in this frame, read once for all actions.
 pub struct RawInput<'a> {
     pub keys: Option<&'a ButtonInput<KeyCode>>,
     pub mouse: Option<&'a ButtonInput<MouseButton>>,
@@ -478,7 +478,7 @@ impl RawInput<'_> {
         self.keys.is_some_and(|k| k.pressed(code)) as u8 as f32
     }
 
-    /// Valore grezzo di una sorgente.
+    /// Raw value of a source.
     pub fn read(&self, source: &InputSource) -> Vec2 {
         match *source {
             InputSource::Key(code) => Vec2::new(self.key(code), 0.0),
@@ -508,13 +508,13 @@ impl RawInput<'_> {
     }
 }
 
-/// Un bottone conta come premuto da questa intensità in su.
+/// A button counts as pressed from this intensity upwards.
 const PRESS_THRESHOLD: f32 = 0.5;
 
-/// Il cuore dell'input: calcola i valori di tutte le azioni. Funzione pura
-/// sullo stato dell'hardware, quindi testabile senza finestra.
+/// The heart of input: computes the values of all actions. Pure function
+/// on the hardware state, so testable without a window.
 pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state: &mut ActionState, dt: f32) {
-    // Ricostruisce l'indice se le azioni sono cambiate.
+    // Rebuilds the index if the actions changed.
     if state.actions.len() != map.actions.len()
         || state.actions.iter().zip(&map.actions).any(|(s, a)| s.name != a.name || s.kind != a.kind)
     {
@@ -523,8 +523,8 @@ pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state:
             .actions
             .iter()
             .map(|a| {
-                // Un'azione nuova conta come già attiva: al primo frame un
-                // tasto premuto scatta normalmente.
+                // A new action counts as already active: on the first frame a
+                // pressed key fires normally.
                 let mut value = old.get(&a.name).cloned().unwrap_or(ActionValue { active: true, ..default() });
                 value.name = a.name.clone();
                 value.kind = a.kind;
@@ -534,14 +534,14 @@ pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state:
         state.index = state.actions.iter().enumerate().map(|(i, a)| (a.name.clone(), i)).collect();
     }
 
-    // Contesti attivi in ordine di priorità (decrescente).
+    // Active contexts in priority order (descending).
     let mut contexts: Vec<&InputContext> = map.contexts.iter().filter(|c| c.active).collect();
     contexts.sort_by_key(|c| std::cmp::Reverse(c.priority));
-    // Gli ingressi già usati da un contesto più prioritario.
+    // The inputs already used by a higher-priority context.
     let mut consumed: Vec<InputSource> = Vec::new();
     let mut values = vec![Vec2::ZERO; map.actions.len()];
     let mut live = vec![false; map.actions.len()];
-    // Azioni con un ingresso premuto ma preso da un contesto più prioritario.
+    // Actions with a pressed input but taken by a higher-priority context.
     let mut blocked = vec![false; map.actions.len()];
     for context in contexts {
         let mut used_here: Vec<InputSource> = Vec::new();
@@ -566,7 +566,7 @@ pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state:
         }
         consumed.extend(used_here);
     }
-    // L'input iniettato vale anche per contesti spenti: lo vuole chi pilota.
+    // Injected input also applies to turned-off contexts: whoever drives wants it.
     for (i, action) in map.actions.iter().enumerate() {
         if let Some(value) = injected.held.get(&action.name) {
             values[i] += *value;
@@ -586,9 +586,9 @@ pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state:
             ActionKind::Axis2D => values[i],
         };
         let pressed = live[i] && value.length() >= PRESS_THRESHOLD;
-        // Un'azione appena attivata (cambio di contesto) con il tasto già giù
-        // non "scatta": il tasto che ha aperto il menu non deve anche
-        // premere il primo bottone del menu.
+        // A just-activated action (context change) with the key already down
+        // does not "fire": the key that opened the menu must not also
+        // press the menu's first button.
         let available = live[i] && !blocked[i];
         let newly_active = available && !entry.active;
         entry.active = available;
@@ -613,7 +613,7 @@ fn update_actions(
     mut state: ResMut<ActionState>,
 ) {
     let raw = RawInput {
-        // Durante una rimappatura il tasto premuto non deve anche agire.
+        // During a remapping the pressed key must not also act.
         keys: keys.as_deref().filter(|_| !rebinding.is_listening()),
         mouse: mouse.as_deref().filter(|_| !rebinding.is_listening()),
         motion: motion.map_or(Vec2::ZERO, |m| m.delta),
@@ -665,8 +665,8 @@ fn load_bindings(file: Option<Res<BindingsFile>>, mut map: ResMut<InputMap>) {
     let Some(file) = file else {
         return;
     };
-    // Lettura sincrona: il file è minuscolo e i binding devono valere dal
-    // primo frame. La scrittura invece va nel thread di IO.
+    // Synchronous read: the file is tiny and the bindings must be in effect from the
+    // first frame. The write instead goes in the IO thread.
     let Ok(text) = std::fs::read_to_string(&file.0) else {
         return;
     };
@@ -688,8 +688,8 @@ fn save_bindings_on_change(file: Option<Res<BindingsFile>>, map: Res<InputMap>, 
     }
 }
 
-/// Scrive i binding in un thread di IO (scrittura atomica: file temporaneo e
-/// rinomina).
+/// Writes the bindings in an IO thread (atomic write: temporary file and
+/// rename).
 pub fn save_bindings(map: &InputMap, path: PathBuf) {
     let saved = map.bindings();
     IoTaskPool::get()

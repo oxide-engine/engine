@@ -1,4 +1,4 @@
-"""Genera le piante della demo (Content/foliage/*.glb). Solo libreria standard."""
+"""Generates the demo plants (Content/foliage/*.glb). Standard library only."""
 import json, math, random, struct
 from pathlib import Path
 
@@ -6,7 +6,7 @@ OUT = Path(__file__).parent.parent / "Content" / "foliage"
 
 
 def write(name, parts):
-    """parts: (nome, colore lineare, doppia faccia, posizioni, normali, indici)."""
+    """parts: (name, linear colour, double sided, positions, normals, indices)."""
     blob, views, accessors, prims, materials = b"", [], [], [], []
 
     def push(data, fmt, count, kind, component, **extra):

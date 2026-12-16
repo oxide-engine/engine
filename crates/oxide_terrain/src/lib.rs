@@ -1,4 +1,4 @@
-//! Terreno e foliage di Oxide Engine. Vedi `docs/terrain.md`.
+//! Terrain and foliage of Oxide Engine. See `docs/terrain.md`.
 
 mod collision;
 pub mod core;
@@ -13,7 +13,7 @@ pub mod tool;
 pub use query::{TerrainPoint, TerrainQuery};
 pub use render::{TerrainChunk, TerrainSystems};
 pub use remote::{TerrainContent, register_methods};
-/// Le richieste di [`TerrainQuery`].
+/// The requests of [`TerrainQuery`].
 pub use oxide_protocol::terrain::{TerrainArea, TerrainScatter};
 pub use store::{Terrain, TerrainAsset, Terrains};
 
@@ -47,7 +47,7 @@ impl Plugin for OxideTerrainPlugin {
     }
 }
 
-/// I tipi che il hot-restart conserva: il terreno è un dato della scena.
+/// The types hot-restart keeps: the terrain is scene data.
 pub fn persistent_type_paths() -> [&'static str; 1] {
     [<Terrain as bevy::reflect::TypePath>::type_path()]
 }

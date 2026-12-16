@@ -1,10 +1,10 @@
-//! Il runtime di Oxide: ciò che un gioco importa.
+//! Oxide's runtime: what a game imports.
 //!
 //! ```no_run
 //! use bevy::prelude::*;
 //! use oxide_runtime::OxidePlugins;
 //!
-//! App::new().add_plugins(OxidePlugins::new("Il mio gioco")).run();
+//! App::new().add_plugins(OxidePlugins::new("My game")).run();
 //! ```
 
 pub mod assets;
@@ -77,8 +77,8 @@ pub use oxide_terrain as terrain;
 #[cfg(feature = "live")]
 pub use oxide_live as live;
 
-/// I plugin di Bevy più quelli dell'engine. Lo stesso eseguibile gira sia da
-/// solo sia dentro l'editor: la differenza la fanno gli argomenti di avvio.
+/// Bevy's plugins plus the engine's. The same executable runs both on its
+/// own and inside the editor: the startup arguments make the difference.
 pub struct OxidePlugins {
     title: String,
 }
@@ -97,7 +97,7 @@ impl PluginGroup for OxidePlugins {
         #[cfg(feature = "ui")]
         let ui_title = self.title.clone();
         let hosted = launch.parent_hwnd.is_some();
-        // Prima di LogPlugin: il layer del file deve trovare il file già aperto.
+        // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
         let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
         let remote = level::register(remote);
@@ -126,15 +126,15 @@ impl PluginGroup for OxidePlugins {
             .build()
             .set(LogPlugin {
                 custom_layer: diagnostics::file_layer,
-                // Un gamepad senza mappatura non è un problema del progetto.
+                // A gamepad without a mapping is not a problem of the project.
                 filter: format!("{},gilrs=error", bevy::log::DEFAULT_FILTER),
                 ..default()
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: self.title,
-                    // Dentro l'editor la finestra nasce nascosta e senza bordi:
-                    // diventa visibile solo dopo l'aggancio al viewport.
+                    // Inside the editor the window is born hidden and borderless:
+                    // it becomes visible only after attaching to the viewport.
                     decorations: !hosted,
                     visible: !hosted,
                     ..default()
@@ -155,8 +155,8 @@ impl PluginGroup for OxidePlugins {
             .add(oxide_physics::OxidePhysicsPlugin);
         #[cfg(feature = "render")]
         let plugins = plugins.add(render::RenderGluePlugin);
-        // `OXIDE_DISABLE_RAY_QUERY=1`: il device nasce senza ray query, come su
-        // una GPU senza ray tracing (per provare Patina con le sole distance field).
+        // `OXIDE_DISABLE_RAY_QUERY=1`: the device is created without ray query, as on
+        // a GPU without ray tracing (to try Patina with the distance fields alone).
         #[cfg(feature = "render")]
         let plugins = if std::env::var_os("OXIDE_DISABLE_RAY_QUERY").is_some_and(|v| v != "0") {
             use bevy::render::settings::{WgpuFeatures, WgpuSettings};
@@ -169,8 +169,8 @@ impl PluginGroup for OxidePlugins {
         };
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
-        // L'audio di Oxide prende il posto di quello di Bevy: due uscite sulla
-        // scheda audio e due loader per gli stessi file non servono.
+        // Oxide's audio takes the place of Bevy's: two outputs on the
+        // sound card and two loaders for the same files are not needed.
         #[cfg(feature = "audio")]
         let plugins = plugins
             .disable::<bevy::audio::AudioPlugin>()
@@ -186,9 +186,9 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(oxide_terrain::OxideTerrainPlugin).add(TerrainGluePlugin);
         #[cfg(feature = "live")]
         let plugins = plugins.add(oxide_live::OxideLivePlugin).add(LiveGluePlugin);
-        // Gli asset del progetto, se il progetto è indicato (l'editor imposta
-        // OXIDE_PROJECT; il gioco distribuito ha il suo `.oxpak`). Un gioco
-        // può sostituirlo con `assets::use_project_assets`.
+        // The project's assets, if the project is given (the editor sets
+        // OXIDE_PROJECT; the shipped game has its own `.oxpak`). A game
+        // can replace it with `assets::use_project_assets`.
         match assets::ProjectAssetsPlugin::from_explicit_env() {
             Some(Ok(plugin)) => plugins.add_before::<AssetPlugin>(plugin),
             Some(Err(err)) => {
@@ -200,8 +200,8 @@ impl PluginGroup for OxidePlugins {
     }
 }
 
-/// Cartelle per utente del gameplay framework: salvataggi e binding stanno
-/// accanto ai log, in `%LOCALAPPDATA%\<titolo>\`.
+/// Per-user folders of the gameplay framework: saves and bindings sit
+/// next to the logs, in `%LOCALAPPDATA%\<title>\`.
 #[cfg(feature = "gameplay")]
 struct GameplayPathsPlugin {
     title: String,
@@ -218,7 +218,7 @@ impl Plugin for GameplayPathsPlugin {
     }
 }
 
-/// Il Content del progetto per l'audio: dove salvare il mixer e quali file ci sono.
+/// The project's Content for audio: where to save the mixer and which files there are.
 #[cfg(feature = "audio")]
 struct AudioContentPlugin;
 
@@ -234,9 +234,9 @@ impl Plugin for AudioContentPlugin {
     }
 }
 
-/// L'animazione con il resto del runtime: dove scrivere i `.oxanim`, suoni
-/// degli eventi delle clip, camera dell'anteprima fuori dalle impostazioni di
-/// rendering della scena.
+/// Animation with the rest of the runtime: where to write the `.oxanim`, the sounds
+/// of clip events, the preview camera outside the scene's rendering
+/// settings.
 #[cfg(feature = "animation")]
 struct AnimationGluePlugin;
 
@@ -255,7 +255,7 @@ impl Plugin for AnimationGluePlugin {
     }
 }
 
-/// Il Content del progetto per il terreno: dove si salva e come si chiamano le mesh.
+/// The project's Content for the terrain: where it is saved and what the meshes are called.
 #[cfg(feature = "terrain")]
 struct TerrainGluePlugin;
 
@@ -287,7 +287,7 @@ impl Plugin for LiveGluePlugin {
     }
 }
 
-/// Gli eventi delle clip con un suono lo suonano dove sta il personaggio.
+/// Clip events with a sound play it where the character is.
 #[cfg(all(feature = "animation", feature = "audio"))]
 fn notify_sounds(
     mut notifies: MessageReader<oxide_animation::AnimNotify>,
@@ -303,14 +303,14 @@ fn notify_sounds(
     }
 }
 
-/// La camera dell'anteprima dell'Asset Editor non prende cielo, nebbia, GI e
-/// post-processing della scena.
+/// The Asset Editor preview camera does not take the scene's sky, fog, GI and
+/// post-processing.
 #[cfg(all(feature = "animation", feature = "render"))]
 fn preview_camera_internal(added: On<Add<oxide_animation::AnimPreviewCamera>>, mut commands: Commands) {
     commands.entity(added.entity).insert(oxide_render::settings::RenderInternal);
 }
 
-/// I tipi e i sistemi dell'engine che non dipendono dall'editor.
+/// The engine's types and systems that do not depend on the editor.
 pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
@@ -376,8 +376,8 @@ mod tests {
                 ("Cube".to_owned(), Vec3::new(1.0, 2.0, 3.0), Some(0.8), false),
             ]
         );
-        // Anche il lato del genitore: senza, la propagazione di trasformazioni
-        // e visibilità non raggiunge i figli.
+        // The parent's side too: without it, the propagation of transforms
+        // and visibility does not reach the children.
         let (cube, children) = target.query::<(&Name, &Children)>().single(&target).unwrap();
         assert_eq!(cube.as_str(), "Cube");
         assert_eq!(children.len(), 1);

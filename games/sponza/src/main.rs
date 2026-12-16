@@ -1,23 +1,23 @@
-//! Intel New Sponza in tre varianti, scelte a runtime con i tasti 1, 2 e 3.
+//! Intel New Sponza in three variants, chosen at runtime with keys 1, 2 and 3.
 //!
 //! - 1: Sponza
-//! - 2: Sponza con le tende (`pkg_a_curtains`)
-//! - 3: Sponza con le 10k candele (`pkg_d_10k_candles`)
+//! - 2: Sponza with curtains (`pkg_a_curtains`)
+//! - 3: Sponza with the 10k candles (`pkg_d_10k_candles`)
 //!
-//! Gli asset arrivano dal progetto Oxide (`oxide import`) in sviluppo e da
-//! `OxideSponza.oxpak` nel gioco distribuito. Una parte si carica la prima
-//! volta che una variante la chiede e poi resta in memoria: cambiare variante
-//! è solo cambiare la visibilità delle radici.
+//! The assets come from the Oxide project (`oxide import`) in development and from
+//! `OxideSponza.oxpak` in the shipped game. A part is loaded the first
+//! time a variant asks for it and then stays in memory: changing variant
+//! is just changing the visibility of the roots.
 //!
-//! Controlli: 1/2/3 variante, WASD/QE movimento, tasto destro + mouse per
-//! guardarsi intorno, Shift per andare veloci.
+//! Controls: 1/2/3 variant, WASD/QE movement, right button + mouse to
+//! look around, Shift to go fast.
 //!
-//! La variante è anche la risorsa riflessa [`ActiveVariant`] (1, 2 o 3): dall'editor
-//! si cambia con `oxide editor game.brp method=world.mutate_resources
+//! The variant is also the reflected resource [`ActiveVariant`] (1, 2 or 3): from the editor
+//! it is changed with `oxide editor game.brp method=world.mutate_resources
 //! params='{"resource":"sponza::ActiveVariant","path":".0","value":3}'`.
 //!
-//! `--bench` passa da solo per le tre varianti, misura caricamento e FPS e
-//! chiude; `--variant <n>` sceglie quella iniziale.
+//! `--bench` goes through the three variants by itself, measures loading and FPS and
+//! quits; `--variant <n>` chooses the initial one.
 
 use std::time::Instant;
 
@@ -77,7 +77,7 @@ fn main() -> AppExit {
         .run()
 }
 
-/// Una parte (un glTF) già richiesta: la sua radice resta nel mondo.
+/// A part (a glTF) already requested: its root stays in the world.
 struct Part {
     path: &'static str,
     handle: Handle<WorldAsset>,
@@ -87,12 +87,12 @@ struct Part {
 #[derive(Resource)]
 struct Selection {
     active: usize,
-    /// Variante appena scelta e non ancora applicata.
+    /// Variant just chosen and not yet applied.
     pending: Option<usize>,
     parts: Vec<Part>,
-    /// Quando è stata scelta la variante attiva, per il tempo di caricamento.
+    /// When the active variant was chosen, for the loading time.
     since: Instant,
-    /// Secondi per avere tutte le parti della variante attiva; `None` se carica ancora.
+    /// Seconds to get all the parts of the active variant; `None` if it is still loading.
     load_time: Option<f32>,
 }
 
@@ -118,7 +118,7 @@ struct FlyCamera {
 }
 
 fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWindow>>) {
-    // Senza vsync: gli FPS dell'indicatore sono quelli veri, non quelli del monitor.
+    // Without vsync: the indicator's FPS are the real ones, not the monitor's.
     window.present_mode = PresentMode::AutoNoVsync;
 
     commands.spawn((
@@ -138,7 +138,7 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
         transform,
         FlyCamera { yaw, pitch },
     )).id();
-    // Patina (illuminazione globale) sulla camera; `--no-patina` per il confronto.
+    // Patina (global illumination) on the camera; `--no-patina` for comparison.
     if !std::env::args().any(|arg| arg == "--no-patina") {
         commands.entity(camera).insert(oxide_runtime::renderer::patina::Patina::default());
     }
@@ -159,8 +159,8 @@ fn setup(mut commands: Commands, mut window: Single<&mut Window, With<PrimaryWin
     ));
 }
 
-/// Variante scelta, da 1 a 3. Riflessa perché l'editor la possa leggere e
-/// cambiare via BRP; i tasti scrivono qui.
+/// Variant chosen, from 1 to 3. Reflected so the editor can read and
+/// change it via BRP; the keys write here.
 #[derive(Resource, Reflect, Clone, Copy, PartialEq, Debug)]
 #[reflect(Resource)]
 pub struct ActiveVariant(pub u32);
@@ -182,7 +182,7 @@ fn follow_active_variant(active: Res<ActiveVariant>, mut selection: ResMut<Selec
     }
 }
 
-/// Richiede le parti mancanti e mostra solo quelle della variante scelta.
+/// Requests the missing parts and shows only those of the chosen variant.
 fn apply_variant(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -190,8 +190,8 @@ fn apply_variant(
     roots: Query<(Entity, &Name), Without<ChildOf>>,
 ) {
     let Some(variant) = selection.pending.take() else { return };
-    // L'editor può aver ricaricato la scena: le radici sono entità nuove, o
-    // non ci sono più.
+    // The editor may have reloaded the scene: the roots are new entities, or
+    // are gone.
     selection.parts.retain_mut(|part| {
         let root = roots.get(part.root).ok().or_else(|| roots.iter().find(|(_, name)| name.as_str() == part.path));
         root.map(|(root, _)| part.root = root).is_some()
@@ -204,7 +204,7 @@ fn apply_variant(
         if selection.parts.iter().all(|p| p.path != *path) {
             let handle: Handle<WorldAsset> = asset_server
                 .load_builder()
-                // Il glTF principale contiene anche la camera fisica di 3ds Max.
+                // The main glTF also contains the 3ds Max physical camera.
                 .with_settings(|settings: &mut GltfLoaderSettings| settings.load_cameras = false)
                 .load(GltfAssetLabel::Scene(0).from_asset(*path));
             let root = commands.spawn((Name::new(*path), WorldAssetRoot(handle.clone()))).id();
@@ -235,8 +235,8 @@ fn track_loading(asset_server: Res<AssetServer>, mut selection: ResMut<Selection
     }
 }
 
-/// FPS medi su finestre di mezzo secondo per l'indicatore. Tempo reale: dentro
-/// l'editor in pausa il tempo virtuale è fermo, ma il rendering continua.
+/// Average FPS over half-second windows for the indicator. Real time: inside
+/// the editor when paused the virtual time is stopped, but rendering goes on.
 fn update_hud(
     time: Res<Time<Real>>,
     selection: Res<Selection>,
@@ -290,7 +290,7 @@ fn fly_camera(
             direction += dir;
         }
     }
-    // Ferma, la camera non segna il Transform come cambiato.
+    // Still, the camera does not mark the Transform as changed.
     if direction == Vec3::ZERO {
         return;
     }
@@ -298,15 +298,15 @@ fn fly_camera(
     transform.translation += direction.normalize_or_zero() * speed * time.delta_secs();
 }
 
-/// Misura automatica: per ogni variante aspetta il caricamento, lascia
-/// assestare, misura gli FPS; alla fine torna alla 1 per misurare un cambio a
-/// parti già in memoria.
+/// Automatic measurement: for each variant it waits for loading, lets it
+/// settle, measures the FPS; at the end it goes back to 1 to measure a switch to
+/// parts already in memory.
 #[derive(Resource, Default)]
 struct Bench {
     enabled: bool,
-    /// Indice nella sequenza 0, 1, 2, 0.
+    /// Index in the sequence 0, 1, 2, 0.
     step: usize,
-    /// Secondi dal caricamento della variante attiva.
+    /// Seconds since the loading of the active variant.
     settled: f32,
     frames: Vec<f32>,
 }

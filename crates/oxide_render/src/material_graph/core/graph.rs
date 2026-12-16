@@ -1,4 +1,4 @@
-//! Il modello di un grafo di materiale e il suo formato su disco (`.oxmat`,
+//! The model of a material graph and its on-disk format (`.oxmat`,
 //! `.oxmatfn`: RON).
 
 use super::types::Value;
@@ -9,11 +9,11 @@ use std::collections::BTreeMap;
 /// format changes, the files in the repository change with it.
 pub const FORMAT_VERSION: u32 = 1;
 
-/// Estensione dei materiali a grafo.
+/// Extension of the graph materials.
 pub const MATERIAL_EXTENSION: &str = "oxmat";
-/// Estensione delle funzioni di materiale (sotto-grafi riusabili).
+/// Extension of the material functions (reusable sub-graphs).
 pub const FUNCTION_EXTENSION: &str = "oxmatfn";
-/// Estensione delle istanze di materiale.
+/// Extension of the material instances.
 pub const INSTANCE_EXTENSION: &str = "oxmatinst";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -26,13 +26,13 @@ impl std::fmt::Display for NodeId {
     }
 }
 
-/// Che cosa descrive il grafo.
+/// What the graph describes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GraphKind {
-    /// Un materiale: ha un nodo Material Output.
+    /// A material: it has a Material Output node.
     #[default]
     Material,
-    /// Una funzione di materiale: ha nodi Function Input e Function Output.
+    /// A material function: it has Function Input and Function Output nodes.
     Function,
 }
 
@@ -40,7 +40,7 @@ pub enum GraphKind {
 pub enum BlendMode {
     #[default]
     Opaque,
-    /// Opaco, con i pixel sotto la soglia di Opacity Mask scartati.
+    /// Opaque, with the pixels below the Opacity Mask threshold discarded.
     Masked,
     Translucent,
     Additive,
@@ -63,7 +63,7 @@ impl BlendMode {
 pub enum ShadingModel {
     #[default]
     Lit,
-    /// Senza luce: si vede Emissive (più Base Color).
+    /// Unlit: Emissive is seen (plus Base Color).
     Unlit,
 }
 
@@ -78,17 +78,17 @@ impl ShadingModel {
     }
 }
 
-/// Le impostazioni del materiale (le proprietà del nodo Material Output).
+/// The material settings (the properties of the Material Output node).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MaterialSettings {
     pub blend: BlendMode,
     pub shading: ShadingModel,
     pub two_sided: bool,
-    /// Soglia di Opacity Mask (solo `Masked`).
+    /// Opacity Mask threshold (`Masked` only).
     pub opacity_mask_threshold: f32,
-    /// Di quanto, in metri, il World Position Offset può spostare i vertici:
-    /// la virtual geometry allarga di tanto i limiti dei cluster nel culling.
+    /// By how much, in metres, the World Position Offset can move the vertices:
+    /// the virtual geometry widens the cluster bounds by that much in culling.
     pub max_wpo_displacement: f32,
 }
 
@@ -104,21 +104,21 @@ impl Default for MaterialSettings {
     }
 }
 
-/// Un nodo. `kind` è il nome del tipo nella libreria ([`super::nodes`]).
+/// A node. `kind` is the name of the type in the library ([`super::nodes`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
     pub kind: String,
-    /// Posizione nel canvas dell'editor.
+    /// Position in the editor canvas.
     #[serde(default)]
     pub pos: [f32; 2],
-    /// Proprietà del nodo (nome del parametro, maschera, modalità…).
+    /// Properties of the node (parameter name, mask, modes…).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub props: BTreeMap<String, Value>,
-    /// Valori dei pin d'ingresso non collegati, quando diversi dal default.
+    /// Values of the unconnected input pins, when different from the default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inputs: BTreeMap<String, Value>,
-    /// Nota dell'autore, mostrata sopra il nodo.
+    /// Author's note, shown above the node.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -141,7 +141,7 @@ impl Node {
     }
 }
 
-/// Un capo di un collegamento: nodo e nome del pin.
+/// An end of a link: node and pin name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PinRef {
     pub node: NodeId,
@@ -154,22 +154,22 @@ impl PinRef {
     }
 }
 
-/// Un collegamento da un pin d'uscita (`from`) a un pin d'ingresso (`to`).
+/// A link from an output pin (`from`) to an input pin (`to`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Link {
     pub from: PinRef,
     pub to: PinRef,
 }
 
-/// Un riquadro di commento: raggruppa i nodi che contiene (trascinando il
-/// riquadro si muovono con lui).
+/// A comment box: it groups the nodes it contains (dragging the
+/// box moves them with it).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Comment {
     pub id: NodeId,
     pub title: String,
     pub pos: [f32; 2],
     pub size: [f32; 2],
-    /// RGB lineare del riquadro.
+    /// Linear RGB of the box.
     #[serde(default = "default_comment_color")]
     pub color: [f32; 3],
 }
@@ -178,7 +178,7 @@ fn default_comment_color() -> [f32; 3] {
     [0.25, 0.35, 0.5]
 }
 
-/// Un grafo di materiale o di funzione.
+/// A material or function graph.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MaterialGraph {
     pub version: u32,
@@ -192,10 +192,10 @@ pub struct MaterialGraph {
     pub links: Vec<Link>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
-    /// Descrizione (per le funzioni: mostrata nel menu dei nodi).
+    /// Description (for functions: shown in the node menu).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    /// Prossimo id libero per nodi e commenti.
+    /// Next free id for nodes and comments.
     #[serde(default)]
     pub next_id: u64,
 }
@@ -206,19 +206,19 @@ impl Default for MaterialGraph {
     }
 }
 
-/// Un parametro esposto: lo dichiarano i nodi parametro, e più nodi con lo
-/// stesso nome sono lo stesso parametro.
+/// An exposed parameter: declared by the parameter nodes, and several nodes with the
+/// same name are the same parameter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parameter {
     pub name: String,
     pub group: String,
     pub default: Value,
-    /// Limiti dello slider (solo scalari).
+    /// Slider limits (scalars only).
     pub min: Option<f32>,
     pub max: Option<f32>,
-    /// `true` per gli switch statici: cambiarli ricompila lo shader.
+    /// `true` for static switches: changing them recompiles the shader.
     pub is_static: bool,
-    /// Il primo nodo che lo dichiara.
+    /// The first node that declares it.
     pub node: NodeId,
 }
 
@@ -231,7 +231,7 @@ pub enum FormatError {
 }
 
 impl MaterialGraph {
-    /// Un materiale vuoto: solo il nodo Material Output.
+    /// An empty material: only the Material Output node.
     pub fn new_material() -> Self {
         let mut graph = Self {
             version: FORMAT_VERSION,
@@ -247,7 +247,7 @@ impl MaterialGraph {
         graph
     }
 
-    /// Una funzione vuota: un ingresso e un'uscita collegati.
+    /// An empty function: an input and an output connected.
     pub fn new_function() -> Self {
         let mut graph = Self { kind: GraphKind::Function, nodes: Vec::new(), next_id: 1, ..Self::new_material() };
         let input = graph.add_node(super::nodes::FUNCTION_INPUT, [-300.0, 0.0]);
@@ -283,32 +283,32 @@ impl MaterialGraph {
         self.nodes.iter_mut().find(|n| n.id == id)
     }
 
-    /// Toglie un nodo con i suoi collegamenti.
+    /// Removes a node with its links.
     pub fn remove_node(&mut self, id: NodeId) {
         self.nodes.retain(|n| n.id != id);
         self.links.retain(|l| l.from.node != id && l.to.node != id);
     }
 
-    /// Collega `from` (uscita) a `to` (ingresso): un ingresso ha un solo
-    /// collegamento, quello che c'era si sostituisce.
+    /// Links `from` (output) to `to` (input): an input has only one
+    /// link, the one that was there is replaced.
     pub fn connect(&mut self, from: PinRef, to: PinRef) {
         self.links.retain(|l| l.to != to);
         self.links.push(Link { from, to });
     }
 
-    /// Collega l'uscita `from_pin` di `from` all'ingresso `to_pin` di `to`.
+    /// Links output `from_pin` of `from` to input `to_pin` of `to`.
     pub fn link(&mut self, from: NodeId, from_pin: &str, to: NodeId, to_pin: &str) {
         self.connect(PinRef::new(from, from_pin), PinRef::new(to, to_pin));
     }
 
-    /// Imposta una proprietà di un nodo.
+    /// Sets a property of a node.
     pub fn set_prop(&mut self, node: NodeId, name: &str, value: Value) {
         if let Some(node) = self.node_mut(node) {
             node.props.insert(name.to_owned(), value);
         }
     }
 
-    /// Imposta il valore di un ingresso non collegato.
+    /// Sets the value of an unconnected input.
     pub fn set_input(&mut self, node: NodeId, pin: &str, value: Value) {
         if let Some(node) = self.node_mut(node) {
             node.inputs.insert(pin.to_owned(), value);
@@ -319,18 +319,18 @@ impl MaterialGraph {
         self.links.retain(|l| &l.to != to);
     }
 
-    /// Da dove arriva un pin d'ingresso.
+    /// Where an input pin gets its value from.
     pub fn source_of(&self, node: NodeId, pin: &str) -> Option<&PinRef> {
         self.links.iter().find(|l| l.to.node == node && l.to.pin == pin).map(|l| &l.from)
     }
 
-    /// Il nodo Material Output (il primo, se per errore ce n'è più d'uno).
+    /// The Material Output node (the first, if by mistake there is more than one).
     pub fn output_node(&self) -> Option<&Node> {
         self.nodes.iter().find(|n| n.kind == super::nodes::MATERIAL_OUTPUT)
     }
 
-    /// I parametri esposti, nell'ordine dei nodi (per gruppo e poi nome
-    /// nell'editor). Con più nodi dallo stesso nome vale il primo.
+    /// The exposed parameters, in the order of the nodes (by group and then name
+    /// in the editor). With several nodes of the same name the first one applies.
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut parameters: Vec<Parameter> = Vec::new();
         for node in &self.nodes {
@@ -369,16 +369,16 @@ impl MaterialGraph {
         Ok(graph)
     }
 
-    /// Il testo RON da scrivere su disco.
+    /// The RON text to write to disk.
     pub fn to_ron(&self) -> String {
-        // A capo LF fissi: altrimenti su Windows ron scrive CRLF e i file cambiano con la piattaforma.
+        // Fixed LF line endings: otherwise on Windows ron writes CRLF and the files change with the platform.
         let config = ron::ser::PrettyConfig::new().depth_limit(6).struct_names(false).compact_arrays(true).new_line("\n".to_owned());
         ron::ser::to_string_pretty(self, config).expect("a graph always serializes")
     }
 
-    /// Hash del contenuto che conta per lo shader: nodi, proprietà,
-    /// collegamenti e impostazioni, non posizioni, note e commenti. Lo usa la
-    /// cache degli shader compilati.
+    /// Hash of the content that matters for the shader: nodes, properties,
+    /// links and settings, not positions, notes and comments. The cache of
+    /// compiled shaders uses it.
     pub fn semantic_hash(&self) -> u64 {
         let mut clean = self.clone();
         clean.comments.clear();
@@ -394,7 +394,7 @@ impl MaterialGraph {
     }
 }
 
-/// FNV-1a a 64 bit: stabile fra piattaforme e versioni (l'hash di `std` no).
+/// 64-bit FNV-1a: stable across platforms and versions (`std`'s hash is not).
 pub fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {

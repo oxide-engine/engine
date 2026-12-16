@@ -1,4 +1,4 @@
-//! Benchmark di Tarsia: tempi di compilazione/ricarica e costi per tick su 1.000 entità.
+//! Tarsia benchmark: compile/reload times and per-tick costs on 1,000 entities.
 
 use std::time::Instant;
 
@@ -34,7 +34,7 @@ component PatrolUnit {
 fn main() {
     let schema = WorldSchema::with_oxide_builtins();
 
-    // 1. Misura compilazione + check di progetto
+    // 1. Measures compilation + project check
     let t_compile = Instant::now();
     let mut proj = TarsiaProject::new();
     proj.add_or_update("scripts/patrol.ox", SAMPLE);
@@ -45,7 +45,7 @@ fn main() {
         .iter()
         .any(|d| d.severity == Severity::Error));
 
-    // 2. Misura 1.000 entità attive per 100 tick
+    // 2. Measures 1,000 active entities for 100 ticks
     let lx = lex(FileId(0), SAMPLE);
     let pr = parse(FileId(0), &lx);
     let bc = BytecodeModule::compile(&pr.module);

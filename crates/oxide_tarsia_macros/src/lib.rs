@@ -1,12 +1,12 @@
-//! Procedural macro `#[tarsia_fn]` per esporre funzioni Rust a Tarsia con
-//! schema tipizzato, trampolino `Value -> Rust -> Value`, `rust_source` e capability.
+//! `#[tarsia_fn]` procedural macro to expose Rust functions to Tarsia with a
+//! typed schema, a `Value -> Rust -> Value` trampoline, `rust_source` and capability.
 
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 use std::str::FromStr;
 
-/// Espone una funzione Rust come binding richiamabile da Tarsia.
+/// Exposes a Rust function as a binding callable from Tarsia.
 ///
-/// Esempi:
+/// Examples:
 /// ```ignore
 /// #[tarsia_fn]
 /// pub fn circle_area(radius: f32) -> f32 { std::f32::consts::PI * radius * radius }
@@ -15,7 +15,7 @@ use std::str::FromStr;
 /// pub fn read_gameplay_cvar(name: String) -> f32 { ... }
 /// ```
 ///
-/// Genera accanto alla funzione originale:
+/// Generates next to the original function:
 /// - `<fn>_tarsia_schema() -> oxide_tarsia::types::FnSchema`
 /// - `<fn>_tarsia_call(args: &[oxide_tarsia::vm::Value]) -> oxide_tarsia::vm::Value`
 /// - `<FN_UPPER>_TARSIA: oxide_tarsia::vm::TarsiaFnBinding`

@@ -1,6 +1,6 @@
-// Luce della surface cache (cap. 04): diretta con ombre tracciate sui distance
-// field, radiosity a probe e composizione nella luce finale che leggono i raggi.
-// Ogni workgroup lavora su una tile 8×8 di una card (R04-07).
+// Surface cache light (ch. 04): direct with shadows traced on the distance
+// fields, probe radiosity and composition into the final light that the rays read.
+// Each workgroup works on an 8×8 tile of a card (R04-07).
 
 import package::patina::shaders::sdf_scene::{
     cards, card_axes, sdf_objects, cache_depth, cache_normal, cache_albedo, cache_emissive,
@@ -9,23 +9,23 @@ import package::patina::shaders::sdf_scene::{
 };
 
 struct LightingParams {
-    // x: luci; y: tile in questo lotto; z: frame; w: lunghezza massima dell'accumulo.
+    // x: lights; y: tiles in this batch; z: frame; w: maximum length of the accumulation.
     counts: vec4<u32>,
-    // x: pre-esposizione della cache; y: bias delle ombre (m); z: distanza massima dei raggi.
+    // x: pre-exposure of the cache; y: shadow bias (m); z: maximum ray distance.
     values: vec4<f32>,
-    // Radianza del cielo (lineare, non pre-esposta).
-    // w: radianza massima di un raggio (non pre-esposta).
+    // Sky radiance (linear, not pre-exposed).
+    // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
 };
 
 struct Light {
-    // xyz: posizione (o direzione verso la luce per le direzionali); w: tipo (0 dir, 1 punto, 2 spot).
+    // xyz: position (or direction towards the light for directional ones); w: type (0 dir, 1 point, 2 spot).
     position: vec4<f32>,
-    // xyz: direzione dello spot; w: raggio d'azione.
+    // xyz: direction of the spot; w: range.
     direction: vec4<f32>,
-    // rgb: colore × intensità (lux per le direzionali, candela per le altre).
+    // rgb: colour × intensity (lux for directional lights, candela for the others).
     color: vec4<f32>,
-    // x: coseno esterno; y: 1 / (coseno interno − coseno esterno).
+    // x: outer cosine; y: 1 / (inner cosine − outer cosine).
     spot: vec4<f32>,
 };
 
@@ -51,9 +51,9 @@ struct Light {
 const PI: f32 = 3.14159265;
 
 struct Texel {
-    // Dentro il rettangolo della card.
+    // Inside the rectangle of the card.
     inside: bool,
-    // Con una superficie (profondità valida).
+    // With a surface (valid depth).
     valid: bool,
     atlas: vec2<i32>,
     p: vec3<f32>,
@@ -61,7 +61,7 @@ struct Texel {
     object: u32,
 };
 
-// Il texel `local` (0..7) della tile: posizione e normale nel mondo dalla card.
+// The texel `local` (0..7) of the tile: position and normal in the world from the card.
 fn load_texel(packed: u32, local: vec2<u32>) -> Texel {
     var t = Texel(false, false, vec2(0), vec3(0.0), vec3(0.0, 1.0, 0.0), 0u);
     let card = cards[packed >> 8u];
@@ -95,7 +95,7 @@ fn load_texel(packed: u32, local: vec2<u32>) -> Texel {
     return t;
 }
 
-// Generatore pseudo-casuale per texel e frame (PCG).
+// Pseudo-random generator per texel and frame (PCG).
 fn hash(v: u32) -> u32 {
     let state = v * 747796405u + 2891336453u;
     let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -108,7 +108,7 @@ fn random2(seed: u32) -> vec2<f32> {
     return vec2(f32(a), f32(b)) / 4294967296.0;
 }
 
-// Direzione distribuita col coseno attorno a `n`.
+// Cosine-distributed direction around `n`.
 fn cosine_direction(n: vec3<f32>, u: vec2<f32>) -> vec3<f32> {
     let r = sqrt(u.x);
     let phi = 2.0 * PI * u.y;
@@ -145,7 +145,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
                 distance = length(to_light);
                 l = to_light / max(distance, 1e-4);
                 let range = light.direction.w;
-                // Come Bevy: finestra al raggio d'azione e inverso del quadrato.
+                // Like Bevy: window at the range and inverse square.
                 let factor = distance * distance / (range * range);
                 let window = saturate(1.0 - factor * factor);
                 attenuation = window * window / max(distance * distance, 1e-4);
@@ -159,7 +159,7 @@ fn direct(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id)
             if n_dot_l <= 0.0 || attenuation <= 0.0 {
                 continue;
             }
-            // Origine spostata lungo la normale e la luce (R04-12).
+            // Origin shifted along the normal and the light (R04-12).
             let offset = bias + 2.0 * bias * (1.0 - saturate(n_dot_l));
             let origin = t.p + t.n * bias + l * offset;
             let hit = trace_global_sdf(origin, l, 0.0, max(distance - offset - bias, 0.0));
@@ -183,7 +183,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     if group.x < params.counts.y {
         t = load_texel(tiles[group.x], local.xy);
     }
-    // Un raggio per texel: i 16 texel di un blocco 4×4 formano un probe (R04-15/16).
+    // One ray per texel: the 16 texels of a 4×4 block form a probe (R04-15/16).
     var sample = vec4(0.0);
     if t.valid {
         let seed = (u32(t.atlas.x) * 73856093u) ^ (u32(t.atlas.y) * 19349663u) ^ (params.counts.z * 83492791u);
@@ -195,14 +195,14 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
             let shaded = shade_global_hit(hit.clipmap, t.p + t.n * bias + dir * hit.t, hit.normal);
             radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
         }
-        // Limite all'intensità dei raggi (R04-17), relativo alla pre-esposizione.
+        // Limit on the ray intensity (R04-17), relative to the pre-exposure.
         let peak = max(max(radiance.r, radiance.g), radiance.b);
         radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
         sample = vec4(radiance, 1.0);
     }
     ray_radiance[index] = sample;
     workgroupBarrier();
-    // La tile dell'atlas e i suoi frame accumulati: uguali per tutto il gruppo.
+    // The atlas tile and its accumulated frames: the same for the whole group.
     var tile_index = 0u;
     if group.x < params.counts.y {
         let packed = tiles[group.x];
@@ -212,8 +212,8 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
     }
     let frames = min(radiosity_frames[tile_index], params.counts.w);
     if t.valid {
-        // Media del probe del mio blocco 4×4: irradianza = π · media della
-        // radianza (campionamento col coseno).
+        // Average of the probe of my 4×4 block: irradiance = π · average of the
+        // radiance (cosine sampling).
         let block = (local.xy / 4u) * 4u;
         var sum = vec4(0.0);
         for (var y = 0u; y < 4u; y++) {
@@ -222,7 +222,7 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
             }
         }
         let irradiance = PI * sum.rgb / max(sum.w, 1.0);
-        // Accumulo temporale per tile: alpha = 1/(1 + n), n al massimo `counts.w` (R04-20).
+        // Temporal accumulation per tile: alpha = 1/(1 + n), n at most `counts.w` (R04-20).
         let previous = rgb9e5_to_vec3(textureLoad(indirect_rw, t.atlas).r);
         let alpha = 1.0 / (1.0 + f32(frames));
         textureStore(indirect_rw, t.atlas, vec4(vec3_to_rgb9e5(mix(previous, irradiance, alpha)), 0u, 0u, 0u));
@@ -246,13 +246,13 @@ fn combine(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id
     var radiance = vec3(0.0);
     if t.valid {
         let a = textureLoad(cache_albedo, t.atlas, 0).rgb;
-        // L'albedo non arriva mai a 1, o i rimbalzi divergono (cap. 03 §8).
+        // The albedo never reaches 1, or the bounces diverge (ch. 03 §8).
         let albedo = min(a * a, vec3(0.99));
         let direct = textureLoad(direct_in, t.atlas, 0).rgb;
         let indirect = rgb9e5_to_vec3(textureLoad(indirect_in, t.atlas, 0).r);
         let emissive = textureLoad(cache_emissive, t.atlas, 0).rgb;
         radiance = (direct + indirect) * albedo / PI + emissive;
-        // Finita e non negativa (R04-21).
+        // Finite and non-negative (R04-21).
         radiance = select(vec3(0.0), max(radiance, vec3(0.0)), radiance == radiance);
     }
     textureStore(final_out, t.atlas, vec4(radiance, 1.0));

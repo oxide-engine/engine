@@ -1,15 +1,15 @@
-//! Riferimento per la luce di Patina: il path tracer di Solari.
+//! Reference for the light of Patina: the Solari path tracer.
 //!
-//! Strumento di verifica, non per i giochi:
-//! - `--oxide-pathtrace-reference`: le camere 3D lasciano Patina e usano il
-//!   path tracer di `bevy_solari` (accumula finché la camera sta ferma); ogni
-//!   mesh con `StandardMaterial` riceve una copia nel formato di Solari, con
-//!   normali, UV, tangenti e il suo materiale;
-//! - `--oxide-no-ambient`: niente luce ambiente costante di Bevy (il path
-//!   tracer non la conosce), così i due percorsi hanno le stesse luci.
+//! Verification tool, not for games:
+//! - `--oxide-pathtrace-reference`: 3D cameras leave Patina and use the
+//!   path tracer of `bevy_solari` (it accumulates while the camera stays still); every
+//!   mesh with `StandardMaterial` gets a copy in the Solari format, with
+//!   normals, UVs, tangents and its material;
+//! - `--oxide-no-ambient`: no constant ambient light from Bevy (the path
+//!   tracer does not know it), so the two paths have the same lights.
 //!
-//! Il path tracer vede le luci direzionali e le mesh emissive; le luci
-//! puntiformi no. Per un confronto onesto: scene col sole (Sponza variante 1).
+//! The path tracer sees directional lights and emissive meshes; point
+//! lights it does not. For a fair comparison: scenes with the sun (Sponza variant 1).
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::CameraMainTextureUsages;
@@ -43,7 +43,7 @@ pub(super) fn build(app: &mut App) {
 #[derive(Resource, Default)]
 struct ReferenceCopies(HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>);
 
-/// La copia di una mesh con gli attributi che il path tracer legge.
+/// The copy of a mesh with the attributes the path tracer reads.
 fn reference_copy(mesh: &Mesh) -> Option<Mesh> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return None;
@@ -100,7 +100,7 @@ fn reference_meshes(
     >,
 ) {
     for (entity, mesh3d) in &entities {
-        // Per il path tracer tutto è opaco: i decal coprirebbero le pareti.
+        // For the path tracer everything is opaque: decals would cover the walls.
         if materials.is_translucent(entity) {
             continue;
         }

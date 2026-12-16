@@ -1,21 +1,21 @@
-//! Navmesh, ricerca del percorso e agenti che la seguono.
+//! Navmesh, pathfinding and agents that follow it.
 //!
-//! - La navmesh si genera dai collider **statici** di `oxide_physics` (più i
-//!   collider senza `RigidBody`), escluse le entità con [`NavMeshIgnore`], i
-//!   sensori e i personaggi. Come la si genera è in [`build`].
-//! - Si rigenera da sola quando i collider statici cambiano (con
-//!   `auto_rebuild`, dopo un attimo di calma) o con il messaggio
-//!   [`RebuildNavMesh`]. La geometria si copia sul thread principale, il
-//!   calcolo gira nel pool asincrono e le colonne in parallelo sul pool di
-//!   calcolo; finché non è pronta resta valida quella vecchia.
-//! - [`CurrentNavMesh`] è la navmesh attuale, immutabile e condivisa:
-//!   [`NavMesh::find_path`] si chiama da qualunque thread.
-//! - Un [`NavAgent`] con una destinazione calcola il percorso (in parallelo
-//!   con gli altri agenti) e lo segue: scrive la velocità nel
-//!   `CharacterInput` del character controller, se c'è, altrimenti sposta il
+//! - The navmesh is generated from the **static** colliders of `oxide_physics` (plus
+//!   colliders without a `RigidBody`), excluding entities with [`NavMeshIgnore`],
+//!   sensors and characters. How it is generated is in [`build`].
+//! - It regenerates by itself when the static colliders change (with
+//!   `auto_rebuild`, after a moment of calm) or with the
+//!   [`RebuildNavMesh`] message. The geometry is copied on the main thread, the
+//!   computation runs in the async pool and the columns in parallel on the
+//!   compute pool; until it is ready the old one stays valid.
+//! - [`CurrentNavMesh`] is the current navmesh, immutable and shared:
+//!   [`NavMesh::find_path`] can be called from any thread.
+//! - A [`NavAgent`] with a destination computes the path (in parallel
+//!   with the other agents) and follows it: it writes the velocity into the
+//!   `CharacterInput` of the character controller, if there is one, otherwise it moves the
 //!   `Transform`.
-//! - [`NavMeshSettings::debug_draw`] disegna navmesh e percorsi (anche con il
-//!   metodo BRP `oxide.nav.debug_draw`).
+//! - [`NavMeshSettings::debug_draw`] draws the navmesh and paths (also with the
+//!   BRP method `oxide.nav.debug_draw`).
 
 pub mod build;
 mod path;
@@ -32,30 +32,30 @@ use build::Grid;
 
 use crate::flow::GameplaySystems;
 
-/// Collegamento assente.
+/// Missing link.
 pub const NO_LINK: u32 = u32::MAX;
 
-/// Parametri della navmesh e dell'agente per cui è fatta.
+/// Parameters of the navmesh and of the agent it is made for.
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct NavMeshSettings {
-    /// Lato delle celle (m). Più piccolo = più preciso e più lento.
+    /// Cell side (m). Smaller = more precise and slower.
     pub cell_size: f32,
-    /// Raggio dell'agente: la navmesh resta a questa distanza dai muri.
+    /// Agent radius: the navmesh stays this far from walls.
     pub agent_radius: f32,
-    /// Spazio libero che serve sopra una superficie.
+    /// Free space needed above a surface.
     pub agent_height: f32,
-    /// Dislivello massimo fra celle vicine (gradini).
+    /// Maximum height difference between neighbouring cells (steps).
     pub step_height: f32,
-    /// Pendenza massima calpestabile.
+    /// Maximum walkable slope.
     pub max_slope_degrees: f32,
-    /// Limiti calcolati dai collider (falso: `bounds_min`/`bounds_max`).
+    /// Limits computed from the colliders (false: `bounds_min`/`bounds_max`).
     pub auto_bounds: bool,
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
-    /// Rigenera quando cambiano i collider statici.
+    /// Regenerates when the static colliders change.
     pub auto_rebuild: bool,
-    /// Disegna navmesh e percorsi degli agenti.
+    /// Draws the navmesh and the agents' paths.
     pub debug_draw: bool,
 }
 
@@ -76,33 +76,33 @@ impl Default for NavMeshSettings {
     }
 }
 
-/// Un quadrilatero della navmesh (per il debug draw e per l'editor).
+/// A quadrilateral of the navmesh (for the debug draw and for the editor).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavPolygon {
     pub corners: [Vec3; 4],
 }
 
-/// La navmesh: superfici calpestabili su una griglia, con i collegamenti.
+/// The navmesh: walkable surfaces on a grid, with the links.
 #[derive(Clone, Debug)]
 pub struct NavMesh {
     pub settings: NavMeshSettings,
     pub(crate) grid: Option<Grid>,
-    /// Per colonna: primo nodo e quanti.
+    /// Per column: first node and how many.
     pub(crate) columns: Vec<(u32, u8)>,
-    /// Altezza della superficie di ogni nodo.
+    /// Height of each node's surface.
     pub(crate) heights: Vec<f32>,
-    /// Indice della colonna di ogni nodo.
+    /// Column index of each node.
     pub(crate) owners: Vec<u32>,
     /// Neighbours in the 4 directions (+x, +y, -x, -y) or [`NO_LINK`].
     pub(crate) links: Vec<[u32; 4]>,
-    /// Nodi tolti dall'erosione.
+    /// Nodes removed by erosion.
     pub(crate) removed: Vec<bool>,
-    /// Componente connessa di ogni nodo.
+    /// Connected component of each node.
     pub(crate) regions: Vec<u32>,
     pub polygons: Vec<NavPolygon>,
-    /// Tempo di generazione (ms).
+    /// Generation time (ms).
     pub build_ms: f32,
-    /// Cresce a ogni nuova navmesh: gli agenti ricalcolano i percorsi.
+    /// Grows with every new navmesh: agents recompute their paths.
     pub generation: u64,
 }
 
@@ -140,7 +140,7 @@ impl NavMesh {
         self.removed.get(node as usize).copied().unwrap_or(false)
     }
 
-    /// Centro della cella del nodo, all'altezza della superficie.
+    /// Centre of the node's cell, at the surface height.
     pub fn node_position(&self, node: u32) -> Vec3 {
         let grid = self.grid.expect("grid present");
         let (x, y) = self.node_column(node);
@@ -148,7 +148,7 @@ impl NavMesh {
         over_ground(at, self.heights[node as usize])
     }
 
-    /// Nodi calpestabili dopo l'erosione.
+    /// Walkable nodes after erosion.
     pub fn walkable_nodes(&self) -> usize {
         (0..self.heights.len()).filter(|&n| !self.is_removed(n as u32)).count()
     }
@@ -157,7 +157,7 @@ impl NavMesh {
         self.regions.iter().filter(|&&r| r != NO_LINK).max().map_or(0, |&m| m as usize + 1)
     }
 
-    /// La superficie sotto `p` è sulla navmesh?
+    /// Is the surface under `p` on the navmesh?
     pub fn is_on_mesh(&self, p: Vec3) -> bool {
         self.nearest_node(p, 0.0).is_some()
     }
@@ -168,11 +168,11 @@ impl NavMesh {
     }
 }
 
-/// La navmesh attuale. Si clona l'`Arc` per usarla da altri thread.
+/// The current navmesh. Clone the `Arc` to use it from other threads.
 #[derive(Resource, Clone, Deref)]
 pub struct CurrentNavMesh(pub Arc<NavMesh>);
 
-/// Stato della navmesh, leggibile da inspector e BRP.
+/// State of the navmesh, readable from the inspector and BRP.
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default)]
 pub struct NavMeshStatus {
@@ -188,32 +188,32 @@ pub struct NavMeshStatus {
     pub build_ms: f32,
 }
 
-/// Esclude un collider dalla navmesh.
+/// Excludes a collider from the navmesh.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct NavMeshIgnore;
 
-/// Chiede di rigenerare la navmesh.
+/// Asks to regenerate the navmesh.
 #[derive(Message, Clone, Debug, Default)]
 pub struct RebuildNavMesh;
 
-/// Un agente che si muove sulla navmesh.
+/// An agent that moves on the navmesh.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(NavPath)]
 pub struct NavAgent {
-    /// Velocità di crociera (m/s).
+    /// Cruise speed (m/s).
     pub speed: f32,
-    /// Dove andare (`None` = fermo).
+    /// Where to go (`None` = stopped).
     pub destination: Option<Vec3>,
-    /// Arrivato entro questa distanza dalla destinazione.
+    /// Arrived within this distance of the destination.
     pub arrive_distance: f32,
-    /// Ogni quanto ricalcolare il percorso se la destinazione si sposta.
+    /// How often to recompute the path if the destination moves.
     pub repath_secs: f32,
     /// Turns the front of the entity (+X) towards where it goes.
     pub face_movement: bool,
-    /// Senza character controller: altezza dell'origine dell'entità sopra la
-    /// superficie (per esempio il raggio di una sfera).
+    /// Without a character controller: height of the entity's origin above the
+    /// surface (for example the radius of a sphere).
     pub height_offset: f32,
 }
 
@@ -229,39 +229,39 @@ pub enum NavPathStatus {
     Idle,
     Following,
     Arrived,
-    /// Destinazione fuori dalla navmesh o in un'altra regione.
+    /// Destination outside the navmesh or in another region.
     Unreachable,
 }
 
-/// Il percorso che un [`NavAgent`] sta seguendo.
+/// The path a [`NavAgent`] is following.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct NavPath {
     pub points: Vec<Vec3>,
-    /// Indice del prossimo punto.
+    /// Index of the next point.
     pub next: usize,
     pub status: NavPathStatus,
-    /// La destinazione per cui è stato calcolato.
+    /// The destination it was computed for.
     pub goal: Vec3,
-    /// Secondi dall'ultimo calcolo.
+    /// Seconds since the last computation.
     pub age_secs: f32,
-    /// La velocità voluta in questo frame.
+    /// The velocity wanted in this frame.
     pub velocity: Vec3,
     #[reflect(ignore)]
     generation: u64,
 }
 
-/// I sistemi della navigazione in `Update`, dopo il gameplay (che sceglie le
-/// destinazioni).
+/// The navigation systems in `Update`, after gameplay (which chooses the
+/// destinations).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NavSystems;
 
 #[derive(Resource, Default)]
 struct NavBuild {
     task: Option<Task<(NavMesh, NavCache)>>,
-    /// Le colonne dell'ultima generazione (il task le prende e le rende).
+    /// The columns of the last generation (the task takes them and returns them).
     cache: NavCache,
-    /// Momento (tempo reale) dell'ultima modifica non ancora generata.
+    /// Moment (real time) of the last change not yet generated.
     dirty_since: Option<f32>,
     generation: u64,
     shapes: usize,
@@ -275,7 +275,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_message::<RebuildNavMesh>()
         .configure_sets(Update, NavSystems.after(GameplaySystems))
         .add_systems(Update, (finish_build, plan_paths, follow_paths).chain().in_set(NavSystems))
-        // Dopo la propagazione dei transform: servono i `GlobalTransform` veri.
+        // After transform propagation: the real `GlobalTransform`s are needed.
         .add_systems(PostUpdate, (mark_dirty, start_build).chain().after(TransformSystems::Propagate));
     if app.is_plugin_added::<bevy::gizmos::GizmoPlugin>() {
         app.add_systems(PostUpdate, debug_draw);
@@ -295,9 +295,9 @@ fn is_static(body: Option<&RigidBody>) -> bool {
     matches!(body, None | Some(RigidBody::Static))
 }
 
-/// Copia la geometria dei collider statici (thread principale).
+/// Copies the geometry of the static colliders (main thread).
 pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
-    // I pezzi di terreno si condividono, non si copiano.
+    // Pieces of terrain are shared, not copied.
     let mut shapes: Vec<NavShape> = heightfields
         .iter()
         .filter_map(|(collider, global)| NavShape::heightfield(collider.field.clone(), global.affine()))
@@ -374,13 +374,13 @@ fn mark_dirty(
         build.dirty_since = Some(time.elapsed_secs());
     }
     if explicit {
-        // Una richiesta esplicita non aspetta la calma.
+        // An explicit request does not wait for calm.
         build.dirty_since = Some(f32::MIN);
     }
 }
 
-/// Attesa dopo l'ultima modifica, per non rigenerare a ogni frame mentre
-/// l'editor trascina un muro.
+/// Wait after the last change, so it does not regenerate every frame while
+/// the editor drags a wall.
 const SETTLE_SECS: f32 = 0.25;
 
 fn start_build(
@@ -435,7 +435,7 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
     current.0 = Arc::new(mesh);
 }
 
-/// Calcola i percorsi degli agenti che ne hanno bisogno, in parallelo.
+/// Computes the paths of the agents that need them, in parallel.
 fn plan_paths(time: Res<Time>, mesh: Res<CurrentNavMesh>, mut agents: Query<(&NavAgent, &mut NavPath, &GlobalTransform)>) {
     let dt = time.delta_secs();
     let mesh = mesh.0.clone();
@@ -477,7 +477,7 @@ fn plan_paths(time: Res<Time>, mesh: Res<CurrentNavMesh>, mut agents: Query<(&Na
     });
 }
 
-/// Segue i percorsi: velocità nel `CharacterInput` o spostamento del `Transform`.
+/// Follows the paths: velocity into `CharacterInput` or `Transform` displacement.
 fn follow_paths(
     time: Res<Time>,
     mut agents: Query<(&NavAgent, &mut NavPath, &mut Transform, Option<&mut CharacterInput>)>,
@@ -487,7 +487,7 @@ fn follow_paths(
         let mut velocity = Vec3::ZERO;
         if path.status == NavPathStatus::Following && !path.points.is_empty() {
             let here = transform.translation;
-            // Avanza ai punti già raggiunti (sul piano).
+            // Advances to the points already reached (on the plane).
             while path.next < path.points.len() - 1 && ground(path.points[path.next] - here).length() < 0.15 {
                 path.next += 1;
             }
@@ -497,14 +497,14 @@ fn follow_paths(
             if last && to.length() <= agent.arrive_distance {
                 path.status = NavPathStatus::Arrived;
             } else {
-                // Rallenta in arrivo per non oltrepassare.
+                // Slows down on arrival so as not to overshoot.
                 let speed = if last { agent.speed.min(to.length() / dt.max(1e-3)) } else { agent.speed };
                 let dir = to.normalize_or_zero();
                 velocity = over_ground(dir, 0.0) * speed;
             }
             if input.is_none() && dt > 0.0 {
-                // Senza character controller: si sposta direttamente, seguendo
-                // l'altezza del percorso.
+                // Without a character controller: it moves directly, following
+                // the height of the path.
                 let step = velocity * dt;
                 let progress = (step.length() / to.length().max(1e-3)).min(1.0);
                 transform.translation += step;

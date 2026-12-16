@@ -1,18 +1,18 @@
-//! Istanze di asset del progetto nella scena.
+//! Instances of project assets in the scene.
 //!
-//! Un glTF trascinato dal Content Browser diventa un'entità con
-//! [`AssetInstance`]: un componente di soli dati (il percorso logico), come
-//! [`crate::primitives::Shape`]. Un sistema ne ricava il `WorldAssetRoot` che
-//! fa comparire la scena del glTF. Così l'istanza si salva nelle scene, si
-//! copia, si duplica e torna indietro con l'annulla come ogni altra entità.
+//! A glTF dragged from the Content Browser becomes an entity with
+//! [`AssetInstance`]: a data-only component (the logical path), like
+//! [`crate::primitives::Shape`]. A system derives from it the `WorldAssetRoot` that
+//! makes the glTF scene appear. This way the instance is saved in scenes,
+//! copied, duplicated and comes back with undo like any other entity.
 //!
-//! Le entità create dalla scena del glTF sono marcate [`AssetPart`]: non
-//! entrano nelle scene salvate (le ricrea l'istanza), l'Outliner non le
-//! mostra e un click su una di loro seleziona l'istanza.
+//! The entities created by the glTF scene are marked [`AssetPart`]: they do not
+//! enter saved scenes (the instance recreates them), the Outliner does not
+//! show them and a click on one of them selects the instance.
 //!
-//! Dopo un reimport l'editor chiama `oxide.asset.reload`: il manifest dei
-//! processati si rilegge e gli asset cambiati si ricaricano; Bevy rigenera da
-//! solo le istanze delle scene modificate.
+//! After a reimport the editor calls `oxide.asset.reload`: the manifest of the
+//! processed files is read again and the changed assets are reloaded; Bevy regenerates
+//! by itself the instances of the modified scenes.
 
 use crate::assets::ProjectAssets;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
@@ -28,27 +28,27 @@ use oxide_remote::editor::{EditorCamera, EditorState, SurfaceRaycasts};
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
-/// Un asset del progetto messo nella scena. Per ora i glTF (la loro prima scena).
+/// A project asset put in the scene. For now glTFs (their first scene).
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct AssetInstance {
-    /// Percorso logico in `Content`, per esempio `props/sedia.gltf`.
+    /// Logical path in `Content`, for example `props/chair.gltf`.
     pub path: String,
 }
 
-/// Distanza dalla camera dell'editor quando il punto di rilascio non tocca nulla.
+/// Distance from the editor camera when the drop point touches nothing.
 const FALLBACK_DISTANCE: f32 = 5.0;
 
-/// Una scena glTF istanziata dal gioco con `WorldAssetRoot` di Bevy. Serve
-/// a riconoscerla (l'editor le dà l'icona di scena) anche dopo il
-/// Play-In-Editor, che non rimette `WorldAssetRoot` per non istanziarla due
-/// volte, e nelle scene salvate.
+/// A glTF scene instantiated by the game with Bevy's `WorldAssetRoot`. It is used
+/// to recognize it (the editor gives it the scene icon) also after
+/// Play-In-Editor, which does not put `WorldAssetRoot` back so as not to instantiate it twice,
+/// and in saved scenes.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct ImportedScene {
-    /// Solo nelle scene salvate: il file da istanziare di nuovo al
-    /// caricamento (vedi [`reloadable_scenes`]). Vuoto: i pezzi sono salvati
-    /// uno per uno.
+    /// Only in saved scenes: the file to instantiate again on
+    /// load (see [`reloadable_scenes`]). Empty: the pieces are saved
+    /// one by one.
     pub path: String,
 }
 
@@ -67,7 +67,7 @@ fn mark_imported_scenes(
     }
 }
 
-/// Una scena salvata chiede di istanziare di nuovo il suo file.
+/// A saved scene asks to instantiate its file again.
 fn reload_scenes(
     mut commands: Commands,
     server: Res<AssetServer>,
@@ -84,11 +84,11 @@ fn reload_scenes(
     }
 }
 
-/// I glTF istanziati dal gioco che una scena salva come riferimento al file, e
-/// i loro pezzi, che allora restano fuori. Sono quelli animati, perché
-/// scheletro e animazioni non si possono scrivere pezzo per pezzo, e quelli
-/// ancora in caricamento, che pezzi non ne hanno. Se qualcosa è attaccato a un
-/// pezzo (una spada alla mano) si salvano i pezzi, per non perderlo.
+/// The glTFs instantiated by the game that a scene saves as a reference to the file, and
+/// their pieces, which then stay out. They are the animated ones, because
+/// skeleton and animations cannot be written piece by piece, and those
+/// still loading, which have no pieces. If something is attached to a
+/// piece (a sword to the hand) the pieces are saved, so as not to lose it.
 pub(crate) fn reloadable_scenes(world: &World, entities: &[Entity]) -> (EntityHashMap<String>, EntityHashSet) {
     let mut roots = EntityHashMap::default();
     let mut parts = EntityHashSet::default();
@@ -123,13 +123,13 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::ASSET_RELOAD, reload_method)
 }
 
-/// `true` per i file che si possono istanziare.
+/// `true` for the files that can be instantiated.
 pub fn is_instantiable(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".gltf") || lower.ends_with(".glb")
 }
 
-/// I documenti della UI (`.oxui`) si mettono nella scena come radici UI.
+/// UI documents (`.oxui`) are put in the scene as UI roots.
 pub fn is_ui_document(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".oxui")
 }
@@ -140,7 +140,7 @@ pub fn is_splat(path: &str) -> bool {
     lower.ends_with(".ply") || lower.ends_with(".spz")
 }
 
-/// I suoni (`AssetKind::Audio`) si mettono nella scena come Audio Emitter.
+/// Sounds (`AssetKind::Audio`) are put in the scene as Audio Emitters.
 pub fn is_sound(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [".ogg", ".wav", ".flac", ".mp3"].iter().any(|ext| lower.ends_with(ext))
@@ -163,8 +163,8 @@ fn instantiate(
     }
 }
 
-/// La scena del glTF è comparsa (anche di nuovo, dopo una ricarica): i suoi
-/// nodi diventano pezzi dell'istanza.
+/// The glTF scene has appeared (also again, after a reload): its
+/// nodes become pieces of the instance.
 fn mark_parts(
     ready: On<WorldInstanceReady>,
     instances: Query<(), With<AssetInstance>>,
@@ -186,8 +186,8 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(EntityId { entity: entity.to_bits() }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Crea l'istanza: nel punto indicato, dove il raggio dal punto del viewport
-/// incontra la scena (o il piano a quota 0), o davanti alla camera.
+/// Creates the instance: at the given point, where the ray from the viewport point
+/// meets the scene (or the plane at height 0), or in front of the camera.
 pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
     let sound = is_sound(&request.path);
     let ui = is_ui_document(&request.path);
@@ -208,7 +208,7 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
             let (point, ray) = world
                 .run_system_cached_with(drop_point, viewport.map(Vec2::from_array))
                 .map_err(|err| err.to_string())?;
-            // Il terreno non è una mesh da colpire: si chiede a lui.
+            // The terrain is not a mesh to hit: ask it.
             match ray.and_then(|(ray, limit)| Some((ray, SurfaceRaycasts::cast(world, ray)?.1, limit))) {
                 Some((ray, distance, limit)) if distance < limit => ray.get_point(distance),
                 _ => point,
@@ -221,7 +221,7 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
         _ => position,
     };
     let name = request.name.clone().unwrap_or_else(|| file_stem(&request.path));
-    // Un suono diventa un Audio Emitter con quella clip.
+    // A sound becomes an Audio Emitter with that clip.
     #[cfg(feature = "audio")]
     if sound {
         let emitter = oxide_audio::AudioEmitter::new(request.path.clone());
@@ -245,7 +245,7 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     if splat {
         return Err("rendering is not enabled in this game".to_owned());
     }
-    // Un documento della UI diventa una radice UI.
+    // A UI document becomes a UI root.
     #[cfg(feature = "ui")]
     if ui {
         let root = oxide_ui::UiRoot::new(request.path.clone());
@@ -269,8 +269,8 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     Ok(entity)
 }
 
-/// Il punto del mondo sotto `viewport` (0..1 nella finestra del gioco), con il
-/// raggio e la distanza a cui ha toccato una mesh.
+/// The world point under `viewport` (0..1 in the game window), with the
+/// ray and the distance at which it touched a mesh.
 fn drop_point(
     In(viewport): In<Option<Vec2>>,
     mut ray_cast: MeshRayCast,
@@ -289,7 +289,7 @@ fn drop_point(
     let Ok(ray) = camera.viewport_to_world(camera_transform, logical) else {
         return (in_front, None);
     };
-    // I gizmo e gli aiuti dell'editor non contano.
+    // Editor gizmos and helpers do not count.
     let filter = |entity: Entity| editor_only.get(entity).is_err();
     let settings = MeshRayCastSettings::default()
         .with_visibility(RayCastVisibility::VisibleInView)
@@ -324,7 +324,7 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     if crate::tarsia::reload_changed_scripts(world, &request.paths) {
         reloaded.push("tarsia.oxbc".to_owned());
     }
-    // Le istanze dei glTF cambiati si rigenerano da una versione nuova.
+    // The instances of changed glTFs are regenerated from a new version.
     let assets = world.get_resource::<ProjectAssets>().cloned();
     let mut stale = Vec::new();
     if let Some(assets) = &assets {
@@ -367,8 +367,8 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         if reloaded.contains(&path) || path.ends_with(".oxbc") {
             continue;
         }
-        // `reload` agisce solo su ciò che è caricato, anche se è rimasto vivo
-        // solo un sotto-asset (la scena `#Scene0` di un glTF istanziato).
+        // `reload` acts only on what is loaded, even if only a sub-asset
+        // stayed alive (the `#Scene0` scene of an instantiated glTF).
         let root = bevy::asset::AssetPath::from(path.clone());
         let loaded = !server.get_path_ids(root.clone()).is_empty()
             || !server.get_path_ids(GltfAssetLabel::Scene(0).from_asset(root.clone())).is_empty();
@@ -410,7 +410,7 @@ mod tests {
         assert!(!text.contains("Children"), "{text}");
     }
 
-    /// Un glTF istanziato dal codice del gioco: dopo salva e ricarica si vede ancora.
+    /// A glTF instantiated by the game code: after save and reload it is still seen.
     #[test]
     fn meshes_from_files_survive_save_and_load() {
         let mut app = App::new();
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(meshes, ["house.gltf#Mesh0/Primitive0"], "{text}");
     }
 
-    /// Un oggetto messo sotto un modello resta suo figlio dopo salva e ricarica.
+    /// An object put under a model stays its child after save and reload.
     #[test]
     fn children_of_an_instance_survive_save_and_load() {
         let mut app = App::new();
@@ -445,8 +445,8 @@ mod tests {
         assert_eq!(children, [1], "{text}");
     }
 
-    /// Un glTF del gioco salvato mentre carica si istanzia di nuovo; una scena
-    /// salvata prima, senza percorso, si legge ancora.
+    /// A game glTF saved while loading is instantiated again; a scene
+    /// saved earlier, without a path, is still read.
     #[test]
     fn scenes_created_by_the_game_are_instantiated_again() {
         let mut app = App::new();

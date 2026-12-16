@@ -1,13 +1,13 @@
-//! Radiance cache (cap. 06 §2), istanza opaca degli screen probe.
+//! Radiance cache (ch. 06 §2), opaque instance of the screen probes.
 //!
-//! Probe direzionali in 4 clipmap attorno alla camera. Gli screen probe marcano
-//! gli otto probe che leggeranno; la GPU alloca, sceglie per priorità quali
-//! tracciare entro un budget, traccia il global SDF, filtra con i vicini e
-//! accumula nel tempo. Il final gather traccia solo fino a due celle e legge il
-//! resto dalla cache (§2.4). Shader: `radiance_cache*.wesl`.
+//! Directional probes in 4 clipmaps around the camera. The screen probes mark
+//! the eight probes they will read; the GPU allocates, chooses by priority which ones to
+//! trace within a budget, traces the global SDF, filters with the neighbours and
+//! accumulates over time. The final gather traces only up to two cells and reads the
+//! rest from the cache (§2.4). Shaders: `radiance_cache*.wesl`.
 //!
-//! Tutto il lavoro è sulla GPU; la CPU calcola solo le clipmap e decide quando
-//! la cache non è persistente (primo frame, cambio globale di luce, R06-16).
+//! All the work is on the GPU; the CPU only computes the clipmaps and decides when
+//! the cache is not persistent (first frame, global light change, R06-16).
 
 use std::hash::{Hash, Hasher};
 
@@ -30,44 +30,44 @@ use bevy::solari::scene::RaytracingSceneBindings;
 use super::sdf_gpu::SdfGpu;
 use super::settings::{Patina, PatinaSettings};
 
-/// Clipmap di probe.
+/// Probe clipmaps.
 pub const CLIPMAPS: usize = 4;
-/// Celle per lato di ogni clipmap (opaco: 48).
+/// Cells per side of each clipmap (opaque: 48).
 pub const GRID: u32 = 48;
-/// Raggi per lato di un probe. La specifica usa 32; 16 sta nel budget di 4 ms
-/// con 8192 probe (vedi `docs/patina.md`).
+/// Rays per side of a probe. The specification uses 32; 16 fits in the 4 ms budget
+/// with 8192 probes (see `docs/patina.md`).
 pub const RES: u32 = 16;
-/// Probe finale con un texel di bordo per lato (un solo mip).
+/// Final probe with one border texel per side (a single mip).
 pub const FINAL_RES: u32 = RES + 2;
 const ATLAS_PROBES_X: u32 = 128;
 pub const MAX_PROBES: u32 = 8192;
 const TEMP_PROBES_X: u32 = 32;
 const MAX_TRACES: u32 = 1024;
-/// Probe tracciati per frame, a velocità di aggiornamento 1.
+/// Probes traced per frame, at update speed 1.
 const TRACE_BUDGET: f32 = 256.0;
-/// Peso del frame nuovo nell'accumulo (`MaxFramesAccumulated` = 4).
+/// Weight of the new frame in the accumulation (`MaxFramesAccumulated` = 4).
 const TEMPORAL_WEIGHT: f32 = 0.25;
-/// Soglia d'angolo del filtro spaziale, in radianti (§2.3.10: 0,2).
+/// Angle threshold of the spatial filter, in radians (§2.3.10: 0.2).
 const MAX_HIT_ANGLE: f32 = 0.2;
 
 const FLAG_RESET: u32 = 1;
 const FLAG_ENABLED: u32 = 2;
-/// I probe si tracciano con le ray query (F7).
+/// Probes are traced with ray queries (F7).
 const FLAG_HARDWARE: u32 = 4;
-/// Istanza a irradiance field (qualità Low): TMin 0 e SH di irradianza.
+/// Irradiance field instance (Low quality): TMin 0 and irradiance SH.
 const FLAG_IRRADIANCE: u32 = 8;
-/// vec4 per probe nel buffer delle SH (r, g, b, validità).
+/// vec4 per probe in the SH buffer (r, g, b, validity).
 const SH_STRIDE: u64 = 4;
 
 const TEXELS: u32 = GRID * GRID * GRID * CLIPMAPS as u32;
 
-/// Lato della cella della clipmap `level`, in metri: `2 · estensione / N · 2^L`.
+/// Side of the cell of clipmap `level`, in metres: `2 · extent / N · 2^L`.
 pub fn cell_size(level: usize) -> f32 {
     2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / GRID as f32 * (1u32 << level) as f32
 }
 
-/// Angolo della clipmap agganciato alla griglia della sua cella (§2.2): i probe
-/// stanno sui multipli della cella e quelli di livelli diversi coincidono.
+/// Corner of the clipmap snapped to the grid of its cell (§2.2): the probes
+/// sit on multiples of the cell and those of different levels coincide.
 pub fn clipmap_corner(origin: Vec3, level: usize) -> Vec3 {
     let cell = cell_size(level);
     let snapped = (origin / cell).floor() * cell;
@@ -84,7 +84,7 @@ struct GpuCacheParams {
     sky: [f32; 4],
 }
 
-/// Risorse della cache di una vista.
+/// Cache resources of a view.
 #[derive(Component)]
 pub struct RadianceCache {
     params: Buffer,
@@ -93,7 +93,7 @@ pub struct RadianceCache {
     free_list: Buffer,
     records: Buffer,
     trace_list: Buffer,
-    /// SH di irradianza e validità per probe (gather a irradiance field).
+    /// Irradiance SH and validity per probe (irradiance field gather).
     probe_sh: Buffer,
     trace_atlas: TextureView,
     depth_atlas: TextureView,
@@ -104,17 +104,17 @@ pub struct RadianceCache {
     lighting_key: u64,
     enabled: bool,
     reset: bool,
-    /// Istanza a irradiance field (qualità Low).
+    /// Irradiance field instance (Low quality).
     field: bool,
-    /// L'update del frame non è partito (pipeline non pronte, gather saltato):
-    /// il frame dopo la cache riparte da zero, perché le clipmap del frame
-    /// precedente non sono quelle con cui la GPU ha lavorato.
+    /// The update of the frame did not start (pipelines not ready, gather skipped):
+    /// the next frame the cache restarts from zero, because the clipmaps of the
+    /// previous frame are not the ones the GPU worked with.
     skipped: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Resource)]
 pub struct RadianceCachePipelines {
-    /// Il lookup per i consumatori (group 4).
+    /// The lookup for the consumers (group 4).
     pub lookup_layout: BindGroupLayoutDescriptor,
     update_layout: BindGroupLayoutDescriptor,
     trace_layout: BindGroupLayoutDescriptor,
@@ -131,12 +131,12 @@ pub struct RadianceCachePipelines {
     emit: CachedComputePipelineId,
     finalize: CachedComputePipelineId,
     trace: CachedComputePipelineId,
-    /// Variante con le ray query (F7).
+    /// Variant with ray queries (F7).
     trace_hw: Option<CachedComputePipelineId>,
     filter: CachedComputePipelineId,
     border: CachedComputePipelineId,
     sampler: Sampler,
-    /// Lookup vuoto (cache spenta) per le viste senza cache.
+    /// Empty lookup (cache off) for the views without a cache.
     dummy: Option<BindGroup>,
     dummy_resources: (Buffer, Buffer, Buffer, TextureView, Buffer),
 }
@@ -380,7 +380,7 @@ impl RadianceCache {
                 BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             ),
             indirection: buffer("patina_radiance_cache_indirection", TEXELS as u64 * 4, BufferUsages::STORAGE),
-            // 8 parole + istogramma di 16.
+            // 8 words + histogram of 16.
             state: buffer("patina_radiance_cache_state", 24 * 4, BufferUsages::STORAGE | BufferUsages::INDIRECT),
             free_list: buffer("patina_radiance_cache_free_list", MAX_PROBES as u64 * 4, BufferUsages::STORAGE),
             records: buffer("patina_radiance_cache_records", MAX_PROBES as u64 * 16, BufferUsages::STORAGE),
@@ -421,8 +421,8 @@ impl RadianceCache {
     }
 }
 
-/// Firma della luce globale: se cambia (luce accesa, spenta, mossa; cielo), la
-/// cache riparte da zero nello stesso frame (§2.3.1, R06-16).
+/// Signature of the global light: if it changes (light on, off, moved; sky), the
+/// cache restarts from zero in the same frame (§2.3.1, R06-16).
 fn lighting_key(lights: Option<&PatinaLights>, pre_exposure: f32) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     pre_exposure.to_bits().hash(&mut hasher);
@@ -446,23 +446,23 @@ fn prepare_radiance_cache(
     let enabled_setting = settings.as_ref().is_none_or(|s| s.radiance_cache);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
     let key = lighting_key(lights.as_deref(), pre_exposure);
-    // Le ray query servono anche la TLAS e la pipeline: se mancano al momento
-    // del dispatch, la variante senza RT ignora il flag.
+    // Ray queries also need the TLAS and the pipeline: if they are missing at the
+    // time of the dispatch, the variant without RT ignores the flag.
     let hardware_rt = hardware.as_ref().is_some_and(|h| h.mode(settings.as_deref(), active.and_then(|a| a.0)) == 1);
     for (entity, view, patina, cache) in &mut views {
         let Some(mut cache) = cache else {
             commands.entity(entity).insert(RadianceCache::new(&device));
             continue;
         };
-        // Low usa la cache come irradiance field: serve anche se spenta.
+        // Low uses the cache as an irradiance field: it is needed even if off.
         let field = patina.quality == super::settings::PatinaQuality::Low;
         let enabled = enabled_setting || field;
-        // Il cambio di configurazione (TMin, SH) svuota la cache.
+        // A configuration change (TMin, SH) empties the cache.
         let field_changed = cache.field != field;
         cache.field = field;
         let origin = view.world_from_view.translation();
         let clipmaps: [Vec4; CLIPMAPS] = std::array::from_fn(|level| clipmap_corner(origin, level).extend(cell_size(level)));
-        // Spenta: niente update; alla riaccensione riparte da zero.
+        // Off: no update; when turned back on it restarts from zero.
         let skipped = cache.skipped.swap(false, std::sync::atomic::Ordering::Relaxed);
         cache.reset = cache.previous.is_none() || cache.lighting_key != key || !cache.enabled || skipped || field_changed;
         cache.enabled = enabled;
@@ -485,12 +485,12 @@ fn prepare_radiance_cache(
             sky: lights.as_ref().map(|l| l.sky).unwrap_or_default(),
         };
         queue.write_buffer(&cache.params, 0, bytemuck::bytes_of(&params));
-        // Torna falso solo se l'update di questo frame parte davvero.
+        // Returns false only if the update of this frame really starts.
         cache.skipped.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
-/// Le bind group dell'update di un frame.
+/// The bind groups of the update of a frame.
 pub struct RadianceCacheUpdate {
     update: BindGroup,
     trace: BindGroup,
@@ -502,7 +502,7 @@ pub struct RadianceCacheUpdate {
 }
 
 impl RadianceCachePipelines {
-    /// `None` se la cache è spenta o le pipeline non sono pronte.
+    /// `None` if the cache is off or the pipelines are not ready.
     pub fn prepare_update(
         &self,
         device: &RenderDevice,
@@ -581,8 +581,8 @@ impl RadianceCachePipelines {
         })
     }
 
-    /// Registra l'update nel compute pass: dopo il piazzamento degli screen
-    /// probe, prima del loro trace. `false` se le pipeline non sono pronte.
+    /// Records the update in the compute pass: after the placement of the screen
+    /// probes, before their trace. `false` if the pipelines are not ready.
     pub fn record_update(
         &self,
         pass: &mut ComputePass,
@@ -591,7 +591,7 @@ impl RadianceCachePipelines {
         cache: &RadianceCache,
         scene: &BindGroup,
         global: &BindGroup,
-        // Ray query: cull grid, lookup e scena di Solari per i group 3, 4 e 5.
+        // Ray query: cull grid, lookup and Solari scene for groups 3, 4 and 5.
         hardware: Option<(&BindGroup, &BindGroup, &BindGroup)>,
     ) -> bool {
         let get = |id| pipeline_cache.get_compute_pipeline(id);
@@ -687,7 +687,7 @@ mod tests {
             let cells = center / cell_size(level);
             assert!((cells - cells.round()).abs().max_element() < 1e-3, "level {level}: {cells}");
         }
-        // Un probe del livello 1 coincide con uno del livello 0.
+        // A probe of level 1 coincides with one of level 0.
         let coarse = probe_center(origin, 1, Vec3::new(20.0, 20.0, 20.0));
         let fine = (coarse - clipmap_corner(origin, 0)) / cell_size(0) - 0.5;
         assert!((fine - fine.round()).abs().max_element() < 1e-3, "{fine}");
@@ -705,7 +705,7 @@ mod tests {
 
     #[test]
     fn first_clipmap_matches_the_spec() {
-        // 4 clipmap da 48 celle, la prima con half-extent di 25 m: celle di ~1,04 m.
+        // 4 clipmaps of 48 cells, the first with half-extent 25 m: cells of ~1.04 m.
         assert!((cell_size(0) - 50.0 / 48.0).abs() < 1e-6);
         assert!((cell_size(3) - 8.0 * 50.0 / 48.0).abs() < 1e-5);
     }

@@ -1,18 +1,18 @@
-//! Schermate standard collegate agli stati del gameplay framework.
+//! Standard screens linked to the gameplay framework's states.
 //!
-//! Con la risorsa [`StandardScreens`] (o [`StandardScreens::install`]):
+//! With the [`StandardScreens`] resource (or [`StandardScreens::install`]):
 //!
-//! | stato | schermata |
+//! | state | screen |
 //! |---|---|
 //! | `GameState::MainMenu` | `main_menu` |
 //! | `GameState::Paused` | `pause` |
 //! | `GameState::MatchOver` | `match_over` |
-//! | `InMatch` (partita, pausa, fine) | `hud`, sotto le altre |
+//! | `InMatch` (match, pause, end) | `hud`, below the others |
 //!
-//! I documenti predefiniti (`ui/screens/*.oxui`) sono incorporati in Oxide e
-//! copiati nel Content dal template di gioco: si modificano lì (UI Editor) e
-//! vincono sulle copie incorporate. Impostazioni, salvataggi e controlli si
-//! aprono dai menu (`Open("ui/screens/settings.oxui")`).
+//! The default documents (`ui/screens/*.oxui`) are embedded in Oxide and
+//! copied into the Content by the game template: they are edited there (UI Editor) and
+//! win over the embedded copies. Settings, saves and controls
+//! open from the menus (`Open("ui/screens/settings.oxui")`).
 
 use bevy::prelude::*;
 use oxide_gameplay::flow::{GameState, InMatch};
@@ -26,7 +26,7 @@ pub const SAVE_LOAD: &str = "ui/screens/save_load.oxui";
 pub const MATCH_OVER: &str = "ui/screens/match_over.oxui";
 pub const HUD: &str = "ui/screens/hud.oxui";
 
-/// Quali documenti usare per le schermate standard (`None`: nessuna).
+/// Which documents to use for the standard screens (`None`: none).
 #[derive(Resource, Clone, Debug)]
 pub struct StandardScreens {
     pub main_menu: Option<String>,
@@ -47,13 +47,13 @@ impl Default for StandardScreens {
 }
 
 impl StandardScreens {
-    /// Le schermate standard con i documenti predefiniti.
+    /// The standard screens with the default documents.
     pub fn install(app: &mut App) {
         app.insert_resource(Self::default());
     }
 }
 
-/// Marca le radici aperte da qui.
+/// Marks the roots opened from here.
 #[derive(Component)]
 pub struct StandardScreen;
 

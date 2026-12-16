@@ -1,13 +1,13 @@
-//! Facet: geometria virtualizzata.
+//! Facet: virtualized geometry.
 //!
-//! Le mesh vengono spezzate in cluster da al più 128 triangoli, organizzati in
-//! un DAG di livelli di dettaglio con bordi bloccati ed errori monotoni. A
-//! runtime si sceglie per ogni vista un taglio del DAG che proietta al più
-//! circa un pixel di errore.
+//! Meshes are split into clusters of at most 128 triangles, organized in
+//! a DAG of levels of detail with locked borders and monotonic errors. At
+//! runtime, for each view a cut of the DAG is chosen that projects at most
+//! about one pixel of error.
 //!
-//! - [`core`]: builder offline, formato, riferimenti CPU. Niente Bevy.
-//! - [`graph`]: il modulo WESL della passata dei materiali per un materiale a
-//!   grafo. Niente Bevy.
+//! - [`core`]: offline builder, format, CPU references. No Bevy.
+//! - [`graph`]: the WESL module of the material pass for a graph-based
+//!   material. No Bevy.
 //! - [`FacetPlugin`]: rendering (feature `bevy`).
 
 pub mod core;

@@ -1,4 +1,4 @@
-//! Executable Live patches (`docs/live.md`, "Segnali").
+//! Executable Live patches (`docs/live.md`, "Signals (Tarsia)").
 //!
 //! The `signal` and `bind` members of a `patch` are compiled into a small
 //! dataflow graph ([`PatchProgram`]) that the game evaluates **every frame**

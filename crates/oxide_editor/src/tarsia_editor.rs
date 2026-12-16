@@ -1,6 +1,6 @@
-//! Editor di codice Tarsia (`.ox`) integrato in Oxide Editor:
-//! syntax highlighting semantico, autocompletamento, `Ctrl+Click` (go-to-definition),
-//! hover/tooltip, diagnostica/insight di gameplay, quick-fix e outline degli stati.
+//! Tarsia code editor (`.ox`) integrated in Oxide Editor:
+//! semantic syntax highlighting, autocompletion, `Ctrl+Click` (go-to-definition),
+//! hover/tooltip, gameplay diagnostics/insights, quick-fix and state outline.
 //!
 //! A file with a `patch` also opens as a node graph (`crate::patch_view`):
 //! the Graph/Text buttons of the toolbar (Ctrl+Shift+G) switch between the
@@ -51,7 +51,7 @@ fn current_doc_uri() -> Uri {
     Uri::from_str("file:///tarsia/current.ox").expect("valid uri")
 }
 
-/// Costruisce lo `WorldSchema` combinando i builtin del motore, gli asset del progetto e lo schema live via BRP.
+/// Builds the `WorldSchema` by combining the engine builtins, the project assets and the live schema via BRP.
 fn build_world_schema(cx: &App) -> WorldSchema {
     let mut schema = WorldSchema::with_oxide_builtins();
     if let Some(open) = ProjectState::global(cx).read(cx).current.as_ref() {

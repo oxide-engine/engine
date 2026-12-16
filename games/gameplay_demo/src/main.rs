@@ -1,19 +1,19 @@
-//! Gameplay Demo: raccogli tutte le monete dell'arena senza farti prendere
-//! dalle guardie rosse e dal cacciatore viola. Usa tutto il gameplay framework
-//! di Oxide (`oxide_runtime::gameplay`): azioni di input rimappabili, menu e
-//! pausa sopra gli stati di gioco, salvataggi, navmesh e behavior tree.
+//! Gameplay Demo: collect all the coins of the arena without being caught
+//! by the red guards and the purple hunter. It uses the whole gameplay framework
+//! of Oxide (`oxide_runtime::gameplay`): remappable input actions, menus and
+//! pause over the game states, saves, navmesh and behavior tree.
 //!
-//! - `game.rs`: regole (movimento, monete, guardie con macchina a stati, vite);
-//! - `hunter.rs`: il cacciatore (navmesh + behavior tree da RON);
-//! - `level.rs`: entità del livello e camera che segue il giocatore;
-//! - `input.rs`: azioni e contesti di input;
-//! - `anim.rs`: il giocatore animato (manichino, macchina a stati
-//!   `Content/characters/mannequin/player.oxanim`, look-at verso le minacce);
-//! - `sounds.rs`: musica, passi, monete, colpi e il ronzio del cacciatore
+//! - `game.rs`: rules (movement, coins, guards with state machine, lives);
+//! - `hunter.rs`: the hunter (navmesh + behavior tree from RON);
+//! - `level.rs`: level entities and the camera that follows the player;
+//! - `input.rs`: input actions and contexts;
+//! - `anim.rs`: the animated player (mannequin, state machine
+//!   `Content/characters/mannequin/player.oxanim`, look-at towards threats);
+//! - `sounds.rs`: music, footsteps, coins, hits and the hunter's hum
 //!   (`oxide_runtime::audio`, mixer in `Content/audio/main.oxmixer`);
-//! - `ui.rs`: HUD e menu (in inglese).
+//! - `ui.rs`: HUD and menus (in English).
 //!
-//! Sviluppo con hot-restart: `oxide-dev run games/gameplay_demo`.
+//! Development with hot-restart: `oxide-dev run games/gameplay_demo`.
 
 use bevy::prelude::*;
 use oxide_runtime::OxidePlugins;

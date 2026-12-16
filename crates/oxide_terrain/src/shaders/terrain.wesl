@@ -1,12 +1,12 @@
-// Il terreno: una griglia condivisa spostata dalla heightmap, e fino a otto
-// layer di materiale mescolati dai pesi dipinti.
+// The terrain: a shared grid displaced by the heightmap, and up to eight
+// material layers mixed by the painted weights.
 //
-// Lo stesso modulo serve a tutte le passate di StandardMaterial (forward,
-// G-buffer, prepass, ombre), come quello dei materiali a grafo.
+// The same module serves all the StandardMaterial passes (forward,
+// G-buffer, prepass, shadows), like the one of the graph materials.
 //
-// Crepe: ogni chunk calcola le posizioni dal numero del campione e con la
-// stessa matrice, quindi due chunk vicini danno la stessa posizione bit per
-// bit; un bordo verso un vicino più grezzo si aggancia ai suoi campioni.
+// Cracks: every chunk computes positions from the sample number and with the
+// same matrix, so two neighbouring chunks give the same position bit for
+// bit; an edge towards a coarser neighbour snaps to its samples.
 
 import bevy_pbr::render::{
     pbr_functions,
@@ -32,24 +32,24 @@ import bevy_pbr::render::{
 };
 
 struct Layer {
-    // rgb: colore, a: rugosità.
+    // rgb: colour, a: roughness.
     color: vec4<f32>,
-    // Ripetizioni al metro, forza della normale, metallo, flag.
+    // Repeats per metre, normal strength, metallic, flags.
     params: vec4<f32>,
-    // Texture di colore, normale e superficie (NO_TEXTURE: nessuna).
+    // Colour, normal and surface textures (NO_TEXTURE: none).
     textures: vec4<u32>,
 }
 
 const LAYER_PACKED: u32 = 1u;
 const LAYER_TRIPLANAR: u32 = 2u;
-// Lo disegna un materiale a grafo.
+// Drawn by a graph material.
 const LAYER_GRAPH: u32 = 4u;
 const NO_TEXTURE: u32 = 255u;
 
 struct TerrainUniform {
-    // Campioni per lato.
+    // Samples per side.
     size: vec2<u32>,
-    // Posizione locale del campione (0, 0).
+    // Local position of sample (0, 0).
     origin: vec2<f32>,
     spacing: f32,
     min_height: f32,
@@ -67,7 +67,7 @@ struct TerrainUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var weights_b: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var layer_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var clamp_sampler: sampler;
-// Le texture di tutti i layer.
+// The textures of all the layers.
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var layer_0: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var layer_1: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var layer_2: texture_2d<f32>;
@@ -101,7 +101,7 @@ struct TerrainUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(140) var layer_30: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(141) var layer_31: texture_2d<f32>;
 
-// Nel layout di vista del prepass `globals` sta in binding 1.
+// In the prepass view layout `globals` is in binding 1.
 @if(PREPASS_PIPELINE)
 @group(0) @binding(1) var<uniform> prepass_globals: Globals;
 
@@ -113,11 +113,11 @@ fn terrain_time() -> f32 {
 }
 
 // ---------------------------------------------------------------------------
-// Vertici
+// Vertices
 
 const CHUNK_QUADS: u32 = 64u;
 
-// Coordinata lungo un bordo, agganciata al vicino se è più grezzo, verso l'angolo più vicino.
+// Coordinate along an edge, snapped to the neighbour if it is coarser, towards the nearest corner.
 fn snap(value: u32, lod: u32, neighbor: u32) -> u32 {
     let up = select(0u, (1u << neighbor) - 1u, value > CHUNK_QUADS / 2u);
     return select(value, ((value + up) >> neighbor) << neighbor, neighbor > lod);
@@ -182,7 +182,7 @@ fn vertex(in: TerrainVertex) -> VertexOutput {
 }
 
 // ---------------------------------------------------------------------------
-// Superficie
+// Surface
 
 struct Projection {
     uv: vec2<f32>,
@@ -236,7 +236,7 @@ fn sample_layer(slot: u32, p: Projection) -> vec4<f32> {
     }
 }
 
-// La normal map può avere solo due canali (BC5): il terzo si ricava.
+// The normal map may have only two channels (BC5): the third is derived.
 fn unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
     let xy = (texel.rg * 2.0 - 1.0) * strength;
     return vec3<f32>(xy, sqrt(max(1.0 - dot(xy, xy), 0.01)));
@@ -312,7 +312,7 @@ fn add(sum: ptr<function, Surface>, s: Surface, weight: f32) {
     (*sum).emissive += s.emissive * weight;
 }
 
-// La normale del terreno dalla heightmap piena: non cambia con il livello di dettaglio.
+// The terrain normal from the full heightmap: it does not change with the level of detail.
 fn terrain_normal(uv: vec2<f32>, instance_index: u32) -> vec3<f32> {
     let slope = textureSample(slopes, data_sampler, uv).rg;
     return normalize(mesh_functions::mesh_normal_local_to_world(vec3<f32>(-slope, 1.0), instance_index));
@@ -323,7 +323,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     let b = textureSample(weights_b, data_sampler, uv);
     let dx = dpdx(position);
     let dy = dpdy(position);
-    // Quanto pesano le tre proiezioni (solo per i layer triplanari).
+    // How much the three projections weigh (only for triplanar layers).
     var blend = pow(abs(normal), vec3<f32>(6.0));
     blend /= blend.x + blend.y + blend.z;
 
@@ -336,7 +336,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
         } else {
             weight = b[layer - 4u];
         }
-        // Le texture di un layer che non c'è non si leggono.
+        // The textures of a layer that is not there are not read.
         if weight < 0.004 {
             continue;
         }
@@ -362,7 +362,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     return out;
 }
 
-// Forward e G-buffer.
+// Forward and G-buffer.
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
@@ -390,7 +390,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     return out;
 }
 
-// Prepass di normali e motion vector.
+// Prepass of normals and motion vectors.
 @if(PREPASS_PIPELINE && !DEFERRED_PREPASS && PREPASS_FRAGMENT)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {

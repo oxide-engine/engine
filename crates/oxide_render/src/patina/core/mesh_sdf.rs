@@ -1,70 +1,70 @@
-//! Bake dei distance field delle mesh (cap. 05 §3.1 della specifica).
+//! Bake of the mesh distance fields (ch. 05 §3.1 of the specification).
 //!
-//! Formato: volume a brick sparsi, 8×8×8 campioni da 8 bit per brick di cui
-//! 7×7×7 unici (il bordo condiviso col brick vicino permette il filtro
-//! trilineare hardware dentro l'atlas). Banda stretta di 4 voxel: i brick che
-//! conterrebbero solo la distanza massima non si salvano, e un brick assente
-//! vale "lontano" (`+band`).
+//! Format: volume of sparse bricks, 8×8×8 8-bit samples per brick of which
+//! 7×7×7 unique (the border shared with the neighbouring brick allows the
+//! hardware trilinear filter inside the atlas). Narrow band of 4 voxels: bricks that
+//! would contain only the maximum distance are not stored, and a missing brick
+//! means "far" (`+band`).
 //!
-//! Differenze dalla specifica, annotate in `docs/patina.md`:
-//! - un solo livello (il più dettagliato, l'unico che la specifica traccia);
-//!   i mip grossolani per lo streaming arriveranno con Facet;
-//! - segno dalla normale del triangolo più vicino (pseudo-normale sugli
-//!   spigoli) invece che dal conteggio di raggi sulle facce posteriori.
+//! Differences from the specification, noted in `docs/patina.md`:
+//! - a single level (the most detailed, the only one the specification traces);
+//!   the coarse mips for streaming will arrive with Facet;
+//! - sign from the normal of the closest triangle (pseudo-normal on the
+//!   edges) instead of from the count of rays on the back faces.
 
 use super::bvh::{Aabb, TriangleBvh, Vec3, add, dot, length_sq, scale, sub};
 use rayon::prelude::*;
 
-/// Campioni per lato di un brick nell'atlas.
+/// Samples per side of a brick in the atlas.
 pub const BRICK_SIZE: u32 = 8;
-/// Campioni unici per lato (l'ultimo coincide col primo del brick dopo).
+/// Unique samples per side (the last one coincides with the first of the next brick).
 pub const BRICK_UNIQUE: u32 = 7;
-/// Larghezza della banda stretta, in voxel.
+/// Width of the narrow band, in voxels.
 pub const BAND_VOXELS: f32 = 4.0;
-/// Indice di indirezione per un brick non salvato.
+/// Indirection index for a brick that is not stored.
 pub const NO_BRICK: u32 = u32::MAX;
-/// Versione del formato: cambia la chiave della cache su disco.
+/// Format version: it changes the disk cache key.
 pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MeshSdfSettings {
-    /// Densità desiderata (`r.DistanceFields.MaxPerMeshResolution` e scala per mesh,
-    /// qui in voxel per metro).
+    /// Desired density (`r.DistanceFields.MaxPerMeshResolution` and per-mesh scale,
+    /// here in voxels per metre).
     pub voxels_per_meter: f32,
-    /// Voxel massimi per asse.
+    /// Maximum voxels per axis.
     pub max_voxels_per_axis: u32,
-    /// Voxel minimi per asse, anche per mesh piccolissime.
+    /// Minimum voxels per axis, even for tiny meshes.
     pub min_voxels_per_axis: u32,
 }
 
 impl Default for MeshSdfSettings {
     fn default() -> Self {
-        // 10 voxel per metro (10 cm), al massimo 128 per asse come il limite della
-        // specifica per mesh (`MaxPerMeshResolution`).
+        // 10 voxels per metre (10 cm), at most 128 per axis like the specification
+        // limit per mesh (`MaxPerMeshResolution`).
         Self { voxels_per_meter: 10.0, max_voxels_per_axis: 128, min_voxels_per_axis: 8 }
     }
 }
 
-/// Il distance field di una mesh, nello spazio locale della mesh.
+/// The distance field of a mesh, in the local space of the mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshSdf {
-    /// Angolo minimo del volume (campione 0,0,0).
+    /// Minimum corner of the volume (sample 0,0,0).
     pub volume_min: Vec3,
-    /// Lato di un voxel, in unità della mesh.
+    /// Side of a voxel, in mesh units.
     pub voxel_size: f32,
-    /// Brick per asse.
+    /// Bricks per axis.
     pub bricks: [u32; 3],
-    /// Per brick (x più veloce): indice nel blocco `brick_data`, o [`NO_BRICK`].
+    /// Per brick (x fastest): index into the `brick_data` block, or [`NO_BRICK`].
     pub indirection: Vec<u32>,
-    /// `BRICK_SIZE³` byte per brick salvato, x più veloce, poi y, poi z.
+    /// `BRICK_SIZE³` bytes per stored brick, x fastest, then y, then z.
     pub brick_data: Vec<u8>,
-    /// Frazione di triangoli che hanno facce posteriori visibili da fuori: per
-    /// ora 0 (la specifica la usa per le mesh "per lo più a doppia faccia").
+    /// Fraction of triangles that have back faces visible from outside: for
+    /// now 0 (the specification uses it for "mostly two-sided" meshes).
     pub two_sided_fraction: f32,
 }
 
 impl MeshSdf {
-    /// Distanza massima rappresentata (± `band`).
+    /// Maximum represented distance (± `band`).
     pub fn band(&self) -> f32 {
         BAND_VOXELS * self.voxel_size
     }
@@ -81,7 +81,7 @@ impl MeshSdf {
         self.brick_data.len() / (BRICK_SIZE * BRICK_SIZE * BRICK_SIZE) as usize
     }
 
-    /// Codifica di una distanza: `saturate(d / (2 band) + 0.5)` su 8 bit.
+    /// Encoding of a distance: `saturate(d / (2 band) + 0.5)` on 8 bits.
     pub fn encode(distance: f32, band: f32) -> u8 {
         ((distance / (2.0 * band) + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
     }
@@ -90,7 +90,7 @@ impl MeshSdf {
         (encoded as f32 / 255.0 - 0.5) * 2.0 * band
     }
 
-    /// Campiona il distance field con interpolazione trilineare (come la GPU).
+    /// Samples the distance field with trilinear interpolation (like the GPU).
     pub fn sample(&self, p: Vec3) -> f32 {
         let band = self.band();
         let u = scale(sub(p, self.volume_min), 1.0 / self.voxel_size);
@@ -139,15 +139,15 @@ impl MeshSdf {
     }
 }
 
-/// Distanza con segno da un punto alla mesh, limitata a `limit`.
+/// Signed distance from a point to the mesh, limited to `limit`.
 fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32, voxel: f32) -> f32 {
     let Some(nearest) = bvh.nearest(p, limit) else {
         return limit;
     };
     let distance = nearest.distance_sq.sqrt();
     let to_point = sub(p, nearest.point);
-    // Se il punto più vicino è dentro la faccia basta la sua normale; su uno
-    // spigolo o un vertice si sommano le normali dei triangoli che lo toccano.
+    // If the closest point is inside the face its normal is enough; on an
+    // edge or a vertex the normals of the triangles that touch it are summed.
     let tolerance = (distance * 1e-3).max(1e-6);
     let normal = bvh.normal_sum_within(p, distance + tolerance);
     let side = dot(to_point, normal);
@@ -155,12 +155,12 @@ fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32, voxel: f32) -> f32 {
     if side >= 0.0 {
         return distance;
     }
-    // Dietro la superficie. Dentro un solido la distanza è negativa; dietro un
-    // foglio aperto (Sponza: una primitiva per materiale, e le mesh divise in
-    // pezzi) non c'è niente. Con il segno della sola faccia più vicina, tutto
-    // lo spazio dietro il foglio diventava un guscio fantasma spesso la banda
-    // (4 voxel): i raggi lo colpivano dove non c'è geometria. Il foglio aperto
-    // diventa invece una lastra spessa un voxel, che i raggi vedono dai due lati.
+    // Behind the surface. Inside a solid the distance is negative; behind an
+    // open sheet (Sponza: one primitive per material, and the meshes split into
+    // chunks) there is nothing. With the sign of the closest face alone, all
+    // the space behind the sheet became a ghost shell as thick as the band
+    // (4 voxels): rays hit it where there is no geometry. The open sheet
+    // instead becomes a slab one voxel thick, which rays see from both sides.
     if distance <= 0.5 * voxel || enclosed(bvh, p) {
         -distance
     } else {
@@ -168,14 +168,14 @@ fn signed_distance(bvh: &TriangleBvh, p: Vec3, limit: f32, voxel: f32) -> f32 {
     }
 }
 
-/// Il punto è dentro un solido: quasi tutti i raggi che partono da lì
-/// colpiscono per primo il retro di una faccia.
+/// The point is inside a solid: almost all the rays that start from there
+/// first hit the back of a face.
 fn enclosed(bvh: &TriangleBvh, p: Vec3) -> bool {
     const RAYS: u32 = 12;
     const ESCAPES: u32 = 3;
     let mut escapes = 0;
     for i in 0..RAYS {
-        // Spirale di Fibonacci: direzioni uniformi sulla sfera.
+        // Fibonacci spiral: uniform directions on the sphere.
         let z = 1.0 - (2 * i + 1) as f32 / RAYS as f32;
         let r = (1.0 - z * z).sqrt();
         let phi = i as f32 * 2.399_963_2;
@@ -193,7 +193,7 @@ fn enclosed(bvh: &TriangleBvh, p: Vec3) -> bool {
     true
 }
 
-/// Calcola il distance field di una mesh indicizzata a triangoli.
+/// Computes the distance field of an indexed triangle mesh.
 pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> Option<MeshSdf> {
     let bvh = TriangleBvh::new(positions, indices);
     if bvh.triangle_count() == 0 {
@@ -203,7 +203,7 @@ pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> 
     let extent = bounds.extent();
     let largest = extent[0].max(extent[1]).max(extent[2]).max(1e-4);
     let pad = 2.0 * BAND_VOXELS;
-    // Densità desiderata, poi i limiti per asse (contando il bordo di banda).
+    // Desired density, then the limits per axis (counting the band border).
     let mut voxel = 1.0 / settings.voxels_per_meter.max(1e-3);
     voxel = voxel.max(largest / (settings.max_voxels_per_axis as f32 - pad).max(1.0));
     voxel = voxel.min(largest / settings.min_voxels_per_axis.max(1) as f32);
@@ -216,8 +216,8 @@ pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> 
     let brick_world = BRICK_UNIQUE as f32 * voxel;
     let total = (bricks[0] * bricks[1] * bricks[2]) as usize;
 
-    // Ogni brick si calcola da solo, in parallelo. Un brick lontano dalla
-    // superficie più del raggio del brick più la banda è tutto "lontano".
+    // Each brick is computed on its own, in parallel. A brick farther from the
+    // surface than the brick radius plus the band is all "far".
     let half_diagonal = 0.5 * brick_world * 3f32.sqrt();
     let results: Vec<Option<Vec<u8>>> = (0..total)
         .into_par_iter()
@@ -259,12 +259,12 @@ pub fn bake(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> 
     Some(MeshSdf { volume_min, voxel_size: voxel, bricks, indirection, brick_data, two_sided_fraction: 0.0 })
 }
 
-/// Box del volume (con la banda), nello spazio della mesh.
+/// Box of the volume (with the band), in mesh space.
 pub fn volume_bounds(sdf: &MeshSdf) -> Aabb {
     Aabb { min: sdf.volume_min, max: sdf.volume_max() }
 }
 
-// ---- Serializzazione per la cache su disco ------------------------------------
+// ---- Serialization for the disk cache ------------------------------------------
 
 const MAGIC: &[u8; 4] = b"PSDF";
 
@@ -319,9 +319,9 @@ impl MeshSdf {
     }
 }
 
-/// Chiave stabile del contenuto di una mesh, per la cache dei bake.
+/// Stable key of the contents of a mesh, for the bake cache.
 pub fn content_key(positions: &[Vec3], indices: &[u32], settings: &MeshSdfSettings) -> u64 {
-    // FNV-1a a 64 bit: stabile tra versioni del compilatore, al contrario di `DefaultHasher`.
+    // 64-bit FNV-1a: stable across compiler versions, unlike `DefaultHasher`.
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
         for &b in bytes {
@@ -355,7 +355,7 @@ fn _assert_send_sync() {
 mod tests {
     use super::*;
 
-    /// Un cubo di lato 1 centrato nell'origine, facce verso l'esterno.
+    /// A cube of side 1 centred on the origin, faces towards the outside.
     fn cube() -> (Vec<Vec3>, Vec<u32>) {
         let p = vec![
             [-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5],
@@ -397,22 +397,22 @@ mod tests {
             let got = sdf.sample(q);
             assert!((got - exact).abs() < tolerance, "p {q:?}: {got} vs {exact}");
         }
-        // Lontano dalla superficie (dentro o fuori) si legge la banda: niente brick.
+        // Far from the surface (inside or outside) the band is read: no brick.
         assert!(sdf.brick_count() < sdf.indirection.len());
     }
 
     #[test]
     fn open_sheets_have_no_phantom_shell_behind_them() {
-        // Un foglio orizzontale che guarda in su, come il pavimento di un pezzo.
+        // A horizontal sheet looking up, like the floor of a chunk.
         let p = vec![[-2.0, 0.0, -2.0], [2.0, 0.0, -2.0], [2.0, 0.0, 2.0], [-2.0, 0.0, 2.0]];
         let sdf = bake(&p, &[0, 2, 1, 0, 3, 2], &MeshSdfSettings::default()).unwrap();
         let v = sdf.voxel_size;
-        // Davanti la distanza è quella vera.
+        // In front the distance is the true one.
         assert!((sdf.sample([0.1, 2.0 * v, 0.1]) - 2.0 * v).abs() < 0.6 * v);
-        // Dietro, oltre la lastra di un voxel, si è fuori: niente guscio.
+        // Behind, beyond the one-voxel slab, it is outside: no shell.
         assert!(sdf.sample([0.1, -2.5 * v, 0.1]) > 0.9 * v, "{}", sdf.sample([0.1, -2.5 * v, 0.1]));
-        // Dentro la lastra la distanza sta sotto la soglia del trace (un quarto di
-        // voxel), comunque cada la griglia: un raggio la vede dai due lati.
+        // Inside the slab the distance is below the trace threshold (a quarter of a
+        // voxel), however the grid falls: a ray sees it from both sides.
         for offset in 0..10 {
             let lift = offset as f32 * 0.1 * v;
             let shifted: Vec<Vec3> = p.iter().map(|q| [q[0], q[1] + lift, q[2]]).collect();
@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn solids_open_at_the_cuts_stay_solid_inside() {
-        // Una colonna quadrata tagliata sopra e sotto (solo le facce laterali).
+        // A square column cut above and below (only the side faces).
         let (h, w) = (2.0, 0.4);
         let p = vec![
             [-w, -h, -w], [w, -h, -w], [w, h, -w], [-w, h, -w],
@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn resolution_respects_limits() {
-        // Una mesh lunga 100 m: al massimo 128 voxel per asse.
+        // A 100 m long mesh: at most 128 voxels per axis.
         let p = vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         let sdf = bake(&p, &[0, 1, 2], &MeshSdfSettings::default()).unwrap();
         assert!(sdf.bricks[0] * BRICK_UNIQUE <= 128 + BRICK_UNIQUE);

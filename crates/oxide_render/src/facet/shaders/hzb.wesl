@@ -1,14 +1,14 @@
-//! Facet: piramide di profondità (HZB) per l'occlusione.
+//! Facet: depth pyramid (HZB) for occlusion.
 //!
-//! Reverse-Z: più grande = più vicino. Ogni texel tiene la profondità *più
-//! lontana* (il minimo) dei pixel che copre, così un oggetto più vicino di
-//! nessun punto del rettangolo che occupa è sicuramente nascosto.
-//! Il livello 0 ha metà della risoluzione della vista (un texel = 2×2 pixel).
+//! Reverse-Z: larger = closer. Each texel keeps the *farthest* depth
+//! (the minimum) of the pixels it covers, so an object that is closer than
+//! no point of the rectangle it occupies is surely hidden.
+//! Level 0 has half the resolution of the view (one texel = 2×2 pixels).
 
 struct Immediates {
     width: u32,
     height: u32,
-    /// 1 = unisci anche la profondità del visibility buffer.
+    /// 1 = also merge the depth of the visibility buffer.
     use_visbuffer: u32,
     _pad: u32,
 }
@@ -21,7 +21,7 @@ struct Immediates {
 var<immediate> immediates: Immediates;
 
 fn pixel_depth(p: vec2<u32>) -> f32 {
-    // Fuori dalla vista: lontanissimo, cioè nessuna occlusione.
+    // Outside the view: very far away, i.e. no occlusion.
     if p.x >= immediates.width || p.y >= immediates.height {
         return 0.0;
     }
@@ -58,8 +58,8 @@ fn next_level(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var dy = 0u; dy < 2u; dy++) {
         for (var dx = 0u; dx < 2u; dx++) {
             let q = p + vec2(dx, dy);
-            // Un livello dispari ha l'ultima riga o colonna senza compagna:
-            // fuori dal livello sorgente vale "lontanissimo".
+            // An odd level has the last row or column without a partner:
+            // outside the source level it counts as "very far away".
             let v = select(0.0, textureLoad(previous_level, q, 0).r, all(q < source_size));
             d = min(d, v);
         }

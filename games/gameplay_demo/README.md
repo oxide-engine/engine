@@ -1,22 +1,22 @@
 # Gameplay Demo
 
-Raccogli le 8 monete dell'arena in 150 secondi senza farti prendere dalle
-guardie rosse (macchina a stati: pattuglia, inseguimento, ritorno) né dal
-cacciatore viola, che gira l'arena sulla navmesh con un behavior tree e ti
-insegue quando ti vede. Hai 3 vite; dopo una cattura rinasci al centro,
-invulnerabile per 2,5 s. Usa tutto il gameplay framework di Oxide (vedi
-`docs/gameplay-framework.md`); l'interfaccia è in inglese.
+Collect the 8 coins of the arena in 150 seconds without being caught by the red
+guards (state machine: patrol, chase, return) or by the purple
+hunter, who walks the arena on the navmesh with a behavior tree and chases
+you when he sees you. You have 3 lives; after a capture you respawn in the centre,
+invulnerable for 2.5 s. It uses the whole Oxide gameplay framework (see
+`docs/gameplay-framework.md`); the interface is in English.
 
-| Azione | Tastiera | Gamepad |
+| Action | Keyboard | Gamepad |
 |---|---|---|
-| Muoversi | WASD o frecce | levetta sinistra o croce |
-| Saltare | Spazio (rimappabile dal menu di pausa) | A (South) |
-| Pausa | Esc | Start |
-| Nuova partita | R | Select |
-| Conferma / indietro nei menu | Invio, Spazio / Esc | A / B |
-| Salvataggio / caricamento rapido | F5 / F9 | |
+| Move | WASD or arrows | left stick or d-pad |
+| Jump | Space (remappable from the pause menu) | A (South) |
+| Pause | Esc | Start |
+| New game | R | Select |
+| Confirm / back in menus | Enter, Space / Esc | A / B |
+| Quick save / quick load | F5 / F9 | |
 
-## Sviluppo
+## Development
 
 ```powershell
 cargo run -p gameplay_demo
@@ -26,54 +26,54 @@ cargo run -p gameplay_demo
 .\target\debug\oxide-dev.exe run games/gameplay_demo
 ```
 
-Con `oxide-dev run` ogni salvataggio ricompila e riavvia il gioco: posizioni,
-monete raccolte, punteggio e stato della partita restano (vedi `docs/gameplay.md`).
+With `oxide-dev run` every save recompiles and restarts the game: positions,
+collected coins, score and game state stay (see `docs/gameplay.md`).
 
-Nell'editor (il percorso del gioco va dato assoluto: quello relativo l'editor non lo trova):
+In the editor (the game path must be absolute: the editor does not find a relative one):
 
 ```powershell
 .\target\debug\oxide.exe editor launch --game "$PWD\target\debug\gameplay_demo.exe"
 ```
 
-## Struttura
+## Structure
 
-- `src/game.rs`: regole (movimento e salto, monete, guardie, vite, nuova
-  partita), con i test che girano senza finestra (`cargo test -p gameplay_demo`).
-- `src/hunter.rs`: il cacciatore (navmesh, behavior tree, vista con raycast).
-- `src/level.rs`: entità del livello e camera che segue il giocatore.
-- `src/anim.rs`: il giocatore animato, il manichino della Universal Animation
-  Library di Quaternius (CC0, `Content/characters/mannequin/Mannequin.glb`)
-  con la macchina a stati `Content/characters/mannequin/player.oxanim`:
-  idle/camminata/corsa/sprint dalla velocità del character controller,
-  salto in tre fasi, colpo (layer additivo), morte, saluto alla vittoria,
-  testa che segue la minaccia più vicina; i passi suonano dagli eventi delle
-  clip (vedi `docs/animation.md`). Il modello si vede quando il gioco ha gli
-  asset del progetto: nell'editor con `--project games/gameplay_demo`.
-- `src/input.rs`: azioni e contesti di input.
-- `src/ui.rs`: HUD e menu.
-- `Content/ai/hunter.bt.ron`, `Content/ai/guard.fsm.ron`: l'AI in RON.
+- `src/game.rs`: rules (movement and jump, coins, guards, lives, new
+  game), with tests that run without a window (`cargo test -p gameplay_demo`).
+- `src/hunter.rs`: the hunter (navmesh, behavior tree, sight with raycast).
+- `src/level.rs`: level entities and the camera that follows the player.
+- `src/anim.rs`: the animated player, the mannequin of Quaternius's Universal Animation
+  Library (CC0, `Content/characters/mannequin/Mannequin.glb`)
+  with the state machine `Content/characters/mannequin/player.oxanim`:
+  idle/walk/run/sprint from the character controller's speed,
+  jump in three phases, hit (additive layer), death, victory wave,
+  head that follows the nearest threat; footsteps sound from the events of the
+  clips (see `docs/animation.md`). The model is seen when the game has the
+  project's assets: in the editor with `--project games/gameplay_demo`.
+- `src/input.rs`: input actions and contexts.
+- `src/ui.rs`: HUD and menus.
+- `Content/ai/hunter.bt.ron`, `Content/ai/guard.fsm.ron`: the AI in RON.
 
-Componenti e risorse sono `Reflect`: compaiono nell'inspector dell'editor, si
-salvano e si leggono e scrivono via BRP.
+Components and resources are `Reflect`: they show up in the editor's inspector, are
+saved, and are read and written via BRP.
 
-**Input simulato.** I metodi BRP del framework pilotano il gioco da fuori:
+**Simulated input.** The framework's BRP methods drive the game from outside:
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "method": "oxide.gameplay.state", "params": {"command": "start"}}
 {"jsonrpc": "2.0", "id": 2, "method": "oxide.input.inject", "params": {"action": "move", "value": [-1.0, 0.0]}}
 ```
 
-Salvataggi e binding stanno in `%LOCALAPPDATA%\Gameplay Demo\` (`saves\`,
+Saves and bindings live in `%LOCALAPPDATA%\Gameplay Demo\` (`saves\`,
 `input.ron`).
 
 ## Packaging
 
-La cartella è anche un progetto Oxide (`Gameplay Demo.oxideprj`, asset in `Content/`, per ora
-vuota); i metadati dell'eseguibile stanno in `oxide-package.toml`.
+The folder is also an Oxide project (`Gameplay Demo.oxideprj`, assets in `Content/`, empty
+for now); the executable's metadata is in `oxide-package.toml`.
 
 ```powershell
 .\target\debug\oxide.exe package --project games/gameplay_demo --game games/gameplay_demo
 ```
 
-Il risultato va in `Build/`. Il gioco distribuito non ha console e scrive il log in
+The result goes in `Build/`. The shipped game has no console and writes its log to
 `%LOCALAPPDATA%\Gameplay Demo\logs\game.log`.

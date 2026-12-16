@@ -1,22 +1,22 @@
-//! Le miniature degli asset per il Content Browser (`oxide.thumbnail.render`).
+//! Asset thumbnails for the Content Browser (`oxide.thumbnail.render`).
 //!
-//! L'editor manda una coda di lavori; il gioco li fa due alla volta, ognuno in
-//! uno studio suo (render layer proprio, lontano dalla scena) che si smonta a
-//! lavoro finito:
+//! The editor sends a queue of jobs; the game does them two at a time, each in
+//! a studio of its own (own render layer, far from the scene) that is torn down when
+//! the job is done:
 //!
-//! - **materiale**: una sfera con il materiale, luce e mappa d'ambiente come
-//!   nell'anteprima del Material Editor;
-//! - **modello**: la prima scena del glTF, inquadrata per intero;
-//! - **effetto**: l'effetto lasciato andare a regime con un orologio suo, poi
-//!   24 fotogrammi a 1/12 di secondo l'uno dall'altro (un'animazione di due
-//!   secondi che l'editor fa girare sotto il mouse); la miniatura ferma è il
-//!   fotogramma più pieno.
+//! - **material**: a sphere with the material, light and environment map as
+//!   in the Material Editor preview;
+//! - **model**: the first scene of the glTF, framed whole;
+//! - **effect**: the effect let run to steady state with a clock of its own, then
+//!   24 frames 1/12 of a second apart (a two-second
+//!   animation that the editor plays under the mouse); the still thumbnail is the
+//!   fullest frame.
 //!
-//! Si rende al doppio della risoluzione e si riduce: bordi morbidi senza MSAA.
-//! Un'immagine è buona quando c'è qualcosa (non solo lo sfondo) ed è uguale
-//! alla precedente, cioè shader, texture e geometria sono arrivati; dopo
-//! qualche tentativo si prende quella che c'è. I PNG si scrivono su un thread
-//! a parte, nella cartella che l'editor indica (solo `thumbnails`).
+//! It is rendered at twice the resolution and reduced: soft edges without MSAA.
+//! An image is good when there is something in it (not only the background) and it is equal
+//! to the previous one, meaning shaders, textures and geometry have arrived; after
+//! a few attempts the one that is there is taken. PNGs are written on a separate thread,
+//! in the folder the editor indicates (only `thumbnails`).
 
 use crate::studio::{self, ModelParts, StudioModelReady};
 use bevy::camera::visibility::RenderLayers;
@@ -51,26 +51,26 @@ const SLOTS: usize = 6;
 /// The layer of the first studio; the others follow it. After the model
 /// viewers (`model_preview`, 56–59).
 const FIRST_LAYER: usize = 60;
-/// Lontano dalla scena (e dagli altri studi).
+/// Far from the scene (and from the other studios).
 const ORIGIN: Vec3 = Vec3::new(0.0, 0.0, -7000.0);
-/// Si rende a questa scala e si riduce.
+/// It is rendered at this scale and reduced.
 const SUPERSAMPLE: u32 = 2;
 const BACKGROUND: Color = Color::srgb(0.085, 0.088, 0.098);
-/// Un lavoro che non finisce entro questo tempo fallisce.
+/// A job that does not finish within this time fails.
 const TIMEOUT: Duration = Duration::from_secs(40);
-/// Frame con la camera accesa prima della prima lettura.
+/// Frames with the camera on before the first read.
 const WARM_FRAMES: u32 = 4;
-/// Dopo tante letture diverse fra loro si prende l'ultima.
+/// After this many different reads the last one is taken.
 const MAX_CAPTURES: u32 = 8;
-/// Fotogrammi al secondo dell'animazione degli effetti (l'editor la mostra così).
+/// Frames per second of the effects animation (the editor shows it this way).
 pub const EFFECT_FPS: f32 = 12.0;
-/// Frame a orologio fermo prima di far partire un effetto: texture e shader.
+/// Frames with the clock stopped before starting an effect: textures and shaders.
 const EFFECT_PREPARE: u32 = 30;
-/// Passi a regime: un effetto continuo parte già pieno.
+/// Steps to steady state: a continuous effect starts already full.
 const EFFECT_WARM_STEP: f32 = 1.0 / 30.0;
-/// Lavori finiti ricordati (l'editor li chiede di nuovo finché non li vede).
+/// Finished jobs remembered (the editor asks for them again until it sees them).
 const REMEMBER: usize = 1024;
-/// Gradi della vista di tre quarti.
+/// Degrees of the three-quarter view.
 const YAW: f32 = 35.0;
 const PITCH: f32 = 20.0;
 const FOV_DEGREES: f32 = 30.0;
@@ -83,15 +83,15 @@ struct ThumbnailCamera;
 struct ThumbnailLight;
 
 enum Stage {
-    /// File, shader e scena si stanno caricando.
+    /// Files, shaders and scene are loading.
     Loading { since: u32 },
-    /// La camera è accesa da qualche frame prima di leggere.
+    /// The camera has been on for a few frames before reading.
     Warming(u32),
-    /// Si leggono immagini finché non sono stabili.
+    /// Images are read until they are stable.
     Capturing,
-    /// Effetto: orologio fermo, poi a regime, poi i fotogrammi.
+    /// Effect: clock stopped, then steady state, then the frames.
     Effect(EffectStage),
-    /// Il PNG si sta scrivendo.
+    /// The PNG is being written.
     Writing,
 }
 
@@ -99,7 +99,7 @@ enum Stage {
 enum EffectStage {
     Prepare(u32),
     Warm(u32),
-    /// Il fotogramma che si sta leggendo; il passo dell'orologio è già dato.
+    /// The frame being read; the clock step is already given.
     Frame,
 }
 
@@ -110,21 +110,21 @@ struct Slot {
     subject: Entity,
     scene: Option<Handle<WorldAsset>>,
     image: Handle<Image>,
-    /// Lato dell'immagine resa (prima della riduzione).
+    /// Side of the rendered image (before the reduction).
     side: u32,
     started: Instant,
     stage: Stage,
-    /// La lettura in corso e se va tolta in questo frame.
+    /// The read in progress and whether it must be removed in this frame.
     reader: Option<Entity>,
     read_now: bool,
     captures: u32,
     last: Option<Vec<u8>>,
     frames: Vec<Vec<u8>>,
-    /// Un passo dell'orologio dell'effetto da dare in questo frame.
+    /// A step of the effect clock to give in this frame.
     step: f32,
-    /// Dov'è la radice dello studio: la camera è sua figlia.
+    /// Where the studio root is: the camera is its child.
     origin: Vec3,
-    /// L'immagine letta è buona: si scrive.
+    /// The image read is good: it gets written.
     stable: bool,
 }
 
@@ -132,10 +132,10 @@ struct Slot {
 pub struct ThumbnailStudio {
     queue: VecDeque<ThumbnailJob>,
     slots: Vec<Option<Slot>>,
-    /// Lavori finiti: chiave → errore.
+    /// Finished jobs: key → error.
     finished: HashMap<String, Option<String>>,
     finished_order: VecDeque<String>,
-    /// PNG in scrittura.
+    /// PNGs being written.
     writing: HashSet<String>,
     written: (Sender<(String, Option<String>)>, Mutex<Receiver<(String, Option<String>)>>),
     graveyard: Vec<Entity>,
@@ -188,7 +188,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ThumbnailStudio>().add_observer(receive).add_systems(First, bury).add_systems(Update, (prepare, drive, light_studios).chain());
 }
 
-/// `oxide.thumbnail.render`: accoda i lavori nuovi e dice quali sono finiti.
+/// `oxide.thumbnail.render`: queues the new jobs and says which are finished.
 pub fn render_method(In(params): In<Option<Value>>, mut studio: ResMut<ThumbnailStudio>) -> BrpResult {
     let request: RenderParams = parse_params(params)?;
     let mut finished = Vec::new();
@@ -211,7 +211,7 @@ pub fn render_method(In(params): In<Option<Value>>, mut studio: ResMut<Thumbnail
     serde_json::to_value(reply).map_err(BrpError::internal)
 }
 
-/// Si scrive solo un PNG nella cartella delle miniature.
+/// Only a PNG is written in the thumbnails folder.
 fn check_job(job: &ThumbnailJob) -> Result<(), String> {
     let out = Path::new(&job.out);
     let png = out.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
@@ -239,8 +239,8 @@ fn target_image(side: u32) -> Image {
     image
 }
 
-/// La sfera dei materiali e la mappa d'ambiente, al primo lavoro. Un sistema
-/// a parte: `drive` legge le mesh (l'ingombro dei modelli).
+/// The materials sphere and the environment map, at the first job. A separate
+/// system: `drive` reads the meshes (the bounds of the models).
 fn prepare(mut studio: ResMut<ThumbnailStudio>, mut images: ResMut<Assets<Image>>, mut meshes: ResMut<Assets<Mesh>>) {
     if studio.queue.is_empty() || studio.sphere.is_some() {
         return;
@@ -295,7 +295,7 @@ fn drive(
     splats: (Res<SplatHandles>, Res<Assets<SplatAsset>>),
 ) {
     let studio = studio.as_mut();
-    // PNG scritti.
+    // PNGs written.
     let written: Vec<_> = studio.written.1.lock().map(|receiver| receiver.try_iter().collect()).unwrap_or_default();
     for (key, error) in written {
         studio.writing.remove(&key);
@@ -307,7 +307,7 @@ fn drive(
     let (Some(environment), Some(sphere)) = (studio.environment.clone(), studio.sphere.clone()) else { return };
 
     for index in 0..SLOTS {
-        // ----- un lavoro nuovo nello studio libero
+        // ----- a new job in the free studio
         if studio.slots[index].is_none()
             && let Some(job) = studio.queue.pop_front()
         {
@@ -328,7 +328,7 @@ fn drive(
         }
         let Some(slot) = studio.slots[index].as_mut() else { continue };
 
-        // La lettura del frame scorso è partita: via il componente.
+        // The read of the previous frame started: remove the component.
         if slot.read_now {
             slot.read_now = false;
             if let Some(reader) = slot.reader {
@@ -353,7 +353,7 @@ fn drive(
                 match slot.job.kind {
                     ThumbnailKind::Material => {
                         match graph.as_ref().and_then(|graph| graph.status(&slot.job.path)).map(|status| &status.state) {
-                            // Anche con un errore: la miniatura mostra il materiale d'errore.
+                            // Even with an error: the thumbnail shows the error material.
                             Some(MaterialState::Ready | MaterialState::Failed) => slot.stage = Stage::Warming(WARM_FRAMES),
                             _ => {}
                         }
@@ -363,7 +363,7 @@ fn drive(
                         if server.load_state(&scene).is_failed() {
                             failed = Some("the glTF cannot be loaded".to_owned());
                         } else if ready.contains(slot.subject) && server.is_loaded_with_dependencies(&scene) {
-                            // Le scatole si calcolano a fine frame: si aspetta un poco.
+                            // Boxes are computed at the end of the frame: wait a little.
                             active = true;
                             if *since > 3 {
                                 match parts.info(slot.subject) {
@@ -411,7 +411,7 @@ fn drive(
                         match loaded {
                             Some(Err(())) => failed = Some("the effect cannot be loaded".to_owned()),
                             Some(Ok(definition)) => {
-                                // Inquadratura come nell'Effect Editor, un po' più stretta.
+                                // Framing as in the Effect Editor, a bit tighter.
                                 let (center, radius) = definition.bounds();
                                 let distance = (radius * 2.5).clamp(0.5, 120.0);
                                 if let Ok((_, mut transform)) = cameras.get_mut(slot.camera) {
@@ -443,7 +443,7 @@ fn drive(
                             EffectStage::Prepare(frames - 1)
                         } else {
                             let definition = effects.get(slot.subject).map(|effect| effect.definition.clone()).unwrap_or_default();
-                            // Un effetto continuo parte già pieno; una raffica dall'inizio.
+                            // A continuous effect starts already full; a burst from the beginning.
                             let warm = match oxide_render::vfx::preview::one_shot_length(&definition) {
                                 Some(_) => 0,
                                 None => (definition.lifetime()[1].clamp(0.0, 3.0) / EFFECT_WARM_STEP) as u32,
@@ -461,7 +461,7 @@ fn drive(
                         slot.step = EFFECT_WARM_STEP;
                     }
                     EffectStage::Frame => {
-                        // Arrivato il fotogramma (vedi `receive`): il prossimo.
+                        // The frame arrived (see `receive`): the next one.
                         if slot.reader.is_none() {
                             if slot.frames.len() as u32 >= slot.job.frames.max(1) {
                                 active = false;
@@ -486,7 +486,7 @@ fn drive(
         {
             camera.is_active = active;
         }
-        // Un'immagine stabile (vedi `receive`): si scrive.
+        // A stable image (see `receive`): it gets written.
         if matches!(slot.stage, Stage::Capturing) && slot.stable {
             slot.stage = Stage::Writing;
             write(&mut studio.writing, &studio.written.0, slot);
@@ -498,7 +498,7 @@ fn drive(
             studio.finish(key, Some(error));
             continue;
         }
-        // Lo studio di un PNG in scrittura non serve più.
+        // The studio of a PNG being written is no longer needed.
         if matches!(slot.stage, Stage::Writing) {
             studio.graveyard.push(slot.root);
             studio.slots[index] = None;
@@ -506,7 +506,7 @@ fn drive(
     }
 }
 
-/// Monta lo studio di un lavoro.
+/// Builds the studio of a job.
 #[allow(clippy::too_many_arguments)]
 fn open(
     commands: &mut Commands,
@@ -570,7 +570,7 @@ fn open(
     };
     let fov = FOV_DEGREES.to_radians();
     let eye = match job.kind {
-        // La sfera (raggio 0.5) riempie l'immagine.
+        // The sphere (radius 0.5) fills the image.
         ThumbnailKind::Material => studio::orbit(Vec3::ZERO, YAW, PITCH, studio::fit_distance(0.5, fov) * 0.97),
         _ => studio::orbit(Vec3::ZERO, YAW, PITCH, 4.0),
     };
@@ -586,7 +586,7 @@ fn open(
         ChildOf(root),
     ));
     match job.kind {
-        // Le soft particles leggono la profondità.
+        // Soft particles read the depth.
         ThumbnailKind::Effect => {
             camera.insert((Hdr, DepthPrepass));
         }
@@ -617,15 +617,15 @@ fn open(
     }
 }
 
-/// Inquadra il modello intero, di tre quarti. L'ingombro è nel mondo, la
-/// camera è figlia della radice dello studio (in `origin`).
+/// Frames the whole model, three-quarter view. The bounds are in the world, the
+/// camera is a child of the studio root (in `origin`).
 fn frame_model(cameras: &mut Query<(&mut Camera, &mut Transform), With<ThumbnailCamera>>, camera: Entity, origin: Vec3, info: studio::ModelInfo) {
     let Ok((_, mut transform)) = cameras.get_mut(camera) else { return };
     let distance = studio::fit_distance(info.radius(), FOV_DEGREES.to_radians());
     *transform = studio::orbit(info.center() - origin, YAW, PITCH, distance);
 }
 
-/// Legge l'immagine di questo frame.
+/// Reads the image of this frame.
 fn read(commands: &mut Commands, slot: &mut Slot) {
     let reader = commands.spawn((Name::new("Thumbnail Readback"), Readback::texture(slot.image.clone()), RenderInternal, EditorOnly, ChildOf(slot.root))).id();
     slot.reader = Some(reader);
@@ -643,7 +643,7 @@ fn receive(event: On<ReadbackComplete>, mut studio: ResMut<ThumbnailStudio>) {
         Stage::Effect(EffectStage::Frame) => slot.frames.push(small),
         Stage::Capturing => {
             if is_uniform(&small) {
-                // Solo lo sfondo: il soggetto non è ancora disegnato.
+                // Only the background: the subject is not drawn yet.
                 return;
             }
             slot.captures += 1;
@@ -655,7 +655,7 @@ fn receive(event: On<ReadbackComplete>, mut studio: ResMut<ThumbnailStudio>) {
     }
 }
 
-/// Scrive i PNG su un thread a parte.
+/// Writes the PNGs on a separate thread.
 fn write(writing: &mut HashSet<String>, done: &Sender<(String, Option<String>)>, slot: &mut Slot) {
     let job = slot.job.clone();
     let size = slot.side / SUPERSAMPLE;
@@ -684,7 +684,7 @@ fn write_files(job: &ThumbnailJob, size: u32, still: Option<Vec<u8>>, frames: Ve
         }
         frames.iter().max_by_key(|frame| coverage(frame)).cloned().unwrap_or_default()
     };
-    // Il file della miniatura per ultimo: quando c'è, c'è tutto.
+    // The thumbnail file last: when it is there, everything is there.
     write_png(&out, size, &poster)
 }
 
@@ -701,7 +701,7 @@ fn write_png(file: &Path, size: u32, rgba: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, file)
 }
 
-/// Media di blocchi `factor`×`factor` (RGBA8).
+/// Average of `factor`×`factor` blocks (RGBA8).
 fn downsample(pixels: &[u8], side: u32, factor: u32) -> Vec<u8> {
     let (side, factor) = (side as usize, factor.max(1) as usize);
     let small = side / factor;
@@ -724,13 +724,13 @@ fn downsample(pixels: &[u8], side: u32, factor: u32) -> Vec<u8> {
     out
 }
 
-/// Tutti i pixel uguali: c'è solo lo sfondo.
+/// All pixels equal: there is only the background.
 fn is_uniform(rgba: &[u8]) -> bool {
     let Some(first) = rgba.first_chunk::<4>() else { return true };
     rgba.chunks_exact(4).all(|pixel| pixel == first)
 }
 
-/// Quanti pixel non sono lo sfondo (quello dell'angolo in alto a sinistra).
+/// How many pixels are not the background (the one in the top left corner).
 fn coverage(rgba: &[u8]) -> usize {
     let Some(first) = rgba.first_chunk::<4>() else { return 0 };
     rgba.chunks_exact(4).filter(|pixel| pixel.iter().zip(first).any(|(a, b)| a.abs_diff(*b) > 6)).count()
@@ -740,7 +740,7 @@ fn coverage(rgba: &[u8]) -> usize {
 mod tests {
     use super::*;
 
-    /// I parametri dei sistemi non si pestano (in un gioco sarebbe un panic all'avvio).
+    /// System parameters do not trample each other (in a game it would be a panic at startup).
     #[test]
     fn systems_have_disjoint_access() {
         let mut world = World::new();

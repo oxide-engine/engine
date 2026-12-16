@@ -1,31 +1,31 @@
-//! Asset del gioco distribuito.
+//! Assets of the distributed game.
 //!
-//! Il packaging non conosce il formato degli asset: chiede a un
-//! [`AssetPackager`] di scrivere nella cartella di distribuzione ciò che il
-//! runtime leggerà. Oggi c'è solo [`CopyDirPackager`], che copia `assets/`
-//! così com'è (è dove `AssetPlugin` di Bevy cerca, accanto all'eseguibile).
+//! Packaging does not know the asset format: it asks an
+//! [`AssetPackager`] to write into the distribution folder what the runtime
+//! will read. Today there is only [`CopyDirPackager`], which copies `assets/`
+//! as it is (it is where Bevy's `AssetPlugin` looks, next to the executable).
 //!
-//! # Aggancio della Fase 2
+//! # Phase 2 hook
 //!
-//! Riferimento: `docs/asset-pipeline.md` (branch della Fase 2), §1, §6 e §7.
-//! La Fase 2 ha un asset database con GUID e dipendenze (`oxide_project`) e
-//! una cartella di processati con `manifest.json`. Il suo packager
-//! implementerà questo trait così:
+//! Reference: `docs/asset-pipeline.md` (Phase 2 branch), §1, §6 and §7.
+//! Phase 2 has an asset database with GUIDs and dependencies (`oxide_project`)
+//! and a folder of processed assets with `manifest.json`. Its packager
+//! will implement this trait like so:
 //!
-//! 1. `Project::discover(ctx.game_dir)`: il crate del gioco sta in `Source/`
-//!    dentro il progetto, quindi si risale fino al file `.oxideprj`;
-//! 2. radici da `[package].roots`, chiusura con `AssetDatabase::closure`;
-//! 3. scan e import aggiornati, così il manifest copre tutta la chiusura;
-//! 4. scrive in `ctx.dist_dir` l'archivio unico `<gioco>.oxpak` (header
-//!    `OXPK`, blob allineati a 4 KiB, TOC in coda = il `Manifest` con
-//!    intervalli al posto dei blob), usando `ctx.product` per il nome;
-//! 5. restituisce un [`AssetReport`] con numero di voci e byte scritti.
+//! 1. `Project::discover(ctx.game_dir)`: the game crate lives in `Source/`
+//!    inside the project, so it walks up to the `.oxideprj` file;
+//! 2. roots from `[package].roots`, closure with `AssetDatabase::closure`;
+//! 3. scan and import up to date, so the manifest covers the whole closure;
+//! 4. writes into `ctx.dist_dir` the single archive `<game>.oxpak` (header
+//!    `OXPK`, blobs aligned to 4 KiB, TOC at the end = the `Manifest` with
+//!    ranges in place of the blobs), using `ctx.product` for the name;
+//! 5. returns an [`AssetReport`] with the number of entries and bytes written.
 //!
-//! L'archivio resta separato dall'eseguibile (§7): si firma l'exe una volta
-//! e si patchano i dati da soli, con archivi aggiuntivi per patch e DLC.
+//! The archive stays separate from the executable (§7): the exe is signed once
+//! and the data is patched alone, with extra archives for patches and DLC.
 //!
-//! `oxide package` in `oxide_cli` lo passa in [`super::PackageOptions::assets`]
-//! al posto di [`CopyDirPackager`], senza altre modifiche al packaging.
+//! `oxide package` in `oxide_cli` passes it in [`super::PackageOptions::assets`]
+//! in place of [`CopyDirPackager`], with no other change to packaging.
 
 use std::path::{Path, PathBuf};
 
@@ -34,41 +34,41 @@ use serde::Serialize;
 
 use super::config::ProductInfo;
 
-/// Dove scrivere e da dove partire.
+/// Where to write and where to start from.
 pub struct AssetContext<'a> {
-    /// Cartella del gioco (quella del suo `Cargo.toml`).
+    /// Game folder (the one with its `Cargo.toml`).
     pub game_dir: &'a Path,
-    /// Cartella di distribuzione, quella che contiene l'eseguibile.
+    /// Distribution folder, the one that holds the executable.
     pub dist_dir: &'a Path,
-    /// Nome, versione ed eseguibile del prodotto, per esempio per chiamare
-    /// l'archivio `<eseguibile>.oxpak`.
+    /// Name, version and executable of the product, for example to name
+    /// the archive `<executable>.oxpak`.
     pub product: &'a ProductInfo,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct AssetReport {
-    /// Descrizione breve di cosa è stato scritto, per il resoconto.
+    /// Short description of what was written, for the report.
     pub summary: String,
     pub files: u64,
     pub bytes: u64,
     pub warnings: Vec<String>,
 }
 
-/// "Dammi gli asset da includere e scrivili nell'output."
+/// "Give me the assets to include and write them to the output."
 pub trait AssetPackager {
-    /// Nome per i messaggi, per esempio `"copia di assets/"`.
+    /// Name for messages, for example `"copy of assets/"`.
     fn name(&self) -> String;
 
-    /// Scrive gli asset in `ctx.dist_dir`. Chi lo chiama garantisce che la
-    /// cartella esista e non contenga asset di un packaging precedente.
+    /// Writes the assets into `ctx.dist_dir`. The caller guarantees that the
+    /// folder exists and holds no assets from a previous packaging run.
     fn package(&self, ctx: &AssetContext<'_>) -> anyhow::Result<AssetReport>;
 }
 
-/// Copia una cartella di asset accanto all'eseguibile, senza trasformarla.
+/// Copies an asset folder next to the executable, without transforming it.
 pub struct CopyDirPackager {
-    /// Relativa alla cartella del gioco.
+    /// Relative to the game folder.
     pub source: PathBuf,
-    /// Nome della cartella nella distribuzione. Bevy cerca `assets`.
+    /// Name of the folder in the distribution. Bevy looks for `assets`.
     pub dest: String,
 }
 
@@ -106,7 +106,7 @@ fn copy_tree(from: &Path, to: &Path, report: &mut AssetReport) -> anyhow::Result
     for entry in entries {
         let path = entry.path();
         let name = entry.file_name();
-        // File di sviluppo che non devono finire nel gioco.
+        // Development files that must not end up in the game.
         let lossy = name.to_string_lossy();
         if lossy.starts_with('.') || lossy.ends_with(".meta") {
             report.warnings.push(format!("excluded {}", path.display()));
@@ -135,7 +135,7 @@ mod tests {
     }
 
     #[test]
-    fn copia_ricorsiva_ed_esclusioni() {
+    fn recursive_copy_and_exclusions() {
         let root = std::env::temp_dir().join(format!("oxide-assets-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let game = root.join("game");
@@ -159,7 +159,7 @@ mod tests {
     }
 
     #[test]
-    fn senza_cartella_nessun_errore() {
+    fn no_folder_no_error() {
         let dir = std::env::temp_dir();
         let product = product();
         let ctx = AssetContext { game_dir: Path::new("Z:/does/not/exist"), dist_dir: &dir, product: &product };

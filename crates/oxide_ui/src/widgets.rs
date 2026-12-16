@@ -1,9 +1,9 @@
-//! I widget a runtime: stati visivi, parti interne (riempimenti, cursori,
-//! tendine, schede), valori e interazioni.
+//! Runtime widgets: visual states, internal parts (fills, handles,
+//! dropdowns, tabs), values and interactions.
 //!
-//! I comportamenti di base (click, trascinamento dello slider, spunta, testo
-//! modificabile, scorrimento con la rotella) sono quelli di `bevy_ui_widgets`;
-//! qui si aggiungono lo stile per stato, i valori dai binding e le azioni.
+//! The basic behaviours (click, slider dragging, check mark, editable
+//! text, wheel scrolling) are those of `bevy_ui_widgets`;
+//! here we add per-state style, values from bindings and actions.
 
 use bevy::input_focus::InputFocus;
 use bevy::picking::hover::Hovered;
@@ -21,25 +21,25 @@ use crate::nav::UiFocus;
 use crate::root::{UiRootState, UiWidget, layers};
 use crate::style::{self, SharedTheme};
 
-/// Lo stile di un widget (o di una sua parte attivabile) e il suo stato.
+/// The style of a widget (or of an activatable part of it) and its state.
 #[derive(Component)]
 pub struct UiWidgetStyle {
-    /// Classi e stile in linea già fusi, con gli stati.
+    /// Classes and inline style already merged, with the states.
     pub style: Style,
     pub theme: SharedTheme,
     pub state: WidgetState,
-    /// Fuori dal layout (binding `Visible`, pagine delle schede).
+    /// Outside the layout (`Visible` binding, tab pages).
     pub hidden: bool,
-    /// Binding `Visible` e `Enabled` falsi (un bit per binding): il widget è
-    /// visibile o abilitato solo se lo dicono tutti.
+    /// False `Visible` and `Enabled` bindings (one bit per binding): the widget is
+    /// visible or enabled only if all of them say so.
     pub hidden_by: u32,
     pub disabled_by: u32,
-    /// Colori dai binding `Background`/`Color`.
+    /// Colours from the `Background`/`Color` bindings.
     pub background: Option<Color>,
     pub color: Option<Color>,
-    /// Da riapplicare.
+    /// To reapply.
     pub dirty: bool,
-    /// Rimodella il `Node` dopo lo stile (liste che scorrono, campi di testo).
+    /// Reshapes the `Node` after the style (scrolling lists, text fields).
     pub kind: Option<WidgetKind>,
 }
 
@@ -60,46 +60,46 @@ impl UiWidgetStyle {
     }
 }
 
-/// Le parti interne che seguono lo stile del widget.
+/// The internal parts that follow the widget's style.
 #[derive(Component, Default, Clone)]
 pub struct UiParts {
-    /// Testi che prendono colore e font del widget.
+    /// Texts that take the widget's colour and font.
     pub labels: Vec<Entity>,
-    /// Riempimento (slider, barra): colore `accent`.
+    /// Fill (slider, bar): `accent` colour.
     pub fill: Option<Entity>,
-    /// Cursore dello slider: colore `accent`.
+    /// Slider handle: `accent` colour.
     pub thumb: Option<Entity>,
-    /// Binario (slider, barra, casella del toggle): colore `track`.
+    /// Track (slider, bar, toggle box): `track` colour.
     pub track: Option<Entity>,
-    /// Spunta del toggle: colore `accent`.
+    /// Toggle check mark: `accent` colour.
     pub mark: Option<Entity>,
 }
 
-/// Un'entità che può avere il focus con tastiera e gamepad. `order` è
-/// l'ordine nel documento (per il focus iniziale).
+/// An entity that can have keyboard and gamepad focus. `order` is
+/// the order in the document (for the initial focus).
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiFocusable {
     pub order: usize,
-    /// La radice UI a cui appartiene.
+    /// The UI root it belongs to.
     pub root: Entity,
 }
 
-/// I binding di un widget e l'ultimo valore visto.
+/// A widget's bindings and the last value seen.
 #[derive(Component, Default)]
 pub struct UiBindings(pub Vec<BindingSlot>);
 
 pub struct BindingSlot {
     pub binding: Binding,
     pub source: Option<Source>,
-    /// Entità e tick dell'ultima lettura: se non cambiano, niente da fare.
+    /// Entity and tick of the last read: if they do not change, nothing to do.
     pub last_tick: Option<(Entity, bevy::ecs::change_detection::Tick)>,
     pub last: Option<UiValue>,
     pub last_text: Option<String>,
-    /// Il testo usa altri percorsi (`{Tipo.campo}`): si rilegge sempre.
+    /// The text uses other paths (`{Type.field}`): it is always reread.
     pub extra: bool,
 }
 
-/// Barra di progresso.
+/// Progress bar.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiProgress {
     pub value: f32,
@@ -113,7 +113,7 @@ impl UiProgress {
     }
 }
 
-/// Dropdown: opzioni `(valore, testo)`, valore scelto, tendina aperta.
+/// Dropdown: options `(value, text)`, chosen value, open list.
 #[derive(Component, Clone, Debug, Default)]
 pub struct UiDropdown {
     pub options: Vec<(String, String)>,
@@ -128,14 +128,14 @@ impl UiDropdown {
     }
 }
 
-/// Una voce della tendina di un dropdown.
+/// An entry of a dropdown's list.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiDropdownOption {
     pub dropdown: Entity,
     pub index: usize,
 }
 
-/// Schede: intestazioni e pagine.
+/// Tabs: headers and pages.
 #[derive(Component, Clone, Debug, Default)]
 pub struct UiTabs {
     pub selected: usize,
@@ -149,37 +149,37 @@ pub struct UiTabHeader {
     pub index: usize,
 }
 
-/// Campo di testo: il figlio con il testo modificabile e il segnaposto.
+/// Text field: the child with the editable text and the placeholder.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiTextField {
     pub input: Entity,
     pub placeholder: Option<Entity>,
 }
 
-/// Sul figlio modificabile di un campo di testo: il campo.
+/// On the editable child of a text field: the field.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiTextInputOf(pub Entity);
 
-/// Tasto di un'azione di input.
+/// Key of an input action.
 #[derive(Component, Clone, Debug)]
 pub struct UiKeyBinding {
     pub action: String,
     pub slot: usize,
 }
 
-/// La X di una finestra: chiude la schermata.
+/// A window's X: closes the screen.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiCloseButton {
     pub root: Entity,
 }
 
-/// Barra del titolo che trascina la finestra.
+/// Title bar that drags the window.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiWindowDrag {
     pub window: Entity,
 }
 
-/// Lista generata dai dati: quando cambia la lunghezza la radice si rifà.
+/// List generated from data: when the length changes the root is rebuilt.
 #[derive(Component, Clone, Debug)]
 pub struct UiList {
     pub source: Source,
@@ -212,7 +212,7 @@ pub(crate) fn plugin(app: &mut App) {
         );
 }
 
-/// Calcola lo stato (hover, pressed, focus, disabled, checked) di ogni widget.
+/// Computes the state (hover, pressed, focus, disabled, checked) of each widget.
 fn update_states(
     focus: Res<UiFocus>,
     mut widgets: Query<(Entity, &mut UiWidgetStyle, Option<&Hovered>, Has<Pressed>, Has<InteractionDisabled>, Has<Checked>)>,
@@ -232,14 +232,14 @@ fn update_states(
     }
 }
 
-/// Ritocchi del `Node` che dipendono dal tipo di widget.
+/// Touch-ups of the `Node` that depend on the widget type.
 fn kind_node(kind: Option<&WidgetKind>, node: &mut Node) {
     match kind {
         Some(WidgetKind::List { scroll: true, .. }) if node.overflow.y != OverflowAxis::Scroll => {
             node.overflow = Overflow::scroll_y();
         }
         Some(WidgetKind::Slider { .. } | WidgetKind::ProgressBar { .. }) => {
-            // Le parti sono assolute: il widget deve avere una misura propria.
+            // The parts are absolute: the widget must have a size of its own.
             if node.height == Val::Auto {
                 node.height = Val::Px(20.0);
             }
@@ -248,7 +248,7 @@ fn kind_node(kind: Option<&WidgetKind>, node: &mut Node) {
     }
 }
 
-/// Applica gli stili cambiati a nodi, colori e testi.
+/// Applies the changed styles to nodes, colours and texts.
 fn apply_styles(
     mut commands: Commands,
     mut widgets: Query<(
@@ -342,7 +342,7 @@ fn apply_styles(
     }
 }
 
-/// Riempimento e cursore dello slider seguono il valore e la larghezza.
+/// The slider's fill and handle follow the value and the width.
 fn update_slider_parts(
     sliders: Query<(&SliderValue, &SliderRange, &ComputedNode, &UiParts), Or<(Changed<SliderValue>, Changed<ComputedNode>)>>,
     mut nodes: Query<(&mut Node, Option<&ComputedNode>)>,
@@ -394,7 +394,7 @@ fn update_toggle_parts(
     }
 }
 
-/// La scheda scelta: pagine visibili e intestazione evidenziata.
+/// The chosen tab: visible pages and highlighted header.
 fn update_tabs(
     mut commands: Commands,
     tabs: Query<&UiTabs, Changed<UiTabs>>,
@@ -434,7 +434,7 @@ fn update_dropdown_labels(dropdowns: Query<&UiDropdown, Changed<UiDropdown>>, mu
     }
 }
 
-/// Il testo dei tasti: il binding corrente o "premi un tasto" durante la rimappatura.
+/// The key texts: the current binding or "press a key" during remapping.
 fn update_key_bindings(
     map: Res<InputMap>,
     rebinding: Res<Rebinding>,
@@ -466,7 +466,7 @@ fn update_key_bindings(
     }
 }
 
-/// Il segnaposto si vede solo col campo vuoto e non in modifica.
+/// The placeholder is only visible with an empty field and not while editing.
 fn update_text_fields(
     fields: Query<&UiTextField>,
     inputs: Query<&EditableText>,
@@ -486,7 +486,7 @@ fn update_text_fields(
     }
 }
 
-/// Liste generate dai dati: se la lunghezza cambia, la radice si rifà.
+/// Lists generated from data: if the length changes, the root is rebuilt.
 fn watch_lists(world: &mut World) {
     let mut query = world.query::<(&UiWidget, &UiList)>();
     let lists: Vec<(Entity, Source, usize)> =
@@ -504,7 +504,7 @@ fn watch_lists(world: &mut World) {
     }
 }
 
-/// Click su bottoni, voci di dropdown, intestazioni delle schede, tasti, X delle finestre.
+/// Click on buttons, dropdown entries, tab headers, keys, window X's.
 fn on_activate(
     activate: On<Activate>,
     widgets: Query<&UiWidget>,
@@ -566,7 +566,7 @@ fn close_popup(commands: &mut Commands, dropdown: &mut UiDropdown) {
     }
 }
 
-/// La tendina: una colonna di voci sotto il dropdown, sopra tutto.
+/// The dropdown list: a column of entries below the dropdown, above everything.
 fn open_popup(
     commands: &mut Commands,
     entity: Entity,
@@ -658,7 +658,7 @@ fn on_slider_change(change: On<ValueChange<f32>>, mut commands: Commands, mut qu
     }
 }
 
-/// Trascinamento della finestra per la barra del titolo.
+/// Dragging the window by the title bar.
 fn on_window_drag(drag: On<bevy::picking::events::PointerDrag>, bars: Query<&UiWindowDrag>, mut windows: Query<&mut UiTransform>, scale: Res<UiScale>) {
     let Ok(bar) = bars.get(drag.entity) else { return };
     if let Ok(mut transform) = windows.get_mut(bar.window) {
@@ -671,7 +671,7 @@ fn on_window_drag(drag: On<bevy::picking::events::PointerDrag>, bars: Query<&UiW
     }
 }
 
-/// Scrive un valore arrivato da un binding nel widget.
+/// Writes a value arriving from a binding into the widget.
 pub fn apply_value(world: &mut World, entity: Entity, target: BindTarget, value: &UiValue) {
     let Some(kind) = world.get::<UiWidget>(entity).map(|w| w.kind.clone()) else { return };
     match target {
@@ -758,7 +758,7 @@ pub fn apply_value(world: &mut World, entity: Entity, target: BindTarget, value:
     }
 }
 
-/// Visibile/abilitato: il binding numero `slot` dice `on`.
+/// Visible/enabled: binding number `slot` says `on`.
 pub fn apply_condition(world: &mut World, entity: Entity, target: BindTarget, on: bool, slot: usize) {
     let bit = 1u32 << slot.min(31);
     let Some(mut style) = world.get_mut::<UiWidgetStyle>(entity) else { return };
@@ -802,7 +802,7 @@ fn set_checked(world: &mut World, entity: Entity, on: bool) {
     }
 }
 
-/// Il testo di un widget: il suo testo o la sua etichetta.
+/// The text of a widget: its text or its label.
 pub fn set_text(world: &mut World, entity: Entity, text: String) {
     let label = if world.get::<UiText>(entity).is_some() {
         Some(entity)
@@ -818,7 +818,7 @@ pub fn set_text(world: &mut World, entity: Entity, text: String) {
     }
 }
 
-/// Il valore corrente di un widget (per `oxide.ui.tree` e i test).
+/// The current value of a widget (for `oxide.ui.tree` and tests).
 pub fn current_value(world: &World, entity: Entity) -> Option<UiValue> {
     let widget = world.get::<UiWidget>(entity)?;
     Some(match &widget.kind {

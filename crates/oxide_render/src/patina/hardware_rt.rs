@@ -1,24 +1,24 @@
-//! Ray tracing hardware (F7, cap. 05 §5.6 e R01-04).
+//! Hardware ray tracing (F7, ch. 05 §5.6 and R01-04).
 //!
-//! Patina usa la scena di Solari (`bevy_solari::scene::RaytracingScenePlugin`:
-//! BLAS, TLAS, buffer bindless) e la attraversa con le ray query al posto delle
-//! distance field. La luce degli hit resta quella della surface cache.
+//! Patina uses the Solari scene (`bevy_solari::scene::RaytracingScenePlugin`:
+//! BLAS, TLAS, bindless buffers) and traverses it with ray queries instead of the
+//! distance fields. The light of the hits stays that of the surface cache.
 //!
-//! - **Una decisione per tutta la vista** (R01-04): hardware se
-//!   `PatinaSettings::hardware_ray_tracing` è acceso, la GPU ha le feature delle
-//!   ray query e tutte le mesh della scena hanno la loro copia per il ray tracing.
-//! - **Copie RT delle mesh**: Solari vuole esattamente posizione, normale, UV e
-//!   tangente con indici a 32 bit. Patina ne crea una copia (contano solo le
-//!   posizioni) e la mette in un figlio dell'entità, con `RaytracingMesh3d` e un
-//!   unico materiale neutro: la luce degli hit viene dalla surface cache, quindi a
-//!   Solari non servono né le texture né le mesh emissive come luci (con le 10k
-//!   candele di Sponza il frame si bloccava).
-//! - Solari non guarda la visibilità: il figlio ha la `RaytracingMesh3d` solo
-//!   finché l'entità è visibile, come per le distance field.
-//! - `rt_compare` traccia la metà sinistra con le distance field e la destra con
-//!   le ray query, nello stesso frame.
-//! - Niente hit lighting: wgpu non ha pipeline di ray generation; la world cache
-//!   (spenta di default nella specifica) non c'è.
+//! - **One decision for the whole view** (R01-04): hardware if
+//!   `PatinaSettings::hardware_ray_tracing` is on, the GPU has the ray query
+//!   features and all the meshes of the scene have their ray tracing copy.
+//! - **RT copies of the meshes**: Solari wants exactly position, normal, UV and
+//!   tangent with 32-bit indices. Patina makes a copy of them (only the
+//!   positions matter) and puts it in a child of the entity, with `RaytracingMesh3d` and a
+//!   single neutral material: the light of the hits comes from the surface cache, so
+//!   Solari needs neither the textures nor the emissive meshes as lights (with the 10k
+//!   candles of Sponza the frame froze).
+//! - Solari does not look at visibility: the child has the `RaytracingMesh3d` only
+//!   while the entity is visible, as for the distance fields.
+//! - `rt_compare` traces the left half with the distance fields and the right with
+//!   the ray queries, in the same frame.
+//! - No hit lighting: wgpu has no ray generation pipelines; the world cache
+//!   (off by default in the specification) is not there.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
@@ -35,27 +35,27 @@ use super::settings::PatinaSettings;
 use super::surface_cache::PatinaInternal;
 use crate::visualize::ActiveVisualization;
 
-/// Vertici convertiti per frame: la copia è una memcpy, ma Sponza ne ha milioni.
+/// Vertices converted per frame: the copy is a memcpy, but Sponza has millions.
 const VERTICES_PER_FRAME: usize = 4_000_000;
 
-/// Lo stato del ray tracing hardware, dal main world al render world.
+/// The state of hardware ray tracing, from the main world to the render world.
 #[derive(Resource, Clone, Default, Debug, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct HardwareRtStatus {
-    /// La GPU ha le feature di Solari (ray query e binding array).
+    /// The GPU has the Solari features (ray query and binding array).
     pub supported: bool,
-    /// Qualcuno lo chiede: l'impostazione, una camera Epic o il visualizer `rt_compare`.
+    /// Someone asks for it: the setting, an Epic camera or the `rt_compare` visualizer.
     pub wanted: bool,
-    /// Almeno una camera Patina è Epic.
+    /// At least one Patina camera is Epic.
     pub epic: bool,
-    /// Entità con una copia RT.
+    /// Entities with an RT copy.
     pub meshes: u32,
-    /// Entità che aspettano ancora la copia (mesh non caricata o budget del frame).
+    /// Entities still waiting for the copy (mesh not loaded or frame budget).
     pub pending: u32,
 }
 
 impl HardwareRtStatus {
-    /// 0: distance field; 1: ray tracing hardware; 2: metà destra (`rt_compare`).
+    /// 0: distance fields; 1: hardware ray tracing; 2: right half (`rt_compare`).
     pub fn mode(&self, settings: Option<&PatinaSettings>, active: Option<Visualization>) -> u32 {
         if !self.supported || self.pending > 0 || self.meshes == 0 {
             return 0;
@@ -70,19 +70,19 @@ impl HardwareRtStatus {
     }
 }
 
-/// Il figlio con la copia RT di un'entità.
+/// The child with the RT copy of an entity.
 #[derive(Component)]
 struct PatinaRtProxy;
 
-/// Sull'entità sorgente: il suo figlio RT.
+/// On the source entity: its RT child.
 #[derive(Component)]
 struct HasRtProxy(Entity);
 
-/// Il materiale neutro di tutti i figli RT.
+/// The neutral material of all the RT children.
 #[derive(Resource)]
 struct RtMaterial(Handle<StandardMaterial>);
 
-/// Copie RT per mesh sorgente (`None`: mesh non convertibile).
+/// RT copies per source mesh (`None`: mesh that cannot be converted).
 #[derive(Resource, Default)]
 struct RtMeshCopies(HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>);
 
@@ -100,8 +100,8 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, sync_raytracing_meshes);
 }
 
-/// La copia di una mesh nel formato di Solari, o `None` se non è una lista di
-/// triangoli con posizioni.
+/// The copy of a mesh in the Solari format, or `None` if it is not a list of
+/// triangles with positions.
 fn raytracing_copy(mesh: &Mesh) -> Option<Mesh> {
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
         return None;
@@ -157,7 +157,7 @@ fn sync_raytracing_meshes(
     status.wanted = wanted;
     let Some(material) = material else { return };
     if !supported || !wanted {
-        // Spento: i figli spariscono, la TLAS si svuota.
+        // Off: the children disappear, the TLAS is emptied.
         for (proxy, _) in &proxies {
             commands.entity(proxy).despawn();
         }
@@ -174,7 +174,7 @@ fn sync_raytracing_meshes(
     let mut pending = 0;
     let mut active_proxies = 0;
     for (entity, mesh3d, visibility, proxy) in &sources {
-        // I traslucidi non stanno nella scena della GI (vedi `SceneMaterials`).
+        // Translucents are not in the GI scene (see `SceneMaterials`).
         let visible = visibility.get() && !scene_materials.is_translucent(entity);
         if let Some(&HasRtProxy(proxy)) = proxy {
             let Ok((_, traced)) = proxies.get(proxy) else { continue };
@@ -246,10 +246,10 @@ mod tests {
         assert_eq!(ready.mode(Some(&on), None), 1);
         assert_eq!(ready.mode(Some(&off), None), 0);
         assert_eq!(ready.mode(Some(&off), Some(Visualization::RtCompare)), 2);
-        // Una camera Epic lo accende anche senza l'impostazione.
+        // An Epic camera turns it on even without the setting.
         let epic = HardwareRtStatus { epic: true, ..ready.clone() };
         assert_eq!(epic.mode(Some(&off), None), 1);
-        // Senza GPU adatta, o con mesh ancora da preparare: distance field.
+        // Without a suitable GPU, or with meshes still to prepare: distance fields.
         let unsupported = HardwareRtStatus { supported: false, ..ready.clone() };
         assert_eq!(unsupported.mode(Some(&on), None), 0);
         let preparing = HardwareRtStatus { pending: 3, ..ready };
@@ -263,7 +263,7 @@ mod tests {
         mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; 3]);
         mesh.insert_indices(Indices::U16(vec![0, 1, 2]));
         let copy = raytracing_copy(&mesh).expect("triangles with positions");
-        // La stessa verifica di `bevy_solari::scene::blas::is_mesh_raytracing_compatible`.
+        // The same check as `bevy_solari::scene::blas::is_mesh_raytracing_compatible`.
         let attributes: Vec<_> = copy.attributes().map(|(attribute, _)| (attribute.id, attribute.format)).collect();
         assert_eq!(
             attributes,

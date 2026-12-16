@@ -1,18 +1,18 @@
-//! Raggio contro il terreno: quadrato per quadrato lungo il raggio.
+//! Ray against the terrain: square by square along the ray.
 
 use super::data::{Scale, TerrainData};
 use bevy::math::{IVec2, UVec2, Vec3};
 use oxide_axes::ground;
 
-/// Il primo punto in cui il raggio tocca il terreno, da sopra o da sotto:
-/// distanza in multipli di `direction` (che può avere qualsiasi lunghezza).
-/// Origine e direzione sono nello spazio locale del terreno.
+/// The first point where the ray touches the terrain, from above or below:
+/// distance in multiples of `direction` (which may have any length).
+/// Origin and direction are in the terrain's local space.
 pub fn raycast(data: &TerrainData, scale: &Scale, origin: Vec3, direction: Vec3, max: f32) -> Option<f32> {
     let last = (data.size - UVec2::ONE).as_vec2();
     let grid = scale.to_grid(ground(origin));
     let dir = ground(direction) / scale.spacing;
 
-    // Dove il raggio entra ed esce dalla griglia, visto dall'alto.
+    // Where the ray enters and leaves the grid, seen from above.
     let (mut start, mut end) = (0f32, max);
     for axis in 0..2 {
         if dir[axis].abs() < 1e-9 {
@@ -32,8 +32,8 @@ pub fn raycast(data: &TerrainData, scale: &Scale, origin: Vec3, direction: Vec3,
     let cells = (data.size - UVec2::splat(2)).as_ivec2();
     let mut cell = (grid + dir * start).floor().as_ivec2().clamp(IVec2::ZERO, cells);
     let step = IVec2::new(if dir.x >= 0.0 { 1 } else { -1 }, if dir.y >= 0.0 { 1 } else { -1 });
-    // L'uscita dal quadrato si calcola dalla cella, non per somme: su migliaia
-    // di quadrati non si accumula errore.
+    // The exit from the square is computed from the cell, not by sums: over
+    // thousands of squares no error builds up.
     let leaves = |cell: IVec2, axis: usize| -> f32 {
         if dir[axis].abs() < 1e-9 {
             return f32::INFINITY;
@@ -65,7 +65,7 @@ fn cell_hit(data: &TerrainData, scale: &Scale, cell: UVec2, origin: Vec3, direct
     let w = data.size.x as usize;
     let h = [i, i + 1, i + w, i + w + 1].map(|i| scale.height(data.heights[i]));
     let (low, high) = (h.iter().copied().fold(f32::MAX, f32::min), h.iter().copied().fold(f32::MIN, f32::max));
-    // `t1` può essere infinito (raggio verticale): anche la quota lo è, e va bene.
+    // `t1` may be infinite (vertical ray): the height is too, and that is fine.
     let (z0, z1) = (origin.z + direction.z * t0, origin.z + direction.z * t1);
     let slack = 1e-3 * scale.spacing;
     if z0.min(z1) > high + slack || z0.max(z1) < low - slack {
@@ -92,7 +92,7 @@ fn triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<
     let u = s.dot(p) * inv;
     let q = s.cross(ab);
     let v = direction.dot(q) * inv;
-    // Un margine minimo: tra un triangolo e l'altro il raggio non deve passare.
+    // A minimal margin: the ray must not slip between two triangles.
     const E: f32 = 1e-4;
     if u < -E || v < -E || u + v > 1.0 + E {
         return None;
@@ -129,7 +129,7 @@ mod tests {
             let origin = Vec3::new(angle.cos() * 40.0, angle.sin() * 40.0, 60.0);
             let target = Vec3::new((i % 17) as f32 * 5.0 - 40.0, (i % 13) as f32 * 5.0 - 30.0, 0.0);
             let direction = (target - origin).normalize();
-            // Riferimento: passi piccoli finché si scende sotto il terreno.
+            // Reference: small steps until it goes below the terrain.
             let below = |t: f32| {
                 let p = origin + direction * t;
                 data.height_at(&scale, scale.to_grid(ground(p))).is_some_and(|h| p.z < h)

@@ -1,11 +1,11 @@
-//! Operazioni di editing sulle entità, chiamate dall'editor via BRP: crea
-//! (menu Add), serializza e rigenera gruppi (copia, incolla, duplica,
-//! eliminazione con annulla), cambia genitore, aggiunge un componente con il
-//! suo valore di default.
+//! Editing operations on entities, called by the editor over BRP: create
+//! (Add menu), serialize and respawn groups (copy, paste, duplicate,
+//! deletion with undo), change parent, add a component with its
+//! default value.
 //!
-//! I gruppi viaggiano nel formato delle scene (vedi [`crate::scene`]): le
-//! radici perdono `ChildOf` e il loro genitore viaggia a parte, così un gruppo
-//! si può rigenerare sotto un genitore qualsiasi.
+//! Groups travel in the scene format (see [`crate::scene`]): the
+//! roots lose `ChildOf` and their parent travels separately, so a group
+//! can be respawned under any parent.
 
 use crate::primitives::{BaseColor, Shape};
 use crate::scene;
@@ -22,7 +22,7 @@ use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_remote::{AssetPart, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
-/// Distanza dalla camera dell'editor a cui compaiono le entità nuove.
+/// Distance from the editor camera at which new entities appear.
 const SPAWN_DISTANCE: f32 = 5.0;
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -52,8 +52,8 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     json(EntityId { entity: id.to_bits() })
 }
 
-/// Crea un'entità del tipo scelto davanti alla camera dell'editor (o
-/// nell'origine del genitore).
+/// Creates an entity of the chosen type in front of the editor camera (or
+/// at the parent's origin).
 pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Entity {
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
     let world_position = world
@@ -108,14 +108,14 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::Camera => {
             entity.insert((Camera3d::default(), transform.with_rotation(LOOK_FORWARD)));
         }
-        // Le entità del renderer: il loro aspetto lo danno i componenti di
-        // `oxide_render` (senza la feature `render` restano vuote).
+        // The renderer's entities: their look is given by the components of
+        // `oxide_render` (without the `render` feature they stay empty).
         EntityKind::RenderSettings => {
             #[cfg(feature = "render")]
             entity.insert(oxide_render::settings::RenderSettings::default());
         }
-        // Nell'origine, come il terreno. Se la scena non ha ancora un sole se ne
-        // crea uno: il cielo lo gira secondo l'ora.
+        // At the origin, like the terrain. If the scene does not have a sun yet one is
+        // created: the sky turns it according to the time.
         EntityKind::Sky => {
             #[cfg(feature = "render")]
             {
@@ -139,8 +139,8 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "render")]
             entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 2.0, 1.0))));
         }
-        // Senza clip: si sceglie nell'inspector (o si trascina un suono dal
-        // Content Browser, che crea l'emitter già con la clip).
+        // Without a clip: it is chosen in the inspector (or a sound is dragged from the
+        // Content Browser, which creates the emitter already with the clip).
         EntityKind::AudioEmitter => {
             #[cfg(feature = "audio")]
             entity.insert(oxide_audio::AudioEmitter::default());
@@ -160,13 +160,13 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
             #[cfg(feature = "audio")]
             entity.insert(oxide_audio::music::LevelMusic::default());
         }
-        // Senza documento: si sceglie nell'inspector (o si trascina un `.oxui`
-        // dal Content Browser, che crea la radice già col documento).
+        // Without a document: it is chosen in the inspector (or an `.oxui` is dragged
+        // from the Content Browser, which creates the root already with the document).
         EntityKind::UiRoot => {
             #[cfg(feature = "ui")]
             entity.insert(oxide_ui::UiRoot::default());
         }
-        // Nell'origine: è grande, davanti alla camera sarebbe fuori posto.
+        // At the origin: it is big, in front of the camera it would be out of place.
         EntityKind::Terrain => {
             #[cfg(feature = "terrain")]
             match entity.world_scope(|world| oxide_terrain::remote::new_asset(world, &Default::default())) {
@@ -213,7 +213,7 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
     id
 }
 
-/// Le radici di un insieme di entità: quelle senza antenati nell'insieme.
+/// The roots of a set of entities: those without ancestors in the set.
 fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
     let set: EntityHashSet = entities.iter().copied().collect();
     entities
@@ -232,7 +232,7 @@ fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
         .collect()
 }
 
-/// Le radici e tutti i loro discendenti (con `Transform`, non dell'editor).
+/// The roots and all their descendants (with `Transform`, not the editor's).
 fn with_descendants(world: &World, roots: &[Entity]) -> Vec<Entity> {
     let mut out = Vec::new();
     let mut stack: Vec<Entity> = roots.iter().rev().copied().collect();
@@ -251,7 +251,7 @@ fn with_descendants(world: &World, roots: &[Entity]) -> Vec<Entity> {
     out
 }
 
-/// Serializza le entità indicate con i loro discendenti.
+/// Serializes the given entities with their descendants.
 pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEntities, String> {
     let roots = roots_of(world, entities);
     let all = with_descendants(world, &roots);
@@ -273,8 +273,8 @@ fn serialize_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     json(serialize(world, &entities).map_err(internal_error)?)
 }
 
-/// Rigenera un gruppo serializzato, rimettendo ogni radice sotto il genitore
-/// richiesto (se esiste ancora) e spostandola di `offset`.
+/// Respawns a serialized group, putting each root back under the requested
+/// parent (if it still exists) and moving it by `offset`.
 pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntities, String> {
     let map = scene::spawn_from_text(world, &request.data)?;
     let mut roots = Vec::new();
@@ -316,8 +316,8 @@ fn despawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
     json(serialized)
 }
 
-/// Cambia genitore mantenendo la posizione nel mondo. Un'entità non può
-/// diventare figlia di sé stessa o di un suo discendente.
+/// Changes parent keeping the world position. An entity cannot
+/// become a child of itself or of one of its descendants.
 pub fn reparent(world: &mut World, entities: &[Entity], parent: Option<Entity>) -> Vec<Entity> {
     let mut changed = Vec::new();
     for &entity in entities {
@@ -369,8 +369,8 @@ fn reparent_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     })
 }
 
-/// Inserisce un componente con il suo `Default` riflesso e restituisce il
-/// valore inserito, serializzato come lo serializza il BRP.
+/// Inserts a component with its reflected `Default` and returns the
+/// inserted value, serialized as BRP serializes it.
 fn add_default_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: ComponentRef = parse_params(params)?;
     let target = entity(request.entity, world)?;
@@ -413,7 +413,7 @@ mod tests {
         let root = world.spawn((Name::new("Root"), Transform::from_xyz(1.0, 0.0, 0.0), ChildOf(holder))).id();
         let child = world.spawn((Name::new("Child"), Transform::from_xyz(0.0, 1.0, 0.0), ChildOf(root))).id();
 
-        // Selezionare figlio e radice copia la radice una volta sola.
+        // Selecting child and root copies the root only once.
         let serialized = serialize(world, &[child, root]).unwrap();
         assert_eq!(serialized.roots, vec![RootInfo { entity: root.to_bits(), parent: Some(holder.to_bits()) }]);
 
@@ -446,7 +446,7 @@ mod tests {
         let world = app.world_mut();
         assert_eq!(reparent(world, &[entity], Some(parent)), vec![entity]);
         assert_eq!(world.get::<Transform>(entity).unwrap().translation, Vec3::new(-9.0, 2.0, 3.0));
-        // Il genitore non può diventare figlio di suo figlio.
+        // The parent cannot become a child of its child.
         assert!(reparent(world, &[parent], Some(entity)).is_empty());
         app.update();
 

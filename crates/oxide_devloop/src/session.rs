@@ -1,4 +1,4 @@
-//! Il ciclo di hot-restart: build → snapshot → riavvio → ripristino.
+//! The hot-restart cycle: build → snapshot → restart → restore.
 
 use crate::brp::BrpClient;
 use crate::cargo::{self, BuildEvent, BuildOptions, BuildOutcome, Project};
@@ -10,17 +10,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Configurazione di una sessione di sviluppo.
+/// Configuration of a development session.
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     pub build: BuildOptions,
-    /// HWND dell'editor che ospita il viewport; `None` per una finestra normale.
+    /// HWND of the editor that hosts the viewport; `None` for a normal window.
     pub parent_hwnd: Option<isize>,
-    /// Se `false` il gioco riparte sempre da zero.
+    /// If `false` the game always restarts from scratch.
     pub preserve_state: bool,
     pub capture_output: bool,
     pub extra_args: Vec<String>,
-    /// Quanto aspettare che il gioco risponda via BRP dopo l'avvio.
+    /// How long to wait for the game to answer over BRP after launch.
     pub ready_timeout: Duration,
 }
 
@@ -37,7 +37,7 @@ impl Default for SessionOptions {
     }
 }
 
-/// Tutto ciò che la sessione comunica a chi la ospita (terminale o editor).
+/// Everything the session reports to whoever hosts it (terminal or editor).
 #[derive(Debug, Clone)]
 pub enum DevEvent {
     BuildStarted,
@@ -50,19 +50,19 @@ pub enum DevEvent {
     GameLog(GameLogLine),
 }
 
-/// Tempi di un ciclo completo.
+/// Timings of a full cycle.
 #[derive(Debug, Clone, Default)]
 pub struct CycleTimings {
     pub build: Duration,
     pub snapshot: Duration,
-    /// Dall'avvio del nuovo processo alla prima risposta BRP (stato già ripristinato).
+    /// From the start of the new process to the first BRP reply (state already restored).
     pub restart: Duration,
     pub total: Duration,
 }
 
 #[derive(Debug, Clone)]
 pub enum CycleOutcome {
-    /// La build è fallita: il gioco precedente, se c'era, è ancora in esecuzione.
+    /// The build failed: the previous game, if there was one, is still running.
     BuildFailed(BuildOutcome),
     Restarted {
         build: BuildOutcome,
@@ -98,7 +98,7 @@ impl DevSession {
         self.project.devloop_dir().join("snapshot.json")
     }
 
-    /// Un ciclo completo. Al primo giro (nessun gioco attivo) è un semplice avvio.
+    /// A full cycle. On the first round (no active game) it is a plain launch.
     pub fn cycle(&mut self) -> Result<CycleOutcome> {
         let started = Instant::now();
         let events = self.events.clone();
@@ -112,8 +112,8 @@ impl DevSession {
             return Ok(CycleOutcome::BuildFailed(build));
         };
 
-        // Lo snapshot si prende solo ora, a build riuscita: è lo stato più
-        // recente possibile e il gioco è rimasto giocabile durante la build.
+        // The snapshot is taken only now, after a successful build: it is the
+        // most recent state possible and the game stayed playable during the build.
         let snapshot_started = Instant::now();
         let restore_from = if self.options.preserve_state {
             self.take_snapshot()
@@ -140,7 +140,7 @@ impl DevSession {
         })
     }
 
-    /// Chiede lo snapshot al gioco attivo e lo salva su disco.
+    /// Asks the active game for a snapshot and saves it to disk.
     fn take_snapshot(&mut self) -> Option<PathBuf> {
         let game = self.game.as_mut()?;
         if game.exit_status().is_some() {
@@ -195,8 +195,8 @@ impl DevSession {
         let client = BrpClient::new(game.brp_port, Duration::from_millis(500));
         let deadline = Instant::now() + self.options.ready_timeout;
         loop {
-            // `oxide.hello` risponde solo quando l'app esegue già i suoi frame:
-            // a quel punto `PostStartup`, e quindi il ripristino, è passato.
+            // `oxide.hello` answers only when the app is already running its frames:
+            // by then `PostStartup`, and so the restore, has passed.
             if client.call(methods::HELLO, None).is_ok() {
                 break;
             }
@@ -223,7 +223,7 @@ impl DevSession {
         Ok(report)
     }
 
-    /// `Some` se il gioco è terminato da solo (crash, chiusura della finestra).
+    /// `Some` if the game ended on its own (crash, window closed).
     pub fn poll_exit(&mut self) -> Option<std::process::ExitStatus> {
         let status = self.game.as_mut()?.exit_status()?;
         self.game = None;
@@ -243,7 +243,7 @@ impl Drop for DevSession {
     }
 }
 
-/// Snapshot manuale, senza ciclo: utile all'editor per un "salva stato".
+/// Manual snapshot, without a cycle: useful to the editor for a "save state".
 pub fn snapshot(port: u16) -> Result<serde_json::Value> {
     BrpClient::new(port, Duration::from_secs(10))
         .call(devloop_methods::SNAPSHOT, None)

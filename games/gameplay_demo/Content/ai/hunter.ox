@@ -1,7 +1,7 @@
-/// Il cacciatore: nemico viola che pattuglia sulla navmesh, insegue il giocatore
-/// a vista e controlla l'ultima posizione vista prima di tornare alla ronda.
+/// The hunter: purple enemy that patrols on the navmesh, chases the player
+/// on sight and checks the last position seen before returning to the patrol.
 component Hunter requires NavAgent {
-    /// Distanza massima a cui vede il giocatore (se niente è in mezzo).
+    /// Maximum distance at which it sees the player (if nothing is in between).
     @range(0.0..50.0) @unit("m")
     sight: float = 7.0
     @range(0.5..20.0) @unit("m/s")

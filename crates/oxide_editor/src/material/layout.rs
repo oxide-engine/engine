@@ -1,5 +1,5 @@
-//! Geometria del grafo sul canvas, in unità del grafo (pixel a zoom 1): la
-//! usano sia il disegno sia il "che cosa c'è sotto il mouse", così coincidono.
+//! Geometry of the graph on the canvas, in graph units (pixels at zoom 1): it
+//! is used both by drawing and by "what is under the mouse", so they agree.
 
 use oxide_render::material_graph::core::codegen::NodePins;
 use oxide_render::material_graph::core::nodes::{self, PinKind};
@@ -10,9 +10,9 @@ use std::collections::BTreeMap;
 pub const NODE_WIDTH: f32 = 190.;
 pub const OUTPUT_WIDTH: f32 = 210.;
 pub use crate::node_canvas::{COMMENT_TITLE, HEADER, PADDING, REROUTE, ROW};
-/// Lato dell'anteprima dentro il nodo.
+/// Side of the preview inside the node.
 pub const THUMBNAIL: f32 = 96.;
-/// Righe occupate al minimo da un nodo con il campione di colore.
+/// Minimum rows taken by a node with a colour swatch.
 const SWATCH_ROWS: f32 = 3.;
 
 pub type Point = [f32; 2];
@@ -29,7 +29,7 @@ pub fn node_width(node: &Node) -> f32 {
     }
 }
 
-/// La proprietà con il colore, per i nodi che mostrano un campione.
+/// The property holding the colour, for the nodes that show a swatch.
 pub fn color_prop(kind: &str) -> Option<&'static str> {
     match kind {
         "color" | "constant3" | "constant4" => Some("value"),
@@ -38,24 +38,24 @@ pub fn color_prop(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// Il campione di colore di un nodo: posizione nel nodo e dimensione.
+/// The colour swatch of a node: position in the node and size.
 pub fn swatch_rect(node: &Node) -> Option<(Point, Point)> {
     color_prop(&node.kind).map(|_| ([PADDING, HEADER + PADDING], [112., SWATCH_ROWS * ROW - PADDING]))
 }
 
 thread_local! {
-    /// Node Preview: la preferenza vale per tutti i grafi aperti, e con le
-    /// miniature i nodi sono più alti ovunque si calcoli la loro forma.
+    /// Node Preview: the preference applies to all open graphs, and with
+    /// thumbnails the nodes are taller wherever their shape is computed.
     static NODE_PREVIEWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Accende o spegne le miniature di tutti i nodi.
+/// Turns the thumbnails of all nodes on or off.
 pub fn set_node_previews(on: bool) {
     NODE_PREVIEWS.set(on);
 }
 
-/// Il nodo mostra la miniatura della sua prima uscita. Un valore solo (una
-/// costante, il tempo) sarebbe un quadrato di un colore: lì non serve.
+/// Whether the node shows the thumbnail of its first output. A single value
+/// (a constant, the time) would be a square of one colour: not needed there.
 pub fn shows_thumbnail(node: &Node, pins: &NodePins) -> bool {
     let Some((_, _, kind)) = pins.outputs.first().filter(|_| NODE_PREVIEWS.get() && !is_reroute(node)) else { return false };
     let flat = matches!(node.kind.as_str(), "time" | "sine_time" | "object_position" | "camera_position")
@@ -63,7 +63,7 @@ pub fn shows_thumbnail(node: &Node, pins: &NodePins) -> bool {
     !flat || *kind == PinKind::Fixed(PinType::Texture2d)
 }
 
-/// Larghezza e altezza di un nodo.
+/// Width and height of a node.
 pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     if is_reroute(node) {
         return [REROUTE, REROUTE];
@@ -74,7 +74,7 @@ pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     [node_width(node), HEADER + rows * ROW + PADDING + thumbnail]
 }
 
-/// Dove sta un pin, nel grafo. `None` se il nodo non ha quel pin.
+/// Where a pin is, in the graph. `None` if the node has no such pin.
 pub fn pin_position(node: &Node, pins: &NodePins, pin: &str, output: bool) -> Option<Point> {
     if is_reroute(node) {
         let x = if output { REROUTE } else { 0. };
@@ -89,16 +89,16 @@ pub use crate::node_canvas::inside;
 #[cfg(test)]
 use crate::node_canvas::link_curve;
 
-/// Che cosa c'è in un punto del grafo.
+/// What is at a point of the graph.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
     Pin { node: NodeId, pin: String, output: bool },
     Node(NodeId),
-    /// Il campione di colore di un nodo.
+    /// The colour swatch of a node.
     Swatch(NodeId),
     CommentTitle(NodeId),
     CommentResize(NodeId),
-    /// Indice in `graph.links`.
+    /// Index into `graph.links`.
     Link(usize),
     Empty,
 }
@@ -135,8 +135,8 @@ pub fn scene_geometry(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>) 
     Scene { nodes, wires, comments }
 }
 
-/// Che cosa c'è sotto `p`: prima i pin, poi i nodi (quello disegnato sopra
-/// vince), i fili, e in fondo i riquadri di commento.
+/// What is under `p`: pins first, then nodes (the one drawn on top wins),
+/// then wires, and last the comment boxes.
 pub fn hit_test(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, p: Point) -> Hit {
     match scene_geometry(graph, pins).hit_test(p) {
         CanvasHit::Pin { node, pin, output } => Hit::Pin { node: NodeId(node), pin, output },
@@ -149,7 +149,7 @@ pub fn hit_test(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, p: Poi
     }
 }
 
-/// La curva del collegamento `index`, se i suoi due pin esistono.
+/// The curve of link `index`, if its two pins exist.
 #[cfg(test)]
 pub fn link_points(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, index: usize) -> Option<[Point; 4]> {
     let link = graph.links.get(index)?;
@@ -161,12 +161,12 @@ pub fn link_points(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, ind
     Some(link_curve(start, end))
 }
 
-/// I nodi dentro un riquadro di commento (il loro angolo in alto a sinistra).
+/// The nodes inside a comment box (by their top-left corner).
 pub fn nodes_in_comment(graph: &MaterialGraph, comment: &Comment) -> Vec<NodeId> {
     graph.nodes.iter().filter(|node| inside(node.pos, comment.pos, comment.size)).map(|node| node.id).collect()
 }
 
-/// Il rettangolo (origine, dimensione) che contiene i nodi dati.
+/// The rectangle (origin, size) that contains the given nodes.
 pub fn bounds_of(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, ids: impl Iterator<Item = NodeId>) -> Option<(Point, Point)> {
     let empty = NodePins::default();
     let mut min = [f32::MAX; 2];
@@ -215,7 +215,7 @@ mod tests {
         let output = pin_position(add_node, &pins[&add], "out", true).unwrap();
         assert_eq!(hit_test(&graph, &pins, output), Hit::Pin { node: add, pin: "out".into(), output: true });
         assert_eq!(hit_test(&graph, &pins, [90., 10.]), Hit::Node(add));
-        // A metà del filo.
+        // Halfway along the wire.
         let curve = link_points(&graph, &pins, 0).unwrap();
         let middle = bezier(&curve, 0.5);
         assert_eq!(hit_test(&graph, &pins, [middle[0], middle[1] + 2.]), Hit::Link(0));
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn comments_and_reroutes() {
         let mut graph = MaterialGraph::new_material();
-        // Material Output fuori dal riquadro.
+        // Material Output outside the box.
         let out = graph.output_node().unwrap().id;
         graph.node_mut(out).unwrap().pos = [600., 600.];
         let reroute = graph.add_node(nodes::REROUTE, [100., 100.]);

@@ -1,6 +1,6 @@
-//! La qualità della vista dell'editor (`oxide.view.quality`): antialiasing,
-//! texture, ombre, effetti e risoluzione interna, solo per la camera del
-//! viewport. La scena e il gioco in Play restano come sono.
+//! The quality of the editor view (`oxide.view.quality`): antialiasing,
+//! textures, shadows, effects and internal resolution, only for the viewport
+//! camera. The scene and the game in Play stay as they are.
 
 use bevy::anti_alias::taa::TemporalAntiAliasing;
 use bevy::core_pipeline::tonemapping::Tonemapping;
@@ -56,7 +56,7 @@ fn apply_to_camera(
                 None => camera.remove::<ViewResolution>(),
             };
         }
-        // Il TAA vuole texture più nitide: la sua correzione è quella di Bevy.
+        // TAA wants sharper textures: its correction is Bevy's.
         let bias = blur + if taa { MipBias::default().0 } else { 0.0 };
         if current_bias.map_or(0.0, |current| current.0) != bias {
             camera.insert(MipBias(bias));
@@ -64,9 +64,9 @@ fn apply_to_camera(
     }
 }
 
-/// Le ombre sono di tutta la scena: si rimpiccioliscono solo mentre si guarda
-/// dalla camera dell'editor, e tornano quelle del gioco a Play. Il punto di
-/// partenza sono le dimensioni del gioco, `r.shadows.*`.
+/// Shadows belong to the whole scene: they are shrunk only while looking
+/// from the editor camera, and go back to the game's at Play. The starting
+/// point is the game's sizes, `r.shadows.*`.
 fn apply_to_shadows(
     state: Option<Res<EditorState>>,
     scalability: Option<Res<RenderScalability>>,
@@ -83,7 +83,7 @@ fn apply_to_shadows(
         QualityLevel::Low => 4,
     };
     let (sun, lamps) = scalability.shadows.sizes();
-    // Il minimo della vista dell'editor non alza mai le ombre del gioco.
+    // The minimum of the editor view never raises the game's shadows.
     let wanted = ((sun / divisor).max(256.min(sun)), (lamps / divisor).max(128.min(lamps)));
     if (directional.size, point.size) != wanted {
         directional.size = wanted.0;
@@ -91,7 +91,7 @@ fn apply_to_shadows(
     }
 }
 
-/// Le impostazioni di rendering della scena come le usa la vista dell'editor.
+/// The scene's rendering settings as the editor view uses them.
 pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMode) {
     if let Some(limit) = patina_limit(quality.effects) {
         let gi = &mut settings.global_illumination;
@@ -109,7 +109,7 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
             settings.contact_shadows.enabled = false;
         }
     }
-    // Colori e fili senza luce: gli effetti che la seguono li rovinerebbero.
+    // Colours and wires without light: the effects that follow would spoil them.
     if matches!(mode, ViewMode::Unlit | ViewMode::Wireframe) {
         settings.exposure.mode = ExposureMode::Manual;
         settings.bloom.enabled = false;
@@ -128,19 +128,19 @@ pub fn adjust(settings: &mut RenderSettings, quality: &ViewQuality, mode: ViewMo
         settings.screen_space_reflections.enabled = false;
         settings.contact_shadows.enabled = false;
     }
-    // Unlit mostra i colori dei materiali come sono stati scelti.
+    // Unlit shows the material colours as they were chosen.
     if mode == ViewMode::Unlit {
         settings.tonemapping = Tonemapping::None;
         settings.color_grading = default();
     }
 }
 
-/// La vista dell'editor usa le impostazioni della scena così come sono.
+/// The editor view uses the scene settings as they are.
 pub fn untouched(quality: &ViewQuality, mode: ViewMode) -> bool {
     quality.effects == QualityLevel::High && !matches!(mode, ViewMode::Unlit | ViewMode::Wireframe)
 }
 
-/// Il livello più alto di Patina per la vista dell'editor.
+/// The highest Patina level for the editor view.
 pub fn patina_limit(effects: QualityLevel) -> Option<PatinaQuality> {
     match effects {
         QualityLevel::High => None,

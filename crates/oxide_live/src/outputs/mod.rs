@@ -1,4 +1,4 @@
-//! Outputs (`docs/live.md`, "Uscite e modalità spettacolo" and "Phase 4
+//! Outputs (`docs/live.md`, "Outputs and show mode" and "Phase 4
 //! decisions"): extra windows of the game on monitors, projectors and LED
 //! walls.
 //!

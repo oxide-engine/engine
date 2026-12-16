@@ -1,10 +1,10 @@
-//! Il documento di un grafo aperto nell'editor: il grafo, la sua validazione,
-//! la selezione, l'annulla e tutte le modifiche. Niente GPUI: le viste
-//! chiamano questi metodi e ridisegnano.
+//! The document of a graph open in the editor: the graph, its validation,
+//! the selection, undo and all the edits. No GPUI: the views call these
+//! methods and redraw.
 //!
-//! L'annulla tiene copie intere del grafo (i grafi sono piccoli): ogni
-//! modifica chiama [`Document::checkpoint`] prima di cambiare, un
-//! trascinamento una volta sola all'inizio.
+//! Undo keeps whole copies of the graph (graphs are small): every edit
+//! calls [`Document::checkpoint`] before changing, a drag only once at the
+//! start.
 
 use super::layout;
 use oxide_render::material_graph::core::codegen::{FunctionLibrary, NodePins, Severity, Validation, node_pins, validate};
@@ -15,10 +15,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Passi di annulla tenuti in memoria.
+/// Undo steps kept in memory.
 const UNDO_LIMIT: usize = 200;
 
-/// Le funzioni di materiale lette dal Content del progetto.
+/// The material functions read from the project Content.
 pub struct DiskFunctions {
     content: PathBuf,
     cache: RefCell<HashMap<String, Option<MaterialGraph>>>,
@@ -29,7 +29,7 @@ impl DiskFunctions {
         Self { content, cache: RefCell::new(HashMap::new()) }
     }
 
-    /// Dimentica i file letti (dopo un reimport).
+    /// Forgets the files read (after a reimport).
     pub fn clear(&self) {
         self.cache.borrow_mut().clear();
     }
@@ -53,10 +53,10 @@ struct Snapshot {
     selection: BTreeSet<NodeId>,
 }
 
-/// Un pezzo di grafo negli appunti.
+/// A piece of graph on the clipboard.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Clip {
-    /// Per riconoscere il testo negli appunti.
+    /// To recognise the text on the clipboard.
     pub oxide_material_clip: u32,
     pub nodes: Vec<Node>,
     pub links: Vec<Link>,
@@ -64,17 +64,17 @@ pub struct Clip {
 }
 
 pub struct Document {
-    /// Percorso nel Content.
+    /// Path in the Content.
     pub path: String,
     pub file: PathBuf,
     pub graph: MaterialGraph,
     pub validation: Validation,
-    /// I pin di ogni nodo (quelli delle chiamate a funzione vengono dal file).
+    /// The pins of each node (those of function calls come from the file).
     pub pins: BTreeMap<NodeId, NodePins>,
-    /// Nodi e commenti selezionati (gli id sono unici fra i due).
+    /// Selected nodes and comments (ids are unique across the two).
     pub selection: BTreeSet<NodeId>,
     pub functions: DiskFunctions,
-    /// Cresce a ogni modifica del grafo: chi mostra l'anteprima lo confronta.
+    /// Grows with every graph edit: whoever shows the preview compares it.
     pub revision: u64,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -107,7 +107,7 @@ impl Document {
         document
     }
 
-    /// Ricalcola pin e validazione dopo una modifica.
+    /// Recomputes pins and validation after an edit.
     fn refresh(&mut self) {
         self.pins = self.graph.nodes.iter().map(|node| (node.id, node_pins(node, &self.functions))).collect();
         self.validation = validate(&self.graph, &self.functions);
@@ -115,7 +115,7 @@ impl Document {
         self.revision += 1;
     }
 
-    /// I file delle funzioni sono cambiati sul disco: si rileggono.
+    /// The function files changed on disk: they are read again.
     pub fn reload_functions(&mut self) {
         self.functions.clear();
         self.refresh();
@@ -134,7 +134,7 @@ impl Document {
         Ok(())
     }
 
-    /// Torna al grafo dell'ultimo salvataggio, come una modifica annullabile.
+    /// Goes back to the graph of the last save, as an undoable edit.
     pub fn revert(&mut self) {
         let saved = self.saved.clone();
         self.edit("Revert", |graph| *graph = saved);
@@ -148,9 +148,9 @@ impl Document {
         self.validation.errors_of(node).any(|d| d.severity == Severity::Error)
     }
 
-    // ----- annulla ---------------------------------------------------------
+    // ----- undo ------------------------------------------------------------
 
-    /// Salva lo stato corrente per l'annulla. Va chiamato prima di cambiare.
+    /// Saves the current state for undo. Call it before changing.
     pub fn checkpoint(&mut self, label: &str) {
         self.undo.push(Snapshot { label: label.to_owned(), graph: self.graph.clone(), selection: self.selection.clone() });
         if self.undo.len() > UNDO_LIMIT {
@@ -159,8 +159,8 @@ impl Document {
         self.redo.clear();
     }
 
-    /// Toglie l'ultimo checkpoint se nel frattempo non è cambiato niente
-    /// (un click senza trascinamento).
+    /// Removes the last checkpoint if nothing changed in the meantime
+    /// (a click without a drag).
     pub fn discard_checkpoint_if_unchanged(&mut self) {
         if self.undo.last().is_some_and(|snapshot| snapshot.graph == self.graph) {
             self.undo.pop();
@@ -175,7 +175,7 @@ impl Document {
         !self.redo.is_empty()
     }
 
-    /// Annulla l'ultima modifica; restituisce la sua etichetta.
+    /// Undoes the last edit; returns its label.
     pub fn undo(&mut self) -> Option<String> {
         let snapshot = self.undo.pop()?;
         let label = snapshot.label.clone();
@@ -194,7 +194,7 @@ impl Document {
         Some(label)
     }
 
-    /// Una modifica qualunque del grafo, con il suo passo di annulla.
+    /// Any edit of the graph, with its undo step.
     pub fn edit(&mut self, label: &str, change: impl FnOnce(&mut MaterialGraph)) {
         self.checkpoint(label);
         change(&mut self.graph);
@@ -202,13 +202,13 @@ impl Document {
         self.refresh();
     }
 
-    /// Una modifica dentro un trascinamento già aperto con [`Self::checkpoint`].
+    /// An edit inside a drag already opened with [`Self::checkpoint`].
     pub fn edit_live(&mut self, change: impl FnOnce(&mut MaterialGraph)) {
         change(&mut self.graph);
         self.refresh();
     }
 
-    // ----- nodi ------------------------------------------------------------
+    // ----- nodes -----------------------------------------------------------
 
     pub fn add_node(&mut self, kind: &str, pos: layout::Point) -> NodeId {
         self.checkpoint("Add Node");
@@ -222,7 +222,7 @@ impl Document {
         id
     }
 
-    /// Una chiamata alla funzione di materiale `function` (percorso nel Content).
+    /// A call to the material function `function` (path in the Content).
     pub fn add_function_call(&mut self, function: &str, pos: layout::Point) -> NodeId {
         self.checkpoint("Add Material Function");
         let id = self.graph.add_node(nodes::FUNCTION_CALL, pos);
@@ -241,7 +241,7 @@ impl Document {
         (2..).map(|index| format!("{base} {index}")).find(|name| !taken.contains(name)).unwrap_or_else(|| base.to_owned())
     }
 
-    /// Un riquadro di commento intorno alla selezione (o in `pos` se è vuota).
+    /// A comment box around the selection (or at `pos` if it is empty).
     pub fn add_comment(&mut self, pos: layout::Point) -> NodeId {
         self.checkpoint("Add Comment");
         let around = layout::bounds_of(&self.graph, &self.pins, self.selection.iter().copied().filter(|id| self.graph.node(*id).is_some()));
@@ -256,7 +256,7 @@ impl Document {
         id
     }
 
-    /// Elimina la selezione (Material Output resta). Restituisce quanti elementi ha tolto.
+    /// Deletes the selection (Material Output stays). Returns how many items it removed.
     pub fn delete_selection(&mut self) -> usize {
         let doomed: Vec<NodeId> = self
             .selection
@@ -269,7 +269,7 @@ impl Document {
         }
         self.checkpoint("Delete");
         for id in &doomed {
-            // Togliere un reroute non spezza il filo: chi lo leggeva legge la sua sorgente.
+            // Removing a reroute does not break the wire: whoever read it reads its source.
             if self.graph.node(*id).is_some_and(layout::is_reroute)
                 && let Some(source) = self.graph.source_of(*id, "in").cloned()
             {
@@ -287,7 +287,7 @@ impl Document {
         doomed.len()
     }
 
-    /// Il pezzo di grafo selezionato, per copia e duplica.
+    /// The selected piece of graph, for copy and duplicate.
     pub fn clip(&self) -> Option<Clip> {
         let nodes: Vec<Node> =
             self.graph.nodes.iter().filter(|node| self.selection.contains(&node.id) && node.kind != nodes::MATERIAL_OUTPUT).cloned().collect();
@@ -296,7 +296,7 @@ impl Document {
             return None;
         }
         let ids: BTreeSet<NodeId> = nodes.iter().map(|node| node.id).collect();
-        // I fili interni alla selezione, più quelli che entrano da fuori (incollando nello stesso grafo restano collegati).
+        // The wires internal to the selection, plus those entering from outside (pasting in the same graph keeps them connected).
         let links = self.graph.links.iter().filter(|link| ids.contains(&link.to.node)).cloned().collect();
         Some(Clip { oxide_material_clip: 1, nodes, links, comments })
     }
@@ -305,7 +305,7 @@ impl Document {
         self.clip().and_then(|clip| ron::to_string(&clip).ok())
     }
 
-    /// Incolla un pezzo di grafo spostato di `offset`; i nuovi elementi restano selezionati.
+    /// Pastes a piece of graph shifted by `offset`; the new items stay selected.
     pub fn paste(&mut self, clip: &Clip, offset: layout::Point, label: &str) -> usize {
         if clip.nodes.is_empty() && clip.comments.is_empty() {
             return 0;
@@ -314,7 +314,7 @@ impl Document {
         let mut map: HashMap<NodeId, NodeId> = HashMap::new();
         let mut selection = BTreeSet::new();
         for node in &clip.nodes {
-            // In un materiale c'è un solo Material Output.
+            // A material has only one Material Output.
             if node.kind == nodes::MATERIAL_OUTPUT {
                 continue;
             }
@@ -336,8 +336,8 @@ impl Document {
         }
         for link in &clip.links {
             let Some(to) = map.get(&link.to.node) else { continue };
-            // La sorgente: la copia se è stata incollata, altrimenti il nodo
-            // originale se in questo grafo esiste ancora.
+            // The source: the copy if it was pasted, otherwise the original
+            // node if it still exists in this graph.
             let from = match map.get(&link.from.node) {
                 Some(from) => *from,
                 None if self.graph.node(link.from.node).is_some() => link.from.node,
@@ -368,8 +368,8 @@ impl Document {
         }
     }
 
-    /// Gli elementi che si muovono trascinando la selezione: i selezionati
-    /// più i nodi dentro i riquadri di commento selezionati.
+    /// The items that move when dragging the selection: the selected ones
+    /// plus the nodes inside the selected comment boxes.
     pub fn drag_set(&self) -> BTreeSet<NodeId> {
         let mut set = self.selection.clone();
         for comment in self.graph.comments.iter().filter(|comment| self.selection.contains(&comment.id)) {
@@ -378,7 +378,7 @@ impl Document {
         set
     }
 
-    /// Sposta nodi e commenti di `delta` rispetto alle posizioni `origins`.
+    /// Moves nodes and comments by `delta` from the positions `origins`.
     pub fn move_to(&mut self, origins: &BTreeMap<NodeId, layout::Point>, delta: layout::Point, snap: Option<f32>) {
         let place = |origin: layout::Point| {
             let mut pos = [origin[0] + delta[0], origin[1] + delta[1]];
@@ -397,7 +397,7 @@ impl Document {
                 comment.pos = place(*origin);
             }
         }
-        // Spostare non cambia né pin né validazione: basta segnare la modifica.
+        // Moving changes neither pins nor validation: just mark the edit.
         self.revision += 1;
     }
 
@@ -405,19 +405,19 @@ impl Document {
         self.graph.node(id).map(|node| node.pos).or_else(|| self.graph.comments.iter().find(|c| c.id == id).map(|c| c.pos))
     }
 
-    // ----- collegamenti ----------------------------------------------------
+    // ----- links -----------------------------------------------------------
 
-    /// Il tipo di un'uscita, se la validazione l'ha potuto calcolare.
+    /// The type of an output, if validation could compute it.
     pub fn output_type(&self, pin: &PinRef) -> Option<PinType> {
         self.validation.pin_types.get(&(pin.node, pin.pin.clone())).copied()
     }
 
-    /// Il tipo dichiarato di un ingresso.
+    /// The declared type of an input.
     pub fn input_kind(&self, pin: &PinRef) -> Option<PinKind> {
         self.pins.get(&pin.node)?.inputs.iter().find(|p| p.name == pin.pin).map(|p| p.kind)
     }
 
-    /// `true` se `node` dipende (anche indirettamente) da `ancestor`.
+    /// `true` if `node` depends (even indirectly) on `ancestor`.
     fn depends_on(&self, node: NodeId, ancestor: NodeId) -> bool {
         let mut stack = vec![node];
         let mut seen = BTreeSet::new();
@@ -432,7 +432,7 @@ impl Document {
         false
     }
 
-    /// Perché `from` (uscita) non si può collegare a `to` (ingresso), se non si può.
+    /// Why `from` (output) cannot be connected to `to` (input), if it cannot.
     pub fn connection_problem(&self, from: &PinRef, to: &PinRef) -> Option<String> {
         if from.node == to.node {
             return Some("A node cannot be connected to itself".to_owned());
@@ -449,7 +449,7 @@ impl Document {
         }
     }
 
-    /// Collega un'uscita a un ingresso. `Err` con il motivo se non si può.
+    /// Connects an output to an input. `Err` with the reason if it cannot.
     pub fn connect(&mut self, from: PinRef, to: PinRef) -> Result<(), String> {
         if let Some(problem) = self.connection_problem(&from, &to) {
             return Err(problem);
@@ -461,7 +461,7 @@ impl Document {
         Ok(())
     }
 
-    /// Toglie i collegamenti di un pin (Alt+click).
+    /// Removes the links of a pin (Alt+click).
     pub fn disconnect_pin(&mut self, node: NodeId, pin: &str, output: bool) {
         self.edit("Disconnect", |graph| {
             graph.links.retain(|link| if output { !(link.from.node == node && link.from.pin == pin) } else { !(link.to.node == node && link.to.pin == pin) });
@@ -476,7 +476,7 @@ impl Document {
         }
     }
 
-    /// Un reroute in mezzo al collegamento `index`.
+    /// A reroute in the middle of link `index`.
     pub fn insert_reroute(&mut self, index: usize, pos: layout::Point) -> Option<NodeId> {
         let link = self.graph.links.get(index)?.clone();
         self.checkpoint("Add Reroute");
@@ -489,8 +489,8 @@ impl Document {
         Some(id)
     }
 
-    /// I nodi della libreria che si possono collegare al pin dato, con il pin
-    /// da usare: per il menu che si apre lasciando un filo nel vuoto.
+    /// The library nodes that can be connected to the given pin, with the pin
+    /// to use: for the menu that opens when a wire is dropped on empty space.
     pub fn compatible_nodes(&self, pin: &PinRef, output: bool) -> Vec<(&'static NodeDef, String)> {
         let mut found = Vec::new();
         for def in nodes::all() {
@@ -498,7 +498,7 @@ impl Document {
                 continue;
             }
             if output {
-                // Da un'uscita: serve un ingresso che accetti il suo tipo.
+                // From an output: needs an input that accepts its type.
                 let Some(source) = self.output_type(pin) else { continue };
                 let accepts = def.inputs.iter().find(|input| match input.kind {
                     PinKind::Fixed(target) => conversion(source, target).is_some(),
@@ -509,7 +509,7 @@ impl Document {
                     found.push((def, input.name.clone()));
                 }
             } else {
-                // Da un ingresso: serve un'uscita che ci si possa convertire.
+                // From an input: needs an output that converts to it.
                 let Some(kind) = self.input_kind(pin) else { continue };
                 let gives = def.outputs.iter().find(|out| match (kind, out.kind) {
                     (PinKind::Fixed(target), PinKind::Fixed(source)) => conversion(source, target).is_some(),
@@ -525,7 +525,7 @@ impl Document {
         found
     }
 
-    // ----- selezione -------------------------------------------------------
+    // ----- selection -------------------------------------------------------
 
     pub fn select_only(&mut self, id: NodeId) {
         self.selection = BTreeSet::from([id]);
@@ -541,7 +541,7 @@ impl Document {
         self.selection = self.graph.nodes.iter().map(|n| n.id).chain(self.graph.comments.iter().map(|c| c.id)).collect();
     }
 
-    /// Seleziona ciò che tocca il rettangolo (in unità del grafo).
+    /// Selects what touches the rectangle (in graph units).
     pub fn select_rect(&mut self, a: layout::Point, b: layout::Point, add: bool) {
         let min = [a[0].min(b[0]), a[1].min(b[1])];
         let max = [a[0].max(b[0]), a[1].max(b[1])];
@@ -555,7 +555,7 @@ impl Document {
                 self.selection.insert(node.id);
             }
         }
-        // Un commento si seleziona se il rettangolo ne contiene la barra del titolo.
+        // A comment is selected if the rectangle contains its title bar.
         for comment in &self.graph.comments {
             if comment.pos[0] >= min[0] && comment.pos[0] + comment.size[0] <= max[0] && comment.pos[1] >= min[1] && comment.pos[1] + layout::COMMENT_TITLE <= max[1] {
                 self.selection.insert(comment.id);
@@ -563,7 +563,7 @@ impl Document {
         }
     }
 
-    /// Il solo nodo selezionato, se è uno.
+    /// The only selected node, if there is exactly one.
     pub fn single_selected_node(&self) -> Option<&Node> {
         let mut nodes = self.selection.iter().filter_map(|id| self.graph.node(*id));
         let first = nodes.next()?;
@@ -601,11 +601,11 @@ mod tests {
         assert_eq!(doc.redo().as_deref(), Some("Add Node"));
         assert_eq!(doc.redo().as_deref(), Some("Connect"));
         assert_eq!(doc.graph.links.len(), 1);
-        // Una modifica nuova butta il ripeti.
+        // A new edit discards redo.
         doc.undo();
         doc.add_node("add", [0., 0.]);
         assert!(!doc.can_redo());
-        // Una modifica che non cambia niente non lascia un passo di annulla.
+        // An edit that changes nothing leaves no undo step.
         let steps = doc.undo.len();
         doc.edit("Nothing", |_| {});
         assert_eq!(doc.undo.len(), steps);
@@ -619,18 +619,18 @@ mod tests {
         let add = doc.add_node("add", [0., 0.]);
         let multiply = doc.add_node("multiply", [0., 0.]);
         let texture = doc.add_node("texture_object", [0., 0.]);
-        // vec2 → vec3: rifiutato, il grafo non cambia.
+        // vec2 → vec3: rejected, the graph does not change.
         let error = doc.connect(PinRef::new(uv, "uv"), PinRef::new(out, "base_color")).unwrap_err();
         assert!(error.contains("Vector 2"), "{error}");
         assert!(doc.graph.links.is_empty());
-        // Texture in un ingresso numerico.
+        // Texture into a numeric input.
         assert!(doc.connect(PinRef::new(texture, "texture"), PinRef::new(add, "a")).is_err());
-        // Ciclo.
+        // Cycle.
         doc.connect(PinRef::new(add, "out"), PinRef::new(multiply, "a")).unwrap();
         let error = doc.connect(PinRef::new(multiply, "out"), PinRef::new(add, "b")).unwrap_err();
         assert!(error.contains("cycle"));
         assert!(doc.connect(PinRef::new(add, "out"), PinRef::new(add, "a")).is_err());
-        // Un ingresso ha un solo filo: il secondo sostituisce il primo.
+        // An input has a single wire: the second replaces the first.
         doc.connect(PinRef::new(uv, "uv"), PinRef::new(multiply, "a")).unwrap();
         assert_eq!(doc.graph.links.len(), 1);
         assert_eq!(doc.errors(), 0);
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(doc.paste_text(&text, Some([500., 500.])), 2, "Material Output is not copied");
         assert_eq!(doc.graph.nodes.len(), before + 2);
         let pasted: Vec<NodeId> = doc.selection.iter().copied().collect();
-        // Il filo interno e quello che entra da fuori sono stati ricreati; quello verso l'uscita no.
+        // The internal wire and the one entering from outside were recreated; the one to the output was not.
         assert_eq!(doc.graph.links.len(), 5);
         assert!(doc.graph.links.iter().any(|l| l.from.node == outside && pasted.contains(&l.to.node)));
         let min_x = pasted.iter().map(|id| doc.graph.node(*id).unwrap().pos[0]).fold(f32::MAX, f32::min);
@@ -663,7 +663,7 @@ mod tests {
         assert_eq!(doc.undo().as_deref(), Some("Duplicate"));
         assert_eq!(doc.undo().as_deref(), Some("Paste"));
         assert_eq!(doc.graph.nodes.len(), before);
-        // Testo qualunque negli appunti: niente.
+        // Any other text on the clipboard: nothing.
         assert_eq!(doc.paste_text("hello", None), 0);
 
         doc.select_all();

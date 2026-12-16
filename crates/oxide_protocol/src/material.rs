@@ -1,57 +1,57 @@
-//! Materiali a grafo dall'editor: stato di compilazione, modifiche dal vivo,
-//! anteprima renderizzata dal gioco, assegnazione a una mesh.
+//! Graph materials from the editor: compile state, live edits,
+//! preview rendered by the game, assignment to a mesh.
 //!
-//! I grafi viaggiano come testo RON (lo stesso dei file `.oxmat`): questo
-//! crate non conosce il loro modello, che sta in `oxide_render`.
+//! Graphs travel as RON text (the same as the `.oxmat` files): this
+//! crate does not know their model, which lives in `oxide_render`.
 
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
     /// [`super::StatusParams`] → [`super::MaterialStatus`].
     pub const STATUS: &str = "oxide.material.status";
-    /// [`super::SetLive`]: il gioco usa il grafo (o l'istanza) dato al posto
-    /// del file, finché non arriva `null`. Così le modifiche dell'editor si
-    /// vedono sulle mesh della scena prima di salvare.
+    /// [`super::SetLive`]: the game uses the given graph (or instance) instead
+    /// of the file, until `null` arrives. This way the editor's edits show
+    /// on the meshes of the scene before saving.
     pub const SET_LIVE: &str = "oxide.material.set_live";
-    /// [`super::PreviewParams`] → [`super::PreviewReply`]. Va richiamato a
-    /// intervalli: senza richieste per qualche secondo il gioco smonta
-    /// l'anteprima.
+    /// [`super::PreviewParams`] → [`super::PreviewReply`]. Must be called again
+    /// at intervals: with no requests for a few seconds the game tears down
+    /// the preview.
     pub const PREVIEW: &str = "oxide.material.preview";
-    /// [`super::Assign`]: mette (o toglie, con un percorso vuoto) il
-    /// componente `GraphMaterial` su un'entità.
+    /// [`super::Assign`]: puts (or removes, with an empty path) the
+    /// `GraphMaterial` component on an entity.
     pub const ASSIGN: &str = "oxide.material.assign";
 }
 
-/// Percorso del componente (per BRP e scene).
+/// Path of the component (for BRP and scenes).
 pub const GRAPH_MATERIAL: &str = "oxide_render::material_graph::runtime::GraphMaterial";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StatusParams {
-    /// Percorso nel Content del materiale o dell'istanza.
+    /// Path in the Content of the material or instance.
     pub path: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialState {
-    /// Nessuna mesh lo usa (il gioco non lo ha ancora compilato).
+    /// No mesh uses it (the game has not compiled it yet).
     #[default]
     Unused,
-    /// I file si stanno caricando.
+    /// The files are loading.
     Pending,
     Ready,
-    /// Errori nel grafo o nello shader: le mesh hanno il materiale d'errore.
+    /// Errors in the graph or the shader: the meshes get the error material.
     Failed,
 }
 
-/// Un errore o un avviso del grafo, sul nodo che lo causa.
+/// An error or a warning of the graph, on the node that causes it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DiagnosticRow {
     #[serde(default)]
     pub node: Option<u64>,
     #[serde(default)]
     pub pin: Option<String>,
-    /// `false` = avviso.
+    /// `false` = warning.
     pub error: bool,
     pub message: String,
 }
@@ -63,7 +63,7 @@ pub struct MaterialStatus {
     pub error: Option<String>,
     #[serde(default)]
     pub diagnostics: Vec<DiagnosticRow>,
-    /// Hash del WESL generato (esadecimale), se compilato.
+    /// Hash of the generated WESL (hexadecimal), if compiled.
     #[serde(default)]
     pub shader: Option<String>,
     #[serde(default)]
@@ -72,28 +72,28 @@ pub struct MaterialStatus {
     pub textures: usize,
     #[serde(default)]
     pub uses_world_position_offset: bool,
-    /// Entità della scena che usano questo percorso.
+    /// Entities of the scene that use this path.
     #[serde(default)]
     pub users: Vec<u64>,
-    /// Il gioco sta usando una versione dal vivo al posto del file.
+    /// The game is using a live version instead of the file.
     #[serde(default)]
     pub live: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SetLive {
-    /// Percorso nel Content del file che la versione dal vivo sostituisce.
+    /// Path in the Content of the file that the live version replaces.
     pub path: String,
-    /// RON di un grafo (`.oxmat`, `.oxmatfn`); con `instance` assente e
-    /// `graph` assente si torna al file.
+    /// RON of a graph (`.oxmat`, `.oxmatfn`); with `instance` absent and
+    /// `graph` absent it goes back to the file.
     #[serde(default)]
     pub graph: Option<String>,
-    /// RON di un'istanza (`.oxmatinst`).
+    /// RON of an instance (`.oxmatinst`).
     #[serde(default)]
     pub instance: Option<String>,
 }
 
-/// L'uscita di un nodo di cui si vuole la miniatura.
+/// The output of a node whose thumbnail is wanted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct PreviewNode {
     pub node: u64,
@@ -102,46 +102,46 @@ pub struct PreviewNode {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PreviewParams {
-    /// Chi chiede (di solito il percorso dell'asset aperto): distingue le
-    /// anteprime di documenti diversi.
+    /// Who asks (usually the path of the open asset): tells the
+    /// previews of different documents apart.
     pub session: String,
-    /// RON del grafo da mostrare (anche non salvato).
+    /// RON of the graph to show (even unsaved).
     #[serde(default)]
     pub graph: Option<String>,
-    /// RON di un'istanza da mostrare (anche non salvata).
+    /// RON of an instance to show (even unsaved).
     #[serde(default)]
     pub instance: Option<String>,
-    /// In alternativa: un materiale o un'istanza del Content così com'è.
+    /// Alternatively: a material or an instance of the Content as it is.
     #[serde(default)]
     pub material: Option<String>,
     /// `sphere`, `cube`, `plane`, `cylinder`.
     #[serde(default)]
     pub mesh: String,
-    /// Lato dell'immagine in pixel (arrotondato a multipli di 64).
+    /// Side of the image in pixels (rounded to multiples of 64).
     #[serde(default = "default_size")]
     pub size: u32,
-    /// Orbita della camera, in gradi, e distanza in metri.
+    /// Orbit of the camera, in degrees, and distance in metres.
     #[serde(default = "default_yaw")]
     pub yaw: f32,
     #[serde(default = "default_pitch")]
     pub pitch: f32,
     #[serde(default = "default_distance")]
     pub distance: f32,
-    /// Solo i colori, senza luce: i pixel sono quelli del materiale.
+    /// Colours only, without light: the pixels are those of the material.
     #[serde(default)]
     pub unlit: bool,
-    /// Le uscite dei nodi di cui fare la miniatura (al più 64).
+    /// The outputs of the nodes to make a thumbnail of (at most 64).
     #[serde(default)]
     pub nodes: Vec<PreviewNode>,
     #[serde(default = "default_thumbnail")]
     pub thumbnail_size: u32,
-    /// I numeri di serie delle immagini che chi chiede ha già: se il gioco
-    /// non ne ha di più nuove non le rimanda.
+    /// The serial numbers of the images the requester already has: if the game
+    /// has no newer ones it does not send them again.
     #[serde(default)]
     pub have_frame: u64,
     #[serde(default)]
     pub have_thumbnails: u64,
-    /// Le miniature stavolta non servono (si aggiornano più di rado).
+    /// The thumbnails are not needed this time (they update less often).
     #[serde(default)]
     pub skip_thumbnails: bool,
 }
@@ -162,7 +162,7 @@ fn default_thumbnail() -> u32 {
     96
 }
 
-/// Un'immagine RGBA8 sRGB, righe dall'alto, in base64.
+/// An RGBA8 sRGB image, rows from the top, in base64.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct FrameData {
     pub width: u32,
@@ -173,18 +173,18 @@ pub struct FrameData {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PreviewReply {
-    /// Lo stato del materiale in anteprima.
+    /// The state of the material in preview.
     pub status: MaterialStatus,
-    /// L'immagine dello studio, se più nuova di `have_frame`.
+    /// The image of the studio, if newer than `have_frame`.
     #[serde(default)]
     pub frame: Option<FrameData>,
-    /// La griglia delle miniature (celle da sinistra a destra, dall'alto), se
-    /// più nuova di `have_thumbnails`.
+    /// The grid of thumbnails (cells from left to right, from the top), if
+    /// newer than `have_thumbnails`.
     #[serde(default)]
     pub thumbnails: Option<FrameData>,
     #[serde(default)]
     pub thumbnail_columns: u32,
-    /// Numeri di serie correnti (anche quando l'immagine non viene rimandata).
+    /// Current serial numbers (even when the image is not sent again).
     #[serde(default)]
     pub frame_serial: u64,
     #[serde(default)]
@@ -194,12 +194,12 @@ pub struct PreviewReply {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Assign {
     pub entity: u64,
-    /// Percorso nel Content (`.oxmat` o `.oxmatinst`); vuoto = toglie il materiale a grafo.
+    /// Path in the Content (`.oxmat` or `.oxmatinst`); empty = removes the graph material.
     pub material: String,
 }
 
-/// Base64 standard (con padding), senza dipendenze: serve solo alle immagini
-/// dell'anteprima.
+/// Standard Base64 (with padding), without dependencies: only needed for the
+/// preview images.
 pub mod base64 {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -216,7 +216,7 @@ pub mod base64 {
         out
     }
 
-    /// `None` se il testo non è base64 valido.
+    /// `None` if the text is not valid base64.
     pub fn decode(text: &str) -> Option<Vec<u8>> {
         let text = text.trim_end_matches('=').as_bytes();
         let mut out = Vec::with_capacity(text.len() * 3 / 4);

@@ -1,7 +1,7 @@
-//! I grafi in uso, compilati una volta e condivisi dalle entità: carica il
-//! `.oxanim` e i glTF da cui dipende, compila quando tutto è pronto e
-//! ricompila quando uno di loro cambia (ricarica a caldo). Finché la versione
-//! nuova non è pronta, o se ha errori, le entità tengono quella di prima.
+//! The graphs in use, compiled once and shared by entities: loads the
+//! `.oxanim` and the glTFs it depends on, compiles when everything is ready and
+//! recompiles when one of them changes (hot reload). Until the new version
+//! is ready, or if it has errors, entities keep the previous one.
 
 use crate::asset::AnimGraphAsset;
 use crate::compile::{CompiledGraph, Sources, compile, gltf_preview_def};
@@ -22,14 +22,14 @@ pub enum GraphStatus {
 }
 
 pub struct GraphEntry {
-    /// Il `.oxanim`; `None` per l'anteprima delle clip di un glTF.
+    /// The `.oxanim`; `None` for the preview of a glTF's clips.
     pub asset: Option<Handle<AnimGraphAsset>>,
     pub gltfs: Vec<(String, Handle<Gltf>)>,
     pub status: GraphStatus,
-    /// L'ultima versione compilata senza errori.
+    /// The last version compiled without errors.
     pub compiled: Option<Arc<CompiledGraph>>,
     pub dirty: bool,
-    /// Ultima richiesta (frame): le voci non usate da un po' si possono togliere.
+    /// Last request (frame): entries not used for a while can be removed.
     pub last_used: u64,
 }
 
@@ -49,7 +49,7 @@ pub struct AnimGraphLibrary {
     frame: u64,
 }
 
-/// Chi usa un percorso lo chiede qui: la prima volta parte il caricamento.
+/// Whoever uses a path asks for it here: the first time loading starts.
 #[derive(Resource, Default)]
 pub struct GraphRequests(pub Vec<String>);
 
@@ -62,7 +62,7 @@ impl AnimGraphLibrary {
         self.entries.get(key)?.compiled.clone()
     }
 
-    /// Forza una ricompilazione (per esempio dopo il salvataggio dall'editor).
+    /// Forces a recompilation (for example after saving from the editor).
     pub fn invalidate(&mut self, key: &str) {
         if let Some(entry) = self.entries.get_mut(key) {
             entry.dirty = true;
@@ -74,7 +74,7 @@ pub fn is_graph_path(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(&format!(".{GRAPH_EXTENSION}"))
 }
 
-/// Carica, compila e ricompila i grafi richiesti.
+/// Loads, compiles and recompiles the requested graphs.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_library(
     mut library: ResMut<AnimGraphLibrary>,
@@ -98,7 +98,7 @@ pub fn drive_library(
         });
         entry.last_used = frame;
     }
-    // Ricarica a caldo: il file o uno dei glTF è cambiato.
+    // Hot reload: the file or one of the glTFs changed.
     for event in graph_events.read() {
         if let AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id } = event {
             for entry in library.entries.values_mut() {
@@ -120,7 +120,7 @@ pub fn drive_library(
 
     let mut generation = library.generation;
     for (key, entry) in library.entries.iter_mut().filter(|(_, e)| e.dirty) {
-        // 1. La definizione.
+        // 1. The definition.
         let def: AnimGraphDef = match &entry.asset {
             Some(handle) => match server.load_state(handle) {
                 LoadState::Failed(err) => {
@@ -162,7 +162,7 @@ pub fn drive_library(
             entry.dirty = false;
             continue;
         }
-        // 2. I glTF da cui dipende.
+        // 2. The glTFs it depends on.
         let deps = def.dependencies();
         for dep in &deps {
             if !entry.gltfs.iter().any(|(p, _)| p == dep) {
@@ -187,7 +187,7 @@ pub fn drive_library(
         if waiting {
             continue;
         }
-        // 3. Compilazione.
+        // 3. Compilation.
         let sources = Sources { gltfs: entry.gltfs.iter().filter_map(|(p, h)| Some((p.clone(), gltfs.get(h)?))).collect(), nodes: &nodes };
         generation += 1;
         match compile(key, &def, &sources, &mut clips, &mut graphs, generation) {

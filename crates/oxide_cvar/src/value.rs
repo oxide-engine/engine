@@ -1,22 +1,22 @@
-//! Tipi dei valori delle console variables e conversione da e verso testo.
+//! Types of console variable values and conversion from and to text.
 //!
-//! Tutti i valori passano come testo (riga di comando, file, console, JSON
-//! della control API): qui si decide quale testo è valido per ogni tipo e come
-//! lo si scrive in un campo riflesso.
+//! All values pass as text (command line, file, console, JSON
+//! of the control API): here it is decided which text is valid for each type and how
+//! it is written into a reflected field.
 
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant, EnumInfo, VariantInfo};
 use bevy::reflect::{PartialReflect, ReflectRef, TypeInfo};
 use serde::Serialize;
 use std::fmt;
 
-/// Il tipo di una console variable, ricavato dal tipo del campo.
+/// The type of a console variable, derived from the field's type.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CvarKind {
     Bool,
     Int { primitive: IntType },
     Float { double: bool },
-    /// Enum con sole varianti senza dati: il valore è il nome della variante.
+    /// Enum with only variants without data: the value is the variant's name.
     Enum { variants: Vec<&'static str> },
     String,
 }
@@ -53,7 +53,7 @@ impl IntType {
     }
 }
 
-/// Valore già convertito dal testo e controllato.
+/// Value already converted from text and checked.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CvarValue {
     Bool(bool),
@@ -76,8 +76,8 @@ impl fmt::Display for CvarValue {
 }
 
 impl CvarKind {
-    /// Il tipo di un campo, se è uno di quelli che una console variable sa
-    /// gestire. Le struct annidate le gestisce chi registra, scendendo nei campi.
+    /// The type of a field, if it is one that a console variable can
+    /// handle. Nested structs are handled by whoever registers, descending into the fields.
     pub fn of(info: &TypeInfo) -> Option<Self> {
         macro_rules! int {
             ($($ty:ty => $variant:ident),*) => {
@@ -104,7 +104,7 @@ impl CvarKind {
         None
     }
 
-    /// Nome breve del tipo, per l'aiuto e gli errori.
+    /// Short name of the type, for help and errors.
     pub fn label(&self) -> &'static str {
         match self {
             Self::Bool => "bool",
@@ -115,8 +115,8 @@ impl CvarKind {
         }
     }
 
-    /// Converte il testo in un valore di questo tipo. Spazi ai lati e
-    /// maiuscole non contano (tranne per le stringhe, che restano com'erano).
+    /// Converts text into a value of this type. Spaces at the sides and
+    /// letter case do not matter (except for strings, which stay as they were).
     pub fn parse(&self, text: &str) -> Result<CvarValue, String> {
         let trimmed = text.trim();
         match self {
@@ -140,7 +140,7 @@ impl CvarKind {
                 }
                 Ok(CvarValue::Float(value))
             }
-            // Il nome della variante o la sua posizione (`sg.shadows 0` = Low).
+            // The variant's name or its position (`sg.shadows 0` = Low).
             Self::Enum { variants } => variants
                 .iter()
                 .find(|name| name.eq_ignore_ascii_case(trimmed))
@@ -151,7 +151,7 @@ impl CvarKind {
         }
     }
 
-    /// Legge il valore attuale di un campo di questo tipo.
+    /// Reads the current value of a field of this type.
     pub fn read(&self, field: &dyn PartialReflect) -> Option<CvarValue> {
         macro_rules! int {
             ($($ty:ty),*) => {
@@ -179,7 +179,7 @@ impl CvarKind {
         }
     }
 
-    /// Scrive un valore (già passato da [`Self::parse`]) in un campo di questo tipo.
+    /// Writes a value (already passed through [`Self::parse`]) into a field of this type.
     pub fn write(&self, field: &mut dyn PartialReflect, value: &CvarValue) -> Result<(), String> {
         macro_rules! int {
             ($number:expr, $($ty:ty),*) => {
@@ -226,7 +226,7 @@ impl CvarKind {
     }
 }
 
-/// I nomi delle varianti, se l'enum le ha tutte senza dati.
+/// The names of the variants, if the enum has them all without data.
 fn unit_variants(info: &EnumInfo) -> Option<Vec<&'static str>> {
     info.iter()
         .map(|variant| match variant {
@@ -236,8 +236,8 @@ fn unit_variants(info: &EnumInfo) -> Option<Vec<&'static str>> {
         .collect()
 }
 
-/// Limiti di un valore numerico: `#[reflect(@CvarRange::new(0.0, 4.0))]`.
-/// Un valore fuori dai limiti viene portato al limite, con un avviso.
+/// Limits of a numeric value: `#[reflect(@CvarRange::new(0.0, 4.0))]`.
+/// A value out of bounds is brought to the limit, with a warning.
 #[derive(bevy::reflect::Reflect, Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct CvarRange {
     pub min: f64,
@@ -249,7 +249,7 @@ impl CvarRange {
         Self { min, max }
     }
 
-    /// Il valore dentro i limiti, e se è stato cambiato.
+    /// The value within the limits, and whether it was changed.
     pub fn clamp(&self, value: CvarValue) -> (CvarValue, bool) {
         match value {
             CvarValue::Int(number) => {

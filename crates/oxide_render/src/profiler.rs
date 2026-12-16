@@ -1,17 +1,17 @@
-//! Profiler, lato renderer: tempi GPU per passata, tempi di CPU del mondo di
-//! render, memoria della GPU e contatori di Facet.
+//! Profiler, renderer side: GPU times per pass, CPU times of the render
+//! world, GPU memory and Facet counters.
 //!
-//! I tempi GPU vengono dai diagnostici di render di Bevy
-//! (`RenderDiagnosticsPlugin`): ogni passata che apre uno span
-//! (`diagnostics.pass_span` / `time_span`) ha una timestamp query prima e
-//! dopo. Bevy li registra per le sue passate (shadow, opache, trasparenti,
-//! post-processing…); Facet, Patina e VFX aprono i loro. Qui si raccolgono in
-//! [`GpuTimings`], nel mondo principale, che `oxide_runtime` espone via BRP
-//! (`oxide.profiler.*`) all'editor.
+//! The GPU times come from Bevy's render diagnostics
+//! (`RenderDiagnosticsPlugin`): each pass that opens a span
+//! (`diagnostics.pass_span` / `time_span`) has a timestamp query before and
+//! after. Bevy registers them for its passes (shadow, opaque, transparent,
+//! post-processing…); Facet, Patina and VFX open their own. Here they are collected in
+//! [`GpuTimings`], in the main world, which `oxide_runtime` exposes via BRP
+//! (`oxide.profiler.*`) to the editor.
 //!
-//! Il mondo di render gira un frame dietro a quello principale e su un altro
-//! thread: le sue misure passano per [`RenderProfileShared`], una copia per
-//! mondo dello stesso `Arc`.
+//! The render world runs a frame behind the main one and on another
+//! thread: its measurements go through [`RenderProfileShared`], a copy per
+//! world of the same `Arc`.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,9 +24,9 @@ use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use oxide_protocol::profiler::{MemoryGroup, PassTiming};
 
-/// Accende le timestamp query delle passate (una volta sola, chiunque la
-/// chiami). Con `log`, anche la stampa dei diagnostici nel log una volta al
-/// secondo (`--oxide-timing`).
+/// Turns on the timestamp queries of the passes (just once, whoever
+/// calls it). With `log`, also prints the diagnostics to the log once a
+/// second (`--oxide-timing`).
 pub fn enable_gpu_timings(app: &mut App, log: bool) {
     if !app.is_plugin_added::<bevy::render::diagnostic::RenderDiagnosticsPlugin>() {
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin);
@@ -36,15 +36,15 @@ pub fn enable_gpu_timings(app: &mut App, log: bool) {
     }
 }
 
-/// Le fasi del mondo di render misurate, nell'ordine.
+/// The measured phases of the render world, in order.
 pub const RENDER_PHASES: [&str; 5] = ["Extract commands & views", "Queue", "Prepare", "Render graph", "Cleanup"];
 
-/// Le misure del mondo di render, lette dal mondo principale.
+/// The measurements of the render world, read from the main world.
 #[derive(Debug, Clone, Default)]
 pub struct RenderProfileData {
-    /// Millisecondi di ogni fase di [`RENDER_PHASES`] nell'ultimo frame.
+    /// Milliseconds of each phase of [`RENDER_PHASES`] in the last frame.
     pub phases: [f32; 5],
-    /// Frame del mondo di render misurati (cresce a ogni frame).
+    /// Frames of the render world measured (grows on every frame).
     pub frames: u64,
     pub vram_allocated: Option<u64>,
     pub vram_reserved: Option<u64>,
@@ -64,27 +64,27 @@ impl RenderProfileShared {
     }
 }
 
-/// I tempi delle passate GPU, nel mondo principale: l'ultimo valore e la
-/// media dei diagnostici di Bevy.
+/// The times of the GPU passes, in the main world: the last value and the
+/// average of Bevy's diagnostics.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct GpuTimings {
-    /// Dalla più costosa (GPU, altrimenti CPU).
+    /// From the most expensive (GPU, otherwise CPU).
     pub passes: Vec<PassTiming>,
-    /// Le stesse passate con il valore dell'ultimo frame (per la cattura).
+    /// The same passes with the value of the last frame (for the capture).
     pub last: Vec<PassTiming>,
-    /// Somma delle passate di primo livello (media), ms.
+    /// Sum of the top-level passes (average), ms.
     pub total_ms: Option<f64>,
-    /// Somma delle passate di primo livello nell'ultimo frame, ms.
+    /// Sum of the top-level passes in the last frame, ms.
     pub last_total_ms: Option<f64>,
 }
 
-/// Raccoglie tempi GPU, fasi del render, memoria e contatori. `oxide_runtime`
-/// lo aggiunge quando il gioco gira nell'editor o con `--oxide-profiler`.
+/// Collects GPU times, render phases, memory and counters. `oxide_runtime`
+/// adds it when the game runs in the editor or with `--oxide-profiler`.
 pub struct RenderProfilerPlugin;
 
 impl Plugin for RenderProfilerPlugin {
     fn build(&self, app: &mut App) {
-        // Senza renderer (test, server) non c'è niente da misurare.
+        // Without a renderer (tests, server) there is nothing to measure.
         if app.get_sub_app(RenderApp).is_none() {
             return;
         }
@@ -111,12 +111,12 @@ impl Plugin for RenderProfilerPlugin {
     }
 }
 
-/// Gli istanti ai confini delle fasi del frame di render in corso.
+/// The instants at the boundaries of the phases of the render frame in progress.
 #[derive(Resource, Default)]
 struct RenderClock {
     marks: [Option<Instant>; 6],
-    /// Ultima lettura della VRAM (il report di wgpu elenca ogni allocazione:
-    /// una volta al secondo basta).
+    /// Last reading of the VRAM (wgpu's report lists every allocation:
+    /// once a second is enough).
     last_memory: Option<Instant>,
 }
 
@@ -168,8 +168,8 @@ fn publish(
     }
 }
 
-/// Byte stimati delle immagini caricate (asset e render target di Bevy):
-/// dimensioni, formato, mip e layer.
+/// Estimated bytes of the loaded images (Bevy assets and render targets):
+/// sizes, format, mips and layers.
 fn texture_memory(images: &RenderAssets<GpuImage>) -> (u32, u64) {
     let mut count = 0u32;
     let mut bytes = 0u64;
@@ -195,8 +195,8 @@ fn texture_bytes(descriptor: &bevy::render::render_resource::TextureDescriptor<'
     total * layers * samples
 }
 
-/// Il gruppo di un'allocazione dalla sua etichetta: i sottosistemi di Oxide
-/// danno nomi con il loro prefisso (`facet_…`, `patina_…`, `particle…`).
+/// The group of an allocation from its label: Oxide's subsystems
+/// give names with their prefix (`facet_…`, `patina_…`, `particle…`).
 pub fn allocation_group(name: &str) -> &'static str {
     let lower = name.to_ascii_lowercase();
     let starts = |prefixes: &[&str]| prefixes.iter().any(|p| lower.starts_with(p));
@@ -221,7 +221,7 @@ pub fn allocation_group(name: &str) -> &'static str {
     }
 }
 
-/// Le allocazioni sommate per gruppo, dal gruppo più grande.
+/// The allocations summed per group, from the largest group.
 pub fn group_allocations<'a>(allocations: impl Iterator<Item = (&'a str, u64)>) -> Vec<MemoryGroup> {
     let mut groups: Vec<MemoryGroup> = Vec::new();
     for (name, size) in allocations {
@@ -238,7 +238,7 @@ pub fn group_allocations<'a>(allocations: impl Iterator<Item = (&'a str, u64)>) 
     groups
 }
 
-/// Le passate dai diagnostici: `render/<span…>/elapsed_gpu` e `elapsed_cpu`.
+/// The passes from the diagnostics: `render/<span…>/elapsed_gpu` and `elapsed_cpu`.
 fn collect_gpu_timings(store: Res<DiagnosticsStore>, mut timings: ResMut<GpuTimings>) {
     let mut average: Vec<PassTiming> = Vec::new();
     let mut last: Vec<PassTiming> = Vec::new();
@@ -252,9 +252,9 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, mut timings: ResMut<GpuTimi
         } else {
             continue;
         };
-        // Una passata che non gira più (vista chiusa, effetto spento) tiene
-        // l'ultimo valore nei diagnostici: dopo un secondo senza misure si
-        // toglie.
+        // A pass that no longer runs (closed view, effect off) keeps
+        // its last value in the diagnostics: after a second without measurements it is
+        // removed.
         let fresh = diagnostic.measurement().is_some_and(|m| m.time.elapsed() < Duration::from_secs(1));
         if !fresh {
             continue;
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(texture_bytes(&descriptor), 64);
         descriptor.mip_level_count = 3; // 4x4 + 2x2 + 1x1
         assert_eq!(texture_bytes(&descriptor), (16 + 4 + 1) * 4);
-        descriptor.format = TextureFormat::Bc1RgbaUnorm; // blocchi 4x4 da 8 byte
+        descriptor.format = TextureFormat::Bc1RgbaUnorm; // 4x4 blocks of 8 bytes
         descriptor.mip_level_count = 1;
         assert_eq!(texture_bytes(&descriptor), 8);
     }

@@ -1,4 +1,4 @@
-//! Vegetazione: dove crescono le piante, il pennello che le mette e le toglie.
+//! Vegetation: where plants grow, the brush that places and removes them.
 
 use super::brush::{Brush, hash};
 use super::data::{PaintedPlant, Plants, Scale, TerrainData};
@@ -8,17 +8,17 @@ use oxide_axes::{UP, over_ground};
 use oxide_protocol::terrain::{FoliageType, TerrainDef};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Lato, in metri, dei blocchi in cui si raccolgono le piante.
+/// Side, in metres, of the blocks in which plants are gathered.
 pub const CELL: f32 = 32.0;
-/// Piante di un tipo distribuite da sole attorno alla camera, al massimo: con
-/// più densità si vedono meno lontano.
+/// Plants of a type spread on their own around the camera, at most: with
+/// more density they are seen less far.
 const BUDGET: f32 = 250_000.0;
 
 pub fn cell_of(local: Vec2) -> IVec2 {
     (local / CELL).floor().as_ivec2()
 }
 
-/// Un numero in [0, 1) ripetibile.
+/// A repeatable number in [0, 1).
 fn unit(a: u32, b: u32) -> f32 {
     (hash(a, b) >> 8) as f32 / (1u32 << 24) as f32
 }
@@ -27,7 +27,7 @@ fn bits(p: Vec2) -> (u32, u32) {
     (p.x.to_bits(), p.y.to_bits())
 }
 
-/// Pendenza e quota vanno bene alla pianta?
+/// Do slope and height suit the plant?
 pub fn allowed(data: &TerrainData, scale: &Scale, kind: &FoliageType, local: Vec2) -> bool {
     let grid = scale.to_grid(local);
     let (Some(height), Some(normal)) = (data.height_at(scale, grid), data.normal_at(scale, grid)) else { return false };
@@ -36,7 +36,7 @@ pub fn allowed(data: &TerrainData, scale: &Scale, kind: &FoliageType, local: Vec
     within(slope, kind.slope) && within(height, kind.altitude)
 }
 
-/// Una pianta nuova in un punto, con scala e rotazione a caso.
+/// A new plant at a point, with random scale and rotation.
 fn seedling(kind: &FoliageType, position: Vec2, seed: u32) -> PaintedPlant {
     let (x, y) = bits(position);
     let t = unit(x ^ seed, y.wrapping_add(1));
@@ -44,15 +44,15 @@ fn seedling(kind: &FoliageType, position: Vec2, seed: u32) -> PaintedPlant {
     PaintedPlant { position, scale: kind.scale[0] + (kind.scale[1] - kind.scale[0]) * t, yaw }
 }
 
-/// Le piante che crescono da sole in un blocco. Dipende solo dal terreno: ogni
-/// volta che la camera torna qui sono le stesse.
+/// The plants that grow on their own in a block. It depends only on the terrain: every
+/// time the camera comes back here they are the same.
 pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, cell: IVec2) -> Vec<PaintedPlant> {
     let kind = &def.foliage[index];
     let Some(layer) = def.layers.iter().position(|l| !kind.layer.is_empty() && l.name == kind.layer) else { return Vec::new() };
     if kind.density <= 0.0 {
         return Vec::new();
     }
-    // Una griglia storta: un posto per pianta, spostato a caso nel suo quadrato.
+    // A crooked grid: one spot per plant, randomly shifted inside its square.
     let side = (CELL / (100.0 / kind.density).sqrt()).round().clamp(1.0, 320.0) as u32;
     let step = CELL / side as f32;
     let seed = hash(index as u32 + 1, 77);
@@ -63,7 +63,7 @@ pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, c
         let place = Vec2::new((i % side) as f32, (i / side) as f32) + Vec2::new(unit(home, i * 3), unit(home, i * 3 + 1));
         let local = corner + place * step;
         let Some(weight) = data.weight_at(scale.to_grid(local), layer) else { continue };
-        // Dove il layer sfuma le piante si diradano.
+        // Where the layer fades, the plants thin out.
         if weight < kind.layer_threshold || unit(home, i * 3 + 2) > weight || !allowed(data, scale, kind, local) {
             continue;
         }
@@ -72,14 +72,14 @@ pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, c
     out
 }
 
-/// Fin dove si distribuiscono da sole le piante di un tipo.
+/// How far the plants of a type spread on their own.
 pub fn grow_distance(kind: &FoliageType) -> f32 {
     let limit = (BUDGET * 100.0 / (kind.density.max(1e-3) * std::f32::consts::PI)).sqrt();
     if kind.draw_distance > 0.0 { kind.draw_distance.min(limit) } else { limit }
 }
 
-/// La pianta nello spazio del terreno, e la distanza a cui sparisce: ognuna la
-/// sua, così il bosco non finisce su una linea.
+/// The plant in terrain space, and the distance at which it disappears: each one has
+/// its own, so the wood does not end on a line.
 pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &PaintedPlant, reach: f32) -> Option<(Affine3A, f32)> {
     let grid = scale.to_grid(plant.position);
     let height = data.height_at(scale, grid)?;
@@ -91,7 +91,7 @@ pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &
     Some((Affine3A::from_scale_rotation_translation(Vec3::splat(plant.scale), rotation, position), distance))
 }
 
-/// Una pennellata di vegetazione: ciò che ha aggiunto e tolto finora.
+/// A vegetation stroke: what it has added and removed so far.
 #[derive(Default)]
 pub struct PlantStroke {
     edits: BTreeMap<String, (Vec<PaintedPlant>, Vec<PaintedPlant>)>,
@@ -99,7 +99,7 @@ pub struct PlantStroke {
 }
 
 impl PlantStroke {
-    /// Un passaggio. `dt` è il tempo dall'ultimo, in secondi.
+    /// One pass. `dt` is the time since the last one, in seconds.
     #[allow(clippy::too_many_arguments)]
     pub fn dab(
         &mut self,
@@ -129,7 +129,7 @@ impl PlantStroke {
                     !hit
                 });
                 changed |= !gone.is_empty();
-                // Ciò che questa stessa pennellata aveva messo non si ricorda.
+                // What this very stroke had placed is not remembered.
                 let gone_bits: HashSet<_> = gone.iter().map(|p| bits(p.position)).collect();
                 let mine: HashSet<_> = added.iter().map(|p| bits(p.position)).collect();
                 added.retain(|p| !gone_bits.contains(&bits(p.position)));
@@ -144,7 +144,7 @@ impl PlantStroke {
         Dirty { plants: changed, ..Default::default() }
     }
 
-    /// La modifica da registrare per l'annulla.
+    /// The edit to record for undo.
     pub fn finish(self) -> Edit {
         let plants = self
             .edits
@@ -156,7 +156,7 @@ impl PlantStroke {
     }
 }
 
-/// Piante nuove sotto il pennello, finché la densità è quella del tipo.
+/// New plants under the brush, while the density is that of the type.
 #[allow(clippy::too_many_arguments)]
 fn scatter(
     plants: &Plants,
@@ -173,7 +173,7 @@ fn scatter(
     }
     let area = std::f32::consts::PI * brush.radius * brush.radius;
     let target = (area / 100.0 * kind.density * brush.strength).max(1.0);
-    // Distanza minima tra due piante dello stesso tipo: non si ammucchiano.
+    // Minimum distance between two plants of the same type: they do not pile up.
     let spacing = (100.0 / kind.density).sqrt() * 0.6;
     let cell = |p: Vec2| (p / spacing).floor().as_ivec2();
     let mut near: HashMap<IVec2, Vec<Vec2>> = HashMap::new();
@@ -185,7 +185,7 @@ fn scatter(
             present += (distance < brush.radius) as u32 as f32;
         }
     }
-    // Il pennello si riempie in circa un terzo di secondo.
+    // The brush fills up in about a third of a second.
     let wanted = ((target - present).max(0.0).min((target * dt * 3.0).max(1.0)).ceil() as u32).min(4096);
     let mut out = Vec::new();
     let (cx, cy) = bits(center);
@@ -234,7 +234,7 @@ mod tests {
         assert!((plants.len() as f32 - expected).abs() < expected * 0.1, "{}", plants.len());
         assert_eq!(plants, grow(&data, &scale, &def, 0, IVec2::ZERO));
         assert_ne!(plants, grow(&data, &scale, &def, 0, IVec2::new(1, 0)));
-        // Fuori dal terreno niente.
+        // Nothing outside the terrain.
         assert!(grow(&data, &scale, &def, 0, IVec2::splat(40)).is_empty());
     }
 

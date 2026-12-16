@@ -1,17 +1,17 @@
-//! Diagnostica sul campo: log su file e report dei panic.
+//! Field diagnostics: log to file and panic reports.
 //!
-//! Un gioco distribuito non ha console (vedi `oxide_build::package`), quindi
-//! stderr non lo legge nessuno. Qui ogni gioco Oxide, oltre a stderr:
+//! A shipped game has no console (see `oxide_build::package`), so
+//! nobody reads stderr. Here every Oxide game, besides stderr:
 //!
-//! - scrive il log in `%LOCALAPPDATA%\<titolo>\logs\game.log`; il log
-//!   dell'avvio precedente resta in `game.prev.log`;
-//! - a ogni panic scrive `crash-AAAAMMGG-hhmmss.txt` nella stessa cartella,
-//!   con messaggio, posizione, thread e backtrace, e lo segnala con una
-//!   finestra di dialogo (solo quando il gioco gira da solo, non nell'editor).
+//! - writes the log to `%LOCALAPPDATA%\<title>\logs\game.log`; the log
+//!   of the previous start stays in `game.prev.log`;
+//! - on every panic writes `crash-YYYYMMDD-hhmmss.txt` in the same folder,
+//!   with message, location, thread and backtrace, and reports it with a
+//!   dialog box (only when the game runs on its own, not in the editor).
 //!
-//! `OXIDE_LOG_DIR` sostituisce la cartella, utile nei test.
-//! `OXIDE_DEBUG_PANIC=1` provoca un panic al primo frame, per verificare il
-//! report su un eseguibile già impacchettato.
+//! `OXIDE_LOG_DIR` replaces the folder, useful in tests.
+//! `OXIDE_DEBUG_PANIC=1` causes a panic at the first frame, to check the
+//! report on an executable that is already packaged.
 
 use std::fmt::Write as _;
 use std::fs::File;
@@ -26,8 +26,8 @@ use bevy::prelude::*;
 const LOG_FILE: &str = "game.log";
 const PREV_LOG_FILE: &str = "game.prev.log";
 
-/// Stato globale: `LogPlugin::custom_layer` è un puntatore a funzione, quindi
-/// non può catturare nulla e il file deve vivere in una statica.
+/// Global state: `LogPlugin::custom_layer` is a function pointer, so
+/// it cannot capture anything and the file must live in a static.
 struct State {
     dir: PathBuf,
     log: Mutex<File>,
@@ -37,10 +37,10 @@ struct State {
 
 static STATE: OnceLock<State> = OnceLock::new();
 
-/// Prepara cartella, file di log e hook dei panic. Va chiamata prima che
-/// `LogPlugin` costruisca il subscriber. Le chiamate successive non fanno
-/// nulla. Un errore (cartella non scrivibile) non blocca il gioco: resta
-/// solo stderr.
+/// Prepares folder, log file and panic hooks. It must be called before
+/// `LogPlugin` builds the subscriber. Later calls do
+/// nothing. An error (folder not writable) does not block the game: only
+/// stderr remains.
 pub(crate) fn init(title: &str, hosted: bool) {
     if STATE.get().is_some() {
         return;
@@ -53,13 +53,13 @@ pub(crate) fn init(title: &str, hosted: bool) {
     }
 }
 
-/// Cartella dei dati per utente del gioco: `%LOCALAPPDATA%\<titolo>`
-/// (senza `LOCALAPPDATA`, la cartella corrente).
+/// Per-user data folder of the game: `%LOCALAPPDATA%\<title>`
+/// (without `LOCALAPPDATA`, the current folder).
 pub fn user_data_dir(title: &str) -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), |base| PathBuf::from(base).join(sanitize(title)))
 }
 
-/// Cartella dei log per questo gioco, se ricavabile.
+/// Log folder for this game, if it can be derived.
 pub fn log_dir(title: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OXIDE_LOG_DIR") {
         return Some(PathBuf::from(dir));
@@ -68,18 +68,18 @@ pub fn log_dir(title: &str) -> Option<PathBuf> {
     Some(PathBuf::from(base).join(sanitize(title)).join("logs"))
 }
 
-/// Il percorso del log corrente, se il log su file è attivo.
+/// The path of the current log, if file logging is active.
 pub fn log_file_path() -> Option<PathBuf> {
     STATE.get().map(|state| state.dir.join(LOG_FILE))
 }
 
-/// Toglie dal titolo i caratteri che Windows non accetta nei nomi di cartella.
+/// Removes from the title the characters Windows does not accept in folder names.
 fn sanitize(title: &str) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c })
         .collect();
-    // Windows rifiuta anche nomi che finiscono con punto o spazio.
+    // Windows also rejects names that end with a dot or a space.
     let cleaned = cleaned.trim().trim_end_matches('.').to_owned();
     if cleaned.is_empty() { "OxideGame".to_owned() } else { cleaned }
 }
@@ -88,8 +88,8 @@ fn open_log(dir: &Path) -> io::Result<File> {
     std::fs::create_dir_all(dir)?;
     let current = dir.join(LOG_FILE);
     if current.exists() {
-        // Se il file è aperto da un'altra istanza la rotazione fallisce:
-        // in quel caso si scrive in un file a parte invece di mescolare le righe.
+        // If the file is open in another instance the rotation fails:
+        // in that case write to a separate file instead of mixing the lines.
         let _ = std::fs::remove_file(dir.join(PREV_LOG_FILE));
         if std::fs::rename(&current, dir.join(PREV_LOG_FILE)).is_err() {
             return File::create(dir.join(format!("game-{}.log", std::process::id())));
@@ -98,8 +98,8 @@ fn open_log(dir: &Path) -> io::Result<File> {
     File::create(current)
 }
 
-/// Il layer che `LogPlugin` aggiunge al subscriber. Il filtro di Bevy vale
-/// anche per lui, quindi il file riceve gli stessi eventi di stderr.
+/// The layer that `LogPlugin` adds to the subscriber. Bevy's filter applies
+/// to it too, so the file receives the same events as stderr.
 pub(crate) fn file_layer(_app: &mut App) -> Option<BoxedLayer> {
     STATE.get()?;
     let layer = bevy::log::tracing_subscriber::fmt::layer()
@@ -109,9 +109,9 @@ pub(crate) fn file_layer(_app: &mut App) -> Option<BoxedLayer> {
     Some(layer.boxed())
 }
 
-/// Scrive sul file condiviso. Il formatter produce una riga intera per
-/// chiamata, quindi un lock per scrittura basta a non spezzare le righe.
-/// Il file non ha buffer: dopo un crash il log è completo.
+/// Writes to the shared file. The formatter produces a whole line per
+/// call, so one lock per write is enough not to split the lines.
+/// The file has no buffer: after a crash the log is complete.
 struct LogWriter;
 
 impl Write for LogWriter {
@@ -137,8 +137,8 @@ fn install_panic_hook() {
             let report = panic_report(&state.title, info, &std::backtrace::Backtrace::force_capture());
             let path = state.dir.join(format!("crash-{}.txt", local_timestamp()));
             let written = std::fs::write(&path, &report).is_ok();
-            // Anche nel log, così chi legge solo quello vede il crash. try_lock:
-            // il panic potrebbe essere avvenuto mentre il lock era già preso.
+            // Also in the log, so whoever reads only that sees the crash. try_lock:
+            // the panic may have happened while the lock was already taken.
             if let Ok(mut file) = state.log.try_lock() {
                 let _ = writeln!(file, "PANIC — report in {}\n{report}", path.display());
             }
@@ -155,7 +155,7 @@ fn install_panic_hook() {
     }));
 }
 
-/// Il testo del report: pensato per essere allegato a una segnalazione.
+/// The text of the report: meant to be attached to a bug report.
 fn panic_report(
     title: &str,
     info: &std::panic::PanicHookInfo<'_>,
@@ -184,9 +184,9 @@ fn panic_report(
     let _ = writeln!(out, "Location:    {location}");
     let _ = writeln!(out, "Message:     {message}");
     let _ = writeln!(out);
-    // Il .pdb non si distribuisce, quindi sul campo std non risolve i nomi.
-    // Modulo e offset invece bastano per risolverli dopo, con il .pdb
-    // conservato al packaging (WinDbg: `ln OxideSandbox+0x1234`).
+    // The .pdb is not shipped, so in the field std does not resolve names.
+    // Module and offset are enough to resolve them later, with the .pdb
+    // kept at packaging (WinDbg: `ln OxideSandbox+0x1234`).
     let _ = writeln!(out, "Stack (module+offset, resolve it with the .pdb of the same build):");
     for (i, frame) in raw_frames().iter().enumerate() {
         let _ = writeln!(out, "  {i:>2}: {frame}");
@@ -198,7 +198,7 @@ fn panic_report(
     out
 }
 
-/// Indirizzi di ritorno dello stack corrente, come `modulo+0xoffset`.
+/// Return addresses of the current stack, as `module+0xoffset`.
 fn raw_frames() -> Vec<String> {
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
@@ -209,14 +209,14 @@ fn raw_frames() -> Vec<String> {
     use windows::core::PCWSTR;
 
     let mut ips = [std::ptr::null_mut(); 62];
-    // SAFETY: il buffer è valido e la sua lunghezza è quella passata.
+    // SAFETY: the buffer is valid and its length is the one passed.
     let count = unsafe { RtlCaptureStackBackTrace(0, &mut ips, None) } as usize;
     ips[..count]
         .iter()
         .map(|&ip| {
             let mut module = HMODULE::default();
-            // SAFETY: con FROM_ADDRESS il "nome" è un indirizzo qualsiasi del
-            // modulo; UNCHANGED_REFCOUNT evita di dover chiamare FreeLibrary.
+            // SAFETY: with FROM_ADDRESS the "name" is any address of the
+            // module; UNCHANGED_REFCOUNT avoids having to call FreeLibrary.
             let found = unsafe {
                 GetModuleHandleExW(
                     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -228,7 +228,7 @@ fn raw_frames() -> Vec<String> {
                 return format!("{ip:p}");
             }
             let mut buf = [0u16; 260];
-            // SAFETY: modulo valido appena ottenuto, buffer della lunghezza passata.
+            // SAFETY: valid module just obtained, buffer of the length passed.
             let len = unsafe { GetModuleFileNameW(Some(module), &mut buf) } as usize;
             let path = String::from_utf16_lossy(&buf[..len]);
             let name = path.rsplit('\\').next().unwrap_or(&path).to_owned();
@@ -238,7 +238,7 @@ fn raw_frames() -> Vec<String> {
 }
 
 fn local_timestamp() -> String {
-    // SAFETY: GetLocalTime non ha precondizioni.
+    // SAFETY: GetLocalTime has no preconditions.
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     format!(
         "{:04}{:02}{:02}-{:02}{:02}{:02}",
@@ -249,13 +249,13 @@ fn local_timestamp() -> String {
 fn show_error(title: &str, text: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW};
     use windows::core::HSTRING;
-    // SAFETY: stringhe valide per tutta la chiamata, nessuna finestra padre.
+    // SAFETY: strings valid for the whole call, no parent window.
     unsafe {
         MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(title), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
     }
 }
 
-/// Aggiunge il panic di prova quando `OXIDE_DEBUG_PANIC` è impostata.
+/// Adds the test panic when `OXIDE_DEBUG_PANIC` is set.
 pub(crate) struct DebugPanicPlugin;
 
 impl Plugin for DebugPanicPlugin {
@@ -276,7 +276,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sanitize_toglie_caratteri_vietati() {
+    fn sanitize_removes_forbidden_characters() {
         assert_eq!(sanitize("Oxide Sandbox"), "Oxide Sandbox");
         assert_eq!(sanitize("A/B:C?"), "A_B_C_");
         assert_eq!(sanitize("  fine. "), "fine");
@@ -284,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn rotazione_del_log() {
+    fn log_rotation() {
         let dir = std::env::temp_dir().join(format!("oxide-log-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         drop(open_log(&dir).unwrap());
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn timestamp_ha_il_formato_atteso() {
+    fn timestamp_has_the_expected_format() {
         let t = local_timestamp();
         assert_eq!(t.len(), 15);
         assert_eq!(&t[8..9], "-");

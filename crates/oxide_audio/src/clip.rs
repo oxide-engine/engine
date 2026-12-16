@@ -1,9 +1,9 @@
-//! Le clip audio: `.ogg`, `.wav`, `.flac`, `.mp3` del Content.
+//! Audio clips: `.ogg`, `.wav`, `.flac`, `.mp3` of the Content.
 //!
-//! Il loader gira nei thread degli asset di Bevy: i suoni brevi si decodificano
-//! lì una volta per tutte (poi suonarli costa solo copiare un `Arc`), quelli
-//! lunghi (musica) restano compressi in memoria e si decodificano in streaming
-//! nel thread di decodifica di kira mentre suonano.
+//! The loader runs in Bevy's asset threads: short sounds are decoded
+//! there once and for all (then playing them only costs copying an `Arc`), long
+//! ones (music) stay compressed in memory and are decoded in streaming
+//! in kira's decoding thread while they play.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -17,10 +17,10 @@ use kira::sound::static_sound::StaticSoundData;
 use kira::sound::streaming::StreamingSoundData;
 use oxide_protocol::wave::{Cues, Marker, WaveEdit};
 
-/// Oltre questa dimensione (compressa) la clip suona in streaming.
+/// Above this (compressed) size the clip plays in streaming.
 pub const STREAM_ABOVE_BYTES: usize = 1 << 20;
 
-/// Estensioni delle clip (le stesse di `AssetKind::Audio`).
+/// Extensions of the clips (the same as `AssetKind::Audio`).
 pub const EXTENSIONS: &[&str] = &["ogg", "wav", "flac", "mp3"];
 
 #[derive(Asset, TypePath, Clone)]
@@ -71,7 +71,7 @@ impl AudioClip {
         }
     }
 
-    /// Decodifica una clip da memoria (lo stesso lavoro del loader).
+    /// Decodes a clip from memory (the same work as the loader).
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, FromFileError> {
         let bytes: Arc<[u8]> = bytes.into();
         if bytes.len() > STREAM_ABOVE_BYTES {
@@ -83,7 +83,7 @@ impl AudioClip {
         }
     }
 
-    /// Una clip generata (test, suoni procedurali): campioni stereo.
+    /// A generated clip (tests, procedural sounds): stereo samples.
     pub fn from_frames(sample_rate: u32, frames: Vec<kira::Frame>) -> Self {
         let data = StaticSoundData {
             sample_rate,
@@ -142,8 +142,8 @@ impl AssetLoader for AudioClipLoader {
     }
 }
 
-/// Un WAV PCM 16 bit stereo in memoria: per i test e per i suoni generati
-/// del template.
+/// A 16-bit stereo PCM WAV in memory: for tests and for the template's
+/// generated sounds.
 pub fn encode_wav(sample_rate: u32, frames: &[kira::Frame]) -> Vec<u8> {
     let data_len = (frames.len() * 4) as u32;
     let mut out = Vec::with_capacity(44 + data_len as usize);
@@ -152,7 +152,7 @@ pub fn encode_wav(sample_rate: u32, frames: &[kira::Frame]) -> Vec<u8> {
     out.extend_from_slice(b"WAVEfmt ");
     out.extend_from_slice(&16u32.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes()); // PCM
-    out.extend_from_slice(&2u16.to_le_bytes()); // canali
+    out.extend_from_slice(&2u16.to_le_bytes()); // channels
     out.extend_from_slice(&sample_rate.to_le_bytes());
     out.extend_from_slice(&(sample_rate * 4).to_le_bytes());
     out.extend_from_slice(&4u16.to_le_bytes());

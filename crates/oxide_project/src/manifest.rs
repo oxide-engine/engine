@@ -1,7 +1,7 @@
-//! Manifest dei processati: dal percorso logico al blob che lo contiene.
+//! Manifest of the processed assets: from the logical path to the blob that holds it.
 //!
-//! È l'unica cosa che il runtime legge del database. In sviluppo i blob sono
-//! file in `.oxide/imported/`; nel pacchetto sono intervalli dentro l'archivio.
+//! It is the only part of the database the runtime reads. In development the
+//! blobs are files in `.oxide/imported/`; in the package they are ranges inside the archive.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -17,17 +17,17 @@ pub const MANIFEST_VERSION: u32 = 1;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
     pub version: u32,
-    /// Chiave: percorso logico con cui il gioco chiede l'asset. Per i glTF è
-    /// quello della sorgente; le texture referenziate cambiano estensione in
-    /// `.ktx2` perché il glTF processato punta lì.
+    /// Key: the logical path the game asks the asset by. For glTF it is the
+    /// source's; the referenced textures change their extension to `.ktx2`
+    /// because the processed glTF points there.
     pub entries: BTreeMap<ContentPath, ManifestEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ManifestEntry {
-    /// Sorgente da cui deriva.
+    /// The source it comes from.
     pub source: AssetGuid,
-    /// Nome del blob nella cartella dei processati (hash del contenuto più estensione).
+    /// Name of the blob in the processed folder (content hash plus extension).
     pub blob: String,
     pub size: u64,
 }

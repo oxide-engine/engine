@@ -1,11 +1,11 @@
-//! Il visualizzatore dei glTF nel documento dell'asset: il gioco rende il
-//! modello da solo (`oxide.model.preview`) e l'immagine arriva in memoria
-//! condivisa. Trascinare col sinistro gira intorno al modello, col destro (o
-//! col centrale, o con Shift) lo sposta, la rotella avvicina; un doppio click
-//! torna alla vista di partenza.
+//! The glTF viewer in the asset document: the game renders the
+//! model by itself (`oxide.model.preview`) and the image arrives in shared
+//! memory. Dragging with the left button orbits around the model, with the right (or
+//! the middle, or with Shift) it pans it, the wheel zooms in; a double click
+//! returns to the starting view.
 //!
-//! Finché il documento si vede si chiede a intervalli; quando non si vede più
-//! ci si ferma, e il gioco smonta lo studio da sé.
+//! While the document is visible it is requested at intervals; when it is no longer visible
+//! it stops, and the game takes down the studio by itself.
 
 use crate::i18n::{tr, trf};
 use crate::session::Session;
@@ -19,19 +19,19 @@ use oxide_protocol::thumbnail::{ModelPreviewParams, ModelPreviewReply, methods};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Fra due richieste mentre la vista cambia, e da ferma.
+/// Between two requests while the view changes, and when still.
 const BUSY_INTERVAL: Duration = Duration::from_millis(14);
 const INTERVAL: Duration = Duration::from_millis(120);
-/// Dopo un gesto si chiede senza pause per questo tempo.
+/// After a gesture it is requested without pauses for this long.
 const BUSY_FOR: Duration = Duration::from_millis(600);
 const RETRY: Duration = Duration::from_millis(500);
-/// Se il documento non si disegna da questo tempo non si chiede più.
+/// If the document has not been drawn for this long it is no longer requested.
 const VISIBLE_FOR: Duration = Duration::from_millis(1500);
-/// Mentre si trascina un bordo non si rifà l'immagine a ogni pixel.
+/// While an edge is being dragged the image is not redone at every pixel.
 const RESIZE_INTERVAL: Duration = Duration::from_millis(200);
 const YAW: f32 = 35.;
 const PITCH: f32 = 20.;
-/// Il campo visivo verticale dello studio, in gradi (come nel gioco).
+/// The vertical field of view of the studio, in degrees (as in the game).
 const FOV: f32 = 30.;
 
 #[derive(Clone, Copy)]
@@ -44,19 +44,19 @@ pub struct ModelViewer {
     path: String,
     pub yaw: f32,
     pub pitch: f32,
-    /// Multiplo della distanza che inquadra tutto il modello.
+    /// Multiple of the distance that frames the whole model.
     pub zoom: f32,
-    /// Spostamento del punto guardato, in raggi del modello.
+    /// Offset of the looked-at point, in model radii.
     pub pan: [f32; 3],
     pub floor: bool,
     reload: u32,
     image: Option<Arc<RenderImage>>,
-    /// Immagini sostituite, da togliere dalla GPU al prossimo disegno.
+    /// Replaced images, to remove from the GPU at the next draw.
     stale: Vec<Arc<RenderImage>>,
     pub info: ModelPreviewReply,
     connected: bool,
     error: Option<String>,
-    /// Pixel del pannello, e quelli dell'immagine chiesta.
+    /// Pixels of the panel, and those of the requested image.
     wanted: [u32; 2],
     size: [u32; 2],
     resized: Option<Instant>,
@@ -67,7 +67,7 @@ pub struct ModelViewer {
     drag: Option<Drag>,
 }
 
-/// Chi ospita il visualizzatore (il pannello Preview del documento).
+/// Whoever hosts the viewer (the Preview panel of the document).
 pub trait ModelViewerHost: Sized + 'static {
     fn viewer(&mut self) -> &mut ModelViewer;
 }
@@ -103,7 +103,7 @@ impl ModelViewer {
         self.touch();
     }
 
-    /// Ricarica il modello (dopo un reimport).
+    /// Reloads the model (after a reimport).
     pub fn reload(&mut self) {
         self.reload += 1;
         self.touch();
@@ -119,13 +119,13 @@ impl ModelViewer {
         self.touch();
     }
 
-    /// Sposta il punto guardato seguendo il mouse.
+    /// Moves the looked-at point following the mouse.
     pub fn pan_by(&mut self, dx: f32, dy: f32) {
         let (yaw, pitch) = (self.yaw.to_radians(), self.pitch.to_radians());
         // The camera sits at (cos yaw, -sin yaw) around the point (`studio::orbit`).
         let right = [-yaw.sin(), -yaw.cos(), 0.];
         let up = [-yaw.cos() * pitch.sin(), yaw.sin() * pitch.sin(), pitch.cos()];
-        // Raggi per pixel alla distanza della camera (vedi `studio::fit_distance` nel gioco).
+        // Radii per pixel at the camera distance (see `studio::fit_distance` in the game).
         let half = (FOV * 0.5).to_radians();
         let scale = 2. * half.tan() * (1.04 / half.sin()) * self.zoom / (self.size[1].max(200) as f32);
         for axis in 0..3 {
@@ -140,7 +140,7 @@ impl ModelViewer {
     }
 }
 
-/// Il visualizzatore, grande quanto il pannello.
+/// The viewer, as big as the panel.
 pub fn view<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Context<T>) -> AnyElement {
     tick(host, window, cx);
     let viewer = host.viewer();
@@ -206,7 +206,7 @@ pub fn view<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Cont
         .bg(rgb(0x202125))
         .cursor(if viewer.drag.is_some() { CursorStyle::ClosedHand } else { CursorStyle::OpenHand })
         .child(
-            // Quanti pixel fisici ha il pannello: l'immagine si rende così.
+            // How many physical pixels the panel has: the image is rendered that way.
             canvas(
                 move |bounds, window, cx| {
                     let scale = window.scale_factor();
@@ -271,7 +271,7 @@ pub fn view<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Cont
         .into_any_element()
 }
 
-/// Metri leggibili: tre cifre significative.
+/// Readable meters: three significant digits.
 fn meters(value: f32) -> String {
     let value = value.abs();
     if value >= 100. {
@@ -296,7 +296,7 @@ fn thousands(value: u64) -> String {
     out
 }
 
-/// A ogni disegno: via le immagini vecchie e, se non c'è già, il giro delle richieste.
+/// At every draw: old images away and, if there is not one already, the request round.
 fn tick<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Context<T>) {
     let viewer = host.viewer();
     viewer.last_render = Instant::now();
@@ -319,7 +319,7 @@ fn tick<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Context<
                         .background_executor()
                         .spawn(async move {
                             let reply: ModelPreviewReply = serde_json::from_value(client.call(methods::MODEL_PREVIEW, Some(serde_json::to_value(&params)?))?)?;
-                            // Si copia solo un'immagine nuova; una che si sta riscrivendo si salta.
+                            // Only a new image is copied; one being rewritten is skipped.
                             let image = if !reply.shared.is_empty() && known != (reply.shared.clone(), reply.frame) {
                                 oxide_protocol::shared_image::read(&reply.shared).ok().flatten().and_then(|shared| {
                                     let pixels = image::RgbaImage::from_raw(shared.width, shared.height, shared.data)?;
@@ -353,7 +353,7 @@ fn next<T: ModelViewerHost>(host: &mut T, cx: &mut Context<T>) -> Step {
     let path = host.viewer().path.clone();
     let shown = crate::workspace::Workspace::global(cx).read(cx).shows_asset(&path);
     let viewer = host.viewer();
-    // Passati a un'altra scheda ci si ferma: si riparte al prossimo disegno.
+    // Moved on to another tab it stops: it restarts at the next draw.
     if !shown || viewer.last_render.elapsed() > VISIBLE_FOR {
         viewer.asking = false;
         if shown {
@@ -361,7 +361,7 @@ fn next<T: ModelViewerHost>(host: &mut T, cx: &mut Context<T>) -> Step {
         }
         return Step::Stop;
     }
-    // Un disegno ogni tanto: dice che il documento si vede ancora.
+    // A draw now and then: it says the document is still visible.
     if viewer.last_render.elapsed() > VISIBLE_FOR / 3 {
         cx.notify();
     }
@@ -394,7 +394,7 @@ fn next<T: ModelViewerHost>(host: &mut T, cx: &mut Context<T>) -> Step {
     Step::Ask(client, params, viewer.known.clone())
 }
 
-/// Quanto aspettare prima della prossima richiesta.
+/// How long to wait before the next request.
 fn receive<T: ModelViewerHost>(viewer: &mut ModelViewer, result: anyhow::Result<(ModelPreviewReply, Option<Arc<RenderImage>>)>, cx: &mut Context<T>) -> Duration {
     match result {
         Ok((reply, image)) => {

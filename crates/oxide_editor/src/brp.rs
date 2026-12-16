@@ -1,7 +1,7 @@
-//! Client del Bevy Remote Protocol (JSON-RPC su HTTP locale).
+//! Bevy Remote Protocol client (JSON-RPC over local HTTP).
 //!
-//! Le chiamate sono bloccanti: vanno fatte fuori dal thread dell'interfaccia
-//! (`cx.background_executor()`), mai dentro `render` o un listener.
+//! The calls are blocking: they must be made outside the interface thread
+//! (`cx.background_executor()`), never inside `render` or a listener.
 
 use anyhow::{Context as _, Result, bail};
 use oxide_protocol::editing;
@@ -20,46 +20,46 @@ pub const CHILD_OF: &str = "bevy_ecs::hierarchy::ChildOf";
 pub const EDITOR_ONLY: &str = "oxide_remote::editor::EditorOnly";
 /// The component that runs a Tarsia script on an entity.
 pub const TARSIA_SCRIPT: &str = "oxide_tarsia::bevy_runtime::TarsiaScript";
-/// La cartella dell'Outliner di un'entità (`oxide_runtime::folders`).
+/// The Outliner folder of an entity (`oxide_runtime::folders`).
 pub const EDITOR_FOLDER: &str = "oxide_runtime::folders::EditorFolder";
-/// I pezzi di un'istanza di asset (i nodi di un glTF): l'Outliner mostra l'istanza.
+/// The pieces of an asset instance (the nodes of a glTF): the Outliner shows the instance.
 pub const ASSET_PART: &str = "oxide_remote::editor::AssetPart";
 
 pub struct BrpClient {
     agent: ureq::Agent,
     url: String,
-    /// Ultimo tempo di frame del gioco, in ms: il gioco risponde al BRP una
-    /// volta per frame, quindi un gioco lento ha bisogno di più tempo.
+    /// Last frame time of the game, in ms: the game answers BRP once
+    /// per frame, so a slow game needs more time.
     frame_ms: std::sync::atomic::AtomicU32,
 }
 
-/// Il timeout di una chiamata: almeno 3 s, o 40 frame del gioco, al più 30 s.
+/// The timeout of a call: at least 3 s, or 40 game frames, at most 30 s.
 fn call_timeout(frame_ms: u32) -> Duration {
     Duration::from_millis((u64::from(frame_ms) * 40).clamp(3_000, 30_000))
 }
 
-/// Un'entità per l'outliner.
+/// An entity for the outliner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRow {
     pub id: u64,
     pub name: Option<String>,
     pub parent: Option<u64>,
-    /// I tipi riconosciuti fra i componenti dell'entità (per l'icona).
+    /// The recognized types among the components of the entity (for the icon).
     pub kinds: Vec<crate::icons::EntityIcon>,
-    /// Lo script Tarsia dell'entità (`TarsiaScript.script`), se ne ha uno.
+    /// The Tarsia script of the entity (`TarsiaScript.script`), if it has one.
     pub script: Option<String>,
-    /// La cartella dell'Outliner (`EditorFolder`), per le radici.
+    /// The Outliner folder (`EditorFolder`), for the roots.
     pub folder: Option<String>,
 }
 
-/// I componenti di un'entità, come li serve il BRP.
+/// The components of an entity, as BRP serves them.
 #[derive(Debug, Clone, Default)]
 pub struct EntityComponents {
-    /// Componenti letti, per nome completo del tipo.
+    /// Components read, by full type name.
     pub values: Vec<(String, Value)>,
-    /// Componenti presenti ma non leggibili (non serializzabili), con il motivo.
+    /// Components present but not readable (not serializable), with the reason.
     pub unreadable: Vec<(String, String)>,
-    /// Gli asset del Content usati attraverso gli handle.
+    /// The Content assets used through handles.
     pub assets: Vec<String>,
     /// The settings of the entity's Tarsia script (`oxide.tarsia.fields`).
     pub script_fields: Option<Value>,
@@ -75,7 +75,7 @@ impl BrpClient {
         }
     }
 
-    /// Aggiorna il tempo di frame del gioco (dalle statistiche del viewport).
+    /// Updates the game frame time (from the viewport statistics).
     pub fn set_frame_time(&self, ms: f64) {
         if ms.is_finite() && ms > 0.0 {
             self.frame_ms.store(ms.round() as u32, std::sync::atomic::Ordering::Relaxed);
@@ -161,14 +161,14 @@ impl BrpClient {
         self.call_typed(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
     }
 
-    /// Le entità della scena (con un `Transform`, escluse quelle dell'editor).
-    /// Le entità della scena. `detect` sono i componenti (con il percorso
-    /// completo dallo schema) che danno l'icona dell'Outliner.
-    /// `folders`: il gioco conosce `EditorFolder` (uno compilato con un engine
-    /// più vecchio no, e la query fallirebbe).
+    /// The entities of the scene (with a `Transform`, excluding those of the editor).
+    /// The entities of the scene. `detect` are the components (with the full
+    /// path from the schema) that give the Outliner icon.
+    /// `folders`: the game knows `EditorFolder` (one compiled with an older
+    /// engine does not, and the query would fail).
     pub fn list_entities(&self, detect: &[(crate::icons::EntityIcon, String)], folders: bool) -> Result<Vec<EntityRow>> {
         let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
-        // Lo script si legge (non basta sapere che c'è): l'Outliner ne mostra il nome.
+        // The script is read (knowing it exists is not enough): the Outliner shows its name.
         let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
         let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
         if folders {
@@ -210,7 +210,7 @@ impl BrpClient {
         Ok(entities)
     }
 
-    /// Lo schema di reflection di tutti i tipi registrati nel gioco.
+    /// The reflection schema of all the types registered in the game.
     pub fn registry_schema(&self) -> Result<Value> {
         self.call("registry.schema", Some(json!({})))
     }
@@ -235,7 +235,7 @@ impl BrpClient {
                 })
                 .collect();
         }
-        // Un gioco compilato con un engine più vecchio non lo sa dire.
+        // A game compiled with an older engine cannot say it.
         if let Ok(used) = self.call(oxide_protocol::editing::methods::ENTITY_ASSETS, Some(json!({ "entity": entity }))) {
             out.assets = serde_json::from_value::<oxide_protocol::editing::EntityAssets>(used)?.assets;
         }
@@ -247,9 +247,9 @@ impl BrpClient {
         Ok(out)
     }
 
-    /// Scrive `value` nel campo `path` (sintassi dei percorsi di reflection,
-    /// per esempio `.translation`) del componente. Con `path` vuoto sostituisce
-    /// l'intero componente.
+    /// Writes `value` to the field `path` (reflection path syntax,
+    /// for example `.translation`) of the component. With an empty `path` it replaces
+    /// the whole component.
     pub fn write_field(&self, entity: u64, component: &str, path: &str, value: Value) -> Result<()> {
         if path.is_empty() {
             self.call(
@@ -269,8 +269,8 @@ impl BrpClient {
 fn parse_row(row: &Value) -> Option<EntityRow> {
     let id = row.get("entity")?.as_u64()?;
     let components = row.get("components")?;
-    // `Name` è arrivato sia come stringa sia come oggetto `{ name, hash }`
-    // a seconda della versione di Bevy.
+    // `Name` arrived both as a string and as an object `{ name, hash }`
+    // depending on the Bevy version.
     let name = match components.get(NAME) {
         Some(Value::String(name)) => Some(name.clone()),
         Some(Value::Object(fields)) => fields.get("name").and_then(Value::as_str).map(str::to_owned),
@@ -286,10 +286,10 @@ fn parse_row(row: &Value) -> Option<EntityRow> {
     Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, folder })
 }
 
-/// Etichetta di un'entità senza nome, nel formato di Bevy (`indice v generazione`).
+/// Label of an unnamed entity, in the Bevy format (`index v generation`).
 pub fn entity_label(id: u64) -> String {
-    // Nei bit di `Entity` l'indice è salvato negato (è un `NonMaxU32`), la
-    // generazione sta nella metà alta.
+    // In the bits of `Entity` the index is stored negated (it is a `NonMaxU32`), the
+    // generation is in the upper half.
     let index = u32::MAX - id as u32;
     let generation = (id >> 32) as u32;
     format!("Entity {index}v{generation}")
@@ -323,12 +323,12 @@ mod tests {
 
     #[test]
     fn labels_like_bevy() {
-        // Bevy stampa questa entità come "465v0".
+        // Bevy prints this entity as "465v0".
         assert_eq!(entity_label(4_294_966_830), "Entity 465v0");
     }
 }
 
-/// Operazioni di editing (protocollo 3, `oxide_protocol::editing`).
+/// Editing operations (protocol 3, `oxide_protocol::editing`).
 impl BrpClient {
     pub fn select_many(&self, entities: &[u64]) -> Result<()> {
         let selection = Selection {
@@ -384,14 +384,14 @@ impl BrpClient {
         Ok(changed.entities)
     }
 
-    /// Crea un terreno e un'entità che lo mostra.
+    /// Creates a terrain and an entity that shows it.
     pub fn create_terrain(&self, request: &oxide_protocol::terrain::CreateTerrain) -> Result<(u64, editing::SerializedEntities)> {
         let reply = self.call(oxide_protocol::terrain::methods::CREATE, Some(serde_json::to_value(request)?))?;
         let created: editing::EntityId = serde_json::from_value(reply)?;
         Ok((created.entity, self.serialize_entities(&[created.entity])?))
     }
 
-    /// Una modifica del terreno; `None` se non ha cambiato niente.
+    /// A terrain change; `None` if nothing changed.
     pub fn edit_terrain(&self, method: &str, params: Value) -> Result<Option<oxide_protocol::terrain::TerrainEdit>> {
         Ok(serde_json::from_value(self.call(method, Some(params))?)?)
     }
@@ -439,8 +439,8 @@ impl BrpClient {
         Ok(())
     }
 
-    /// I visualizer del renderer che il gioco sa disegnare. Un gioco senza
-    /// renderer di Oxide non ha il metodo: allora l'elenco è vuoto.
+    /// The renderer visualizers the game knows how to draw. A game without the
+    /// Oxide renderer does not have the method: then the list is empty.
     pub fn view_modes(&self) -> Result<Vec<oxide_protocol::visualization::VisualizationInfo>> {
         Ok(serde_json::from_value(self.call(oxide_protocol::visualization::methods::VIEW_MODES, None)?)?)
     }

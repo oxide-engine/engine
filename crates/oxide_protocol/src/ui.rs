@@ -1,13 +1,13 @@
-//! UI di gioco: il formato dei file del Content e i metodi BRP `oxide.ui.*`.
+//! Game UI: the format of the Content files and the `oxide.ui.*` BRP methods.
 //!
-//! - `.oxui` ([`UiDocument`]): un albero di widget con stili, binding ai dati
-//!   del gioco e azioni;
-//! - `.oxtheme` ([`Theme`]): colori, font, misure e classi di stile riusabili;
-//! - `.oxloc` ([`StringTable`]): le stringhe di una lingua.
+//! - `.oxui` ([`UiDocument`]): a tree of widgets with styles, bindings to the
+//!   game data and actions;
+//! - `.oxtheme` ([`Theme`]): colors, fonts, sizes and reusable style classes;
+//! - `.oxloc` ([`StringTable`]): the strings of one language.
 //!
-//! Sono RON. Il modello sta qui, senza Bevy, perché lo usano sia il gioco
-//! (`oxide_ui`, che lo traduce in nodi di `bevy_ui`) sia l'editor (UI Editor,
-//! che legge e scrive i file). Il formato è descritto in `docs/ui.md`.
+//! They are RON. The model lives here, without Bevy, because both the game
+//! (`oxide_ui`, which turns it into `bevy_ui` nodes) and the editor (UI Editor,
+//! which reads and writes the files) use it. The format is described in `docs/ui.md`.
 
 use std::collections::BTreeMap;
 
@@ -17,22 +17,22 @@ pub const UI_EXTENSION: &str = "oxui";
 pub const THEME_EXTENSION: &str = "oxtheme";
 pub const LOCALE_EXTENSION: &str = "oxloc";
 
-/// Un documento `.oxui`.
+/// A `.oxui` document.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct UiDocument {
-    /// Tema (`.oxtheme` nel Content). Senza, il tema predefinito di Oxide.
+    /// Theme (`.oxtheme` in the Content). Without it, the default Oxide theme.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
-    /// Classi di stile del documento: si aggiungono (e prevalgono) su quelle del tema.
+    /// Style classes of the document: they are added to (and win over) those of the theme.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub styles: BTreeMap<String, Style>,
-    /// Azioni del tasto "indietro" (Esc, B del gamepad) quando questo
-    /// documento è la schermata attiva. Vuoto: chiude la schermata se è stata
-    /// aperta da un'altra, altrimenti niente.
+    /// Actions of the "back" key (Esc, gamepad B) when this
+    /// document is the active screen. Empty: closes the screen if it was
+    /// opened from another one, otherwise nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_back: Vec<UiAction>,
-    /// Azioni eseguite quando la schermata si apre (per esempio `RefreshSaves`).
+    /// Actions run when the screen opens (for example `RefreshSaves`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_open: Vec<UiAction>,
     pub root: Widget,
@@ -46,12 +46,12 @@ impl UiDocument {
             .map_err(|err| err.to_string())
     }
 
-    /// RON leggibile, con i campi predefiniti omessi.
+    /// Readable RON, with the default fields omitted.
     pub fn to_ron(&self) -> String {
         to_ron(self)
     }
 
-    /// Il widget all'indirizzo `path` (indici dei figli a partire dalla radice).
+    /// The widget at address `path` (child indices starting from the root).
     pub fn widget(&self, path: &[usize]) -> Option<&Widget> {
         path.iter().try_fold(&self.root, |widget, &index| widget.children.get(index))
     }
@@ -60,7 +60,7 @@ impl UiDocument {
         path.iter().try_fold(&mut self.root, |widget, &index| widget.children.get_mut(index))
     }
 
-    /// L'indirizzo del primo widget con questo `id` (visita in pre-ordine).
+    /// The address of the first widget with this `id` (pre-order visit).
     pub fn find(&self, id: &str) -> Option<Vec<usize>> {
         fn walk(widget: &Widget, id: &str, path: &mut Vec<usize>) -> bool {
             if widget.id == id {
@@ -79,7 +79,7 @@ impl UiDocument {
         walk(&self.root, id, &mut path).then_some(path)
     }
 
-    /// Tutti i widget in pre-ordine, con indirizzo e profondità.
+    /// All the widgets in pre-order, with address and depth.
     pub fn flatten(&self) -> Vec<(Vec<usize>, &Widget)> {
         fn walk<'a>(widget: &'a Widget, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, &'a Widget)>) {
             out.push((path.clone(), widget));
@@ -95,11 +95,11 @@ impl UiDocument {
     }
 }
 
-/// Modifiche del documento (UI Editor, control API `ui.*`). Gli indirizzi
-/// sono quelli di [`UiDocument::widget`].
+/// Edits of the document (UI Editor, control API `ui.*`). The addresses
+/// are those of [`UiDocument::widget`].
 impl UiDocument {
-    /// Inserisce `widget` fra i figli di `parent` (in fondo con `None`).
-    /// Restituisce l'indirizzo del nuovo widget.
+    /// Inserts `widget` among the children of `parent` (at the end with `None`).
+    /// Returns the address of the new widget.
     pub fn insert(&mut self, parent: &[usize], index: Option<usize>, widget: Widget) -> Result<Vec<usize>, String> {
         let parent_widget = self.widget_mut(parent).ok_or("no widget at the parent path")?;
         let index = index.unwrap_or(parent_widget.children.len()).min(parent_widget.children.len());
@@ -109,7 +109,7 @@ impl UiDocument {
         Ok(path)
     }
 
-    /// Toglie un widget (non la radice).
+    /// Removes a widget (not the root).
     pub fn remove(&mut self, path: &[usize]) -> Result<Widget, String> {
         let (index, parent) = path.split_last().ok_or("the root cannot be removed")?;
         let parent = self.widget_mut(parent).ok_or("no widget at that path")?;
@@ -119,14 +119,14 @@ impl UiDocument {
         Ok(parent.children.remove(*index))
     }
 
-    /// Sposta un widget sotto `new_parent`, alla posizione `index` (contata
-    /// dopo averlo tolto). Restituisce il nuovo indirizzo.
+    /// Moves a widget under `new_parent`, at position `index` (counted
+    /// after removing it). Returns the new address.
     pub fn move_to(&mut self, path: &[usize], new_parent: &[usize], index: usize) -> Result<Vec<usize>, String> {
         if new_parent.starts_with(path) {
             return Err("a widget cannot move inside itself".into());
         }
         let widget = self.remove(path)?;
-        // Togliendolo, gli indirizzi dei fratelli successivi scalano.
+        // Once it is removed, the addresses of the following siblings shift.
         let mut parent = new_parent.to_vec();
         if let Some((last, prefix)) = path.split_last()
             && parent.len() > prefix.len()
@@ -138,7 +138,7 @@ impl UiDocument {
         match self.insert(&parent, Some(index), widget.clone()) {
             Ok(path) => Ok(path),
             Err(err) => {
-                // Si rimette dov'era.
+                // Put it back where it was.
                 let (last, prefix) = path.split_last().expect("not the root");
                 self.widget_mut(prefix).expect("parent").children.insert(*last, widget);
                 Err(err)
@@ -146,7 +146,7 @@ impl UiDocument {
         }
     }
 
-    /// Sposta un widget fra i fratelli di `delta` posizioni.
+    /// Moves a widget among its siblings by `delta` positions.
     pub fn move_by(&mut self, path: &[usize], delta: isize) -> Result<Vec<usize>, String> {
         let (index, parent) = path.split_last().ok_or("the root cannot move")?;
         let count = self.widget(parent).ok_or("no widget at that path")?.children.len();
@@ -155,9 +155,9 @@ impl UiDocument {
         self.move_to(path, &parent, target)
     }
 
-    /// Un campo del widget come JSON: `"id"`, `"class"`, `"style.background"`,
-    /// `"kind"` (il nome della classe del tipo), `"kind.text"` (parametro del
-    /// tipo), `"bind"`, `"on_click"`...
+    /// A field of the widget as JSON: `"id"`, `"class"`, `"style.background"`,
+    /// `"kind"` (the name of the class of the type), `"kind.text"` (parameter of the
+    /// type), `"bind"`, `"on_click"`...
     pub fn get_field(&self, path: &[usize], field: &str) -> Result<serde_json::Value, String> {
         let widget = self.widget(path).ok_or("no widget at that path")?;
         if field == "kind" {
@@ -171,9 +171,9 @@ impl UiDocument {
         Ok(current.clone())
     }
 
-    /// Scrive un campo (vedi [`get_field`](Self::get_field)); `null` lo
-    /// toglie. `"kind"` con il nome di una classe cambia tipo (parametri
-    /// predefiniti, figli e resto restano).
+    /// Writes a field (see [`get_field`](Self::get_field)); `null` removes
+    /// it. `"kind"` with the name of a class changes the type (default
+    /// parameters; children and the rest stay).
     pub fn set_field(&mut self, path: &[usize], field: &str, value: serde_json::Value) -> Result<(), String> {
         let widget = self.widget_mut(path).ok_or("no widget at that path")?;
         if field == "kind" {
@@ -208,7 +208,7 @@ fn widget_json(widget: &Widget) -> Result<serde_json::Value, String> {
     serde_json::to_value(widget).map_err(|err| err.to_string())
 }
 
-/// `"kind.text"` → `["kind", "Button", "text"]`; gli altri campi per punti.
+/// `"kind.text"` → `["kind", "Button", "text"]`; the other fields by dots.
 fn field_parts(field: &str, widget: &Widget) -> Vec<String> {
     let mut parts: Vec<String> = field.split('.').map(str::to_owned).collect();
     if parts.first().map(String::as_str) == Some("kind") && parts.len() > 1 {
@@ -221,7 +221,7 @@ fn field_parts(field: &str, widget: &Widget) -> Vec<String> {
     parts
 }
 
-/// `"0/2/1"` → `[0, 2, 1]`; `""` è la radice.
+/// `"0/2/1"` → `[0, 2, 1]`; `""` is the root.
 pub fn parse_widget_path(text: &str) -> Option<Vec<usize>> {
     let text = text.trim().trim_matches('/');
     if text.is_empty() {
@@ -251,32 +251,32 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// Un widget e i suoi figli.
+/// A widget and its children.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Widget {
-    /// Nome del widget: serve per trovarlo (`oxide.ui.click`, codice del
-    /// gioco, editor). Non deve per forza essere unico.
+    /// Name of the widget: used to find it (`oxide.ui.click`, game
+    /// code, editor). It does not have to be unique.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub kind: WidgetKind,
-    /// Classi di stile, in ordine di priorità crescente. Ogni widget ha anche,
-    /// prima di tutte, la classe del suo tipo (`button`, `text`, `slider`...).
+    /// Style classes, in increasing order of priority. Every widget also has,
+    /// before all of them, the class of its type (`button`, `text`, `slider`...).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub class: Vec<String>,
-    /// Stile in linea: vince su tutte le classi.
+    /// Inline style: wins over all the classes.
     #[serde(skip_serializing_if = "is_default")]
     pub style: Style,
-    /// Collegamenti ai dati del gioco.
+    /// Links to the game data.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bind: Vec<Binding>,
-    /// Bottoni, voci di lista, tasti: al click (o conferma da tastiera e gamepad).
+    /// Buttons, list entries, keys: on click (or keyboard and gamepad confirm).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_click: Vec<UiAction>,
-    /// Toggle, slider, campi di testo, dropdown, tab: quando cambia il valore.
+    /// Toggles, sliders, text fields, dropdowns, tabs: when the value changes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub on_change: Vec<UiAction>,
-    /// Prende il focus quando la schermata si apre.
+    /// Takes the focus when the screen opens.
     #[serde(skip_serializing_if = "is_default")]
     pub focus: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -299,21 +299,21 @@ impl Widget {
     }
 }
 
-/// Il tipo di widget con i suoi parametri.
+/// The kind of widget with its parameters.
 ///
-/// I testi che cominciano con `@` sono chiavi delle tabelle di stringhe
-/// (`"@menu.play"`); gli altri si mostrano così come sono.
+/// Texts that start with `@` are keys of the string tables
+/// (`"@menu.play"`); the others are shown as they are.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub enum WidgetKind {
-    /// Contenitore: flex o griglia secondo lo stile.
+    /// Container: flex or grid according to the style.
     #[default]
     Panel,
     Text {
         #[serde(default)]
         text: String,
     },
-    /// Immagine del Content. `slice` (bordi in pixel dell'immagine:
-    /// sinistra, destra, sopra, sotto) la rende 9-slice.
+    /// Image from the Content. `slice` (borders in pixels of the image:
+    /// left, right, top, bottom) makes it 9-slice.
     Image {
         #[serde(default)]
         image: String,
@@ -324,7 +324,7 @@ pub enum WidgetKind {
         #[serde(default)]
         text: String,
     },
-    /// Casella da spuntare; il valore è un `bool`.
+    /// Checkbox; the value is a `bool`.
     Toggle {
         #[serde(default)]
         text: String,
@@ -334,7 +334,7 @@ pub enum WidgetKind {
         min: f32,
         #[serde(default = "one")]
         max: f32,
-        /// 0: continuo.
+        /// 0: continuous.
         #[serde(default)]
         step: f32,
     },
@@ -350,18 +350,18 @@ pub enum WidgetKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_length: Option<usize>,
     },
-    /// Lista scorrevole. Con `source` (percorso di una lista nei dati del
-    /// gioco, per esempio `"SaveStatus.slots"`) il primo figlio è il modello
-    /// ripetuto per ogni elemento; nei suoi binding `item` è l'elemento.
-    /// Senza, i figli sono le voci.
+    /// Scrolling list. With `source` (path of a list in the game data,
+    /// for example `"SaveStatus.slots"`) the first child is the template
+    /// repeated for each element; in its bindings `item` is the element.
+    /// Without it, the children are the entries.
     List {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         source: String,
         #[serde(default = "yes")]
         scroll: bool,
     },
-    /// Scelta fra opzioni. Il valore è il `value` dell'opzione scelta. Con
-    /// `source` le opzioni arrivano dal gioco: `"@languages"`,
+    /// Choice among options. The value is the `value` of the chosen option. With
+    /// `source` the options come from the game: `"@languages"`,
     /// `"@resolutions"`, `"@quality"`.
     Dropdown {
         #[serde(default)]
@@ -369,13 +369,13 @@ pub enum WidgetKind {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         source: String,
     },
-    /// Schede: `tabs` sono le etichette, i figli le pagine (nello stesso
-    /// ordine). Il valore è l'indice della scheda aperta.
+    /// Tabs: `tabs` are the labels, the children the pages (in the same
+    /// order). The value is the index of the open tab.
     Tabs {
         #[serde(default)]
         tabs: Vec<String>,
     },
-    /// Finestra con barra del titolo, trascinabile; la X chiude la schermata.
+    /// Window with a title bar, draggable; the X closes the screen.
     Window {
         #[serde(default)]
         title: String,
@@ -384,8 +384,8 @@ pub enum WidgetKind {
         #[serde(default = "yes")]
         draggable: bool,
     },
-    /// Tasto di un'azione di input: mostra il binding e al click aspetta il
-    /// nuovo tasto (rimappatura, salvata nei binding del giocatore).
+    /// Key of an input action: shows the binding and on click waits for the
+    /// new key (remapping, saved in the player's bindings).
     KeyBinding {
         #[serde(default)]
         action: String,
@@ -403,7 +403,7 @@ fn yes() -> bool {
 }
 
 impl WidgetKind {
-    /// Nome della classe implicita del tipo (`button`, `text`, ...).
+    /// Name of the implicit class of the type (`button`, `text`, ...).
     pub fn class(&self) -> &'static str {
         match self {
             Self::Panel => "panel",
@@ -422,7 +422,7 @@ impl WidgetKind {
         }
     }
 
-    /// Tutti i tipi, con i parametri predefiniti (per il menu "Add" dell'editor).
+    /// All the kinds, with the default parameters (for the editor's "Add" menu).
     pub fn all() -> Vec<WidgetKind> {
         vec![
             Self::Panel,
@@ -441,12 +441,12 @@ impl WidgetKind {
         ]
     }
 
-    /// Un tipo dal nome della sua classe (`"button"`), con i parametri predefiniti.
+    /// A kind from the name of its class (`"button"`), with the default parameters.
     pub fn from_class(name: &str) -> Option<WidgetKind> {
         Self::all().into_iter().find(|kind| kind.class() == name)
     }
 
-    /// I widget che si possono attivare o regolare con tastiera e gamepad.
+    /// The widgets that can be activated or adjusted with keyboard and gamepad.
     pub fn is_focusable(&self) -> bool {
         matches!(
             self,
@@ -464,116 +464,116 @@ impl WidgetKind {
 #[serde(default)]
 pub struct DropdownOption {
     pub value: String,
-    /// Testo mostrato (anche `@chiave`); vuoto: il valore.
+    /// Text shown (also `@key`); empty: the value.
     pub text: String,
 }
 
-/// Collegamento fra un dato del gioco e una proprietà del widget.
+/// Link between a piece of game data and a property of the widget.
 ///
-/// Percorsi (`path`):
-/// - `Tipo.campo.sotto` — una risorsa, col nome breve (`MatchState.score`) o
-///   completo del tipo; i campi seguono la sintassi dei percorsi di reflection
-///   di Bevy (`.0`, `[2]`);
-/// - `self:Tipo.campo` — un componente dell'entità della radice UI o del
-///   primo antenato che ce l'ha (barre della vita sopra i nemici);
-/// - `#Nome:Tipo.campo` — un componente dell'entità con quel `Name`;
-/// - `item.campo` o `item` — l'elemento della lista (dentro i modelli di `List`).
+/// Paths (`path`):
+/// - `Type.field.sub` — a resource, by short name (`MatchState.score`) or
+///   full name of the type; the fields follow the syntax of Bevy's reflection
+///   paths (`.0`, `[2]`);
+/// - `self:Type.field` — a component of the entity of the UI root or of the
+///   first ancestor that has it (health bars over the enemies);
+/// - `#Name:Type.field` — a component of the entity with that `Name`;
+/// - `item.field` or `item` — the list element (inside `List` templates).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Binding {
     pub to: BindTarget,
     pub path: String,
-    /// Bidirezionale: il widget scrive il valore nel gioco quando cambia.
+    /// Two-way: the widget writes the value into the game when it changes.
     #[serde(skip_serializing_if = "is_default")]
     pub write: bool,
-    /// Per `Text`: modello con `{}` (il valore, anche `{:.1}`) e
-    /// `{Altro.percorso}`; può essere una `@chiave` della tabella di stringhe.
+    /// For `Text`: template with `{}` (the value, also `{:.1}`) and
+    /// `{Other.path}`; it can be a `@key` of the string table.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub format: String,
-    /// Per `Visible`/`Enabled`/`Checked`: vero se il valore (come testo) è
-    /// uguale a questo. Senza, vale la "verità" del valore (non zero, non
-    /// vuoto, `true`, `Some`).
+    /// For `Visible`/`Enabled`/`Checked`: true if the value (as text) is
+    /// equal to this. Without it, the "truth" of the value applies (non-zero, non-
+    /// empty, `true`, `Some`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub equals: Option<String>,
-    /// Inverte la condizione.
+    /// Inverts the condition.
     #[serde(skip_serializing_if = "is_default")]
     pub not: bool,
 }
 
-/// La proprietà del widget comandata da un [`Binding`].
+/// The widget property driven by a [`Binding`].
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum BindTarget {
-    /// Il valore del widget: slider, barra, toggle, campo di testo, dropdown,
-    /// scheda aperta; per i testi è come `Text`.
+    /// The value of the widget: slider, bar, toggle, text field, dropdown,
+    /// open tab; for texts it is like `Text`.
     #[default]
     Value,
-    /// Il testo (testi, etichette di bottoni e toggle).
+    /// The text (texts, labels of buttons and toggles).
     Text,
     Visible,
     Enabled,
-    /// Massimo di slider e barre.
+    /// Maximum of sliders and bars.
     Max,
-    /// Immagine (percorso nel Content).
+    /// Image (path in the Content).
     Image,
-    /// Colore di sfondo (`"#rrggbb"` o nome del tema).
+    /// Background color (`"#rrggbb"` or theme name).
     Background,
-    /// Colore del testo.
+    /// Text color.
     Color,
 }
 
-/// Cosa succede a un click o a un cambio di valore. Nei parametri di testo
-/// `{item.campo}` è sostituito col campo dell'elemento della lista.
+/// What happens on a click or a value change. In text parameters
+/// `{item.field}` is replaced with the field of the list element.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum UiAction {
-    /// Flusso del gameplay framework (`GameFlow`).
+    /// Flow of the gameplay framework (`GameFlow`).
     StartMatch,
     Pause,
     Resume,
     TogglePause,
     ToMenu,
-    /// Salvataggio e caricamento di uno slot.
+    /// Saving and loading a slot.
     Save(String),
     Load(String),
-    /// Salva in uno slot nuovo (`save_1`, `save_2`, ...).
+    /// Saves into a new slot (`save_1`, `save_2`, ...).
     SaveNew,
-    /// Cancella uno slot.
+    /// Deletes a slot.
     Delete(String),
-    /// Rilegge l'elenco dei salvataggi (`SaveStatus.slots`).
+    /// Rereads the list of saves (`SaveStatus.slots`).
     RefreshSaves,
-    /// Apre un'altra schermata `.oxui` sopra questa (che si nasconde).
+    /// Opens another `.oxui` screen on top of this one (which is hidden).
     Open(String),
-    /// Chiude questa schermata e torna a quella che l'aveva aperta.
+    /// Closes this screen and goes back to the one that opened it.
     Close,
-    /// Scrive un valore in un percorso dei dati (come un binding).
+    /// Writes a value into a data path (like a binding).
     Set { path: String, value: String },
-    /// Inverte un `bool` dei dati.
+    /// Inverts a `bool` of the data.
     Toggle(String),
-    /// Rimappa un'azione di input: aspetta il prossimo tasto.
+    /// Remaps an input action: waits for the next key.
     Rebind { action: String, slot: usize },
-    /// Riporta tutti i binding dell'input ai valori del gioco.
+    /// Resets all the input bindings to the game's values.
     ResetBindings,
-    /// Preme e rilascia un'azione di input (`InjectedInput::tap`).
+    /// Presses and releases an input action (`InjectedInput::tap`).
     Tap(String),
-    /// Cambia la lingua del gioco.
+    /// Changes the language of the game.
     SetLanguage(String),
-    /// Salva le impostazioni del giocatore (`GameSettings`) su disco.
+    /// Saves the player's settings (`GameSettings`) to disk.
     SaveSettings,
-    /// Messaggio per il codice del gioco (`UiEvent` di `oxide_ui`).
+    /// Message for the game code (`UiEvent` of `oxide_ui`).
     Event(String),
-    /// Chiude il gioco.
+    /// Closes the game.
     Quit,
 }
 
-/// Stile di un widget. Tutti i campi sono facoltativi: quelli assenti
-/// prendono il valore delle classi precedenti o quello predefinito.
+/// Style of a widget. All the fields are optional: the missing ones
+/// take the value of the previous classes or the default one.
 ///
-/// - **Misure** (`width`, `left`, `gap`...): testo come in CSS: `"12px"`,
-///   `"50%"`, `"10vw"`, `"10vh"`, `"auto"`, o `"$nome"` per una misura del tema.
-///   `padding`, `margin` e `border` accettano 1, 2 o 4 valori (`"8px 16px"`).
-/// - **Colori**: `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` o il
-///   nome di un colore del tema.
-/// - **Stati**: `hover`, `pressed`, `focus`, `disabled`, `checked` sono stili
-///   che si sovrappongono quando il widget è in quello stato.
+/// - **Sizes** (`width`, `left`, `gap`...): text as in CSS: `"12px"`,
+///   `"50%"`, `"10vw"`, `"10vh"`, `"auto"`, or `"$name"` for a size of the theme.
+///   `padding`, `margin` and `border` accept 1, 2 or 4 values (`"8px 16px"`).
+/// - **Colors**: `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"` or the
+///   name of a theme color.
+/// - **States**: `hover`, `pressed`, `focus`, `disabled`, `checked` are styles
+///   that are layered on top when the widget is in that state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Style {
@@ -583,15 +583,15 @@ pub struct Style {
     pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wrap: Option<bool>,
-    /// Allineamento lungo l'asse principale (`justify-content`).
+    /// Alignment along the main axis (`justify-content`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub justify: Option<Align>,
-    /// Allineamento dei figli sull'asse trasversale (`align-items`).
+    /// Alignment of the children on the cross axis (`align-items`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align: Option<Align>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub align_self: Option<Align>,
-    /// Spazio fra i figli: `"8px"` o `"righe colonne"`.
+    /// Space between the children: `"8px"` or `"rows columns"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -628,47 +628,47 @@ pub struct Style {
     pub shrink: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub basis: Option<String>,
-    /// Colonne della griglia: `"1fr 2fr 120px auto"`, `"repeat(3, 1fr)"`.
+    /// Grid columns: `"1fr 2fr 120px auto"`, `"repeat(3, 1fr)"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub columns: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rows: Option<String>,
-    /// Posto nella griglia: `"2"`, `"span 2"`, `"1 / 3"`.
+    /// Place in the grid: `"2"`, `"span 2"`, `"1 / 3"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub column: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub row: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overflow: Option<Overflow>,
-    /// Ordine di disegno fra fratelli.
+    /// Draw order among siblings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub z: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<String>,
-    /// Raggio degli angoli: `"6px"` o 4 valori (alto-sx, alto-dx, basso-dx, basso-sx).
+    /// Corner radius: `"6px"` or 4 values (top-left, top-right, bottom-right, bottom-left).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radius: Option<String>,
-    /// Contorno (anello del focus): colore; lo spessore è `outline_width`.
+    /// Outline (focus ring): color; the thickness is `outline_width`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outline_width: Option<String>,
-    /// Colore del testo (e tinta delle immagini).
+    /// Text color (and tint of images).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Nome di un font del tema o percorso di un `.ttf`/`.otf` del Content.
+    /// Name of a theme font or path of a `.ttf`/`.otf` in the Content.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_size: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_align: Option<TextAlign>,
-    /// Colore di riempimento di slider, barre, spunta dei toggle.
+    /// Fill color of sliders, bars, check mark of toggles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accent: Option<String>,
-    /// Colore del binario di slider e barre.
+    /// Color of the track of sliders and bars.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub track: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -690,8 +690,8 @@ macro_rules! merge_fields {
 }
 
 impl Style {
-    /// Sovrappone `other`: i suoi campi presenti vincono. Gli stati si
-    /// fondono a loro volta.
+    /// Layers `other` on top: its present fields win. The states are
+    /// merged in turn.
     pub fn merge(&mut self, other: &Style) {
         merge_fields!(self, other; display, direction, wrap, justify, align, align_self, gap, width, height,
             min_width, min_height, max_width, max_height, padding, margin, border, position, left, right, top,
@@ -713,12 +713,12 @@ impl Style {
         }
     }
 
-    /// Lo stile senza gli stati.
+    /// The style without the states.
     pub fn base(&self) -> Style {
         Style { hover: None, pressed: None, focus: None, disabled: None, checked: None, ..self.clone() }
     }
 
-    /// Lo stile effettivo nello stato dato: base, poi checked, focus, hover,
+    /// The effective style in the given state: base, then checked, focus, hover,
     /// pressed, disabled.
     pub fn resolve(&self, state: WidgetState) -> Style {
         let mut out = self.base();
@@ -737,7 +737,7 @@ impl Style {
         out
     }
 
-    /// I nomi dei campi (senza gli stati), per l'inspector dell'editor.
+    /// The names of the fields (without the states), for the editor's inspector.
     pub fn field_names() -> &'static [&'static str] {
         &[
             "display", "direction", "wrap", "justify", "align", "align_self", "gap", "width", "height", "min_width",
@@ -749,7 +749,7 @@ impl Style {
     }
 }
 
-/// Gli stati di un widget che cambiano lo stile.
+/// The states of a widget that change the style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct WidgetState {
     pub hovered: bool,
@@ -796,7 +796,7 @@ pub enum Position {
 pub enum Overflow {
     Visible,
     Clip,
-    /// Scorre in verticale.
+    /// Scrolls vertically.
     Scroll,
     ScrollX,
 }
@@ -808,19 +808,19 @@ pub enum TextAlign {
     Right,
 }
 
-/// Un tema `.oxtheme`.
+/// A `.oxtheme` theme.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Theme {
-    /// Nome → colore (`"#rrggbb"`); gli stili li usano per nome.
+    /// Name → color (`"#rrggbb"`); styles use them by name.
     pub colors: BTreeMap<String, String>,
-    /// Nome → font del Content (`.ttf`/`.otf`). `"default"` è il font dei
-    /// testi senza `font`.
+    /// Name → font of the Content (`.ttf`/`.otf`). `"default"` is the font of
+    /// texts without `font`.
     pub fonts: BTreeMap<String, String>,
-    /// Nome → misura in pixel, usata negli stili come `"$nome"`.
+    /// Name → size in pixels, used in styles as `"$name"`.
     pub sizes: BTreeMap<String, f32>,
-    /// Classi di stile. Quelle col nome di un tipo (`button`, `slider`...)
-    /// valgono per tutti i widget di quel tipo.
+    /// Style classes. Those named after a type (`button`, `slider`...)
+    /// apply to all the widgets of that type.
     pub styles: BTreeMap<String, Style>,
 }
 
@@ -836,7 +836,7 @@ impl Theme {
         to_ron(self)
     }
 
-    /// Sovrappone `other` (le sue voci vincono).
+    /// Layers `other` on top (its entries win).
     pub fn merge(&mut self, other: &Theme) {
         self.colors.extend(other.colors.clone());
         self.fonts.extend(other.fonts.clone());
@@ -847,13 +847,13 @@ impl Theme {
     }
 }
 
-/// Le stringhe di una lingua (`.oxloc`).
+/// The strings of one language (`.oxloc`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct StringTable {
-    /// Codice della lingua (`"en"`, `"it"`).
+    /// Language code (`"en"`, `"it"`).
     pub language: String,
-    /// Nome della lingua nella lingua stessa (`"Italiano"`).
+    /// Name of the language in the language itself (`"Italiano"`).
     pub name: String,
     pub strings: BTreeMap<String, String>,
 }
@@ -868,68 +868,68 @@ impl StringTable {
     }
 }
 
-/// Metodi BRP della UI (lato gioco). Esistono nei giochi con la feature `ui`
-/// di `oxide_runtime` (attiva di default).
+/// BRP methods of the UI (game side). They exist in games with the `ui` feature
+/// of `oxide_runtime` (on by default).
 pub mod methods {
-    /// Nessun parametro. Radici UI attive, schermate, lingua, scala.
+    /// No parameters. Active UI roots, screens, language, scale.
     pub const UI_ROOTS: &str = "oxide.ui.roots";
-    /// Parametri: [`super::UiTreeQuery`]. Widget di una radice con id,
-    /// indirizzo, tipo, rettangolo sullo schermo, valore e stato.
+    /// Parameters: [`super::UiTreeQuery`]. Widgets of a root with id,
+    /// address, kind, rectangle on the screen, value and state.
     pub const UI_TREE: &str = "oxide.ui.tree";
-    /// Parametri: [`super::UiPreview`]. Mostra un documento in anteprima sopra
-    /// il gioco (UI Editor); `{"path": null}` la toglie.
+    /// Parameters: [`super::UiPreview`]. Shows a document as a preview over
+    /// the game (UI Editor); `{"path": null}` removes it.
     pub const UI_PREVIEW: &str = "oxide.ui.preview";
-    /// Parametri: [`super::UiPick`]. Il widget dell'anteprima sotto il punto.
+    /// Parameters: [`super::UiPick`]. The widget of the preview under the point.
     pub const UI_PICK: &str = "oxide.ui.pick";
-    /// Nessun parametro. Il widget cliccato nell'anteprima dall'ultima volta
+    /// No parameters. The widget clicked in the preview since the last time
     /// ([`super::UiPreviewPoll`]).
     pub const UI_POLL: &str = "oxide.ui.poll";
-    /// Parametri facoltativi: [`super::UiLanguage`]. Lingua corrente e lingue
-    /// disponibili; con `language` la cambia.
+    /// Optional parameters: [`super::UiLanguage`]. Current language and available
+    /// languages; with `language` it changes it.
     pub const UI_LANGUAGE: &str = "oxide.ui.language";
-    /// Parametri: [`super::UiOpen`]. Apre una schermata `.oxui`.
+    /// Parameters: [`super::UiOpen`]. Opens a `.oxui` screen.
     pub const UI_OPEN: &str = "oxide.ui.open";
-    /// Nessun parametro. Chiude la schermata in cima.
+    /// No parameters. Closes the topmost screen.
     pub const UI_CLOSE: &str = "oxide.ui.close";
-    /// Parametri: [`super::UiWidgetRef`]. Clicca (attiva) un widget.
+    /// Parameters: [`super::UiWidgetRef`]. Clicks (activates) a widget.
     pub const UI_CLICK: &str = "oxide.ui.click";
-    /// Parametri: [`super::UiNavigate`]. Input di navigazione simulato.
+    /// Parameters: [`super::UiNavigate`]. Simulated navigation input.
     pub const UI_NAVIGATE: &str = "oxide.ui.navigate";
-    /// Nessun parametro. Le impostazioni del giocatore (`GameSettings`).
+    /// No parameters. The player's settings (`GameSettings`).
     pub const UI_SETTINGS: &str = "oxide.ui.settings";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct UiTreeQuery {
-    /// Bit dell'entità della radice; senza, la schermata attiva (o l'anteprima).
+    /// Bits of the root entity; without it, the active screen (or the preview).
     pub root: Option<u64>,
-    /// Oppure il documento.
+    /// Or the document.
     pub path: Option<String>,
 }
 
-/// Anteprima di un documento nel gioco.
+/// Preview of a document in the game.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct UiPreview {
-    /// Documento nel Content; `None` toglie l'anteprima.
+    /// Document in the Content; `None` removes the preview.
     pub path: Option<String>,
-    /// Contenuto da mostrare subito, senza aspettare il file (modifiche non
-    /// ancora reimportate). Senza, il file.
+    /// Content to show at once, without waiting for the file (changes not
+    /// yet reimported). Without it, the file.
     pub document: Option<UiDocument>,
-    /// Lingua dell'anteprima (non cambia quella del gioco).
+    /// Language of the preview (does not change that of the game).
     pub language: Option<String>,
-    /// Risoluzione simulata `[larghezza, altezza]`.
+    /// Simulated resolution `[width, height]`.
     pub resolution: Option<[u32; 2]>,
-    /// Widget da evidenziare (indirizzo `"0/2"`).
+    /// Widget to highlight (address `"0/2"`).
     pub selected: Option<String>,
-    /// Nasconde le altre radici UI mentre l'anteprima è attiva (predefinito sì).
+    /// Hides the other UI roots while the preview is active (default yes).
     pub solo: Option<bool>,
-    /// I click sull'anteprima selezionano i widget invece di usarli.
+    /// Clicks on the preview select the widgets instead of using them.
     pub select_mode: Option<bool>,
 }
 
-/// Coordinate in pixel fisici relative al viewport del gioco.
+/// Coordinates in physical pixels relative to the game viewport.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct UiPick {
     pub x: f32,
@@ -938,7 +938,7 @@ pub struct UiPick {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct UiPickResult {
-    /// Indirizzo del widget (`"0/2/1"`), se c'è.
+    /// Address of the widget (`"0/2/1"`), if there is one.
     pub widget: Option<String>,
     pub id: Option<String>,
 }
@@ -947,9 +947,9 @@ pub struct UiPickResult {
 pub struct UiPreviewPoll {
     pub active: bool,
     pub path: Option<String>,
-    /// Il widget cliccato nell'anteprima dall'ultima chiamata.
+    /// The widget clicked in the preview since the last call.
     pub picked: Option<String>,
-    /// Ultimo errore di caricamento del documento.
+    /// Last error loading the document.
     pub error: Option<String>,
 }
 
@@ -964,13 +964,13 @@ pub struct UiOpen {
     pub path: String,
 }
 
-/// Un widget: per `id` (nella schermata attiva o in tutte le radici) o per
-/// indirizzo in una radice.
+/// A widget: by `id` (in the active screen or in all the roots) or by
+/// address in a root.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct UiWidgetRef {
     pub id: Option<String>,
-    /// Bit dell'entità del widget (da `oxide.ui.tree`).
+    /// Bits of the widget entity (from `oxide.ui.tree`).
     pub entity: Option<u64>,
     pub root: Option<u64>,
     pub widget: Option<String>,
@@ -1027,7 +1027,7 @@ mod tests {
         let text = doc.to_ron();
         let again = UiDocument::from_ron(&text).unwrap();
         assert_eq!(doc, again, "{text}");
-        // Anche in JSON (editor, BRP).
+        // Also in JSON (editor, BRP).
         let json = serde_json::to_string(&doc).unwrap();
         assert_eq!(serde_json::from_str::<UiDocument>(&json).unwrap(), doc);
     }
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn documents_are_edited_by_path() {
         let mut doc = UiDocument::from_ron(MENU).unwrap();
-        // Aggiunta, spostamento, rimozione.
+        // Add, move, remove.
         let added = doc.insert(&[], Some(0), Widget::new(WidgetKind::Text { text: "Hi".into() }).with_id("hi")).unwrap();
         assert_eq!(added, vec![0]);
         assert_eq!(doc.find("play"), Some(vec![2]));
@@ -1066,7 +1066,7 @@ mod tests {
         assert!(doc.move_to(&[3], &[3, 0], 0).is_err(), "not inside itself");
         assert_eq!(doc.remove(&[3, 0]).unwrap().id, "hi");
         assert!(doc.remove(&[]).is_err());
-        // Campi.
+        // Fields.
         let play = doc.find("play").unwrap();
         doc.set_field(&play, "style.background", serde_json::json!("#ff0000")).unwrap();
         assert_eq!(doc.widget(&play).unwrap().style.background.as_deref(), Some("#ff0000"));

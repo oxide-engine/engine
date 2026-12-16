@@ -1,14 +1,14 @@
-//! Materiali custom di Oxide (`ShaderMaterial`): i dati dell'estensione di
-//! `StandardMaterial` che arrivano allo shader del Content.
+//! Oxide custom materials (`ShaderMaterial`): the data of the extension of
+//! `StandardMaterial` that reach the Content shader.
 //!
 //! ```wesl
 //! import oxide_render::shaders::material::{oxide_material, oxide_texture, oxide_sampler, time};
 //! ```
 //!
-//! `params0..params3` sono i quattro `Vec4` del componente, liberi. `time()`
-//! dà i secondi dall'avvio sia nella passata forward sia nel G-buffer
-//! deferred (i due layout di vista tengono `globals` in binding diversi, e
-//! `mesh_view_bindings::globals` nel prepass non esiste).
+//! `params0..params3` are the four free `Vec4` of the component. `time()`
+//! gives the seconds since start both in the forward pass and in the deferred
+//! G-buffer (the two view layouts keep `globals` at different bindings, and
+//! `mesh_view_bindings::globals` does not exist in the prepass).
 
 import bevy_render::globals::Globals;
 
@@ -23,15 +23,15 @@ struct OxideMaterial {
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> oxide_material: OxideMaterial;
-/// La texture del componente (`texture`), bianca se non indicata.
+/// The component's texture (`texture`), white if not given.
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var oxide_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var oxide_sampler: sampler;
 
-/// Nel layout di vista del prepass `globals` sta in binding 1.
+/// In the prepass view layout `globals` is at binding 1.
 @if(PREPASS_PIPELINE)
 @group(0) @binding(1) var<uniform> prepass_globals: Globals;
 
-/// Secondi dall'avvio del gioco.
+/// Seconds since the game start.
 fn time() -> f32 {
 @if(PREPASS_PIPELINE)
     return prepass_globals.time;

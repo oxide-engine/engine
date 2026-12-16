@@ -1,15 +1,15 @@
-//! Il giocatore animato (`oxide_runtime::animation`): il manichino della
-//! Universal Animation Library (Quaternius, CC0) con la macchina a stati
+//! The animated player (`oxide_runtime::animation`): the mannequin of the
+//! Universal Animation Library (Quaternius, CC0) with the state machine
 //! `Content/characters/mannequin/player.oxanim`.
 //!
-//! - camminata, corsa e sprint da un blend space guidato dalla velocità vera
-//!   del character controller (oltre lo sprint il passo accelera con `rate`);
-//! - salto in tre fasi (stacco, volo, atterraggio) da `grounded` e dallo
-//!   stacco chiesto al controller;
-//! - colpo subito (layer additivo), morte e rinascita, saluto quando vince;
-//! - testa e collo che seguono la minaccia più vicina (look-at);
-//! - piedi appoggiati su rampa e gradino (`FootIk`, ossa del manichino);
-//! - i passi (eventi delle clip) li suona `sounds.rs`.
+//! - walk, run and sprint from a blend space driven by the real speed
+//!   of the character controller (beyond sprint the stride speeds up with `rate`);
+//! - jump in three phases (take-off, flight, landing) from `grounded` and from the
+//!   take-off asked of the controller;
+//! - hit taken (additive layer), death and respawn, wave when winning;
+//! - head and neck that follow the nearest threat (look-at);
+//! - feet resting on ramp and step (`FootIk`, mannequin bones);
+//! - the footsteps (clip events) are played by `sounds.rs`.
 
 use bevy::prelude::*;
 use oxide_runtime::animation::prelude::*;
@@ -23,18 +23,18 @@ use crate::hunter::Hunter;
 
 pub const GRAPH: &str = "characters/mannequin/player.oxanim";
 pub const MODEL: &str = "characters/mannequin/Mannequin.glb";
-/// Il manichino è alto 1,8 m, la capsula 1 m.
+/// The mannequin is 1.8 m tall, the capsule 1 m.
 pub const MODEL_SCALE: f32 = 0.6;
-/// Velocità del root motion dello sprint alla scala del modello.
+/// Root motion speed of the sprint at the model's scale.
 const SPRINT: f32 = 8.25 * MODEL_SCALE;
-/// Distanza oltre la quale il giocatore non guarda più le minacce.
+/// Distance beyond which the player no longer looks at threats.
 const LOOK_DISTANCE: f32 = 7.0;
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Update, (drive_animation, look_at_threats).in_set(GameSet::Present));
 }
 
-/// Componenti del giocatore animato: macchina a stati, look-at e piedi sul suolo.
+/// Components of the animated player: state machine, look-at and feet on the ground.
 pub fn player_animation() -> impl Bundle {
     (
         Animator::new(GRAPH),
@@ -45,8 +45,8 @@ pub fn player_animation() -> impl Bundle {
             max_angle: 75.0,
             ..default()
         },
-        // Le ossa di default sono quelle del manichino; le misure sono in
-        // metri del mondo (il modello è in scala 0,6).
+        // The default bones are those of the mannequin; the measures are in
+        // world metres (the model is at scale 0.6).
         FootIk { max_pelvis_drop: 0.3, ..default() },
     )
 }
@@ -75,7 +75,7 @@ fn drive_animation(
         animator.set_float("speed", speed);
         animator.set_float("rate", (speed / SPRINT).max(1.0));
         animator.set_bool("grounded", state.grounded);
-        // Lo stacco chiesto al controller (una volta per salto).
+        // The take-off asked of the controller (once per jump).
         let jump = input.jump_speed > 0.0;
         if jump && !*jumping {
             animator.trigger("jump");
@@ -90,7 +90,7 @@ fn drive_animation(
     }
 }
 
-/// La testa segue la guardia o il cacciatore più vicini, se sono vicini.
+/// The head follows the nearest guard or hunter, if they are close.
 fn look_at_threats(
     mut players: Query<(&Transform, &mut LookAt), With<Player>>,
     threats: Query<(Entity, &Transform), (Or<(With<Enemy>, With<Hunter>)>, Without<Player>)>,

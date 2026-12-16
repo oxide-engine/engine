@@ -1,7 +1,7 @@
-//! L'editor delle string table (`.oxloc`): le lingue di una cartella in una
-//! tabella sola, con i testi mancanti, le chiavi inutilizzate e dove si usa
-//! ogni chiave. Aprire un'altra lingua della stessa cartella porta allo
-//! stesso documento.
+//! The string table editor (`.oxloc`): the languages of a folder in a
+//! single table, with the missing texts, the unused keys and where each key
+//! is used. Opening another language of the same folder leads to the
+//! same document.
 
 pub mod csv;
 pub mod document;
@@ -21,9 +21,9 @@ use std::collections::{HashMap, HashSet};
 pub const PANEL_NAME: &str = "oxide.strings_editor";
 
 thread_local! {
-    /// Per cartella delle tabelle.
+    /// By folder of the tables.
     static EDITORS: RefCell<HashMap<String, Entity<StringsEditor>>> = RefCell::new(HashMap::new());
-    /// Le cartelle con modifiche non salvate: si leggono senza contesto.
+    /// The folders with unsaved changes: read without a context.
     static DIRTY: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -42,12 +42,12 @@ pub fn is_table(path: &str) -> bool {
     path.to_ascii_lowercase().ends_with(".oxloc")
 }
 
-/// La cartella delle tabelle di un `.oxloc`.
+/// The folder of the tables of an `.oxloc`.
 pub fn folder_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
-/// Due tabelle della stessa cartella: lo stesso documento.
+/// Two tables of the same folder: the same document.
 pub fn same_document(a: &str, b: &str) -> bool {
     is_table(a) && is_table(b) && folder_of(a) == folder_of(b)
 }
@@ -65,7 +65,7 @@ pub fn open_editors() -> Vec<(String, Entity<StringsEditor>)> {
     editors
 }
 
-/// L'editor della cartella di `path`, creato leggendo le tabelle se manca.
+/// The editor of the folder of `path`, created by reading the tables if missing.
 pub fn ensure_editor(path: &str, cx: &mut App) -> Result<Entity<StringsEditor>, String> {
     if let Some(editor) = editor_for(path) {
         return Ok(editor);
@@ -77,12 +77,12 @@ pub fn ensure_editor(path: &str, cx: &mut App) -> Result<Entity<StringsEditor>, 
     Ok(editor)
 }
 
-/// Le tabelle hanno modifiche non salvate (pallino della scheda, conferme).
+/// The tables have unsaved changes (tab dot, confirmations).
 pub fn is_dirty(path: &str) -> bool {
     is_table(path) && DIRTY.with(|set| set.borrow().contains(folder_of(path)))
 }
 
-/// Salva tutte le lingue della cartella di `path`.
+/// Saves all the languages of the folder of `path`.
 pub fn save(path: &str, cx: &mut App) -> anyhow::Result<()> {
     let editor = editor_for(path).ok_or_else(|| anyhow::anyhow!("{path} is not open"))?;
     let saved = editor.update(cx, |editor, cx| editor.save(cx));
@@ -90,7 +90,7 @@ pub fn save(path: &str, cx: &mut App) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Il documento è stato chiuso: le modifiche non salvate si buttano.
+/// The document was closed: unsaved changes are discarded.
 pub fn closed(path: &str) {
     if is_table(path) {
         EDITORS.with(|editors| editors.borrow_mut().remove(folder_of(path)));
@@ -98,7 +98,7 @@ pub fn closed(path: &str) {
     }
 }
 
-/// Il pannello del documento: ospita l'editor della cartella.
+/// The document's panel: it hosts the folder's editor.
 pub struct StringsPanel {
     focus: FocusHandle,
     path: String,

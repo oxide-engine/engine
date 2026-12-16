@@ -1,5 +1,5 @@
 //! Audio analysis of the mixer buses, for music-driven visuals and games
-//! (`docs/live.md`, "Ingressi").
+//! (`docs/live.md`, "Inputs").
 //!
 //! Every bus has an [`AnalyzerTap`]: a kira effect placed before the fader
 //! copies the mono mix of the bus into a lock-free ring buffer in the audio

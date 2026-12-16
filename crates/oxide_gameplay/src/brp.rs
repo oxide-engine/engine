@@ -1,5 +1,5 @@
-//! Metodi BRP per l'editor e per chi pilota il gioco da fuori: stato del
-//! gioco, salvataggi, input, navmesh e AI. Nomi e parametri in
+//! BRP methods for the editor and for whoever drives the game from outside: game
+//! state, saves, input, navmesh and AI. Names and parameters in
 //! `oxide_protocol::gameplay`.
 
 use bevy::prelude::*;
@@ -18,7 +18,7 @@ use crate::input::{ActionState, InjectedInput, InputMap, InputSource, Rebinding}
 use crate::nav::{CurrentNavMesh, NavMeshSettings, NavMeshStatus, RebuildNavMesh};
 use crate::save::{SaveRequest, SaveStatus};
 
-/// Aggiunge i metodi `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*` e `oxide.ai.*`.
+/// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*` and `oxide.ai.*` methods.
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
         .with_method(methods::GAMEPLAY_STATE, game_state)
@@ -37,7 +37,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::AI_DEFINE, ai_define)
 }
 
-/// Un valore `Reflect` in JSON (lo stesso formato di BRP).
+/// A `Reflect` value in JSON (the same format as BRP).
 fn reflect_json(world: &World, value: &dyn PartialReflect) -> Value {
     let registry = world.resource::<AppTypeRegistry>().read();
     serde_json::to_value(TypedReflectSerializer::new(value, &registry)).unwrap_or(Value::Null)
@@ -303,7 +303,7 @@ fn ai_define(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let tree = BehaviorTree::from_ron(params.name.clone(), &params.ron).map_err(invalid_params)?;
             let nodes = tree.nodes.len();
             world.resource_mut::<BehaviorTrees>().insert(tree);
-            // Chi lo usava riparte da capo con la versione nuova.
+            // Whoever was using it restarts from scratch with the new version.
             for mut runner in world.query::<&mut BehaviorTreeRunner>().iter_mut(world) {
                 if runner.tree == params.name {
                     runner.reset();

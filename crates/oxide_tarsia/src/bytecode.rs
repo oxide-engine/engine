@@ -1,4 +1,4 @@
-//! Bytecode tipizzato a registri (`.oxbc`) e compilatore completo dall'AST di Tarsia.
+//! Typed register bytecode (`.oxbc`) and full compiler from the Tarsia AST.
 
 use std::collections::{HashMap, HashSet};
 
@@ -288,7 +288,7 @@ fn compile_unit(
         }
     }
 
-    // Prenota gli ID di tutte le fn/task condivise e locali
+    // Reserves the IDs of all shared and local fn/tasks
     let mut all_fns: Vec<(&str, &[Param], &Block)> = Vec::new();
     for f in shared_fns {
         all_fns.push((&f.name.name, &f.params, &f.body));
@@ -308,7 +308,7 @@ fn compile_unit(
         compiler.fn_ids.insert((*fname).to_string(), idx as u16);
     }
 
-    // Compila tutte le fn/task (saltate all'esecuzione diretta degli stati)
+    // Compiles all fn/tasks (skipped on direct execution of the states)
     for (fname, params, body) in &all_fns {
         let entry_pc = compiler.code.len() as u32;
         compiler.locals.clear();
@@ -829,7 +829,7 @@ impl UnitCompiler {
 
             self.compile_block(body);
 
-            // Se t >= 1.0 esci dal ciclo
+            // If t >= 1.0 exit the loop
             let exit_jf = self.emit(Op::JumpIfFalse { cond: ge_one, target: 0 });
             let break_jmp = self.emit(Op::Jump { target: 0 });
             let next_pc = self.code.len() as u32;
@@ -1213,7 +1213,7 @@ impl UnitCompiler {
                 dst
             }
             Expr::Call { callee, args, .. } => {
-                // `find_single(Player)` -> passa il nome del componente come stringa
+                // `find_single(Player)` -> passes the component name as a string
                 if let Expr::Ident(id) = callee.as_ref() {
                     if id.name == "find_single" || id.name == "count" {
                         let comp_name = args

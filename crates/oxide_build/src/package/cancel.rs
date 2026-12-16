@@ -1,14 +1,14 @@
-//! Interrompere un packaging a metà.
+//! Stopping a packaging run halfway.
 
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Condiviso fra chi aspetta il packaging e chi lo può fermare.
+/// Shared between whoever waits for the packaging and whoever can stop it.
 #[derive(Clone, Debug, Default)]
 pub struct Cancel(Arc<AtomicBool>);
 
-/// Il packaging si è fermato perché qualcuno l'ha chiesto.
+/// The packaging stopped because someone asked for it.
 #[derive(Debug)]
 pub struct Canceled;
 
@@ -34,7 +34,7 @@ impl Cancel {
     }
 }
 
-/// Una lettura che si ferma anche a metà di un file grande.
+/// A read that can stop even halfway through a large file.
 pub struct Stoppable<'a, R>(pub R, pub &'a Cancel);
 
 impl<R: Read> Read for Stoppable<'_, R> {

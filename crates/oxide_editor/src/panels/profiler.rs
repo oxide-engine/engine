@@ -1,10 +1,10 @@
-//! Profiler: FPS e tempo del frame con il grafico degli ultimi secondi, tempi
-//! di CPU per schedule (gioco) e per fase (render), tempi GPU per passata,
-//! memoria e conteggi; pausa, cattura di N frame con esportazione in CSV e
-//! overlay delle statistiche nel viewport (come `stat unit` / `stat gpu`).
+//! Profiler: FPS and frame time with a graph of the last seconds, CPU times
+//! per schedule (game) and per phase (render), GPU times per pass,
+//! memory and counts; pause, capture of N frames with CSV export and
+//! a statistics overlay in the viewport (like `stat unit` / `stat gpu`).
 //!
-//! Legge il gioco con `oxide.profiler.*` quattro volte al secondo, solo
-//! mentre il pannello è visibile.
+//! Reads the game with `oxide.profiler.*` four times a second, only
+//! while the panel is visible.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const REFRESH: Duration = Duration::from_millis(250);
-/// Frame tenuti per il grafico.
+/// Frames kept for the graph.
 const GRAPH_FRAMES: usize = 600;
 const CAPTURE_CHOICES: [u32; 3] = [120, 300, 1000];
 
@@ -37,10 +37,10 @@ pub struct ProfilerPanel {
     history: VecDeque<FrameSample>,
     in_flight: bool,
     stale: bool,
-    /// Il gioco non ha il profiler (compilato prima) o non risponde mai.
+    /// The game has no profiler (compiled earlier) or never answers.
     error: Option<String>,
     last: Option<Instant>,
-    /// Il processo di gioco a cui si riferisce la storia: se cambia si riparte.
+    /// The game process the history refers to: if it changes, start over.
     generation: Option<u64>,
     paused: bool,
     capture_frames: u32,
@@ -70,7 +70,7 @@ impl ProfilerPanel {
         let session = Session::global(cx).read(cx);
         let generation = session.generation();
         if self.generation != Some(generation) {
-            // Un gioco nuovo: storia e stato del vecchio non valgono più.
+            // A new game: the old one's history and state no longer apply.
             self.generation = Some(generation);
             self.snapshot = None;
             self.history.clear();
@@ -98,7 +98,7 @@ impl ProfilerPanel {
                 this.in_flight = false;
                 match result {
                     Ok((snapshot, history)) => {
-                        // Il gioco riparte da 0 dopo un riavvio a caldo.
+                        // The game restarts from 0 after a hot restart.
                         if snapshot.frame < this.history.back().map_or(0, |s| s.frame) {
                             this.history.clear();
                         }
@@ -209,7 +209,7 @@ fn bytes(value: u64) -> String {
     }
 }
 
-/// Colore di un tempo rispetto ai 60 e 30 FPS.
+/// Colour of a time relative to 60 and 30 FPS.
 fn budget_color(ms: f32) -> u32 {
     if ms <= 16.7 {
         ui::OK
@@ -232,7 +232,7 @@ fn section(title: SharedString) -> gpui::Div {
         .child(title)
 }
 
-/// Una riga con nome, valori e una barra proporzionale a `fraction`.
+/// A row with a name, values and a bar proportional to `fraction`.
 fn bar_row(id: SharedString, name: String, values: Vec<String>, fraction: f32, color: u32, tip: Option<String>) -> gpui::Stateful<gpui::Div> {
     let mut row = div()
         .id(id)
@@ -277,8 +277,8 @@ fn timing_rows(prefix: &str, timings: &[Timing], scale: f64, color: u32) -> Vec<
         .collect()
 }
 
-/// Il grafico dei frame: una barra per frame (colore secondo il budget) e i
-/// segni di CPU del gioco (azzurro) e GPU (arancio); righe a 16,7 e 33,3 ms.
+/// The frame graph: one bar per frame (coloured by budget) and the marks
+/// for game CPU (light blue) and GPU (orange); lines at 16.7 and 33.3 ms.
 fn frame_graph(history: Vec<FrameSample>) -> impl IntoElement {
     canvas(
         move |_, _, _| {},
@@ -286,7 +286,7 @@ fn frame_graph(history: Vec<FrameSample>) -> impl IntoElement {
             window.paint_quad(fill(bounds, rgb(0x161616)));
             let width = f32::from(bounds.size.width);
             let height = f32::from(bounds.size.height);
-            // Scala: almeno 33 ms, altrimenti il frame peggiore visibile.
+            // Scale: at least 33 ms, otherwise the worst visible frame.
             let bar_w = 3.0f32;
             let visible = ((width / bar_w) as usize).min(history.len());
             let shown = &history[history.len() - visible..];
@@ -330,7 +330,7 @@ impl Render for ProfilerPanel {
         let connected = Session::global(cx).read(cx).client().is_some();
         let snapshot = self.snapshot.clone();
 
-        // Barra dei comandi.
+        // Command bar.
         let mut toolbar = div().flex().flex_wrap().items_center().gap_1().px_2().py_1();
         toolbar = toolbar.child(ui::tool_button(
             "profiler-pause",
@@ -411,7 +411,7 @@ impl Render for ProfilerPanel {
 impl ProfilerPanel {
     fn render_snapshot(&self, mut body: gpui::Stateful<gpui::Div>, s: ProfilerSnapshot) -> gpui::Stateful<gpui::Div> {
         let frame_ms = s.frame_ms.unwrap_or(0.0);
-        // Riassunto in alto, come `stat unit`.
+        // Summary at the top, like `stat unit`.
         let game: f64 = s.cpu_main.iter().map(|t| t.ms).sum();
         let render: f64 = s.cpu_render.iter().map(|t| t.ms).sum();
         let mut summary = div().flex().flex_wrap().items_baseline().gap_4().px_2().pt_2();
@@ -458,7 +458,7 @@ impl ProfilerPanel {
             _ => {}
         }
 
-        // Scala comune delle barre di tempo: il frame (almeno 16,7 ms).
+        // Common scale of the time bars: the frame (at least 16.7 ms).
         let scale = frame_ms.max(16.7);
         let header = |a: SharedString, b: SharedString| {
             div()
@@ -511,7 +511,7 @@ impl ProfilerPanel {
             ));
         }
 
-        // Memoria.
+        // Memory.
         let m = &s.memory;
         body = body.child(section(tr("Memory")));
         let mut kv = Vec::new();
@@ -543,7 +543,7 @@ impl ProfilerPanel {
             }
         }
 
-        // Conteggi.
+        // Counts.
         let c = &s.counts;
         body = body.child(section(tr("Counts")));
         let mut kv = vec![

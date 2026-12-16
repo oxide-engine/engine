@@ -1,37 +1,37 @@
-//! Packaging Windows di un gioco Oxide.
+//! Windows packaging of an Oxide game.
 //!
-//! [`package`] produce, in `<out>`:
+//! [`package`] produces, in `<out>`:
 //!
 //! ```text
-//! <Nome>-<versione>-win64/            cartella di distribuzione
-//!     <Nome>.exe                      senza console, con icona, versione, manifest
-//!     assets/                         dall'AssetPackager
+//! <Name>-<version>-win64/             distribution folder
+//!     <Name>.exe                      no console, with icon, version, manifest
+//!     assets/                         from the AssetPackager
 //!     THIRD_PARTY_LICENSES.txt
-//! <Nome>-<versione>-win64.zip         la stessa cartella, compressa
-//! <Nome>-<versione>-win64-symbols/    .pdb per simbolizzare i crash report (non si distribuisce)
-//! package-report.json                 misure e verifiche
+//! <Name>-<version>-win64.zip          the same folder, compressed
+//! <Name>-<version>-win64-symbols/     .pdb to symbolize crash reports (not distributed)
+//! package-report.json                 measurements and checks
 //! ```
 //!
-//! Il gioco non va modificato: sottosistema GUI, CRT statico e risorse si
-//! applicano dall'esterno (vedi [`cargo`] e [`resources`]). Il log su file e
-//! il report dei panic invece stanno nel runtime (`oxide_runtime::diagnostics`),
-//! perché devono funzionare dentro il processo del gioco.
+//! The game does not need to be modified: GUI subsystem, static CRT and resources are
+//! applied from the outside (see [`cargo`] and [`resources`]). The file log and
+//! the panic report instead live in the runtime (`oxide_runtime::diagnostics`),
+//! because they must work inside the game process.
 //!
-//! # Installer e firma (solo design, non implementati)
+//! # Installer and signing (design only, not implemented)
 //!
-//! - **Firma**: `signtool sign /fd sha256 /tr <server RFC 3161> /td sha256` sul
-//!   `.exe` dopo la copia nella cartella di distribuzione e prima dello zip.
-//!   Il certificato (EV o Azure Trusted Signing) non deve stare nel repo: si
-//!   passa per thumbprint o tramite il servizio di firma, e la firma va fatta
-//!   anche sull'installer. Senza firma SmartScreen avvisa al primo avvio.
-//! - **Installer**: la cartella di distribuzione è già autosufficiente (niente
-//!   redistributable da installare, vedi [`dlls`]), quindi basta un installer
-//!   che copi file e crei collegamenti: MSIX per lo Store e per aggiornamenti
-//!   puliti, oppure Inno Setup/WiX per un `setup.exe` classico. Installazione
-//!   per utente (`%LOCALAPPDATA%\Programs`) per non chiedere privilegi. Il
-//!   nome prodotto, l'editore e la versione arrivano dalla stessa
-//!   [`config::ProductInfo`] usata per le risorse dell'eseguibile.
-//! - Steam ed Epic distribuiscono direttamente la cartella: lì serve solo lo zip.
+//! - **Signing**: `signtool sign /fd sha256 /tr <RFC 3161 server> /td sha256` on the
+//!   `.exe` after the copy into the distribution folder and before the zip.
+//!   The certificate (EV or Azure Trusted Signing) must not be in the repo: it is
+//!   passed by thumbprint or through the signing service, and the installer
+//!   must be signed too. Without a signature SmartScreen warns at first launch.
+//! - **Installer**: the distribution folder is already self-sufficient (no
+//!   redistributable to install, see [`dlls`]), so an installer that
+//!   copies files and creates shortcuts is enough: MSIX for the Store and for clean
+//!   updates, or Inno Setup/WiX for a classic `setup.exe`. Per-user
+//!   install (`%LOCALAPPDATA%\Programs`) so as not to ask for privileges. The
+//!   product name, the publisher and the version come from the same
+//!   [`config::ProductInfo`] used for the executable resources.
+//! - Steam and Epic distribute the folder directly: there only the zip is needed.
 
 pub mod archive;
 pub mod assets;
@@ -56,27 +56,27 @@ pub const LICENSES_FILE: &str = "THIRD_PARTY_LICENSES.txt";
 pub const REPORT_FILE: &str = "package-report.json";
 
 pub struct PackageOptions {
-    /// `Cargo.toml` del gioco.
+    /// `Cargo.toml` of the game.
     pub manifest: PathBuf,
-    /// Cartella di output. Default: `<target>/package`.
+    /// Output folder. Default: `<target>/package`.
     pub out_dir: Option<PathBuf>,
     pub zip: bool,
-    /// Profilo cargo della build. Default: [`cargo::PROFILE`] (`dist`).
+    /// Cargo profile of the build. Default: [`cargo::PROFILE`] (`dist`).
     pub profile: String,
-    /// Il sistema asset. Default: [`CopyDirPackager`] sulla cartella indicata
-    /// in configurazione. Qui la Fase 2 passa il packager dell'asset database.
+    /// The asset system. Default: [`CopyDirPackager`] on the folder given
+    /// in the configuration. Here Phase 2 passes the asset database packager.
     pub assets: Option<Box<dyn AssetPackager>>,
-    /// Riceve i passi del packaging e il testo degli errori e avvisi del
-    /// compilatore. Default: stderr. L'editor può mostrarli nella sua UI.
+    /// Receives the packaging steps and the text of the compiler errors and
+    /// warnings. Default: stderr. The editor can show them in its UI.
     pub progress: Option<Box<dyn Fn(&str)>>,
-    /// Riceve l'avanzamento di cargo. Default: stderr.
+    /// Receives cargo's progress. Default: stderr.
     pub on_cargo: Option<Box<dyn Fn(cargo::CargoOutput)>>,
-    /// Per fermarlo da un altro thread: finisce con l'errore [`Canceled`].
+    /// To stop it from another thread: it ends with the error [`Canceled`].
     pub cancel: Cancel,
 }
 
 impl PackageOptions {
-    /// Opzioni di default per il gioco con questo `Cargo.toml`.
+    /// Default options for the game with this `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
         Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
     }
@@ -108,13 +108,13 @@ pub struct Sizes {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Timings {
-    /// Secondi della sola `cargo rustc`.
+    /// Seconds of `cargo rustc` alone.
     pub cargo_build_s: f64,
-    /// Secondi dell'intero packaging.
+    /// Seconds of the whole packaging.
     pub total_s: f64,
 }
 
-/// Ciò che il packaging sta scrivendo: se lo si ferma non resta a metà.
+/// What the packaging is writing: if it is stopped nothing is left half done.
 struct Unfinished<'a> {
     cancel: &'a Cancel,
     dist_dir: PathBuf,
@@ -161,11 +161,11 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         cancel: &cancel,
         on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
         link_args: vec![
-            // Applicazione GUI: Windows non apre una console. Il punto di
-            // ingresso resta quello del CRT che chiama `main`.
+            // GUI application: Windows does not open a console. The entry
+            // point stays the CRT one that calls `main`.
             "/SUBSYSTEM:WINDOWS".into(),
             "/ENTRY:mainCRTStartup".into(),
-            // Il manifest è già nelle risorse: il linker non ne generi un altro.
+            // The manifest is already in the resources: the linker must not generate another.
             "/MANIFEST:NO".into(),
             res.display().to_string(),
         ],
@@ -196,8 +196,8 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         Some(pdb) => {
             let dir = out_dir.join(format!("{bundle}-symbols"));
             std::fs::create_dir_all(&dir)?;
-            // Il nome del .pdb resta quello registrato nell'eseguibile, perché
-            // i debugger lo cercano con quel nome.
+            // The .pdb name stays the one recorded in the executable, because
+            // debuggers look for it by that name.
             let dest = dir.join(pdb.file_name().unwrap());
             std::fs::copy(pdb, &dest)?;
             Some(dest)
@@ -223,7 +223,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     };
 
     cancel.check()?;
-    // Da qui è finito: un annulla arrivato tardi non cancella niente.
+    // From here it is done: a cancel that arrives late deletes nothing.
     std::mem::forget(unfinished);
 
     let report = PackageReport {

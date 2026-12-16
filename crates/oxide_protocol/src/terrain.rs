@@ -1,48 +1,48 @@
-//! Terreno e foliage: il formato `.oxterrain` (RON) e i metodi BRP del gioco
-//! (`oxide_terrain`). Vedi `docs/terrain.md`.
+//! Terrain and foliage: the `.oxterrain` format (RON) and the game's BRP methods
+//! (`oxide_terrain`). See `docs/terrain.md`.
 //!
-//! I tipi stanno qui, e non nel crate del runtime, perché il file lo leggono
-//! anche l'editor (pannello Landscape), l'import (ruolo delle texture dei
-//! layer) e il database degli asset, che non linkano Bevy.
+//! The types live here, not in the runtime crate, because the file is also read
+//! by the editor (Landscape panel), by the import (role of the layer
+//! textures) and by the asset database, which do not link Bevy.
 //!
-//! Il file `.oxterrain` descrive il terreno (dimensioni, layer, vegetazione);
-//! altezze, pesi dei layer e piante dipinte stanno nel file binario accanto,
-//! con lo stesso nome ed estensione [`DATA_EXTENSION`].
+//! The `.oxterrain` file describes the terrain (size, layers, vegetation);
+//! heights, layer weights and painted plants live in the binary file next to it,
+//! with the same name and the extension [`DATA_EXTENSION`].
 
 use serde::{Deserialize, Serialize};
 
-/// Estensione del file che descrive un terreno.
+/// Extension of the file that describes a terrain.
 pub const EXTENSION: &str = "oxterrain";
-/// Estensione dei dati binari (altezze, pesi, piante dipinte).
+/// Extension of the binary data (heights, weights, painted plants).
 pub const DATA_EXTENSION: &str = "oxterraindata";
-/// Percorso del componente con cui un'entità mostra un terreno.
+/// Path of the component with which an entity shows a terrain.
 pub const TERRAIN: &str = "oxide_terrain::Terrain";
 
-/// Quadrati per lato di un chunk.
+/// Squares per side of a chunk.
 pub const CHUNK_QUADS: u32 = 64;
-/// Chunk per lato, al massimo (4096 quadrati per lato).
+/// Chunks per side, at most (4096 squares per side).
 pub const MAX_CHUNKS: u32 = 64;
-/// Layer di materiale, al massimo.
+/// Material layers, at most.
 pub const MAX_LAYERS: usize = 8;
 
-/// Il percorso dei dati binari di un `.oxterrain`.
+/// The path of the binary data of an `.oxterrain`.
 pub fn data_path(path: &str) -> String {
     let stem = path.strip_suffix(EXTENSION).and_then(|s| s.strip_suffix('.')).unwrap_or(path);
     format!("{stem}.{DATA_EXTENSION}")
 }
 
-/// Il contenuto di un `.oxterrain`.
+/// The content of an `.oxterrain`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerrainDef {
     /// Chunks along X and Y; each has [`CHUNK_QUADS`] squares per side.
     pub chunks: [u32; 2],
-    /// Metri tra un campione e l'altro.
+    /// Metres between one sample and the next.
     pub spacing: f32,
-    /// Quota del campione 0 e del campione 65535, in metri.
+    /// Height of sample 0 and of sample 65535, in metres.
     pub min_height: f32,
     pub max_height: f32,
-    /// Layer di materiale. Il primo è quello che copre il terreno nuovo.
+    /// Material layers. The first one is what covers a new terrain.
     pub layers: Vec<TerrainLayer>,
     pub foliage: Vec<FoliageType>,
 }
@@ -66,7 +66,7 @@ impl Default for TerrainDef {
 }
 
 impl TerrainDef {
-    /// Legge un `.oxterrain` e corregge i valori fuori dai limiti.
+    /// Reads an `.oxterrain` and fixes the values outside the limits.
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let mut def: Self = ron::from_str(text).map_err(|e| e.to_string())?;
         def.sanitize();
@@ -77,7 +77,7 @@ impl TerrainDef {
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default().depth_limit(4)).unwrap_or_default()
     }
 
-    /// Vertici (campioni) per lato.
+    /// Vertices (samples) per side.
     pub fn size(&self) -> [u32; 2] {
         [self.chunks[0] * CHUNK_QUADS + 1, self.chunks[1] * CHUNK_QUADS + 1]
     }
@@ -87,8 +87,8 @@ impl TerrainDef {
         [(self.chunks[0] * CHUNK_QUADS) as f32 * self.spacing, (self.chunks[1] * CHUNK_QUADS) as f32 * self.spacing]
     }
 
-    /// Porta ogni valore in un intervallo con cui il terreno funziona: un file
-    /// scritto a mano male non deve far cadere il gioco.
+    /// Brings every value into a range the terrain works with: a badly
+    /// hand-written file must not bring the game down.
     pub fn sanitize(&mut self) {
         let finite = |v: &mut f32, default: f32| {
             if !v.is_finite() {
@@ -144,7 +144,7 @@ impl TerrainDef {
         }
     }
 
-    /// I file del Content che il terreno usa (texture dei layer, mesh delle piante).
+    /// The files in the Content that the terrain uses (layer textures, plant meshes).
     pub fn dependencies(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let layers = self.layers.iter().flat_map(|l| [&l.material, &l.albedo, &l.normal, &l.surface]);
@@ -158,30 +158,30 @@ impl TerrainDef {
     }
 }
 
-/// Un layer di materiale del terreno. Le texture vuote valgono bianco (o
-/// normale piatta): restano colore, rugosità e metallo.
+/// A material layer of the terrain. Empty textures count as white (or
+/// flat normal): colour, roughness and metal remain.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerrainLayer {
     pub name: String,
-    /// Materiale a grafo (`.oxmat`) o istanza (`.oxmatinst`) del Content. Se c'è,
-    /// prende il posto di texture, colore, rugosità e metallo.
+    /// Graph material (`.oxmat`) or instance (`.oxmatinst`) of the Content. If present,
+    /// it takes the place of texture, colour, roughness and metal.
     pub material: String,
-    /// Texture del Content (PNG, JPEG…).
+    /// Texture of the Content (PNG, JPEG…).
     pub albedo: String,
     pub normal: String,
-    /// Rugosità nel canale verde. Con `packed` è una ORM: occlusione nel
-    /// rosso, rugosità nel verde, metallo nel blu.
+    /// Roughness in the green channel. With `packed` it is an ORM: occlusion in
+    /// red, roughness in green, metal in blue.
     pub surface: String,
     pub packed: bool,
-    /// Colore lineare che moltiplica l'albedo.
+    /// Linear colour that multiplies the albedo.
     pub color: [f32; 3],
     pub roughness: f32,
     pub metallic: f32,
-    /// Metri coperti da una ripetizione della texture.
+    /// Metres covered by one repetition of the texture.
     pub tiling: f32,
     pub normal_strength: f32,
-    /// Proiezione da tre lati sui pendii: le texture non si stirano.
+    /// Projection from three sides on slopes: textures do not stretch.
     pub triplanar: bool,
 }
 
@@ -204,35 +204,35 @@ impl Default for TerrainLayer {
     }
 }
 
-/// Un tipo di vegetazione.
+/// A type of vegetation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct FoliageType {
     pub name: String,
-    /// glTF del Content.
+    /// glTF of the Content.
     pub mesh: String,
-    /// Piante ogni 100 m², per il pennello e per la distribuzione procedurale.
+    /// Plants per 100 m², for the brush and for procedural distribution.
     pub density: f32,
-    /// Scala casuale, dalla prima alla seconda.
+    /// Random scale, from the first to the second.
     pub scale: [f32; 2],
-    /// Rotazione casuale attorno alla verticale.
+    /// Random rotation around the vertical.
     pub random_yaw: bool,
-    /// Quanto la pianta segue la normale del terreno (0 = verticale).
+    /// How much the plant follows the terrain normal (0 = vertical).
     pub align: f32,
-    /// Spostamento verticale in metri, per affondare le radici.
+    /// Vertical offset in metres, to sink the roots.
     pub offset: f32,
-    /// Pendenza ammessa, in gradi.
+    /// Allowed slope, in degrees.
     pub slope: [f32; 2],
-    /// Quota ammessa, in metri dal terreno a quota 0.
+    /// Allowed height, in metres from the terrain at height 0.
     pub altitude: [f32; 2],
-    /// Nome del layer su cui la pianta cresce da sola. Vuoto: solo a pennello.
+    /// Name of the layer on which the plant grows by itself. Empty: by brush only.
     pub layer: String,
-    /// Peso del layer sotto il quale la pianta non cresce.
+    /// Weight of the layer below which the plant does not grow.
     pub layer_threshold: f32,
-    /// Distanza oltre la quale la pianta sparisce (0 = mai).
+    /// Distance beyond which the plant disappears (0 = never).
     pub draw_distance: f32,
     pub cast_shadows: bool,
-    /// Quanto il vento la piega (0 = ferma).
+    /// How much the wind bends it (0 = still).
     pub wind: f32,
 }
 
@@ -258,32 +258,32 @@ impl Default for FoliageType {
 }
 
 // ---------------------------------------------------------------------------
-// Messaggi tra editor e gioco
+// Messages between editor and game
 
-/// Metodi BRP del terreno.
+/// BRP methods of the terrain.
 pub mod methods {
-    /// Nessun parametro. Risponde con [`super::TerrainList`].
+    /// No parameters. Replies with [`super::TerrainList`].
     pub const STATE: &str = "oxide.terrain.state";
-    /// Parametri: [`super::CreateTerrain`]. Crea i file del terreno e
-    /// un'entità che lo mostra; risponde con `EntityId`.
+    /// Parameters: [`super::CreateTerrain`]. Creates the terrain files and
+    /// an entity that shows it; replies with `EntityId`.
     pub const CREATE: &str = "oxide.terrain.create";
-    /// Parametri: [`super::SetTerrain`]. Cambia dimensioni, layer o
-    /// vegetazione. Risponde con `Option<`[`super::TerrainEdit`]`>`.
+    /// Parameters: [`super::SetTerrain`]. Changes size, layers or
+    /// vegetation. Replies with `Option<`[`super::TerrainEdit`]`>`.
     pub const SET: &str = "oxide.terrain.set";
-    /// Parametri: [`super::SeekTerrain`]. Annulla o ripete.
+    /// Parameters: [`super::SeekTerrain`]. Undoes or redoes.
     pub const SEEK: &str = "oxide.terrain.seek";
-    /// Parametri: [`super::ToolState`]. Il pennello del viewport.
+    /// Parameters: [`super::ToolState`]. The brush of the viewport.
     pub const TOOL: &str = "oxide.terrain.tool";
-    /// Parametri: [`super::StrokeTerrain`]. Una pennellata senza mouse.
-    /// Risponde con `Option<`[`super::TerrainEdit`]`>`.
+    /// Parameters: [`super::StrokeTerrain`]. A brush stroke without the mouse.
+    /// Replies with `Option<`[`super::TerrainEdit`]`>`.
     pub const STROKE: &str = "oxide.terrain.stroke";
-    /// Parametri: [`super::ImportHeightmap`]. Risponde con `Option<`[`super::TerrainEdit`]`>`.
+    /// Parameters: [`super::ImportHeightmap`]. Replies with `Option<`[`super::TerrainEdit`]`>`.
     pub const IMPORT: &str = "oxide.terrain.import";
-    /// Parametri: [`super::SampleTerrain`]. Risponde con [`super::TerrainSample`].
+    /// Parameters: [`super::SampleTerrain`]. Replies with [`super::TerrainSample`].
     pub const SAMPLE: &str = "oxide.terrain.sample";
-    /// Parametri: [`super::AreaTerrain`]. Risponde con `Option<`[`super::TerrainArea`]`>`.
+    /// Parameters: [`super::AreaTerrain`]. Replies with `Option<`[`super::TerrainArea`]`>`.
     pub const AREA: &str = "oxide.terrain.area";
-    /// Parametri: [`super::TerrainScatter`]. Risponde con una lista di
+    /// Parameters: [`super::TerrainScatter`]. Replies with a list of
     /// [`super::ScatterPoint`].
     pub const SCATTER: &str = "oxide.terrain.scatter";
 }
@@ -294,31 +294,31 @@ pub struct TerrainList {
     pub tool: ToolState,
 }
 
-/// Un terreno della scena.
+/// A terrain of the scene.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TerrainInfo {
     pub entity: u64,
     pub name: String,
-    /// Il file `.oxterrain`.
+    /// The `.oxterrain` file.
     pub asset: String,
-    /// `None` se il file si sta caricando o non si legge.
+    /// `None` if the file is loading or cannot be read.
     pub def: Option<TerrainDef>,
     pub failed: bool,
     pub unsaved: bool,
-    /// Piante dipinte, per tipo.
+    /// Painted plants, per type.
     pub painted: std::collections::BTreeMap<String, usize>,
-    /// Piante disegnate in questo momento.
+    /// Plants drawn at the moment.
     pub visible_plants: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct CreateTerrain {
-    /// Dove salvarlo nel Content. Vuoto: un nome libero in `terrains/`.
+    /// Where to save it in the Content. Empty: a free name in `terrains/`.
     pub asset: String,
-    /// Come si presenta. `None`: il terreno di partenza.
+    /// How it looks. `None`: the starting terrain.
     pub def: Option<TerrainDef>,
-    /// File PNG o RAW a 16 bit da cui prendere altezze e dimensioni.
+    /// PNG or 16-bit RAW file from which to take heights and size.
     pub heightmap: Option<String>,
 }
 
@@ -328,15 +328,15 @@ pub struct SetTerrain {
     pub def: TerrainDef,
 }
 
-/// Una modifica del terreno, da annullare con [`methods::SEEK`].
+/// A change of the terrain, to be undone with [`methods::SEEK`].
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TerrainEdit {
     pub asset: String,
-    /// La vita del terreno a cui appartiene: dopo una ricarica non vale più.
+    /// The life of the terrain it belongs to: after a reload it no longer counts.
     pub epoch: u64,
     pub before: usize,
     pub after: usize,
-    /// Nome inglese, per la storia dell'editor.
+    /// English name, for the editor's history.
     pub label: String,
 }
 
@@ -364,7 +364,7 @@ pub enum Tool {
 impl Tool {
     pub const ALL: [Self; 8] = [Self::Raise, Self::Lower, Self::Smooth, Self::Flatten, Self::Noise, Self::Ramp, Self::Paint, Self::Foliage];
 
-    /// Nome inglese.
+    /// English name.
     pub fn label(self) -> &'static str {
         match self {
             Self::Raise => "Raise",
@@ -383,19 +383,19 @@ impl Tool {
 #[serde(default)]
 pub struct ToolBrush {
     pub tool: Tool,
-    /// In metri.
+    /// In metres.
     pub radius: f32,
     /// 0–1.
     pub strength: f32,
-    /// Parte del raggio in cui l'effetto sfuma, 0–1.
+    /// Part of the radius in which the effect fades, 0–1.
     pub falloff: f32,
-    /// Layer da dipingere.
+    /// Layer to paint.
     pub layer: usize,
-    /// Larghezza dei rilievi di Noise, in metri.
+    /// Width of the Noise reliefs, in metres.
     pub noise_size: f32,
-    /// Vegetazione da dipingere, per nome.
+    /// Vegetation to paint, by name.
     pub foliage: Vec<String>,
-    /// Toglie invece di mettere (layer e vegetazione).
+    /// Takes away instead of putting (layers and vegetation).
     pub erase: bool,
 }
 
@@ -405,25 +405,25 @@ impl Default for ToolBrush {
     }
 }
 
-/// Il pennello attivo nel viewport: `None` quando non si modella il terreno.
+/// The brush active in the viewport: `None` when the terrain is not being sculpted.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ToolState {
     pub brush: Option<ToolBrush>,
-    /// Il mouse è sui valori del pennello nel pannello Landscape: i cerchi si
-    /// vedono al centro del viewport, finché il cursore non ci torna sopra.
+    /// The mouse is over the brush values in the Landscape panel: the circles
+    /// show at the centre of the viewport, until the cursor goes back over it.
     #[serde(default)]
     pub preview_at_center: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct StrokeTerrain {
-    /// Vuoto: l'unico terreno della scena.
+    /// Empty: the only terrain of the scene.
     #[serde(default)]
     pub asset: String,
     pub brush: ToolBrush,
     /// Points of the world (x, y) the brush goes through.
     pub points: Vec<[f32; 2]>,
-    /// Secondi passati su ogni punto.
+    /// Seconds spent on each point.
     #[serde(default = "stroke_seconds")]
     pub seconds: f32,
 }
@@ -435,7 +435,7 @@ fn stroke_seconds() -> f32 {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ImportHeightmap {
     pub asset: String,
-    /// File PNG, R16 o RAW.
+    /// PNG, R16 or RAW file.
     pub file: String,
 }
 
@@ -447,7 +447,7 @@ pub struct SampleTerrain {
     pub y: f32,
     /// With the height, the answer has the distance from the terrain too.
     pub z: Option<f32>,
-    /// Il punto è quello di un'entità.
+    /// The point is that of an entity.
     pub entity: Option<u64>,
 }
 
@@ -456,11 +456,11 @@ pub struct AreaTerrain {
     /// Centre, in the world.
     pub x: f32,
     pub y: f32,
-    /// In metri.
+    /// In metres.
     pub radius: f32,
 }
 
-/// Com'è fatta una zona del terreno. Quote del mondo, pendenze in gradi.
+/// What a zone of the terrain is like. World heights, slopes in degrees.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct TerrainArea {
     pub min_height: f32,
@@ -468,25 +468,25 @@ pub struct TerrainArea {
     pub mean_height: f32,
     pub mean_slope: f32,
     pub max_slope: f32,
-    /// Quanto copre ogni layer, 0–1.
+    /// How much each layer covers, 0–1.
     pub layers: std::collections::BTreeMap<String, f32>,
 }
 
-/// Punti da distribuire su una zona del terreno.
+/// Points to distribute over a zone of the terrain.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TerrainScatter {
     /// Centre (x, y) in the world.
     pub center: [f32; 2],
     pub radius: f32,
-    /// Distanza minima fra due punti, in metri.
+    /// Minimum distance between two points, in metres.
     pub spacing: f32,
     pub seed: u32,
-    /// Pendenza ammessa, in gradi.
+    /// Allowed slope, in degrees.
     pub slope: [f32; 2],
-    /// Quota ammessa, nel mondo.
+    /// Allowed height, in the world.
     pub altitude: [f32; 2],
-    /// Solo dove c'è questo layer. Vuoto: ovunque.
+    /// Only where this layer is. Empty: everywhere.
     pub layer: String,
     pub layer_threshold: f32,
 }
@@ -510,20 +510,20 @@ impl Default for TerrainScatter {
 pub struct ScatterPoint {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// In gradi.
+    /// In degrees.
     pub slope: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct TerrainSample {
-    /// Quota nel mondo; `None` fuori dai terreni.
+    /// Height in the world; `None` outside the terrains.
     pub height: Option<f32>,
     pub normal: Option<[f32; 3]>,
-    /// Pendenza in gradi.
+    /// Slope in degrees.
     pub slope: Option<f32>,
-    /// Metri sopra il terreno (negativi: sotto), se il punto ha una quota.
+    /// Metres above the terrain (negative: below), if the point has a height.
     pub distance: Option<f32>,
-    /// Peso dei layer, 0–1.
+    /// Weight of the layers, 0–1.
     pub layers: Vec<f32>,
 }
 

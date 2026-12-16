@@ -1,5 +1,5 @@
-//! Benchmark di Avian, il candidato scartato: resta per ripetere il confronto.
-//! Vedi `bench_common` per le scene e gli argomenti.
+//! Benchmark of Avian, the discarded candidate: kept to repeat the comparison.
+//! See `bench_common` for the scenes and the arguments.
 //!
 //! ```text
 //! cargo run --release -p oxide_physics --features bench-avian --example bench_avian -- --scene pile --threads 4
@@ -17,7 +17,7 @@ use std::time::Instant;
 fn main() {
     let args = Args::parse();
     let mut app = headless_app(args.threads);
-    // Senza l'interpolazione: qui conta solo il passo.
+    // Without interpolation: here only the step counts.
     app.add_plugins(PhysicsPlugins::default().build().disable::<PhysicsInterpolationPlugin>());
     app.insert_resource(Gravity(oxide_axes::DOWN * 9.81));
     if let Some(substeps) = args.substeps {
@@ -69,7 +69,7 @@ struct Workload {
     extent: f32,
 }
 
-/// Le interrogazioni, divise in blocchi sui thread del `ComputeTaskPool`.
+/// The queries, split into blocks on the threads of the `ComputeTaskPool`.
 fn run_queries(spatial: SpatialQuery, workload: Res<Workload>, mut stats: ResMut<QueryStats>) {
     let start = Instant::now();
     let pool = ComputeTaskPool::get();

@@ -1,9 +1,9 @@
-//! La UI di gioco (`oxide_ui`) collegata al resto del runtime:
+//! The game UI (`oxide_ui`) connected to the rest of the runtime:
 //!
-//! - i file della UI arrivano dal Content del progetto (o dall'`.oxpak`);
-//! - le impostazioni del giocatore stanno in `%LOCALAPPDATA%\<titolo>\settings.ron`;
-//! - i volumi delle impostazioni vanno ai bus del mixer (`oxide_audio`);
-//! - la qualità va all'illuminazione globale (Patina, `oxide_render`).
+//! - the UI files come from the project's Content (or from the `.oxpak`);
+//! - the player's settings live in `%LOCALAPPDATA%\<title>\settings.ron`;
+//! - the settings volumes go to the mixer buses (`oxide_audio`);
+//! - quality goes to global illumination (Patina, `oxide_render`).
 
 use bevy::prelude::*;
 use oxide_ui::settings::{GameSettings, SettingsFile};
@@ -56,8 +56,8 @@ fn apply_quality(
     >,
     editor: Option<Res<oxide_remote::editor::EditorState>>,
 ) {
-    // Nell'editor, fuori dal Play, la qualità è quella della scena (pannello
-    // Render Settings): le impostazioni del giocatore non la toccano.
+    // In the editor, outside Play, quality is the scene's (Render
+    // Settings panel): the player's settings do not touch it.
     if editor.is_some_and(|e| !e.playing) {
         return;
     }
@@ -70,7 +70,7 @@ fn apply_quality(
     };
     let changed = settings.is_changed();
     for (render, patina) in &mut targets {
-        // Solo quando cambiano le impostazioni o arriva una camera/scena nuova.
+        // Only when the settings change or a new camera/scene arrives.
         if let Some(mut render) = render
             && (changed || render.is_added())
             && render.global_illumination.quality != quality

@@ -1,4 +1,4 @@
-//! Win32: finestra di gioco come figlia di una finestra dell'editor.
+//! Win32: the game window as a child of an editor window.
 
 use bevy::math::{IVec2, Vec2};
 use bevy::window::RawHandleWrapper;
@@ -13,70 +13,70 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowPos, ShowWindow, WS_CAPTION, WS_CHILD, WS_CLIPSIBLINGS, WS_POPUP, WS_THICKFRAME,
 };
 
-/// Dà la tastiera a `child`. La finestra del gioco è figlia di una finestra di
-/// un altro processo, con una coda di input sua: `SetFocus` sposterebbe il focus
-/// dentro la coda del gioco, mentre i tasti vanno a quella in primo piano.
+/// Gives the keyboard to `child`. The game window is a child of a window of
+/// another process, with an input queue of its own: `SetFocus` would move the focus
+/// inside the game's queue, while keys go to the one in the foreground.
 pub fn focus(child: isize) {
-    // Mai davanti a un'altra applicazione.
+    // Never in front of another application.
     if in_foreground(child) && !is_focused(child) {
         give_keyboard(hwnd(child));
     }
 }
 
-/// La tastiera è di `child` adesso.
+/// The keyboard belongs to `child` now.
 pub fn is_focused(child: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetGUIThreadInfo};
     let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
-    // SAFETY: `info` è una struttura valida da riempire; 0 è il thread in primo piano.
+    // SAFETY: `info` is a valid structure to fill in; 0 is the foreground thread.
     unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() && info.hwndFocus == hwnd(child)
 }
 
-/// Porta la tastiera alla finestra dell'editor o a quella del gioco, con
-/// l'editor già in primo piano. Collegare le code di input dei due processi
-/// basterebbe, ma un gioco bloccato bloccherebbe anche l'editor.
+/// Brings the keyboard to the editor window or to the game window, with
+/// the editor already in the foreground. Attaching the input queues of the two processes
+/// would be enough, but a blocked game would also block the editor.
 fn give_keyboard(to: HWND) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput};
     use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
-    // Può cambiare la finestra in primo piano solo il processo che ha ricevuto
-    // l'ultimo input: uno vuoto (non muove e non preme niente) basta.
+    // Only the process that received the last input can change the foreground
+    // window: an empty one (moves nothing and presses nothing) is enough.
     let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-    // SAFETY: strutture valide; su una finestra chiusa la chiamata fallisce.
+    // SAFETY: valid structures; on a closed window the call fails.
     unsafe {
         SendInput(&[nothing], size_of::<INPUT>() as i32);
         let _ = SetForegroundWindow(to);
     }
 }
 
-/// Un pulsante del mouse è premuto adesso, anche fuori dalla nostra finestra.
+/// A mouse button is pressed now, even outside our window.
 pub fn any_button_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
-    // SAFETY: sola lettura.
+    // SAFETY: read only.
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|button| unsafe { GetAsyncKeyState(i32::from(button.0)) } as u16 & 0x8000 != 0)
 }
 
-/// Il cursore è sull'editor che ospita `child`, ma non su `child` (le parti
-/// ritagliate, dove si vedono i menu, sono dell'editor).
+/// The cursor is on the editor that hosts `child`, but not on `child` (the clipped
+/// parts, where menus show, belong to the editor).
 pub fn cursor_on_editor(child: isize) -> bool {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint};
     let Some(at) = cursor_position() else { return false };
-    // SAFETY: sole letture.
+    // SAFETY: reads only.
     unsafe {
         let under = WindowFromPoint(POINT { x: at.x, y: at.y });
         under != hwnd(child) && GetAncestor(under, GA_ROOT) == GetAncestor(hwnd(child), GA_ROOT)
     }
 }
 
-/// Il mouse preso per guardarsi intorno: cursore nascosto e spostamento senza
-/// limiti. Il cursore vero sta vicino al centro della finestra e ci torna
-/// quando se ne allontana. Distruggerlo rimette il cursore com'era e dov'era:
-/// vale per ogni modo in cui il volo può finire. Si crea e si distrugge sul
-/// thread della finestra.
+/// The mouse grabbed to look around: hidden cursor and unbounded movement. The
+/// real cursor stays near the centre of the window and goes back there
+/// when it moves away. Destroying it puts the cursor back as it was and where it was:
+/// this holds for every way the flight can end. It is created and destroyed on the
+/// window thread.
 pub struct CapturedCursor {
     home: IVec2,
     center: IVec2,
     last: IVec2,
-    /// Oltre questa distanza dal centro il cursore ci torna.
+    /// Past this distance from the centre the cursor goes back there.
     reach: i32,
 }
 
@@ -86,7 +86,7 @@ impl CapturedCursor {
         use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, ShowCursor};
         let home = cursor_position()?;
         let mut rect = RECT::default();
-        // SAFETY: `rect` è una struttura valida da riempire.
+        // SAFETY: `rect` is a valid structure to fill in.
         unsafe { GetWindowRect(hwnd(child), &mut rect) }.ok()?;
         let mut cursor = Self {
             home,
@@ -94,14 +94,14 @@ impl CapturedCursor {
             last: home,
             reach: ((rect.right - rect.left).min(rect.bottom - rect.top) / 4).max(8),
         };
-        // SAFETY: il contatore di `ShowCursor` si riequilibra in `drop`; se il
-        // processo muore Windows toglie da solo il nostro contributo.
+        // SAFETY: the `ShowCursor` counter is rebalanced in `drop`; if the
+        // process dies Windows removes our contribution by itself.
         unsafe { ShowCursor(false) };
         cursor.recenter();
         Some(cursor)
     }
 
-    /// Di quanto si è mosso il mouse dall'ultima volta.
+    /// How far the mouse moved since the last time.
     pub fn movement(&mut self) -> Vec2 {
         let Some(now) = cursor_position() else { return Vec2::ZERO };
         let delta = now - self.last;
@@ -114,7 +114,7 @@ impl CapturedCursor {
 
     fn recenter(&mut self) {
         set_cursor_position(self.center);
-        // Riletta: ai bordi degli schermi il sistema può averla corretta.
+        // Read again: at screen edges the system may have corrected it.
         self.last = cursor_position().unwrap_or(self.center);
     }
 }
@@ -122,39 +122,39 @@ impl CapturedCursor {
 impl Drop for CapturedCursor {
     fn drop(&mut self) {
         set_cursor_position(self.home);
-        // SAFETY: riequilibra la chiamata di `take`.
+        // SAFETY: rebalances the call of `take`.
         unsafe { windows::Win32::UI::WindowsAndMessaging::ShowCursor(true) };
     }
 }
 
-/// Posizione del cursore sullo schermo, in pixel fisici.
+/// Cursor position on the screen, in physical pixels.
 pub fn cursor_position() -> Option<IVec2> {
     let mut point = windows::Win32::Foundation::POINT::default();
-    // SAFETY: `point` è una struttura valida da riempire.
+    // SAFETY: `point` is a valid structure to fill in.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) }.ok().map(|_| IVec2::new(point.x, point.y))
 }
 
 fn set_cursor_position(to: IVec2) {
-    // SAFETY: nessuna precondizione. Fallisce solo con il desktop bloccato.
+    // SAFETY: no precondition. It fails only with the desktop locked.
     let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::SetCursorPos(to.x, to.y) };
 }
 
-/// Ridà la tastiera alla finestra dell'editor che ospita il gioco, se ora è del gioco.
+/// Gives the keyboard back to the editor window that hosts the game, if it now belongs to the game.
 pub fn focus_editor(child: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
-    // SAFETY: sola lettura.
+    // SAFETY: read only.
     let root = unsafe { GetAncestor(hwnd(child), GA_ROOT) };
     if is_focused(child) && !root.is_invalid() && root != hwnd(child) {
         give_keyboard(root);
     }
 }
 
-/// `true` se la finestra dell'editor che ospita il gioco è in primo piano.
-/// Con la tastiera al gioco Windows dà come finestra in primo piano quella del
-/// gioco, che è figlia: si confrontano le radici.
+/// `true` if the editor window that hosts the game is in the foreground.
+/// With the keyboard on the game Windows reports the game's window as the
+/// foreground one, which is a child: the roots are compared.
 pub fn in_foreground(child: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetForegroundWindow};
-    // SAFETY: sole letture.
+    // SAFETY: reads only.
     unsafe { GetAncestor(hwnd(child), GA_ROOT) == GetAncestor(GetForegroundWindow(), GA_ROOT) }
 }
 
@@ -169,11 +169,11 @@ fn hwnd(raw: isize) -> HWND {
     HWND(raw as *mut c_void)
 }
 
-/// Rende `child` figlia di `parent`. Si può richiamare per spostarla in
-/// un'altra finestra (per esempio una finestra flottante dell'editor).
+/// Makes `child` a child of `parent`. It can be called again to move it to
+/// another window (for example a floating editor window).
 pub fn attach(child: isize, parent: isize) -> windows::core::Result<()> {
-    // SAFETY: `child` è la finestra viva di questo processo; `parent` arriva
-    // dall'editor e, se non è più valido, le chiamate falliscono senza altri effetti.
+    // SAFETY: `child` is the live window of this process; `parent` comes
+    // from the editor and, if it is no longer valid, the calls fail with no other effect.
     unsafe {
         if !IsWindow(Some(hwnd(parent))).as_bool() {
             return Err(windows::core::Error::from_win32());
@@ -184,18 +184,18 @@ pub fn attach(child: isize, parent: isize) -> windows::core::Result<()> {
     Ok(())
 }
 
-/// La finestra a cui `child` è agganciata ora, se c'è.
+/// The window `child` is attached to now, if any.
 pub fn current_parent(child: isize) -> Option<isize> {
-    // SAFETY: `child` è la finestra viva di questo processo.
+    // SAFETY: `child` is the live window of this process.
     unsafe { GetParent(hwnd(child)).ok().map(|parent| parent.0 as isize) }
 }
 
-/// winit ricalcola lo stile della finestra a ogni cambio di stato (per esempio
-/// quando diventa visibile) e toglie `WS_CHILD`. Va richiamata ogni frame:
-/// costa una lettura dello stile e scrive solo se serve.
+/// winit recomputes the window style at every state change (for example
+/// when it becomes visible) and removes `WS_CHILD`. It must be called every frame:
+/// it costs one style read and writes only if needed.
 pub fn ensure_child_style(child: isize) {
     let child = hwnd(child);
-    // SAFETY: `child` è la finestra viva di questo processo.
+    // SAFETY: `child` is the live window of this process.
     unsafe {
         let style = GetWindowLongPtrW(child, GWL_STYLE) as u32;
         let wanted = (style & !(WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0)) | WS_CHILD.0 | WS_CLIPSIBLINGS.0;
@@ -211,7 +211,7 @@ pub fn ensure_child_style(child: isize) {
 }
 
 pub fn set_bounds(child: isize, bounds: ViewportBounds) {
-    // SAFETY: `child` è la finestra viva di questo processo.
+    // SAFETY: `child` is the live window of this process.
     let result = unsafe {
         SetWindowPos(
             hwnd(child),
@@ -228,13 +228,13 @@ pub fn set_bounds(child: isize, bounds: ViewportBounds) {
     }
 }
 
-/// Mostra o nasconde la finestra di gioco.
+/// Shows or hides the game window.
 ///
-/// "Nascosta" vuol dire spostata fuori dall'area visibile del genitore, non
-/// `SW_HIDE`: una finestra nascosta non riceve più richieste di ridisegno, e
-/// Bevy (che aggiorna il mondo a ogni ridisegno) si fermerebbe smettendo di
-/// rispondere anche al BRP. Così il gioco continua a girare e la dimensione
-/// della superficie non cambia.
+/// "Hidden" means moved out of the visible area of the parent, not
+/// `SW_HIDE`: a hidden window no longer receives redraw requests, and
+/// Bevy (which updates the world on every redraw) would stop,
+/// no longer answering BRP either. This way the game keeps running and the
+/// surface size does not change.
 pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
     if shown {
         set_bounds(child, bounds);
@@ -248,14 +248,14 @@ pub fn place(child: isize, bounds: ViewportBounds, shown: bool) {
     }
 }
 
-/// Ritaglia la finestra lasciando la dimensione com'è: restano visibili le
-/// prime `clip_height` righe di pixel (sotto, l'editor disegna il cassetto
-/// dell'Output Log) tranne i rettangoli `holes` (x, y, larghezza, altezza),
-/// dove l'editor mostra menu e avvisi. Senza né l'uno né gli altri, nessun ritaglio.
+/// Clips the window leaving the size as it is: the first `clip_height` rows
+/// of pixels stay visible (below, the editor draws the Output Log
+/// drawer) except the `holes` rectangles (x, y, width, height),
+/// where the editor shows menus and notices. With neither, no clipping.
 pub fn set_clip(child: isize, width: u32, height: u32, clip_height: Option<u32>, holes: &[[i32; 4]]) {
-    // SAFETY: `child` è la finestra viva di questo processo. Se `SetWindowRgn`
-    // riesce, la regione passa al sistema; se fallisce va liberata qui. La
-    // regione del buco è sempre nostra e si libera dopo averla sottratta.
+    // SAFETY: `child` is the live window of this process. If `SetWindowRgn`
+    // succeeds, the region passes to the system; if it fails it must be freed here. The
+    // hole region is always ours and is freed after being subtracted.
     unsafe {
         if clip_height.is_none() && holes.is_empty() {
             let _ = SetWindowRgn(hwnd(child), None, true);
@@ -275,16 +275,16 @@ pub fn set_clip(child: isize, width: u32, height: u32, clip_height: Option<u32>,
     }
 }
 
-/// Vera se la finestra e tutti i suoi antenati sono visibili: una figlia di un
-/// genitore nascosto non compare e non riceve ridisegni.
+/// True if the window and all its ancestors are visible: a child of a
+/// hidden parent does not show and does not receive redraws.
 pub fn is_visible(window: isize) -> bool {
-    // SAFETY: `IsWindowVisible` accetta qualunque HWND, anche non più valido.
+    // SAFETY: `IsWindowVisible` accepts any HWND, even one no longer valid.
     unsafe { IsWindowVisible(hwnd(window)).as_bool() }
 }
 
-/// La finestra non deve restare nascosta da `SW_HIDE` (vedi [`place`]).
+/// The window must not stay hidden by `SW_HIDE` (see [`place`]).
 pub fn ensure_shown(child: isize) {
-    // SAFETY: `child` è la finestra viva di questo processo.
+    // SAFETY: `child` is the live window of this process.
     unsafe {
         if !IsWindowVisible(hwnd(child)).as_bool() {
             let _ = ShowWindow(hwnd(child), SW_SHOWNA);

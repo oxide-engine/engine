@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Ciclo di sviluppo dei giochi Oxide: build, diagnostica, hot-restart. Non dipende da Bevy."
+description = "Development loop of Oxide games: build, diagnostics, hot-restart. Does not depend on Bevy."
 
 [[bin]]
 name = "oxide-dev"

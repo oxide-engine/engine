@@ -1,5 +1,5 @@
-//! Quali texture usa un grafo e come: serve all'import per scegliere la
-//! compressione (una normal map va in BC5 lineare, un colore in BC7 sRGB).
+//! Which textures a graph uses and how: the importer needs it to choose the
+//! compression (a normal map goes to linear BC5, a color to sRGB BC7).
 
 use super::graph::{MaterialGraph, Node, NodeId};
 use super::nodes;
@@ -8,14 +8,14 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TextureUse {
-    /// Colore (sRGB) con alpha.
+    /// Color (sRGB) with alpha.
     Color,
-    /// Normal map in spazio tangente.
+    /// Tangent-space normal map.
     Normal,
 }
 
-/// Le texture di un grafo: i percorsi con il loro uso, e l'uso di ogni
-/// parametro texture (per gli override delle istanze).
+/// The textures of a graph: the paths with their use, and the use of each
+/// texture parameter (for the instance overrides).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextureUsage {
     pub paths: BTreeMap<String, TextureUse>,
@@ -30,7 +30,7 @@ fn samples_normals(kind: &str) -> Option<bool> {
     }
 }
 
-/// Il nodo che fornisce la texture al pin `pin` di `node`, risalendo i reroute.
+/// The node that provides the texture to pin `pin` of `node`, going up through the reroutes.
 fn texture_source<'g>(graph: &'g MaterialGraph, node: NodeId, pin: &str) -> Option<&'g Node> {
     let mut current = graph.source_of(node, pin)?.node;
     for _ in 0..graph.nodes.len() {
@@ -67,7 +67,7 @@ fn note(usage: &mut TextureUsage, node: &Node, wanted: TextureUse) {
 
 pub fn texture_usage(graph: &MaterialGraph) -> TextureUsage {
     let mut usage = TextureUsage::default();
-    // Chi campiona decide l'uso della texture che legge.
+    // Whoever samples decides the use of the texture it reads.
     for node in &graph.nodes {
         let Some(normal) = samples_normals(&node.kind) else { continue };
         let wanted = if normal { TextureUse::Normal } else { TextureUse::Color };
@@ -76,7 +76,7 @@ pub fn texture_usage(graph: &MaterialGraph) -> TextureUsage {
             None => note(&mut usage, node, wanted),
         }
     }
-    // Le texture che nessuno campiona qui (passate a una funzione): colore.
+    // The textures that nobody samples here (passed to a function): color.
     for node in &graph.nodes {
         if !matches!(node.kind.as_str(), "texture_object" | "texture_parameter" | nodes::FUNCTION_INPUT) {
             continue;

@@ -1,5 +1,5 @@
-//! Motore IDE di Tarsia (senza Bevy): syntax highlighting semantico, autocompletamento,
-//! `Ctrl+Click` (go-to-definition), hover/tooltip, diagnostica/insight e grafo stati.
+//! Tarsia IDE engine (without Bevy): semantic syntax highlighting, autocompletion,
+//! `Ctrl+Click` (go-to-definition), hover/tooltip, diagnostics/insights and state graph.
 
 use crate::ast::*;
 use crate::checker::{
@@ -244,7 +244,7 @@ impl<'a> IdeAnalysis<'a> {
                 }
                 return out;
             }
-            // Se è una variabile di tipo Entity o sconosciuta, proponi i componenti reali
+            // If it is a variable of type Entity or unknown, propose the real components
             for cs in self.schema.components.values() {
                 out.push(CompletionItem {
                     label: cs.name.clone(),
@@ -330,7 +330,7 @@ impl<'a> IdeAnalysis<'a> {
             return out;
         }
 
-        // Contesto generico: funzioni, componenti, eventi, entità della scena e keyword
+        // Generic context: functions, components, events, scene entities and keywords
         for f in self.schema.functions.values().chain(self.check.functions.values()) {
             out.push(CompletionItem {
                 label: f.name.clone(),

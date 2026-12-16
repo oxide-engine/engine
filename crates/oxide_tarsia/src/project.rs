@@ -1,5 +1,5 @@
-//! Progetto Tarsia multi-file: gestione `FileId <-> percorso`, risoluzione `use`,
-//! controllo semantico incrociato e compilazione dell'intero progetto `.ox`.
+//! Multi-file Tarsia project: `FileId <-> path` management, `use` resolution,
+//! cross semantic checking and compilation of the whole `.ox` project.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,9 +16,9 @@ use crate::types::WorldSchema;
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub id: FileId,
-    /// Percorso relativo a `Content/` con `/`, es. `"scripts/ai/vision.ox"`.
+    /// Path relative to `Content/` with `/`, e.g. `"scripts/ai/vision.ox"`.
     pub path: String,
-    /// Nome modulo logico, es. `"ai.vision"` o `"scripts.ai.vision"`.
+    /// Logical module name, e.g. `"ai.vision"` or `"scripts.ai.vision"`.
     pub module_name: String,
     pub source: String,
 }
@@ -60,7 +60,7 @@ impl TarsiaProject {
         id
     }
 
-    /// Scansiona ricorsivamente una cartella `Content/` caricando tutti i `.ox`.
+    /// Recursively scans a `Content/` folder loading all the `.ox` files.
     pub fn load_dir(&mut self, content_dir: &Path) -> std::io::Result<usize> {
         let mut count = 0usize;
         if !content_dir.exists() {
@@ -99,7 +99,7 @@ impl TarsiaProject {
         self.by_path.get(&norm).copied()
     }
 
-    /// Raccoglie le esportazioni `pub` di tutti i file e risolve gli `use` di un modulo target.
+    /// Collects the `pub` exports of all files and resolves the `use`s of a target module.
     pub fn resolve_imports_for(&self, target_file: FileId, uses: &[UseDecl], schema: &WorldSchema) -> (ImportedSymbols, Vec<Diagnostic>) {
         let mut parsed_modules: HashMap<FileId, (Module, CheckResult)> = HashMap::new();
         for f in &self.files {
@@ -133,7 +133,7 @@ impl TarsiaProject {
                     ));
                 }
             } else {
-                // Forma `use ai.vision.{A, B}` o `use ai.vision`
+                // Form `use ai.vision.{A, B}` or `use ai.vision`
                 let mod_path = full_segs.join(".");
                 if let Some(&src_id) = self.by_module.get(&mod_path) {
                     if let Some((m, chk)) = parsed_modules.get(&src_id) {
@@ -166,7 +166,7 @@ impl TarsiaProject {
         (imports, diags)
     }
 
-    /// Analizza e compila tutti i file del progetto in un unico `BytecodeModule`.
+    /// Analyzes and compiles all the project files into a single `BytecodeModule`.
     pub fn check_and_compile(&self, schema: &WorldSchema) -> ProjectBuild {
         let mut all_diagnostics = Vec::new();
         let mut units = Vec::new();

@@ -1,19 +1,19 @@
-//! Lato render world di Facet.
+//! Render world side of Facet.
 //!
-//! - Tutte le pagine degli asset caricati stanno in un unico buffer di parole;
-//!   gerarchie, tabelle delle pagine e bit di disponibilità dei gruppi in buffer
-//!   affiancati (lo streaming di M8 cambierà solo la residenza).
-//! - Culling (M4, M6): passate compute su istanze, gerarchia livello per
-//!   livello e cluster scelgono il taglio del DAG sulla GPU, in due passate per
-//!   l'occlusione: la prima usa la piramide di profondità (HZB) del frame
-//!   precedente, la seconda ritesta ciò che la prima ha dato per nascosto su
-//!   una piramide della profondità attuale. Con `--facet-cpu-cut` il taglio lo
-//!   sceglie invece la CPU ([`residency::select`]): serve a confrontare.
-//! - Raster (M3, M5): software in compute per i cluster piccoli, hardware per
-//!   gli altri; entrambi scrivono nel visibility buffer a 64 bit con `atomicMax`.
-//! - Resolve: una passata a schermo intero scrive profondità e colore nella
-//!   vista, dopo la passata opaca principale, rispettando la profondità delle
-//!   altre mesh. Dopo il resolve si costruisce la piramide per il frame dopo.
+//! - All the pages of the loaded assets sit in a single buffer of words;
+//!   hierarchies, page tables and group availability bits in buffers
+//!   next to it (the M8 streaming will only change the residency).
+//! - Culling (M4, M6): compute passes over instances, hierarchy level by
+//!   level and clusters choose the DAG cut on the GPU, in two passes for
+//!   occlusion: the first uses the depth pyramid (HZB) of the previous
+//!   frame, the second retests what the first considered hidden against
+//!   a pyramid of the current depth. With `--facet-cpu-cut` the cut is
+//!   chosen by the CPU instead ([`residency::select`]): used for comparison.
+//! - Raster (M3, M5): software in compute for the small clusters, hardware for
+//!   the others; both write to the 64-bit visibility buffer with `atomicMax`.
+//! - Resolve: a full-screen pass writes depth and color into the
+//!   view, after the main opaque pass, respecting the depth of the
+//!   other meshes. After the resolve the pyramid for the next frame is built.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -49,16 +49,16 @@ use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
 use crate::view_style::ViewStyle;
 
-/// `MODE_WIREFRAME` di `facet.wesl`: non è una vista di debug, la sceglie la camera.
+/// `MODE_WIREFRAME` of `facet.wesl`: not a debug view, the camera chooses it.
 const MODE_WIREFRAME: u32 = 11;
 
-/// Istanza da non disegnare (posto libero nel buffer).
+/// Instance not to be drawn (free spot in the buffer).
 pub(crate) const NO_MESH: u32 = u32::MAX;
 
-/// Vertici per istanza del raster hardware: 128 triangoli × 3.
+/// Vertices per instance of the hardware raster: 128 triangles × 3.
 const RASTER_VERTICES: u32 = 128 * 3;
 
-// Capacità e layout degli argomenti: devono coincidere con `cull.wesl`.
+// Capacities and layout of the arguments: they must match `cull.wesl`.
 const MAX_LEVELS: u32 = 32;
 const NODE_CAPACITY: u64 = 1 << 20;
 const LEAF_CAPACITY: u64 = 1 << 20;
@@ -74,17 +74,17 @@ const ARGS_POST_CLUSTERS: u32 = 152;
 const ARGS_TRIANGLES: u32 = 156;
 const ARGS_WORDS: usize = 160;
 
-// Raster dei materiali Masked a grafo: devono coincidere con `bins.wesl`.
-/// Parole del buffer dei gruppi: argomenti dei draw, inizi, cursori, sfioramenti.
+// Raster of the Masked graph materials: they must match `bins.wesl`.
+/// Words of the groups buffer: draw arguments, starts, cursors, touches.
 const BINS_WORDS: u64 = 388;
-/// Byte degli argomenti dei draw (4 parole per gruppo).
+/// Bytes of the draw arguments (4 words per group).
 const BIN_DRAW_BYTES: u64 = super::material::MAX_RASTER_BINS as u64 * 16;
-/// Cluster dei materiali Masked per passata.
+/// Masked material clusters per pass.
 const BINNED_CAPACITY: u64 = 1 << 20;
-/// Workgroup di `bin_count` e `bin_scatter`.
+/// Workgroup of `bin_count` and `bin_scatter`.
 const BIN_WORKGROUPS: u32 = 256;
 
-/// Indice del materiale per pixel, come profondità (spec: bin di shading).
+/// Material index per pixel, as depth (spec: shading bin).
 const MATERIAL_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth16Unorm;
 
 pub(crate) fn register_shaders(app: &mut App) {
@@ -94,23 +94,23 @@ pub(crate) fn register_shaders(app: &mut App) {
     embedded_asset!(app, "shaders/hzb.wesl");
 }
 
-/// Taglio scelto dalla CPU invece che dalla GPU (`--facet-cpu-cut`), per confronto.
+/// Cut chosen by the CPU instead of the GPU (`--facet-cpu-cut`), for comparison.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct CpuCut(pub bool);
 
-/// Raster forzato per i confronti (`--facet-raster sw|hw`): 0 automatico, 1 solo
-/// software (dove possibile), 2 solo hardware.
+/// Raster forced for comparisons (`--facet-raster sw|hw`): 0 automatic, 1 only
+/// software (where possible), 2 only hardware.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct RasterChoice(pub u32);
 
-/// Occlusione spenta (`--facet-no-occlusion`): per verificare che non cambi nulla.
+/// Occlusion off (`--facet-no-occlusion`): to check that nothing changes.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct NoOcclusion(pub bool);
 
-/// Prefetch delle pagine (`--facet-no-prefetch` lo spegne): la traversata
-/// chiede anche le pagine con errore proiettato fra [`PREFETCH_THRESHOLD`] e
-/// un pixel, cioè quelle che servirebbero con la camera fino a 1/soglia volte
-/// più vicina.
+/// Page prefetch (`--facet-no-prefetch` turns it off): the traversal
+/// also asks for the pages with projected error between [`PREFETCH_THRESHOLD`] and
+/// one pixel, that is those that would be needed with the camera up to 1/threshold times
+/// closer.
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct Prefetch(pub bool);
 
@@ -129,7 +129,7 @@ impl Prefetch {
 }
 
 // ---------------------------------------------------------------------------
-// Pipeline.
+// Pipelines.
 
 #[derive(Resource)]
 pub(crate) struct FacetPipelines {
@@ -139,7 +139,7 @@ pub(crate) struct FacetPipelines {
     cull_layout: BindGroupLayoutDescriptor,
     hzb_first_layout: BindGroupLayoutDescriptor,
     hzb_next_layout: BindGroupLayoutDescriptor,
-    /// Gruppi del raster dei grafi Masked (`bins.wesl`).
+    /// Groups of the Masked graph raster (`bins.wesl`).
     bins_layout: BindGroupLayoutDescriptor,
     bin_count: CachedComputePipelineId,
     bin_offsets: CachedComputePipelineId,
@@ -147,8 +147,8 @@ pub(crate) struct FacetPipelines {
     clear: CachedComputePipelineId,
     raster: CachedRenderPipelineId,
     raster_software: CachedComputePipelineId,
-    /// Raster di sola profondità nelle shadow map: prospettico e ortografico
-    /// (senza ritaglio della profondità, come le cascate di Bevy).
+    /// Depth-only raster in the shadow maps: perspective and orthographic
+    /// (without depth clipping, like Bevy's cascades).
     pub(crate) shadow: [CachedRenderPipelineId; 2],
     /// The software raster's depth of a light view into its shadow map.
     shadow_resolve: CachedRenderPipelineId,
@@ -163,15 +163,15 @@ pub(crate) struct FacetPipelines {
     hzb_first: CachedComputePipelineId,
     hzb_next: CachedComputePipelineId,
     material_layout: BindGroupLayoutDescriptor,
-    /// Gruppo 1 della passata di un materiale a grafo.
+    /// Group 1 of the pass of a graph material.
     graph_layout: BindGroupLayoutDescriptor,
-    /// Gruppo 1 del raster: alpha mask (una binding array non può stare nel
-    /// gruppo 0, che ha l'uniform della vista a offset dinamico).
+    /// Group 1 of the raster: alpha mask (a binding array cannot sit in
+    /// group 0, which has the view uniform at a dynamic offset).
     alpha_layout: BindGroupLayoutDescriptor,
     deferred_layout: BindGroupLayoutDescriptor,
     resolve_depth: CachedRenderPipelineId,
     resolve_material: CachedRenderPipelineId,
-    /// Una variante per G-buffer: bit 0 normal prepass, bit 1 motion vector.
+    /// One variant per G-buffer: bit 0 normal prepass, bit 1 motion vector.
     material: [CachedRenderPipelineId; 4],
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
@@ -311,7 +311,7 @@ pub(crate) fn init_pipelines(
         })
     };
     let cull = |label: &'static str, entry: &'static str| compute(label, &cull_layout, &cull_shader, entry, 8);
-    // G-buffer deferred (M7): profondità, indice del materiale, materiali.
+    // Deferred G-buffer (M7): depth, material index, materials.
     let deferred_layout = BindGroupLayoutDescriptor::new(
         "facet_deferred_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -430,7 +430,7 @@ pub(crate) fn init_pipelines(
                 vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
                 primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
                 depth_stencil: Some(shadow_depth_state()),
-                // Solo il test alpha: la profondità la scrive la pipeline.
+                // Only the alpha test: the pipeline writes the depth.
                 fragment: Some(FragmentState {
                     shader: shader.clone(),
                     entry_point: Some("shadow_fragment".into()),
@@ -475,7 +475,7 @@ pub(crate) fn init_pipelines(
     });
 }
 
-/// Profondità delle shadow map, come le cascate di Bevy.
+/// Depth of the shadow maps, like Bevy's cascades.
 fn shadow_depth_state() -> DepthStencilState {
     DepthStencilState {
         format: bevy::pbr::CORE_3D_SHADOW_MAP_FORMAT,
@@ -514,17 +514,17 @@ impl FacetPipelines {
 }
 
 // ---------------------------------------------------------------------------
-// Asset e istanze.
+// Assets and instances.
 
-/// Una mesh Facet caricata in GPU.
+/// A Facet mesh loaded on the GPU.
 struct GpuMesh {
     asset: AssetId<FacetAsset>,
-    /// Indice della mesh nell'asset.
+    /// Index of the mesh in the asset.
     index: u32,
     data: Arc<MeshData>,
 }
 
-/// Info per mesh negli shader (48 byte, `MeshInfo` in WGSL).
+/// Per-mesh info in the shaders (48 bytes, `MeshInfo` in WGSL).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuMeshInfo {
@@ -543,10 +543,10 @@ pub(crate) struct FacetGpuMeshes {
     assets: HashMap<AssetId<FacetAsset>, (FacetAsset, u32)>,
     meshes: Vec<GpuMesh>,
     buffers: Option<MeshBuffers>,
-    /// Livelli della gerarchia più profonda: quante passate di `cull_nodes`.
+    /// Levels of the deepest hierarchy: how many `cull_nodes` passes.
     depth: u32,
     dirty: bool,
-    /// Cresce quando le mesh si rinumerano.
+    /// Grows when the meshes are renumbered.
     revision: u64,
     streaming: Option<Streaming>,
 }
@@ -556,7 +556,7 @@ impl FacetGpuMeshes {
         self.revision
     }
 
-    /// Indice negli shader di una mesh già in GPU.
+    /// Index in the shaders of a mesh already on the GPU.
     pub(crate) fn mesh_index(&self, asset: AssetId<FacetAsset>, mesh: u32) -> Option<u32> {
         let (asset, first) = self.assets.get(&asset)?;
         let index = first + mesh;
@@ -570,9 +570,9 @@ struct MeshBuffers {
     nodes: Buffer,
     page_table: Buffer,
     group_bits: Buffer,
-    /// Argomenti tutti a zero: la "passata precedente" della passata 1.
+    /// Arguments all zero: the "previous pass" of pass 1.
     zero_args: Buffer,
-    /// Streaming: richieste di pagine e uso, letti dalla CPU.
+    /// Streaming: page requests and usage, read by the CPU.
     requests: Buffer,
     page_usage: Buffer,
 }
@@ -606,11 +606,11 @@ struct ExtractedInstance {
     asset: AssetId<FacetAsset>,
     mesh: u32,
     world_from_local: Affine3A,
-    /// Trasformazione del frame precedente, per i motion vector (uguale a
-    /// quella attuale al primo frame dell'istanza).
+    /// Transform of the previous frame, for the motion vectors (same as
+    /// the current one at the first frame of the instance).
     previous_world_from_local: Affine3A,
     material: super::material::InstanceMaterial,
-    /// Le viste disegnano solo le istanze con un layer in comune (come Bevy).
+    /// Views draw only the instances with a layer in common (like Bevy).
     layers: RenderLayers,
 }
 
@@ -666,8 +666,8 @@ fn hierarchy_depth(data: &MeshData) -> u32 {
     walk(data, data.root_node)
 }
 
-/// Ricostruisce i buffer delle mesh quando cambiano gli asset: gerarchie,
-/// pagine radice, pool vuoto, tabella delle pagine e bit dei gruppi.
+/// Rebuilds the mesh buffers when the assets change: hierarchies,
+/// root pages, empty pool, page table and group bits.
 pub(crate) fn prepare_meshes(
     mut gpu: ResMut<FacetGpuMeshes>,
     device: Res<RenderDevice>,
@@ -753,7 +753,7 @@ pub(crate) fn prepare_meshes(
     gpu.streaming = Some(streaming);
 }
 
-/// Dimensione del pool delle pagine di streaming in MiB (`--facet-pool-mib`).
+/// Size of the streaming page pool in MiB (`--facet-pool-mib`).
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct PoolSize(pub u32);
 
@@ -763,18 +763,18 @@ impl PoolSize {
     }
 }
 
-/// Ritorni della GPU per lo streaming, in attesa di essere elaborati.
+/// GPU returns for the streaming, waiting to be processed.
 #[derive(Resource, Default)]
 pub(crate) struct StreamingFeedback(Vec<Vec<u8>>);
 
-/// Letture delle pagine nel thread del render (`--facet-sync-streaming`), per
-/// confronto con quelle sui thread di I/O.
+/// Page reads on the render thread (`--facet-sync-streaming`), for
+/// comparison with those on the I/O threads.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct SyncStreaming(pub bool);
 
-/// Ogni frame: raccoglie le pagine lette dai thread di I/O, elabora l'ultimo
-/// ritorno della GPU (richieste e uso delle pagine) facendo partire nuove
-/// letture, installa le pagine pronte, aggiorna tabella e bit dei gruppi.
+/// Every frame: collects the pages read by the I/O threads, processes the last
+/// GPU return (page requests and usage) starting new
+/// reads, installs the ready pages, updates the table and group bits.
 pub(crate) fn update_streaming(
     mut gpu: ResMut<FacetGpuMeshes>,
     mut feedback: ResMut<StreamingFeedback>,
@@ -786,7 +786,7 @@ pub(crate) fn update_streaming(
         feedback.0.clear();
         return;
     };
-    // Le richieste si azzerano a ogni frame; l'uso resta (è un timbro di frame).
+    // The requests are zeroed at every frame; the usage stays (it is a frame stamp).
     queue.write_buffer(&buffers.requests, 0, bytemuck::bytes_of(&0u32));
     let request_words = 1 + 3 * REQUEST_CAPACITY as usize;
     match feedback.0.pop() {
@@ -812,7 +812,7 @@ pub(crate) fn update_streaming(
 }
 
 // ---------------------------------------------------------------------------
-// Viste.
+// Views.
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -820,8 +820,8 @@ pub(crate) struct GpuInstance {
     pub world_from_local: [[f32; 4]; 4],
     pub local_from_world: [[f32; 4]; 4],
     pub mesh: u32,
-    /// Materiale, distanza di scomparsa (bit di un f32), vento e ombra
-    /// (vedi `bulk.rs`): le istanze normali usano solo il primo.
+    /// Material, disappearance distance (bits of an f32), wind and shadow
+    /// (see `bulk.rs`): normal instances only use the first.
     pub _pad: [u32; 3],
 }
 
@@ -835,7 +835,7 @@ struct GpuOcclusion {
     pass_index: u32,
     levels: u32,
     frustum_planes: u32,
-    /// Soglia del prefetch in pixel (0 = spento), vedi `cull.wesl`.
+    /// Prefetch threshold in pixels (0 = off), see `cull.wesl`.
     prefetch_threshold: f32,
     /// 1: the projected error is the smaller of the ones from `lod_camera` and
     /// from `camera` (shadow views).
@@ -847,8 +847,8 @@ struct GpuOcclusion {
     camera: [f32; 4],
 }
 
-/// Piramide di profondità di una vista: due texture che si alternano (quella
-/// del frame precedente e quella di questo frame).
+/// Depth pyramid of a view: two textures that alternate (the one
+/// of the previous frame and the one of this frame).
 struct Hzb {
     size: UVec2,
     levels: u32,
@@ -893,33 +893,33 @@ impl Hzb {
     }
 }
 
-/// Buffer di una vista che restano da un frame all'altro.
+/// Buffers of a view that persist from one frame to the next.
 struct ViewBuffers {
     queue_a: Buffer,
     queue_b: Buffer,
     leaves: Buffer,
     visible: Buffer,
-    /// Argomenti delle due passate di culling.
+    /// Arguments of the two culling passes.
     args: [Buffer; 2],
-    /// Copie di `args` usate come argomenti indiretti: lo stesso buffer non
-    /// può essere storage e indiretto nella stessa dispatch.
+    /// Copies of `args` used as indirect arguments: the same buffer cannot
+    /// be storage and indirect in the same dispatch.
     indirect: [Buffer; 2],
     occlusion: [Buffer; 2],
     post_instances: Buffer,
     post_slots: Buffer,
     post_clusters: Buffer,
-    /// Gruppi del raster dei grafi Masked (`bins.wesl`), con la copia degli
-    /// argomenti dei draw e gli indici dei cluster per gruppo.
+    /// Groups of the Masked graph raster (`bins.wesl`), with the copy of the
+    /// draw arguments and the cluster indices per group.
     bins: Buffer,
     bin_indirect: Buffer,
     binned: Buffer,
     hzb: Option<Hzb>,
-    /// Frame contati per questa vista: la parità sceglie la texture della piramide.
+    /// Frames counted for this view: the parity chooses the pyramid texture.
     frame: u64,
-    /// Vista del frame precedente, con cui è stata costruita la piramide precedente.
+    /// View of the previous frame, with which the previous pyramid was built.
     previous_clip_from_world: Option<Mat4>,
-    /// Vista (senza jitter) del frame precedente per i motion vector: a
-    /// differenza di quella sopra non si azzera quando cambia la piramide.
+    /// View (without jitter) of the previous frame for the motion vectors: unlike
+    /// the one above it is not reset when the pyramid changes.
     motion_clip_from_world: Option<Mat4>,
 }
 
@@ -970,12 +970,12 @@ pub(crate) struct FacetViewBufferCache(HashMap<Entity, ViewBuffers>);
 
 #[derive(Component)]
 pub(crate) struct FacetViewResources {
-    /// Condiviso tra le viste: prima le istanze in blocco, poi quelle di ogni vista.
+    /// Shared between views: first the bulk instances, then those of each view.
     instances: Buffer,
-    /// `clip_from_local` del frame precedente per istanza (motion vector),
-    /// dopo due voci per le istanze in blocco.
+    /// `clip_from_local` of the previous frame per instance (motion vectors),
+    /// after two entries for the bulk instances.
     previous_instances: Buffer,
-    /// (prima, quante) delle istanze da esaminare: in blocco e della vista.
+    /// (first, how many) of the instances to examine: bulk and of the view.
     ranges: [(u32, u32); 2],
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
@@ -988,7 +988,7 @@ pub(crate) struct FacetViewResources {
     indirect: [Buffer; 2],
     bins: Buffer,
     bin_indirect: Buffer,
-    /// Texture della piramide: quella del frame precedente e quella di questo.
+    /// Texture of the pyramid: the one of the previous frame and the one of this.
     hzb_previous: usize,
     hzb_levels: Vec<UVec2>,
 }
@@ -1002,21 +1002,21 @@ impl FacetViewResources {
 #[derive(Component)]
 pub(crate) struct FacetViewBindGroups {
     raster: [BindGroup; 2],
-    /// I gruppi del raster dei grafi Masked, per passata.
+    /// The groups of the Masked graph raster, per pass.
     bins: [BindGroup; 2],
     resolve: BindGroup,
     clear: BindGroup,
     cull: [BindGroup; 2],
-    /// Costruzione della piramide di questo frame: livello 0 con e senza il
-    /// visibility buffer (prima e dopo il resolve), poi un gruppo per livello.
+    /// Construction of this frame's pyramid: level 0 with and without the
+    /// visibility buffer (before and after the resolve), then one group per level.
     hzb_first: BindGroup,
     hzb_next: Vec<BindGroup>,
-    /// Per `resolve_material`: come `resolve` più la depth della vista.
+    /// For `resolve_material`: like `resolve` plus the view's depth.
     deferred: BindGroup,
 }
 
-/// Argomenti iniziali di una passata: dispatch vuote con y = z = 1, draw da
-/// [`RASTER_VERTICES`] vertici e nessuna istanza.
+/// Initial arguments of a pass: empty dispatches with y = z = 1, draws of
+/// [`RASTER_VERTICES`] vertices and no instances.
 fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
     let mut args = [0u32; ARGS_WORDS];
     let dispatches = (0..=MAX_LEVELS as usize)
@@ -1032,7 +1032,7 @@ fn initial_args(cpu_count: Option<u32>) -> [u32; ARGS_WORDS] {
     args
 }
 
-/// Risorse di vista; con `--facet-cpu-cut` anche il taglio scelto su CPU.
+/// View resources; with `--facet-cpu-cut` also the cut chosen on the CPU.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_views(
     mut commands: Commands,
@@ -1073,14 +1073,14 @@ pub(crate) fn prepare_views(
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
             local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
             mesh,
-            // Il primo riempitivo porta l'indice del materiale (`_pad0` negli
-            // shader), l'ultimo (`flags`) il margine del World Position Offset.
+            // The first filler carries the material index (`_pad0` in the
+            // shaders), the last (`flags`) the World Position Offset margin.
             _pad: [materials.slot(instance.material), 0, extracted_materials.margin_flags(&instance.material)],
         });
     }
     let mut seen = Vec::new();
     for (entity, view, target, msaa, view_layers) in &views {
-        // Solo le istanze che questa vista vede (RenderLayers), rinumerate.
+        // Only the instances that this view sees (RenderLayers), renumbered.
         let view_layers = view_layers.cloned().unwrap_or_default();
         let mut view_instances = Vec::new();
         let mut view_resolved = Vec::new();
@@ -1110,13 +1110,13 @@ pub(crate) fn prepare_views(
             for &(instance, mesh, world_from_local) in &view_resolved {
                 let gpu_mesh = &gpu.meshes[mesh as usize];
                 let (asset, _) = &gpu.assets[&gpu_mesh.asset];
-                // Nello spazio della mesh: con scala uniforme le distanze e gli
-                // errori scalano insieme e l'errore proiettato non cambia.
+                // In mesh space: with uniform scale the distances and the
+                // errors scale together and the projected error does not change.
                 let local = world_from_local.inverse().transform_point3(camera);
                 let lod = LodView { position: local, lod_scale, near: 1e-3 };
                 let Some(streaming) = gpu.streaming.as_ref() else { continue };
                 let resident = streaming.resident(mesh as usize);
-                // Le pagine residenti in memoria CPU per la traversata di riferimento.
+                // The resident pages in CPU memory for the reference traversal.
                 let words: Vec<Vec<u32>> = (0..gpu_mesh.data.pages.len() as u32)
                     .map(|p| {
                         if resident[p as usize] {
@@ -1134,7 +1134,7 @@ pub(crate) fn prepare_views(
             visible.truncate(VISIBLE_CAPACITY as usize / 2);
             frame_stats.clusters += visible.len() as u64;
             cpu_count = Some(visible.len() as u32);
-            // Il raster hardware legge dalla cima della lista, al contrario.
+            // The hardware raster reads from the top of the list, backwards.
             visible.reverse();
             let offset = (VISIBLE_CAPACITY - visible.len() as u64) * 16;
             queue.write_buffer(&buffers.visible, offset, bytemuck::cast_slice(&visible));
@@ -1143,7 +1143,7 @@ pub(crate) fn prepare_views(
         queue.write_buffer(&buffers.args[1], 0, bytemuck::cast_slice(&initial_args(None)));
         frame_stats.views += 1;
 
-        // Piramide: si ricrea se cambia la dimensione della vista.
+        // Pyramid: recreated if the size of the view changes.
         let wanted = UVec2::new(size.x.div_ceil(2).max(1), size.y.div_ceil(2).max(1));
         if buffers.hzb.as_ref().is_none_or(|h| h.size != wanted) {
             buffers.hzb = Some(Hzb::new(&device, size));
@@ -1175,8 +1175,8 @@ pub(crate) fn prepare_views(
         let hzb_levels = (0..hzb.levels).map(|l| hzb.level_size(l)).collect();
         buffers.previous_clip_from_world = Some(clip_from_world);
         buffers.frame += 1;
-        // Motion vector: clip del frame precedente per ogni istanza, dalla
-        // vista e dalla trasformazione precedenti (senza jitter, come Bevy).
+        // Motion vectors: clip of the previous frame for each instance, from the
+        // previous view and transform (without jitter, as Bevy does).
         let motion_clip = buffers.motion_clip_from_world.replace(clip_from_world).unwrap_or(clip_from_world);
         let mut previous_clip_from_local = Vec::with_capacity(view_previous.len() + 2);
         previous_clip_from_local.push(motion_clip.to_cols_array_2d());
@@ -1256,7 +1256,7 @@ pub(crate) fn prepare_bind_groups(
         let Some(hzb) = buffers.hzb.as_ref() else { continue };
         pipelines.resolve_pipeline(&pipeline_cache, resources.format);
         let layout = |l: &BindGroupLayoutDescriptor| pipeline_cache.get_bind_group_layout(l);
-        // Passata 1: la "passata precedente" sono gli zeri; passata 2: la 1.
+        // Pass 1: the "previous pass" is zeros; pass 2: pass 1.
         let first_args = [&mesh.zero_args, &buffers.args[0]];
         let raster = [0, 1].map(|pass| {
             device.create_bind_group(
@@ -1385,7 +1385,7 @@ pub(crate) fn prepare_bind_groups(
 }
 
 // ---------------------------------------------------------------------------
-// Passate.
+// Passes.
 
 struct Pipelines<'a> {
     clear: &'a ComputePipeline,
@@ -1445,7 +1445,7 @@ impl<'a> Pipelines<'a> {
     }
 }
 
-/// Il culling di tutte le istanze di una vista.
+/// The culling of all the instances of a view.
 fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, ranges: [(u32, u32); 2]) {
     for (first, count) in ranges {
         if count > 0 {
@@ -1456,7 +1456,7 @@ fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u
     }
 }
 
-/// Una dispatch di culling con il suo bind group.
+/// A culling dispatch with its bind group.
 fn cull_dispatch(
     ctx: &mut RenderContext,
     bind_group: &BindGroup,
@@ -1474,9 +1474,9 @@ fn cull_dispatch(
 }
 
 #[allow(clippy::too_many_arguments)]
-/// Facet per una vista. Con `DEFERRED` gira nel prepass e scrive il G-buffer
-/// (solo viste con `DeferredPrepass`); senza, dopo la passata opaca con
-/// l'ombreggiatura provvisoria (viste forward) o per le viste di debug.
+/// Facet for a view. With `DEFERRED` it runs in the prepass and writes the G-buffer
+/// (only views with `DeferredPrepass`); without it, after the opaque pass with
+/// the provisional shading (forward views) or for the debug views.
 pub(crate) fn main_pass<const DEFERRED: bool>(
     view: ViewQuery<(
         &ExtractedCamera,
@@ -1503,8 +1503,8 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     let offset = view_offset.offset;
     let gbuffer = prepass.and_then(|t| Some((t.deferred.as_ref()?, t.deferred_lighting_pass_id.as_ref()?, t)));
     if gbuffer.is_some() != DEFERRED {
-        // Vista deferred, sistema dopo la passata opaca: solo le viste di debug,
-        // disegnate sopra la luce con la profondità già scritta da Facet.
+        // Deferred view, system after the opaque pass: only the debug views,
+        // drawn over the light with the depth already written by Facet.
         if !DEFERRED && *debug != FacetDebugView::Shaded {
             resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode());
         }
@@ -1518,12 +1518,12 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     };
 
     ctx.command_encoder().push_debug_group("facet");
-    // Tempo GPU di tutto Facet per il profiler (culling, raster, resolve, HZB).
+    // GPU time of all of Facet for the profiler (culling, raster, resolve, HZB).
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let span = diagnostics.time_span(ctx.command_encoder(), "facet");
 
-    // Passata 1: culling con la piramide del frame precedente.
+    // Pass 1: culling with the pyramid of the previous frame.
     if !res.cpu_cut {
         let g = &groups.cull[0];
         cull_all_instances(&mut ctx, g, offset, p.cull_instances, res.ranges);
@@ -1552,8 +1552,8 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     }
     raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 0);
 
-    // Passata 2: piramide della profondità attuale (Bevy + passata 1), poi si
-    // ritesta ciò che la passata 1 ha rimandato.
+    // Pass 2: pyramid of the current depth (Bevy + pass 1), then what
+    // pass 1 deferred is retested.
     if !res.cpu_cut {
         build_hzb(&mut ctx, &p, res, groups, true);
         let g = &groups.cull[1];
@@ -1597,9 +1597,9 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
                 lighting_pass_id,
                 prepass,
             );
-            // Bevy copia la depth della vista in quella del prepass dopo il suo
-            // prepass deferred: la luce deferred legge quella, quindi la
-            // ricopiamo con dentro Facet.
+            // Bevy copies the view's depth into the prepass one after its
+            // deferred prepass: the deferred light reads that one, so we
+            // copy it again with Facet inside.
             if let Some(prepass_depth) = &prepass.depth {
                 ctx.command_encoder().copy_texture_to_texture(
                     depth.texture().as_image_copy(),
@@ -1610,7 +1610,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         }
     }
 
-    // Piramide per il frame dopo, dalla profondità finale.
+    // Pyramid for the next frame, from the final depth.
     if !res.cpu_cut {
         build_hzb(&mut ctx, &p, res, groups, false);
     }
@@ -1636,8 +1636,8 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     ctx.command_encoder().pop_debug_group();
 }
 
-/// I bordi dei triangoli di Facet, per le viste in Wireframe: ridisegna dal
-/// visibility buffer i pixel dove Facet è davanti.
+/// The edges of Facet's triangles, for the Wireframe views: redraws from the
+/// visibility buffer the pixels where Facet is in front.
 pub(crate) fn wireframe_pass(
     view: ViewQuery<(
         &ExtractedCamera,
@@ -1661,13 +1661,13 @@ pub(crate) fn wireframe_pass(
     }
 }
 
-/// Un gruppo del raster dei grafi Masked pronto da disegnare.
+/// A Masked graph raster group ready to be drawn.
 struct BinDraw<'a> {
-    /// Il gruppo, come `raster_bin` nei materiali.
+    /// The group, as `raster_bin` in the materials.
     bin: u32,
-    /// Vista, ombre prospettiche, ombre ortografiche.
+    /// View, perspective shadows, orthographic shadows.
     pipelines: [&'a RenderPipeline; 3],
-    /// Il gruppo 1 del grafo.
+    /// The graph's group 1.
     bind_group: &'a BindGroup,
 }
 
@@ -1684,8 +1684,8 @@ fn bin_draws<'a>(materials: &'a super::material::FacetMaterials, cache: &'a Pipe
         .collect()
 }
 
-/// Raggruppa i cluster dei grafi Masked appena scelti dal culling
-/// (`bins.wesl`) e copia gli argomenti dei loro draw.
+/// Groups the clusters of the Masked graphs just chosen by the culling
+/// (`bins.wesl`) and copies the arguments of their draws.
 fn bin_clusters(ctx: &mut RenderContext, p: &Pipelines, bins: &Buffer, bin_indirect: &Buffer, group: &BindGroup, alpha: &BindGroup) {
     let encoder = ctx.command_encoder();
     encoder.clear_buffer(bins, 0, None);
@@ -1703,8 +1703,8 @@ fn bin_clusters(ctx: &mut RenderContext, p: &Pipelines, bins: &Buffer, bin_indir
     encoder.copy_buffer_to_buffer(bins, 0, bin_indirect, 0, Some(BIN_DRAW_BYTES));
 }
 
-/// Raster software e hardware dei cluster della passata `pass`, poi i gruppi
-/// dei grafi Masked con le loro pipeline.
+/// Software and hardware raster of the clusters of pass `pass`, then the groups
+/// of the Masked graphs with their pipelines.
 #[allow(clippy::too_many_arguments)]
 fn raster(
     ctx: &mut RenderContext,
@@ -1757,8 +1757,8 @@ fn raster(
     }
 }
 
-/// Piramide di questo frame dalla profondità della vista (e, a metà frame,
-/// dal visibility buffer della passata 1).
+/// Pyramid of this frame from the depth of the view (and, at mid-frame,
+/// from the visibility buffer of pass 1).
 fn build_hzb(
     ctx: &mut RenderContext,
     p: &Pipelines,
@@ -1828,23 +1828,23 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
-// Contatori letti dalla GPU.
+// Counters read from the GPU.
 
-/// Contatori GPU dell'ultimo frame letto (della prima vista con Facet).
+/// GPU counters of the last frame read (of the first view with Facet).
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FacetCounters {
-    /// Cluster al raster software e hardware, per passata.
+    /// Clusters to the software and hardware raster, per pass.
     pub software: [u32; 2],
     pub hardware: [u32; 2],
     /// Triangles of the chosen clusters, per pass.
     pub triangles: [u32; 2],
-    /// Foglie della gerarchia esaminate, per passata.
+    /// Hierarchy leaves examined, per pass.
     pub leaves: [u32; 2],
-    /// Rimandati dalla passata 1 perché nascosti nella piramide precedente.
+    /// Deferred by pass 1 because hidden in the previous pyramid.
     pub post_instances: u32,
     pub post_slots: u32,
     pub post_clusters: u32,
-    /// Sfioramenti delle code: nodi, foglie, visibili, liste post.
+    /// Queue overflows: nodes, leaves, visible, post lists.
     pub overflow: [u32; 4],
 }
 
@@ -1876,9 +1876,9 @@ impl FacetCounters {
 #[derive(Resource, Default)]
 pub(crate) struct FacetReadbacks {
     ring: Option<super::readback::ReadbackRing>,
-    /// Richieste e uso delle pagine per lo streaming, e la loro dimensione in byte.
+    /// Page requests and usage for the streaming, and their size in bytes.
     streaming: Option<(super::readback::ReadbackRing, u64)>,
-    /// Una copia per frame basta (le richieste sono comuni a tutte le viste).
+    /// One copy per frame is enough (the requests are common to all views).
     copied: bool,
     /// Counters of the light views (only with `--facet-stats`), copied once per frame.
     shadows: Option<super::readback::ReadbackRing>,
@@ -1911,7 +1911,7 @@ pub(crate) fn prepare_readbacks(
     }
 }
 
-/// Dopo l'invio del frame: avvia le letture e raccoglie quelle arrivate.
+/// After the frame submission: starts the reads and collects those that arrived.
 pub(crate) fn read_counters(
     mut readbacks: ResMut<FacetReadbacks>,
     device: Res<RenderDevice>,
@@ -1985,9 +1985,9 @@ pub(crate) fn read_counters(
     }
 }
 
-/// La passata di un materiale nel G-buffer: triangolo a schermo intero alla
-/// profondità del materiale (`material_vertex`), test Equal, il fragment
-/// `entry` di `fragment_shader`. `variant`: bit 0 normal prepass, bit 1
+/// The pass of a material in the G-buffer: full-screen triangle at the
+/// material's depth (`material_vertex`), Equal test, the fragment
+/// `entry` of `fragment_shader`. `variant`: bit 0 normal prepass, bit 1
 /// motion vector.
 fn material_pipeline(
     resolve_layout: &BindGroupLayoutDescriptor,
@@ -2013,8 +2013,8 @@ fn material_pipeline(
         fragment: Some(FragmentState {
             shader: fragment_shader.clone(),
             entry_point: Some(entry.into()),
-            // Come il prepass di Bevy: G-buffer, id della passata di luce,
-            // normale e motion vector se la vista li chiede.
+            // Like Bevy's prepass: G-buffer, light pass id,
+            // normal and motion vector if the view asks for them.
             targets: vec![
                 target(DEFERRED_PREPASS_FORMAT),
                 target(DEFERRED_LIGHTING_PASS_ID_FORMAT),
@@ -2036,8 +2036,8 @@ impl FacetPipelines {
         &self.graph_layout
     }
 
-    /// Le pipeline della passata dei materiali per lo shader di un grafo
-    /// (`facet/graph.rs`), una per variante del G-buffer.
+    /// The pipelines of the materials pass for the shader of a graph
+    /// (`facet/graph.rs`), one per G-buffer variant.
     pub(crate) fn queue_graph(&self, cache: &PipelineCache, graph_shader: Handle<Shader>) -> [CachedRenderPipelineId; 4] {
         [0usize, 1, 2, 3].map(|variant| {
             cache.queue_render_pipeline(material_pipeline(
@@ -2051,9 +2051,9 @@ impl FacetPipelines {
         })
     }
 
-    /// Le pipeline del raster per lo shader di un grafo Masked: vista, ombre
-    /// prospettiche e ortografiche (come [`Self::raster`] e [`Self::shadow`],
-    /// con il gruppo 1 del grafo al posto di quello dell'alpha mask).
+    /// The raster pipelines for the shader of a Masked graph: view, perspective
+    /// and orthographic shadows (like [`Self::raster`] and [`Self::shadow`],
+    /// with the graph's group 1 in place of the alpha mask one).
     pub(crate) fn queue_graph_raster(&self, cache: &PipelineCache, graph_shader: Handle<Shader>) -> [CachedRenderPipelineId; 3] {
         let layout = vec![self.raster_layout.clone(), self.graph_layout.clone()];
         let vertex =
@@ -2100,8 +2100,8 @@ impl FacetPipelines {
     }
 }
 
-/// Resolve a colori (viste forward e viste di debug): profondità e colore di
-/// Facet nella vista dove vince.
+/// Color resolve (forward views and debug views): depth and color of
+/// Facet into the view where it wins.
 #[allow(clippy::too_many_arguments)]
 fn resolve_color(
     ctx: &mut RenderContext,
@@ -2131,8 +2131,8 @@ fn resolve_color(
     pass.draw(0..3, 0..1);
 }
 
-/// G-buffer deferred: profondità di Facet nella vista, indice del materiale
-/// per pixel, poi una passata per materiale che scrive il G-buffer di Bevy.
+/// Deferred G-buffer: Facet's depth into the view, material index
+/// per pixel, then one pass per material that writes Bevy's G-buffer.
 #[allow(clippy::too_many_arguments)]
 fn resolve_gbuffer(
     ctx: &mut RenderContext,
@@ -2185,8 +2185,8 @@ fn resolve_gbuffer(
         pass.set_bind_group(0, &groups.deferred, &[view_offset]);
         pass.draw(0..3, 0..1);
     }
-    // Normale e motion vector del prepass, se la vista li ha: servono a
-    // TAA, SSAO e agli altri effetti che li leggono anche sui pixel di Facet.
+    // Normal and motion vector of the prepass, if the view has them: needed by
+    // TAA, SSAO and the other effects that read them also on Facet pixels.
     let normal = prepass.normal.as_ref().map(|t| t.get_attachment());
     let motion = prepass.motion_vectors.as_ref().map(|t| t.get_attachment());
     let variant = normal.is_some() as usize | (motion.is_some() as usize) << 1;
@@ -2207,7 +2207,7 @@ fn resolve_gbuffer(
     }
     pass.set_bind_group(0, &groups.resolve, &[view_offset]);
     for (index, draw) in materials.draws.iter().enumerate() {
-        // Un grafo con la sua pipeline; finché non è pronta, il materiale di ripiego.
+        // A graph with its pipeline; until it is ready, the fallback material.
         let graph = draw.graph.as_ref().and_then(|g| Some((cache.get_render_pipeline(g.pipelines[variant])?, g)));
         match graph {
             Some((pipeline, g)) => {
@@ -2225,11 +2225,11 @@ fn resolve_gbuffer(
     }
 }
 
-/// Posizione della camera e scala del LOD (`0.5 · P[1][1] · altezza`).
+/// Camera position and LOD scale (`0.5 · P[1][1] · height`).
 fn lod_camera(view: &ExtractedView) -> [f32; 4] {
     let camera = view.world_from_view.translation();
     let lod_scale = 0.5 * view.clip_from_view.y_axis.y * view.viewport.w as f32;
-    // Ortografica: scala negativa, gli shader non dividono per la distanza.
+    // Orthographic: negative scale, the shaders do not divide by distance.
     let orthographic = view.clip_from_view.w_axis.w == 1.0;
     [camera.x, camera.y, camera.z, if orthographic { -lod_scale } else { lod_scale }]
 }
@@ -2293,9 +2293,9 @@ const MAX_SHADOW_STATS: u64 = 32;
 pub(crate) struct FacetShadowBuffers {
     buffers: ViewBuffers,
     initial_args: Buffer,
-    /// Piramide finta: le ombre non usano l'occlusione ma il layout la vuole.
+    /// Dummy pyramid: shadows do not use occlusion but the layout wants it.
     dummy_hzb: TextureView,
-    /// Liste post finte: senza occlusione non si scrivono mai.
+    /// Dummy post lists: without occlusion they are never written.
     dummy_post: Buffer,
     /// Depth of the software raster (R32, bits of a float), as large as the
     /// largest light view. Always zero between two light views: the resolve

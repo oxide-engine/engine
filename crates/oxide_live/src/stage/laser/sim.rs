@@ -1,5 +1,5 @@
 //! What a real laser projector would do with a frame: the galvos and the
-//! safety rules (`docs/live.md`, "Sicurezza dei laser"). Pure functions,
+//! safety rules (`docs/live.md`, "Lasers"). Pure functions,
 //! the same ones the real outputs will use.
 
 use bevy::math::{Affine3A, Vec3, Vec3A};

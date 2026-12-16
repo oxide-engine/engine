@@ -1,7 +1,7 @@
-//! Lo scheletro disegnato sopra i personaggi: nell'anteprima dell'Asset Editor
-//! (ossa, nomi, osso scelto, percorso del root motion) e nel viewport (menu
-//! Show › Skeletons). Lo disegna il gioco con i gizmo, quindi è sempre nello
-//! stesso frame della mesh.
+//! The skeleton drawn over characters: in the Asset Editor preview
+//! (bones, names, chosen bone, root motion path) and in the viewport (menu
+//! Show › Skeletons). The game draws it with gizmos, so it is always in the
+//! same frame as the mesh.
 
 use crate::animator::AnimatorRuntime;
 use crate::preview::{AnimPreview, AnimPreviewCamera, AnimPreviewModel, PREVIEW_LAYER};
@@ -16,7 +16,7 @@ use std::f32::consts::PI;
 const BONE: Color = Color::srgb(0.45, 0.85, 1.0);
 const SELECTED: Color = Color::srgb(1.0, 0.55, 0.1);
 const ROOT_PATH: Color = Color::srgb(0.4, 1.0, 0.4);
-/// Altezza dei nomi rispetto alla distanza dalla camera.
+/// Height of the names relative to the distance from the camera.
 const LABEL_SIZE: f32 = 0.011;
 
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -32,13 +32,13 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(PostUpdate, (draw_preview, draw_scene).after(TransformSystems::Propagate));
 }
 
-/// Le ossa che deformano una mesh. Un modello senza skin (solo nodi animati)
-/// non ne ha: si disegnano tutti i suoi nodi.
+/// The bones that deform a mesh. A model without a skin (only animated nodes)
+/// has none: all its nodes are drawn.
 fn joints(skins: &Query<&SkinnedMesh>) -> HashSet<Entity> {
     skins.iter().flat_map(|skin| skin.joints.iter().copied()).collect()
 }
 
-/// Posizione di ogni osso da disegnare, per indice nello scheletro.
+/// Position of each bone to draw, by index in the skeleton.
 fn positions(runtime: &AnimatorRuntime, joints: &HashSet<Entity>, transforms: &Query<&GlobalTransform>) -> Vec<Option<Vec3>> {
     let skinned = runtime.bones.iter().flatten().any(|bone| joints.contains(bone));
     runtime
@@ -56,14 +56,14 @@ fn draw_bones<T: GizmoConfigGroup>(gizmos: &mut Gizmos<T>, runtime: &AnimatorRun
         if is_selected {
             gizmos.sphere(at, 0.03, SELECTED);
         }
-        // Un osso va dal suo genitore a lui: lo si vede come l'osso del genitore.
+        // A bone goes from its parent to itself: it is seen as the parent's bone.
         let Some((parent, from)) = bone.parent.and_then(|p| Some((p, positions.get(p).copied().flatten()?))) else { continue };
         let color = if selected == Some(compiled.skeleton.bones[parent].name.as_str()) { SELECTED } else { BONE };
         octahedron(gizmos, from, at, color);
     }
 }
 
-/// La forma classica delle ossa: largo vicino alla base, a punta sul figlio.
+/// The classic shape of bones: wide near the base, pointed towards the child.
 fn octahedron<T: GizmoConfigGroup>(gizmos: &mut Gizmos<T>, from: Vec3, to: Vec3, color: Color) {
     let Some(axis) = (to - from).try_normalize() else { return };
     let length = from.distance(to);
@@ -98,8 +98,8 @@ fn draw_preview(
     } else if let Some((at, _)) = preview.bone.as_deref().and_then(|name| compiled.skeleton.index(name)).and_then(|i| Some((positions.get(i).copied()??, i))) {
         gizmos.sphere(at, 0.03, SELECTED);
     }
-    // I nomi che cadrebbero sopra un altro (le dita) si saltano: vince chi sta
-    // più su nello scheletro, e l'osso scelto sempre.
+    // Names that would fall on top of another (the fingers) are skipped: the one
+    // higher up in the skeleton wins, and the chosen bone always.
     let mut taken: Vec<(Vec2, f32)> = Vec::new();
     let is_selected = |name: &str| preview.bone.as_deref() == Some(name);
     let mut labels: Vec<_> = compiled.skeleton.bones.iter().zip(&positions).collect();
@@ -128,7 +128,7 @@ fn draw_preview(
     }
 }
 
-/// Il percorso che la clip farebbe fare al personaggio, dal punto in cui è ora.
+/// The path the clip would make the character take, from the point where it is now.
 fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, model: &GlobalTransform, transforms: &Query<&GlobalTransform>) {
     let Some(compiled) = &runtime.compiled else { return };
     let (clip, time) = match runtime.machine.preview {
@@ -141,7 +141,7 @@ fn draw_root_path(gizmos: &mut Gizmos<PreviewBones>, runtime: &AnimatorRuntime, 
         }
     };
     let Some(track) = &compiled.clips[clip].root else { return };
-    // I campioni sono nello spazio del genitore dell'osso radice.
+    // The samples are in the space of the root bone's parent.
     let space = compiled
         .root_bone
         .and_then(|root| compiled.skeleton.bones[root].parent)

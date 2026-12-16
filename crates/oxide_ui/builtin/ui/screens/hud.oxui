@@ -1,4 +1,4 @@
-// HUD standard (Oxide): punti, vite e tempo della partita (MatchState).
+// Standard HUD (Oxide): points, lives and time of the match (MatchState).
 (
     root: (
         id: "hud",

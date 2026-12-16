@@ -1,5 +1,5 @@
-//! Binario di prova del packaging. Al merge con la Fase 2 diventa
-//! `oxide package` dentro `oxide_cli`, che chiama la stessa [`package`].
+//! Test binary for packaging. After the merge with Phase 2 it becomes
+//! `oxide package` inside `oxide_cli`, which calls the same [`package`].
 //!
 //! ```text
 //! oxide-package [<game folder | Cargo.toml>] [--out <folder>] [--no-zip]

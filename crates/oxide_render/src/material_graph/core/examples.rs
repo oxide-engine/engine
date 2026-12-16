@@ -1,16 +1,16 @@
-//! I materiali d'esempio del template (`Content/materials/`), costruiti da
-//! codice: i file si rigenerano con `oxide material examples <cartella>` e un
-//! test controlla che quelli nel repository siano aggiornati e compilino.
+//! The template's example materials (`Content/materials/`), built from
+//! code: the files are regenerated with `oxide material examples <folder>` and a
+//! test checks that those in the repository are up to date and compile.
 
 use super::graph::{BlendMode, Comment, MaterialGraph, NodeId};
 use super::instance::MaterialInstance;
 use super::nodes;
 use super::types::Value;
 
-/// Dove stanno gli esempi nel Content.
+/// Where the examples are in the Content.
 pub const FOLDER: &str = "materials";
 
-/// Un file d'esempio: percorso nel Content e testo RON.
+/// An example file: path in the Content and RON text.
 pub struct ExampleFile {
     pub path: String,
     pub text: String,
@@ -91,8 +91,8 @@ fn text(value: &str) -> Value {
     Value::Text(value.to_owned())
 }
 
-/// Pietra: albedo e normal map proiettate lungo i tre assi del mondo
-/// (triplanar), senza bisogno di UV.
+/// Stone: albedo and normal map projected along the three axes of the world
+/// (triplanar), without needing UVs.
 pub fn stone() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
@@ -117,7 +117,7 @@ pub fn stone() -> MaterialGraph {
     b.finish("Rock with triplanar albedo and normal map: no UVs needed.")
 }
 
-/// Lava: rumore frattale che scorre nel tempo, emissivo dove è caldo.
+/// Lava: fractal noise that flows over time, emissive where it is hot.
 pub fn lava() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
@@ -133,7 +133,7 @@ pub fn lava() -> MaterialGraph {
     let noise = b.node("noise_fbm", -760.0, 0.0);
     b.prop(noise, "octaves", Value::Int(5)).link(moving, "out", noise, "position").link(scale, "out", noise, "scale");
 
-    // Dove il rumore supera la soglia la crosta si apre.
+    // Where the noise exceeds the threshold the crust opens.
     let heat = b.node("smoothstep", -480.0, 0.0);
     b.input(heat, "min", Value::Float(0.42)).input(heat, "max", Value::Float(0.72)).link(noise, "out", heat, "value");
 
@@ -169,8 +169,8 @@ pub fn lava() -> MaterialGraph {
     b.finish("Animated lava: flowing fractal noise, emissive where it is hot.")
 }
 
-/// Acqua: trasparente, con onde da due rumori che scorrono, bordi morbidi
-/// dove tocca la scena (Depth Fade) e più opaca agli angoli radenti (Fresnel).
+/// Water: translucent, with waves from two flowing noises, soft edges
+/// where it touches the scene (Depth Fade) and more opaque at grazing angles (Fresnel).
 pub fn water() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
@@ -229,9 +229,9 @@ pub fn water() -> MaterialGraph {
     b.finish("Simple translucent water: scrolling noise waves, fresnel, soft edges.")
 }
 
-/// Fogliame: ritagliato da una maschera (procedurale o dall'alpha di una
-/// texture, a scelta con uno switch statico), a due facce, mosso dal vento
-/// con World Position Offset.
+/// Foliage: cut out by a mask (procedural or from the alpha of a
+/// texture, chosen with a static switch), two-sided, moved by the wind
+/// with World Position Offset.
 pub fn foliage() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
@@ -239,7 +239,7 @@ pub fn foliage() -> MaterialGraph {
     b.graph.settings.two_sided = true;
     b.graph.settings.opacity_mask_threshold = 0.4;
 
-    // La forma della foglia dalle UV: un'ellisse con il bordo frastagliato.
+    // The shape of the leaf from the UVs: an ellipse with a jagged edge.
     let uv = b.node("tex_coord", -1500.0, -120.0);
     let centered = b.node("subtract", -1240.0, -120.0);
     b.link(uv, "uv", centered, "a").input(centered, "b", Value::Vec2([0.5, 0.5]));
@@ -258,8 +258,8 @@ pub fn foliage() -> MaterialGraph {
     let procedural = b.node("add", -200.0, -60.0);
     b.link(inside, "out", procedural, "a").link(ragged_scaled, "out", procedural, "b");
 
-    // In alternativa l'alpha di una texture: lo switch è statico, il ramo
-    // spento non entra nello shader.
+    // Alternatively the alpha of a texture: the switch is static, the
+    // switched-off branch does not enter the shader.
     let leaf = b.texture("Leaf Texture", "Leaf", "", -720.0, 280.0);
     let sample = b.node("texture_sample", -460.0, 280.0);
     b.link(leaf, "texture", sample, "texture");
@@ -267,7 +267,7 @@ pub fn foliage() -> MaterialGraph {
     b.prop(switch, "name", text("Use Texture")).prop(switch, "group", text("Leaf"));
     b.link(sample, "a", switch, "true").link(procedural, "out", switch, "false").link(switch, "out", out, "opacity_mask");
 
-    // Colore: una tinta, variata da foglia a foglia con il rumore nel mondo.
+    // Color: a tint, varied from leaf to leaf with noise in the world.
     let tint = b.color("Leaf Color", "Leaf", [0.16, 0.42, 0.09], -460.0, -520.0);
     let variation = b.node("noise_value", -460.0, -340.0);
     b.input(variation, "scale", Value::Float(1.7));
@@ -276,7 +276,7 @@ pub fn foliage() -> MaterialGraph {
     let color = b.node("multiply", 60.0, -440.0);
     b.link(tint, "rgb", color, "a").link(shade, "out", color, "b").link(color, "out", out, "base_color");
 
-    // Vento: la base della foglia (V = 1 nelle UV) resta ferma, la cima oscilla.
+    // Wind: the base of the leaf (V = 1 in the UVs) stays still, the tip sways.
     let wind_uv = b.node("tex_coord", -1240.0, 560.0);
     let split = b.node("split", -980.0, 560.0);
     b.link(wind_uv, "uv", split, "value");
@@ -302,7 +302,7 @@ pub fn foliage() -> MaterialGraph {
     b.finish("Masked two-sided foliage that sways in the wind.")
 }
 
-/// Funzione di materiale: un bagliore sui bordi (fresnel colorato).
+/// Material function: a glow on the edges (colored fresnel).
 pub fn rim_glow_function() -> MaterialGraph {
     let mut b = Builder::function();
     let color = b.node(nodes::FUNCTION_INPUT, -700.0, -120.0);
@@ -324,7 +324,7 @@ pub fn rim_glow_function() -> MaterialGraph {
     b.finish("Colored fresnel glow on the silhouette. Outputs the glow color and the raw rim mask.")
 }
 
-/// Cristallo: usa la funzione [`rim_glow_function`].
+/// Crystal: uses the function [`rim_glow_function`].
 pub fn crystal() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
@@ -339,7 +339,7 @@ pub fn crystal() -> MaterialGraph {
     b.finish("Dark glossy crystal with a glowing rim, built on the Rim Glow material function.")
 }
 
-/// Tutti i file d'esempio, con il percorso nel Content.
+/// All the example files, with the path in the Content.
 pub fn files() -> Vec<ExampleFile> {
     let mut mossy = MaterialInstance::new("materials/stone.oxmat");
     mossy.overrides.insert("Tint".to_owned(), Value::Color([0.5, 0.72, 0.38, 1.0]));

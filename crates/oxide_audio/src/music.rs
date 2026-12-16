@@ -1,4 +1,4 @@
-//! The music player of the game (`docs/live.md`, "Tra un livello e l'altro").
+//! The music player of the game (`docs/live.md`, "Between levels").
 //!
 //! Music is not an entity of the level: an `AudioEmitter` dies with its
 //! level, a soundtrack (or a live set) must not. [`MusicPlayer`] is a
