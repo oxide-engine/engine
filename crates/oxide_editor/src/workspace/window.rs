@@ -24,6 +24,8 @@ enum MenuEntry {
         /// Icon from `icons.rs`, to the left of the label.
         icon: Option<&'static str>,
         shortcut: Option<SharedString>,
+        /// What the command does, shown on hover.
+        tooltip: Option<SharedString>,
         checked: bool,
         enabled: bool,
         action: MenuAction,
@@ -131,6 +133,7 @@ impl EditorWindow {
                 label: tr(def.label),
                 icon: command_icon(id),
                 shortcut: actions::keystroke_for(def, cx).map(|key| display_keystroke(&key).into()),
+                tooltip: command_tooltip(id).map(|text| tr(text)),
                 checked: false,
                 enabled,
                 action: Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -144,6 +147,7 @@ impl EditorWindow {
             command("file.open_project", true),
             command("file.import_assets", has_project),
             command("file.package_project", has_project),
+            command("tools.install_blender_addon", true),
             MenuEntry::Separator,
             command("file.new_scene", connected),
             command("file.open_scene", connected),
@@ -215,6 +219,7 @@ impl EditorWindow {
                     label: tr(kind.title()),
                     icon: Some(kind.icon()),
                     shortcut: None,
+                    tooltip: None,
                     checked: workspace.read(cx).locate(kind, cx).is_some(),
                     enabled: true,
                     action: Rc::new(move |_, cx| workspace.update(cx, |this, cx| this.show_panel(kind, cx))),
@@ -325,6 +330,7 @@ impl EditorWindow {
                     label,
                     icon,
                     shortcut,
+                    tooltip,
                     checked,
                     enabled,
                     action,
@@ -343,6 +349,7 @@ impl EditorWindow {
                     })))
                     .child(div().flex_1().child(label))
                     .children(shortcut.map(|shortcut| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(shortcut)))
+                    .when_some(tooltip, |this, tooltip| this.tooltip(ui::tooltip(tooltip)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if !enabled {
                             return;
@@ -835,12 +842,21 @@ fn level_status(cx: &App) -> impl IntoElement {
         })
 }
 
+/// The hover text of the menu commands that explain themselves (English key for `tr`).
+fn command_tooltip(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "tools.install_blender_addon" => "Install OxideEngine Link in Blender, to send models and levels from Blender to this editor",
+        _ => return None,
+    })
+}
+
 /// The icon of the commands that have one, in the menus.
 fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",
         "file.package_project" => "package",
+        "tools.install_blender_addon" => "blender-link",
         "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
         "edit.browse" => "browse",
