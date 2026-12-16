@@ -119,6 +119,26 @@ git -C $repo archive --format=tar -o $tar $sha crates templates Cargo.toml Cargo
 tar -xf $tar -C "$stage/Engine"
 Remove-Item $tar
 
+# The Blender add-on (OxideEngine Link) is the submodule tools/blender, which
+# git archive leaves out: archive it on its own, at the commit the release
+# commit records, from the submodule checked out in the repository.
+# Native commands throw on a non-zero exit here: the checks catch it to explain.
+try { $blenderSha = (git -C $repo rev-parse --verify --quiet "${sha}:tools/blender").Trim() } catch { $blenderSha = $null }
+if (-not $blenderSha) { throw "commit $sha has no tools/blender submodule (the Blender add-on)" }
+$blenderRepo = Join-Path $repo 'tools/blender'
+if (-not (Test-Path (Join-Path $blenderRepo '.git'))) {
+    throw "the Blender add-on submodule is missing: run 'git submodule update --init --checkout tools/blender' in $repo"
+}
+try { git -C $blenderRepo cat-file -e "$blenderSha^{commit}" } catch {
+    throw "tools/blender does not have commit ${blenderSha}: run 'git -C tools/blender fetch' in $repo"
+}
+$blenderTar = Join-Path $WorkRoot 'blender.tar'
+git -C $blenderRepo archive --format=tar -o $blenderTar $blenderSha oxide_link
+New-Item -ItemType Directory -Force "$stage/Engine/tools/blender" | Out-Null
+tar -xf $blenderTar -C "$stage/Engine/tools/blender"
+Remove-Item $blenderTar
+if (-not (Test-Path "$stage/Engine/tools/blender/oxide_link/__init__.py")) { throw 'the Blender add-on has no oxide_link/__init__.py' }
+
 # The workspace of an installation has only the crates: the games and the
 # sandbox of the repository are not shipped.
 $rootManifest = Join-Path $stage 'Engine/Cargo.toml'
@@ -136,6 +156,7 @@ https://oxideengine.org
 bin\oxide_editor.exe   the editor
 bin\oxide.exe          the command line (oxide help)
 Engine\                the engine sources your games build against, and the project templates
+Engine\tools\blender\  the OxideEngine Link add-on for Blender (oxide blender install)
 
 Games are Rust crates: building them needs rustup (https://rustup.rs) and the
 Microsoft C++ build tools with the Windows SDK. The setup installs them for you.

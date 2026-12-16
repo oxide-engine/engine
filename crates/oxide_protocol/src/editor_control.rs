@@ -709,6 +709,17 @@ pub mod methods {
     /// selected, the name and the folder) as if typed. Answers with the form.
     pub const PROJECT_BROWSER: &str = "project.browser";
 
+    /// `{}`: the Blender installations of this computer and whether this
+    /// engine copy has the OxideEngine Link add-on: `{ "installations": [{
+    /// "exe", "version", "label", "method": "extension" | "addon" }],
+    /// "addon_available": bool, "addon_version": "1.0.0" | null }` (the add-on's
+    /// own version, from its `blender_manifest.toml`).
+    pub const BLENDER_STATUS: &str = "blender.status";
+    /// `{ "blender"?: <blender.exe> }`: installs and enables the add-on in that
+    /// Blender (the newest one without `blender`). Runs in the background:
+    /// answers `{ "started": true, "blender" }` at once, the result is a notice.
+    pub const BLENDER_INSTALL: &str = "blender.install";
+
     /// `{ "folder"?: "", "recursive"?: bool, "kind"?: "gltf" | "texture" |
     ///   "hdr" | "buffer" }`: folders and assets of `Content`.
     pub const CONTENT_LIST: &str = "content.list";
@@ -1094,6 +1105,8 @@ pub mod methods {
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "template"?: <id from project.templates>, "force"?: bool }"#),
         (PROJECT_TEMPLATES, "{}"),
         (PROJECT_BROWSER, r#"{ "template"?: <id>, "name"?: string, "location"?: <folder> }"#),
+        (BLENDER_STATUS, "{}"),
+        (BLENDER_INSTALL, r#"{ "blender"?: <blender.exe from blender.status> }"#),
         (CONTENT_LIST, r#"{ "folder"?: string, "recursive"?: bool, "kind"?: "gltf" | "texture" | "hdr" | "buffer" | "shader" | "effect" | "audio" | "audio_mixer" | "material" | "material_instance" | "material_function" | "splat" }"#),
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
