@@ -20,6 +20,7 @@ actions!(
         OpenProject,
         ImportAssets,
         PackageProject,
+        InstallBlenderAddon,
         NewScene,
         OpenScene,
         SaveScene,
@@ -125,6 +126,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("file.open_project", "Open Project…", "File", None, OpenProject),
     command!("file.import_assets", "Import All Assets", "File", None, ImportAssets),
     command!("file.package_project", "Package Project…", "File", None, PackageProject),
+    command!("tools.install_blender_addon", "Install Blender Add-on…", "Tools", None, InstallBlenderAddon),
     command!("file.new_scene", "New Scene", "File", Some("ctrl-n"), NewScene),
     command!("file.open_scene", "Open Scene…", "File", Some("ctrl-o"), OpenScene),
     command!("file.save_scene", "Save Scene", "File", Some("ctrl-s"), SaveScene),
@@ -395,6 +397,7 @@ pub fn init(cx: &mut App) {
         crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(tr("File menu").to_string(), cx))
     });
     cx.on_action(|_: &PackageProject, cx| crate::packaging::open(cx));
+    cx.on_action(|_: &InstallBlenderAddon, cx| crate::control_blender::install_command(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
     cx.on_action(|_: &CheckForUpdates, cx| crate::updates::check(true, cx));

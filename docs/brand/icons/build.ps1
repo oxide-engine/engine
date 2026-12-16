@@ -202,6 +202,8 @@ $icons += $TemplateIcons
 $icons += $TrackIcons
 . "$here\icons-wave.ps1"
 $icons += $WaveIcons
+. "$here\icons-blender.ps1"
+$icons += $BlenderIcons
 # With -Only only the listed icons are regenerated.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {
