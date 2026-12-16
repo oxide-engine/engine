@@ -1,18 +1,19 @@
-//! Il livello: arena, personaggio, monete, nemici, ostacoli, luce e camera.
+//! The level: arena, character, coins, enemies, obstacles, light and camera.
 //!
-//! Le forme usano `Shape` e `BaseColor` di `oxide_runtime`: sono dati, quindi
-//! l'editor le mostra e le modifica, e una scena salvata le ricrea.
-//! Ogni entità ha un `Name` unico: è l'identità con cui l'hot-restart la ritrova.
+//! The shapes use `Shape` and `BaseColor` from `oxide_runtime`: they are data, so
+//! the editor shows and edits them, and a saved scene recreates them.
+//! Every entity has a unique `Name`: it is the identity with which hot-restart finds it again.
 //!
-//! Pavimento, muri, pilastri, gradino e rampa sono collider statici (e da
-//! questi nasce la navmesh del cacciatore); casse e palla sono corpi dinamici
-//! che il personaggio spinge. Le entità che contano per una partita hanno
-//! `Saveable`: finiscono nei salvataggi.
+//! Floor, walls, pillars, step and ramp are static colliders (and the hunter's
+//! navmesh is born from them); crates and ball are dynamic bodies
+//! that the character pushes. The entities that matter for a match have
+//! `Saveable`: they end up in the saves.
 
 use bevy::prelude::*;
 use oxide_runtime::physics::{Collider, Mass, PhysicsMaterial, RigidBody};
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::axes::{FORWARD, RIGHT, UP};
+use oxide_runtime::folders::EditorFolder;
 use oxide_runtime::{BaseColor, Shape};
 
 use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, PLAYER_SPAWN, Player, Pushable, Spinner, player_bundle};
@@ -25,13 +26,13 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, follow_player.in_set(GameSet::Present));
 }
 
-/// La camera segue il giocatore da una distanza fissa, con un po' di inerzia.
+/// The camera follows the player from a fixed distance, with a bit of inertia.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
 pub struct FollowCamera {
-    /// Posizione rispetto al giocatore.
+    /// Position relative to the player.
     pub offset: Vec3,
-    /// Quanto in fretta raggiunge la posizione voluta (1/s).
+    /// How quickly it reaches the wanted position (1/s).
     pub stiffness: f32,
 }
 
@@ -60,7 +61,7 @@ const PILLARS: [Vec2; 4] = [
     Vec2::new(-4.0, 4.0),
 ];
 
-/// Casse da spingere: nome, posizione, lato, massa.
+/// Crates to push: name, position, side, mass.
 const CRATES: [(&str, Vec3, f32, f32); 3] = [
     ("Crate 1", Vec3::new(-2.0, 2.0, 0.45), 0.9, 15.0),
     ("Crate 2", Vec3::new(-1.5, -2.5, 0.45), 0.9, 15.0),
@@ -75,15 +76,15 @@ fn spawn_level(mut commands: Commands) {
         BaseColor(Color::srgb(0.22, 0.25, 0.3)),
         Transform::default(),
     ));
-    // Il piano non ha spessore: il suo collider è una lastra sotto la superficie.
+    // The plane has no thickness: its collider is a slab below the surface.
     commands.spawn((
         Name::new("Floor Collider"),
         RigidBody::Static,
         Collider::Cuboid { size: Vec3::new(size + 2.0, size + 2.0, 0.2) },
         Transform::from_xyz(0.0, 0.0, -0.1),
     ));
-    // Bordi dell'arena: collider veri per il personaggio e le casse; i nemici
-    // restano dentro con `clamp_to_arena`.
+    // Arena edges: real colliders for the character and the crates; the enemies
+    // stay inside with `clamp_to_arena`.
     for (index, (center, half)) in [
         (Vec2::new(ARENA_HALF + 0.25, 0.0), Vec2::new(0.25, ARENA_HALF + 0.5)),
         (Vec2::new(-ARENA_HALF - 0.25, 0.0), Vec2::new(0.25, ARENA_HALF + 0.5)),
@@ -165,9 +166,9 @@ fn spawn_level(mut commands: Commands) {
     commands.spawn((Name::new("Player Start"), PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
     let spawn = PLAYER_SPAWN;
     let player = Player::default();
-    // Il manichino animato (vedi `anim.rs`) dentro la capsula del controller.
-    // Il nome "Player" lo dà già `player_bundle`: due `Name` nello stesso
-    // bundle fanno andare Bevy in panic.
+    // The animated mannequin (see `anim.rs`) inside the controller's capsule.
+    // The name "Player" is already given by `player_bundle`: two `Name`s in the same
+    // bundle make Bevy panic.
     commands
         .spawn((Visibility::default(), player_bundle(player), crate::anim::player_animation()))
         .with_children(|player| {
@@ -184,11 +185,13 @@ fn spawn_level(mut commands: Commands) {
             Transform::from_xyz(at.x, at.y, 0.6),
             Visibility::Inherited,
             Saveable::default(),
+            // One folder in the Outliner for the eight of them.
+            EditorFolder { path: "Coins".into() },
         ));
     }
 
-    // Lontani dal punto di partenza più della loro vista: la partita non
-    // finisce prima che il giocatore si muova.
+    // Farther from the starting point than their sight: the match does not
+    // end before the player moves.
     for (index, (home, axis)) in [(Vec3::new(5.5, 0.0, 0.55), RIGHT), (Vec3::new(-2.0, 5.5, 0.55), FORWARD)]
         .into_iter()
         .enumerate()
@@ -204,7 +207,7 @@ fn spawn_level(mut commands: Commands) {
         ));
     }
 
-    // Il santuario: vicino compare il prompt, `interact` (E) ridà una vita.
+    // The shrine: nearby the prompt appears, `interact` (E) gives back a life.
     commands.spawn((
         Name::new("Shrine"),
         crate::combat::Shrine::default(),
@@ -214,7 +217,7 @@ fn spawn_level(mut commands: Commands) {
         Saveable::default(),
     ));
 
-    // Il cacciatore: navmesh e behavior tree. Fa il giro degli angoli.
+    // The hunter: navmesh and behavior tree. It goes around the corners.
     let corners = [Vec3::new(-8.0, -8.0, 0.0), Vec3::new(8.0, -8.0, 0.0), Vec3::new(8.0, 8.0, 0.0), Vec3::new(-8.0, 8.0, 0.0)];
     commands.spawn((
         Name::new("Hunter"),
@@ -245,13 +248,55 @@ fn follow_player(
     let Ok(player) = player.single() else {
         return;
     };
-    // Tempo reale: la camera resta reattiva anche con la simulazione in pausa.
+    // Real time: the camera stays responsive while the simulation is paused.
     let dt = time.delta_secs();
     for (follow, mut transform) in &mut cameras {
         let wanted = player.translation + follow.offset;
-        // Smorzamento esponenziale: indipendente dal frame rate.
+        // Exponential damping: independent of the frame rate.
         let t = 1.0 - (-follow.stiffness.max(0.0) * dt).exp();
         transform.translation = transform.translation.lerp(wanted, t);
-        transform.look_at(player.translation, UP);
+        // The player moves in the fixed step and is not interpolated: looking
+        // straight at it would turn the camera in jumps, at the rate of the
+        // step. The camera looks at the point it is following instead, so its
+        // rotation never changes and only the damped position moves.
+        let focus = transform.translation - follow.offset;
+        transform.look_at(focus, UP);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follow_player_initializes() {
+        IntoSystem::into_system(follow_player).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_camera_does_not_turn_when_the_player_moves_in_steps() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>().add_systems(Update, follow_player);
+        let follow = FollowCamera::default();
+        let player = app.world_mut().spawn((crate::game::Player::default(), Transform::default())).id();
+        let camera = app
+            .world_mut()
+            .spawn((Transform::from_translation(follow.offset).looking_at(Vec3::ZERO, UP), follow))
+            .id();
+        let start = app.world().get::<Transform>(camera).unwrap().rotation;
+        for frame in 0..40 {
+            // The player advances only on some frames, as with a fixed step.
+            if frame % 3 == 0 {
+                app.world_mut().get_mut::<Transform>(player).unwrap().translation.x += 0.1;
+            }
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(8));
+            app.update();
+            let rotation = app.world().get::<Transform>(camera).unwrap().rotation;
+            // Directions, not `angle_between`: its `acos` is noisy near zero.
+            let turned = (rotation * Vec3::NEG_Z).distance(start * Vec3::NEG_Z);
+            assert!(turned < 1e-4, "frame {frame}: the camera turned by {turned}");
+        }
+        let moved = app.world().get::<Transform>(camera).unwrap().translation.x - FollowCamera::default().offset.x;
+        assert!(moved > 0.3, "the camera follows the player, moved {moved}");
     }
 }
