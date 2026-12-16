@@ -2,8 +2,8 @@
 //! only. The GLB is written in glTF's own axes and metres, so the usual import
 //! turns it to the engine's axes like any other glTF.
 //!
-//! The hierarchy of nodes, meshes with their materials and base color
-//! textures, skins (up to four bones per vertex) and every animation stack,
+//! The hierarchy of nodes, meshes with their materials (base color, normal,
+//! roughness and metallic maps), skins (up to four bones per vertex) and every animation stack,
 //! sampled into linear keys.
 
 use anyhow::{Context as _, anyhow, bail};
@@ -19,6 +19,8 @@ pub fn to_glb(path: &Path) -> anyhow::Result<Vec<u8>> {
         space_conversion: ufbx::SpaceConversion::ModifyGeometry,
         geometry_transform_handling: ufbx::GeometryTransformHandling::ModifyGeometry,
         generate_missing_normals: true,
+        // Blender writes roughness and metallic in properties of its own.
+        use_blender_pbr_material: true,
         ..Default::default()
     };
     let name = path.to_str().context("the path of the FBX file is not valid text")?;
@@ -274,7 +276,14 @@ impl Glb {
         let pbr = &material.pbr;
         let color = if pbr.base_color.has_value { pbr.base_color.value_vec4 } else { ufbx::Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 } };
         let factor = if pbr.base_factor.has_value { pbr.base_factor.value_vec4.x } else { 1.0 };
-        let roughness = if pbr.roughness.has_value { pbr.roughness.value_vec4.x.clamp(0.0, 1.0) } else { 0.5 };
+        // Some materials keep glossiness where roughness would be.
+        let glossy = material.features.roughness_as_glossiness.enabled;
+        let roughness = if pbr.roughness.has_value {
+            let value = pbr.roughness.value_vec4.x.clamp(0.0, 1.0);
+            if glossy { 1.0 - value } else { value }
+        } else {
+            0.5
+        };
         let metallic = if pbr.metalness.has_value { pbr.metalness.value_vec4.x.clamp(0.0, 1.0) } else { 0.0 };
         let mut entry = json!({
             "name": material.element.name.as_ref() as &str,
@@ -289,6 +298,24 @@ impl Glb {
             entry["pbrMetallicRoughness"]["baseColorTexture"] = json!({ "index": texture });
             // The texture carries the color: a tint would darken it twice.
             entry["pbrMetallicRoughness"]["baseColorFactor"] = json!([1.0, 1.0, 1.0, 1.0]);
+        }
+        let rough = pbr.roughness.texture.as_ref().map(|texture| &**texture);
+        let metal = pbr.metalness.texture.as_ref().map(|texture| &**texture);
+        if let Some((texture, has_rough, has_metal)) = self.metal_rough(rough, metal, glossy, folder) {
+            let pbr = &mut entry["pbrMetallicRoughness"];
+            pbr["metallicRoughnessTexture"] = json!({ "index": texture });
+            // The map carries the value; where there is no map, the channel is
+            // white and the factor stays.
+            if has_rough {
+                pbr["roughnessFactor"] = json!(1.0);
+            }
+            if has_metal {
+                pbr["metallicFactor"] = json!(1.0);
+            }
+        }
+        let normal = pbr.normal_map.texture.as_ref().or(material.fbx.normal_map.texture.as_ref());
+        if let Some(texture) = normal.and_then(|texture| self.texture(texture, folder)) {
+            entry["normalTexture"] = json!({ "index": texture });
         }
         self.materials.push(entry);
         let index = self.materials.len() - 1;
@@ -311,11 +338,47 @@ impl Glb {
         } else {
             return None;
         };
-        let view = self.view(&bytes, None);
-        self.images.push(json!({ "bufferView": view, "mimeType": mime }));
-        let index = self.images.len() - 1;
+        let index = self.image(&bytes, mime);
         self.texture_of.insert(key, index);
         Some(index)
+    }
+
+    fn image(&mut self, bytes: &[u8], mime: &str) -> usize {
+        let view = self.view(bytes, None);
+        self.images.push(json!({ "bufferView": view, "mimeType": mime }));
+        self.images.len() - 1
+    }
+
+    /// glTF wants roughness and metallic in one picture (green and blue): the
+    /// two maps of the FBX are packed into a PNG. Returns the texture and
+    /// which of the two maps it holds.
+    fn metal_rough(&mut self, rough: Option<&ufbx::Texture>, metal: Option<&ufbx::Texture>, glossy: bool, folder: &Path) -> Option<(usize, bool, bool)> {
+        let key = format!("metal-rough|{}|{}", rough.map_or(0, |t| t.element.element_id + 1), metal.map_or(0, |t| t.element.element_id + 1));
+        let load = |texture: Option<&ufbx::Texture>| texture.and_then(|t| picture(t, folder)).and_then(|bytes| image::load_from_memory(&bytes).ok()).map(|image| image.to_luma8());
+        let (rough, metal) = (load(rough), load(metal));
+        let (width, height) = rough.as_ref().or(metal.as_ref())?.dimensions();
+        let (has_rough, has_metal) = (rough.is_some(), metal.is_some());
+        if let Some(done) = self.texture_of.get(&key) {
+            return Some((*done, has_rough, has_metal));
+        }
+        let fit = |map: image::GrayImage| {
+            if map.dimensions() == (width, height) { map } else { image::imageops::resize(&map, width, height, image::imageops::FilterType::Triangle) }
+        };
+        let metal = metal.map(fit);
+        let mut packed = image::RgbImage::new(width, height);
+        for (x, y, pixel) in packed.enumerate_pixels_mut() {
+            let roughness = rough.as_ref().map_or(255, |map| {
+                let value = map.get_pixel(x, y)[0];
+                if glossy { 255 - value } else { value }
+            });
+            let metallic = metal.as_ref().map_or(255, |map| map.get_pixel(x, y)[0]);
+            *pixel = image::Rgb([255, roughness, metallic]);
+        }
+        let mut png = Vec::new();
+        packed.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+        let index = self.image(&png, "image/png");
+        self.texture_of.insert(key, index);
+        Some((index, has_rough, has_metal))
     }
 
     fn finish(self, roots: Vec<usize>) -> anyhow::Result<Vec<u8>> {
@@ -490,5 +553,26 @@ Connections:  {
         // The import turns it to the engine's axes without complaint.
         let mut doc: Value = serde_json::from_slice(&glb[20..20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize]).unwrap();
         crate::axes::convert(&mut doc, crate::axes::glb_bin(&glb), &|uri| bail!("{uri}")).unwrap();
+    }
+
+    #[test]
+    fn normal_roughness_and_metallic_maps_come_along() {
+        // A panel made by Blender: color, roughness 0.25, metallic 1 and a
+        // flat normal map, embedded.
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/textured.fbx");
+        let glb = to_glb(&file).unwrap();
+        let gltf = gltf::Gltf::from_slice(&glb).unwrap();
+        let material = gltf.materials().find(|m| m.name() == Some("Metal")).expect("the material");
+        assert!(material.normal_texture().is_some(), "normal map");
+        let pbr = material.pbr_metallic_roughness();
+        assert!(pbr.base_color_texture().is_some(), "color map");
+        let packed = pbr.metallic_roughness_texture().expect("roughness and metallic map");
+        assert_eq!((pbr.roughness_factor(), pbr.metallic_factor()), (1.0, 1.0));
+        // Green is the roughness, blue the metallic.
+        let gltf::image::Source::View { view, .. } = packed.texture().source().source() else { panic!("an embedded picture") };
+        let bin = crate::axes::glb_bin(&glb).unwrap();
+        let picture = image::load_from_memory(&bin[view.offset()..view.offset() + view.length()]).unwrap().to_rgb8();
+        let pixel = picture.get_pixel(0, 0);
+        assert!((pixel[1] as i32 - 64).abs() <= 2 && pixel[2] == 255, "{pixel:?}");
     }
 }
