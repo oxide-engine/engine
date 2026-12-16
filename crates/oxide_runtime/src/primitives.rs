@@ -27,6 +27,26 @@ impl Default for Shape {
     }
 }
 
+/// Thickness of the collider of a plane, which has none of its own.
+#[cfg(feature = "physics")]
+const PLANE_THICKNESS: f32 = 0.02;
+
+impl Shape {
+    /// The collider that has the same size as the shape.
+    #[cfg(feature = "physics")]
+    pub fn collider(self) -> oxide_physics::Collider {
+        use oxide_physics::Collider;
+        match self {
+            Self::Cuboid { size } => Collider::Cuboid { size },
+            Self::Plane { size } => Collider::Cuboid { size: size.extend(PLANE_THICKNESS) },
+            Self::Sphere { radius } => Collider::Sphere { radius },
+            Self::Cylinder { radius, height } => Collider::Cylinder { radius, height },
+            // `length` is the straight part; the collider counts the caps too.
+            Self::Capsule { radius, length } => Collider::Capsule { radius, height: length + 2.0 * radius },
+        }
+    }
+}
+
 /// Base colour of the standard material.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]

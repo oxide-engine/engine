@@ -134,8 +134,8 @@ pub mod methods {
     /// No parameters: goes back to the game camera and the player's input.
     pub const PLAY_POSSESS: &str = "play.possess";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
-    ///   | "directional_light" | "point_light" | "spot_light" | "camera",
-    ///   "parent"?: id }`.
+    ///   | "physics_cube" | "physics_sphere" | "directional_light" | "point_light"
+    ///   | "spot_light" | "camera" | ... (every `EntityKind::key`), "parent"?: id }`.
     pub const ENTITY_CREATE: &str = "entity.create";
     /// `{ "entities"?: [id] }` (without it: the selection).
     pub const ENTITY_DUPLICATE: &str = "entity.duplicate";
@@ -967,7 +967,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
