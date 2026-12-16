@@ -1,10 +1,10 @@
-//! Character controller cinematico: move-and-slide con pendenze, gradini,
-//! aggancio al suolo, stato "a terra" e spinta dei corpi dinamici.
+//! Kinematic character controller: move-and-slide with slopes, steps,
+//! ground snapping, "grounded" state and pushing of dynamic bodies.
 //!
-//! Il gioco scrive la velocità voluta in [`CharacterInput`] (in `Update`, o in
-//! `FixedUpdate` prima di [`CharacterSystems`]) e legge [`CharacterState`].
-//! La forma è il [`Collider`] dell'entità, di default una capsula. Sotto c'è il
-//! character controller di Rapier; gravità e salto li gestisce questo modulo.
+//! The game writes the desired velocity in [`CharacterInput`] (in `Update`, or in
+//! `FixedUpdate` before [`CharacterSystems`]) and reads [`CharacterState`].
+//! The shape is the entity's [`Collider`], a capsule by default. Underneath is
+//! Rapier's character controller; gravity and jumping are handled by this module.
 //!
 //! ```ignore
 //! commands.spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.0)));
@@ -18,8 +18,8 @@ use bevy_rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, Persi
 use bevy_rapier3d::prelude as rp;
 use oxide_axes::{UP, ground, over_ground};
 
-/// Parametri del controller. Richiede un corpo cinematico e un collider
-/// (una capsula, se non ce n'è già uno).
+/// Controller parameters. Requires a kinematic body and a collider
+/// (a capsule, if there is not one already).
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(
@@ -29,18 +29,18 @@ use oxide_axes::{UP, ground, over_ground};
     CharacterState
 )]
 pub struct CharacterController {
-    /// Pendenza massima su cui si cammina, in gradi. Oltre, si scivola giù e
-    /// non si sale.
+    /// Maximum slope that can be walked, in degrees. Beyond it, the character slides down and
+    /// does not climb.
     pub max_slope_degrees: f32,
-    /// Altezza massima di un gradino che si sale senza saltare (0 = nessuno).
+    /// Maximum height of a step that is climbed without jumping (0 = none).
     pub step_height: f32,
     /// Acceleration of gravity, downwards along Z (m/s²).
     pub gravity: f32,
-    /// Distanza entro cui il personaggio resta incollato al suolo quando
-    /// scende pendenze e gradini (0 = mai).
+    /// Distance within which the character stays glued to the ground when
+    /// going down slopes and steps (0 = never).
     pub snap_distance: f32,
-    /// "Forza" della spinta sui corpi dinamici, espressa come massa in kg.
-    /// 0 = non spinge.
+    /// "Strength" of the push on dynamic bodies, expressed as a mass in kg.
+    /// 0 = does not push.
     pub push_mass: f32,
 }
 
@@ -50,7 +50,7 @@ impl Default for CharacterController {
     }
 }
 
-/// Cosa vuole fare il personaggio.
+/// What the character wants to do.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
 pub struct CharacterInput {
@@ -61,14 +61,14 @@ pub struct CharacterInput {
     pub jump_speed: f32,
 }
 
-/// Lo stato calcolato dal controller dopo ogni passo.
+/// The state computed by the controller after every step.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
 pub struct CharacterState {
     pub grounded: bool,
     /// Normal of the ground under the feet (Z in the air or when unknown).
     pub ground_normal: Vec3,
-    /// Velocità effettiva dell'ultimo passo.
+    /// Actual velocity of the last step.
     pub velocity: Vec3,
 }
 
@@ -78,7 +78,7 @@ impl Default for CharacterState {
     }
 }
 
-/// I sistemi del controller in `FixedUpdate`, prima del passo di fisica.
+/// The controller systems in `FixedUpdate`, before the physics step.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CharacterSystems;
 
@@ -89,10 +89,14 @@ pub(crate) fn plugin(app: &mut App) {
         .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend))
         .add_systems(PreUpdate, configure_controllers)
         .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
-        .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback));
+        .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback))
+        .add_systems(
+            PostUpdate,
+            (show_between_steps.before(TransformSystems::Propagate), put_back_after_showing.after(TransformSystems::Propagate)),
+        );
 }
 
-/// Traduce i nostri parametri in quelli del controller di Rapier.
+/// Translates our parameters into those of Rapier's controller.
 fn configure_controllers(
     mut commands: Commands,
     controllers: Query<(Entity, &CharacterController, Option<&rp::KinematicCharacterController>), Changed<CharacterController>>,
@@ -113,7 +117,7 @@ fn configure_controllers(
         engine.snap_to_ground = (controller.snap_distance > 0.0).then_some(rp::CharacterLength::Absolute(controller.snap_distance));
         engine.apply_impulse_to_dynamic_bodies = controller.push_mass > 0.0;
         engine.custom_mass = Some(controller.push_mass.max(1e-3));
-        // Non si cammina sopra i sensori.
+        // Do not walk over sensors.
         engine.filter_flags = rp::QueryFilterFlags::EXCLUDE_SENSORS;
         commands.entity(entity).insert(engine);
         if existing.is_none() {
@@ -122,21 +126,72 @@ fn configure_controllers(
     }
 }
 
-/// La posizione che la fisica ha scritto nel `Transform` all'ultimo passo.
-/// Se al passo dopo il `Transform` è altrove, l'ha spostato il gioco: è un
-/// teletrasporto (nuova partita, rinascita, caricamento di un salvataggio).
+/// The position that physics wrote into the `Transform` at the last step.
+/// If at the next step the `Transform` is elsewhere, the game moved it: it is a
+/// teleport (new game, respawn, loading a save).
 #[derive(Component, Default)]
 pub(crate) struct CharacterSync {
     written: Option<Vec3>,
+    /// Where the step before the last one left the character: the picture
+    /// goes from here to `written` while the next step is due.
+    previous: Option<Vec3>,
+    /// The real position, while the `Transform` holds the one that is shown.
+    held: Option<Vec3>,
+    /// Where the character was last shown.
+    shown: Option<Vec3>,
+    /// Distance from the ground under the feet at the last step (m); 0 in the air.
+    gap: f32,
 }
 
-/// Sotto questa distanza la differenza è rumore (interpolazione visiva), non
-/// un teletrasporto.
+/// The picture is drawn more often than the fixed step runs, so a character
+/// drawn where the last step left it moves in jumps. Between two steps it is
+/// shown part of the way from the step before to the last one.
+///
+/// Only the `GlobalTransform` (what is drawn, and what children hang from)
+/// gets the in-between position: the `Transform` holds it just while the
+/// transforms are propagated and [`put_back_after_showing`] restores it, so the
+/// game and the physics always read where the character really is. (An
+/// interpolation that leaves the in-between position in the `Transform` makes
+/// Rapier's controller lose part of every step.)
+pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<(&mut Transform, &mut CharacterSync)>) {
+    let part = fixed.overstep_fraction().clamp(0.0, 1.0);
+    for (mut transform, mut sync) in &mut characters {
+        let real = transform.translation;
+        let wanted = match (sync.previous, sync.written) {
+            // Somewhere else than the last step left it: the game moved it
+            // (respawn, loading), and it is shown where it is.
+            (Some(previous), Some(written)) if real.distance_squared(written) < 1e-8 => previous.lerp(written, part),
+            _ => {
+                sync.previous = None;
+                real
+            }
+        };
+        if wanted != real {
+            transform.translation = wanted;
+            sync.held = Some(real);
+        } else if sync.shown != Some(wanted) {
+            // Back on the real position: the drawn one must follow.
+            transform.set_changed();
+        }
+        sync.shown = Some(wanted);
+    }
+}
+
+pub(crate) fn put_back_after_showing(mut characters: Query<(&mut Transform, &mut CharacterSync)>) {
+    for (mut transform, mut sync) in &mut characters {
+        if let Some(real) = sync.held.take() {
+            transform.bypass_change_detection().translation = real;
+        }
+    }
+}
+
+/// Below this distance the difference is noise (visual interpolation), not
+/// a teleport.
 pub(crate) const TELEPORT_DISTANCE: f32 = 0.25;
 
-/// Il controller di Rapier parte dalla posizione del suo collider, che il
-/// motore aggiorna dal `Transform` solo dopo averlo mosso: senza questo
-/// sistema un teletrasporto verrebbe annullato al passo successivo.
+/// Rapier's controller starts from the position of its collider, which the
+/// engine updates from the `Transform` only after moving it: without this
+/// system a teleport would be undone at the next step.
 fn apply_teleports(
     mut context: rp::WriteRapierContext,
     mut characters: Query<
@@ -148,10 +203,10 @@ fn apply_teleports(
         return;
     };
     for (transform, mut global, sync, body, collider) in &mut characters {
-        // Il `GlobalTransform` è ancora quello interpolato dell'ultimo frame:
-        // Rapier lo prenderebbe per uno spostamento del gioco e riporterebbe
-        // indietro il corpo (il personaggio andrebbe più piano). Si allinea al
-        // `Transform`, che a inizio passo è la posizione vera.
+        // The `GlobalTransform` is still the interpolated one of the last frame:
+        // Rapier would take it for a move by the game and would bring the body
+        // back (the character would go slower). It is aligned to the
+        // `Transform`, which at the start of the step is the true position.
         let aligned = GlobalTransform::from(*transform);
         if *global != aligned {
             *global = aligned;
@@ -170,16 +225,22 @@ fn apply_teleports(
     }
 }
 
-/// Velocità voluta più gravità → spostamento chiesto al controller di Rapier.
+/// Desired velocity plus gravity → movement asked of Rapier's controller.
 fn request_movement(
     time: Res<Time>,
-    mut characters: Query<(&CharacterController, &mut CharacterInput, &mut CharacterState, &mut rp::KinematicCharacterController)>,
+    mut characters: Query<(
+        &CharacterController,
+        &mut CharacterInput,
+        &mut CharacterState,
+        &mut rp::KinematicCharacterController,
+        Option<&CharacterSync>,
+    )>,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
         return;
     }
-    for (controller, mut input, mut state, mut engine) in &mut characters {
+    for (controller, mut input, mut state, mut engine, sync) in &mut characters {
         let mut vertical = state.velocity.z;
         if state.grounded && input.jump_speed > 0.0 {
             vertical = input.jump_speed;
@@ -190,14 +251,22 @@ fn request_movement(
         input.jump_speed = 0.0;
         // Snapping to the ground keeps a walking character on slopes and steps
         // going down. In the air it would pull a falling (or jumping)
-        // character onto whatever it brushes past.
-        engine.snap_to_ground = (state.grounded && controller.snap_distance > 0.0)
+        // character onto whatever it brushes past. Standing still there is
+        // nothing to follow, and Rapier's snap does harm: asked to move by
+        // zero, every third step it sinks the capsule 12 cm into the floor
+        // and the next one pushes it back out (seen from the height a level
+        // starts at, for as long as the character does not walk).
+        // It still has to come down the last centimetres after a landing,
+        // which counts as "on the ground" a little above it.
+        let walking = ground(input.velocity) != Vec2::ZERO;
+        let above = sync.is_some_and(|sync| sync.gap > RESTING_GAP);
+        engine.snap_to_ground = (state.grounded && (walking || above) && controller.snap_distance > 0.0)
             .then_some(rp::CharacterLength::Absolute(controller.snap_distance));
-        // La gravità agisce solo in aria. A terra non si chiede di scendere:
-        // il controller di Rapier, con uno spostamento verso il basso dentro il
-        // suo margine (`offset`), a volte lo accetta e il personaggio affonda
-        // di qualche millimetro a passo. In discesa lo tiene giù lo
-        // `snap_to_ground`; se il suolo sparisce, il passo dopo è in aria.
+        // Gravity acts only in the air. On the ground we do not ask to go down:
+        // Rapier's controller, with a downward movement within its
+        // margin (`offset`), sometimes accepts it and the character sinks
+        // by a few millimetres per step. Going downhill `snap_to_ground`
+        // keeps it down; if the ground disappears, the next step is in the air.
         if !state.grounded {
             vertical -= controller.gravity * dt;
         }
@@ -209,6 +278,10 @@ fn request_movement(
 /// How close (m) a walkable surface must be to count as ground: Rapier's own
 /// prediction for an absolute `offset` of 0.01 (`offset + 0.05`).
 const GROUND_PREDICTION: f32 = 0.06;
+
+/// A character at rest stands this far from the ground at most (m): the
+/// controller's `offset` of 0.01 and some slack.
+const RESTING_GAP: f32 = 0.015;
 
 /// The most upright walkable surface the character's collider touches (or
 /// nearly touches), if any.
@@ -224,7 +297,7 @@ fn walkable_ground(
     collider: &bevy_rapier3d::rapier::geometry::Collider,
     engine: &rp::KinematicCharacterController,
     walkable: f32,
-) -> Option<Vec3> {
+) -> Option<(Vec3, f32)> {
     let pose = *collider.position();
     let aabb = collider.compute_aabb().loosened(GROUND_PREDICTION);
     let filter = rp::QueryFilter {
@@ -234,16 +307,16 @@ fn walkable_ground(
         ..default()
     };
     let mut manifolds: Vec<ContactManifold<(), ()>> = Vec::new();
-    let mut best: Option<Vec3> = None;
+    let mut best: Option<(Vec3, f32)> = None;
     context.intersect_aabb_conservative(Aabb3d::new((aabb.mins + aabb.maxs) * 0.5, aabb.half_extents()), filter, |_, other| {
         manifolds.clear();
         let pose12 = pose.inv_mul(other.position());
         let _ = DefaultQueryDispatcher.contact_manifolds(&pose12, collider.shape(), other.shape(), GROUND_PREDICTION, &mut manifolds, &mut None);
         for manifold in &manifolds {
             let normal = -(pose.rotation * manifold.local_n1);
-            let touching = manifold.points.iter().any(|p| p.dist <= GROUND_PREDICTION);
-            if touching && normal.z >= walkable && best.is_none_or(|b| normal.z > b.z) {
-                best = Some(normal);
+            let nearest = manifold.points.iter().map(|p| p.dist).fold(f32::INFINITY, f32::min);
+            if nearest <= GROUND_PREDICTION && normal.z >= walkable && best.is_none_or(|(b, _)| normal.z > b.z) {
+                best = Some((normal, nearest));
             }
         }
         true
@@ -251,7 +324,7 @@ fn walkable_ground(
     best
 }
 
-/// Dopo il passo: a terra o no, velocità effettiva, normale del suolo.
+/// After the step: on the ground or not, actual velocity, ground normal.
 fn read_results(
     time: Res<Time>,
     context: rp::ReadRapierContext,
@@ -274,7 +347,11 @@ fn read_results(
         return;
     };
     for (entity, controller, mut state, engine, output, transform, handle, sync) in &mut characters {
-        if let Some(mut sync) = sync {
+        let mut sync = sync;
+        if let Some(sync) = sync.as_mut() {
+            // After a teleport the picture does not sweep across the level.
+            let teleported = sync.written.is_none_or(|w| w.distance(transform.translation) > TELEPORT_DISTANCE);
+            sync.previous = if teleported { None } else { sync.written };
             sync.written = Some(transform.translation);
         }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
@@ -287,7 +364,10 @@ fn read_results(
             .filter(|_| !rising)
             .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable));
         state.grounded = floor.is_some();
-        state.ground_normal = floor.unwrap_or(UP);
+        state.ground_normal = floor.map_or(UP, |(normal, _)| normal);
+        if let Some(sync) = sync.as_mut() {
+            sync.gap = floor.map_or(0.0, |(_, gap)| gap);
+        }
         // Floors and ceilings stop the vertical speed.
         let vertical = if state.grounded {
             0.0
