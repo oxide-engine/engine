@@ -98,6 +98,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("scale-unlock", include_bytes!("../assets/icons/scale-unlock.svg")),
     ("eyedropper", include_bytes!("../assets/icons/eyedropper.svg")),
     ("promote-parameter", include_bytes!("../assets/icons/promote-parameter.svg")),
+    // Drawn by hand too: Fullscreen (F11).
+    ("fullscreen", include_bytes!("../assets/icons/fullscreen.svg")),
     ("convert-constant", include_bytes!("../assets/icons/convert-constant.svg")),
     ("texture", include_bytes!("../assets/icons/texture.svg")),
     ("hdr", include_bytes!("../assets/icons/hdr.svg")),

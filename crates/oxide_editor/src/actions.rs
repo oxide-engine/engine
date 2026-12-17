@@ -55,6 +55,7 @@ actions!(
         ShowLevelSettings,
         ShowReferences,
         ToggleOutputLog,
+        ToggleFullscreen,
         AddEmpty,
         AddCube,
         AddSphere,
@@ -207,6 +208,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.level_settings", "Level Settings", "Window", None, ShowLevelSettings),
     command!("window.output_log", "Output Log", "Window", Some("ctrl-space"), ToggleOutputLog),
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
+    // As in Unreal: F11 fills the screen with the editor window, again to go back.
+    command!("window.fullscreen", "Fullscreen", "Window", Some("f11"), ToggleFullscreen),
     // Graph materials editor: they apply with the graph in focus. There Undo,
     // Redo, Copy, Paste, Duplicate, Delete, Select All and Save act on the graph.
     command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
@@ -248,7 +251,8 @@ pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'s
     COMMANDS
         .iter()
         // The graph materials commands share keys with others (Tab, F, C, P).
-        .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play"))
+        // Fullscreen is the editor's, not the game's: it works during Play too.
+        .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play" || command.id == "window.fullscreen"))
         .find(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
 }
 
@@ -446,6 +450,9 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &CommandPalette, cx| crate::workspace::CommandPaletteState::toggle(cx));
     cx.on_action(|_: &ToggleOutputLog, cx| OutputDrawer::toggle(cx));
+    cx.on_action(|_: &ToggleFullscreen, cx| {
+        toggle_fullscreen(cx);
+    });
 
     for kind in EntityKind::ALL {
         register_add(kind, cx);
@@ -467,6 +474,33 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ViewUnlit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Unlit, cx)));
     cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
     cx.on_action(move |_: &ToggleOverviewFinal, cx| crate::cvars::toggle_overview_final(cx));
+}
+
+/// The window Fullscreen acts on: the active editor window, else the main one.
+fn fullscreen_target(cx: &App) -> Option<gpui::AnyWindowHandle> {
+    let workspace = Workspace::try_global(cx)?;
+    let windows = workspace.read(cx).windows();
+    let active = cx.active_window().filter(|active| windows.iter().any(|entry| entry.handle.window_id() == active.window_id()));
+    active.or_else(|| workspace.read(cx).main_entry().map(|entry| entry.handle))
+}
+
+/// Whether the editor window Fullscreen acts on fills the screen.
+pub fn is_fullscreen(cx: &mut App) -> bool {
+    fullscreen_target(cx).and_then(|handle| handle.update(cx, |_, window, _| window.is_fullscreen()).ok()).unwrap_or(false)
+}
+
+/// Fullscreen (F11): the editor window fills the screen, without the
+/// Windows frame and taskbar, or goes back to how it was. The answer is the
+/// state it is going to: Windows applies it a moment later.
+pub fn toggle_fullscreen(cx: &mut App) -> bool {
+    let Some(handle) = fullscreen_target(cx) else { return false };
+    handle
+        .update(cx, |_, window, _| {
+            let next = !window.is_fullscreen();
+            window.toggle_fullscreen();
+            next
+        })
+        .unwrap_or(false)
 }
 
 /// Emergency stop of the lasers: every laser of the game blanks until

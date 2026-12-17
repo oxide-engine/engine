@@ -22,7 +22,8 @@ The layout is made of dockable tabs:
 
 - drag a tab to reorder it, to move it to another group or to an edge (a new split);
 - dragged out of the window it becomes a floating window; dragged over another editor window it docks again (in the centre as a tab, on the edges as a split);
-- the layout of all windows is saved in `%APPDATA%\OxideEngine\editor_layout.json` (or in the folder of `OXIDE_EDITOR_CONFIG_DIR`, useful for test editors) and restored at start; **Window › Reset Layout** goes back to the default one, and the Window menu reopens closed panels.
+- the layout of all windows is saved in `%APPDATA%\OxideEngine\editor_layout.json` (or in the folder of `OXIDE_EDITOR_CONFIG_DIR`, useful for test editors) and restored at start; **Window › Reset Layout** goes back to the default one, and the Window menu reopens closed panels;
+- **Window › Fullscreen** (F11, as in Unreal) makes the active editor window fill the whole screen, without the Windows frame and taskbar, and gives it back its size with a second press. It works during Play too (the key is the editor's, not the game's). From outside: `oxide editor window.fullscreen [on=true|false]`.
 
 ## Panels
 
@@ -105,6 +106,7 @@ From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_ed
 | Alt+4, Alt+3, Alt+2 | Lit, Unlit, Wireframe |
 | Ctrl+Space | Open the Output Log |
 | F1 | Keyboard Shortcuts |
+| F11 | Fullscreen: the editor window fills the screen, again to go back |
 
 The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences), "Check for Updates" (see `docs/release-plan.md`, 3.5) and "About OxideEngine" (brand, version, updates, the versions of Bevy and GPUI, credits).
 
