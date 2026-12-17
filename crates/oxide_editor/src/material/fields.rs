@@ -118,7 +118,9 @@ pub fn text_box(input: &Entity<InputState>) -> Input {
 fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &str, window: &mut Window, cx: &mut Context<H>) -> Entity<InputState> {
     if let Some((input, _)) = host.fields().inputs.get(key) {
         let input = input.clone();
-        if !input.focus_handle(cx).is_focused(window) && input.read(cx).value().as_ref() != text {
+        // Open for typing counts too: the focus alone is lost while the window is not the active one.
+        let typing = input.focus_handle(cx).is_focused(window) || host.fields().editing.as_deref() == Some(key);
+        if !typing && input.read(cx).value().as_ref() != text {
             input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
         }
         return input;
