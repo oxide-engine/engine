@@ -20,6 +20,11 @@ pub struct EditorCamera {
 }
 
 impl EditorCamera {
+    #[cfg(test)]
+    pub(super) fn still() -> Self {
+        Self { yaw: 0.0, pitch: 0.0, speed: 1.0, speed_changed: false }
+    }
+
     /// The speed, if the wheel changed it since the last read.
     pub(super) fn take_changed_speed(&mut self) -> Option<f32> {
         std::mem::take(&mut self.speed_changed).then_some(self.speed)

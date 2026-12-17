@@ -176,6 +176,8 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 
 **Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight` and the cascades. *+ Directional*, *+ Point*, *+ Spot* add them.
 
+**Lights cast shadows by default**, as in Unreal: a directional, point or spot light made in the editor (Add menu, the Lights panel, `entity.create`, Add Component) has `shadow_maps_enabled` on, and Reset to Default goes back to on (`oxide_runtime::editing::{point_light, spot_light, directional_light}`). Bevy's own default is off, so lights spawned from game code keep it off unless they ask for it, and level files keep the value they were saved with. Cost: a point light's shadow is a cube map, six shadow passes of `r.shadows.point_map_size` per light per frame; a spot light is one pass, the sun is its cascades. Turn shadows off on small fill lights in a scene with many of them.
+
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 
 **Add** menu and `entity.create`: also `sky`, `render_settings`, `fog_volume`, `reflection_probe`, `decal`.
