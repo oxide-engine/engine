@@ -291,8 +291,10 @@ impl DetailsPanel {
         self.bindings.insert(key.to_owned(), binding);
         if let Some((input, _)) = self.inputs.get(key) {
             let input = input.clone();
-            let focused = input.focus_handle(cx).is_focused(window);
-            if !focused && input.read(cx).value().as_ref() != text {
+            // Open for typing counts too: the focus alone is lost while the
+            // window is not the active one.
+            let typing = input.focus_handle(cx).is_focused(window) || self.editing.as_deref() == Some(key);
+            if !typing && input.read(cx).value().as_ref() != text {
                 input.update(cx, |input, cx| input.set_value(text, window, cx));
             }
             return input;
