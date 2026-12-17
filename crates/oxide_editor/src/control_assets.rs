@@ -168,6 +168,40 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 session.update(cx, |session, cx| session.cancel_pivot_edit(cx));
                 return Ok(Step::Done(json!({ "cancelled": true })));
             }
+            // The marker jumps: a place of the box, one axis of it, or a vertex.
+            use crate::session::pivot::{PivotTarget, Side, axes_from, preset};
+            let target = if let Some(name) = params.get("preset").and_then(Value::as_str) {
+                Some(PivotTarget::Box(preset(name)?))
+            } else if let Some(axis) = params.get("axis").and_then(Value::as_str) {
+                let index = match axis {
+                    "x" => 0,
+                    "y" => 1,
+                    "z" => 2,
+                    other => bail!("unknown axis {other:?}: use x, y or z"),
+                };
+                let side = match params.get("side").and_then(Value::as_str).unwrap_or("center") {
+                    "min" => Side::Min,
+                    "center" => Side::Center,
+                    "max" => Side::Max,
+                    other => bail!("unknown side {other:?}: use min, center or max"),
+                };
+                let mut place = [None; 3];
+                place[index] = Some(side);
+                Some(PivotTarget::Box(place))
+            } else if let Some(point) = params.get("snap_vertex") {
+                let viewport: [f32; 2] = serde_json::from_value(point.clone()).context("snap_vertex is [x, y] in pixels of the viewport")?;
+                let axes = axes_from(params.get("axes").and_then(Value::as_str).unwrap_or(""))?;
+                Some(PivotTarget::Vertex { viewport, axes })
+            } else {
+                None
+            };
+            if let Some(target) = target {
+                if session.read(cx).pivot_edit.is_none() {
+                    bail!("no Edit Pivot in progress: start it with {{ \"entity\": <id> }}");
+                }
+                session.update(cx, |session, cx| session.move_pivot_marker(target, cx));
+                return Ok(Step::Done(json!({ "moved": true, "note": "call model.edit_pivot {} and entity.components on the marker to read where it went" })));
+            }
             if let Some(entity) = params.get("entity").and_then(Value::as_u64) {
                 session.update(cx, |session, cx| session.start_pivot_edit(entity, cx));
                 return Ok(Step::Done(json!({ "started": true, "note": "call model.edit_pivot {} to read the marker" })));

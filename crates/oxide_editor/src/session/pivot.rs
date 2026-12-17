@@ -5,6 +5,11 @@
 //! (`pivot_offset`, in the model's own axes), so every instance of the model
 //! gets the new pivot; the instances in the open level move so they stay
 //! where they are on screen. Cancel removes the marker.
+//!
+//! The marker can also jump to a place of the model's box (centre, the
+//! centre of a face, a corner, or one axis only: [`BoxPlace`]) or to a mesh
+//! vertex near a point of the viewport. Holding V while moving it with the
+//! gizmo snaps it to vertices in the game itself (`oxide_remote`).
 
 use super::Session;
 use crate::brp::{BrpClient, NAME, TRANSFORM};
@@ -28,6 +33,91 @@ pub struct PivotEdit {
     pub path: String,
     /// The marker the gizmo moves.
     pub marker: u64,
+}
+
+/// Where along one axis of the model's box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Min,
+    Center,
+    Max,
+}
+
+/// A place in the box of the model, axis by axis in the model's own axes
+/// (X forward, Y right, Z up): a side, or `None` to keep the marker where it
+/// is along that axis.
+pub type BoxPlace = [Option<Side>; 3];
+
+/// A named place in the box, as the control API takes it: words among
+/// `center`, `bottom`, `top`, `back`, `front`, `left`, `right`, joined by `_`
+/// (`bottom_center`, `top`, `front_left_bottom`). The axes no word names are
+/// at the centre.
+pub fn preset(name: &str) -> Result<BoxPlace> {
+    let mut place: BoxPlace = [None; 3];
+    for word in name.split(['_', '-', ' ']).filter(|word| !word.is_empty()) {
+        let (axis, side) = match word.to_ascii_lowercase().as_str() {
+            "center" | "centre" => continue,
+            "back" => (0, Side::Min),
+            "front" => (0, Side::Max),
+            "left" => (1, Side::Min),
+            "right" => (1, Side::Max),
+            "bottom" => (2, Side::Min),
+            "top" => (2, Side::Max),
+            other => bail!("unknown pivot place {other:?}: use center, bottom, top, back, front, left, right (e.g. bottom_center)"),
+        };
+        if place[axis].is_some_and(|already| already != side) {
+            bail!("{name:?} names two sides of the same axis");
+        }
+        place[axis] = Some(side);
+    }
+    Ok(place.map(|side| Some(side.unwrap_or(Side::Center))))
+}
+
+/// The point of the box `min..max` at `place`, keeping `current` on the axes
+/// it leaves free.
+pub fn place_in_box(current: Vec3, min: Vec3, max: Vec3, place: BoxPlace) -> Vec3 {
+    let mut point = current;
+    for axis in 0..3 {
+        point[axis] = match place[axis] {
+            Some(Side::Min) => min[axis],
+            Some(Side::Center) => (min[axis] + max[axis]) * 0.5,
+            Some(Side::Max) => max[axis],
+            None => current[axis],
+        };
+    }
+    point
+}
+
+/// `current` with the axes in `axes` taken from `target` (world axes).
+pub fn with_axes(current: Vec3, target: Vec3, axes: [bool; 3]) -> Vec3 {
+    Vec3::select(oxide_axes::glam::BVec3::from_array(axes), target, current)
+}
+
+/// Which axes a text like `"xz"` names (all of them when empty).
+pub fn axes_from(text: &str) -> Result<[bool; 3]> {
+    if text.is_empty() {
+        return Ok([true; 3]);
+    }
+    let mut axes = [false; 3];
+    for letter in text.chars() {
+        match letter.to_ascii_lowercase() {
+            'x' => axes[0] = true,
+            'y' => axes[1] = true,
+            'z' => axes[2] = true,
+            other => bail!("unknown axis {other:?}: use x, y and z"),
+        }
+    }
+    Ok(axes)
+}
+
+/// Where the Edit Pivot marker jumps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PivotTarget {
+    /// A place of the model's box.
+    Box(BoxPlace),
+    /// The mesh vertex nearest to a viewport point (physical pixels), on the
+    /// chosen world axes only.
+    Vertex { viewport: [f32; 2], axes: [bool; 3] },
 }
 
 /// Translation, rotation and scale of a `Transform` as the game sends it.
@@ -85,6 +175,43 @@ impl Session {
                 this.pivot_edit = Some(edit);
                 this.refresh_entities(cx);
                 this.set_selection(vec![marker], cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Moves the Edit Pivot marker to a place of the model's box or to a
+    /// vertex, with undo.
+    pub fn move_pivot_marker(&mut self, target: PivotTarget, cx: &mut Context<Self>) {
+        let Some(edit) = self.pivot_edit.clone() else { return };
+        self.run_brp(
+            "Edit Pivot",
+            cx,
+            move |client| {
+                let (marker_value, _) = model_of(client, edit.marker)?;
+                let (marker, _, _) = transform(&marker_value)?;
+                let (model_value, _) = model_of(client, edit.model)?;
+                let (translation, rotation, scale) = transform(&model_value)?;
+                let after = match target {
+                    PivotTarget::Box(place) => {
+                        let bounds = client.entity_bounds(edit.model)?.context("the model has no meshes to measure yet")?;
+                        let local = local_offset(translation, rotation, scale, marker);
+                        let point = place_in_box(local, Vec3::from_array(bounds.min), Vec3::from_array(bounds.max), place);
+                        translation + rotation * (scale * point)
+                    }
+                    PivotTarget::Vertex { viewport, axes } => {
+                        let hit = client.pick_vertex(viewport[0], viewport[1], vec![edit.marker])?.context("no vertex near that point of the viewport")?;
+                        with_axes(marker, Vec3::from_array(hit.position), axes)
+                    }
+                };
+                let before = marker_value["translation"].clone();
+                let after = json!(after.to_array());
+                client.write_field(edit.marker, TRANSFORM, ".translation", after.clone())?;
+                Ok(Edit { label: tr("Move Pivot").to_string(), entity: edit.marker, component: TRANSFORM.to_owned(), path: ".translation".to_owned(), before, after })
+            },
+            |this, edit, cx| {
+                this.undo.record(Command::Write(edit));
+                this.refresh_details(cx);
                 cx.notify();
             },
         );
@@ -170,6 +297,35 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presets_name_the_places_of_the_box() {
+        use Side::*;
+        assert_eq!(preset("center").unwrap(), [Some(Center); 3]);
+        assert_eq!(preset("bottom_center").unwrap(), [Some(Center), Some(Center), Some(Min)]);
+        assert_eq!(preset("top").unwrap(), [Some(Center), Some(Center), Some(Max)]);
+        assert_eq!(preset("front_left_bottom").unwrap(), [Some(Max), Some(Min), Some(Min)]);
+        assert!(preset("top_bottom").is_err());
+        assert!(preset("middle").is_err());
+    }
+
+    #[test]
+    fn a_place_moves_only_the_axes_it_names() {
+        let (min, max) = (Vec3::new(-1.0, -2.0, 0.0), Vec3::new(1.0, 2.0, 4.0));
+        let current = Vec3::new(0.3, 0.4, 0.5);
+        assert_eq!(place_in_box(current, min, max, preset("bottom_center").unwrap()), Vec3::new(0.0, 0.0, 0.0));
+        assert_eq!(place_in_box(current, min, max, [None, None, Some(Side::Max)]), Vec3::new(0.3, 0.4, 4.0));
+        assert_eq!(place_in_box(current, min, max, preset("back_right_top").unwrap()), Vec3::new(-1.0, 2.0, 4.0));
+    }
+
+    #[test]
+    fn a_vertex_snap_keeps_the_axes_left_out() {
+        let current = Vec3::new(1.0, 2.0, 3.0);
+        let vertex = Vec3::new(7.0, 8.0, 9.0);
+        assert_eq!(with_axes(current, vertex, axes_from("z").unwrap()), Vec3::new(1.0, 2.0, 9.0));
+        assert_eq!(with_axes(current, vertex, axes_from("").unwrap()), vertex);
+        assert!(axes_from("w").is_err());
+    }
 
     #[test]
     fn the_offset_is_in_the_axes_of_the_model() {

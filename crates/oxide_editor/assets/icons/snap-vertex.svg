@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>snap-vertex</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M10 54 L32 12 L54 54 Z" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" opacity="0.5"/>
+    <circle cx="32" cy="12" r="8" fill="#ffffff"/>
+    <circle cx="10" cy="54" r="5" fill="#ffffff" opacity="0.6"/>
+    <circle cx="54" cy="54" r="5" fill="#ffffff" opacity="0.6"/>
+    <path d="M32 50 L32 28 M24 36 L32 28 L40 36" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

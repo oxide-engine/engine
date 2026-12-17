@@ -74,18 +74,52 @@ const RING_RADIUS: f32 = 0.85;
 
 /// The handles: the three axes (0, 1, 2), the centre, then the squares
 /// between two axes: `PLANE + n` lies across the axes other than `n`.
-const CENTRE: usize = 3;
-const PLANE: usize = 4;
+pub(super) const CENTRE: usize = 3;
+pub(super) const PLANE: usize = 4;
 
 #[derive(Resource, Default)]
 pub struct GizmoDrag {
     hovered: Option<usize>,
     active: Option<ActiveDrag>,
+    /// The vertex a move holding V snapped to (`vertex_snap`), drawn as a mark.
+    pub(super) snapped: Option<Vec3>,
+}
+
+/// A move in progress, for vertex snap: the handle and, for each dragged
+/// entity (the main one first), where it was in the world at the grab.
+pub(super) struct TranslationDrag {
+    pub handle: usize,
+    pub held: Vec<(Entity, Vec3)>,
 }
 
 impl GizmoDrag {
     pub fn is_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// A move of `entity` from `start` by `handle`, under way.
+    #[cfg(test)]
+    pub(super) fn moving(entity: Entity, start: Transform, handle: usize) -> Self {
+        let held = Held { entity, start, start_global: GlobalTransform::from(start) };
+        let active = ActiveDrag {
+            handle,
+            mode: GizmoMode::Translate,
+            held: vec![held],
+            start_param: 0.0,
+            start_hit: start.translation,
+            start_direction: Vec3::ZERO,
+            last_screen_angle: 0.0,
+            turned: 0.0,
+        };
+        Self { hovered: None, active: Some(active), snapped: None }
+    }
+
+    pub(super) fn translation_drag(&self) -> Option<TranslationDrag> {
+        let active = self.active.as_ref().filter(|active| active.mode == GizmoMode::Translate)?;
+        Some(TranslationDrag {
+            handle: active.handle,
+            held: active.held.iter().map(|held| (held.entity, held.start_global.translation())).collect(),
+        })
     }
 }
 
@@ -471,6 +505,14 @@ pub fn draw(
         color.with_alpha(visibility * dim(handle))
     };
     let size = frame.size;
+
+    // Vertex snap (V): a square on the vertex the move went to.
+    if let Some(vertex) = drag.snapped {
+        let half = (camera_transform.translation() - vertex).length().max(0.01) * 0.006;
+        let rotation = facing_camera(camera_transform);
+        painter.strokes.rect(Isometry3d::new(vertex, rotation), Vec2::splat(half * 2.0), ACTIVE_COLOR);
+        painter.halo.rect(Isometry3d::new(vertex, rotation), Vec2::splat(half * 2.0), ACTIVE_COLOR.with_alpha(0.3));
+    }
 
     match state.gizmo_mode {
         GizmoMode::Translate | GizmoMode::Scale => {
