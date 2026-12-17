@@ -8,6 +8,10 @@
 // of nearby pixels on the same surface, and the history averages over up to
 // `params.temporal.x` frames, held within the spread of this frame's rays
 // (tighter while the view moves) so a reflection does not trail behind.
+// Last, a spatial filter in two passes (horizontal, vertical) averages each
+// pixel with its neighbours on the same surface over the screen footprint of
+// its specular lobe: wide on rough surfaces with distant hits, nothing on a
+// mirror or at a contact.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -24,7 +28,7 @@ struct ReflectionParams {
     values: vec4<f32>,
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
-    // x: frames the history averages over at most.
+    // x: frames the history averages over at most; y: strength of the spatial filter.
     temporal: vec4<f32>,
 };
 
@@ -46,7 +50,15 @@ struct ReflectionParams {
 @if(PASS_RESOLVE)
 @group(0) @binding(8) var frames_in: texture_2d<f32>;
 @if(PASS_RESOLVE)
-@group(0) @binding(9) var frames_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(9) var frames_out: texture_storage_2d<rg32float, write>;
+
+@if(PASS_DENOISE)
+@group(0) @binding(5) var denoise_in: texture_2d<f32>;
+// x: frames accumulated; y: averaged hit distance.
+@if(PASS_DENOISE)
+@group(0) @binding(6) var frames_now: texture_2d<f32>;
+@if(PASS_DENOISE)
+@group(0) @binding(7) var denoise_out: texture_storage_2d<rgba16float, write>;
 
 const PI: f32 = 3.14159265;
 // A history texel whose depth differs more than this (relative) is another surface.
@@ -54,6 +66,10 @@ const HISTORY_DEPTH_TOLERANCE: f32 = 0.1;
 // How fast the weight of a ray falls with its distance from the plane of the
 // pixel (relative to the depth): a ray from another surface does not count.
 const PLANE_WEIGHT: f32 = 2000.0;
+// Taps of the spatial filter on each side of the pixel, and the widest
+// footprint it covers, in pixels.
+const DENOISE_TAPS: i32 = 4;
+const DENOISE_MAX_RADIUS: f32 = 16.0;
 
 fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     let f = v * 2.0 - 1.0;
@@ -228,6 +244,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let offset = vec2<i32>(traced_offset(params.counts.x));
     var sum = vec3(0.0);
     var sum_sq = vec3(0.0);
+    var hit_sum = 0.0;
     var weight = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -240,10 +257,12 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
             let w = ray_weight(pixel, traced, p, n, linear_depth) + 1e-5;
             sum += ray.rgb * w;
             sum_sq += ray.rgb * ray.rgb * w;
+            hit_sum += ray.a * w;
             weight += w;
         }
     }
     let current = select(vec3(0.0), sum / weight, weight > 0.0);
+    let hit = select(params.values.z, hit_sum / weight, weight > 0.0);
     let spread = sqrt(max(select(vec3(0.0), sum_sq / weight, weight > 0.0) - current * current, vec3(0.0)));
 
     // Temporal accumulation with reprojection (R08-19): bilinear history,
@@ -253,6 +272,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let previous_uv = uv - motion;
     var history = vec3(0.0);
     var history_frames = 0.0;
+    var history_hit = 0.0;
     var total = 0.0;
     if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
         let f = previous_uv * vec2<f32>(size) - 0.5;
@@ -270,14 +290,18 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             let w = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1);
             history += texel.rgb * w;
-            history_frames += textureLoad(frames_in, t, 0).r * w;
+            let accumulated = textureLoad(frames_in, t, 0);
+            history_frames += accumulated.r * w;
+            history_hit += accumulated.g * w;
             total += w;
         }
     }
     var result = current;
     var frames = 1.0;
+    var result_hit = hit;
     if total > 0.05 && weight > 0.0 {
         history /= total;
+        history_hit /= total;
         // Keep the history within the spread of this frame's rays: loose on a
         // still view (steady, but a light that moves is followed), tight while
         // the view moves, since the surface motion vectors do not follow a
@@ -287,7 +311,93 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         history = clamp(history, current - k * spread, current + k * spread);
         frames = min(history_frames / total + 1.0, max(params.temporal.x, 1.0));
         result = mix(history, current, 1.0 / frames);
+        result_hit = mix(history_hit, hit, 1.0 / frames);
     }
     textureStore(history_out, pixel, vec4(result, linear_depth));
-    textureStore(frames_out, pixel, vec4(frames, 0.0, 0.0, 0.0));
+    textureStore(frames_out, pixel, vec4(frames, result_hit, 0.0, 0.0));
+}
+
+// Spatial filter along `axis` (R08-20, simplified). The footprint is the
+// width on screen of the specular lobe: the lobe opens by an angle of about
+// roughness² (the GGX alpha), and one pixel further along `axis` turns the
+// reflected direction by twice the change of the normal (curvature) plus the
+// angle of the pixel itself as seen from the hit, (depth + hit) / (hit · focal).
+// So a flat mirror blurs distant reflections and keeps contacts sharp, and a
+// convex surface, which shrinks what it reflects, is blurred little. A short
+// history (motion, disocclusion) widens the footprint up to twice. Neighbours
+// count only on the same surface (plane, normal) and with a similar roughness.
+@if(PASS_DENOISE)
+fn denoise(id: vec2<u32>, axis: vec2<i32>) {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    if any(id >= size) {
+        return;
+    }
+    let pixel = vec2<i32>(id);
+    let center = textureLoad(denoise_in, pixel, 0);
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    let g = textureLoad(gbuffer, pixel, 0);
+    let roughness = unpack4x8unorm(g.x).a;
+    if depth <= 0.0 || roughness >= params.values.w || params.temporal.y <= 0.0 {
+        textureStore(denoise_out, pixel, center);
+        return;
+    }
+    let linear_depth = view.clip_from_view[3][2] / depth;
+    let accumulated = textureLoad(frames_now, pixel, 0);
+    let n = gbuffer_normal(g);
+    let alpha = roughness * roughness;
+    let focal = abs(view.clip_from_view[1][1]) * f32(size.y) * 0.5;
+    let hit = max(accumulated.g, 0.01);
+    let before = clamp(pixel - axis, vec2(0), vec2<i32>(size) - 1);
+    let after = clamp(pixel + axis, vec2(0), vec2<i32>(size) - 1);
+    let curvature = length(
+        gbuffer_normal(textureLoad(gbuffer, after, 0)) - gbuffer_normal(textureLoad(gbuffer, before, 0)),
+    ) * 0.5;
+    let turn_per_pixel = 2.0 * curvature + (linear_depth + hit) / (hit * focal);
+    let radius = min(
+        params.temporal.y * alpha / turn_per_pixel * (1.0 + 1.0 / max(accumulated.r, 1.0)),
+        DENOISE_MAX_RADIUS,
+    );
+    if radius < 0.5 {
+        textureStore(denoise_out, pixel, center);
+        return;
+    }
+    let p = world_position(pixel, depth);
+    let step = radius / f32(DENOISE_TAPS);
+    var sum = center.rgb;
+    var total = 1.0;
+    for (var i = -DENOISE_TAPS; i <= DENOISE_TAPS; i++) {
+        if i == 0 {
+            continue;
+        }
+        let t = pixel + axis * i32(round(f32(i) * step));
+        if any(t < vec2(0)) || any(t >= vec2<i32>(size)) || all(t == pixel) {
+            continue;
+        }
+        let t_depth = textureLoad(depth_buffer, t, 0);
+        let t_g = textureLoad(gbuffer, t, 0);
+        let t_roughness = unpack4x8unorm(t_g.x).a;
+        if t_depth <= 0.0 || t_roughness >= params.values.w {
+            continue;
+        }
+        let q = world_position(t, t_depth);
+        let plane = dot(n, q - p) / linear_depth;
+        let facing = pow(saturate(dot(n, gbuffer_normal(t_g))), 8.0);
+        let similar = exp2(-16.0 * abs(t_roughness - roughness));
+        let w = exp2(-f32(i * i) / 8.0) * facing * similar * exp2(-PLANE_WEIGHT * plane * plane);
+        sum += textureLoad(denoise_in, t, 0).rgb * w;
+        total += w;
+    }
+    textureStore(denoise_out, pixel, vec4(sum / total, center.a));
+}
+
+@if(PASS_DENOISE)
+@compute @workgroup_size(8, 8, 1)
+fn denoise_horizontal(@builtin(global_invocation_id) id: vec3<u32>) {
+    denoise(id.xy, vec2(1, 0));
+}
+
+@if(PASS_DENOISE)
+@compute @workgroup_size(8, 8, 1)
+fn denoise_vertical(@builtin(global_invocation_id) id: vec3<u32>) {
+    denoise(id.xy, vec2(0, 1));
 }
