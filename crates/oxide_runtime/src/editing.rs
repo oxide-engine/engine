@@ -101,16 +101,16 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         }
         EntityKind::DirectionalLight => {
             entity.insert((
-                DirectionalLight::default(),
+                directional_light(),
                 Transform::from_translation(transform.translation).looking_to(Vec3::new(0.6, -0.4, -1.0), UP),
             ));
         }
         EntityKind::PointLight => {
-            entity.insert(PointLight::default());
+            entity.insert(point_light());
         }
         EntityKind::SpotLight => {
             entity.insert((
-                SpotLight::default(),
+                spot_light(),
                 Transform::from_translation(transform.translation).looking_to(DOWN, FORWARD),
             ));
         }
@@ -132,7 +132,7 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 let has_sun = entity.world_scope(|world| world.query::<&DirectionalLight>().iter(world).next().is_some());
                 if !has_sun {
                     entity.world_scope(|world| {
-                        world.spawn((Name::new("Sun"), DirectionalLight { shadow_maps_enabled: true, ..default() }, Transform::default()));
+                        world.spawn((Name::new("Sun"), directional_light(), Transform::default()));
                     });
                 }
             }
@@ -411,7 +411,7 @@ fn add_default_method(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     let component = registration
         .data::<ReflectComponent>()
         .ok_or_else(|| invalid_params(format!("{} is not a component", request.component)))?;
-    let value = default.default();
+    let value = editor_default(registration.type_id()).unwrap_or_else(|| default.default());
     component.insert(&mut world.entity_mut(target), value.as_partial_reflect(), &registry);
     serde_json::to_value(TypedReflectSerializer::new(value.as_partial_reflect(), &registry))
         .map_err(|err| internal_error(err.to_string()))
@@ -422,16 +422,49 @@ fn defaults_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     json(component_defaults(world, &request.components))
 }
 
+/// Lights made in the editor cast shadows, as in Unreal; Bevy's own default
+/// has them off. A point light's shadow is a cube map: six shadow passes per
+/// light, so many shadowed point lights cost more than spot lights.
+pub fn point_light() -> PointLight {
+    PointLight { shadow_maps_enabled: true, ..default() }
+}
+
+/// See [`point_light`]: a spot light's shadow is one shadow pass.
+pub fn spot_light() -> SpotLight {
+    SpotLight { shadow_maps_enabled: true, ..default() }
+}
+
+/// See [`point_light`]: the sun's shadow is the cascades of the view.
+pub fn directional_light() -> DirectionalLight {
+    DirectionalLight { shadow_maps_enabled: true, ..default() }
+}
+
+/// Where the editor's default value of a component is not the type's own
+/// `Default` (the lights): what Add Component inserts and Reset to Default
+/// goes back to.
+fn editor_default(type_id: std::any::TypeId) -> Option<Box<dyn Reflect>> {
+    use std::any::TypeId;
+    if type_id == TypeId::of::<PointLight>() {
+        Some(Box::new(point_light()))
+    } else if type_id == TypeId::of::<SpotLight>() {
+        Some(Box::new(spot_light()))
+    } else if type_id == TypeId::of::<DirectionalLight>() {
+        Some(Box::new(directional_light()))
+    } else {
+        None
+    }
+}
+
 /// The default value of each component that has `ReflectDefault`, serialized
-/// like `world.get_components` serves them.
+/// like `world.get_components` serves them (the editor's default where it has
+/// its own, see [`editor_default`]).
 pub fn component_defaults(world: &World, components: &[String]) -> ComponentDefaults {
     let registry = world.resource::<AppTypeRegistry>().read();
     let mut out = ComponentDefaults::default();
     for name in components {
-        let Some(default) = registry.get_with_type_path(name).and_then(|registration| registration.data::<ReflectDefault>()) else {
-            continue;
-        };
-        let value = default.default();
+        let Some(registration) = registry.get_with_type_path(name) else { continue };
+        let Some(default) = registration.data::<ReflectDefault>() else { continue };
+        let value = editor_default(registration.type_id()).unwrap_or_else(|| default.default());
         if let Ok(json) = serde_json::to_value(TypedReflectSerializer::new(value.as_partial_reflect(), &registry)) {
             out.defaults.insert(name.clone(), json);
         }
@@ -450,6 +483,25 @@ mod tests {
         let defaults = component_defaults(app.world(), &[transform.clone(), "not::a::Type".to_owned()]);
         assert_eq!(defaults.defaults.len(), 1);
         assert_eq!(defaults.defaults[&transform]["scale"], serde_json::json!([1.0, 1.0, 1.0]));
+    }
+
+    #[test]
+    fn lights_made_in_the_editor_cast_shadows() {
+        let mut app = app();
+        app.register_type::<PointLight>().register_type::<SpotLight>().register_type::<DirectionalLight>();
+        let world = app.world_mut();
+        let point = create(world, EntityKind::PointLight, None);
+        let spot = create(world, EntityKind::SpotLight, None);
+        let sun = create(world, EntityKind::DirectionalLight, None);
+        assert!(world.get::<PointLight>(point).unwrap().shadow_maps_enabled);
+        assert!(world.get::<SpotLight>(spot).unwrap().shadow_maps_enabled);
+        assert!(world.get::<DirectionalLight>(sun).unwrap().shadow_maps_enabled);
+        // Reset to Default and Add Component agree with the Add menu.
+        let names = ["bevy_light::point_light::PointLight", "bevy_light::spot_light::SpotLight", "bevy_light::directional_light::DirectionalLight"].map(String::from);
+        let defaults = component_defaults(world, &names);
+        for name in &names {
+            assert_eq!(defaults.defaults[name]["shadow_maps_enabled"], serde_json::json!(true), "{name}");
+        }
     }
 
     fn app() -> App {
