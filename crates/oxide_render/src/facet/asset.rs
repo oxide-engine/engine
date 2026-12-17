@@ -171,6 +171,16 @@ impl AssetLoader for FacetLoader {
 #[derive(Resource, Default, Clone, Debug)]
 pub struct FacetSources(pub HashSet<String>);
 
+/// `@3/rocks/boulder.glb` → `rocks/boulder.glb`. The runtime loads an asset
+/// reloaded from disk with its version in front of the path; [`FacetSources`]
+/// holds logical paths.
+fn logical_path(path: &str) -> &str {
+    path.strip_prefix('@')
+        .and_then(|rest| rest.split_once('/'))
+        .filter(|(version, _)| !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(path, |(_, rest)| rest)
+}
+
 /// Replacements waiting for the `.facet` to be loaded.
 #[derive(Resource, Default)]
 pub(crate) struct PendingReplacements {
@@ -231,8 +241,11 @@ pub(crate) fn replace_gltf_meshes(
         for (entity, mesh) in &added {
             let Some(path) = mesh.0.path() else { continue };
             let Some(label) = path.label() else { continue };
+            // The path may carry the version of a reload (`@1/rocks/boulder.glb`): the
+            // lookup uses the logical path, the load keeps the version so the
+            // `.facet` comes fresh from disk too.
             let source = path.path().to_string_lossy().replace('\\', "/");
-            if !sources.0.contains(&source) {
+            if !sources.0.contains(logical_path(&source)) {
                 continue;
             }
             let handle = pending
@@ -296,4 +309,18 @@ pub(crate) fn replace_gltf_meshes(
         }
     }
     pending.waiting = still_waiting;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logical_path;
+
+    #[test]
+    fn a_reloaded_path_is_found_by_its_logical_path() {
+        assert_eq!(logical_path("@1/models/rock.glb"), "models/rock.glb");
+        assert_eq!(logical_path("@12/a/b.gltf"), "a/b.gltf");
+        assert_eq!(logical_path("models/rock.glb"), "models/rock.glb");
+        assert_eq!(logical_path("@x/models/rock.glb"), "@x/models/rock.glb");
+        assert_eq!(logical_path("@/models/rock.glb"), "@/models/rock.glb");
+    }
 }
