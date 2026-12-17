@@ -28,7 +28,10 @@ described right below; the rest of the document stays as a reference (the engine
   with object read and write on the bucket) are in `.env` at the root of the repository, never committed:
   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_URL` (S3 endpoint). The Blender add-on works the same
   way from its own CI, in `blender/`. The portable zip and the symbols stay only in the private package
-  registry of GitLab.
+  registry of GitLab. Two redirect rules of the `oxideengine.com` zone (302) keep the old addresses
+  working, so editors up to build 2026121722, which read `oxideengine.com/download/release.json`, still
+  find their update: `oxideengine.com/download/blender/*` → `download.oxideengine.com/blender/${1}`, then
+  `oxideengine.com/download/*` → `download.oxideengine.com/editor/${1}`.
 - **Documentation** (oxideengine.org): a **Download** button in the header, on every page, and a
   pointer in the Installation page, both to `https://oxideengine.com/#download`.
 - Instance limits already raised by the user: `max_pages_size` and `max_artifacts_size` at 2048 MB;
