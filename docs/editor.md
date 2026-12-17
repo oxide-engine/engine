@@ -42,8 +42,23 @@ The same picker everywhere a color is edited (Details, materials and instances, 
 
 ## The viewport
 
-- Click to select; Ctrl+click adds or removes.
-- Hold the right mouse button and use WASD and Q/E to fly; the wheel changes the speed, Shift runs.
+- Click to select; Ctrl+click adds or removes. The selection happens when the button goes up without the mouse having moved, so a drag never changes it.
+- The camera moves as in Unreal's viewport (`crates/oxide_remote/src/editor/camera.rs`):
+
+  | Mouse | Camera |
+  |---|---|
+  | Right button + move | Look around; with it WASD to fly, Q/E down and up, the wheel changes the speed, Shift runs |
+  | Left button + move | Up and down move forward and back on the ground (the height stays), left and right turn |
+  | Middle button + move | Pan: the camera goes with the mouse (Unreal's default, not inverted) |
+  | Wheel | Forward and back, by a step that grows with the camera speed |
+  | Alt + left button | Orbit around the pivot |
+  | Alt + right button | Dolly towards the pivot (right or up) or away from it |
+  | Alt + middle button | Pan, as with the middle button |
+  | F (keyboard) | Frame the selection |
+
+  The **pivot** of orbit and dolly is the selection (the middle of the selected actors) when it is in the picture; otherwise the surface in the middle of the view, otherwise a point ten metres ahead. A pan moves what is under the cursor as much as the mouse moves. With the real mouse the cursor hides during a drag and comes back where it was.
+- **Alt + drag a gizmo handle** duplicates the selection and drags the copies, the originals stay where they are (any mode: move, rotate, scale). The copies become the selection; the whole thing is one undo step, Escape during the drag removes the copies.
+- **Shift while moving** with the gizmo: the camera follows the dragged actor, keeping its place relative to it, as in Unreal.
 - W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field. The gizmo looks like Unreal's and is drawn over the geometry, at the same size on screen at any distance: X red, Y green, Z blue, the handle under the cursor in yellow, the others faded while you drag.
   - **Move**: arrows with solid cones for one axis; the small squares between two axes move along both (the blue one on the ground, X and Y); the circle at the centre moves freely in the plane of the view.
   - **Rotate**: one ring per axis, the half behind the centre fainter. While you drag, the swept angle is shaded on the ring and written in degrees (with the rotation snap, in its steps).
@@ -51,6 +66,8 @@ The same picker everywhere a color is edited (Details, materials and instances, 
   - An axis that points straight at the camera fades out, and so does a square seen edge-on: neither can be grabbed then.
 - The viewport bar turns on snapping for translation, rotation and scale (the arrow changes the step) and switches between Lit, Unlit and Wireframe; on the right it shows FPS, frame time and entity count.
 - The grid is drawn by the game, only in the editor.
+- **Actor icons**: lights, cameras, Cameraman rigs, Player Starts, sounds, particle effects, splats, decals, reflection probes, fog volumes, the sky, Render and Level Settings and the stage devices show an icon where they are, the same size at any distance (an actor with a mesh shows its mesh instead, except lights). A click on an icon selects the actor, the selected ones have a yellow ring, lights take the colour of their light. Show › **Actor Icons** turns them off; **Game View** (G, or the gamepad button in the bar) hides icons and grid to see the level as the game shows it. During Play they are never shown. The icons are the editor's SVGs: `crates/oxide_remote/build.rs` turns them into masks at build time and the game embeds them, so nothing is read from disk at run time and nothing travels from the editor. To give a new actor type an icon: its SVG in `crates/oxide_editor/assets/icons`, a line in `build.rs` and one in `ActorIcon` (`crates/oxide_remote/src/editor/icons.rs`).
+- **Light controls**: with one point, spot or directional light selected, a small bar next to it in the viewport has its intensity (lumens, or lux for a directional light: drag right or left, it doubles every 60 pixels, Shift for small steps) and its colour (a click opens the color picker). Each change is one undo step. From the command line: `viewport.light` (reads them, `intensity` changes it).
 - A click in the viewport gives it the keyboard focus.
 
 The editor's menus open over the game, which stays visible around them. The game is hidden completely only by the command palette or while you drag a panel.
@@ -72,6 +89,8 @@ Everything can be undone:
 - In the Outliner, Ctrl+click and Shift+click select several entities, F2 or double click renames, dragging an entity onto another changes its parent (onto the empty space, it goes back to the root).
 - **+ Add Component** in Details searches the types of the schema that have a default value; the ✕ on a component removes it.
 - Numeric fields in Details are dragged: click, hold and move right or left (Shift for a fine step, Ctrl for a coarse one), with a single undo entry per drag. A click without dragging opens text editing.
+- A typed value is kept with **Enter**, **Tab** (which opens the next field; Shift+Tab the previous one), a **click outside** the field (the viewport included) or the **arrow keys**, which move it one step up or down (a degree for angles, a tenth for positions and scales, a hundredth of the range for bounded values; Ctrl ten times larger) and keep it. **Escape** drops what was typed.
+- A numeric field accepts **math**, as in Unreal (`crates/oxide_editor/src/number_expr.rs`): `+ - * / % ^`, parentheses, a decimal point or comma (`2*3+1`, `(1,5+2)/2`); an optional `=` in front (`=1.5*2`); a change relative to the current value with `+=`, `-=`, `*=`, `/=` (`+=0.5` moves by half a metre); the other components of the same vector by name, `x`, `y`, `z` (`w`; `r g b a` for a script colour), with the values shown in the panel (`x*2` in the Y of a location; degrees for rotations), which is the start of spreadsheet-like references; the constants `pi`, `tau`, `e` and the functions `sqrt`, `abs`, `round`, `floor`, `ceil`, `sin`, `cos`, `tan` (degrees), `min(a, b)`, `max(a, b)`. Text that is not valid leaves the value as it was. The same holds for the number fields of the material, effect, landscape and other editors, without the names of the other components. With the scale lock on, a typed scale scales the other axes in proportion too.
 
 Scenes are `.scn.ron` files (a Bevy `DynamicWorld`). Only the module `oxide_runtime::scene` knows the format.
 
@@ -102,6 +121,7 @@ From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_ed
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+S, Ctrl+O, Ctrl+N | Save, open, new scene |
 | F | Frame the selection |
+| G | Game View: hide actor icons and grid |
 | Alt+P, Shift+Esc | Start Play, stop it |
 | Alt+4, Alt+3, Alt+2 | Lit, Unlit, Wireframe |
 | Ctrl+Space | Open the Output Log |

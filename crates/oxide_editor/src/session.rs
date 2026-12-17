@@ -208,6 +208,9 @@ pub struct Session {
     pub stats_overlay: oxide_protocol::profiler::OverlayMode,
     /// The Show menu items turned on: they stay so when the game restarts.
     show: Vec<ShowItem>,
+    /// Where the main selection is in the viewport (logical pixels from its
+    /// top left), when it is in front of the camera: the light controls sit there.
+    pub selected_on_screen: Option<[f32; 2]>,
     /// Console variables to pass to the game at every start (`--set`): those
     /// of the editor command line plus those set from the control
     /// API without saving them. So they stay after `game.restart`.
@@ -231,21 +234,27 @@ pub struct Session {
 pub enum ShowItem {
     Grid,
     Gizmos,
+    /// The icons of lights, cameras, sounds and the other actors without a mesh.
+    Icons,
     Colliders,
     Navmesh,
     Skeletons,
+    /// Game View (G), as in Unreal: no actor icons and no grid.
+    GameView,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 5] = [Self::Grid, Self::Gizmos, Self::Colliders, Self::Navmesh, Self::Skeletons];
+    pub const ALL: [ShowItem; 7] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::GameView];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Grid => "grid",
             Self::Gizmos => "gizmos",
+            Self::Icons => "icons",
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
+            Self::GameView => "game_view",
         }
     }
 
@@ -253,9 +262,11 @@ impl ShowItem {
         match self {
             Self::Grid => "Grid",
             Self::Gizmos => "Transform Gizmo",
+            Self::Icons => "Actor Icons",
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
+            Self::GameView => "Game View",
         }
     }
 }
@@ -338,7 +349,8 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
-                show: vec![ShowItem::Grid, ShowItem::Gizmos],
+                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons],
+                selected_on_screen: None,
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -623,9 +635,12 @@ impl Session {
                 this.send_view_quality(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
-                    // Grid, gizmo and skeletons travel together; the others start off.
+                    // The editor's flags travel together; the others start off.
                     let changed = match item {
-                        ShowItem::Grid => !this.shows(item) || !this.shows(ShowItem::Gizmos) || this.shows(ShowItem::Skeletons),
+                        ShowItem::Grid => {
+                            let defaults = oxide_protocol::editing::ShowFlags::default();
+                            this.show_flags() != defaults
+                        }
                         _ => this.shows(item),
                     };
                     if changed {
@@ -734,6 +749,21 @@ impl Session {
         }
         let keystrokes = poll.keystrokes.clone();
         self.run_viewport_keystrokes(keystrokes, poll.playing && !poll.ejected, cx);
+        // A click in the viewport is a click outside the field being typed in: it keeps its value.
+        if poll.viewport_pressed {
+            cx.defer(|cx| {
+                if let Some(window) = cx.active_window() {
+                    window.update(cx, |_, window, cx| window.blur(cx)).ok();
+                }
+            });
+        }
+        if self.selected_on_screen != poll.selected_on_screen {
+            self.selected_on_screen = poll.selected_on_screen;
+            changed = true;
+        }
+        for copies in poll.duplicated {
+            self.record_drag_duplicate(copies, cx);
+        }
         // Play or Stop: the entities from before no longer exist.
         if self.play_revision != Some(poll.play_revision) {
             let first = self.play_revision.is_none();
@@ -1537,6 +1567,27 @@ impl Session {
         );
     }
 
+    /// Copies made in the viewport by dragging the gizmo with Alt: one undo
+    /// step, which removes them (redo puts them back where they were dropped).
+    fn record_drag_duplicate(&mut self, copies: Vec<u64>, cx: &mut Context<Self>) {
+        if copies.is_empty() {
+            return;
+        }
+        self.run_brp(
+            "Duplicate",
+            cx,
+            move |client| Ok((client.serialize_entities(&copies)?, copies)),
+            |this, (group, copies), cx| {
+                this.undo.record(Command::Spawned {
+                    label: tr("Duplicate").to_string(),
+                    group: Group { data: group.data, roots: group.roots },
+                    created: copies,
+                });
+                this.refresh_entities(cx);
+            },
+        );
+    }
+
     pub fn delete(&mut self, entities: Vec<u64>, cx: &mut Context<Self>) {
         if entities.is_empty() {
             return;
@@ -1785,12 +1836,26 @@ impl Session {
         let (method, params) = match item {
             ShowItem::Colliders => (oxide_protocol::methods::PHYSICS_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
             ShowItem::Navmesh => (oxide_protocol::gameplay::methods::NAV_DEBUG_DRAW, serde_json::json!({ "enabled": visible })),
-            ShowItem::Grid | ShowItem::Gizmos | ShowItem::Skeletons => (
-                oxide_protocol::editing::methods::VIEW_SET_SHOW,
-                serde_json::json!({ "grid": self.shows(ShowItem::Grid), "gizmos": self.shows(ShowItem::Gizmos), "skeletons": self.shows(ShowItem::Skeletons) }),
-            ),
+            _ => (oxide_protocol::editing::methods::VIEW_SET_SHOW, serde_json::to_value(self.show_flags()).unwrap_or_default()),
         };
         self.run_brp("Show", cx, move |client| client.call(method, Some(params)).map(|_| ()), |_, _, _| {});
+    }
+
+    /// What the game draws over the scene for the editor.
+    fn show_flags(&self) -> oxide_protocol::editing::ShowFlags {
+        oxide_protocol::editing::ShowFlags {
+            grid: self.shows(ShowItem::Grid),
+            gizmos: self.shows(ShowItem::Gizmos),
+            skeletons: self.shows(ShowItem::Skeletons),
+            icons: self.shows(ShowItem::Icons),
+            game_view: self.shows(ShowItem::GameView),
+        }
+    }
+
+    /// G: Game View on or off.
+    pub fn toggle_game_view(&mut self, cx: &mut Context<Self>) {
+        let on = self.shows(ShowItem::GameView);
+        self.set_show(ShowItem::GameView, !on, cx);
     }
 
     /// The shortcuts pressed with the viewport in focus. The window loses the

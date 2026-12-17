@@ -4,7 +4,6 @@ use super::{AssetPart, EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
 use bevy::ecs::system::SystemParam;
 use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 
 #[derive(SystemParam)]
 pub struct Picker<'w, 's> {
@@ -19,6 +18,21 @@ impl Picker<'_, '_> {
     pub fn ray(&self, logical: Vec2) -> Option<Ray3d> {
         let (camera, camera_transform) = self.camera.single().ok()?;
         camera.viewport_to_world(camera_transform, logical).ok()
+    }
+
+    /// The point of the scene (meshes) under a viewport point.
+    pub fn hit_point(&mut self, logical: Vec2) -> Option<Vec3> {
+        let ray = self.ray(logical)?;
+        let (_, distance, _) = self.cast_part(ray)?;
+        Some(ray.origin + *ray.direction * distance)
+    }
+
+    /// `point` is in front of the editor camera and inside the picture.
+    pub fn on_screen(&self, point: Vec3) -> bool {
+        let Ok((camera, camera_transform)) = self.camera.single() else { return false };
+        let Some(size) = camera.logical_viewport_size() else { return false };
+        let ahead = (point - camera_transform.translation()).dot(camera_transform.forward().as_vec3()) > 0.0;
+        ahead && camera.world_to_viewport(camera_transform, point).is_ok_and(|at| at.x >= 0.0 && at.y >= 0.0 && at.x <= size.x && at.y <= size.y)
     }
 
     /// The entity hit, its distance, and the mesh hit when it is a piece of an
@@ -79,26 +93,24 @@ fn pick_mesh(In(logical): In<Vec2>, mut picker: Picker) -> Option<(Ray3d, MeshHi
     Some((ray, picker.cast_part(ray)))
 }
 
-/// Left click in the viewport (not on the gizmo nor with the camera in flight):
-/// selects what is under the cursor, or nothing.
+/// A left click in the viewport (press and release without moving, not on
+/// the gizmo): selects what is under the cursor (an actor icon first), or nothing.
 pub fn click_to_select(
-    input: Res<super::play_view::EditorInput>,
-    window: Query<&Window, With<PrimaryWindow>>,
+    mut navigation: ResMut<super::camera::Navigation>,
     drag: Res<GizmoDrag>,
     state: Res<EditorState>,
+    icons: Res<super::icons::IconHits>,
     mut commands: Commands,
 ) {
-    let (buttons, keys) = (&input.buttons, &input.keys);
-    if state.viewing_game() || state.brush_active || !buttons.just_pressed(MouseButton::Left) || buttons.pressed(MouseButton::Right) || drag.is_active() {
+    let Some(click) = navigation.click.take() else { return };
+    if state.viewing_game() || state.brush_active || drag.is_active() {
         return;
     }
-    let Some(cursor) = window.single().ok().and_then(Window::cursor_position) else {
-        return;
-    };
-    // Ctrl+click adds or removes from the selection, as in Unreal.
-    let additive = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
+    let (cursor, additive) = (click.at, click.additive);
+    let icon = icons.at(cursor);
     commands.queue(move |world: &mut World| {
-        let hit = pick(world, cursor);
+        // Ctrl+click adds or removes from the selection, as in Unreal.
+        let hit = icon.or_else(|| pick(world, cursor));
         let mut state = world.resource_mut::<EditorState>();
         match (hit, additive) {
             (Some(entity), true) => state.toggle(entity),

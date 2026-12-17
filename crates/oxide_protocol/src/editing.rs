@@ -240,11 +240,16 @@ pub struct ShowFlags {
     pub gizmos: bool,
     /// The skeleton of animated entities.
     pub skeletons: bool,
+    /// The icons of the actors that have no mesh (lights, cameras, sounds…).
+    pub icons: bool,
+    /// Game View (G), as in Unreal: the scene as the game shows it, without
+    /// actor icons and grid.
+    pub game_view: bool,
 }
 
 impl Default for ShowFlags {
     fn default() -> Self {
-        Self { grid: true, gizmos: true, skeletons: false }
+        Self { grid: true, gizmos: true, skeletons: false, icons: true, game_view: false }
     }
 }
 

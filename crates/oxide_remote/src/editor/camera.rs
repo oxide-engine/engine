@@ -1,11 +1,19 @@
-//! The editor's free-flying camera, as in Unreal: hold the right button to
-//! look around, WASD to move, Q/E to go down and up, the wheel (with the
-//! right button down) to change speed.
+//! The editor camera, moved as in Unreal's viewport:
+//!
+//! - right button: look around; with it WASD to move, Q/E to go down and up,
+//!   the wheel to change speed, Shift to go faster;
+//! - left button: up and down move forward and back on the ground, left and
+//!   right turn (a click without moving selects);
+//! - middle button: pan up, down, left and right;
+//! - Alt + left button: orbit around the selection (or what is in the middle
+//!   of the view), Alt + right button: dolly towards it, Alt + middle: pan;
+//! - the wheel: forward and back;
+//! - F: frame the selection (`oxide.view.frame`).
 
 use super::EditorOnly;
 use super::play_view::EditorInput;
 use bevy::prelude::*;
-use oxide_axes::{UP, angles_of, look_angles, look_right};
+use oxide_axes::{FORWARD, UP, angles_of, look_angles, look_right};
 use oxide_protocol::editing::CameraSpeed;
 
 #[derive(Component)]
@@ -122,8 +130,6 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
     camera.with_translation(center - camera.forward() * distance)
 }
 
-const LOOK_SENSITIVITY: f32 = 0.004;
-
 /// The editor camera starts from where the game camera looks, if there is one.
 pub fn spawn_editor_camera(
     mut commands: Commands,
@@ -183,50 +189,133 @@ pub fn choose_active_camera(
     }
 }
 
-/// The state of the flight between one frame and the next.
+/// How a drag in the viewport moves the camera, as in Unreal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    /// Right button: look around, WASD/QE to fly, the wheel changes the speed.
+    Fly,
+    /// Left button: up and down move forward and back on the ground, left and right turn.
+    Slide,
+    /// Middle button (also with Alt): up, down, left and right.
+    Pan,
+    /// Alt + left button: around the pivot (the selection, or what is in the middle).
+    Orbit,
+    /// Alt + right button: towards the pivot and away from it.
+    Dolly,
+}
+
+impl Gesture {
+    pub fn button(self) -> MouseButton {
+        match self {
+            Self::Fly | Self::Dolly => MouseButton::Right,
+            Self::Slide | Self::Orbit => MouseButton::Left,
+            Self::Pan => MouseButton::Middle,
+        }
+    }
+
+    /// The camera owns the keyboard while flying (WASD, QE).
+    fn uses_keys(self) -> bool {
+        self == Self::Fly
+    }
+}
+
+/// A left click in the viewport: press and release without moving the mouse.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Click {
+    /// Logical pixels in the viewport.
+    pub at: Vec2,
+    /// Ctrl was down: add to the selection or remove from it.
+    pub additive: bool,
+}
+
+/// What the camera does with the mouse, for the other editor tools.
+#[derive(Resource, Default)]
+pub struct Navigation {
+    /// The drag in progress.
+    pub gesture: Option<Gesture>,
+    /// A left click to turn into a selection (taken by whoever selects).
+    pub click: Option<Click>,
+    /// The left button went down on the camera's behalf (empty space, or
+    /// with Alt): the gizmo leaves it alone until it goes up.
+    pub left_is_camera: bool,
+}
+
+/// A left press that is still a click: it becomes a slide when the mouse moves.
+#[derive(Clone, Copy)]
+struct Press {
+    at: Vec2,
+    additive: bool,
+    moved: f32,
+}
+
+/// Pixels the mouse can move before a click becomes a drag.
+const CLICK_SLOP: f32 = 4.0;
+const LOOK_SENSITIVITY: f32 = 0.004;
+/// Slide: metres per pixel for each m/s of camera speed.
+const SLIDE_PER_PIXEL: f32 = 0.01;
+/// Wheel: metres per notch for each m/s of camera speed.
+const WHEEL_STEP: f32 = 0.2;
+/// Dolly: the distance halves after this many pixels.
+const DOLLY_HALVING_PIXELS: f32 = 140.0;
+/// The pivot when nothing is under the middle of the view.
+const DEFAULT_PIVOT_DISTANCE: f32 = 10.0;
+
+/// The state of a drag between one frame and the next.
 ///
 /// The game is a child window of another process: if the editor takes back
 /// the focus or the mouse capture, Bevy stops receiving key presses and
-/// also releases. The flight starts when Bevy sees the right button pressed in the
+/// also releases. A drag starts when Bevy sees the button pressed in the
 /// viewport; from there on the physical state of the button rules, if during the
-/// flight it was seen pressed. With only window messages (tests,
+/// drag it was seen pressed. With only window messages (tests,
 /// remote control) the physical button is never pressed and Bevy's state counts.
 #[derive(Default)]
-pub struct Flight {
-    active: bool,
-    /// The right button was seen physically pressed during this flight.
+pub struct Drag {
+    gesture: Option<Gesture>,
+    /// The button was seen physically pressed during this drag.
     physical: bool,
     mouse: MouseSource,
-    /// The cursor hidden and unbounded; it goes back as it was when the flight ends.
+    /// The cursor hidden and unbounded; it goes back as it was when the drag ends.
     cursor: Option<crate::host_window::CapturedCursor>,
+    /// Orbit, dolly, pan: the point the camera turns around or moves relative to.
+    pivot: Vec3,
+    /// A left press that may still be a click.
+    press: Option<Press>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum FlightStep {
+#[derive(Debug, PartialEq)]
+pub enum DragStep {
     Idle,
-    Flying { started: bool },
-    /// The flight ended in this frame. With `lost_release` to Bevy the release
-    /// did not arrive: it must be removed from there, or the flight would restart by itself.
+    Dragging { started: bool },
+    /// The drag ended in this frame. With `lost_release` to Bevy the release
+    /// did not arrive: it must be removed from there, or the drag would restart by itself.
     Ended { lost_release: bool },
 }
 
-impl Flight {
-    fn step(&mut self, bevy_down: bool, physical_down: Option<bool>) -> FlightStep {
-        if !self.active && !bevy_down {
-            return FlightStep::Idle;
+impl Drag {
+    /// Follows the button of `gesture` (the one in progress, or the one that would start).
+    fn step(&mut self, gesture: Gesture, bevy_down: bool, physical_down: Option<bool>) -> DragStep {
+        if self.gesture.is_none() && !bevy_down {
+            return DragStep::Idle;
         }
-        let started = !self.active;
-        self.active = true;
+        let started = self.gesture.is_none();
+        self.gesture = Some(gesture);
         self.physical |= physical_down == Some(true);
         let down = if self.physical { physical_down == Some(true) } else { bevy_down };
         if down {
-            return FlightStep::Flying { started };
+            return DragStep::Dragging { started };
         }
-        *self = Self::default();
-        FlightStep::Ended { lost_release: bevy_down }
+        self.end();
+        DragStep::Ended { lost_release: bevy_down }
     }
 
-    /// A movement key: in a physical flight only the physical state counts, so
+    fn end(&mut self) {
+        self.gesture = None;
+        self.physical = false;
+        self.cursor = None;
+        self.mouse = MouseSource::default();
+    }
+
+    /// A movement key: in a physical drag only the physical state counts, so
     /// a release that Bevy did not receive does not leave the key pressed.
     fn held(&self, bevy: bool, physical: Option<bool>) -> bool {
         match physical {
@@ -273,92 +362,308 @@ const MOVE_KEYS: [KeyCode; 8] = [
     KeyCode::ShiftRight,
 ];
 
+/// Alt is down, in Bevy or (with the editor in front) on the keyboard: with
+/// the keyboard on the editor the game does not see the key.
+pub(super) fn alt_down(keys: &ButtonInput<KeyCode>, in_front: bool) -> bool {
+    keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]) || (in_front && physical::key_down(KeyCode::AltLeft) == Some(true))
+}
+
+/// The same for Shift.
+pub(super) fn shift_down(keys: &ButtonInput<KeyCode>, in_front: bool) -> bool {
+    keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) || (in_front && physical::key_down(KeyCode::ShiftLeft) == Some(true))
+}
+
+/// The same for Ctrl.
+fn ctrl_down(keys: &ButtonInput<KeyCode>, in_front: bool) -> bool {
+    keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) || (in_front && physical::key_down(KeyCode::ControlLeft) == Some(true))
+}
+
+/// The camera in the viewport, as in Unreal: right button to look and fly,
+/// left button to slide on the ground and turn, middle button to pan, with
+/// Alt the left button orbits around the pivot, the right one dollies and the
+/// middle one pans; the wheel moves forward and back. A left click without
+/// moving becomes [`Navigation::click`].
 #[allow(clippy::too_many_arguments)]
-pub fn fly(
+pub fn navigate(
     state: Res<super::EditorState>,
     time: Res<Time<Real>>,
     mut input: ResMut<EditorInput>,
+    mut navigation: ResMut<Navigation>,
+    gizmo: Res<super::gizmo::GizmoDrag>,
     mut cursor: MessageReader<CursorMoved>,
-    mut camera: Query<(&mut Transform, &mut EditorCamera)>,
-    window: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>,
-    mut flight: Local<Flight>,
+    mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
+    places: Query<&GlobalTransform>,
+    window: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
+    mut picker: super::picking::Picker,
+    mut drag: Local<Drag>,
     _main_thread: bevy::ecs::system::NonSendMarker,
 ) {
     // Cursor movement in the window, if the raw input does not arrive: the
     // game window is a child of another process and Windows sends it the "raw"
     // mouse movements only when the process is in the foreground.
     let cursor_delta: Vec2 = cursor.read().filter_map(|moved| moved.delta).sum();
-    let Ok((mut transform, mut camera)) = camera.single_mut() else {
+    let Ok((mut transform, mut camera, projection)) = camera.single_mut() else {
         return;
     };
     if state.viewing_game() {
-        *flight = Flight::default();
+        drag.end();
+        drag.press = None;
+        *navigation = Navigation::default();
         return;
     }
     let EditorInput { keys, buttons, motion, scroll } = &mut *input;
-    let hwnd = window.single().ok().and_then(crate::host_window::hwnd_of);
+    let (window, handle) = match window.single() {
+        Ok((window, handle)) => (Some(window), crate::host_window::hwnd_of(handle)),
+        Err(_) => (None, None),
+    };
+    let hwnd = handle;
+    let pointer = window.and_then(Window::cursor_position);
     // With another application in the foreground (Alt+Tab) the pressed key is not for us.
     let in_front = hwnd.is_some_and(crate::host_window::in_foreground);
-    let physical_down = physical::right_button_down().map(|down| down && in_front);
-    match flight.step(buttons.pressed(MouseButton::Right), physical_down) {
-        FlightStep::Idle => return,
-        FlightStep::Ended { lost_release } => {
+    let alt = alt_down(keys, in_front);
+
+    // A left press: the gizmo's (on a handle), the brush's, or the camera's.
+    if buttons.just_pressed(MouseButton::Left) && drag.gesture.is_none() {
+        // A handle of the gizmo is the gizmo's, also with Alt (it duplicates).
+        navigation.left_is_camera = gizmo.hovered().is_none() && !state.brush_active;
+        if navigation.left_is_camera && !alt {
+            drag.press = pointer.map(|at| Press { at, additive: ctrl_down(keys, in_front), moved: 0.0 });
+        }
+    }
+    if !buttons.pressed(MouseButton::Left) && drag.gesture.is_none_or(|gesture| gesture.button() != MouseButton::Left) {
+        // Released without moving: a click.
+        if let Some(press) = drag.press.take() {
+            navigation.click = Some(Click { at: press.at, additive: press.additive });
+        }
+        navigation.left_is_camera = false;
+    }
+
+    // Which gesture is in progress, or starts now.
+    let wanted = drag.gesture.or_else(|| {
+        if buttons.pressed(MouseButton::Right) {
+            Some(if alt { Gesture::Dolly } else { Gesture::Fly })
+        } else if buttons.pressed(MouseButton::Middle) {
+            Some(Gesture::Pan)
+        } else if buttons.pressed(MouseButton::Left) && navigation.left_is_camera {
+            match drag.press {
+                // A click until the mouse moves.
+                Some(press) if press.moved < CLICK_SLOP => None,
+                Some(_) => Some(Gesture::Slide),
+                None => alt.then_some(Gesture::Orbit),
+            }
+        } else {
+            None
+        }
+    });
+    let pixel_delta = |drag: &mut Drag| match &mut drag.cursor {
+        Some(cursor) => cursor.movement(),
+        None => drag.mouse.pick([*motion, cursor_delta], time.delta_secs()),
+    };
+    let Some(gesture) = wanted else {
+        if let (Some(press), Some(at)) = (&mut drag.press, pointer) {
+            press.moved = press.moved.max(at.distance(press.at));
+        }
+        navigation.gesture = None;
+        // The wheel without a button: forward and back.
+        if scroll.y != 0.0 && !buttons.pressed(MouseButton::Right) {
+            let step = camera.speed * WHEEL_STEP * scroll.y.signum();
+            let ahead = transform.forward().as_vec3();
+            transform.translation += ahead * step;
+        }
+        return;
+    };
+    let physical_down = physical::button_down(gesture.button()).map(|down| down && in_front);
+    match drag.step(gesture, buttons.pressed(gesture.button()), physical_down) {
+        DragStep::Idle => {
+            navigation.gesture = None;
+            return;
+        }
+        DragStep::Ended { lost_release } => {
+            navigation.gesture = None;
             if lost_release {
-                buttons.release(MouseButton::Right);
+                buttons.release(gesture.button());
                 release_stale_keys(keys);
             }
+            if gesture == Gesture::Slide || gesture == Gesture::Orbit {
+                navigation.left_is_camera = false;
+            }
             // The keyboard goes back to the editor (text fields, shortcuts).
-            if let Some(hwnd) = hwnd {
+            if gesture.uses_keys()
+                && let Some(hwnd) = hwnd
+            {
                 crate::host_window::focus_editor(hwnd);
             }
             return;
         }
-        // Keys left pressed in Bevy from before (lost releases): start clean again.
-        FlightStep::Flying { started: true } if flight.physical => release_stale_keys(keys),
-        FlightStep::Flying { .. } => {}
-    }
-    // The keyboard focus stays with the game for the whole flight, even if
-    // the editor takes it back (popups, window reactivation).
-    if let Some(hwnd) = hwnd {
-        crate::host_window::focus(hwnd);
-    }
-
-    // The cursor is grabbed only with the key really pressed: with only
-    // window messages (tests, remote control) it belongs to someone else.
-    if flight.physical && flight.cursor.is_none() {
-        flight.cursor = hwnd.and_then(crate::host_window::CapturedCursor::take);
-    }
-    let delta = match &mut flight.cursor {
-        Some(cursor) => cursor.movement(),
-        None => flight.mouse.pick([*motion, cursor_delta], time.delta_secs()),
-    };
-    camera.yaw += delta.x * LOOK_SENSITIVITY;
-    camera.pitch = (camera.pitch - delta.y * LOOK_SENSITIVITY).clamp(-1.54, 1.54);
-    transform.rotation = look_angles(camera.yaw, camera.pitch);
-
-    if scroll.y != 0.0 {
-        camera.speed = CameraSpeed::clamp(camera.speed * 1.2_f32.powf(scroll.y.signum()));
-        camera.speed_changed = true;
-    }
-
-    let held = |key: KeyCode| flight.held(keys.pressed(key), physical::key_down(key));
-    let mut direction = Vec3::ZERO;
-    let forward = transform.forward().as_vec3();
-    let right = look_right(transform.rotation);
-    for (key, axis) in [
-        (KeyCode::KeyW, forward),
-        (KeyCode::KeyS, -forward),
-        (KeyCode::KeyD, right),
-        (KeyCode::KeyA, -right),
-        (KeyCode::KeyE, UP),
-        (KeyCode::KeyQ, -UP),
-    ] {
-        if held(key) {
-            direction += axis;
+        DragStep::Dragging { started } => {
+            if started {
+                drag.press = None;
+                // Keys left pressed in Bevy from before (lost releases): start clean again.
+                if drag.physical && gesture.uses_keys() {
+                    release_stale_keys(keys);
+                }
+                if matches!(gesture, Gesture::Orbit | Gesture::Dolly | Gesture::Pan) {
+                    drag.pivot = pivot(gesture, &state, &places, &transform, pointer, window, &mut picker);
+                }
+            }
         }
     }
-    let boost = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) { 3.0 } else { 1.0 };
-    transform.translation += direction.normalize_or_zero() * camera.speed * boost * time.delta_secs();
+    navigation.gesture = Some(gesture);
+    // The keyboard focus stays with the game for the whole flight, even if
+    // the editor takes it back (popups, window reactivation).
+    if gesture.uses_keys()
+        && let Some(hwnd) = hwnd
+    {
+        crate::host_window::focus(hwnd);
+    }
+    // The cursor is grabbed only with the button really pressed: with only
+    // window messages (tests, remote control) it belongs to someone else.
+    if drag.physical && drag.cursor.is_none() {
+        drag.cursor = hwnd.and_then(crate::host_window::CapturedCursor::take);
+    }
+    let delta = pixel_delta(&mut drag);
+    let place = Place { translation: transform.translation, yaw: camera.yaw, pitch: camera.pitch };
+    let moved = match gesture {
+        Gesture::Fly => {
+            if scroll.y != 0.0 {
+                camera.speed = CameraSpeed::clamp(camera.speed * 1.2_f32.powf(scroll.y.signum()));
+                camera.speed_changed = true;
+            }
+            let mut place = look(place, delta);
+            let held = |key: KeyCode| drag.held(keys.pressed(key), physical::key_down(key));
+            let rotation = place.rotation();
+            let forward = rotation * Vec3::NEG_Z;
+            let right = look_right(rotation);
+            let mut direction = Vec3::ZERO;
+            for (key, axis) in [
+                (KeyCode::KeyW, forward),
+                (KeyCode::KeyS, -forward),
+                (KeyCode::KeyD, right),
+                (KeyCode::KeyA, -right),
+                (KeyCode::KeyE, UP),
+                (KeyCode::KeyQ, -UP),
+            ] {
+                if held(key) {
+                    direction += axis;
+                }
+            }
+            let boost = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) { 3.0 } else { 1.0 };
+            place.translation += direction.normalize_or_zero() * camera.speed * boost * time.delta_secs();
+            place
+        }
+        Gesture::Slide => slide(place, delta, camera.speed * SLIDE_PER_PIXEL),
+        Gesture::Pan => {
+            let per_pixel = world_per_pixel(place.translation.distance(drag.pivot), projection, window);
+            pan(place, delta, per_pixel)
+        }
+        Gesture::Orbit => orbit(place, drag.pivot, delta),
+        Gesture::Dolly => dolly(place, drag.pivot, delta),
+    };
+    camera.yaw = moved.yaw;
+    camera.pitch = moved.pitch;
+    transform.translation = moved.translation;
+    transform.rotation = moved.rotation();
+}
+
+/// Where the camera is and where it looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub translation: Vec3,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// The pitch stops short of straight up and down.
+const PITCH_LIMIT: f32 = 1.54;
+
+impl Place {
+    pub fn rotation(self) -> Quat {
+        look_angles(self.yaw, self.pitch)
+    }
+}
+
+/// Turning in place: right is a turn to the right, up a look upwards.
+pub fn look(place: Place, delta: Vec2) -> Place {
+    Place {
+        yaw: place.yaw + delta.x * LOOK_SENSITIVITY,
+        pitch: (place.pitch - delta.y * LOOK_SENSITIVITY).clamp(-PITCH_LIMIT, PITCH_LIMIT),
+        ..place
+    }
+}
+
+/// Unreal's left drag: left and right turn, up and down move forward and
+/// back on the ground (the height stays), `per_pixel` metres per pixel.
+pub fn slide(place: Place, delta: Vec2, per_pixel: f32) -> Place {
+    let yaw = place.yaw + delta.x * LOOK_SENSITIVITY;
+    let ahead = Quat::from_rotation_z(yaw) * FORWARD;
+    Place { translation: place.translation - ahead * delta.y * per_pixel, yaw, ..place }
+}
+
+/// The camera moves with the mouse, in the plane of the picture: right to the
+/// right, up upwards (Unreal's default, not inverted).
+pub fn pan(place: Place, delta: Vec2, per_pixel: f32) -> Place {
+    let rotation = place.rotation();
+    let (right, top) = (look_right(rotation), rotation * Vec3::Y);
+    Place { translation: place.translation + (right * delta.x - top * delta.y) * per_pixel, ..place }
+}
+
+/// Around `pivot`: the camera turns as when looking around and moves with the
+/// turn, so the pivot stays where it is in the picture and at the same distance.
+pub fn orbit(place: Place, pivot: Vec3, delta: Vec2) -> Place {
+    let turned = look(place, delta);
+    let turn = turned.rotation() * place.rotation().inverse();
+    Place { translation: pivot + turn * (place.translation - pivot), ..turned }
+}
+
+/// Towards the pivot (mouse right or up) or away from it, without turning.
+pub fn dolly(place: Place, pivot: Vec3, delta: Vec2) -> Place {
+    let offset = place.translation - pivot;
+    let distance = offset.length();
+    if distance < 1e-4 {
+        return place;
+    }
+    let wanted = (distance * 0.5_f32.powf((delta.x - delta.y) / DOLLY_HALVING_PIXELS)).max(0.05);
+    Place { translation: pivot + offset / distance * wanted, ..place }
+}
+
+/// World units per pixel at `distance` from the camera, so a pan moves what is
+/// there as much as the mouse moves.
+fn world_per_pixel(distance: f32, projection: &Projection, window: Option<&Window>) -> f32 {
+    let height = window.map_or(720.0, |window| window.height()).max(1.0);
+    let fov = match projection {
+        Projection::Perspective(view) => view.fov,
+        _ => std::f32::consts::FRAC_PI_4,
+    };
+    distance.max(0.5) * 2.0 * (fov / 2.0).tan() / height
+}
+
+/// What an orbit turns around: the selection if it is in the picture,
+/// otherwise what is in the middle of the view (under the cursor for a pan),
+/// otherwise a point ahead.
+fn pivot(
+    gesture: Gesture,
+    state: &super::EditorState,
+    places: &Query<&GlobalTransform>,
+    camera: &Transform,
+    pointer: Option<Vec2>,
+    window: Option<&Window>,
+    picker: &mut super::picking::Picker,
+) -> Vec3 {
+    let forward = camera.forward().as_vec3();
+    if gesture != Gesture::Pan {
+        let selected: Vec<Vec3> = state.selection.iter().filter_map(|entity| places.get(*entity).ok()).map(GlobalTransform::translation).collect();
+        if !selected.is_empty() {
+            let centre = selected.iter().sum::<Vec3>() / selected.len() as f32;
+            if picker.on_screen(centre) {
+                return centre;
+            }
+        }
+    }
+    let middle = window.map(|window| Vec2::new(window.width(), window.height()) / 2.0);
+    let at = if gesture == Gesture::Pan { pointer.or(middle) } else { middle };
+    at.and_then(|at| picker.hit_point(at))
+        .filter(|hit| (*hit - camera.translation).dot(forward) > 0.05)
+        .unwrap_or(camera.translation + forward * DEFAULT_PIVOT_DISTANCE)
 }
 
 /// Releases in Bevy the movement keys that are not physically pressed.
@@ -373,7 +678,7 @@ fn release_stale_keys(keys: &mut ButtonInput<KeyCode>) {
 /// The physical state of keys and mouse, read from the system and not from the
 /// window's events. `None` where it cannot be read.
 mod physical {
-    use bevy::prelude::KeyCode;
+    use bevy::prelude::{KeyCode, MouseButton};
 
     #[cfg(windows)]
     fn down(vk: u16) -> bool {
@@ -382,18 +687,27 @@ mod physical {
         (unsafe { GetAsyncKeyState(i32::from(vk)) } as u16 & 0x8000) != 0
     }
 
-    /// The right button, taking swapped buttons into account (left-handed):
+    /// A mouse button, taking swapped buttons into account (left-handed):
     /// GetAsyncKeyState reads the physical buttons.
-    pub fn right_button_down() -> Option<bool> {
+    pub fn button_down(button: MouseButton) -> Option<bool> {
         #[cfg(windows)]
         {
             use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
             // SAFETY: reading a system metric.
             let swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
-            Some(down(if swapped { 0x01 } else { 0x02 }))
+            let vk = match button {
+                MouseButton::Left => if swapped { 0x02 } else { 0x01 },
+                MouseButton::Right => if swapped { 0x01 } else { 0x02 },
+                MouseButton::Middle => 0x04,
+                _ => return None,
+            };
+            Some(down(vk))
         }
         #[cfg(not(windows))]
-        None
+        {
+            let _ = button;
+            None
+        }
     }
 
     pub fn key_down(key: KeyCode) -> Option<bool> {
@@ -406,6 +720,9 @@ mod physical {
             KeyCode::KeyE => 0x45,
             KeyCode::ShiftLeft => 0xA0,
             KeyCode::ShiftRight => 0xA1,
+            // Either Alt, either Shift, either Ctrl.
+            KeyCode::AltLeft | KeyCode::AltRight => 0x12,
+            KeyCode::ControlLeft | KeyCode::ControlRight => 0x11,
             _ => return None,
         };
         #[cfg(windows)]
@@ -424,44 +741,44 @@ mod physical {
 mod tests {
     use super::*;
 
-    const FLYING: FlightStep = FlightStep::Flying { started: false };
+    const DRAGGING: DragStep = DragStep::Dragging { started: false };
 
     #[test]
-    fn flight_survives_a_lost_focus_and_ends_on_the_real_release() {
-        let mut flight = Flight::default();
+    fn a_drag_survives_a_lost_focus_and_ends_on_the_real_release() {
+        let mut drag = Drag::default();
         // Starts only with the key seen by Bevy (pressed in the viewport).
-        assert_eq!(flight.step(false, Some(true)), FlightStep::Idle);
-        assert_eq!(flight.step(true, Some(true)), FlightStep::Flying { started: true });
+        assert_eq!(drag.step(Gesture::Fly, false, Some(true)), DragStep::Idle);
+        assert_eq!(drag.step(Gesture::Fly, true, Some(true)), DragStep::Dragging { started: true });
         // The editor takes back focus and capture: Bevy no longer sees the key.
-        assert_eq!(flight.step(false, Some(true)), FLYING);
-        assert_eq!(flight.step(false, Some(false)), FlightStep::Ended { lost_release: false });
-        assert!(!flight.active);
+        assert_eq!(drag.step(Gesture::Fly, false, Some(true)), DRAGGING);
+        assert_eq!(drag.step(Gesture::Fly, false, Some(false)), DragStep::Ended { lost_release: false });
+        assert!(drag.gesture.is_none());
     }
 
     #[test]
-    fn a_release_bevy_never_received_ends_the_flight() {
-        let mut flight = Flight::default();
-        flight.step(true, Some(true));
-        assert_eq!(flight.step(true, Some(false)), FlightStep::Ended { lost_release: true });
+    fn a_release_bevy_never_received_ends_the_drag() {
+        let mut drag = Drag::default();
+        drag.step(Gesture::Pan, true, Some(true));
+        assert_eq!(drag.step(Gesture::Pan, true, Some(false)), DragStep::Ended { lost_release: true });
         // The caller released the key in Bevy: it does not restart.
-        assert_eq!(flight.step(false, Some(false)), FlightStep::Idle);
+        assert_eq!(drag.step(Gesture::Pan, false, Some(false)), DragStep::Idle);
     }
 
     #[test]
-    fn posted_messages_fly_with_the_state_seen_by_bevy() {
-        let mut flight = Flight::default();
-        assert_eq!(flight.step(true, Some(false)), FlightStep::Flying { started: true });
-        assert_eq!(flight.step(true, Some(false)), FLYING);
-        assert!(flight.held(true, Some(false)));
-        assert_eq!(flight.step(false, Some(false)), FlightStep::Ended { lost_release: false });
+    fn posted_messages_drag_with_the_state_seen_by_bevy() {
+        let mut drag = Drag::default();
+        assert_eq!(drag.step(Gesture::Orbit, true, Some(false)), DragStep::Dragging { started: true });
+        assert_eq!(drag.step(Gesture::Orbit, true, Some(false)), DRAGGING);
+        assert!(drag.held(true, Some(false)));
+        assert_eq!(drag.step(Gesture::Orbit, false, Some(false)), DragStep::Ended { lost_release: false });
     }
 
     #[test]
     fn a_lost_key_release_does_not_keep_the_camera_moving() {
-        let mut flight = Flight::default();
-        flight.step(true, Some(true));
-        assert!(!flight.held(true, Some(false)));
-        assert!(flight.held(false, Some(true)));
+        let mut drag = Drag::default();
+        drag.step(Gesture::Fly, true, Some(true));
+        assert!(!drag.held(true, Some(false)));
+        assert!(drag.held(false, Some(true)));
     }
 
     #[test]
@@ -476,5 +793,82 @@ mod tests {
             source.pick([Vec2::ZERO; 2], 0.016);
         }
         assert_eq!(source.pick([Vec2::ZERO, step], 0.016), step);
+    }
+
+    fn start() -> Place {
+        Place { translation: Vec3::new(-10.0, 0.0, 2.0), yaw: 0.0, pitch: 0.0 }
+    }
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        a.distance(b) < 1e-3
+    }
+
+    #[test]
+    fn sliding_moves_on_the_ground_and_turns() {
+        // Mouse up: forward along X, the height stays.
+        let ahead = slide(start(), Vec2::new(0.0, -100.0), 0.05);
+        assert!(close(ahead.translation, Vec3::new(-5.0, 0.0, 2.0)), "{ahead:?}");
+        // Looking down, it still moves on the ground.
+        let down = slide(Place { pitch: -1.0, ..start() }, Vec2::new(0.0, -100.0), 0.05);
+        assert!((down.translation.z - 2.0).abs() < 1e-5);
+        // Mouse right: a turn to the right, no movement.
+        let turned = slide(start(), Vec2::new(100.0, 0.0), 0.05);
+        assert!(turned.yaw > 0.0 && close(turned.translation, start().translation));
+    }
+
+    #[test]
+    fn panning_moves_with_the_mouse_in_the_picture() {
+        // Looking along X: the right of the picture is +Y, its top +Z.
+        let moved = pan(start(), Vec2::new(10.0, 0.0), 0.1);
+        assert!(close(moved.translation, Vec3::new(-10.0, 1.0, 2.0)), "{moved:?}");
+        // Mouse up (y decreases on screen): the camera goes up.
+        let up = pan(start(), Vec2::new(0.0, -10.0), 0.1);
+        assert!(close(up.translation, Vec3::new(-10.0, 0.0, 3.0)), "{up:?}");
+        assert_eq!(up.yaw, 0.0);
+    }
+
+    #[test]
+    fn orbiting_keeps_the_pivot_still_in_the_picture() {
+        let pivot = Vec3::new(0.0, 3.0, 0.5);
+        let place = start();
+        let before = place.rotation().inverse() * (pivot - place.translation);
+        let turned = orbit(place, pivot, Vec2::new(120.0, -40.0));
+        let after = turned.rotation().inverse() * (pivot - turned.translation);
+        assert!(close(before, after), "{before} → {after}");
+        assert!((turned.translation.distance(pivot) - place.translation.distance(pivot)).abs() < 1e-3);
+        assert!(turned.yaw > 0.0 && turned.pitch > 0.0);
+        // Past the top the pitch stops, and the pivot still stays put.
+        let over = orbit(place, pivot, Vec2::new(0.0, -10_000.0));
+        assert!((over.pitch - PITCH_LIMIT).abs() < 1e-5);
+        assert!(close(before, over.rotation().inverse() * (pivot - over.translation)));
+    }
+
+    #[test]
+    fn dollying_moves_along_the_line_to_the_pivot() {
+        let pivot = Vec3::ZERO;
+        let place = start();
+        let distance = place.translation.length();
+        let closer = dolly(place, pivot, Vec2::new(DOLLY_HALVING_PIXELS, 0.0));
+        assert!((closer.translation.length() - distance / 2.0).abs() < 1e-3);
+        assert!(closer.translation.normalize().distance(place.translation.normalize()) < 1e-4);
+        let farther = dolly(place, pivot, Vec2::new(0.0, DOLLY_HALVING_PIXELS));
+        assert!((farther.translation.length() - distance * 2.0).abs() < 1e-3);
+        // Never through the pivot.
+        assert!(dolly(place, pivot, Vec2::new(1e6, 0.0)).translation.length() > 0.0);
+    }
+
+    #[test]
+    fn a_pan_moves_what_is_at_the_pivot_as_much_as_the_mouse() {
+        let projection = Projection::Perspective(PerspectiveProjection { fov: std::f32::consts::FRAC_PI_2, ..default() });
+        // 90° on 720 pixels: at 10 m the picture is 20 m tall.
+        assert!((world_per_pixel(10.0, &projection, None) - 20.0 / 720.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn systems_have_valid_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(navigate).initialize(&mut world);
+        IntoSystem::into_system(choose_active_camera).initialize(&mut world);
+        IntoSystem::into_system(spawn_editor_camera).initialize(&mut world);
     }
 }

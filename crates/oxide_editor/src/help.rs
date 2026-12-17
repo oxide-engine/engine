@@ -69,8 +69,17 @@ const VIEWPORT_KEYS: &[(&str, &str)] = &[
     ("Right mouse button + Q / E", "Fly down / up"),
     ("Right mouse button + mouse wheel", "Change fly speed"),
     ("Shift (while flying)", "Fly faster"),
+    ("Left mouse button + move", "Move forward and back, turn left and right"),
+    ("Middle mouse button + move", "Pan up, down, left and right"),
+    ("Mouse wheel", "Move forward and back"),
+    ("Alt + left mouse button + move", "Orbit around the selection"),
+    ("Alt + right mouse button + move", "Dolly towards the selection"),
+    ("Alt + middle mouse button + move", "Pan"),
     ("Left click", "Select"),
     ("Ctrl + left click", "Add to or remove from the selection"),
+    ("Left click on an actor icon", "Select the light, camera or sound"),
+    ("Alt + drag a gizmo handle", "Duplicate the selection and move the copy"),
+    ("Shift + drag a move handle", "The camera follows the moved actor"),
 ];
 
 struct ShortcutsView;

@@ -19,6 +19,11 @@
 //! pivot (the main entity), same relative scale. At the end of the drag the
 //! changes end up in [`EditorState::pending_edits`], from where the editor
 //! reads them and records them for undo.
+//!
+//! As in Unreal, Alt at the grab duplicates the selection and the copies are
+//! dragged (the originals stay): at the end the copies go to
+//! [`EditorState::pending_duplicates`] and become one undo step in the
+//! editor. Shift while moving takes the camera along with the dragged actor.
 
 use super::{EditorCamera, EditorState, transform_data};
 use bevy::prelude::*;
@@ -110,6 +115,8 @@ impl GizmoDrag {
             start_direction: Vec3::ZERO,
             last_screen_angle: 0.0,
             turned: 0.0,
+            duplicate: None,
+            camera_start: Vec3::ZERO,
         };
         Self { hovered: None, active: Some(active), snapped: None }
     }
@@ -121,7 +128,18 @@ impl GizmoDrag {
             held: active.held.iter().map(|held| (held.entity, held.start_global.translation())).collect(),
         })
     }
+
+    /// The handle under the cursor (as of the last frame).
+    pub fn hovered(&self) -> Option<usize> {
+        self.hovered
+    }
 }
+
+/// Copies the entities (with their descendants) next to the originals, with
+/// the same parent: the pairs (original, copy) of every entity copied. The
+/// runtime sets it, as it knows the scene format.
+#[derive(Resource, Clone, Copy)]
+pub struct DuplicateHook(pub fn(&mut World, &[Entity]) -> Vec<(Entity, Entity)>);
 
 /// A dragged entity: as it was at the grab.
 struct Held {
@@ -145,6 +163,20 @@ struct ActiveDrag {
     start_direction: Vec3,
     last_screen_angle: f32,
     turned: f32,
+    /// Alt at the grab: the entities dragged are copies of the selection,
+    /// and `held` is switched to them once they exist.
+    duplicate: Option<Duplicate>,
+    /// Where the editor camera was at the grab: with Shift it follows the
+    /// dragged actor, and the cursor is read as if it had not moved.
+    camera_start: Vec3,
+}
+
+/// The copies made by an Alt drag.
+struct Duplicate {
+    /// The selection before the copy, to put back if the drag is cancelled.
+    originals: Vec<Entity>,
+    /// The roots of the copies (empty until they exist).
+    copies: Vec<Entity>,
 }
 
 impl ActiveDrag {
@@ -585,7 +617,7 @@ pub fn draw(
 /// The grid on the ground (XY), only in the editor and not during Play. With
 /// the translation snap on, the cells have that step.
 pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
-    if state.viewing_game() || !state.show.grid {
+    if state.viewing_game() || !state.show.grid || state.show.game_view {
         return;
     }
     let spacing = state.snap.translate.filter(|step| *step >= 0.05).unwrap_or(1.0);
@@ -604,12 +636,15 @@ pub fn draw_grid(state: Res<EditorState>, mut gizmos: Gizmos<GridGizmos>) {
 #[allow(clippy::too_many_arguments)]
 pub fn interact(
     input: Res<super::play_view::EditorInput>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    navigation: Res<super::camera::Navigation>,
+    window: Query<(&Window, &bevy::window::RawHandleWrapper), With<PrimaryWindow>>,
+    camera: Query<(Entity, &Camera, &GlobalTransform), With<EditorCamera>>,
     mut state: ResMut<EditorState>,
     mut drag: ResMut<GizmoDrag>,
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
     parents: Query<&ChildOf>,
+    hook: Option<Res<DuplicateHook>>,
+    mut commands: Commands,
 ) {
     if state.viewing_game() || state.brush_active || !state.show.gizmos {
         drag.active = None;
@@ -618,10 +653,19 @@ pub fn interact(
     }
     let (buttons, keys) = (&input.buttons, &input.keys);
 
-    let (Ok(window), Ok((camera, camera_transform))) = (window.single(), camera.single()) else {
+    let (Ok((window, handle)), Ok((camera_entity, camera, real_camera))) = (window.single(), camera.single()) else {
         return;
     };
+    let in_front = crate::host_window::hwnd_of(handle).is_some_and(crate::host_window::in_foreground);
     let cursor = window.cursor_position();
+    // The camera as it was at the grab: a camera that follows the actor
+    // (Shift) must not move the cursor's ray, or the actor would run away.
+    let grab_camera = drag
+        .active
+        .as_ref()
+        .map(|active| GlobalTransform::from(real_camera.compute_transform().with_translation(active.camera_start)))
+        .unwrap_or(*real_camera);
+    let camera_transform = &grab_camera;
 
     // A rotation follows the cursor around the centre, turn after turn.
     if let (Some(active), Some(cursor)) = (drag.active.as_mut(), cursor)
@@ -633,27 +677,51 @@ pub fn interact(
     // Drag in progress.
     if let Some(active) = &drag.active {
         if keys.just_pressed(KeyCode::Escape) {
-            for held in &active.held {
-                if let Ok((mut transform, _)) = transforms.get_mut(held.entity) {
-                    *transform = held.start;
+            let active = drag.active.take().expect("checked above");
+            match active.duplicate {
+                // The copies go away, the originals were never moved.
+                Some(duplicate) => {
+                    for copy in duplicate.copies {
+                        commands.entity(copy).try_despawn();
+                    }
+                    state.select(duplicate.originals);
+                }
+                None => {
+                    for held in &active.held {
+                        if let Ok((mut transform, _)) = transforms.get_mut(held.entity) {
+                            *transform = held.start;
+                        }
+                    }
                 }
             }
-            drag.active = None;
             return;
         }
         if !buttons.pressed(MouseButton::Left) {
             let active = drag.active.take().expect("checked above");
-            for held in &active.held {
-                if let Ok((transform, _)) = transforms.get(held.entity)
-                    && *transform != held.start
-                {
-                    state.pending_edits.push(TransformEdit {
-                        entity: held.entity.to_bits(),
-                        before: transform_data(&held.start),
-                        after: transform_data(transform),
-                    });
+            match active.duplicate {
+                // One undo step in the editor: the copies, where they were dropped.
+                Some(duplicate) if !duplicate.copies.is_empty() => {
+                    state.pending_duplicates.push(duplicate.copies.iter().map(|copy| copy.to_bits()).collect());
+                }
+                Some(_) => {}
+                None => {
+                    for held in &active.held {
+                        if let Ok((transform, _)) = transforms.get(held.entity)
+                            && *transform != held.start
+                        {
+                            state.pending_edits.push(TransformEdit {
+                                entity: held.entity.to_bits(),
+                                before: transform_data(&held.start),
+                                after: transform_data(transform),
+                            });
+                        }
+                    }
                 }
             }
+            return;
+        }
+        // The copies do not exist yet: the drag starts at the next frame.
+        if active.duplicate.as_ref().is_some_and(|duplicate| duplicate.copies.is_empty()) {
             return;
         }
         let Some(cursor) = cursor else { return };
@@ -669,10 +737,25 @@ pub fn interact(
                 (held.entity, apply_drag(active, held, cursor, camera, camera_transform, parent_global, snap))
             })
             .collect();
+        let primary_moved = updates.first().map(|(_, updated)| {
+            let start = &active.held[0];
+            let parent = parents.get(start.entity).ok().and_then(|child_of| transforms.get(child_of.parent()).ok().map(|(_, global)| *global));
+            let world = |local: &Transform| parent.map_or(local.translation, |parent| parent.transform_point(local.translation));
+            world(updated) - world(&start.start)
+        });
+        let follow = active.mode == GizmoMode::Translate && super::camera::shift_down(keys, in_front);
+        let camera_start = active.camera_start;
         for (entity, updated) in updates {
             if let Ok((mut transform, _)) = transforms.get_mut(entity) {
                 *transform = updated;
             }
+        }
+        // Shift: the camera keeps its place relative to the actor, as in Unreal.
+        if follow
+            && let Some(moved) = primary_moved
+            && let Ok((mut camera, _)) = transforms.get_mut(camera_entity)
+        {
+            camera.translation = camera_start + moved;
         }
         return;
     }
@@ -682,7 +765,8 @@ pub fn interact(
     let (Some(primary), Some(cursor)) = (state.primary(), cursor) else {
         return;
     };
-    if buttons.pressed(MouseButton::Right) {
+    // The camera is being moved, or the left button is the camera's.
+    if buttons.pressed(MouseButton::Right) || navigation.gesture.is_some() || (navigation.left_is_camera && buttons.pressed(MouseButton::Left)) {
         return;
     }
     let Ok((_, global)) = transforms.get(primary) else {
@@ -726,19 +810,67 @@ pub fn interact(
                 })
             })
             .collect();
-        if let Some(start_param) = start_param {
-            drag.active = Some(ActiveDrag {
-                handle,
-                mode: state.gizmo_mode,
-                held,
-                start_param,
-                start_hit,
-                start_direction,
-                last_screen_angle: start_param,
-                turned: 0.0,
-            });
+        let Some(start_param) = start_param else { return };
+        // Alt: the copies are dragged, the originals stay where they are.
+        let duplicate = (super::camera::alt_down(keys, in_front) && hook.is_some()).then(|| Duplicate { originals: state.selection.clone(), copies: Vec::new() });
+        if let (Some(_), Some(hook)) = (&duplicate, hook) {
+            let (hook, originals) = (hook.0, held.iter().map(|held| held.entity).collect::<Vec<_>>());
+            commands.queue(move |world: &mut World| start_duplicate(world, hook, &originals));
         }
+        drag.active = Some(ActiveDrag {
+            handle,
+            mode: state.gizmo_mode,
+            held,
+            start_param,
+            start_hit,
+            start_direction,
+            last_screen_angle: start_param,
+            turned: 0.0,
+            duplicate,
+            camera_start: real_camera.translation(),
+        });
     }
+}
+
+/// Makes the copies of an Alt drag and switches the drag (and the selection) to them.
+fn start_duplicate(world: &mut World, hook: fn(&mut World, &[Entity]) -> Vec<(Entity, Entity)>, originals: &[Entity]) {
+    let pairs = hook(world, originals);
+    let copy_of = |entity: Entity| pairs.iter().find(|(original, _)| *original == entity).map(|(_, copy)| *copy);
+    let copies: Vec<Entity> = pairs.iter().map(|(_, copy)| *copy).collect();
+    // The roots of the copies: copies of dragged entities whose parent is not a copy.
+    let roots: Vec<Entity> = originals
+        .iter()
+        .filter_map(|original| copy_of(*original))
+        .filter(|copy| world.get::<ChildOf>(*copy).is_none_or(|child_of| !copies.contains(&child_of.parent())))
+        .collect();
+    let complete = originals.iter().all(|original| copy_of(*original).is_some());
+    let switched = world.get_resource_mut::<GizmoDrag>().is_some_and(|mut drag| {
+        let Some(active) = drag.active.as_mut().filter(|active| active.duplicate.is_some()) else { return false };
+        // Everything copied, or nothing: a drag on half the selection would be a surprise.
+        if !complete {
+            active.duplicate = None;
+            return false;
+        }
+        for held in &mut active.held {
+            held.entity = copy_of(held.entity).expect("checked above");
+        }
+        if let Some(duplicate) = active.duplicate.as_mut() {
+            duplicate.copies = roots.clone();
+        }
+        true
+    });
+    if !switched {
+        // The drag is over (or cannot go on with copies): no copies are left behind.
+        for copy in roots {
+            if let Ok(entity) = world.get_entity_mut(copy) {
+                entity.despawn();
+            }
+        }
+        return;
+    }
+    let mut state = world.resource_mut::<EditorState>();
+    let selection: Vec<Entity> = state.selection.iter().filter_map(|entity| copy_of(*entity)).collect();
+    state.select(selection);
 }
 
 fn hit_test(
@@ -1097,6 +1229,7 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(draw).initialize(&mut world);
         IntoSystem::into_system(interact).initialize(&mut world);
+        IntoSystem::into_system(crate::editor::camera::navigate).initialize(&mut world);
         IntoSystem::into_system(draw_grid).initialize(&mut world);
         IntoSystem::into_system(configure).initialize(&mut world);
     }
