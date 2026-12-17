@@ -34,6 +34,8 @@ Code in `crates/oxide_render/src/facet`:
 3. `oxide facet <glTF>` prints the numbers of each primitive and checks all the pages.
 4. The game does not change: the glTF primitives that have Facet are drawn by Facet in place of the normal mesh, with their `StandardMaterial` or with the graph material they have in the scene.
 
+**Showcase**: the Showcase template (`oxide new --template showcase`) has `levels/facet.scn.ron`, 83 copies of a generated 330,000-triangle rock (more than 20 million triangles) with Virtual Geometry on in `Content/.oxassets`; anyone can open it, unlike the test scene below.
+
 **Test scene**: the project `N:\OxideProjects\FacetTest` has `[game] dir` pointing to `games/facet_test`, so it opens from the editor (`oxide editor launch --project N:\OxideProjects\FacetTest`) with the Megascans in six files of six copies each. The same content without the editor: `cargo run -p oxide_runtime --example facet_megascans --release -- --oxide-project N:/OxideProjects/FacetTest`.
 
 ![FacetTest in the editor](rendering/facet-test-editor.png)
