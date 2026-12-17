@@ -22,6 +22,12 @@
           rotation: (0.548257, -0.322596, -0.391293, 0.665008),
           scale: (1.0, 1.0, 1.0),
         ),
+        "oxide_render::patina::settings::Patina": (
+          max_trace_distance: 200.0,
+          scene_detail: 1.0,
+          scene_lighting_update_speed: 1.0,
+          quality: High,
+        ),
       },
     ),
     4294966462: (

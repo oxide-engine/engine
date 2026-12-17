@@ -34,6 +34,12 @@
           sensitivity: 0.002,
           zoom_step: 0.1,
         ),
+        "oxide_render::patina::settings::Patina": (
+          max_trace_distance: 200.0,
+          scene_detail: 1.0,
+          scene_lighting_update_speed: 1.0,
+          quality: High,
+        ),
       },
     ),
     4294966438: (
