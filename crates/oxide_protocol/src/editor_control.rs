@@ -84,6 +84,10 @@ pub mod methods {
     /// them, the centre of the main window). Its panels dock there and the window
     /// closes.
     pub const WINDOW_DROP: &str = "window.drop";
+    /// `{ "on"?: bool }`: Window > Fullscreen (F11) on the active editor
+    /// window (the main one when none is active); without `on` it toggles.
+    /// Answers `{ "fullscreen": bool }`, the state it goes to.
+    pub const WINDOW_FULLSCREEN: &str = "window.fullscreen";
 
     /// Entities of the game world (id, name, parent).
     pub const ENTITIES: &str = "entity.list";
@@ -698,14 +702,24 @@ pub mod methods {
     /// material goes to that slot (see `material.slots`), saved on the model.
     pub const MATERIAL_ASSIGN: &str = "material.assign";
     /// `{ "entity" }`: the material slots of a model placed in the level, one
-    /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes" }] }`.
+    /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes",
+    /// "imported" }] }`. `material` is empty while the slot shows the material
+    /// imported with the model; `imported` describes that one (`base_color`
+    /// sRGB, `textured`).
     pub const MATERIAL_SLOTS: &str = "material.slots";
     /// Edit Pivot on a model placed in the level. `{ "entity" }` starts it: a
     /// marker (answered as `marker`) appears on the pivot, to move with
     /// `game.brp` or the gizmo. `{ "apply": true }` writes where the marker is
     /// as the model's pivot (`pivot_offset` in its import settings; the
     /// instances in the level stay where they are), `{ "cancel": true }`
-    /// removes the marker. `{}` answers the edit in progress.
+    /// removes the marker. `{}` answers the edit in progress. While it is in
+    /// progress the marker jumps with `{ "preset": "center" | "bottom_center"
+    /// | "top" | "front_left_bottom" | … }` (a place of the model's box: the
+    /// words center, bottom, top, back, front, left, right; axes not named
+    /// stay at the centre), `{ "axis": "x" | "y" | "z", "side": "min" |
+    /// "center" | "max" }` (that axis only) or `{ "snap_vertex": [x, y],
+    /// "axes"?: "xyz" }` (the mesh vertex nearest to that point of the
+    /// viewport, physical pixels, only on the world axes named).
     pub const MODEL_EDIT_PIVOT: &str = "model.edit_pivot";
     /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
@@ -997,6 +1011,7 @@ pub mod methods {
         (DRAWER_OUTPUT_LOG_SET_HEIGHT, r#"{ "fraction": number }"#),
         (DRAWER_OUTPUT_LOG_DOCK, "{}"),
         (WINDOW_DROP, r#"{ "window": <id> | <panel>, "x"?: px, "y"?: px }"#),
+        (WINDOW_FULLSCREEN, r#"{ "on"?: bool }"#),
         (ENTITIES, "{}"),
         (SELECT, r#"{ "entity": <id> | null } | { "name": string }"#),
         (COMPONENTS, r#"{ "entity": <id> }"#),
@@ -1137,7 +1152,7 @@ pub mod methods {
         (MATERIAL_INSTANCE_SET, r#"{ "path", "parent"?: <content path>, "name"?: <parameter>, "value"?: <json> | null }"#),
         (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "", "slot"?: <slot name> }"#),
         (MATERIAL_SLOTS, r#"{ "entity": <id> }"#),
-        (MODEL_EDIT_PIVOT, r#"{ "entity": <id> } | { "apply": true } | { "cancel": true } | {}"#),
+        (MODEL_EDIT_PIVOT, r#"{ "entity": <id> } | { "apply": true } | { "cancel": true } | { "preset": "bottom_center" | … } | { "axis": "x" | "y" | "z", "side": "min" | "center" | "max" } | { "snap_vertex": [x, y], "axes"?: "xyz" } | {}"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
         (GAME_TRACY, r#"{ "enabled"?: bool }"#),

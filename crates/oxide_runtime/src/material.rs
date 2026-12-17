@@ -300,11 +300,22 @@ fn apply_model_materials(
     }
 }
 
+/// The material the glTF gave a mesh, before any slot replaced it.
+fn imported_material((_, standard, original): PartMaterial, materials: &Assets<StandardMaterial>) -> Option<protocol::ImportedMaterial> {
+    let handle = original.map(|o| &o.0).or(standard.map(|s| &s.0))?;
+    let material = materials.get(handle)?;
+    Some(protocol::ImportedMaterial {
+        base_color: material.base_color.to_srgba().to_f32_array(),
+        textured: material.base_color_texture.is_some(),
+    })
+}
+
 /// `oxide.material.slots`: the material slots of an asset instance.
 fn slots_method(
     In(params): In<Option<Value>>,
     models: Query<&ModelMaterials>,
     parts: Query<(Entity, &oxide_remote::AssetPart, PartMaterial), Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>>,
+    materials: Res<Assets<StandardMaterial>>,
 ) -> BrpResult {
     let request: protocol::SlotsParams = parse_params(params)?;
     let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
@@ -322,6 +333,7 @@ fn slots_method(
             Some(slot) => slot.meshes += 1,
             None => reply.slots.push(protocol::Slot {
                 material: model.and_then(|m| m.get(&name)).unwrap_or_default().to_owned(),
+                imported: imported_material(material, &materials),
                 name,
                 meshes: 1,
             }),

@@ -371,6 +371,12 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             workspace.update(cx, |workspace, cx| workspace.reset_layout(cx));
             done(windows_json(cx))
         }
+        methods::WINDOW_FULLSCREEN => {
+            let now = crate::actions::is_fullscreen(cx);
+            let wanted = params.get("on").and_then(Value::as_bool).unwrap_or(!now);
+            let fullscreen = if wanted != now { crate::actions::toggle_fullscreen(cx) } else { now };
+            done(json!({ "fullscreen": fullscreen }))
+        }
 
         methods::ENTITIES => {
             let s = session.read(cx);

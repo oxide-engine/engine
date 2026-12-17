@@ -129,6 +129,17 @@ impl BrpClient {
         self.call_typed(methods::PICK, PickRequest { x, y })
     }
 
+    /// The box around the meshes of an entity, in its own axes (`None` without meshes).
+    pub fn entity_bounds(&self, entity: u64) -> Result<Option<editing::EntityBounds>> {
+        self.call_typed(editing::methods::ENTITY_BOUNDS, editing::EntityId { entity })
+    }
+
+    /// The mesh vertex nearest on screen to a viewport point (physical
+    /// pixels), the meshes of `exclude` left out.
+    pub fn pick_vertex(&self, x: f32, y: f32, exclude: Vec<u64>) -> Result<Option<editing::VertexPick>> {
+        self.call_typed(editing::methods::PICK_VERTEX, editing::VertexPickRequest { x, y, radius: None, exclude })
+    }
+
     pub fn set_gizmo_mode(&self, mode: GizmoMode) -> Result<()> {
         self.call(methods::GIZMO_SET_MODE, Some(serde_json::to_value(mode)?))?;
         Ok(())
