@@ -48,7 +48,8 @@ struct GpuReflectionParams {
     counts: [u32; 4],
     values: [f32; 4],
     sky: [f32; 4],
-    /// x: frames the history averages over at most.
+    /// x: frames the history averages over at most; y: strength of the spatial
+    /// filter (0 off).
     temporal: [f32; 4],
 }
 
@@ -89,8 +90,12 @@ pub struct GatherTextures {
     /// Reflections: half-resolution rays and full-resolution history.
     reflection_rays: (Texture, TextureView),
     reflection_history: [(Texture, TextureView); 2],
-    /// Frames accumulated in `reflection_history`, per pixel (R32Float).
+    /// Per pixel, frames accumulated in `reflection_history` and the averaged
+    /// hit distance of the rays (Rg32Float).
     reflection_frames: [(Texture, TextureView); 2],
+    /// Spatial filter of the reflections: after the horizontal pass, and the result.
+    reflection_denoise_temp: (Texture, TextureView),
+    reflection_denoised: (Texture, TextureView),
     frame: AtomicU32,
 }
 
@@ -104,10 +109,9 @@ impl GatherTextures {
         &self.probe_buffer
     }
 
-    /// The reflections of this frame (after the reconstruction).
+    /// The reflections of this frame (after the accumulation and the spatial filter).
     pub fn reflections_view(&self) -> &TextureView {
-        let frame = self.frame.load(Ordering::Relaxed);
-        &self.reflection_history[(frame as usize + 1) % 2].1
+        &self.reflection_denoised.1
     }
 }
 
@@ -126,9 +130,11 @@ pub(crate) struct GatherPipelines {
     integrate_field: CachedComputePipelineId,
     /// Spatial denoise of the accumulated irradiance, one axis per pass.
     denoise: [CachedComputePipelineId; 2],
-    reflect_layouts: [BindGroupLayoutDescriptor; 2],
+    reflect_layouts: [BindGroupLayoutDescriptor; 3],
     reflect_trace: CachedComputePipelineId,
     reflect_resolve: CachedComputePipelineId,
+    /// Spatial filter of the rough reflections, one axis per pass.
+    reflect_denoise: [CachedComputePipelineId; 2],
     composite_layout: BindGroupLayoutDescriptor,
     composite_shader: Handle<Shader>,
     fullscreen: FullscreenShader,
@@ -260,7 +266,26 @@ fn init_gather(
                     texture_2d(TextureSampleType::Float { filterable: false }),
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                     texture_2d(TextureSampleType::Float { filterable: false }),
-                    texture_storage_2d(TextureFormat::R32Float, StorageTextureAccess::WriteOnly),
+                    texture_storage_2d(TextureFormat::Rg32Float, StorageTextureAccess::WriteOnly),
+                )
+            },
+        ),
+    );
+    let reflect_denoise_layout = BindGroupLayoutDescriptor::new(
+        "patina_reflections_denoise",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            {
+                let c = reflect_common();
+                (
+                    c.0,
+                    c.1,
+                    c.2,
+                    c.3,
+                    c.4,
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 )
             },
         ),
@@ -293,6 +318,10 @@ fn init_gather(
     let reflect_trace_hw =
         rt_layout.as_ref().map(|rt| reflect_pipeline(&reflect_trace_layout, "trace", "PASS_TRACE", true, Some(rt)));
     let reflect_resolve = reflect_pipeline(&reflect_resolve_layout, "resolve", "PASS_RESOLVE", false, None);
+    let reflect_denoise = [
+        reflect_pipeline(&reflect_denoise_layout, "denoise_horizontal", "PASS_DENOISE", false, None),
+        reflect_pipeline(&reflect_denoise_layout, "denoise_vertical", "PASS_DENOISE", false, None),
+    ];
     let composite_layout = BindGroupLayoutDescriptor::new(
         "patina_composite",
         &BindGroupLayoutEntries::sequential(
@@ -308,7 +337,8 @@ fn init_gather(
         ),
     );
     commands.insert_resource(GatherPipelines {
-        reflect_layouts: [reflect_trace_layout, reflect_resolve_layout],
+        reflect_layouts: [reflect_trace_layout, reflect_resolve_layout, reflect_denoise_layout],
+        reflect_denoise,
         reflect_trace,
         reflect_trace_hw,
         trace_hw,
@@ -388,9 +418,11 @@ fn prepare_gather(
                 storage_texture(&device, "patina_reflection_history_b", size),
             ],
             reflection_frames: [
-                storage_texture_with(&device, "patina_reflection_frames_a", size, TextureFormat::R32Float),
-                storage_texture_with(&device, "patina_reflection_frames_b", size, TextureFormat::R32Float),
+                storage_texture_with(&device, "patina_reflection_frames_a", size, TextureFormat::Rg32Float),
+                storage_texture_with(&device, "patina_reflection_frames_b", size, TextureFormat::Rg32Float),
             ],
+            reflection_denoise_temp: storage_texture(&device, "patina_reflection_denoise_temp", size),
+            reflection_denoised: storage_texture(&device, "patina_reflection_denoised", size),
             frame: AtomicU32::new(0),
         });
     }
@@ -457,6 +489,7 @@ pub(super) fn patina_gather(
     let denoise = settings.as_ref().map(|s| s.screen_probe_denoise).unwrap_or(2.0).clamp(0.0, 4.0);
     let reflection_max_frames =
         settings.as_ref().map(|s| s.reflections_max_frames_accumulated).unwrap_or(32.0).clamp(1.0, 64.0);
+    let reflection_denoise = settings.as_ref().map(|s| s.reflections_denoise).unwrap_or(1.0).clamp(0.0, 4.0);
     let params = GpuGatherParams {
         size: [gather.probes.x, gather.probes.y, frame, rt_mode],
         // Medium and Low: no mesh SDFs, global SDF only (R01-29 c).
@@ -594,9 +627,11 @@ pub(super) fn patina_gather(
     if quality < PatinaQuality::High {
         return;
     }
-    let (Some(reflect_trace), Some(reflect_resolve)) = (
+    let (Some(reflect_trace), Some(reflect_resolve), Some(denoise_h), Some(denoise_v)) = (
         pipeline_cache.get_compute_pipeline(pipelines.reflect_trace),
         pipeline_cache.get_compute_pipeline(pipelines.reflect_resolve),
+        pipeline_cache.get_compute_pipeline(pipelines.reflect_denoise[0]),
+        pipeline_cache.get_compute_pipeline(pipelines.reflect_denoise[1]),
     ) else {
         return;
     };
@@ -606,7 +641,7 @@ pub(super) fn patina_gather(
         counts: [frame, reflect_rt_mode, 0, 0],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
         sky: params.sky,
-        temporal: [reflection_max_frames, 0.0, 0.0, 0.0],
+        temporal: [reflection_max_frames, reflection_denoise, 0.0, 0.0],
     };
     let reflection_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_reflection_params"),
@@ -632,7 +667,7 @@ pub(super) fn patina_gather(
         "patina_reflections_resolve",
         &pipeline_cache.get_bind_group_layout(&pipelines.reflect_layouts[1]),
         &BindGroupEntries::sequential((
-            view_binding,
+            view_binding.clone(),
             reflection_buffer.as_entire_binding(),
             depth,
             gbuffer,
@@ -644,6 +679,27 @@ pub(super) fn patina_gather(
             &gather.reflection_frames[(frame as usize + 1) % 2].1,
         )),
     );
+    // Spatial filter: horizontal from the new history, vertical into the result.
+    let frames_now = &gather.reflection_frames[(frame as usize + 1) % 2].1;
+    let denoise_group = |label: &'static str, input: &TextureView, output: &TextureView| {
+        device.create_bind_group(
+            label,
+            &pipeline_cache.get_bind_group_layout(&pipelines.reflect_layouts[2]),
+            &BindGroupEntries::sequential((
+                view_binding.clone(),
+                reflection_buffer.as_entire_binding(),
+                depth,
+                gbuffer,
+                motion,
+                input,
+                frames_now,
+                output,
+            )),
+        )
+    };
+    let denoise_h_group = denoise_group("patina_reflections_denoise_h", write, &gather.reflection_denoise_temp.1);
+    let denoise_v_group =
+        denoise_group("patina_reflections_denoise_v", &gather.reflection_denoise_temp.1, &gather.reflection_denoised.1);
     let half = (size + UVec2::ONE) / 2;
     let mut pass = ctx
         .command_encoder()
@@ -664,6 +720,12 @@ pub(super) fn patina_gather(
     pass.dispatch_workgroups(half.x.div_ceil(8), half.y.div_ceil(8), 1);
     pass.set_pipeline(reflect_resolve);
     pass.set_bind_group(0, &resolve_group, &[view_offset.offset]);
+    pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
+    pass.set_pipeline(denoise_h);
+    pass.set_bind_group(0, &denoise_h_group, &[view_offset.offset]);
+    pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
+    pass.set_pipeline(denoise_v);
+    pass.set_bind_group(0, &denoise_v_group, &[view_offset.offset]);
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
     span.end(&mut pass);
 }
