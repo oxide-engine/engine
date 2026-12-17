@@ -63,11 +63,16 @@ pub struct Fields<T> {
     scrub: Option<Scrub<T>>,
     /// The numeric field open as a text box.
     editing: Option<String>,
+    /// The numeric fields in the order they were first drawn: Tab moves along it.
+    order: Vec<String>,
+    /// The last value written by an arrow step in the open field: closing
+    /// the field does not write it again.
+    committed: Option<(String, f64)>,
 }
 
 impl<T> Default for Fields<T> {
     fn default() -> Self {
-        Self { inputs: HashMap::new(), bindings: HashMap::new(), scrub: None, editing: None }
+        Self { inputs: HashMap::new(), bindings: HashMap::new(), scrub: None, editing: None, order: Vec::new(), committed: None }
     }
 }
 
@@ -80,6 +85,7 @@ impl<T> Fields<T> {
     pub fn retain(&mut self, keep: impl Fn(&str) -> bool) {
         self.inputs.retain(|key, _| keep(key));
         self.bindings.retain(|key, _| keep(key));
+        self.order.retain(|key| keep(key));
     }
 }
 
@@ -131,37 +137,121 @@ fn input_for<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder: &st
             return;
         }
         let text = input.read(cx).value().trim().to_owned();
-        let Some(binding) = this.fields().bindings.get(&commit_key) else { return };
-        let (target, numeric, previous, options) = (binding.target.clone(), binding.numeric, binding.text.clone(), binding.options);
         if this.fields().editing.as_deref() == Some(commit_key.as_str()) {
             this.fields().editing = None;
             cx.notify();
         }
-        if text == previous {
-            return;
-        }
-        if numeric {
-            // Invalid text: the previous value stays.
-            if let Some(mut value) = number_box::parse(&text) {
-                if options.integer {
-                    value = value.round();
-                }
-                if let Some(min) = options.min {
-                    value = value.max(min);
-                }
-                if let Some(max) = options.max {
-                    value = value.min(max);
-                }
-                this.apply_field(&target, FieldEdit::Number(value), false, window, cx);
-            } else {
-                cx.notify();
-            }
-        } else {
-            this.apply_field(&target, FieldEdit::Text(text), false, window, cx);
-        }
+        commit(this, &commit_key, text, window, cx);
     });
     host.fields().inputs.insert(key.to_owned(), (input.clone(), subscription));
     input
+}
+
+/// Writes what was typed in the box of `key`: a number or an expression
+/// (`2*3+1`, `+=0.5`) for the numeric fields.
+fn commit<H: FieldHost>(host: &mut H, key: &str, text: String, window: &mut Window, cx: &mut Context<H>) {
+    let Some(binding) = host.fields().bindings.get(key) else { return };
+    let (target, numeric, previous, options, current) = (binding.target.clone(), binding.numeric, binding.text.clone(), binding.options, binding.value);
+    if text == previous {
+        return;
+    }
+    if !numeric {
+        host.apply_field(&target, FieldEdit::Text(text), false, window, cx);
+        return;
+    }
+    // Invalid text: the previous value stays.
+    let Some(mut value) = number_box::evaluate(&text, current, &[]) else {
+        cx.notify();
+        return;
+    };
+    if options.integer {
+        value = value.round();
+    }
+    if let Some(min) = options.min {
+        value = value.max(min);
+    }
+    if let Some(max) = options.max {
+        value = value.min(max);
+    }
+    if host.fields().committed.as_ref().is_some_and(|(committed, last)| committed == key && *last == value) {
+        return;
+    }
+    host.fields().committed = Some((key.to_owned(), value));
+    host.apply_field(&target, FieldEdit::Number(value), false, window, cx);
+}
+
+/// Opens a numeric field for typing, with all its text selected.
+fn open_editing<H: FieldHost>(host: &mut H, key: &str, window: &mut Window, cx: &mut Context<H>) {
+    let Some((input, _)) = host.fields().inputs.get(key) else { return };
+    let input = input.clone();
+    host.fields().editing = Some(key.to_owned());
+    host.fields().committed = None;
+    input.update(cx, |input, cx| input.focus(window, cx));
+    // The box receives actions only after its first draw.
+    window.on_next_frame(|window, _| {
+        window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+    });
+    cx.notify();
+}
+
+/// A key in the numeric field open for typing (Tab, arrows, Escape, a click outside).
+fn edit_key<H: FieldHost>(host: &mut H, key: &str, edit: number_box::EditKey, window: &mut Window, cx: &mut Context<H>) {
+    use number_box::EditKey;
+    if host.fields().editing.as_deref() != Some(key) {
+        return;
+    }
+    let Some(input) = host.fields().inputs.get(key).map(|(input, _)| input.clone()) else { return };
+    match edit {
+        // Losing the focus keeps the value (the box's `Blur`).
+        EditKey::ClickOutside => window.blur(cx),
+        EditKey::Cancel => {
+            if let Some(text) = host.fields().bindings.get(key).map(|binding| binding.text.clone()) {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+            host.fields().editing = None;
+            window.blur(cx);
+            cx.notify();
+        }
+        EditKey::Next | EditKey::Previous => {
+            let fields = host.fields();
+            let index = fields.order.iter().position(|other| other == key);
+            let next = index.and_then(|index| match edit {
+                EditKey::Next => fields.order.get(index + 1),
+                _ => index.checked_sub(1).and_then(|index| fields.order.get(index)),
+            });
+            match next.cloned() {
+                // The value is kept now: the `Blur` that follows finds it written already.
+                Some(next) => {
+                    let text = input.read(cx).value().trim().to_owned();
+                    commit(host, key, text, window, cx);
+                    let committed = host.fields().committed.take();
+                    open_editing(host, &next, window, cx);
+                    host.fields().committed = committed;
+                }
+                None => window.blur(cx),
+            }
+        }
+        EditKey::Step(direction) => {
+            let Some(binding) = host.fields().bindings.get(key) else { return };
+            let options = binding.options;
+            let shown = binding.value;
+            let text = input.read(cx).value().to_string();
+            let current = number_box::evaluate(&text, shown, &[]).unwrap_or(shown);
+            let base = if options.angle || options.integer {
+                1.
+            } else if let Some((min, max)) = options.slider.or(options.min.zip(options.max)) {
+                ((max - min) / 100.).max(1e-4)
+            } else {
+                0.1
+            };
+            let step = number_box::arrow_step(base, &window.modifiers());
+            let value = number_box::stepped(current, direction, step, options.min, options.max, options.integer);
+            let text = number_box::format(value, options.integer);
+            input.update(cx, |input, cx| input.set_value(text.clone(), window, cx));
+            commit(host, key, text, window, cx);
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+        }
+    }
 }
 
 /// A text box.
@@ -246,12 +336,19 @@ pub fn number_field<H: FieldHost>(
     let text = number_box::format(value, options.integer);
     host.fields().bindings.insert(key.to_owned(), Binding { target, text: text.clone(), value, numeric: true, options });
     let input = input_for(host, key, &text, "", window, cx);
+    if !host.fields().order.iter().any(|other| other == key) {
+        host.fields().order.push(key.to_owned());
+    }
     if host.fields().editing.as_deref() == Some(key) {
         let mut field = text_box(&input);
         if let Some((letter, color)) = axis {
             field = field.prefix(div().text_xs().text_color(color).child(letter));
         }
-        return div().flex_1().min_w(px(60.)).child(field).into_any_element();
+        let (host_entity, edit_key_name) = (cx.entity().downgrade(), key.to_owned());
+        return number_box::editing_keys(div().flex_1().min_w(px(60.)).child(field), move |edit, window, cx| {
+            let _ = host_entity.update(cx, |host, cx| edit_key(host, &edit_key_name, edit, window, cx));
+        })
+        .into_any_element();
     }
     let scrubbing = host.fields().scrub.as_ref().filter(|scrub| scrub.key == key && scrub.moved).map(|scrub| scrub.current);
     let look = NumberLook {
@@ -311,15 +408,9 @@ fn scrub_end<H: FieldHost>(host: &mut H, window: &mut Window, cx: &mut Context<H
     let Some(scrub) = host.fields().scrub.take() else { return };
     if scrub.moved {
         host.apply_field(&scrub.target, FieldEdit::Number(scrub.current), false, window, cx);
-    } else if let Some((input, _)) = host.fields().inputs.get(&scrub.key) {
+    } else {
         // Click without dragging: text edit, with everything selected.
-        let input = input.clone();
-        host.fields().editing = Some(scrub.key.clone());
-        input.update(cx, |input, cx| input.focus(window, cx));
-        // The box receives actions only after its first draw.
-        window.on_next_frame(|window, _| {
-            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
-        });
+        open_editing(host, &scrub.key, window, cx);
     }
     cx.notify();
 }

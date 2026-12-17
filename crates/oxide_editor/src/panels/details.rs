@@ -96,6 +96,12 @@ pub struct DetailsPanel {
     pinned: Option<Pinned>,
     /// The numeric field being edited as text (the others are dragged).
     editing: Option<String>,
+    /// The numeric fields in the order they were drawn: Tab moves along it.
+    field_order: Vec<String>,
+    /// The last value written by typing in the open field (an arrow step):
+    /// the commit when the field closes does not write it again, and the
+    /// next step starts from it.
+    committed: Option<(String, Value)>,
     /// Drag in progress on a numeric field.
     scrub: Option<Scrub>,
     scroll: ScrollHandle,
@@ -191,6 +197,8 @@ impl DetailsPanel {
             add_popup: None,
             pinned: None,
             editing: None,
+            field_order: Vec::new(),
+            committed: None,
             scrub: None,
             scroll: ScrollHandle::new(),
             anim_graph: None,
@@ -321,30 +329,117 @@ impl DetailsPanel {
         let after = match &binding.slot {
             Slot::Text | Slot::Name => Some(json!(text)),
             Slot::ScriptText(name) => Some(script::with_override(&binding.raw, name, Some(text.clone()))),
-            _ => number_box::parse(&text).and_then(|v| number_value(&binding, v)),
+            // A number or an expression: `2*3+1`, `+=0.5`, `x*2`.
+            _ => number_box::evaluate(&text, number_box::parse(&binding.text).unwrap_or(0.), &expression_vars(&binding.slot))
+                .and_then(|v| number_value(&binding, v)),
         };
         let Some(after) = after else {
             // Invalid text: back to the game's value.
             cx.notify();
             return;
         };
+        // Written already by an arrow step, and the game has not answered yet.
+        let committed = self.committed.as_ref().filter(|(committed, _)| committed == key).map(|(_, value)| value.clone());
+        if committed.as_ref() == Some(&after) {
+            return;
+        }
         let edit = Edit {
             label: binding.label.clone(),
             entity: binding.entity,
             component: binding.component.clone(),
             path: binding.path.clone(),
-            before: binding.raw.clone(),
-            after,
+            before: committed.unwrap_or_else(|| binding.raw.clone()),
+            after: after.clone(),
         };
+        self.committed = Some((key.to_owned(), after));
         Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
+    }
+
+    /// Opens a numeric field for typing, with all its text selected.
+    fn open_editing(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((input, _)) = self.inputs.get(key) else { return };
+        let input = input.clone();
+        self.editing = Some(key.to_owned());
+        self.committed = None;
+        input.update(cx, |input, cx| input.focus(window, cx));
+        // The box receives the actions only after its first draw: before that,
+        // what is typed would be appended to the old number.
+        window.on_next_frame(|window, _| {
+            window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+        });
+        cx.notify();
+    }
+
+    /// A key in the numeric field open for typing (Tab, arrows, Escape, a click outside).
+    fn edit_key(&mut self, key: &str, edit: number_box::EditKey, window: &mut Window, cx: &mut Context<Self>) {
+        use number_box::EditKey;
+        if self.editing.as_deref() != Some(key) {
+            return;
+        }
+        let Some((input, _)) = self.inputs.get(key).map(|(input, _)| (input.clone(), ())) else { return };
+        match edit {
+            // Losing the focus keeps the value (the box's `Blur`).
+            EditKey::ClickOutside => window.blur(cx),
+            EditKey::Cancel => {
+                if let Some(binding) = self.bindings.get(key) {
+                    let text = binding.text.clone();
+                    input.update(cx, |input, cx| input.set_value(text, window, cx));
+                }
+                self.editing = None;
+                window.blur(cx);
+                cx.notify();
+            }
+            EditKey::Next | EditKey::Previous => {
+                let index = self.field_order.iter().position(|other| other == key);
+                let next = index.and_then(|index| match edit {
+                    EditKey::Next => self.field_order.get(index + 1),
+                    _ => index.checked_sub(1).and_then(|index| self.field_order.get(index)),
+                });
+                match next.cloned() {
+                    // The value is kept now: the box loses the focus right after, and
+                    // its `Blur` then finds it written already.
+                    Some(next) => {
+                        self.commit(key, window, cx);
+                        let committed = self.committed.take();
+                        self.open_editing(&next, window, cx);
+                        self.committed = committed;
+                    }
+                    None => window.blur(cx),
+                }
+            }
+            EditKey::Step(direction) => {
+                let Some(binding) = self.bindings.get(key).cloned() else { return };
+                let shown = number_box::parse(&binding.text).unwrap_or(0.);
+                let text = input.read(cx).value().to_string();
+                let current = number_box::evaluate(&text, shown, &expression_vars(&binding.slot)).unwrap_or(shown);
+                let (min, max) = limits(&binding.slot);
+                let integer = matches!(binding.slot, Slot::Int | Slot::ScriptNumber { integer: true, .. });
+                let step = number_box::arrow_step(arrow_step(&binding.slot), &window.modifiers());
+                let value = number_box::stepped(current, direction, step, min, max, integer);
+                let text = match binding.slot {
+                    Slot::Euler(..) | Slot::Radians(_) => format_angle(value),
+                    _ => number_box::format_with(value, if integer { 0 } else { 3 }),
+                };
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+                self.commit(key, window, cx);
+                window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
+            }
+        }
     }
 
     /// A numeric field: the value is dragged (click, hold and
     /// move right or left; Shift fine step, Ctrl coarse step);
     /// a click without dragging, or a double click, opens the text edit.
     fn number_field(&mut self, key: String, input: &Entity<InputState>, axis: Option<(String, Hsla)>, cx: &mut Context<Self>) -> AnyElement {
+        if !self.field_order.contains(&key) {
+            self.field_order.push(key.clone());
+        }
         if self.editing.as_deref() == Some(key.as_str()) {
-            return editing_box(input, axis).into_any_element();
+            let (panel, edit_key) = (cx.entity().downgrade(), key.clone());
+            return number_box::editing_keys(editing_box(input, axis), move |edit, window, cx| {
+                let _ = panel.update(cx, |this, cx| this.edit_key(&edit_key, edit, window, cx));
+            })
+            .into_any_element();
         }
         let Some(binding) = self.bindings.get(&key).cloned() else {
             return editing_box(input, axis).into_any_element();
@@ -431,16 +526,9 @@ impl DetailsPanel {
                 };
                 Session::global(cx).update(cx, |session, cx| session.edit_field(edit, cx));
             }
-        } else if let Some((input, _)) = self.inputs.get(&scrub.key) {
+        } else {
             // Click without dragging: text edit, with everything selected.
-            let input = input.clone();
-            self.editing = Some(scrub.key.clone());
-            input.update(cx, |input, cx| input.focus(window, cx));
-            // The box receives the actions only after its first draw: before that,
-            // what is typed would be appended to the old number.
-            window.on_next_frame(|window, _| {
-                window.on_next_frame(|window, cx| window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx));
-            });
+            self.open_editing(&scrub.key, window, cx);
         }
         cx.notify();
     }
@@ -1091,8 +1179,32 @@ fn row_label(label: &str, depth: usize) -> Div {
     ui::property_label(ui::pretty_name(label), depth)
 }
 
+/// The other components a typed expression can name (`x*2` in the Y field),
+/// with the values shown in the panel.
+fn expression_vars(slot: &Slot) -> Vec<(&'static str, f64)> {
+    const AXES: [&str; 4] = ["x", "y", "z", "w"];
+    match slot {
+        Slot::VectorAxis { values, .. } => AXES.into_iter().zip(values.iter().copied()).collect(),
+        Slot::Euler(_, euler, _) => AXES.into_iter().zip(euler.iter().copied()).collect(),
+        Slot::ScriptVector(_, _, values) => AXES.into_iter().zip(values.iter().copied()).collect(),
+        Slot::ScriptColor(_, _, values) => ["r", "g", "b", "a"].into_iter().zip(values.iter().copied()).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// How much an arrow key changes a field: a degree, a unit, a hundredth of
+/// the range, a tenth for the rest (a colour channel a hundredth).
+fn arrow_step(slot: &Slot) -> f64 {
+    match slot {
+        Slot::Euler(..) | Slot::Radians(_) | Slot::Int | Slot::ScriptNumber { integer: true, .. } => 1.,
+        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => ((max - min) / 100.).max(1e-4),
+        Slot::ColorChannel(_) | Slot::ScriptColor(..) => 0.01,
+        _ => 0.1,
+    }
+}
+
 /// The numeric field open for typing.
-fn editing_box(input: &Entity<InputState>, axis: Option<(String, Hsla)>) -> impl IntoElement {
+fn editing_box(input: &Entity<InputState>, axis: Option<(String, Hsla)>) -> Div {
     let mut field = crate::material::fields::text_box(input);
     if let Some((letter, color)) = axis {
         field = field.prefix(div().text_xs().text_color(color).child(letter));
@@ -1116,6 +1228,7 @@ impl Render for DetailsPanel {
             self.search = None;
             self.inputs_window = Some(window_id);
         }
+        self.field_order.clear();
         let search = self.search_input(window, cx);
         if let Some(text) = self.pending_search.take() {
             search.update(cx, |input, cx| input.set_value(text, window, cx));

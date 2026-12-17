@@ -70,6 +70,7 @@ mod thumbnail_view;
 mod thumbnails;
 mod toasts;
 mod number_box;
+mod number_expr;
 mod ui;
 mod ui_editor;
 mod undo;
