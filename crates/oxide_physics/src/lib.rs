@@ -33,7 +33,7 @@ use oxide_protocol::{PhysicsDebugDraw, methods};
 use oxide_remote::{OxideRemotePlugin, internal_error, parse_params};
 use serde_json::Value;
 
-pub use character::{CharacterController, CharacterInput, CharacterState, CharacterSystems};
+pub use character::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, CharacterSystems};
 pub use components::{
     Collider, CollisionLayers, Damping, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,
