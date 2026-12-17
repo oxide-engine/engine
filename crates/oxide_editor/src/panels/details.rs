@@ -102,6 +102,9 @@ pub struct DetailsPanel {
     searching: bool,
     /// Search text set from outside (control API), applied at the next draw.
     pending_search: Option<String>,
+    /// Asked by the control API: open the Add Component list with this
+    /// search (`Some`), or close it (`None`).
+    pending_add_popup: Option<Option<String>>,
     /// The drawn component has many groups (Render Settings): they start closed.
     fold_top_groups: bool,
     /// The fields of the entity driven by Live patches, with their values.
@@ -161,6 +164,7 @@ impl DetailsPanel {
             search: None,
             searching: false,
             pending_search: None,
+            pending_add_popup: None,
             fold_top_groups: false,
             live: live::LiveBindings::default(),
         }
@@ -555,7 +559,7 @@ impl DetailsPanel {
                     let value = option.clone();
                     row = row.child(ui::tool_button(
                         SharedString::from(key(&format!("choice-{option}"))),
-                        option.clone(),
+                        ui::pretty_name(option),
                         option == selected,
                         cx.listener(move |this, _, _, cx| this.write(entity, &component, &field, json!(value), cx)),
                     ));
@@ -886,6 +890,14 @@ impl Render for DetailsPanel {
         if let Some(text) = self.pending_search.take() {
             search.update(cx, |input, cx| input.set_value(text, window, cx));
         }
+        if let Some(wanted) = self.pending_add_popup.take() {
+            if wanted.is_some() != self.add_popup.is_some() {
+                self.toggle_add_popup(window, cx);
+            }
+            if let (Some(text), Some((input, _))) = (wanted, &self.add_popup) {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+            }
+        }
         let query = search.read(cx).value().trim().to_lowercase();
         self.searching = !query.is_empty();
         let session = Session::global(cx);
@@ -1210,6 +1222,17 @@ impl DetailsPanel {
             section = section.child(self.render_field(entity, component, &field, 0, window, cx));
         }
         Some(section.into_any_element())
+    }
+
+    /// Opens (with a search) or closes the Add Component list of the main
+    /// Details panel (control API).
+    pub fn set_add_popup(search: Option<String>, cx: &mut gpui::App) {
+        let details = cx.global::<super::Panels>().details.clone();
+        details.update(cx, |details, cx| {
+            details.pending_add_popup = Some(search);
+            cx.notify();
+        });
+        cx.refresh_windows();
     }
 
     /// Sets the quick search of the main Details panel (control API).

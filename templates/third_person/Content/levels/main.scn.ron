@@ -62,9 +62,9 @@
             drag_sensitivity: 0.3,
             zoom_step: 0.1,
             smoothing: 10.0,
-            use_bounds: false,
-            bounds_min: (-50.0, -50.0),
-            bounds_max: (50.0, 50.0),
+            use_bounds: true,
+            bounds_min: (-20.0, -20.0),
+            bounds_max: (20.0, 20.0),
             fov_degrees: 40.0,
           ),
           point_and_click: (
@@ -761,7 +761,7 @@
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
         ),
-        "oxide_physics::components::RigidBody": Static,
+        "oxide_physics::components::RigidBody": Kinematic,
         "oxide_render::materials::ShaderMaterial": (
           shader: "shaders/pulse.wesl",
           base_color: Srgba((

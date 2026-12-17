@@ -176,6 +176,9 @@ pub mod methods {
     /// `{ "text" }`: the quick search of the Details panel (components and
     /// rows whose name contains it).
     pub const DETAILS_SEARCH: &str = "details.search";
+    /// `{ "open"?: bool, "search"?: string }`: opens (by default) or closes
+    /// the Add Component list of the Details panel, with a search.
+    pub const DETAILS_ADD_COMPONENT: &str = "details.add_component";
     /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
     pub const VIEWPORT_SNAP: &str = "viewport.snap";
     /// `{ "mode": "lit" | "unlit" | "wireframe" | id of a visualizer }`, for
@@ -1003,6 +1006,7 @@ pub mod methods {
         (COMPONENT_TYPES, r#"{ "filter"?: string }"#),
         (OUTLINER_FILTER, r#"{ "text": string }"#),
         (DETAILS_SEARCH, r#"{ "text": string }"#),
+        (DETAILS_ADD_COMPONENT, r#"{ "open"?: bool, "search"?: string }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),

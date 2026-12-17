@@ -694,6 +694,12 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .collect();
             done(json!(types))
         }
+        methods::DETAILS_ADD_COMPONENT => {
+            let open = params.get("open").and_then(Value::as_bool).unwrap_or(true);
+            let search = params.get("search").and_then(Value::as_str).unwrap_or("").to_owned();
+            crate::panels::DetailsPanel::set_add_popup(open.then(|| search.clone()), cx);
+            done(json!({ "open": open, "search": search }))
+        }
         methods::DETAILS_SEARCH => {
             let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
             crate::panels::DetailsPanel::set_search(text.clone(), cx);

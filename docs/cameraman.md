@@ -39,7 +39,7 @@ The camera hangs at the end of an arm that starts at the **pivot**: the target's
 
 The camera looks at a **focus** point on the ground from above. `zoom` goes from 0 (close) to 1 (far) and drives both the distance (`min_distance`…`max_distance`) and the tilt (`near_pitch_degrees`…`far_pitch_degrees`): close it looks more across the ground, far more straight down, as in strategy games.
 
-- **Follow or free**: with `follow_target` on the focus is the target (the character is still moved by WASD in Top Down; in Point and Click by clicks). With it off the camera is free (RTS): WASD and the arrows pan, and so does the mouse at the edges of the window (`edge_scroll`, `edge_size` as a fraction of the window). The focus is `focus` (live).
+- **Follow or free**: with `follow_target` on the focus is the target (the character is still moved by WASD in Top Down; in Point and Click by clicks). With it off the camera is free (RTS): WASD and the arrows pan, and so does the mouse at the edges of the window (`edge_scroll`, `edge_size` as a fraction of the window). The focus is `focus` (live); turning `follow_target` off during play leaves the view where it is.
 - **Speeds**: `pan_speed` is in metres per second at 20 m of distance and grows with the distance, so the picture slides at the same pace at every zoom. `rotate_speed_degrees` for Q/E, `drag_sensitivity` (degrees per pixel) while the middle mouse is held, `zoom_step` per wheel step, `smoothing` (1/s) for the focus, the zoom and the yaw.
 - **Bounds**: with `use_bounds` the focus stays within `bounds_min`…`bounds_max` (X and Y of the world).
 - `yaw_degrees` (live) and `fov_degrees`.
@@ -85,7 +85,7 @@ Constants in `oxide_protocol::gameplay::methods`, parameters in the same module.
 | `oxide.camera.state` | none | for each Cameraman: `entity`, `mode`, `target`, `blending` (0..1 or null), `position`, `rotation`, `fov_degrees`, `arm_length` (after collision), `destination` |
 | `oxide.camera.mode` | `{"mode": "third_person" \| "top_down" \| "point_and_click", "seconds"?, "camera"?}` | `{"queued": true}` |
 | `oxide.camera.target` | `{"entity"?: bits, "name"?: "Player", "camera"?}`; neither: back to the player | `{"queued": true}` |
-| `oxide.camera.click` | `{"screen": [x, y]}` (pixels in the game window, as a mouse click) or `{"point": [x, y, z]}` (a destination), `"camera"?` | `{"queued": true}`; the destination shows in `oxide.camera.state` |
+| `oxide.camera.click` | `{"screen": [x, y]}` (logical pixels of the game window from its top left, as a mouse click) or `{"point": [x, y, z]}` (a destination), `"camera"?` | `{"queued": true}`; the destination shows in `oxide.camera.state` |
 
 ```powershell
 oxide editor game.brp '{"method": "oxide.camera.mode", "params": {"mode": "top_down", "seconds": 1.0}}'

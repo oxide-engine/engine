@@ -363,6 +363,8 @@ pub struct CameramanRig {
     focus: Option<Vec3>,
     zoom: Option<f32>,
     yaw: Option<f32>,
+    /// `follow_target` in the last frame.
+    followed: Option<bool>,
     pose: Option<Pose>,
     clicks: Vec<Vec2>,
     goto: Option<Vec3>,
@@ -839,6 +841,16 @@ fn place_cameras(
         }
         rig.applied = Some(key);
         rig.next_blend_seconds = None;
+        // Following turned off: the free camera starts where it was looking.
+        let follows = cameraman.top_down.follow_target;
+        if rig.followed == Some(true)
+            && !follows
+            && cameraman.mode.is_top_down()
+            && let Some(focus) = rig.focus
+        {
+            cameraman.top_down.focus = focus;
+        }
+        rig.followed = Some(follows);
 
         let desired = match cameraman.mode {
             CameraMode::ThirdPerson => match target_position {
@@ -1361,6 +1373,22 @@ mod tests {
         let distance = top_down_distance(&TopDownView::default(), 0.4);
         let expected = 18.0 * distance / 20.0 * 0.5;
         assert!((focus.x - expected).abs() < 0.5 && focus.y.abs() < 1e-3, "{focus} vs {expected}");
+    }
+
+    #[test]
+    fn turning_follow_off_keeps_the_view() {
+        let mut app = game();
+        player(&mut app);
+        let view = TopDownView { focus: Vec3::new(30.0, 30.0, 0.0), ..default() };
+        let camera = app.world_mut().spawn(Cameraman { mode: CameraMode::TopDown, top_down: view, ..default() }).id();
+        steps(&mut app, 5);
+        let before = app.world().get::<Transform>(camera).unwrap().translation;
+        app.world_mut().get_mut::<Cameraman>(camera).unwrap().top_down.follow_target = false;
+        steps(&mut app, 5);
+        let after = app.world().get::<Transform>(camera).unwrap().translation;
+        assert!(before.distance(after) < 0.05, "{before} -> {after}");
+        let focus = app.world().get::<Cameraman>(camera).unwrap().top_down.focus;
+        assert!(ground(focus).length() < 0.05, "the free focus starts on the player: {focus}");
     }
 
     #[test]
