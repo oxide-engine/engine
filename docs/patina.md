@@ -202,6 +202,12 @@ menu from that list.
   corridor, emissive panel and 9 Megascans copied from `A:\FabLibraryCache`
   (cliffs, rocks, container, vegetation). `--bench` does a fixed camera
   loop; `--camera x,y,z,tx,ty,tz` chooses the framing.
+- The Showcase template (`oxide new --template showcase`): `levels/patina.scn.ron`
+  is the same Cornell box, corridor, emissive panel, glossy floor and chrome
+  sphere as `patina_test`, without the Megascans (their licence keeps them out
+  of the repository), plus coloured cubes around the emissive panel. It is the
+  scene to show and to keep working as Patina changes; `patina_test` stays the
+  bench.
 
 ## F0 — Foundations (done)
 

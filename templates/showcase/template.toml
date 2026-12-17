@@ -1,0 +1,9 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
+# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "showcase"
+name = "Showcase"
+description = "What the renderer can do: global illumination with Patina in a Cornell box, a bounce-lit corridor and coloured cubes, and virtual geometry with Facet in a field of over 20 million triangles."
+order = 50
+preview = "preview.webp"
+start_level = "levels/patina.scn.ron"

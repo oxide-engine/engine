@@ -1,0 +1,1282 @@
+(
+  resources: {},
+  entities: {
+    4294966000: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 1.7777778,
+          near: 0.1,
+          far: 2000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.0, 2.0, 3.2),
+          rotation: (0.451033, 0.507206, 0.548783, 0.488005),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::patina::settings::Patina": (
+          max_trace_distance: 200.0,
+          scene_detail: 1.0,
+          scene_lighting_update_speed: 1.0,
+          quality: High,
+        ),
+        "{{name}}::fly_camera::FlyCamera": (
+          speed: 4.0,
+          fast_speed: 14.0,
+          sensitivity: 0.003,
+        ),
+      },
+    ),
+    4294966001: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::sky::Sky": (
+          time_of_day: 17.0,
+          day_length_minutes: 0.0,
+          latitude: 28.0,
+          day_of_year: 172.0,
+          north: 0.0,
+          sun_illuminance: 100000.0,
+          weather: Clear,
+          weather_transition: 10.0,
+          auto_exposure: true,
+        ),
+      },
+    ),
+    4294966002: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": (
+          bounds: [
+            10.0,
+            24.66212,
+            60.82202,
+            149.99998,
+          ],
+          overlap_proportion: 0.2,
+          minimum_distance: 0.1,
+        ),
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 100000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.236257, -0.005613, -0.02308, 0.9714),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966003: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ground",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (400.0, 400.0, 0.02),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.33,
+          green: 0.3,
+          blue: 0.26,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Plane(
+          size: (400.0, 400.0),
+        ),
+      },
+    ),
+    4294966004: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-0.285723, -26.641366, 0.0),
+          rotation: (-0.009009, 0.001802, 0.994142, 0.107692),
+          scale: (2.278737, 2.278737, 2.278737),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966005: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.892038, -17.928548, 0.0),
+          rotation: (0.046263, -0.009353, 0.60412, -0.795495),
+          scale: (1.807812, 1.807812, 1.807812),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966006: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-2.455977, -7.142133, 0.0),
+          rotation: (0.043604, 0.054782, 0.133304, 0.988599),
+          scale: (1.909502, 1.909502, 1.909502),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966007: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.923535, 0.693376, 0.0),
+          rotation: (0.005138, -0.045916, 0.046922, 0.997829),
+          scale: (1.051991, 1.051991, 1.051991),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966008: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.85875, 7.451658, 0.0),
+          rotation: (-0.036324, -0.00213, 0.992905, 0.113208),
+          scale: (0.848132, 0.848132, 0.848132),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966009: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.114745, 18.84175, 0.0),
+          rotation: (0.022451, 0.007449, 0.872279, -0.488437),
+          scale: (1.599637, 1.599637, 1.599637),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966010: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 7",
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.985937, 29.97415, 0.0),
+          rotation: (0.034226, 0.001832, 0.793554, -0.607533),
+          scale: (2.144345, 2.144345, 2.144345),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966011: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 8",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-11.26576, -28.778659, 0.0),
+          rotation: (0.022468, 0.030866, 0.950617, 0.308008),
+          scale: (2.026061, 2.026061, 2.026061),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966012: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 9",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-7.251746, -15.116141, 0.0),
+          rotation: (0.035883, 0.023811, 0.611531, 0.790048),
+          scale: (0.800872, 0.800872, 0.800872),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966013: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 10",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-7.117846, -8.815454, 0.0),
+          rotation: (0.010599, 0.036307, 0.918054, -0.394647),
+          scale: (0.916861, 0.916861, 0.916861),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966014: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 11",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.477135, -0.204486, 0.0),
+          rotation: (0.047257, -0.008316, 0.687458, -0.724637),
+          scale: (2.342522, 2.342522, 2.342522),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966015: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 12",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-12.393722, 7.15936, 0.0),
+          rotation: (0.008183, -0.001381, 0.529607, 0.848203),
+          scale: (2.075234, 2.075234, 2.075234),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966016: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 13",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-11.855894, 20.191365, 0.0),
+          rotation: (0.024977, -0.032506, 0.898894, -0.436244),
+          scale: (1.009547, 1.009547, 1.009547),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966017: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 14",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-11.722806, 26.41877, 0.0),
+          rotation: (-0.006621, -0.044708, 0.579163, -0.813958),
+          scale: (2.353486, 2.353486, 2.353486),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966018: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 15",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-21.735739, -26.034352, 0.0),
+          rotation: (-0.028166, -0.059761, 0.901307, -0.428114),
+          scale: (2.167003, 2.167003, 2.167003),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966019: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 16",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-21.72054, -17.850335, 0.0),
+          rotation: (0.02745, -0.041157, 0.858502, 0.510418),
+          scale: (2.036304, 2.036304, 2.036304),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966020: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 17",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-22.459297, -6.903591, 0.0),
+          rotation: (0.008857, -0.011227, 0.949685, -0.312881),
+          scale: (1.188821, 1.188821, 1.188821),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966021: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 18",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-17.245192, 1.502347, 0.0),
+          rotation: (0.045046, 0.019544, 0.405552, -0.912752),
+          scale: (1.719314, 1.719314, 1.719314),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966022: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 19",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-17.549458, 12.506812, 0.0),
+          rotation: (-0.00516, 0.052198, 0.561748, 0.825644),
+          scale: (1.199198, 1.199198, 1.199198),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966023: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 20",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-21.820461, 22.300815, 0.0),
+          rotation: (0.041924, 0.005466, 0.946611, -0.319595),
+          scale: (2.211504, 2.211504, 2.211504),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966024: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 21",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-22.767821, 31.376089, 0.0),
+          rotation: (-0.011879, -0.040665, 0.800275, -0.598134),
+          scale: (1.181452, 1.181452, 1.181452),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966025: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 22",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-29.421202, -25.839388, 0.0),
+          rotation: (0.050671, -0.016604, 0.76789, -0.638359),
+          scale: (1.080693, 1.080693, 1.080693),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966026: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 23",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-29.643802, -13.485601, 0.0),
+          rotation: (0.051686, 0.013947, 0.768984, 0.637023),
+          scale: (1.782885, 1.782885, 1.782885),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966027: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 24",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-32.900551, -7.984836, 0.0),
+          rotation: (-0.030691, -0.019884, 0.189118, 0.981273),
+          scale: (1.513129, 1.513129, 1.513129),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966028: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 25",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-29.566983, 0.189471, 0.0),
+          rotation: (-0.05288, 0.001437, 0.334708, -0.940836),
+          scale: (1.379432, 1.379432, 1.379432),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966029: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 26",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-28.85267, 11.906642, 0.0),
+          rotation: (-0.054829, 0.037084, 0.10759, 0.991989),
+          scale: (1.024555, 1.024555, 1.024555),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966030: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 27",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-28.79418, 23.176626, 0.0),
+          rotation: (-0.021188, -0.011706, 0.909618, -0.414741),
+          scale: (0.834015, 0.834015, 0.834015),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966031: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 28",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-31.086573, 32.396146, 0.0),
+          rotation: (-0.045023, 0.018491, 0.98821, -0.145165),
+          scale: (0.920421, 0.920421, 0.920421),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966032: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 29",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-38.577471, -22.577856, 0.0),
+          rotation: (0.009848, -0.022791, 0.264074, -0.964183),
+          scale: (2.069227, 2.069227, 2.069227),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966033: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 30",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-37.594984, -12.573392, 0.0),
+          rotation: (-0.034766, 0.017245, 0.610895, -0.79076),
+          scale: (1.467445, 1.467445, 1.467445),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966034: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 31",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-39.250237, -6.505999, 0.0),
+          rotation: (0.000999, -0.046288, 0.941285, -0.334422),
+          scale: (1.732286, 1.732286, 1.732286),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966035: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 32",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-37.040067, 5.478751, 0.0),
+          rotation: (0.00049, 0.026023, 0.938959, 0.343044),
+          scale: (1.965131, 1.965131, 1.965131),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966036: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 33",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-40.356865, 14.23022, 0.0),
+          rotation: (0.027339, -0.042275, 0.706113, -0.706307),
+          scale: (0.934052, 0.934052, 0.934052),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966037: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 34",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-40.114259, 19.58133, 0.0),
+          rotation: (-0.043908, 0.012359, 0.998926, 0.008101),
+          scale: (1.917335, 1.917335, 1.917335),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966038: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 35",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-41.465019, 27.267843, 0.0),
+          rotation: (0.045823, -0.00802, 0.84596, -0.531214),
+          scale: (1.281652, 1.281652, 1.281652),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966039: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 36",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-47.56567, -22.04006, 0.0),
+          rotation: (0.011284, -0.022418, 0.33382, -0.942303),
+          scale: (1.507092, 1.507092, 1.507092),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966040: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 37",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-51.808965, -14.414628, 0.0),
+          rotation: (-0.035152, 0.022256, 0.266466, -0.962946),
+          scale: (2.089581, 2.089581, 2.089581),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966041: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 38",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-49.501357, -6.101079, 0.0),
+          rotation: (-0.036093, 0.035673, 0.998663, 0.009796),
+          scale: (1.017882, 1.017882, 1.017882),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966042: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 39",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-48.732693, 6.700001, 0.0),
+          rotation: (0.007474, -0.022914, 0.506642, 0.86182),
+          scale: (1.242874, 1.242874, 1.242874),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966043: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 40",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-51.715518, 12.483909, 0.0),
+          rotation: (-0.035863, -0.018634, 0.998985, 0.01991),
+          scale: (1.801174, 1.801174, 1.801174),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966044: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 41",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-47.107781, 21.714864, 0.0),
+          rotation: (0.043533, -0.043876, 0.096701, 0.993393),
+          scale: (0.919487, 0.919487, 0.919487),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966045: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 42",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-48.748214, 31.423492, 0.0),
+          rotation: (0.063083, -0.000446, 0.606407, -0.792648),
+          scale: (1.294449, 1.294449, 1.294449),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966046: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 43",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-60.271006, -25.051641, 0.0),
+          rotation: (0.004575, -0.060296, 0.678658, 0.731961),
+          scale: (2.127469, 2.127469, 2.127469),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966047: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 44",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-59.224918, -13.521115, 0.0),
+          rotation: (-0.057434, 0.005957, 0.881504, -0.468633),
+          scale: (1.807943, 1.807943, 1.807943),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966048: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 45",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-58.893044, -6.003951, 0.0),
+          rotation: (-0.041803, -0.029722, 0.531763, 0.845339),
+          scale: (1.560228, 1.560228, 1.560228),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966049: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 46",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-58.714974, 2.874593, 0.0),
+          rotation: (0.007733, 0.019278, 0.88468, 0.465736),
+          scale: (1.235768, 1.235768, 1.235768),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966050: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 47",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-59.313314, 15.337241, 0.0),
+          rotation: (-0.007475, 0.060112, 0.608441, -0.791284),
+          scale: (1.429626, 1.429626, 1.429626),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966051: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 48",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-57.404377, 24.134263, 0.0),
+          rotation: (-0.040548, 0.019237, 0.98845, 0.144748),
+          scale: (1.007856, 1.007856, 1.007856),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966052: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 49",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-60.739183, 32.212884, 0.0),
+          rotation: (-0.035082, 0.030764, 0.595464, -0.802026),
+          scale: (2.206913, 2.206913, 2.206913),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966053: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 50",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-69.092065, -23.170634, 0.0),
+          rotation: (-0.024787, -0.011169, 0.539724, -0.841403),
+          scale: (1.955097, 1.955097, 1.955097),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966054: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 51",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-71.720221, -10.000098, 0.0),
+          rotation: (-0.006022, -0.030094, 0.070919, -0.99701),
+          scale: (2.368789, 2.368789, 2.368789),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966055: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 52",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-71.077632, -0.940062, 0.0),
+          rotation: (-0.014516, -0.041656, 0.888126, 0.457478),
+          scale: (2.169254, 2.169254, 2.169254),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966056: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 53",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-69.698188, 7.209401, 0.0),
+          rotation: (0.036271, -0.042548, 0.087525, 0.994592),
+          scale: (1.579916, 1.579916, 1.579916),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966057: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 54",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-68.200841, 12.637378, 0.0),
+          rotation: (0.052286, 0.005646, 0.616148, -0.785873),
+          scale: (1.336007, 1.336007, 1.336007),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966058: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 55",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-69.90085, 24.941398, 0.0),
+          rotation: (-0.025509, 0.03908, 0.827307, -0.559809),
+          scale: (2.143962, 2.143962, 2.143962),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966059: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 56",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-67.305074, 30.116141, 0.0),
+          rotation: (-0.022035, -0.023893, 0.996011, -0.083099),
+          scale: (1.154263, 1.154263, 1.154263),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966060: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 57",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-79.166773, -20.463304, 0.0),
+          rotation: (0.015909, -0.017038, 0.981991, -0.187482),
+          scale: (2.149797, 2.149797, 2.149797),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966061: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 58",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-77.928437, -9.19685, 0.0),
+          rotation: (-0.044889, 0.019895, 0.451174, -0.891084),
+          scale: (1.133183, 1.133183, 1.133183),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966062: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 59",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-79.562066, -4.394197, 0.0),
+          rotation: (0.049318, 0.011498, 0.998673, -0.009414),
+          scale: (1.657446, 1.657446, 1.657446),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966063: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 60",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-77.183571, 6.496107, 0.0),
+          rotation: (-0.00479, 0.004613, 0.585058, -0.810964),
+          scale: (1.440934, 1.440934, 1.440934),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966064: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 61",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-78.854079, 12.795401, 0.0),
+          rotation: (-0.029876, 0.057883, 0.962053, 0.264974),
+          scale: (1.661945, 1.661945, 1.661945),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966065: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 62",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-81.384717, 24.238969, 0.0),
+          rotation: (-0.034173, 0.040982, 0.977264, 0.205203),
+          scale: (1.003148, 1.003148, 1.003148),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966066: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 63",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-80.140804, 32.303288, 0.0),
+          rotation: (0.020024, 0.055497, 0.931191, -0.359727),
+          scale: (1.106323, 1.106323, 1.106323),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966067: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 64",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-88.324267, -22.663284, 0.0),
+          rotation: (0.026997, -0.001255, 0.654314, 0.75574),
+          scale: (1.110571, 1.110571, 1.110571),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966068: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 65",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-90.867917, -10.081402, 0.0),
+          rotation: (0.02538, -0.030276, 0.747696, -0.662865),
+          scale: (0.967817, 0.967817, 0.967817),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 66",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-91.496678, -3.613627, 0.0),
+          rotation: (0.006322, -0.014545, 0.980239, 0.19718),
+          scale: (1.648563, 1.648563, 1.648563),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966070: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 67",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-89.823914, 5.158371, 0.0),
+          rotation: (-0.008655, 0.01204, 0.915987, -0.400933),
+          scale: (1.126826, 1.126826, 1.126826),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966071: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 68",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-87.892451, 16.870267, 0.0),
+          rotation: (-0.002935, 0.041019, 0.667599, 0.743385),
+          scale: (2.170823, 2.170823, 2.170823),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966072: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 69",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-87.583935, 24.095243, 0.0),
+          rotation: (0.016081, -0.057695, 0.241324, -0.968595),
+          scale: (1.303981, 1.303981, 1.303981),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966073: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 70",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-87.67475, 32.003593, 0.0),
+          rotation: (0.048369, 0.008498, 0.755572, -0.653222),
+          scale: (1.182956, 1.182956, 1.182956),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966074: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 71",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-98.006989, -19.470216, 0.0),
+          rotation: (-0.01687, 0.013969, 0.385319, 0.922524),
+          scale: (2.063897, 2.063897, 2.063897),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966075: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 72",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-102.893448, -11.794396, 0.0),
+          rotation: (-0.036049, 0.052131, 0.276191, -0.959011),
+          scale: (1.891813, 1.891813, 1.891813),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966076: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 73",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-99.965914, 0.548927, 0.0),
+          rotation: (0.055419, -0.0024, 0.832536, -0.551187),
+          scale: (1.604457, 1.604457, 1.604457),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966077: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 74",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-102.36296, 5.224615, 0.0),
+          rotation: (0.036628, 0.008909, 0.998218, -0.046256),
+          scale: (1.682674, 1.682674, 1.682674),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966078: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 75",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-101.892782, 15.223484, 0.0),
+          rotation: (-0.043339, 0.043671, 0.032299, -0.997583),
+          scale: (2.144343, 2.144343, 2.144343),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966079: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 76",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-102.62833, 28.70897, 0.0),
+          rotation: (0.015732, -0.009659, 0.673501, -0.738956),
+          scale: (1.539313, 1.539313, 1.539313),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966080: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Boulder 77",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-99.908277, 34.580487, 0.0),
+          rotation: (0.019519, 0.036879, 0.042323, 0.998232),
+          scale: (1.761488, 1.761488, 1.761488),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966081: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-151.381471, -100.0, -2.0),
+          rotation: (0.0, 0.0, 0.730399, -0.683021),
+          scale: (13.450153, 13.450153, 14.830826),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966082: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-160.0477, -60.0, -2.0),
+          rotation: (0.0, 0.0, 0.999222, -0.039451),
+          scale: (13.561007, 13.561007, 12.309446),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966083: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-140.948815, -20.0, -2.0),
+          rotation: (0.0, 0.0, 0.800304, -0.599595),
+          scale: (19.14548, 19.14548, 25.470494),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966084: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-152.864703, 20.0, -2.0),
+          rotation: (0.0, 0.0, 0.951439, -0.307837),
+          scale: (17.035091, 17.035091, 19.626883),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966085: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 5",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-140.855358, 60.0, -2.0),
+          rotation: (0.0, 0.0, 0.725225, 0.688512),
+          scale: (19.861442, 19.861442, 26.925154),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+    4294966086: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Cliff 6",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-141.660361, 100.0, -2.0),
+          rotation: (0.0, 0.0, 0.549963, -0.835189),
+          scale: (17.955479, 17.955479, 19.801632),
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "models/rock.glb",
+        ),
+      },
+    ),
+  },
+)

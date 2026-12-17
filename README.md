@@ -100,7 +100,7 @@ From the Project Browser, or from the command line:
 cargo run --release -p oxide_cli -- new C:\OxideProjects\MyGame --template third_person
 ```
 
-`oxide new` creates the game crate from a template, plus `<Name>.oxideprj` and a `Content/` folder with the template's level. The templates are `blank` (the default), `first_person`, `third_person`, `landscape` and `live`; `oxide templates` lists them. To open the project directly:
+`oxide new` creates the game crate from a template, plus `<Name>.oxideprj` and a `Content/` folder with the template's level. The templates are `blank` (the default), `first_person`, `third_person`, `landscape`, `live` and `showcase` (Patina and Facet levels); `oxide templates` lists them. To open the project directly:
 
 ```powershell
 .\target\debug\oxide_editor.exe --project C:\OxideProjects\MyGame
