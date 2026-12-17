@@ -40,6 +40,17 @@ pub mod methods {
     /// Parameters: [`super::AiDefinition`]. Registers (or replaces) a tree
     /// or a machine written in RON.
     pub const AI_DEFINE: &str = "oxide.ai.define";
+    /// No parameters. Every Cameraman: mode, target, blend, pose,
+    /// point-and-click destination.
+    pub const CAMERA_STATE: &str = "oxide.camera.state";
+    /// Parameters: [`super::CameraModeParams`]. Moves a Cameraman to another
+    /// mode with a smooth transition.
+    pub const CAMERA_MODE: &str = "oxide.camera.mode";
+    /// Parameters: [`super::CameraTargetParams`]. What a Cameraman follows.
+    pub const CAMERA_TARGET: &str = "oxide.camera.target";
+    /// Parameters: [`super::CameraClickParams`]. A point-and-click
+    /// destination, as a click in the game window or as a point.
+    pub const CAMERA_CLICK: &str = "oxide.camera.click";
 }
 
 /// Command of the game flow.
@@ -129,4 +140,48 @@ pub struct AiDefinition {
     #[serde(default)]
     pub name: String,
     pub ron: String,
+}
+
+/// The views of a Cameraman.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraModeName {
+    ThirdPerson,
+    TopDown,
+    PointAndClick,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct CameraModeParams {
+    pub mode: CameraModeName,
+    /// Length of the transition; without it, the Cameraman's own.
+    #[serde(default)]
+    pub seconds: Option<f32>,
+    /// The camera (bits of the `Entity`); without it, every Cameraman.
+    #[serde(default)]
+    pub camera: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct CameraTargetParams {
+    /// The entity to follow (bits of the `Entity`).
+    #[serde(default)]
+    pub entity: Option<u64>,
+    /// Or its name in the level. Neither: back to the player.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub camera: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct CameraClickParams {
+    /// A click at these pixels of the game window (from the top left).
+    #[serde(default)]
+    pub screen: Option<[f32; 2]>,
+    /// Or straight a destination in the world.
+    #[serde(default)]
+    pub point: Option<[f32; 3]>,
+    #[serde(default)]
+    pub camera: Option<u64>,
 }

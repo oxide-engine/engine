@@ -453,6 +453,8 @@ mod natives {
         #[cfg(feature = "audio")]
         MusicStop(f32),
         Level(String, Quantize),
+        #[cfg(feature = "gameplay")]
+        Camera(oxide_gameplay::cameraman::CameramanCommand),
     }
 
     #[derive(Resource, Clone, Default)]
@@ -507,6 +509,8 @@ mod natives {
             })
         };
         hooks.natives.insert("level".into(), level);
+        #[cfg(feature = "gameplay")]
+        hooks.natives.insert("camera".into(), camera_hook(&requests));
         #[cfg(feature = "audio")]
         {
             let music: NativeHook = {
@@ -621,8 +625,44 @@ mod natives {
         }
     }
 
+    /// `camera.*`: requests to the Cameraman (`docs/cameraman.md`).
+    #[cfg(feature = "gameplay")]
+    fn camera_hook(requests: &NativeRequests) -> NativeHook {
+        use oxide_gameplay::cameraman::{CameraMode, CameramanCommand};
+        let requests = requests.clone();
+        Arc::new(move |name: &str, args: &[Value]| {
+            let command = match name {
+                "camera.mode" => {
+                    let Some(mode) = text(args, 0).and_then(|mode| CameraMode::parse(&mode)) else {
+                        warn!("tarsia: camera.mode wants ThirdPerson, TopDown or PointAndClick");
+                        return Some(Value::Void);
+                    };
+                    let command = CameramanCommand::mode(mode);
+                    match number(args, 1) {
+                        Some(seconds) => command.over(seconds.max(0.0)),
+                        None => command,
+                    }
+                }
+                "camera.follow" => match args.first() {
+                    Some(Value::Entity(bits)) => CameramanCommand::follow(Entity::try_from_bits(*bits)),
+                    _ => CameramanCommand::follow(None),
+                },
+                "camera.follow_named" => CameramanCommand::follow_named(text(args, 0).unwrap_or_default()),
+                "camera.follow_player" => CameramanCommand::follow(None),
+                "camera.move_to" => match args.first() {
+                    Some(Value::Vec3(point)) => CameramanCommand::move_to(Vec3::from_array(*point)),
+                    _ => return Some(Value::Void),
+                },
+                _ => return None,
+            };
+            requests.push(NativeRequest::Camera(command));
+            Some(Value::Void)
+        })
+    }
+
     pub(super) fn apply_native_requests(
         requests: Res<NativeRequests>,
+        #[cfg(feature = "gameplay")] mut cameras: Option<ResMut<Messages<oxide_gameplay::cameraman::CameramanCommand>>>,
         mut levels: Option<ResMut<LevelRequests>>,
         #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
     ) {
@@ -646,6 +686,12 @@ mod natives {
                         levels.open(path, at);
                     }
                 }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::Camera(command) => {
+                    if let Some(cameras) = cameras.as_mut() {
+                        cameras.write(command);
+                    }
+                }
             }
         }
     }
@@ -659,6 +705,29 @@ mod natives {
             let mut world = World::new();
             IntoSystem::into_system(publish_runtime_natives).initialize(&mut world);
             IntoSystem::into_system(apply_native_requests).initialize(&mut world);
+        }
+
+        #[cfg(feature = "gameplay")]
+        #[test]
+        fn camera_natives_become_cameraman_commands() {
+            use oxide_gameplay::cameraman::{CameraMode, CameramanAction, CameramanCommand};
+            let requests = NativeRequests::default();
+            let hook = camera_hook(&requests);
+            let call = |name: &str, args: &[Value]| hook(name, args);
+            assert_eq!(call("camera.mode", &[Value::String("TopDown".into()), Value::Float(1.5)]), Some(Value::Void));
+            assert_eq!(call("camera.follow", &[Value::Entity(Entity::from_raw_u32(7).unwrap().to_bits())]), Some(Value::Void));
+            assert_eq!(call("camera.move_to", &[Value::Vec3([1.0, 2.0, 0.0])]), Some(Value::Void));
+            assert_eq!(call("camera.zoom", &[]), None);
+            let pending: Vec<CameramanCommand> = std::mem::take(&mut *requests.0.lock().unwrap())
+                .into_iter()
+                .filter_map(|request| match request {
+                    NativeRequest::Camera(command) => Some(command),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pending[0], CameramanCommand::mode(CameraMode::TopDown).over(1.5));
+            assert_eq!(pending[1].action, CameramanAction::Follow(Entity::from_raw_u32(7)));
+            assert_eq!(pending[2], CameramanCommand::move_to(Vec3::new(1.0, 2.0, 0.0)));
         }
     }
 }
