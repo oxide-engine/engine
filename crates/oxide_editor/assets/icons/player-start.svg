@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>player-start</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M25 11 C25 7.134 28.134 4 32 4 C35.866 4 39 7.134 39 11 C39 14.866 35.866 18 32 18 C28.134 18 25 14.866 25 11 Z M22 28 C22 23.582 25.582 20 30 20 L34 20 C38.418 20 42 23.582 42 28 L42 34 C42 38.418 38.418 42 34 42 L30 42 C25.582 42 22 38.418 22 34 Z M6 52 C6 48.134 17.641 45 32 45 C46.359 45 58 48.134 58 52 C58 55.866 46.359 59 32 59 C17.641 59 6 55.866 6 52 Z M24 48 L24 56 L40 52 Z" fill="#ffffff"/>
+  </g>
+</svg>

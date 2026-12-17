@@ -23,6 +23,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("camera", include_bytes!("../assets/icons/camera.svg")),
     // The Cameraman camera rig (icons-cameraman.ps1).
     ("cameraman", include_bytes!("../assets/icons/cameraman.svg")),
+    // The viewport (icons-viewport.ps1): the Player Start actor icon and Game View (G).
+    ("player-start", include_bytes!("../assets/icons/player-start.svg")),
+    ("game-view", include_bytes!("../assets/icons/game-view.svg")),
     ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
     ("light-point", include_bytes!("../assets/icons/light-point.svg")),
     ("light-spot", include_bytes!("../assets/icons/light-spot.svg")),

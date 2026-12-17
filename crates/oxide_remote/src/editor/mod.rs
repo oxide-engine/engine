@@ -21,14 +21,16 @@ use serde_json::Value;
 
 mod camera;
 mod gizmo;
+mod icons;
 mod keystrokes;
 mod picking;
 mod play_view;
 mod ready;
 mod view;
 
-pub use camera::EditorCamera;
-pub use gizmo::EditorGizmos;
+pub use camera::{EditorCamera, Gesture, Navigation};
+pub use gizmo::{DuplicateHook, EditorGizmos};
+pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub use picking::SurfaceRaycasts;
 
@@ -70,6 +72,11 @@ pub struct EditorState {
     pub quality: ViewQuality,
     /// Changes made with the gizmo that the editor has not read yet.
     pub pending_edits: Vec<TransformEdit>,
+    /// Copies made by dragging the gizmo with Alt, one list of roots per
+    /// drag, that the editor has not read yet.
+    pub pending_duplicates: Vec<Vec<u64>>,
+    /// A mouse button went down in the viewport since the editor last asked.
+    pub viewport_pressed: bool,
     pub world_revision: u64,
     /// Play-In-Editor in progress.
     pub playing: bool,
@@ -138,21 +145,30 @@ impl Plugin for EditorToolsPlugin {
         }
         app.init_resource::<EditorState>()
             .init_resource::<SurfaceRaycasts>()
-            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin))
+            .init_resource::<Navigation>()
+            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
                 Update,
                 (
                     camera::choose_active_camera,
-                    camera::fly,
-                    (gizmo::interact, picking::click_to_select).chain().after(camera::fly),
+                    note_viewport_press,
+                    camera::navigate,
+                    (gizmo::interact, picking::click_to_select).chain().after(camera::navigate),
                     keystrokes::collect.after(gizmo::interact),
                     drop_dead_selection,
                     track_world_revision,
                 ),
             )
             .add_systems(PostUpdate, (gizmo::draw, gizmo::draw_grid).after(TransformSystems::Propagate));
+    }
+}
+
+/// A press in the viewport is a click outside whatever the editor is typing in.
+fn note_viewport_press(input: Res<EditorInput>, mut state: ResMut<EditorState>) {
+    if !state.viewing_game() && [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.just_pressed(button)) {
+        state.viewport_pressed = true;
     }
 }
 
@@ -254,12 +270,20 @@ fn poll(
     In(_): In<Option<Value>>,
     state: Option<ResMut<EditorState>>,
     time: Res<Time<Virtual>>,
-    mut camera: Query<(&Transform, &mut camera::EditorCamera)>,
+    mut camera: Query<(&Transform, &mut camera::EditorCamera, &Camera, &GlobalTransform)>,
+    places: Query<&GlobalTransform, Without<camera::EditorCamera>>,
     ready: Option<Res<ready::Ready>>,
 ) -> BrpResult {
     let mut state = editor_state(state)?;
     let mut camera = camera.single_mut().ok();
-    let place = state.camera_before_eject.or_else(|| camera.as_ref().map(|(place, _)| **place));
+    let place = state.camera_before_eject.or_else(|| camera.as_ref().map(|(place, ..)| **place));
+    // Where the main selection is in the picture, for the editor's controls next to it.
+    let on_screen = state.primary().filter(|_| !state.viewing_game()).and_then(|primary| {
+        let (_, _, view, view_place) = camera.as_ref()?;
+        let point = places.get(primary).ok()?.translation();
+        let ahead = (point - view_place.translation()).dot(view_place.forward().as_vec3()) > 0.0;
+        ahead.then(|| view.world_to_viewport(view_place, point).ok()).flatten().map(|at| at.to_array())
+    });
     let reply = EditorPoll {
         selection_revision: state.selection_revision,
         selected: state.primary().map(Entity::to_bits),
@@ -279,7 +303,10 @@ fn poll(
             translation: place.translation.to_array(),
             rotation: place.rotation.to_array(),
         }),
-        camera_speed: camera.as_mut().and_then(|(_, camera)| camera.take_changed_speed()),
+        camera_speed: camera.as_mut().and_then(|(_, camera, ..)| camera.take_changed_speed()),
+        duplicated: std::mem::take(&mut state.pending_duplicates),
+        viewport_pressed: std::mem::take(&mut state.viewport_pressed),
+        selected_on_screen: on_screen,
         terrain_edits: std::mem::take(&mut state.terrain_edits),
         ready: ready.is_none_or(|ready| ready.get()),
     };
@@ -342,5 +369,17 @@ pub fn transform_data(transform: &Transform) -> TransformData {
         translation: transform.translation.to_array(),
         rotation: transform.rotation.to_array(),
         scale: transform.scale.to_array(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_valid_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(note_viewport_press).initialize(&mut world);
+        IntoSystem::into_system(picking::click_to_select).initialize(&mut world);
     }
 }
