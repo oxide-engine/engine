@@ -32,6 +32,8 @@ pub struct ViewportPanel {
     /// The camera speed slider: on a logarithmic scale, like the wheel.
     speed_slider: Entity<SliderState>,
     speed_open: bool,
+    /// Intensity and colour of the selected light, next to it.
+    light_controls: super::light_controls::LightControls,
 }
 
 /// The bar always stays on one row: the less room there is, the more it compresses.
@@ -75,6 +77,7 @@ impl ViewportPanel {
         Self {
             speed_slider,
             speed_open: false,
+            light_controls: Default::default(),
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
@@ -135,6 +138,7 @@ impl ViewportPanel {
         let mode = state.gizmo_mode;
         let snap = state.snap;
         let view_mode = state.view_mode;
+        let game_view = state.shows(crate::session::ShowItem::GameView);
         let view_modes = state.view_modes.clone();
         let overview_final = crate::cvars::overview_final(state);
         let stats = state.stats.filter(|_| connected).map(|stats| {
@@ -259,6 +263,18 @@ impl ViewportPanel {
                 this.child(
                     ui::icon_button("overview-final", "overview-final", (density == Density::Full).then(|| tr("Final")), overview_final, |_, _, cx| {
                         crate::cvars::toggle_overview_final(cx)
+                    })
+                    .tooltip(ui::tooltip(tip)),
+                )
+            })
+            // Game View (G): the scene without actor icons and grid, as in Unreal.
+            .when(!playing, |this| {
+                let session = session.clone();
+                let on = game_view;
+                let tip = crate::actions::tip(&tr("Game View: hide actor icons and grid"), "viewport.game_view", cx);
+                this.child(
+                    ui::icon_button("game-view", "game-view", (density == Density::Full).then(|| tr("Game View")), on, move |_, _, cx| {
+                        session.update(cx, |session, cx| session.toggle_game_view(cx));
                     })
                     .tooltip(ui::tooltip(tip)),
                 )
@@ -598,7 +614,9 @@ impl Render for ViewportPanel {
                         .top_0()
                         .left_0()
                         .size_full(),
-                    ),
+                    )
+                    // Over the game: after the canvas, which marks the viewport.
+                    .children(self.light_controls.render(cx).filter(|_| connected && !blocked)),
             )
     }
 }
@@ -631,7 +649,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide colliders, navmesh, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, colliders, navmesh, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {

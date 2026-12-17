@@ -219,6 +219,18 @@ pub struct EditorPoll {
     /// The shaders of what is seen are compiled (or take too long).
     #[serde(default)]
     pub ready: bool,
+    /// Copies made by dragging the gizmo with Alt, one list of roots per
+    /// drag: the editor records each list as one undo step.
+    #[serde(default)]
+    pub duplicated: Vec<Vec<u64>>,
+    /// A mouse button went down in the viewport since the last poll: what
+    /// the editor is typing in keeps its value, as after a click outside it.
+    #[serde(default)]
+    pub viewport_pressed: bool,
+    /// Where the main selected entity is in the viewport (logical pixels
+    /// from the top left), when it is in front of the camera.
+    #[serde(default)]
+    pub selected_on_screen: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

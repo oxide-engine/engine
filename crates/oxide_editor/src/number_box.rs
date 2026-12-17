@@ -116,6 +116,84 @@ pub fn parse(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|value| value.is_finite())
 }
 
+/// What the user typed in a numeric field: a number or an expression
+/// (`2*3+1`, `+=0.5`, `x*2`; see [`crate::number_expr`]). `current` is the
+/// value of the field, `vars` the other components of the same vector.
+pub fn evaluate(text: &str, current: f64, vars: &[(&str, f64)]) -> Option<f64> {
+    crate::number_expr::evaluate(text, current, vars)
+}
+
+/// A key pressed in a numeric field open for typing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EditKey {
+    /// Tab: the value is kept and the next field opens.
+    Next,
+    /// Shift+Tab: the value is kept and the previous field opens.
+    Previous,
+    /// Up (+1) or Down (-1): the value goes one step up or down and is kept.
+    /// Shift makes the step ten times smaller, Ctrl ten times larger.
+    Step(f64),
+    /// Escape: the typing is dropped.
+    Cancel,
+    /// A click outside the field: the value is kept.
+    ClickOutside,
+}
+
+/// The step of the arrow keys: `base`, ten times smaller with Shift, larger with Ctrl.
+pub fn arrow_step(base: f64, modifiers: &Modifiers) -> f64 {
+    base * if modifiers.shift { 0.1 } else { 1. } * if modifiers.control { 10. } else { 1. }
+}
+
+/// The value after an arrow key: `value` moved by `direction * step`, rounded
+/// like a dragged value and kept inside the limits.
+pub fn stepped(value: f64, direction: f64, step: f64, min: Option<f64>, max: Option<f64>, integer: bool) -> f64 {
+    let mut value = value + direction * step;
+    if integer {
+        value = value.round();
+    }
+    if let Some(min) = min {
+        value = value.max(min);
+    }
+    if let Some(max) = max {
+        value = value.min(max);
+    }
+    if value.abs() < 1e6 { (value * 10_000.).round() / 10_000. } else { value.round() }
+}
+
+/// The keys of a numeric field open for typing, as in Unreal: Enter keeps
+/// the value (the text box already does it), Tab and Shift+Tab keep it and
+/// move to the next field, the arrows step it, a click outside keeps it,
+/// Escape drops the typing. `field` wraps the text box.
+pub fn editing_keys(field: Div, on_key: impl Fn(EditKey, &mut Window, &mut App) + 'static) -> Div {
+    use gpui_component::input::{Escape, IndentInline, MoveDown, MoveUp, OutdentInline};
+    let on_key = Rc::new(on_key);
+    let key = |key: EditKey, on_key: &Rc<dyn Fn(EditKey, &mut Window, &mut App)>| {
+        let on_key = on_key.clone();
+        move |window: &mut Window, cx: &mut App| {
+            cx.stop_propagation();
+            on_key(key, window, cx);
+        }
+    };
+    let on_key: Rc<dyn Fn(EditKey, &mut Window, &mut App)> = on_key;
+    let (next, previous, up, down, cancel) = (
+        key(EditKey::Next, &on_key),
+        key(EditKey::Previous, &on_key),
+        key(EditKey::Step(1.), &on_key),
+        key(EditKey::Step(-1.), &on_key),
+        key(EditKey::Cancel, &on_key),
+    );
+    let outside = on_key.clone();
+    field
+        // In the capture phase: before the text box, which would indent or
+        // move the caret.
+        .capture_action(move |_: &IndentInline, window, cx| next(window, cx))
+        .capture_action(move |_: &OutdentInline, window, cx| previous(window, cx))
+        .capture_action(move |_: &MoveUp, window, cx| up(window, cx))
+        .capture_action(move |_: &MoveDown, window, cx| down(window, cx))
+        .capture_action(move |_: &Escape, window, cx| cancel(window, cx))
+        .on_mouse_down_out(move |_, window, cx| outside(EditKey::ClickOutside, window, cx))
+}
+
 /// The field. `on_press` receives the mouse press and the width of the
 /// field in pixels: it is needed so the bar follows the mouse while dragging.
 pub fn number_box(id: impl Into<ElementId>, look: NumberLook, on_press: impl Fn(&MouseDownEvent, f32, &mut Window, &mut App) + 'static) -> Stateful<Div> {

@@ -20,6 +20,7 @@ pub mod details;
 pub mod find_in_project;
 pub mod import_settings;
 pub mod landscape;
+pub mod light_controls;
 pub mod lights;
 pub mod live;
 pub mod outputs;

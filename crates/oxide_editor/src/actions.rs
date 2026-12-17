@@ -91,6 +91,7 @@ actions!(
         GizmoRotate,
         GizmoScale,
         FrameSelected,
+        ToggleGameView,
         ViewLit,
         ViewUnlit,
         ViewWireframe,
@@ -193,6 +194,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
     command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
+    // As in Unreal: the scene as the game shows it, without actor icons and grid.
+    command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
@@ -401,6 +404,7 @@ pub fn init(cx: &mut App) {
         confirm_leaving(Leaving::Level, new_scene, cx)
     });
     cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
+    cx.on_action(move |_: &ToggleGameView, cx| session(cx).update(cx, |session, cx| session.toggle_game_view(cx)));
     cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
