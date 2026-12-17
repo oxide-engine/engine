@@ -8325,6 +8325,7 @@ dependencies = [
  "oxide_axes",
  "oxide_protocol",
  "raw-window-handle",
+ "resvg",
  "serde",
  "serde_json",
  "windows 0.61.3",

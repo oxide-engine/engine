@@ -325,6 +325,24 @@ pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntiti
     Ok(SpawnedEntities { roots, all })
 }
 
+/// Copies entities (with their descendants) under the same parents, as
+/// Duplicate does: the pairs (original, copy) of every entity copied. Used by
+/// Alt + gizmo drag in the editor ([`oxide_remote::editor::DuplicateHook`]).
+pub fn duplicate(world: &mut World, entities: &[Entity]) -> Vec<(Entity, Entity)> {
+    let result = serialize(world, entities).and_then(|group| spawn(world, &SpawnEntities { data: group.data, roots: group.roots, offset: None }));
+    match result {
+        Ok(spawned) => spawned
+            .all
+            .into_iter()
+            .filter_map(|(old, new)| Some((Entity::try_from_bits(old)?, Entity::try_from_bits(new)?)))
+            .collect(),
+        Err(err) => {
+            error!("duplicate: {err}");
+            Vec::new()
+        }
+    }
+}
+
 fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: SpawnEntities = parse_params(params)?;
     json(spawn(world, &request).map_err(internal_error)?)
