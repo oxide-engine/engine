@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>eyedropper</title>
+  <circle cx="47" cy="17" r="10" fill="#ffffff"/>
+  <path d="M42.6 34.1 L46.1 30.6 L33.4 17.9 L29.9 21.4 Z" fill="#ffffff"/>
+  <path d="M38.5 29.5 L34.5 25.5 L11.2 47.2 L16.8 52.8 Z" fill="#ffffff"/>
+  <path d="M11.2 47.2 L16.8 52.8 L7 58 Z" fill="#ffffff"/>
+</svg>

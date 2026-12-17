@@ -1807,6 +1807,16 @@ pub fn parse_override_value(text: &str, template: &Value) -> Option<Value> {
                 None
             }
         }
+        Value::Color(_) => {
+            // "r, g, b, a" (linear), optionally inside `color(...)`; without alpha it is opaque.
+            let inner = s.trim_start_matches("color(").trim_start_matches('(').trim_end_matches(')');
+            let nums: Vec<f32> = inner.split(',').filter_map(|p| p.trim().parse::<f32>().ok()).collect();
+            match nums.as_slice() {
+                [r, g, b] => Some(Value::Color([*r, *g, *b, 1.0])),
+                [r, g, b, a] => Some(Value::Color([*r, *g, *b, *a])),
+                _ => None,
+            }
+        }
         Value::List(_) => {
             if let Ok(vecs) = serde_json::from_str::<Vec<[f32; 3]>>(s) {
                 return Some(Value::List(vecs.into_iter().map(Value::Vec3).collect()));

@@ -222,6 +222,65 @@ impl Document {
         id
     }
 
+    /// Runs a change that may fail as one undo step (nothing is recorded if it fails).
+    fn try_edit<T>(&mut self, label: &str, change: impl FnOnce(&mut MaterialGraph) -> Result<T, String>) -> Result<T, String> {
+        self.checkpoint(label);
+        match change(&mut self.graph) {
+            Ok(value) => {
+                self.refresh();
+                Ok(value)
+            }
+            Err(problem) => {
+                self.undo.pop();
+                Err(problem)
+            }
+        }
+    }
+
+    /// "Convert to Parameter" on a node (see [`super::promote`]); the
+    /// parameter node ends up selected.
+    pub fn convert_to_parameter(&mut self, id: NodeId) -> Result<NodeId, String> {
+        let parameter = self.try_edit("Convert to Parameter", |graph| super::promote::to_parameter(graph, id))?;
+        self.selection = BTreeSet::from([parameter]);
+        Ok(parameter)
+    }
+
+    /// "Convert to Constant" on a parameter node.
+    pub fn convert_to_constant(&mut self, id: NodeId) -> Result<(), String> {
+        self.try_edit("Convert to Constant", |graph| super::promote::to_constant(graph, id))
+    }
+
+    /// "Promote to Parameter" on an unconnected input pin; the new parameter
+    /// node ends up selected.
+    pub fn promote_input(&mut self, node: NodeId, pin: &str) -> Result<NodeId, String> {
+        let parameter = self.try_edit("Promote to Parameter", |graph| super::promote::promote_input(graph, node, pin))?;
+        self.selection = BTreeSet::from([parameter]);
+        Ok(parameter)
+    }
+
+    /// A Texture Sample reading `texture`, at `pos` (a texture dropped from
+    /// the Content Browser). One undo step.
+    pub fn add_texture_sample(&mut self, texture: &str, pos: layout::Point) -> NodeId {
+        let id = self.add_node("texture_sample", pos);
+        self.edit_live(|graph| graph.set_prop(id, "texture", Value::Texture(texture.to_owned())));
+        id
+    }
+
+    /// Back to the library default: a property of a node, or the value of an
+    /// unconnected input (which then follows the pin's default).
+    pub fn reset_prop(&mut self, node: NodeId, prop: &str) {
+        let Some(default) = self.graph.node(node).and_then(|n| super::promote::prop_default(&n.kind, prop)) else { return };
+        self.edit("Reset to Default", |graph| graph.set_prop(node, prop, default));
+    }
+
+    pub fn reset_input(&mut self, node: NodeId, pin: &str) {
+        self.edit("Reset to Default", |graph| {
+            if let Some(node) = graph.node_mut(node) {
+                node.inputs.remove(pin);
+            }
+        });
+    }
+
     /// A call to the material function `function` (path in the Content).
     pub fn add_function_call(&mut self, function: &str, pos: layout::Point) -> NodeId {
         self.checkpoint("Add Material Function");

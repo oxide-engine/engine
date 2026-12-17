@@ -407,6 +407,60 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
             })?;
             Ok(json!({ "errors": editor.read(cx).doc.errors() }))
         }
+        methods::MATERIAL_RESET => {
+            let editor = graph_editor(params, cx)?;
+            let node = node_param(params, "node")?;
+            let prop = params.get("prop").and_then(Value::as_str).map(str::to_owned);
+            let input = params.get("input").and_then(Value::as_str).map(str::to_owned);
+            editor.update(cx, |editor, cx| -> Result<()> {
+                let current = editor.doc.graph.node(node).with_context(|| format!("no node {node}"))?.clone();
+                match (&prop, &input) {
+                    (Some(prop), _) => {
+                        crate::material::promote::prop_default(&current.kind, prop).with_context(|| format!("the node has no property '{prop}'"))?;
+                        editor.doc.reset_prop(node, prop);
+                    }
+                    (None, Some(input)) => editor.doc.reset_input(node, input),
+                    _ => bail!("give prop or input"),
+                }
+                cx.notify();
+                Ok(())
+            })?;
+            Ok(json!({ "errors": editor.read(cx).doc.errors() }))
+        }
+        methods::MATERIAL_CONVERT => {
+            let editor = graph_editor(params, cx)?;
+            let node = node_param(params, "node")?;
+            let to = str_param(params, "to")?.to_owned();
+            let id = editor.update(cx, |editor, cx| match to.as_str() {
+                "parameter" => editor.convert_to_parameter(node, cx),
+                "constant" => editor.convert_to_constant(node, cx).map(|()| node),
+                other => Err(format!("unknown target '{other}': parameter or constant")),
+            });
+            let id = id.map_err(|problem| anyhow::anyhow!(problem))?;
+            Ok(json!({ "node": id.0, "parameters": editor.read(cx).doc.graph.parameters().iter().map(|p| p.name.clone()).collect::<Vec<_>>() }))
+        }
+        methods::MATERIAL_PROMOTE => {
+            let editor = graph_editor(params, cx)?;
+            let node = node_param(params, "node")?;
+            let pin = str_param(params, "pin")?.to_owned();
+            let id = editor.update(cx, |editor, cx| editor.promote_input(node, &pin, cx)).map_err(|problem| anyhow::anyhow!(problem))?;
+            Ok(json!({ "node": id.0 }))
+        }
+        methods::MATERIAL_DROP_ASSET => {
+            let editor = graph_editor(params, cx)?;
+            let asset = str_param(params, "asset")?.replace('\\', "/");
+            let at = [params.get("x").and_then(Value::as_f64).unwrap_or(0.) as f32, params.get("y").and_then(Value::as_f64).unwrap_or(0.) as f32];
+            let kind = crate::project::ProjectState::global(cx)
+                .read(cx)
+                .current
+                .as_ref()
+                .and_then(|project| project.record(&asset))
+                .map(|record| record.kind)
+                .with_context(|| format!("{asset} is not an asset of the project"))?;
+            let label = crate::project::file_name(&asset).to_owned();
+            let id = editor.update(cx, |editor, cx| editor.drop_asset(&asset, kind, &label, at, cx)).map_err(|problem| anyhow::anyhow!(problem))?;
+            Ok(json!({ "node": id.0 }))
+        }
         methods::MATERIAL_SETTINGS => {
             let editor = graph_editor(params, cx)?;
             let blend = match params.get("blend").and_then(Value::as_str) {

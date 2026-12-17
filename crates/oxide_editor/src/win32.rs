@@ -267,6 +267,156 @@ pub fn capture_png(window: isize, path: &std::path::Path) -> anyhow::Result<(u32
     Ok((width, height))
 }
 
+/// The colour of a pixel of the screen (physical coordinates), whatever
+/// window shows it: the editor, the game in the viewport, another program.
+pub fn screen_pixel(x: i32, y: i32) -> Option<[u8; 3]> {
+    use windows::Win32::Graphics::Gdi::{CLR_INVALID, GetDC, GetPixel, ReleaseDC};
+    // SAFETY: the screen DC is released before returning.
+    let color = unsafe {
+        let screen = GetDC(None);
+        let color = GetPixel(screen, x, y);
+        ReleaseDC(None, screen);
+        color
+    };
+    (color.0 != CLR_INVALID).then(|| [(color.0 & 0xff) as u8, ((color.0 >> 8) & 0xff) as u8, ((color.0 >> 16) & 0xff) as u8])
+}
+
+/// The eyedropper of the colour picker: while it is on, the next left click
+/// anywhere on the screen is taken (it does not reach the window under it,
+/// the game included) and its point is kept; a right click cancels.
+pub mod eyedropper {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+    use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, HHOOK, MSLLHOOKSTRUCT, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN,
+        WM_RBUTTONUP,
+    };
+
+    /// What happened since [`start`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Outcome {
+        Waiting,
+        /// Left click at this screen point (physical pixels).
+        Picked(i32, i32),
+        Cancelled,
+    }
+
+    const WAITING: u8 = 0;
+    const PICKED: u8 = 1;
+    const CANCELLED: u8 = 2;
+
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    static STATE: AtomicU8 = AtomicU8::new(WAITING);
+    static X: AtomicI32 = AtomicI32::new(0);
+    static Y: AtomicI32 = AtomicI32::new(0);
+    /// The release of the click that ended the pick is swallowed too.
+    static SWALLOW_UP: AtomicU8 = AtomicU8::new(0);
+    static HOOK: Mutex<Option<isize>> = Mutex::new(None);
+
+    unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code >= 0 {
+            let message = wparam.0 as u32;
+            if ACTIVE.load(Ordering::Relaxed) {
+                match message {
+                    WM_LBUTTONDOWN => {
+                        // SAFETY: for WH_MOUSE_LL `lparam` points to an MSLLHOOKSTRUCT.
+                        let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
+                        X.store(info.pt.x, Ordering::Relaxed);
+                        Y.store(info.pt.y, Ordering::Relaxed);
+                        STATE.store(PICKED, Ordering::Relaxed);
+                        ACTIVE.store(false, Ordering::Relaxed);
+                        SWALLOW_UP.store(1, Ordering::Relaxed);
+                        return LRESULT(1);
+                    }
+                    WM_RBUTTONDOWN => {
+                        STATE.store(CANCELLED, Ordering::Relaxed);
+                        ACTIVE.store(false, Ordering::Relaxed);
+                        SWALLOW_UP.store(2, Ordering::Relaxed);
+                        return LRESULT(1);
+                    }
+                    _ => {}
+                }
+            }
+            let swallow = SWALLOW_UP.load(Ordering::Relaxed);
+            if (swallow == 1 && message == WM_LBUTTONUP) || (swallow == 2 && message == WM_RBUTTONUP) {
+                SWALLOW_UP.store(0, Ordering::Relaxed);
+                return LRESULT(1);
+            }
+        }
+        // SAFETY: passes the event on unchanged.
+        unsafe { CallNextHookEx(None, code, wparam, lparam) }
+    }
+
+    /// Starts listening for the click. Call it on the UI thread: the hook
+    /// runs while that thread handles its messages.
+    pub fn start() {
+        STATE.store(WAITING, Ordering::Relaxed);
+        ACTIVE.store(true, Ordering::Relaxed);
+        let mut installed = HOOK.lock().unwrap_or_else(|poison| poison.into_inner());
+        if installed.is_none() {
+            // SAFETY: `hook` lives as long as the program; it is removed by `stop`.
+            let handle = unsafe {
+                let module = GetModuleHandleW(windows::core::PCWSTR::null()).ok();
+                SetWindowsHookExW(WH_MOUSE_LL, Some(hook), module.map(Into::into), 0)
+            };
+            // Without the hook the click is still read by polling (see `poll`).
+            if let Ok(handle) = handle {
+                *installed = Some(handle.0 as isize);
+            }
+        }
+    }
+
+    /// The outcome so far. Without the hook (refused by Windows) a left
+    /// click is still seen here, but it also reaches the window under it.
+    pub fn poll() -> Outcome {
+        if HOOK.lock().unwrap_or_else(|poison| poison.into_inner()).is_none() && ACTIVE.load(Ordering::Relaxed) && super::left_button_down() {
+            if let Some((x, y)) = super::cursor_position() {
+                X.store(x, Ordering::Relaxed);
+                Y.store(y, Ordering::Relaxed);
+                STATE.store(PICKED, Ordering::Relaxed);
+                ACTIVE.store(false, Ordering::Relaxed);
+            }
+        }
+        match STATE.load(Ordering::Relaxed) {
+            PICKED => Outcome::Picked(X.load(Ordering::Relaxed), Y.load(Ordering::Relaxed)),
+            CANCELLED => Outcome::Cancelled,
+            _ => Outcome::Waiting,
+        }
+    }
+
+    /// Stops listening. Returns `false` while the hook must stay to swallow
+    /// the release of the click that ended the pick: call it again later.
+    pub fn stop(force: bool) -> bool {
+        ACTIVE.store(false, Ordering::Relaxed);
+        STATE.store(WAITING, Ordering::Relaxed);
+        if !force && SWALLOW_UP.load(Ordering::Relaxed) != 0 && super::any_button_down() {
+            return false;
+        }
+        SWALLOW_UP.store(0, Ordering::Relaxed);
+        if let Some(handle) = HOOK.lock().unwrap_or_else(|poison| poison.into_inner()).take() {
+            // SAFETY: a hook installed by `start`.
+            let _ = unsafe { UnhookWindowsHookEx(HHOOK(handle as *mut _)) };
+        }
+        true
+    }
+}
+
+/// The left or the right mouse button is pressed now.
+fn any_button_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RBUTTON;
+    // SAFETY: no preconditions.
+    left_button_down() || unsafe { GetAsyncKeyState(i32::from(VK_RBUTTON.0)) as u16 & 0x8000 != 0 }
+}
+
+/// The Escape key is pressed now (even when another window has the focus).
+pub fn escape_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+    // SAFETY: no preconditions.
+    unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) as u16 & 0x8000 != 0 }
+}
+
 /// Local date and time for file names (`20261202-231500`).
 pub fn local_timestamp() -> String {
     // SAFETY: GetLocalTime fills the structure and does not fail.

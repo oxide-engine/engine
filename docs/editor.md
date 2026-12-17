@@ -27,19 +27,23 @@ The layout is made of dockable tabs:
 ## Panels
 
 - **Viewport**: Play-In-Editor, gizmo modes, snapping, view modes, statistics, restart of the game (with a project, it recompiles).
-- **Outliner**: the `ChildOf` hierarchy, search, drag to change parent, rename.
-- **Details**: an inspector generated from the reflection schema, Add and Remove Component.
+- **Outliner**: the `ChildOf` hierarchy, search, drag to change parent, rename. It follows the selection: when you select something in the viewport (or anywhere else), its parents and folders open and the list scrolls to it, without taking the focus or bringing the Outliner to the front.
+- **Details**: an inspector generated from the reflection schema, Add and Remove Component. A yellow **Reset to Default** arrow appears at the end of every row whose value differs from the component's default (`Default` through reflection; for a Tarsia script setting, the script's value); a click puts it back with undo (`entity.reset_field` in the control API). Next to **Scale** a lock (`details.scale_lock`, remembered in the preferences) makes one axis scale the other two in proportion. A color row opens the color picker with a click on its swatch or a double click on its name.
 - **Output Log**.
 - **Content Browser**: the folders of `Content`, a grid with thumbnails, search and a filter by type. A glTF dragged into the viewport enters the scene, with undo. With a text or a type filter the view shows the results of all subfolders, with a bar "Filtering: … · N of M · Clear". A single click selects (a sound plays as a preview), a double click opens the asset in a **document** (a sound opens in the waveform editor, see [audio.md](audio.md)); a scene (`.scn.ron` in Content) opens in the level on double click, with a confirmation if there are unsaved changes. Folders are the folders on disk (empty ones too, also when made in Explorer): New Folder, Rename (F2), Delete and moving by drag (assets and folders onto a tile, the ".." tile or a tree row) work in the grid and in the tree; a move keeps GUIDs and settings (`AssetRegistry::rename_many`) and rewrites the paths in the text assets (`content_ops.rs`). Ctrl+click and Shift+click select several items (`ProjectState::picked`, valid while it holds the primary item), Ctrl+A all of the folder, Delete sends the selection to the Recycle Bin after one question.
 - **Import Settings**: texture compression, clustering of glTF lights, project settings, Reimport.
 
 A change in `Content/` reimports on its own and the game reloads the changed assets (hot reload), reported in the Output Log. Details are in [asset-pipeline.md](asset-pipeline.md).
 
+## The color picker
+
+The same picker everywhere a color is edited (Details, materials and instances, effects, landscape): a hue ring with the saturation/value square inside, opacity, the previous color (a click restores it) next to the new one, RGB 0–255, hex and Intensity (above 1 a color is a light). The **eyedropper** (or I) takes the color of any point of the screen with the next click, the level in the viewport included; the click does not reach what is under it, and Escape or a right click cancels. The row of **recent colors** is shared by all pickers and kept in the editor preferences (`color.recent`; `color.sample` reads a pixel of the screen as the eyedropper does).
+
 ## The viewport
 
 - Click to select; Ctrl+click adds or removes.
 - Hold the right mouse button and use WASD and Q/E to fly; the wheel changes the speed, Shift runs.
-- W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field.
+- W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field. In scale mode the cube at the centre scales all three axes together (drag right or up to grow, left or down to shrink).
 - The viewport bar turns on snapping for translation, rotation and scale (the arrow changes the step) and switches between Lit, Unlit and Wireframe; on the right it shows FPS, frame time and entity count.
 - The grid is drawn by the game, only in the editor.
 - A click in the viewport gives it the keyboard focus.
