@@ -25,12 +25,14 @@ mod keystrokes;
 mod picking;
 mod play_view;
 mod ready;
+mod vertex_snap;
 mod view;
 
 pub use camera::EditorCamera;
 pub use gizmo::EditorGizmos;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub use picking::SurfaceRaycasts;
+pub use vertex_snap::{VertexSource, VertexSources};
 
 /// Editor entity (camera, visual helpers): the outliner does not show them and
 /// scenes do not save them.
@@ -138,6 +140,7 @@ impl Plugin for EditorToolsPlugin {
         }
         app.init_resource::<EditorState>()
             .init_resource::<SurfaceRaycasts>()
+            .init_resource::<VertexSources>()
             .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
@@ -148,6 +151,7 @@ impl Plugin for EditorToolsPlugin {
                     camera::fly,
                     (gizmo::interact, picking::click_to_select).chain().after(camera::fly),
                     keystrokes::collect.after(gizmo::interact),
+                    vertex_snap::snap_drag.after(gizmo::interact).before(picking::click_to_select),
                     drop_dead_selection,
                     track_world_revision,
                 ),
@@ -204,6 +208,8 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
         .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
         .with_method_main(editing_methods::STATS, stats)
+        .with_method_main(editing_methods::PICK_VERTEX, vertex_snap::pick_method)
+        .with_method_main(editing_methods::ENTITY_BOUNDS, vertex_snap::bounds_method)
 }
 
 fn editor_state(state: Option<ResMut<EditorState>>) -> Result<ResMut<EditorState>, bevy::remote::BrpError> {

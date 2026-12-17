@@ -75,6 +75,42 @@ pub mod methods {
     /// Parameters: [`super::ReloadAssets`]. Re-reads the manifest of the processed
     /// assets and reloads the given ones; replies with [`super::ReloadedAssets`].
     pub const ASSET_RELOAD: &str = "oxide.asset.reload";
+    /// Parameters: [`super::EntityId`]. Replies with [`super::EntityBounds`]
+    /// (or null without meshes): the box around the entity, its children and
+    /// its parts, in its own axes (Edit Pivot presets).
+    pub const ENTITY_BOUNDS: &str = "oxide.entity.bounds";
+    /// Parameters: [`super::VertexPickRequest`]. Replies with
+    /// [`super::VertexPick`] or null: the mesh vertex nearest on screen to a
+    /// viewport point (vertex snap, as Unreal's V).
+    pub const PICK_VERTEX: &str = "oxide.pick.vertex";
+}
+
+/// A box in the axes of an entity, from its origin (its scale included).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct EntityBounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// A point of the viewport, in physical pixels from its corner.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct VertexPickRequest {
+    pub x: f32,
+    pub y: f32,
+    /// How far from the point a vertex is taken, in logical pixels (24 if absent).
+    #[serde(default)]
+    pub radius: Option<f32>,
+    /// Entities whose meshes do not count (and their children and parts).
+    #[serde(default)]
+    pub exclude: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct VertexPick {
+    /// The vertex, in the world.
+    pub position: [f32; 3],
+    /// The entity the mesh belongs to: the model for a mesh of a model.
+    pub entity: u64,
 }
 
 /// Who looks and who receives the input during Play; absent fields stay as
