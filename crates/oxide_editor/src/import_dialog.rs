@@ -235,7 +235,7 @@ impl ItemChange {
     }
 }
 
-/// Virtual geometry on or off; off also clears the Fab foliage switches, which only work with it.
+/// Virtual geometry on or off; off also clears the foliage switches, which only work with it.
 fn set_virtual_geometry(settings: &mut ItemSettings, on: bool) {
     settings.gltf.virtual_geometry = on.then_some(true);
     if !on {
@@ -244,7 +244,7 @@ fn set_virtual_geometry(settings: &mut ItemSettings, on: bool) {
     }
 }
 
-/// The Fab foliage switches: both at once in the table.
+/// The foliage switches: both at once in the table.
 fn foliage(settings: &ItemSettings) -> bool {
     settings.gltf.alpha_blend_as_mask == Some(true) && settings.gltf.ignore_vertex_colors == Some(true)
 }
@@ -422,7 +422,7 @@ impl ImportView {
                             )
                             .tooltip(ui::tooltip(tr("Vertex colors that hold data for another engine (wind, masks) are not used as a tint"))),
                         );
-                    body = body.child(row("Fab foliage", switches.into_any_element()));
+                    body = body.child(row("Foliage", switches.into_any_element()));
                 }
             }
             Some(AssetKind::Texture) => {
@@ -521,7 +521,7 @@ impl ImportView {
         ("Pivot", 150.),
         ("Objects", 150.),
         ("Virtual Geometry", 170.),
-        ("Fab Foliage", 140.),
+        ("Foliage", 140.),
         ("Role", 190.),
         ("Max Size", 110.),
     ];
@@ -616,7 +616,7 @@ impl ImportView {
             Self::none()
         });
 
-        // Fab foliage: only with virtual geometry.
+        // Foliage: only with virtual geometry.
         let with_vg: Vec<usize> = self
             .items
             .iter()
@@ -632,7 +632,7 @@ impl ImportView {
             let on = with_vg.iter().all(|index| foliage(&self.items[*index].settings));
             ui::tool_button(
                 SharedString::from(format!("table-foliage-{key}")),
-                tr("Fab Foliage"),
+                tr("Foliage"),
                 on,
                 cx.listener(move |view, _: &ClickEvent, _, cx| {
                     for index in &with_vg {
@@ -641,7 +641,7 @@ impl ImportView {
                     cx.notify();
                 }),
             )
-            .tooltip(ui::tooltip(tr("Transparent materials as cutouts and vertex colors ignored, as foliage exported from Fab needs")))
+            .tooltip(ui::tooltip(tr("Transparent materials as cutouts and vertex colors ignored, as scanned foliage often needs")))
             .into_any_element()
         });
 
