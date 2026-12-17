@@ -799,7 +799,18 @@ What exists (`reflections.wesl`, in the gather system):
   `r.patina.reflections_max_frames_accumulated` (32). The history is clamped
   to the spread of this frame's rays: ±4σ with a still view, so a moving light
   is followed, ±2σ while the view moves, since the surface motion vectors do
-  not follow a reflection.
+  not follow a reflection. The hit distance of the rays is averaged the same
+  way.
+- **Spatial filter** after the accumulation (R08-20, simplified), two passes
+  (horizontal, vertical) of 9 taps. Each pixel averages its neighbours on the
+  same surface (plane, normal, similar roughness) over the screen footprint of
+  its specular lobe: angle roughness² (GGX alpha) divided by how much one pixel
+  turns the reflected direction, twice the change of the normal (curvature)
+  plus (depth + hit distance) / (hit distance × focal length). A flat surface
+  blurs distant reflections and keeps contacts sharp; a convex one, which
+  shrinks what it reflects, is blurred little; mirrors not at all. A short
+  history widens the footprint up to twice; at most 16 px.
+  `r.patina.reflections_denoise` scales it (1, 0 off).
 - **Specular composite.** Reflections below the maximum roughness and the
   rough specular above, approximated with irradiance / π, are blended with
   a fade of 0.1 (R08-01). The result is multiplied by Karis's approximate
@@ -823,6 +834,16 @@ Verification:
   32 frames and no clamp on a still view it would be 0.0014 / 0.0011, with 16
   frames 0.0021 / 0.0019. While the camera moves the reflections show no
   trails. The cost did not change measurably.
+- Spatial filter, same measurement (filter off → on). Default materials
+  (roughness 0.08 / 0.12, almost mirrors, so the footprint is small): still
+  0.0019 / 0.0016 → 0.0016 / 0.0014, without accumulation
+  (`r.patina.reflections_max_frames_accumulated=1`, what a moving camera
+  shows) 0.0099 / 0.0129 → 0.0067 / 0.0111; the sphere stays sharp and the
+  grain on the floor next to it goes. Both at roughness 0.3 (a temporary
+  change of `patina_test`): still 0.0048 / 0.0023 → 0.0022 / 0.0014, without
+  accumulation 0.0276 / 0.0181 → 0.0086 / 0.0078, and the floor loses its
+  grain. The whole reflections pass takes 0.23 ms at 1600×900 with or without
+  the filter (RTX 4080, `--oxide-timing`).
 
 **Problem found and solved.** The floor at first reflected only the ground's light.
 The 80 m ground has a coarse SDF mesh (0.67 m voxel) and the
@@ -833,7 +854,9 @@ probes.
 
 Differences from the specification:
 - no resolve with the neighbors' BRDF weights (R08-17);
-- no spatial denoiser (R08-20…22); the clamp is on RGB, not in YCoCg;
+- the spatial filter is separable and weighs only geometry and roughness:
+  no BRDF weights or bilateral on the hit distance (R08-20…22); the clamp is
+  on RGB, not in YCoCg;
 - no reflections of water or translucents (R08-03);
 - no hit lighting (R08-13).
 

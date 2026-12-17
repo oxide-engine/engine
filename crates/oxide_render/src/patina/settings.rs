@@ -135,6 +135,15 @@ pub struct PatinaSettings {
         @CvarHelp("Frames the reflections average over (more is steadier, fewer reacts faster).")
     )]
     pub reflections_max_frames_accumulated: f32,
+    /// Spatial filter of the traced reflections after the accumulation: each
+    /// pixel averages its neighbours on the same surface over the footprint of
+    /// its specular lobe (roughness × hit distance), so rough reflections lose
+    /// their noise and mirrors stay sharp. Scales that footprint; 0 turns it off.
+    #[reflect(
+        @CvarRange::new(0.0, 4.0),
+        @CvarHelp("Smoothing of rough reflections across nearby pixels (0 is off).")
+    )]
+    pub reflections_denoise: f32,
 }
 
 impl Default for PatinaSettings {
@@ -149,6 +158,7 @@ impl Default for PatinaSettings {
             screen_probe_max_frames_accumulated: 20.0,
             screen_probe_denoise: 2.0,
             reflections_max_frames_accumulated: 32.0,
+            reflections_denoise: 1.0,
         }
     }
 }
