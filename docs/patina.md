@@ -491,9 +491,11 @@ What exists (`patina::gather`, shaders `gather.wesl` and `composite.wesl`):
   nearby probes with bilinear weight × plane weight `exp2(-10000 (d/z)²)` (R07-04)
   and fallback without plane weight.
 - **Spatial filter between probes** (R07-10): 3×3 passes over the SH of the
-  probes, ping-pong between two buffers. A neighbour counts with the plane weight
-  above (seen from the centre probe) times `smoothstep(0.8, 0.95, n·n')`, so
-  light does not cross depth edges or corners. `r.patina.screen_probe_spatial_filter_passes`
+  probes, ping-pong between two buffers. A neighbour counts with a looser plane
+  weight `exp2(-1000 (d/z)²)` (seen from the centre probe) times
+  `smoothstep(0, 0.75, n·n')`, so light does not cross depth edges or sharp
+  corners, while probes on rock and foliage, whose normals rarely agree, still
+  average. `r.patina.screen_probe_spatial_filter_passes`
   (`gi.ScreenProbeGather.SpatialFilterNumPasses`), default 3, 0 turns it off.
 - **Temporal accumulation** with the prepass motion vectors (R07-16): the history
   is read bilinearly from the four texels around the previous position, each
@@ -502,6 +504,13 @@ What exists (`patina::gather`, shaders `gather.wesl` and `composite.wesl`):
   1 after a disocclusion and grows up to `r.patina.screen_probe_max_frames_accumulated`
   (`gi.ScreenProbeGather.Temporal.MaxFramesAccumulated`), default 20: a
   disoccluded area converges at once instead of at 10% per frame.
+- **Spatial denoise** of the accumulated irradiance: a horizontal and a vertical
+  pass, nine taps 6 px apart (wider than a probe tile, whose error all its
+  pixels share), weighted by `exp2(-1000 (d/z)²)` from the pixel's plane and by
+  `(n·n')⁴`. The neighbours weigh `r.patina.screen_probe_denoise / √frames`
+  (default 2, 0 turns it off): strong where the history is short (camera
+  motion, disocclusions), mild on a still image, which keeps its detail. The
+  result is not fed back into the history. About 0.2 ms at 1600×900.
 - **Composite** after Bevy's deferred lighting and before the opaque pass:
   additive sum `irradiance × diffuse color / π`, brought back from the
   fixed pre-exposure to the view's exposure; nothing on unlit materials
@@ -522,6 +531,17 @@ Verification on `patina_test`:
   passes and 10 frames 0.0025; with 3 passes and 20 frames (the default)
   0.0016. Flat surfaces become still; what is left is on the cliff, the
   foliage and the edges.
+- Noise by region (cliff, fern, floor), relative standard deviation of the
+  luminance over 16 frames (`--oxide-screenshot-count 16`, optionally
+  `--oxide-screenshot-interval`). Without accumulation
+  (`r.patina.screen_probe_max_frames_accumulated=1`, what a moving camera
+  shows): before the looser probe filter and the denoise 0.030 / 0.052 /
+  0.0076, after 0.012 / 0.030 / 0.0068. Still, frames 0.5 s apart with the
+  default accumulation: 0.0022 / 0.0033 / 0.0014 before, 0.0012 / 0.0025 /
+  0.0012 after. The converged image shows no new leaks or blur.
+- Frame to frame in the lit image, what still flickers with a still camera is
+  the reflections (the mirror floor and the chrome sphere), not the diffuse
+  indirect light.
 - GPU: final gather 0.15 ms at 1600×900 (RTX 4080, `--oxide-timing`). The
   surface cache and global SDF passes were not measured: they run with their own encoders outside
   Bevy's graph.
@@ -533,8 +553,9 @@ Differences and limits:
   (F4 of the plan, R09-01…10).
 - **The spatial filter works on SH**, not on the octahedral radiance with the
   angle error of the hit distance as in the specification: neighbours are
-  accepted by plane and normal only. On very irregular surfaces (cliffs,
-  foliage) few neighbours pass and the noise stays higher than on flat ones.
+  accepted by plane and normal only. On foliage the error of a probe covers its
+  whole 16 px tile and changes with the jitter of the placement, so the noise
+  stays higher than on flat surfaces (no adaptive probes yet).
 - **SH L1 instead of L2.**
 - With the very strong sun of `patina_test` the difference in deep shadows is
   small.

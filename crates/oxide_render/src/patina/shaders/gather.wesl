@@ -1,7 +1,7 @@
 // Final gather with screen probes (ch. 07), simplified version: one probe per
 // 16×16 pixel tile, 8×8 rays per probe, SH L1 for the irradiance, a spatial
 // filter between neighbouring probes, per-pixel interpolation with plane
-// weights and temporal accumulation.
+// weights, temporal accumulation and a spatial denoise of the result.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -24,6 +24,8 @@ struct GatherParams {
     // Sky radiance (linear).
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
+    // x: strength of the spatial denoise (0 off).
+    denoise: vec4<f32>,
 };
 
 struct Probe {
@@ -49,6 +51,10 @@ struct Probe {
 // Frames accumulated in the history, per pixel.
 @group(0) @binding(11) var frames_in: texture_2d<f32>;
 @group(0) @binding(12) var frames_out: texture_storage_2d<r32float, write>;
+// Spatial denoise of the accumulated irradiance: what the vertical pass reads,
+// and what each pass writes.
+@group(0) @binding(13) var denoise_in: texture_2d<f32>;
+@group(0) @binding(14) var denoise_out: texture_storage_2d<rgba16float, write>;
 
 const PI: f32 = 3.14159265;
 const TILE: u32 = 16u;
@@ -56,12 +62,24 @@ const TILE: u32 = 16u;
 const PLANE_WEIGHT: f32 = 10000.0;
 // Relative depth change past which the history belongs to another surface (R07-16).
 const HISTORY_DEPTH_TOLERANCE: f32 = 0.1;
+// Plane weight between screen probes in the spatial filter: looser than the
+// per-pixel one, so probes on bumpy surfaces (rock, foliage) still average.
+const PROBE_FILTER_PLANE_WEIGHT: f32 = 1000.0;
+// Plane weight and spacing (pixels) of the taps of the spatial denoise.
+const DENOISE_PLANE_WEIGHT: f32 = 1000.0;
+const DENOISE_STRIDE: i32 = 6;
 
 // Weight of a point at `position` seen from a probe at `origin` with normal
 // `normal` and linear depth `depth`: 1 on the probe's plane, falling fast off it.
 fn plane_weight(origin: vec3<f32>, normal: vec3<f32>, depth: f32, position: vec3<f32>) -> f32 {
+    return plane_weight_with(origin, normal, depth, position, PLANE_WEIGHT);
+}
+
+// `plane_weight` with its own sharpness: `k` is the weight of the squared
+// distance from the plane, relative to the depth.
+fn plane_weight_with(origin: vec3<f32>, normal: vec3<f32>, depth: f32, position: vec3<f32>, k: f32) -> f32 {
     let relative = abs(dot(position - origin, normal)) / depth;
-    return exp2(-PLANE_WEIGHT * relative * relative);
+    return exp2(-k * relative * relative);
 }
 
 fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
@@ -247,9 +265,9 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
 }
 
 // Spatial filter between screen probes (R07-10): one 3×3 pass from `probe_sh`
-// into `probe_sh_out`. A neighbour counts if it lies on the plane of this probe
-// and faces the same way, so light does not leak across depth edges or around
-// corners. Several passes widen the filter.
+// into `probe_sh_out`. A neighbour counts if it lies near the plane of this
+// probe and faces less than 90° away, so light does not leak across depth
+// edges or around sharp corners. Several passes widen the filter.
 @compute @workgroup_size(8, 8, 1)
 fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(id.xy >= params.size.xy) {
@@ -273,9 +291,12 @@ fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
             if neighbor.position.w <= 0.0 {
                 continue;
             }
-            let facing = smoothstep(0.8, 0.95, dot(center.normal.xyz, neighbor.normal.xyz));
+            // Up to 90° apart: the SH of a neighbour holds light from all
+            // around it, and on rock or foliage the normals of nearby probes
+            // rarely agree, so a narrow cone would leave them unfiltered.
+            let facing = smoothstep(0.0, 0.75, dot(center.normal.xyz, neighbor.normal.xyz));
             let weight = facing
-                * plane_weight(center.position.xyz, center.normal.xyz, center.position.w, neighbor.position.xyz);
+                * plane_weight_with(center.position.xyz, center.normal.xyz, center.position.w, neighbor.position.xyz, PROBE_FILTER_PLANE_WEIGHT);
             r += probe_sh[neighbor_index * 3u] * weight;
             g += probe_sh[neighbor_index * 3u + 1u] * weight;
             b += probe_sh[neighbor_index * 3u + 2u] * weight;
@@ -418,4 +439,61 @@ fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     accumulate(id.xy, size, irradiance, linear_depth);
+}
+
+// Spatial denoise of the accumulated irradiance, one axis per pass: nine taps
+// `DENOISE_STRIDE` pixels apart (wider than a probe tile, whose error is shared), weighted by the distance from the plane of the
+// pixel and by the difference of the normals. The neighbours weigh more where
+// the history is short (motion, disocclusions: the irradiance is the noisy
+// value of few frames) and little where it is steady, so a still image keeps
+// its detail.
+fn denoise(id: vec2<u32>, axis: vec2<i32>, from_history: bool) {
+    let size = vec2<u32>(textureDimensions(depth_buffer));
+    if any(id >= size) {
+        return;
+    }
+    let pixel = vec2<i32>(id);
+    let center = select(textureLoad(denoise_in, pixel, 0), textureLoad(history_in, pixel, 0), from_history);
+    let depth = textureLoad(depth_buffer, pixel, 0);
+    if depth <= 0.0 || params.denoise.x <= 0.0 {
+        textureStore(denoise_out, pixel, center);
+        return;
+    }
+    let p = world_position(pixel, depth);
+    let n = gbuffer_normal(pixel);
+    let linear_depth = center.a;
+    let frames = max(textureLoad(frames_in, pixel, 0).r, 1.0);
+    let strength = params.denoise.x / sqrt(frames);
+    var sum = center.rgb;
+    var total = 1.0;
+    for (var i = -4; i <= 4; i++) {
+        if i == 0 {
+            continue;
+        }
+        let t = pixel + axis * i * DENOISE_STRIDE;
+        if any(t < vec2(0)) || any(t >= vec2<i32>(size)) {
+            continue;
+        }
+        let tap_depth = textureLoad(depth_buffer, t, 0);
+        if tap_depth <= 0.0 {
+            continue;
+        }
+        let tap = select(textureLoad(denoise_in, t, 0), textureLoad(history_in, t, 0), from_history);
+        let facing = pow(saturate(dot(n, gbuffer_normal(t))), 4.0);
+        let plane = plane_weight_with(p, n, linear_depth, world_position(t, tap_depth), DENOISE_PLANE_WEIGHT);
+        let weight = strength * exp2(-f32(i * i) / 8.0) * facing * plane;
+        sum += tap.rgb * weight;
+        total += weight;
+    }
+    textureStore(denoise_out, pixel, vec4(sum / total, center.a));
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn denoise_horizontal(@builtin(global_invocation_id) id: vec3<u32>) {
+    denoise(id.xy, vec2(1, 0), true);
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn denoise_vertical(@builtin(global_invocation_id) id: vec3<u32>) {
+    denoise(id.xy, vec2(0, 1), false);
 }

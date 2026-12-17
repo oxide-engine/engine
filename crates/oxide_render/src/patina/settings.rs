@@ -116,6 +116,15 @@ pub struct PatinaSettings {
         @CvarHelp("Frames the indirect light averages over (more is steadier, fewer reacts faster).")
     )]
     pub screen_probe_max_frames_accumulated: f32,
+    /// Spatial denoise of the indirect light after the temporal accumulation:
+    /// how much nearby pixels on the same surface count. It weighs by
+    /// 1/√frames, so it acts mostly where the history is short (motion,
+    /// disocclusions) and a still image keeps its detail; 0 turns it off.
+    #[reflect(
+        @CvarRange::new(0.0, 4.0),
+        @CvarHelp("Smoothing of the indirect light across nearby pixels, strongest while the view moves (0 is off).")
+    )]
+    pub screen_probe_denoise: f32,
 }
 
 impl Default for PatinaSettings {
@@ -128,6 +137,7 @@ impl Default for PatinaSettings {
             hardware_ray_tracing: false,
             screen_probe_spatial_filter_passes: 3,
             screen_probe_max_frames_accumulated: 20.0,
+            screen_probe_denoise: 2.0,
         }
     }
 }
