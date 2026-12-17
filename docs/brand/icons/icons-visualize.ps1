@@ -1,0 +1,13 @@
+# The icons of the viewport visualizers. Same style as build.ps1: filled,
+# rounded shapes, one colour.
+function Icon-overview-final {
+    # The Overview layout: a row of tiles above and below, the final image in the middle.
+    $tiles = Shapes @(
+        (Box 4 4 16 11 2), (Box 24 4 16 11 2), (Box 44 4 16 11 2),
+        (Box 4 49 16 11 2), (Box 24 49 16 11 2), (Box 44 49 16 11 2)
+    )
+    $final = Shapes @((Box 12 19 40 26 3))
+    Unite ($tiles + $final) | Out-Null
+}
+
+$script:VisualizeIcons = 'overview-final'
