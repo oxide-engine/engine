@@ -312,10 +312,11 @@ mod tests {
 }
 
 /// Lens flare and sun glare (pass of Oxide, `lens_flare.rs`), as the Lens
-/// Flares of Unreal: a starburst glare around the sun, a soft halo and ghosts
-/// along the line through the screen centre. Everything follows how bright
-/// the scene is where the sun is, so a sun hidden by a wall or by clouds
-/// gives no flare.
+/// Flares of Unreal: every part of the picture brighter than `threshold` (a
+/// lamp, an emissive panel, the sun, a glint) casts ghosts along the line
+/// through the screen centre and a halo; the sun also gets a starburst glare,
+/// as strong as the scene is bright where the sun is, so a sun hidden by a
+/// wall or by clouds has none.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct LensFlareSettings {
@@ -332,6 +333,9 @@ pub struct LensFlareSettings {
     pub ghost_count: u32,
     /// Strength of the halo ring.
     pub halo: f32,
+    /// How bright (after exposure) a part of the picture must be to cast
+    /// ghosts and halo: lower makes more of the scene flare.
+    pub threshold: f32,
     /// Tint of the ghosts and the halo.
     pub tint: Color,
 }
@@ -346,6 +350,7 @@ impl Default for LensFlareSettings {
             ghosts: 0.6,
             ghost_count: 6,
             halo: 0.3,
+            threshold: 8.0,
             tint: Color::srgb(1.0, 0.85, 0.7),
         }
     }

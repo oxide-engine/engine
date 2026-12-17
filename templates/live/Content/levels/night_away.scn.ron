@@ -736,6 +736,7 @@
             ghosts: 0.6,
             ghost_count: 6,
             halo: 0.3,
+            threshold: 8.0,
             tint: Srgba((
               red: 1.0,
               green: 0.85,
