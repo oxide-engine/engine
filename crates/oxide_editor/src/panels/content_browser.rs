@@ -1212,7 +1212,7 @@ impl ContentBrowserPanel {
                     .drag_over::<ExternalPaths>(|style, _, _, _| style.bg(ui::with_alpha(ui::ACCENT, 0.12)))
                     .on_drop(|paths: &ExternalPaths, _, cx| {
                         let folder = ProjectState::global(cx).read(cx).folder.clone();
-                        let _ = crate::import_files::import(paths.paths().to_vec(), folder, cx);
+                        crate::import_files::choose_and_import(paths.paths().to_vec(), folder, false, cx);
                     })
                     .child(ui::scroll_column("content-grid", &self.grid_scroll, |this| {
                         let this = if list { this.flex().flex_col().pr_3() } else { this.flex().flex_wrap().content_start().gap_2().p_2().pr_4() };
@@ -1431,7 +1431,7 @@ fn drop_target(target: gpui::Stateful<gpui::Div>, folder: String) -> gpui::State
         .drag_over::<DraggedFolder>(move |style, _, _, _| hover(style))
         .on_drop(move |paths: &ExternalPaths, _, cx| {
             cx.stop_propagation();
-            let _ = crate::import_files::import(paths.paths().to_vec(), files_to.clone(), cx);
+            crate::import_files::choose_and_import(paths.paths().to_vec(), files_to.clone(), false, cx);
         })
         .on_drop(move |asset: &DraggedAsset, _, cx| {
             cx.stop_propagation();

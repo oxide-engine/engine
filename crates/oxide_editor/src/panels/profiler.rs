@@ -555,11 +555,22 @@ impl ProfilerPanel {
             (tr("Particle effects"), c.particle_effects.to_string()),
         ];
         kv.push((tr("Game cameras"), c.cameras.to_string()));
-        body.children(kv.into_iter().enumerate().map(|(i, (k, v))| key_value(i + 100, k, v)))
+        // The Facet rows carry its mark, ice blue when Facet draws something.
+        let facet = [tr("Facet meshes"), tr("Facet clusters drawn")];
+        let facet_color = if c.facet_meshes > 0 { ui::FACET_ICE } else { 0x8c8c8c };
+        body.children(kv.into_iter().enumerate().map(|(i, (k, v))| {
+            let icon = facet.contains(&k).then_some(("facet", facet_color));
+            key_value_with(i + 100, k, v, icon)
+        }))
     }
 }
 
 fn key_value(i: usize, key: SharedString, value: String) -> impl IntoElement {
+    key_value_with(i, key, value, None)
+}
+
+/// A row of the profiler, with an icon before the name when given.
+fn key_value_with(i: usize, key: SharedString, value: String, icon: Option<(&'static str, u32)>) -> impl IntoElement {
     div()
         .id(("profiler-kv", i))
         .flex()
@@ -568,6 +579,16 @@ fn key_value(i: usize, key: SharedString, value: String) -> impl IntoElement {
         .h(px(20.))
         .items_center()
         .text_xs()
-        .child(div().w(px(190.)).flex_shrink_0().text_color(rgb(ui::TEXT_DIM)).child(key))
+        .child(
+            div()
+                .w(px(190.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_color(rgb(ui::TEXT_DIM))
+                .children(icon.map(|(name, color)| crate::icons::icon(name, color, 11.)))
+                .child(key),
+        )
         .child(div().child(value))
 }

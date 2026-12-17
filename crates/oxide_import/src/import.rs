@@ -145,9 +145,6 @@ pub fn import(
             // GLB: buffers and images are inside the file (animated characters,
             // downloaded models). The embedded textures stay PNG/JPEG: no BCn
             // and no mips until they are needed.
-            if record.gltf.as_ref().is_some_and(|g| g.virtual_geometry == Some(true)) {
-                report.warnings.push(format!("{}: virtual geometry is not available for GLB files yet (use .gltf + .bin)", record.path));
-            }
             glbs.push(record);
             continue;
         }
@@ -270,16 +267,9 @@ pub fn import(
         report.gltf_processed += 1;
 
         if settings.virtual_geometry == Some(true) {
-            let facet = crate::facet::ConvertOptions {
-                precision: project
-                    .config
-                    .import
-                    .facet_position_precision
-                    .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION),
-                blend_as_mask: settings.alpha_blend_as_mask == Some(true),
-                ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
-            };
-            import_facet(project, db, record, &doc, &bin_blob, facet, options, &mut manifest, &mut report)
+            // The converted glTF has one buffer, the one written next to it.
+            let buffer = |_: Option<&str>| std::fs::read(&bin_blob).with_context(|| format!("buffer {}", bin_blob.display()));
+            import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
                 .with_context(|| format!("Facet: {}", record.path))?;
         }
     }
@@ -290,6 +280,18 @@ pub fn import(
     for (record, result) in converted {
         match result {
             Ok(entry) => {
+                let settings = record.gltf.clone().unwrap_or_default();
+                if settings.virtual_geometry == Some(true) {
+                    // Facet reads the converted GLB: the same axes and nodes the game loads.
+                    let bytes = std::fs::read(imported.join(&entry.blob))?;
+                    let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+                    let buffer = |uri: Option<&str>| match uri {
+                        None => crate::axes::glb_bin(&bytes).map(<[u8]>::to_vec).context("the GLB has no binary chunk"),
+                        Some(uri) => bail!("a GLB with the external buffer {uri}"),
+                    };
+                    import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
+                        .with_context(|| format!("Facet: {}", record.path))?;
+                }
                 manifest.entries.insert(record.path.clone(), entry);
                 report.gltf_processed += 1;
             }
@@ -441,12 +443,27 @@ fn material_texture_roles(db: &AssetDatabase, content: &Path, report: &mut Impor
 /// root pages) and `<path>.facet_pages` (streaming pages). The key
 /// depends on the source glTF, its buffers, the precision and the
 /// version of the Facet pipeline.
+/// The Facet options of a model: the project's precision and its own settings.
+fn facet_options(project: &Project, settings: &oxide_project::GltfSettings) -> crate::facet::ConvertOptions {
+    crate::facet::ConvertOptions {
+        precision: project
+            .config
+            .import
+            .facet_position_precision
+            .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION),
+        blend_as_mask: settings.alpha_blend_as_mask == Some(true),
+        ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
+    }
+}
+
+/// Converts a glTF or a GLB, already in the engine's axes, to Facet's clusters.
+/// `buffer` returns its buffers as [`crate::facet::convert`] asks.
 fn import_facet(
     project: &Project,
     db: &AssetDatabase,
     record: &AssetRecord,
     doc: &Value,
-    bin_blob: &Path,
+    buffer: &dyn Fn(Option<&str>) -> anyhow::Result<Vec<u8>>,
     facet: crate::facet::ConvertOptions,
     options: &ImportOptions,
     manifest: &mut Manifest,
@@ -471,12 +488,7 @@ fn import_facet(
     let (meta_out, pages_out) = (imported.join(&meta_blob), imported.join(&pages_blob));
     if options.force || !meta_out.is_file() || !pages_out.is_file() {
         let start = Instant::now();
-        // The converted glTF has one buffer, the one written next to it.
-        let (file, stats) = crate::facet::convert(
-            doc,
-            &|_| std::fs::read(bin_blob).with_context(|| format!("buffer {}", bin_blob.display())),
-            facet,
-        )?;
+        let (file, stats) = crate::facet::convert(doc, buffer, facet)?;
         for skipped in &stats.skipped {
             report.warnings.push(format!("{}: Facet skips {skipped}", record.path));
         }

@@ -40,6 +40,7 @@ mod game_process;
 mod file_association;
 mod folders;
 mod help;
+mod import_dialog;
 mod import_files;
 mod i18n;
 mod icons;
