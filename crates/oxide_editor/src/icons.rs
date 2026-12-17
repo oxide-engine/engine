@@ -21,6 +21,8 @@ pub const SCRIPT_COLOR: u32 = 0x56d4dd;
 /// The embedded SVGs, by name.
 const ICONS: &[(&str, &[u8])] = &[
     ("camera", include_bytes!("../assets/icons/camera.svg")),
+    // The Cameraman camera rig (icons-cameraman.ps1).
+    ("cameraman", include_bytes!("../assets/icons/cameraman.svg")),
     ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
     ("light-point", include_bytes!("../assets/icons/light-point.svg")),
     ("light-spot", include_bytes!("../assets/icons/light-spot.svg")),
@@ -496,6 +498,11 @@ mod tests {
     fn every_icon_is_embedded() {
         for kind in EntityIcon::DETECTED.into_iter().chain([EntityIcon::Group, EntityIcon::Empty]) {
             assert!(ICONS.iter().any(|(name, _)| *name == kind.svg_name()), "{kind:?}");
+        }
+        // The icons of Add Component.
+        for component in [crate::component_info::CAMERAMAN] {
+            let name = crate::component_info::icon(component).unwrap();
+            assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }
         for (name, bytes) in ICONS {
             let text = std::str::from_utf8(bytes).unwrap();
