@@ -100,6 +100,22 @@ pub struct PatinaSettings {
     /// default: it requires an RT copy of every mesh.
     #[reflect(@CvarHelp("Trace global illumination with hardware ray tracing when the GPU supports it."))]
     pub hardware_ray_tracing: bool,
+    /// `gi.ScreenProbeGather.SpatialFilterNumPasses` (R07-10): 3×3 filter passes
+    /// between neighbouring screen probes on the same surface. Each pass widens
+    /// the filter by one probe on every side; 0 turns it off.
+    #[reflect(
+        @CvarRange::new(0.0, 8.0),
+        @CvarHelp("Smoothing passes between neighbouring lighting samples (more is steadier, 0 is off).")
+    )]
+    pub screen_probe_spatial_filter_passes: u32,
+    /// `gi.ScreenProbeGather.Temporal.MaxFramesAccumulated` (R07-16): frames the
+    /// indirect light averages over once a pixel has a steady history. A
+    /// disoccluded pixel starts again from one frame.
+    #[reflect(
+        @CvarRange::new(1.0, 64.0),
+        @CvarHelp("Frames the indirect light averages over (more is steadier, fewer reacts faster).")
+    )]
+    pub screen_probe_max_frames_accumulated: f32,
 }
 
 impl Default for PatinaSettings {
@@ -110,6 +126,8 @@ impl Default for PatinaSettings {
             trace_distance_scale: 1.0,
             radiance_cache: true,
             hardware_ray_tracing: false,
+            screen_probe_spatial_filter_passes: 3,
+            screen_probe_max_frames_accumulated: 20.0,
         }
     }
 }

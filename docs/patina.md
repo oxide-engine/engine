@@ -490,8 +490,18 @@ What exists (`patina::gather`, shaders `gather.wesl` and `composite.wesl`):
 - **SH L1 per probe** (R07-11, which asks for L2), per-pixel interpolation of the 4
   nearby probes with bilinear weight × plane weight `exp2(-10000 (d/z)²)` (R07-04)
   and fallback without plane weight.
-- **Temporal accumulation** with the prepass motion vectors and history rejection
-  when the depth changes by more than 10% (R07-16), weight 0.1 for the new frame.
+- **Spatial filter between probes** (R07-10): 3×3 passes over the SH of the
+  probes, ping-pong between two buffers. A neighbour counts with the plane weight
+  above (seen from the centre probe) times `smoothstep(0.8, 0.95, n·n')`, so
+  light does not cross depth edges or corners. `r.patina.screen_probe_spatial_filter_passes`
+  (`gi.ScreenProbeGather.SpatialFilterNumPasses`), default 3, 0 turns it off.
+- **Temporal accumulation** with the prepass motion vectors (R07-16): the history
+  is read bilinearly from the four texels around the previous position, each
+  rejected when its depth differs by more than 10%. The new frame weighs
+  `1 / frames`, where `frames` (an R32F texture next to the history) restarts at
+  1 after a disocclusion and grows up to `r.patina.screen_probe_max_frames_accumulated`
+  (`gi.ScreenProbeGather.Temporal.MaxFramesAccumulated`), default 20: a
+  disoccluded area converges at once instead of at 10% per frame.
 - **Composite** after Bevy's deferred lighting and before the opaque pass:
   additive sum `irradiance × diffuse color / π`, brought back from the
   fixed pre-exposure to the view's exposure; nothing on unlit materials
@@ -506,6 +516,12 @@ Verification on `patina_test`:
   boxes take the green and red of the walls and the light follows
   occlusion. Without it, Bevy's constant ambient gives a uniform gray.
 - `indirect_diffuse`: smooth irradiance with the color of the walls on the boxes.
+- Temporal noise of `indirect_diffuse` with the default camera, still: per-pixel
+  standard deviation of the luminance over separate screenshots (after 20 s),
+  relative to the mean. Without the spatial filter and 10 frames 0.0045; with 3
+  passes and 10 frames 0.0025; with 3 passes and 20 frames (the default)
+  0.0016. Flat surfaces become still; what is left is on the cliff, the
+  foliage and the edges.
 - GPU: final gather 0.15 ms at 1600×900 (RTX 4080, `--oxide-timing`). The
   surface cache and global SDF passes were not measured: they run with their own encoders outside
   Bevy's graph.
@@ -513,8 +529,12 @@ Verification on `patina_test`:
 Differences and limits:
 - **No screen trace** on the depth buffer (R07-07, first stage): details
   below the resolution of the SDF meshes cast no shadow.
-- **No importance sampling** (R07-06), spatial filter between probes (R07-10),
-  rough specular (R07-14) or short-range AO (F4 of the plan, R09-01…10).
+- **No importance sampling** (R07-06), rough specular (R07-14) or short-range AO
+  (F4 of the plan, R09-01…10).
+- **The spatial filter works on SH**, not on the octahedral radiance with the
+  angle error of the hit distance as in the specification: neighbours are
+  accepted by plane and normal only. On very irregular surfaces (cliffs,
+  foliage) few neighbours pass and the noise stays higher than on flat ones.
 - **SH L1 instead of L2.**
 - With the very strong sun of `patina_test` the difference in deep shadows is
   small.
