@@ -43,7 +43,11 @@ The same picker everywhere a color is edited (Details, materials and instances, 
 
 - Click to select; Ctrl+click adds or removes.
 - Hold the right mouse button and use WASD and Q/E to fly; the wheel changes the speed, Shift runs.
-- W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field. In scale mode the cube at the centre scales all three axes together (drag right or up to grow, left or down to shrink).
+- W, E and R move, rotate and scale with the gizmo, which acts on all selected entities. They also work with the focus on the Outliner or Details, but not while you type in a field. The gizmo looks like Unreal's and is drawn over the geometry, at the same size on screen at any distance: X red, Y green, Z blue, the handle under the cursor in yellow, the others faded while you drag.
+  - **Move**: arrows with solid cones for one axis; the small squares between two axes move along both (the blue one on the ground, X and Y); the circle at the centre moves freely in the plane of the view.
+  - **Rotate**: one ring per axis, the half behind the centre fainter. While you drag, the swept angle is shaded on the ring and written in degrees (with the rotation snap, in its steps).
+  - **Scale**: solid cubes for one axis, the squares between two axes scale both together, the cube at the centre all three (drag right or up to grow, left or down to shrink).
+  - An axis that points straight at the camera fades out, and so does a square seen edge-on: neither can be grabbed then.
 - The viewport bar turns on snapping for translation, rotation and scale (the arrow changes the step) and switches between Lit, Unlit and Wireframe; on the right it shows FPS, frame time and entity count.
 - The grid is drawn by the game, only in the editor.
 - A click in the viewport gives it the keyboard focus.
