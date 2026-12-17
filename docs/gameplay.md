@@ -21,7 +21,7 @@ oxide-dev run C:\games\demo
 |---|---|
 | `blank` (default) | an empty level with a camera, a sun and the sky; `main.rs` only adds the engine |
 | `first_person` | a level with blocks, steps and a ramp; WASD/Shift/Space and mouse look (`FirstPersonController`, `FirstPersonCamera`) |
-| `third_person` | the animated Mannequin with an orbiting camera (`ThirdPersonController`, `ThirdPersonCamera`), material samples, a campfire, a shader cube with a spatial hum, main and pause menus |
+| `third_person` | the animated Mannequin with the Cameraman camera rig (`ThirdPersonController`, `Cameraman`: orbit, top-down and point and click, Tab switches), material samples, a campfire, a shader cube with a spatial hum, main and pause menus |
 | `landscape` | a 512 m valley with grass and pines (`oxide_terrain`), walked in first person |
 | `live` | visuals that follow the music (`docs/live.md`): an EDM level whose effects follow the track's build-ups and drops, a second EDM level, a club, a virtual stage with lasers and DMX, a splat garden; a copy of `games/live_demo` |
 

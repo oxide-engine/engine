@@ -82,6 +82,12 @@ impl Default for CharacterState {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CharacterSystems;
 
+/// In `PostUpdate`, before transforms propagate: characters get the position
+/// between two physics steps. Whatever follows a character on screen (a
+/// camera) goes after it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CharacterPresentationSystems;
+
 pub(crate) fn plugin(app: &mut App) {
     app.register_type::<CharacterController>()
         .register_type::<CharacterInput>()
@@ -92,7 +98,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback))
         .add_systems(
             PostUpdate,
-            (show_between_steps.before(TransformSystems::Propagate), put_back_after_showing.after(TransformSystems::Propagate)),
+            (show_between_steps.in_set(CharacterPresentationSystems).before(TransformSystems::Propagate), put_back_after_showing.after(TransformSystems::Propagate)),
         );
 }
 

@@ -1,24 +1,25 @@
 //! BRP methods for the editor and for whoever drives the game from outside: game
-//! state, saves, input, navmesh and AI. Names and parameters in
+//! state, saves, input, navmesh, AI and the Cameraman. Names and parameters in
 //! `oxide_protocol::gameplay`.
 
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_protocol::gameplay::{
-    AiDefinition, AiDefinitionKind, AiEntity, DebugDraw, GameCommand, GameStateParams, InputInject, InputRebind, NavInfo,
-    NavPathQuery, SaveSlot, methods,
+    AiDefinition, AiDefinitionKind, AiEntity, CameraClickParams, CameraModeName, CameraModeParams, CameraTargetParams, DebugDraw,
+    GameCommand, GameStateParams, InputInject, InputRebind, NavInfo, NavPathQuery, SaveSlot, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
 
+use crate::cameraman::{CameraMode, Cameraman, CameramanAction, CameramanRig, apply_action};
 use crate::ai::{BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, StateMachine, StateMachineDef, StateMachines};
 use crate::flow::{GameFlow, GameMode, GameState, MatchState};
 use crate::input::{ActionState, InjectedInput, InputMap, InputSource, Rebinding};
 use crate::nav::{CurrentNavMesh, NavMeshSettings, NavMeshStatus, RebuildNavMesh};
 use crate::save::{SaveRequest, SaveStatus};
 
-/// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*` and `oxide.ai.*` methods.
+/// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*`, `oxide.ai.*` and `oxide.camera.*` methods.
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
         .with_method(methods::GAMEPLAY_STATE, game_state)
@@ -35,6 +36,10 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::AI_AGENTS, ai_agents)
         .with_method(methods::AI_INSPECT, ai_inspect)
         .with_method(methods::AI_DEFINE, ai_define)
+        .with_method(methods::CAMERA_STATE, camera_state)
+        .with_method(methods::CAMERA_MODE, camera_mode)
+        .with_method(methods::CAMERA_TARGET, camera_target)
+        .with_method(methods::CAMERA_CLICK, camera_click)
 }
 
 /// A `Reflect` value in JSON (the same format as BRP).
@@ -319,4 +324,83 @@ fn ai_define(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
     };
     Ok(name)
+}
+
+fn camera_state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let mut cameras = world.query::<(Entity, &Cameraman, &CameramanRig, &Transform)>();
+    let names = |world: &World, entity: Entity| world.get::<Name>(entity).map(|name| name.as_str().to_owned());
+    let list: Vec<Value> = cameras
+        .iter(world)
+        .map(|(entity, cameraman, rig, transform)| {
+            let pose = rig.pose();
+            json!({
+                "entity": entity.to_bits(),
+                "name": names(world, entity),
+                "mode": cameraman.mode.name(),
+                "target": rig.target().map(|target| json!({ "entity": target.to_bits(), "name": names(world, target) })),
+                "blending": rig.blend_progress(),
+                "position": transform.translation.to_array(),
+                "rotation": transform.rotation.to_array(),
+                "fov_degrees": pose.map(|pose| pose.fov.to_degrees()),
+                "arm_length": rig.arm_length(),
+                "destination": rig.destination().map(|point| point.to_array()),
+                "path": rig.path().iter().map(|point| point.to_array()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({ "cameras": list }))
+}
+
+/// Applies `action` to the Cameraman `camera` (bits) or to all of them.
+fn camera_action(world: &mut World, camera: Option<u64>, action: CameramanAction) -> BrpResult {
+    let mut cameras = world.query::<(Entity, &mut Cameraman, &mut CameramanRig)>();
+    let mut count = 0;
+    for (entity, mut cameraman, mut rig) in cameras.iter_mut(world) {
+        if camera.is_none_or(|bits| bits == entity.to_bits()) {
+            apply_action(&mut cameraman, &mut rig, &action);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(internal_error(match camera {
+            Some(bits) => format!("entity {bits} has no Cameraman"),
+            None => "the level has no Cameraman".to_owned(),
+        }));
+    }
+    Ok(json!({ "queued": true, "cameras": count }))
+}
+
+fn camera_mode(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: CameraModeParams = parse_params(params)?;
+    let mode = match params.mode {
+        CameraModeName::ThirdPerson => CameraMode::ThirdPerson,
+        CameraModeName::TopDown => CameraMode::TopDown,
+        CameraModeName::PointAndClick => CameraMode::PointAndClick,
+    };
+    camera_action(world, params.camera, CameramanAction::Mode { mode, seconds: params.seconds })
+}
+
+fn camera_target(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: CameraTargetParams = optional(params)?;
+    let action = match (params.entity, params.name) {
+        (Some(bits), _) => {
+            let entity = Entity::try_from_bits(bits)
+                .filter(|entity| world.get_entity(*entity).is_ok())
+                .ok_or_else(|| invalid_params(format!("no entity {bits}")))?;
+            CameramanAction::Follow(Some(entity))
+        }
+        (None, Some(name)) => CameramanAction::FollowNamed(name),
+        (None, None) => CameramanAction::Follow(None),
+    };
+    camera_action(world, params.camera, action)
+}
+
+fn camera_click(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: CameraClickParams = parse_params(params)?;
+    let action = match (params.screen, params.point) {
+        (Some([x, y]), _) => CameramanAction::Click(Vec2::new(x, y)),
+        (None, Some(point)) => CameramanAction::MoveTo(Vec3::from_array(point)),
+        (None, None) => return Err(invalid_params("give `screen` or `point`")),
+    };
+    camera_action(world, params.camera, action)
 }
