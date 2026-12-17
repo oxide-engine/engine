@@ -712,7 +712,14 @@ pub mod methods {
     /// `game.brp` or the gizmo. `{ "apply": true }` writes where the marker is
     /// as the model's pivot (`pivot_offset` in its import settings; the
     /// instances in the level stay where they are), `{ "cancel": true }`
-    /// removes the marker. `{}` answers the edit in progress.
+    /// removes the marker. `{}` answers the edit in progress. While it is in
+    /// progress the marker jumps with `{ "preset": "center" | "bottom_center"
+    /// | "top" | "front_left_bottom" | … }` (a place of the model's box: the
+    /// words center, bottom, top, back, front, left, right; axes not named
+    /// stay at the centre), `{ "axis": "x" | "y" | "z", "side": "min" |
+    /// "center" | "max" }` (that axis only) or `{ "snap_vertex": [x, y],
+    /// "axes"?: "xyz" }` (the mesh vertex nearest to that point of the
+    /// viewport, physical pixels, only on the world axes named).
     pub const MODEL_EDIT_PIVOT: &str = "model.edit_pivot";
     /// No parameters: the editor commands with the shortcuts in force.
     pub const COMMANDS: &str = "command.list";
@@ -1004,6 +1011,7 @@ pub mod methods {
         (DRAWER_OUTPUT_LOG_SET_HEIGHT, r#"{ "fraction": number }"#),
         (DRAWER_OUTPUT_LOG_DOCK, "{}"),
         (WINDOW_DROP, r#"{ "window": <id> | <panel>, "x"?: px, "y"?: px }"#),
+        (WINDOW_FULLSCREEN, r#"{ "on"?: bool }"#),
         (ENTITIES, "{}"),
         (SELECT, r#"{ "entity": <id> | null } | { "name": string }"#),
         (COMPONENTS, r#"{ "entity": <id> }"#),
@@ -1011,7 +1019,6 @@ pub mod methods {
         (RESET_FIELD, r#"{ "entity": <id>, "component": <type path>, "path": ".scale" }"#),
         (UNDO, "{}"),
         (REDO, "{}"),
-        (WINDOW_FULLSCREEN, r#"{ "on"?: bool }"#),
         (SIMULATION, r#"{ "paused": bool }"#),
         (GIZMO, r#"{ "mode": "translate" | "rotate" | "scale" }"#),
         (RESTART_GAME, "{}"),
@@ -1145,7 +1152,7 @@ pub mod methods {
         (MATERIAL_INSTANCE_SET, r#"{ "path", "parent"?: <content path>, "name"?: <parameter>, "value"?: <json> | null }"#),
         (MATERIAL_ASSIGN, r#"{ "entity": <id>, "material": <content path> | "", "slot"?: <slot name> }"#),
         (MATERIAL_SLOTS, r#"{ "entity": <id> }"#),
-        (MODEL_EDIT_PIVOT, r#"{ "entity": <id> } | { "apply": true } | { "cancel": true } | {}"#),
+        (MODEL_EDIT_PIVOT, r#"{ "entity": <id> } | { "apply": true } | { "cancel": true } | { "preset": "bottom_center" | … } | { "axis": "x" | "y" | "z", "side": "min" | "center" | "max" } | { "snap_vertex": [x, y], "axes"?: "xyz" } | {}"#),
         (DOCUMENT_LIST, "{}"),
         (GAME_BUILD_CONFIG, r#"{ "config"?: "debug" | "development" | "release" }"#),
         (GAME_TRACY, r#"{ "enabled"?: bool }"#),

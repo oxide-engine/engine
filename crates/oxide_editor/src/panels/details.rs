@@ -1754,6 +1754,21 @@ fn pivot_edit_bar(cx: &mut Context<DetailsPanel>) -> AnyElement {
         .border_color(rgb(ui::ACCENT))
         .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(trf("Edit Pivot: {name}", &[("name", &name)])))
         .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Move the Pivot marker with the gizmo to where the origin of the model goes, then Apply.")))
+        .child(pivot_box_places())
+        .child(
+            div()
+                .id("edit-pivot-vertex-hint")
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(crate::icons::icon("snap-vertex", 0xc8c8c8, 13.))
+                .child(tr("Hold V while dragging the marker to snap it to a vertex"))
+                .tooltip(ui::tooltip(tr(
+                    "Snap to Vertex (hold V): while you drag the marker with the gizmo, it jumps to the vertex of this model or of any other mesh nearest to the cursor. On an arrow only that axis changes, on a square only those two.",
+                ))),
+        )
         .child(
             div()
                 .flex()
@@ -1768,6 +1783,46 @@ fn pivot_edit_bar(cx: &mut Context<DetailsPanel>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+/// The places of the model's box the Edit Pivot marker jumps to: three quick
+/// ones, then one row per axis that moves the marker along that axis only
+/// (the centre of a face or a corner is a click per axis).
+fn pivot_box_places() -> AnyElement {
+    use crate::session::pivot::{BoxPlace, PivotTarget, Side};
+    let jump = |place: BoxPlace| {
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            Session::global(cx).update(cx, |session, cx| session.move_pivot_marker(PivotTarget::Box(place), cx))
+        }
+    };
+    let center = [Some(Side::Center); 3];
+    let quick = div()
+        .flex()
+        .gap_1()
+        .child(ui::tool_button("edit-pivot-center", tr("Center"), false, jump(center)).tooltip(ui::tooltip(tr("The pivot goes to the centre of the model's box"))))
+        .child(
+            ui::tool_button("edit-pivot-bottom-center", tr("Bottom Center"), false, jump([Some(Side::Center), Some(Side::Center), Some(Side::Min)]))
+                .tooltip(ui::tooltip(tr("The pivot goes to the centre of the bottom of the model: it stands on the floor where you place it"))),
+        )
+        .child(
+            ui::tool_button("edit-pivot-top-center", tr("Top Center"), false, jump([Some(Side::Center), Some(Side::Center), Some(Side::Max)]))
+                .tooltip(ui::tooltip(tr("The pivot goes to the centre of the top of the model"))),
+        );
+    let mut grid = div().flex().flex_col().gap(px(3.)).child(quick);
+    // X forward, Y right, Z up: the words of each side.
+    let axes: [(&str, [&str; 3]); 3] = [("X", ["Back", "Center", "Front"]), ("Y", ["Left", "Center", "Right"]), ("Z", ["Bottom", "Center", "Top"])];
+    for (axis, (name, words)) in axes.into_iter().enumerate() {
+        let mut row = div().flex().items_center().gap_1().child(div().w(px(14.)).flex_none().text_xs().text_color(ui::axis_color(axis)).child(name));
+        for (side, word) in [Side::Min, Side::Center, Side::Max].into_iter().zip(words) {
+            let mut place: BoxPlace = [None; 3];
+            place[axis] = Some(side);
+            let id = SharedString::from(format!("edit-pivot-{}-{}", name.to_ascii_lowercase(), word.to_ascii_lowercase()));
+            let hint = trf("Along {axis} only: the pivot goes to the {side} of the model's box, the other axes stay", &[("axis", &name), ("side", &tr(word).to_lowercase())]);
+            row = row.child(ui::tool_button(id, tr(word), false, jump(place)).tooltip(ui::tooltip(hint)));
+        }
+        grid = grid.child(row);
+    }
+    grid.into_any_element()
 }
 
 fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {

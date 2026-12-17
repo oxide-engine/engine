@@ -98,8 +98,9 @@ const ICONS: &[(&str, &[u8])] = &[
     ("scale-unlock", include_bytes!("../assets/icons/scale-unlock.svg")),
     ("eyedropper", include_bytes!("../assets/icons/eyedropper.svg")),
     ("promote-parameter", include_bytes!("../assets/icons/promote-parameter.svg")),
-    // Drawn by hand too: Fullscreen (F11).
+    // Drawn by hand too: Fullscreen (F11), vertex snap of Edit Pivot.
     ("fullscreen", include_bytes!("../assets/icons/fullscreen.svg")),
+    ("snap-vertex", include_bytes!("../assets/icons/snap-vertex.svg")),
     ("convert-constant", include_bytes!("../assets/icons/convert-constant.svg")),
     ("texture", include_bytes!("../assets/icons/texture.svg")),
     ("hdr", include_bytes!("../assets/icons/hdr.svg")),
