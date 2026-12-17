@@ -32,7 +32,7 @@ quality limits, the lowest always applies.
 | `r.ssao.max_quality` | `Ultra` | highest SSAO quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
 | `r.shadows.point_map_size` | 1024 | side of the shadow map of point lights and spot lights, power of two |
-| `r.patina.max_quality` | `Epic` | highest Patina GI quality (`Low`, `Medium`, `High`, `Epic`) |
+| `r.patina.max_quality` | `Ultra` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 
 Shadow map sizes are given with these variables, not by inserting
 `DirectionalLightShadowMap` or `PointLightShadowMap` in the game: the variable
@@ -50,7 +50,7 @@ The complete, up-to-date list for the running game: `oxide editor cvar.list`.
 ## Quality levels (`sg.*`)
 
 Scalability groups as in Unreal (`oxide_render::scalability_groups`).
-Each group has a level `Low`, `Medium`, `High`, `Epic` (also `0`–`3`) and
+Each group has a level `Low`, `Medium`, `High`, `Ultra` (also `0`–`3`) and
 writes its `r.*` with the "scalability" source (in the panel: Quality).
 
 | Group | Variables |
@@ -62,10 +62,10 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
 
 The values of each level (the `TABLE` in the code). Low and Medium come
-from the editor viewport's quality; Epic is the defaults, so at Epic nothing
+from the editor viewport's quality; Ultra is the defaults, so at Ultra nothing
 changes (a test checks it, variable by variable).
 
-| Variable | Low | Medium | High | Epic |
+| Variable | Low | Medium | High | Ultra |
 |---|---|---|---|---|
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
@@ -77,14 +77,14 @@ changes (a test checks it, variable by variable).
 | `r.clouds.shadows` | 0 | 1 | 1 | 1 |
 | `r.clouds.max_distance` | 15000 | 25000 | 0 | 0 |
 | `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
-| `r.patina.max_quality` | Low | Medium | High | Epic |
+| `r.patina.max_quality` | Low | Medium | High | Ultra |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
 
 How they combine:
 
-- at Epic a group does not write its values but removes them: the
+- at Ultra a group does not write its values but removes them: the
   default or the project's value applies again;
-- below Epic the group wins over the project's `[cvars]`, but an `r.*` set
+- below Ultra the group wins over the project's `[cvars]`, but an `r.*` set
   in `Saved/cvars.toml`, with `--set` or in the session wins over the group;
 - `sg.overall` sets the groups with the same source: a group set by
   hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays.
@@ -96,7 +96,7 @@ The other Patina variables are not quality levels and stay out of the
 groups: `r.patina.radiance_cache` (turning it off costs more),
 `r.patina.lighting_data_format` (the default is already the lightest format),
 `r.patina.cached_lighting_pre_exposure_ev` (exposure, not quality),
-`r.patina.hardware_ray_tracing` (GPU choice; at Epic quality Patina already uses
+`r.patina.hardware_ray_tracing` (GPU choice; at Ultra quality Patina already uses
 hardware ray tracing if available).
 
 ## DEV variables
