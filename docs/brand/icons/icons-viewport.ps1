@@ -1,0 +1,21 @@
+# Icons of the viewport (actor icons, Game View). Same style as build.ps1:
+# filled, rounded shapes cut with the Pathfinder, one colour.
+
+# Player Start: a figure standing on a pad, with an arrow towards the front.
+function Icon-player-start {
+    $figure = Shapes @((Circ 32 11 7), (Box 22 20 20 22 8))
+    $person = Unite $figure
+    $pad = Shapes @((Ell 6 45 52 14))
+    $arrow = Shapes @((Path 'M24 48 L40 52 L24 56 Z'))
+    $base = Minus @($pad[0], $arrow[0])
+    Unite @($person, $base) | Out-Null
+}
+
+# Game View (G): a gamepad, the scene seen as the game shows it.
+function Icon-game-view {
+    $body = Unite (Shapes @((Box 6 18 52 26 13), (Circ 17 42 10), (Circ 47 42 10)))
+    $holes = Unite (Shapes @((Box 12 29 14 4 1), (Box 17 24 4 14 1), (Circ 43 27 3.2), (Circ 50 34 3.2)))
+    Minus @($body, $holes) | Out-Null
+}
+
+$script:ViewportIcons = 'player-start', 'game-view'

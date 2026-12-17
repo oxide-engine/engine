@@ -316,6 +316,8 @@ pub struct OxideCorePlugin;
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((primitives::plugin, instances::plugin, folders::plugin, level::plugin));
+        // Alt + gizmo drag in the editor copies through the scene format.
+        app.insert_resource(oxide_remote::editor::DuplicateHook(editing::duplicate));
     }
 }
 

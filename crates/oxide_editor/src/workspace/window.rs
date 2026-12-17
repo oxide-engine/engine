@@ -909,6 +909,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.screen" => "screen",
         "add.laser" => "laser",
         "add.laser_zone" => "laser-zone",
+        "viewport.game_view" => "game-view",
         "live.laser_stop" => "laser-stop",
         "live.show" => "show-mode",
         "live.show_launch" => "show-launch",

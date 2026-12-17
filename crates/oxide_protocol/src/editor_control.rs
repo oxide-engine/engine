@@ -216,9 +216,16 @@ pub mod methods {
     pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
-    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"? }` (bool): what is shown
-    /// over the scene. Answers with the state; without parameters it only reads it.
+    /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
+    /// "game_view"? }` (bool): what is shown over the scene (`icons`: the
+    /// actor icons; `game_view`: Game View, G). Answers with the state;
+    /// without parameters it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
+    /// `{ "intensity"? }`: the light controls next to the selected light
+    /// (point, spot or directional). Answers `{ entity, component, intensity,
+    /// unit, color, shown, at }` (`shown`: the controls are in the viewport,
+    /// `at`: where the light is in it); `intensity` changes it, one undo step.
+    pub const VIEWPORT_LIGHT: &str = "viewport.light";
     /// `{ "speed": m/s }`: the camera speed. Without parameters it reads it.
     pub const VIEWPORT_CAMERA_SPEED: &str = "viewport.camera_speed";
     /// `{ "anti_aliasing"?, "textures"?, "shadows"?, "effects"?, "resolution"? }`:
@@ -1066,7 +1073,8 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool }"#),
+        (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
         (RENDER_STATE, "{}"),

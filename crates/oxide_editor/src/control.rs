@@ -876,6 +876,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let state = session.read(cx);
             done(Value::Object(crate::session::ShowItem::ALL.into_iter().map(|item| (item.key().to_owned(), json!(state.shows(item)))).collect()))
         }
+        methods::VIEWPORT_LIGHT => done(crate::panels::light_controls::control(&params, cx)?),
         methods::VIEWPORT_STATS => {
             let client = client(cx)?;
             Ok(Step::Offload {
