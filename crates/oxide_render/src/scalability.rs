@@ -148,13 +148,13 @@ impl Default for AmbientOcclusionScalability {
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default, Clone)]
 pub struct PatinaScalability {
-    #[reflect(@CvarHelp("Highest global illumination quality: Low, Medium, High or Epic."))]
+    #[reflect(@CvarHelp("Highest global illumination quality: Low, Medium, High or Ultra."))]
     pub max_quality: PatinaQuality,
 }
 
 impl Default for PatinaScalability {
     fn default() -> Self {
-        Self { max_quality: PatinaQuality::Epic }
+        Self { max_quality: PatinaQuality::Ultra }
     }
 }
 

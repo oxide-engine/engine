@@ -64,7 +64,7 @@ pub enum GraphicsQuality {
     Medium,
     #[default]
     High,
-    Epic,
+    Ultra,
 }
 
 /// Player volumes, from 0 to 1, per mixer bus. They multiply the

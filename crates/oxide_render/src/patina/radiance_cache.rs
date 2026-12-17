@@ -471,8 +471,8 @@ fn prepare_radiance_cache(
         let previous = cache.previous.unwrap_or(clipmaps);
         cache.previous = Some(clipmaps);
         let speed = patina.scene_lighting_update_speed.clamp(0.5, 4.0);
-        let epic = if patina.quality == super::settings::PatinaQuality::Epic { 2.0 } else { 1.0 };
-        let budget = if cache.reset { MAX_TRACES } else { ((TRACE_BUDGET * speed * epic) as u32).min(MAX_TRACES) };
+        let ultra = if patina.quality == super::settings::PatinaQuality::Ultra { 2.0 } else { 1.0 };
+        let budget = if cache.reset { MAX_TRACES } else { ((TRACE_BUDGET * speed * ultra) as u32).min(MAX_TRACES) };
         let flags = if cache.reset { FLAG_RESET } else { 0 }
             | if enabled { FLAG_ENABLED } else { 0 }
             | if hardware_rt { FLAG_HARDWARE } else { 0 }
