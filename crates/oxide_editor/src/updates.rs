@@ -1,7 +1,8 @@
 //! Updates of the engine (Help › Check for Updates, and the About window).
 //!
-//! The official site publishes `download/release.json` next to the latest
-//! installer. The editor reads it when it opens and then every hour; when the
+//! The download server (`download.oxideengine.com`, written by
+//! `tools/release/upload-download.ps1`) publishes `editor/release.json` next to
+//! the latest installer. The editor reads it when it opens and then every hour; when the
 //! build there is newer, a toast offers it. Updating downloads the setup,
 //! checks it, closes every editor of this installation (each one asks about
 //! its own unsaved changes) and starts the setup, which replaces the engine
@@ -28,7 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-const MANIFEST_URL: &str = "https://oxideengine.com/download/release.json";
+const MANIFEST_URL: &str = "https://download.oxideengine.com/editor/release.json";
 const DOWNLOAD_PAGE: &str = "https://oxideengine.com/#download";
 /// Another address for the manifest, to try an update before publishing it.
 const ENV_MANIFEST_URL: &str = "OXIDE_UPDATE_URL";
