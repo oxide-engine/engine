@@ -539,9 +539,9 @@ Verification on `patina_test`:
   0.0076, after 0.012 / 0.030 / 0.0068. Still, frames 0.5 s apart with the
   default accumulation: 0.0022 / 0.0033 / 0.0014 before, 0.0012 / 0.0025 /
   0.0012 after. The converged image shows no new leaks or blur.
-- Frame to frame in the lit image, what still flickers with a still camera is
-  the reflections (the mirror floor and the chrome sphere), not the diffuse
-  indirect light.
+- Frame to frame in the lit image, what flickered most with a still camera
+  was the reflections (the mirror floor and the chrome sphere), not the
+  diffuse indirect light: see F6 for their measurements.
 - GPU: final gather 0.15 ms at 1600×900 (RTX 4080, `--oxide-timing`). The
   surface cache and global SDF passes were not measured: they run with their own encoders outside
   Bevy's graph.
@@ -786,11 +786,20 @@ What exists (`reflections.wesl`, in the gather system):
   (`gi.Reflections.MaxRoughnessToTrace`):
   - one per 2×2 block, with the traced pixel rotating every frame (R08-05);
   - direction from a GGX sample of the normal, exact mirror below 0.001
-    (R08-06);
+    (R08-06). The samples of a pixel follow the R2 sequence over the frames,
+    shifted by a random offset per pixel, so the accumulation converges
+    faster than with white noise;
   - chain SDF meshes → global SDF → sky with the surface cache light;
   - intensity limit.
-- **Reconstruction** at full resolution from the nearby valid rays and temporal
-  accumulation with reprojection (weight 0.25).
+- **Reconstruction** at full resolution from the valid rays of the nearby 2×2
+  blocks, weighted by distance and taken only from the same surface (plane
+  and normal of the traced pixel).
+- **Temporal accumulation** with reprojection: bilinear history that skips
+  texels of another surface, new frame weighted 1 / frames up to
+  `r.patina.reflections_max_frames_accumulated` (32). The history is clamped
+  to the spread of this frame's rays: ±4σ with a still view, so a moving light
+  is followed, ±2σ while the view moves, since the surface motion vectors do
+  not follow a reflection.
 - **Specular composite.** Reflections below the maximum roughness and the
   rough specular above, approximated with irradiance / π, are blended with
   a fade of 0.1 (R08-01). The result is multiplied by Karis's approximate
@@ -807,6 +816,13 @@ Verification:
 
 - The glossy floor reflects the red wall, the boxes and the green of the
   Cornell box, also in the Lit image.
+- Flicker of the lit image with the default camera still, relative standard
+  deviation of the luminance over 16 consecutive frames (mirror floor /
+  chrome sphere): 0.0037 / 0.0047 with the old accumulation (weight 0.25,
+  white-noise samples, unweighted reconstruction); 0.0017 / 0.0014 now. With
+  32 frames and no clamp on a still view it would be 0.0014 / 0.0011, with 16
+  frames 0.0021 / 0.0019. While the camera moves the reflections show no
+  trails. The cost did not change measurably.
 
 **Problem found and solved.** The floor at first reflected only the ground's light.
 The 80 m ground has a coarse SDF mesh (0.67 m voxel) and the
@@ -817,7 +833,7 @@ probes.
 
 Differences from the specification:
 - no resolve with the neighbors' BRDF weights (R08-17);
-- no spatial denoiser or neighborhood clamp in YCoCg (R08-19…22);
+- no spatial denoiser (R08-20…22); the clamp is on RGB, not in YCoCg;
 - no reflections of water or translucents (R08-03);
 - no hit lighting (R08-13).
 
