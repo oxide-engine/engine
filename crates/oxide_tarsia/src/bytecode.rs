@@ -13,9 +13,10 @@ pub const OXBC_VERSION: u32 = 2;
 pub type Reg = u16;
 
 /// Names that compile to their own text, for the natives of `audio`,
-/// `music`, `level` and `lfo`.
+/// `music`, `level`, `lfo` and `camera`.
 const LIVE_SYMBOLS: &[&str] = &[
     "Low", "Mid", "High", "sine", "triangle", "saw", "square", "random", "now", "next_beat", "next_bar", "end",
+    "ThirdPerson", "TopDown", "PointAndClick",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

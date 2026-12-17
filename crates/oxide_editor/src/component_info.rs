@@ -1,0 +1,140 @@
+//! What the editor knows about some components beyond their reflection
+//! schema (which has no doc comments): the icon of their row in Add
+//! Component, a tooltip for that row and for their fields, and the groups of
+//! fields that only matter for some values of another field.
+//!
+//! The texts are English keys of `i18n::tr`.
+
+use serde_json::Value;
+
+/// The camera rig of the gameplay framework (`docs/cameraman.md`).
+pub const CAMERAMAN: &str = "oxide_gameplay::cameraman::Cameraman";
+
+/// The icon of a component in Add Component (a name of `icons::ICONS`).
+pub fn icon(component: &str) -> Option<&'static str> {
+    match component {
+        CAMERAMAN => Some("cameraman"),
+        _ => None,
+    }
+}
+
+/// What a component does: the tooltip of its row in Add Component.
+pub fn description(component: &str) -> Option<&'static str> {
+    match component {
+        CAMERAMAN => Some(
+            "Camera rig: follows the player behind its back without going through walls, looks from above like a strategy game, or walks the player where you click. Changing view during play blends smoothly.",
+        ),
+        _ => None,
+    }
+}
+
+/// The tooltip of a field; `path` is the reflection path of the field
+/// (`.third_person.arm_length`).
+pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
+    match component {
+        CAMERAMAN => cameraman_field(path),
+        _ => None,
+    }
+}
+
+/// The top-level groups of a component to leave out of Details, by field
+/// name, given the component's value.
+pub fn hidden_groups(component: &str, value: &Value) -> &'static [&'static str] {
+    match component {
+        CAMERAMAN => match value.get("mode").and_then(Value::as_str) {
+            Some("ThirdPerson") => &["top_down", "point_and_click"],
+            Some("TopDown") => &["third_person", "point_and_click"],
+            Some("PointAndClick") => &["third_person"],
+            _ => &[],
+        },
+        _ => &[],
+    }
+}
+
+fn cameraman_field(path: &str) -> Option<&'static str> {
+    Some(match path {
+        ".mode" => {
+            "The view. Third Person orbits the target, Top Down looks from above like a strategy game, Point and Click walks the target where you click. Changing it during play blends to the new view."
+        }
+        ".target" => "The name of the entity to follow. Empty: the player.",
+        ".transition_seconds" => "How long the camera takes to move to a new view or target, in seconds (0: a cut).",
+        ".third_person" => "The spring arm behind the target.",
+        ".third_person.arm_length" => "Distance from the target, in m. The mouse wheel changes it while playing.",
+        ".third_person.min_arm_length" => "The closest the mouse wheel brings the camera, in m.",
+        ".third_person.max_arm_length" => "The farthest the mouse wheel takes the camera, in m.",
+        ".third_person.zoom_step" => "How much one step of the wheel zooms, as a fraction of the distance.",
+        ".third_person.target_offset" => {
+            "Where the arm starts, from the target's origin (X forward, Y right, Z up), in m: the height of the shoulders."
+        }
+        ".third_person.socket_offset" => {
+            "Moves the camera at the end of the arm, along the picture (X forward, Y right, Z up), in m. Y 0.5 looks over the right shoulder."
+        }
+        ".third_person.yaw_degrees" => {
+            "Where the camera looks around the target, in degrees: 0 towards +X, positive to the right. The mouse turns it while playing."
+        }
+        ".third_person.pitch_degrees" => "How much the camera looks down (negative) or up, in degrees. The mouse changes it while playing.",
+        ".third_person.min_pitch_degrees" => "The lowest the camera can aim, in degrees.",
+        ".third_person.max_pitch_degrees" => "The highest the camera can aim, in degrees.",
+        ".third_person.sensitivity" => "How fast the mouse turns the camera, in radians per pixel.",
+        ".third_person.collide" => "Keeps the camera out of walls: the arm gets shorter when something is in the way.",
+        ".third_person.probe_radius" => "How much room the camera keeps from walls, in m.",
+        ".third_person.collision_recovery_speed" => "How fast the arm goes back out once the way is clear (0: at once).",
+        ".third_person.position_lag_speed" => "How fast the camera catches up with the target: lower trails more (0: no lag).",
+        ".third_person.max_lag_distance" => "The farthest the camera can trail behind the target, in m (0: no limit).",
+        ".third_person.rotation_lag_speed" => "How fast the camera turns to where it is aimed: lower is smoother (0: no lag).",
+        ".third_person.fov_degrees" | ".top_down.fov_degrees" => "Vertical field of view, in degrees.",
+        ".top_down" => "The view from above, also used by Point and Click.",
+        ".top_down.follow_target" => {
+            "Keeps the target in the middle of the view. Off: a free camera that pans with WASD, the arrows and the edges of the screen."
+        }
+        ".top_down.focus" => "The point the free camera looks at, in m. Panning moves it while playing.",
+        ".top_down.zoom" => "0 close, 1 far. The mouse wheel changes it while playing.",
+        ".top_down.min_distance" => "Distance from the ground when zoomed in, in m.",
+        ".top_down.max_distance" => "Distance from the ground when zoomed out, in m.",
+        ".top_down.near_pitch_degrees" => "How steeply the camera looks down when zoomed in, in degrees (-90: straight down).",
+        ".top_down.far_pitch_degrees" => "How steeply the camera looks down when zoomed out, in degrees (-90: straight down).",
+        ".top_down.yaw_degrees" => "Where the camera faces, in degrees: 0 towards +X. Q, E and the middle mouse turn it while playing.",
+        ".top_down.pan_speed" => "Pan speed in m/s at 20 m of distance; it grows with the distance.",
+        ".top_down.edge_scroll" => "Pans when the mouse touches the edges of the window.",
+        ".top_down.edge_size" => "How wide those edges are, as a fraction of the window.",
+        ".top_down.rotate_speed_degrees" => "How fast Q and E turn the camera, in degrees per second.",
+        ".top_down.drag_sensitivity" => "How fast dragging with the middle mouse turns the camera, in degrees per pixel.",
+        ".top_down.zoom_step" => "How much one step of the wheel zooms, as a fraction of the range.",
+        ".top_down.smoothing" => "How quickly the camera glides to where it is sent (0: at once).",
+        ".top_down.use_bounds" => "Keeps the camera over the area between the bounds.",
+        ".top_down.bounds_min" => "The lowest X and Y the camera can look at, in m.",
+        ".top_down.bounds_max" => "The highest X and Y the camera can look at, in m.",
+        ".point_and_click" => "A click on the ground walks the target there. The view is the one of Top Down.",
+        ".point_and_click.move_speed" => "Walking speed towards a click, in m/s.",
+        ".point_and_click.use_navmesh" => {
+            "Walks around obstacles along the navigation mesh. Off, or where there is none: straight to the click, stopping at obstacles."
+        }
+        ".point_and_click.arrive_distance" => "Close enough to the click to stop, in m.",
+        ".point_and_click.stuck_seconds" => "Gives up after being blocked this long, in seconds.",
+        ".point_and_click.marker" => "Shows a ring where you clicked.",
+        ".point_and_click.marker_color" => "The colour of the ring.",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn cameraman_shows_only_the_groups_of_its_mode() {
+        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "ThirdPerson" })), &["top_down", "point_and_click"]);
+        // Point and Click uses the view of Top Down.
+        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "PointAndClick" })), &["third_person"]);
+        assert!(hidden_groups("bevy_transform::components::transform::Transform", &json!({})).is_empty());
+    }
+
+    #[test]
+    fn cameraman_fields_have_tooltips() {
+        for path in [".mode", ".third_person.arm_length", ".top_down.follow_target", ".point_and_click.use_navmesh"] {
+            assert!(field_tooltip(CAMERAMAN, path).is_some(), "{path}");
+        }
+        assert_eq!(icon(CAMERAMAN), Some("cameraman"));
+    }
+}

@@ -10,14 +10,20 @@ with a camera that orbits it, in a small showcase of what the engine does.
 | Space | jump |
 | Mouse | orbit the camera |
 | Mouse wheel | zoom |
+| Tab | next view: behind the player, from above, point and click |
+| Q / E, middle mouse | turn the camera (from above) |
+| Left click | walk there (point and click) |
 | Esc | pause menu |
 | Shift+F1 (editor) | free the mouse; click to capture it again |
 
 What is in the level (`Content/levels/main.scn.ron`):
 
 - **Player**: the Mannequin (Quaternius' Universal Animation Library, CC0)
-  with a `ThirdPersonController`; the **Camera** has a `ThirdPersonCamera`.
-  Both come with the engine (`oxide_runtime::gameplay::character`).
+  with a `ThirdPersonController`; the **Camera** has a `Cameraman`: a spring
+  arm that never goes through walls, a view from above like a strategy game
+  and point and click, with smooth transitions between them (Tab switches;
+  the Mode buttons in Details too). Both come with the engine
+  (`oxide_runtime::gameplay`).
   `src/player.rs` makes the animation (`Content/characters/mannequin/mannequin.oxanim`,
   open it in the animation editor) follow the character's speed and jumps.
 - **Cube**: a shader of the Content (`Content/shaders/pulse.wesl`; edit it with

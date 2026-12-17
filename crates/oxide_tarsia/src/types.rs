@@ -575,6 +575,22 @@ impl WorldSchema {
                 live("stop", &[("fade", Type::Float)], Type::Void, "Stops the music."),
             ],
         );
+        let camera_mode = Type::Named("CameraMode".into());
+        s.namespaces.insert(
+            "camera".into(),
+            vec![
+                live(
+                    "mode",
+                    &[("mode", camera_mode.clone()), ("seconds", Type::Float)],
+                    Type::Void,
+                    "Moves the Cameraman to `ThirdPerson`, `TopDown` or `PointAndClick`, blending over `seconds` (without it, the camera's own transition time).",
+                ),
+                live("follow", &[("target", Type::Entity(vec![]))], Type::Void, "The Cameraman follows this entity (`self`, an entity found by name...)."),
+                live("follow_named", &[("name", Type::String)], Type::Void, "The Cameraman follows the entity with this name; `\"\"`: back to the player."),
+                live("follow_player", &[], Type::Void, "The Cameraman follows the player again."),
+                live("move_to", &[("point", Type::Vec3)], Type::Void, "Point and Click: walks the followed character to this point, as a click on the ground."),
+            ],
+        );
         s.namespaces.insert(
             "level".into(),
             vec![live("open", &[("path", Type::String), ("at", quantize.clone())], Type::Void, "Opens a level (`.scn.ron`); `@persistent` patches, clock and music go on.")],
@@ -678,6 +694,9 @@ impl WorldSchema {
             ("next_beat", Type::Named("Quantize".into())),
             ("next_bar", Type::Named("Quantize".into())),
             ("end", Type::Named("Quantize".into())),
+            ("ThirdPerson", Type::Named("CameraMode".into())),
+            ("TopDown", Type::Named("CameraMode".into())),
+            ("PointAndClick", Type::Named("CameraMode".into())),
             ("cubic_in_out", Type::Named("Ease".into())),
             ("linear", Type::Named("Ease".into())),
         ] {
