@@ -68,9 +68,13 @@ $range = if ($previous) { "$previous..$($info.commit)" } else { $info.commit }
 $subjects = git -C $repo log --first-parent --format=%s $range | Select-Object -First 200
 $changes = foreach ($subject in $subjects) {
     # "Merge branch 'x' into dev: what it does" -> "what it does"; bare merges say nothing.
+    # "Merge Cameraman: what it does" -> "Cameraman: what it does": a merge that says what
+    # it brings is often the only line about a whole feature on the first-parent history.
     if ($subject -match "^Merge (branch|remote-tracking branch) '[^']+'( of \S+)? into \S+(: (?<what>.+))?$") {
         if ($Matches['what']) { "- $($Matches['what'])" }
-    } elseif ($subject -notmatch '^Merge ') {
+    } elseif ($subject -match '^Merge (?<what>.+)$') {
+        "- $($Matches['what'])"
+    } else {
         "- $subject"
     }
 }
