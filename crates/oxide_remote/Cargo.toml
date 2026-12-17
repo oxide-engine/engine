@@ -13,3 +13,7 @@ serde.workspace = true
 serde_json.workspace = true
 raw-window-handle = "0.6"
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+# The actor icons of the viewport, from the editor's SVGs (build.rs).
+resvg = { version = "0.49", default-features = false }
