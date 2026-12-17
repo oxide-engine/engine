@@ -14,13 +14,14 @@ use gpui_component::scroll::ScrollableElement as _;
 use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
+use crate::component_info;
 use crate::number_box::{self, DragSpec, Gauge, NumberLook, SCRUB_THRESHOLD};
 use crate::reflect::{self, Field, FieldKind, Schema};
 use crate::session::Session;
 use crate::ui;
 use crate::undo::Edit;
 use gpui::{
-    AnyElement, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
+    AnyElement, Context, DispatchPhase, Div, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
     SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::Sizable as _;
@@ -578,7 +579,8 @@ impl DetailsPanel {
                         }
                         cx.notify();
                     });
-                    column = column.child(group_header(SharedString::from(key("fold")), &label, depth, folded, enabled, toggle));
+                    let tip = component_info::field_tooltip(component, &field.path).map(tr);
+                    column = column.child(group_header(SharedString::from(key("fold")), &label, depth, folded, enabled, tip, toggle));
                     if folded {
                         return column.into_any_element();
                     }
@@ -600,7 +602,11 @@ impl DetailsPanel {
             }
         };
 
-        ui::property_row(row_label(if label.is_empty() { &value_label } else { &label }, depth), editor).into_any_element()
+        let label = row_label(if label.is_empty() { &value_label } else { &label }, depth);
+        match component_info::field_tooltip(component, &field.path) {
+            Some(tip) => ui::property_row(label.id(SharedString::from(key("label"))).tooltip(long_tooltip(tr(tip))), editor).into_any_element(),
+            None => ui::property_row(label, editor).into_any_element(),
+        }
     }
 }
 
@@ -811,6 +817,7 @@ fn group_header(
     depth: usize,
     folded: bool,
     enabled: bool,
+    tip: Option<SharedString>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     let name = div()
@@ -837,10 +844,16 @@ fn group_header(
         .cursor_pointer()
         .hover(|this| this.bg(rgb(ui::ROW_HOVER)))
         .child(ui::property_label(name, depth))
+        .when_some(tip, |this, tip| this.tooltip(long_tooltip(tip)))
         .on_click(on_click)
 }
 
-fn row_label(label: &str, depth: usize) -> impl IntoElement {
+/// A tooltip of a sentence or two: it wraps instead of growing wide.
+fn long_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    ui::tooltip_element(move |_, _| div().max_w(px(320.)).child(text.clone()).into_any_element())
+}
+
+fn row_label(label: &str, depth: usize) -> Div {
     ui::property_label(ui::pretty_name(label), depth)
 }
 
@@ -1130,6 +1143,11 @@ impl DetailsPanel {
         let derived = DERIVED.contains(&component);
         let title = ui::pretty_name(short(component));
         let mut field = reflect::build_field(schema, Some(component), "", "", value);
+        // Groups that do not apply to the current settings (the other views of a Cameraman).
+        let hidden = component_info::hidden_groups(component, value);
+        if let FieldKind::Group(children) = &mut field.kind {
+            children.retain(|child| !hidden.contains(&child.label.as_str()));
+        }
         if !query.is_empty() && !matches_query(&title, query) {
             field = filter_field(field, query)?;
         }
@@ -1307,15 +1325,20 @@ impl DetailsPanel {
         for (index, path) in candidates.into_iter().enumerate() {
             let short_name = short(&path).to_owned();
             let module = path.strip_suffix(&short_name).unwrap_or("").trim_end_matches("::").to_owned();
+            let icon = component_info::icon(&path).map(|icon| crate::icons::icon(icon, 0xd0d0d0, 14.));
+            let tip = component_info::description(&path).map(tr);
             list = list.child(
                 div()
                     .id(("add-component", index))
                     .flex()
+                    .items_center()
                     .gap_2()
                     .px_2()
                     .py(px(3.))
                     .cursor_pointer()
                     .hover(|this| this.bg(rgb(ui::SELECTED)))
+                    .when_some(tip, |this, tip| this.tooltip(long_tooltip(tip)))
+                    .child(div().w(px(14.)).flex_shrink_0().children(icon))
                     .child(div().text_sm().child(short_name))
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(module))
                     .on_click(cx.listener(move |this, _, _, cx| {
