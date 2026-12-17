@@ -48,6 +48,8 @@ struct GpuReflectionParams {
     counts: [u32; 4],
     values: [f32; 4],
     sky: [f32; 4],
+    /// x: frames the history averages over at most.
+    temporal: [f32; 4],
 }
 
 #[repr(C)]
@@ -87,6 +89,8 @@ pub struct GatherTextures {
     /// Reflections: half-resolution rays and full-resolution history.
     reflection_rays: (Texture, TextureView),
     reflection_history: [(Texture, TextureView); 2],
+    /// Frames accumulated in `reflection_history`, per pixel (R32Float).
+    reflection_frames: [(Texture, TextureView); 2],
     frame: AtomicU32,
 }
 
@@ -255,6 +259,8 @@ fn init_gather(
                     texture_2d(TextureSampleType::Float { filterable: false }),
                     texture_2d(TextureSampleType::Float { filterable: false }),
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_storage_2d(TextureFormat::R32Float, StorageTextureAccess::WriteOnly),
                 )
             },
         ),
@@ -381,6 +387,10 @@ fn prepare_gather(
                 storage_texture(&device, "patina_reflection_history_a", size),
                 storage_texture(&device, "patina_reflection_history_b", size),
             ],
+            reflection_frames: [
+                storage_texture_with(&device, "patina_reflection_frames_a", size, TextureFormat::R32Float),
+                storage_texture_with(&device, "patina_reflection_frames_b", size, TextureFormat::R32Float),
+            ],
             frame: AtomicU32::new(0),
         });
     }
@@ -445,6 +455,8 @@ pub(super) fn patina_gather(
     let filter_passes = settings.as_ref().map(|s| s.screen_probe_spatial_filter_passes).unwrap_or(3).min(8);
     let max_frames = settings.as_ref().map(|s| s.screen_probe_max_frames_accumulated).unwrap_or(20.0).clamp(1.0, 64.0);
     let denoise = settings.as_ref().map(|s| s.screen_probe_denoise).unwrap_or(2.0).clamp(0.0, 4.0);
+    let reflection_max_frames =
+        settings.as_ref().map(|s| s.reflections_max_frames_accumulated).unwrap_or(32.0).clamp(1.0, 64.0);
     let params = GpuGatherParams {
         size: [gather.probes.x, gather.probes.y, frame, rt_mode],
         // Medium and Low: no mesh SDFs, global SDF only (R01-29 c).
@@ -594,6 +606,7 @@ pub(super) fn patina_gather(
         counts: [frame, reflect_rt_mode, 0, 0],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
         sky: params.sky,
+        temporal: [reflection_max_frames, 0.0, 0.0, 0.0],
     };
     let reflection_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_reflection_params"),
@@ -627,6 +640,8 @@ pub(super) fn patina_gather(
             &gather.reflection_rays.1,
             read,
             write,
+            &gather.reflection_frames[frame as usize % 2].1,
+            &gather.reflection_frames[(frame as usize + 1) % 2].1,
         )),
     );
     let half = (size + UVec2::ONE) / 2;
