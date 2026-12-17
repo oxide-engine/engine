@@ -139,8 +139,8 @@ Each phase ends with a green build and tests; new Bevy systems have their
 4. **Console in the editor**: line in the Output Log and Console Variables panel.
    Test with splash and Project Browser.
 5. **Scalability**: groups `sg.shadows`, `sg.effects`, `sg.volumetrics`,
-   `sg.gi` and `sg.overall` with Low/Medium/High/Epic levels that set the
-   `r.*` with "scalability" priority; Epic is the defaults. Outside `sg.gi`:
+   `sg.gi` and `sg.overall` with Low/Medium/High/Ultra levels that set the
+   `r.*` with "scalability" priority; Ultra is the defaults. Outside `sg.gi`:
    `r.patina.radiance_cache`, `lighting_data_format`,
    `cached_lighting_pre_exposure_ev`, `hardware_ray_tracing` (they are not quality
    levels). In the panel, Scalability group at the top.

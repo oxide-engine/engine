@@ -442,6 +442,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     let components = client.entity_components(entity)?;
                     Ok(json!({
                         "entity": entity,
+                        "defaults": components.defaults.into_iter().collect::<serde_json::Map<_, _>>(),
                         "components": components.values.into_iter().collect::<serde_json::Map<_, _>>(),
                         "unreadable": components.unreadable.into_iter().map(|(k, v)| (k, Value::String(v))).collect::<serde_json::Map<_, _>>(),
                     }))
@@ -468,6 +469,44 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 after: Some(Box::new(move |value: &Value, cx: &mut App| {
                     let edit = Edit {
                         label: format!("Set {}", short_type(&component_undo)),
+                        entity,
+                        component: component_undo,
+                        path: String::new(),
+                        before: value["before"].clone(),
+                        after: value["after"].clone(),
+                    };
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.undo.record(crate::undo::Command::Write(edit));
+                        session.refresh_details(cx);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
+        methods::RESET_FIELD => {
+            let entity = u64_param(&params, "entity")?;
+            let component = str_param(&params, "component")?.to_owned();
+            let path = params.get("path").and_then(Value::as_str).unwrap_or("").to_owned();
+            let client = client(cx)?;
+            let schema = session.read(cx).schema.clone();
+            let (component_after, component_undo) = (component.clone(), component.clone());
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let default = client
+                        .component_defaults(std::slice::from_ref(&component))
+                        .remove(&component)
+                        .with_context(|| format!("{component} has no default value"))?;
+                    let mut by_path = std::collections::HashMap::new();
+                    crate::reflect::values_by_path(&crate::reflect::build_field(&schema, Some(&component), "", "", &default), &mut by_path);
+                    let value = by_path.remove(&path).with_context(|| format!("{component} has no field {path:?}"))?;
+                    let before = read_component(&client, entity, &component)?;
+                    client.write_field(entity, &component, &path, value.clone())?;
+                    let after = read_component(&client, entity, &component_after)?;
+                    Ok(json!({ "entity": entity, "component": component_after, "value": value, "before": before, "after": after }))
+                }),
+                after: Some(Box::new(move |value: &Value, cx: &mut App| {
+                    let edit = Edit {
+                        label: format!("Reset {}", short_type(&component_undo)),
                         entity,
                         component: component_undo,
                         path: String::new(),
@@ -704,6 +743,36 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
             crate::panels::DetailsPanel::set_search(text.clone(), cx);
             done(json!({ "search": text }))
+        }
+        methods::DETAILS_SCALE_LOCK => {
+            if let Some(locked) = params.get("locked").and_then(Value::as_bool) {
+                crate::settings::update(cx, |settings| settings.scale_locked = locked);
+            }
+            done(json!({ "locked": crate::settings::Settings::global(cx).scale_locked }))
+        }
+        methods::DETAILS_COLOR_PICKER => {
+            let at = point(px(params.get("x").and_then(Value::as_f64).unwrap_or(420.) as f32), px(params.get("y").and_then(Value::as_f64).unwrap_or(160.) as f32));
+            let target = if params.get("close").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                Some((u64_param(&params, "entity")?, str_param(&params, "component")?.to_owned(), str_param(&params, "path")?.to_owned()))
+            };
+            let eyedropper = params.get("eyedropper").and_then(Value::as_bool).unwrap_or(false);
+            done(crate::panels::DetailsPanel::control_picker(target, at, eyedropper, cx)?)
+        }
+        methods::COLOR_RECENT => {
+            if params.get("clear").and_then(Value::as_bool) == Some(true) {
+                crate::settings::update(cx, |settings| settings.recent_colors.clear());
+            }
+            done(json!({ "colors": crate::settings::Settings::global(cx).recent_colors }))
+        }
+        methods::COLOR_SAMPLE => {
+            let (x, y) = match (params.get("x").and_then(Value::as_i64), params.get("y").and_then(Value::as_i64)) {
+                (Some(x), Some(y)) => (x as i32, y as i32),
+                _ => win32::cursor_position().context("the mouse position is not available")?,
+            };
+            let rgb = win32::screen_pixel(x, y).context("that point is not on the screen")?;
+            done(json!({ "x": x, "y": y, "rgb": rgb, "hex": format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]) }))
         }
         methods::OUTLINER_FILTER => {
             let text = params.get("text").and_then(Value::as_str).unwrap_or("").to_owned();

@@ -15,7 +15,7 @@ use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_axes::{DOWN, FORWARD, LOOK_FORWARD, UP};
 use oxide_protocol::editing::{
-    ComponentRef, CreateEntity, EntityId, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
+    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityId, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
     SpawnEntities, SpawnedEntities, methods,
 };
 use oxide_remote::editor::{EditorCamera, EditorState};
@@ -33,6 +33,7 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::ENTITY_DESPAWN, despawn_method)
         .with_method(methods::ENTITY_REPARENT, reparent_method)
         .with_method(methods::COMPONENT_ADD_DEFAULT, add_default_method)
+        .with_method(methods::COMPONENT_DEFAULTS, defaults_method)
 }
 
 fn json(value: impl serde::Serialize) -> BrpResult {
@@ -416,9 +417,40 @@ fn add_default_method(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         .map_err(|err| internal_error(err.to_string()))
 }
 
+fn defaults_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: ComponentDefaultsRequest = parse_params(params)?;
+    json(component_defaults(world, &request.components))
+}
+
+/// The default value of each component that has `ReflectDefault`, serialized
+/// like `world.get_components` serves them.
+pub fn component_defaults(world: &World, components: &[String]) -> ComponentDefaults {
+    let registry = world.resource::<AppTypeRegistry>().read();
+    let mut out = ComponentDefaults::default();
+    for name in components {
+        let Some(default) = registry.get_with_type_path(name).and_then(|registration| registration.data::<ReflectDefault>()) else {
+            continue;
+        };
+        let value = default.default();
+        if let Ok(json) = serde_json::to_value(TypedReflectSerializer::new(value.as_partial_reflect(), &registry)) {
+            out.defaults.insert(name.clone(), json);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_of_components() {
+        let app = app();
+        let transform = "bevy_transform::components::transform::Transform".to_owned();
+        let defaults = component_defaults(app.world(), &[transform.clone(), "not::a::Type".to_owned()]);
+        assert_eq!(defaults.defaults.len(), 1);
+        assert_eq!(defaults.defaults[&transform]["scale"], serde_json::json!([1.0, 1.0, 1.0]));
+    }
 
     fn app() -> App {
         let mut app = App::new();

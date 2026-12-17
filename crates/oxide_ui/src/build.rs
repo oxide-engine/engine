@@ -575,7 +575,7 @@ impl Builder<'_> {
                 }
             }
             "@quality" => {
-                for quality in ["Low", "Medium", "High", "Epic"] {
+                for quality in ["Low", "Medium", "High", "Ultra"] {
                     out.push((quality.to_owned(), format!("@settings.quality.{}", quality.to_ascii_lowercase())));
                 }
             }

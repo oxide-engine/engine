@@ -134,7 +134,16 @@ pub struct Settings {
     /// The side of the Content Browser's thumbnails, in pixels; 0 shows a
     /// list instead of tiles. One of `content_browser::THUMBNAIL_SIZES`.
     pub content_thumbnail_size: u32,
+    /// The scale lock of Details: editing one axis of a Transform's scale
+    /// scales the other two in proportion.
+    pub scale_locked: bool,
+    /// The last colours chosen in a colour picker, the most recent first
+    /// (linear RGBA), shared by every picker.
+    pub recent_colors: Vec<[f32; 4]>,
 }
+
+/// How many recent colours the pickers remember.
+pub const MAX_RECENT_COLORS: usize = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RecentProject {
@@ -192,6 +201,8 @@ impl Default for Settings {
             view_quality: ViewQuality::default(),
             wrap_tabs: false,
             content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
+            scale_locked: false,
+            recent_colors: Vec::new(),
         }
     }
 }
@@ -212,6 +223,8 @@ impl Settings {
         self.property_label_width = crate::ui::clamp_label_width(self.property_label_width);
         self.view_quality = self.view_quality.sanitized();
         self.content_thumbnail_size = crate::panels::content_browser::snap_thumbnail_size(self.content_thumbnail_size);
+        self.recent_colors.retain(|color| color.iter().all(|c| c.is_finite()));
+        self.recent_colors.truncate(MAX_RECENT_COLORS);
         self
     }
 
@@ -316,6 +329,20 @@ fn push_recent(list: &mut Vec<RecentProject>, project: RecentProject) {
 /// Removes a project from the recents (for example a folder that no longer exists).
 pub fn forget_project(path: &std::path::Path, cx: &mut App) {
     update(cx, |settings| settings.recent_projects.retain(|existing| existing.path != path));
+}
+
+/// Puts `color` first among the recent colours (once), in place of
+/// `replacing` (the colour the same picker added before, if any).
+pub fn remember_color(color: [f32; 4], replacing: Option<[f32; 4]>, cx: &mut App) {
+    if !color.iter().all(|c| c.is_finite()) {
+        return;
+    }
+    update(cx, |settings| {
+        let same = |a: &[f32; 4], b: &[f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+        settings.recent_colors.retain(|other| !same(other, &color) && replacing.is_none_or(|old| !same(other, &old)));
+        settings.recent_colors.insert(0, color);
+        settings.recent_colors.truncate(MAX_RECENT_COLORS);
+    });
 }
 
 /// Changes the preferences, saves them and redraws all the windows.

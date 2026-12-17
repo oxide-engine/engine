@@ -66,7 +66,7 @@ fn apply_quality(
         oxide_ui::GraphicsQuality::Low => PatinaQuality::Low,
         oxide_ui::GraphicsQuality::Medium => PatinaQuality::Medium,
         oxide_ui::GraphicsQuality::High => PatinaQuality::High,
-        oxide_ui::GraphicsQuality::Epic => PatinaQuality::Epic,
+        oxide_ui::GraphicsQuality::Ultra => PatinaQuality::Ultra,
     };
     let changed = settings.is_changed();
     for (render, patina) in &mut targets {

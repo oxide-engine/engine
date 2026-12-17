@@ -1,13 +1,24 @@
 //! Translation, rotation and scale gizmo on the selected entities, with
 //! snapping, and the world grid.
 //!
-//! It is drawn with Bevy's gizmos, over the scene, around the main
-//! entity of the selection. The handles are hit in screen space;
-//! dragging them modifies the `Transform`s of the whole selection: same
-//! translation, rotation around the pivot (the main entity), same
-//! relative scale. At the end of the drag the changes end up in
-//! [`EditorState::pending_edits`], from where the editor reads them and records them for
-//! undo.
+//! It looks and works like Unreal's: arrows with solid cones to move, rings
+//! to rotate, solid cubes to scale, squares between two axes to move (or
+//! scale) along both at once, a centre handle (free move in the plane of the
+//! view, or uniform scale), the handle under the cursor in yellow. X is red,
+//! Y green, Z blue (`docs/axes.md`: X forward, Y right, Z up).
+//!
+//! It is drawn with Bevy's line gizmos over the scene geometry, with the same
+//! size on screen at any distance. Solid shapes are filled with close lines;
+//! a wider, faint line under every stroke softens its edges. An axis that
+//! points at the camera fades out, a square seen edge-on too, and neither can
+//! be grabbed then. While rotating, the swept angle is shaded on the ring and
+//! written in degrees.
+//!
+//! The handles are hit in screen space; dragging them modifies the
+//! `Transform`s of the whole selection: same translation, rotation around the
+//! pivot (the main entity), same relative scale. At the end of the drag the
+//! changes end up in [`EditorState::pending_edits`], from where the editor
+//! reads them and records them for undo.
 
 use super::{EditorCamera, EditorState, transform_data};
 use bevy::prelude::*;
@@ -15,8 +26,17 @@ use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::Snap;
 use oxide_protocol::{GizmoMode, TransformEdit};
 
+/// The gizmo strokes (and the helpers other crates draw in the editor).
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct EditorGizmos;
+
+/// A wide faint line under each stroke of the gizmo: softer edges.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct GizmoHalo;
+
+/// Thin lines: the fills of cones, cubes and squares, and the text.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct GizmoFill;
 
 /// The grid sits behind the geometry, unlike the gizmo.
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -26,8 +46,36 @@ pub struct GridGizmos;
 const HANDLE_TOLERANCE: f32 = 9.0;
 /// Gizmo size relative to the distance from the camera: it stays constant on screen.
 const SCREEN_SIZE: f32 = 0.16;
+/// Pixels of mouse travel (right or up) that double the uniform scale.
+const UNIFORM_DRAG_PIXELS: f32 = 120.0;
 /// Half the number of grid cells per side.
 const GRID_HALF_CELLS: u32 = 20;
+
+const STROKE_WIDTH: f32 = 3.0;
+const HALO_WIDTH: f32 = 6.0;
+const FILL_WIDTH: f32 = 1.5;
+/// Pixels between the lines of a fill. They may overlap: where a line is
+/// already drawn the next one at the same depth is dropped, so a translucent
+/// fill does not get darker where its lines meet.
+const FILL_STEP: f32 = 1.0;
+
+// Proportions of the handles, as fractions of the gizmo size.
+/// Where the shafts start: the centre handle sits before them.
+const SHAFT_START: f32 = 0.13;
+const ARROW_CONE_LENGTH: f32 = 0.24;
+const ARROW_CONE_RADIUS: f32 = 0.08;
+const SCALE_CUBE_HALF: f32 = 0.07;
+const SCALE_CENTRE_HALF: f32 = 0.085;
+const MOVE_CENTRE_RADIUS: f32 = 0.075;
+/// The squares between two axes: from `PLANE_NEAR` to `PLANE_FAR` along both.
+const PLANE_NEAR: f32 = 0.24;
+const PLANE_FAR: f32 = 0.46;
+const RING_RADIUS: f32 = 0.85;
+
+/// The handles: the three axes (0, 1, 2), the centre, then the squares
+/// between two axes: `PLANE + n` lies across the axes other than `n`.
+const CENTRE: usize = 3;
+const PLANE: usize = 4;
 
 #[derive(Resource, Default)]
 pub struct GizmoDrag {
@@ -49,45 +97,74 @@ struct Held {
 }
 
 struct ActiveDrag {
-    axis: usize,
+    handle: usize,
     mode: GizmoMode,
     /// The main one first: it gives the pivot and the axes.
     held: Vec<Held>,
-    /// Parameter along the axis (translation, scale) or screen angle (rotation)
-    /// at the moment of the grab.
+    /// Parameter along the axis (translation, scale), screen angle (rotation)
+    /// or screen travel (uniform scale) at the moment of the grab.
     start_param: f32,
+    /// The point of the plane under the cursor at the grab (squares, free move).
+    start_hit: Vec3,
+    /// Rotation: the direction of the ring point grabbed, the screen angle of
+    /// the cursor at the last frame and the angle turned so far (not snapped).
+    start_direction: Vec3,
+    last_screen_angle: f32,
+    turned: f32,
+}
+
+impl ActiveDrag {
+    /// The angle of a rotation drag, snapped.
+    fn rotation(&self, snap: Snap) -> f32 {
+        snap_to(self.turned.to_degrees(), snap.rotate).to_radians()
+    }
 }
 
 pub fn plugin(app: &mut App) {
     app.init_gizmo_group::<EditorGizmos>()
+        .init_gizmo_group::<GizmoHalo>()
+        .init_gizmo_group::<GizmoFill>()
         .init_gizmo_group::<GridGizmos>()
         .init_resource::<GizmoDrag>()
         .add_systems(Startup, configure);
 }
 
 fn configure(mut store: ResMut<GizmoConfigStore>) {
-    let (config, _) = store.config_mut::<EditorGizmos>();
-    // Always over the geometry, as in Unreal's gizmos.
-    config.depth_bias = -1.0;
-    config.line.width = 3.0;
-    config.render_layers = bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
+    let layer = || bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
+    // Always over the geometry, as in Unreal's gizmos. Lines write the depth
+    // and a line at the same depth as one already drawn is dropped: the bias
+    // puts the halo under the fills and the fills under the strokes.
+    let over_the_scene = |config: &mut GizmoConfig, width: f32, depth_bias: f32| {
+        config.depth_bias = depth_bias;
+        config.line.width = width;
+        config.line.joints = GizmoLineJoint::Round(4);
+        config.render_layers = layer();
+    };
+    over_the_scene(store.config_mut::<EditorGizmos>().0, STROKE_WIDTH, -1.0);
+    over_the_scene(store.config_mut::<GizmoFill>().0, FILL_WIDTH, -0.998);
+    over_the_scene(store.config_mut::<GizmoHalo>().0, HALO_WIDTH, -0.996);
     let (grid, _) = store.config_mut::<GridGizmos>();
     grid.line.width = 1.0;
-    grid.render_layers = bevy::camera::visibility::RenderLayers::layer(super::EDITOR_RENDER_LAYER);
+    grid.render_layers = layer();
 }
 
+/// X red, Y green, Z blue, as in Unreal.
 const AXIS_COLORS: [Color; 3] = [
-    Color::srgb(0.95, 0.25, 0.25),
-    Color::srgb(0.35, 0.85, 0.3),
-    Color::srgb(0.3, 0.5, 1.0),
+    Color::srgb(0.93, 0.21, 0.18),
+    Color::srgb(0.45, 0.80, 0.12),
+    Color::srgb(0.17, 0.48, 1.0),
 ];
-const ACTIVE_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
+/// The handle under the cursor or being dragged.
+const ACTIVE_COLOR: Color = Color::srgb(1.0, 0.85, 0.05);
+const CENTRE_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 
 /// The gizmo geometry for an entity, seen from a camera.
 struct Frame {
     origin: Vec3,
     size: f32,
     axes: [Vec3; 3],
+    /// From the camera towards the origin.
+    view: Vec3,
 }
 
 impl Frame {
@@ -102,16 +179,82 @@ impl Frame {
             }
             _ => [Vec3::X, Vec3::Y, Vec3::Z],
         };
-        Self { origin, size, axes }
+        let view = (origin - camera.translation()).try_normalize().unwrap_or(camera.forward().as_vec3());
+        Self { origin, size, axes, view }
     }
 
     fn ring_radius(&self) -> f32 {
-        self.size * 0.85
+        self.size * RING_RADIUS
+    }
+
+    /// How visible an axis is: it fades out as it turns towards the camera.
+    fn axis_visibility(&self, axis: usize) -> f32 {
+        fade(self.axes[axis].dot(self.view).abs(), 0.985, 0.94)
+    }
+
+    /// How visible a square between two axes is: it fades out edge-on.
+    fn plane_visibility(&self, normal: usize) -> f32 {
+        fade(self.axes[normal].dot(self.view).abs(), 0.1, 0.25)
+    }
+
+    /// The corners of the square across the axes other than `normal`.
+    fn plane_corners(&self, normal: usize) -> [Vec3; 4] {
+        let (a, b) = plane_axes(normal);
+        let (a, b) = (self.axes[a] * self.size, self.axes[b] * self.size);
+        [
+            self.origin + a * PLANE_NEAR + b * PLANE_NEAR,
+            self.origin + a * PLANE_FAR + b * PLANE_NEAR,
+            self.origin + a * PLANE_FAR + b * PLANE_FAR,
+            self.origin + a * PLANE_NEAR + b * PLANE_FAR,
+        ]
+    }
+
+    /// World units per logical pixel at the origin.
+    fn pixel(&self, camera: &Camera, camera_transform: &GlobalTransform) -> f32 {
+        let up = camera_transform.up().as_vec3() * self.size;
+        let on_screen = camera
+            .world_to_viewport(camera_transform, self.origin)
+            .ok()
+            .zip(camera.world_to_viewport(camera_transform, self.origin + up).ok())
+            .map(|(a, b)| a.distance(b))
+            .filter(|pixels| *pixels > 1.0);
+        on_screen.map_or(self.size / 100.0, |pixels| self.size / pixels)
     }
 }
 
-fn color(axis: usize, highlighted: bool) -> Color {
-    if highlighted { ACTIVE_COLOR } else { AXIS_COLORS[axis] }
+/// 1 up to `full`, 0 from `gone`, linear in between (either order).
+fn fade(value: f32, gone: f32, full: f32) -> f32 {
+    ((value - gone) / (full - gone)).clamp(0.0, 1.0)
+}
+
+/// The two axes of the square across from `normal`, in order (X→Y, Y→Z, Z→X).
+fn plane_axes(normal: usize) -> (usize, usize) {
+    ((normal + 1) % 3, (normal + 2) % 3)
+}
+
+fn color(handle: usize, highlighted: bool) -> Color {
+    if highlighted {
+        return ACTIVE_COLOR;
+    }
+    match handle {
+        axis @ 0..3 => AXIS_COLORS[axis],
+        // A square takes the color of the axis it is across from (XY is blue).
+        plane if plane >= PLANE => AXIS_COLORS[plane - PLANE],
+        _ => CENTRE_COLOR,
+    }
+}
+
+/// Where the cursor is along the screen diagonal of the uniform scale:
+/// right and up grow, left and down shrink.
+fn uniform_param(cursor: Vec2) -> f32 {
+    cursor.x - cursor.y
+}
+
+/// The factor of a uniform scale drag, from the screen travel.
+fn uniform_ratio(start_param: f32, param: f32) -> f32 {
+    let travel = (param - start_param) / UNIFORM_DRAG_PIXELS;
+    // Doubling to the right, halving to the left, never through zero.
+    2f32.powf(travel).max(0.01)
 }
 
 /// Rounds `value` to the nearest multiple of `step`, if there is a step.
@@ -122,50 +265,276 @@ pub fn snap_to(value: f32, step: Option<f32>) -> f32 {
     }
 }
 
+/// Where a ray meets the plane through `origin` across `normal` (in front of the ray).
+fn ray_plane(origin: Vec3, normal: Vec3, ray_origin: Vec3, ray_direction: Vec3) -> Option<Vec3> {
+    let facing = normal.dot(ray_direction);
+    // Seen edge-on the plane gives no point.
+    if facing.abs() < 1e-4 {
+        return None;
+    }
+    let distance = normal.dot(origin - ray_origin) / facing;
+    (distance >= 0.0).then(|| ray_origin + ray_direction * distance)
+}
+
+/// The move of a square drag: from the grabbed point to the one under the
+/// cursor, along the two axes `a` and `b` only, each snapped.
+fn plane_move(start_hit: Vec3, hit: Vec3, a: Vec3, b: Vec3, snap: Option<f32>) -> Vec3 {
+    let delta = hit - start_hit;
+    a * snap_to(delta.dot(a), snap) + b * snap_to(delta.dot(b), snap)
+}
+
+/// The factor of a square drag in scale mode: how far the point under the
+/// cursor went along the diagonal of the two axes, compared with the grab.
+fn plane_ratio(origin: Vec3, start_hit: Vec3, hit: Vec3, a: Vec3, b: Vec3) -> Option<f32> {
+    let diagonal = a + b;
+    let start = (start_hit - origin).dot(diagonal);
+    (start.abs() > 1e-5).then(|| ((hit - origin).dot(diagonal) / start).max(0.01))
+}
+
+/// A rotation that lays text and flat shapes facing the camera, the right of
+/// the picture along their x (the picture is mirrored: `oxide_render::axes`).
+fn facing_camera(camera_transform: &GlobalTransform) -> Quat {
+    let (_, rotation, _) = camera_transform.to_scale_rotation_translation();
+    let right = oxide_axes::look_right(rotation);
+    let up = rotation * Vec3::Y;
+    Quat::from_mat3(&Mat3::from_cols(right, up, right.cross(up)))
+}
+
+/// Everything the drawing needs (each gizmo group comes with its own lifetimes).
+struct Painter<'a, 'w0, 's0, 'w1, 's1, 'w2, 's2> {
+    strokes: &'a mut Gizmos<'w0, 's0, EditorGizmos>,
+    halo: &'a mut Gizmos<'w1, 's1, GizmoHalo>,
+    fill: &'a mut Gizmos<'w2, 's2, GizmoFill>,
+    /// World units per pixel.
+    pixel: f32,
+    /// From the camera towards the gizmo.
+    view: Vec3,
+}
+
+impl Painter<'_, '_, '_, '_, '_, '_, '_> {
+    /// A stroke with its soft halo.
+    fn line(&mut self, a: Vec3, b: Vec3, color: Color) {
+        self.halo.line(a, b, color.with_alpha(color.alpha() * 0.22));
+        self.strokes.line(a, b, color);
+    }
+
+    /// A solid cone from the centre of its base to its tip.
+    fn cone(&mut self, base: Vec3, tip: Vec3, radius: f32, color: Color) {
+        let axis = (tip - base).normalize();
+        let side = axis.any_orthonormal_vector();
+        let other = axis.cross(side);
+        let rim = |angle: f32| base + (side * angle.cos() + other * angle.sin()) * radius;
+        let steps = ((std::f32::consts::TAU * radius / self.pixel / FILL_STEP).ceil() as usize).clamp(12, 96);
+        for step in 0..steps {
+            let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+            self.fill.line(tip, rim(angle), color);
+        }
+        // The base, filled from the centre, then the outline.
+        for step in 0..steps {
+            let angle = step as f32 / steps as f32 * std::f32::consts::TAU;
+            self.fill.line(base, rim(angle), color.darker(0.08));
+        }
+        self.halo.circle(Isometry3d::new(base, Quat::from_rotation_arc(Vec3::Z, axis)), radius, color.with_alpha(0.22)).resolution(24);
+        for step in 0..12 {
+            let angle = step as f32 / 12.0 * std::f32::consts::TAU;
+            self.halo.line(tip, rim(angle), color.with_alpha(0.12));
+        }
+    }
+
+    /// A solid box: its faces towards the camera, each a little shaded.
+    fn cube(&mut self, centre: Vec3, axes: [Vec3; 3], half: f32, color: Color) {
+        for (normal_axis, normal) in axes.iter().enumerate() {
+            let towards = -normal.dot(self.view);
+            let normal = *normal * towards.signum();
+            if towards.abs() < 0.05 {
+                continue;
+            }
+            let (u, v) = plane_axes(normal_axis);
+            let (u, v) = (axes[u] * half, axes[v] * half);
+            let face = centre + normal * half;
+            let shade = color.mix(&Color::BLACK, (1.0 - towards.abs()) * 0.35);
+            self.fill_quad([face - u - v, face + u - v, face + u + v, face - u + v], shade);
+        }
+        // The outline of the box, soft.
+        for corner in 0..8 {
+            let sign = |bit: usize| if corner & (1 << bit) == 0 { -1.0 } else { 1.0 };
+            let at = centre + (axes[0] * sign(0) + axes[1] * sign(1) + axes[2] * sign(2)) * half;
+            for bit in 0..3 {
+                if corner & (1 << bit) == 0 {
+                    self.halo.line(at, at + axes[bit] * 2.0 * half, color.with_alpha(0.2));
+                }
+            }
+        }
+    }
+
+    /// Fills a flat quad (corners in order) with parallel lines.
+    fn fill_quad(&mut self, corners: [Vec3; 4], color: Color) {
+        let side = (corners[3] - corners[0]).length().max((corners[2] - corners[1]).length());
+        let steps = ((side / self.pixel / FILL_STEP).ceil() as usize).clamp(2, 200);
+        // From the nearest line to the farthest: where two overlap the farther
+        // one fails the depth test, so a translucent fill shows no stripes.
+        let near_first = (corners[0] + corners[1]).dot(self.view) <= (corners[3] + corners[2]).dot(self.view);
+        for step in 0..=steps {
+            let t = step as f32 / steps as f32;
+            let t = if near_first { t } else { 1.0 - t };
+            self.fill.line(corners[0].lerp(corners[3], t), corners[1].lerp(corners[2], t), color);
+        }
+    }
+
+    /// An arc around `axis` from `from` (a unit direction across it), turning by
+    /// `angle`, with strokes in front of the gizmo centre and fainter ones behind it.
+    fn ring(&mut self, centre: Vec3, axis: Vec3, radius: f32, color: Color, behind: f32) {
+        let start = axis.any_orthonormal_vector();
+        let steps = 96;
+        let point = |step: usize| centre + Quat::from_axis_angle(axis, step as f32 / steps as f32 * std::f32::consts::TAU) * start * radius;
+        for step in 0..steps {
+            let (a, b) = (point(step), point(step + 1));
+            let far = ((a + b) * 0.5 - centre).dot(self.view) > 0.0;
+            let color = if far { color.with_alpha(color.alpha() * behind) } else { color };
+            self.line(a, b, color);
+        }
+    }
+
+    /// The swept angle of a rotation: a shaded sector of the ring with its edges.
+    fn sector(&mut self, centre: Vec3, axis: Vec3, from: Vec3, angle: f32, radius: f32, color: Color) {
+        if angle.abs() < 1e-4 {
+            return;
+        }
+        let arc_steps = ((angle.abs() / 0.05).ceil() as usize).clamp(2, 128);
+        let at = |t: f32, r: f32| centre + Quat::from_axis_angle(axis, angle * t) * from * r;
+        // Concentric arcs, so the shading does not pile up at the centre.
+        let rings = ((radius / self.pixel / FILL_STEP).ceil() as usize).clamp(4, 200);
+        let shade = color.with_alpha(0.3);
+        for ring in 1..=rings {
+            let r = radius * ring as f32 / rings as f32;
+            self.fill.linestrip((0..=arc_steps).map(|step| at(step as f32 / arc_steps as f32, r)), shade);
+        }
+        self.line(centre, at(0.0, radius), color);
+        self.line(centre, at(1.0, radius), color);
+    }
+
+    /// Text facing the camera, `pixels` high, its right end at `at`, and a degree sign.
+    fn degrees(&mut self, at: Vec3, rotation: Quat, pixels: f32, value: f32) {
+        let height = pixels * self.pixel;
+        let text = format!("{value:.1}");
+        let (right, up) = (rotation * Vec3::X, rotation * Vec3::Y);
+        // The text first, then its shadow: the first line drawn at a depth wins.
+        let sign = at + right * height * 0.45 + up * height * 0.38;
+        let shadow = (right - up) * self.pixel * 1.5;
+        for (offset, color) in [(Vec3::ZERO, Color::WHITE), (shadow, Color::srgba(0.0, 0.0, 0.0, 0.85))] {
+            self.fill.text(Isometry3d::new(at + offset, rotation), &text, height, Vec2::new(0.5, 0.0), color);
+            self.fill.circle(Isometry3d::new(sign + offset, rotation), height * 0.17, color).resolution(12);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     state: Res<EditorState>,
     drag: Res<GizmoDrag>,
     targets: Query<&GlobalTransform>,
-    camera: Query<&GlobalTransform, With<EditorCamera>>,
-    mut gizmos: Gizmos<EditorGizmos>,
+    camera: Query<(&Camera, &GlobalTransform), With<EditorCamera>>,
+    mut strokes: Gizmos<EditorGizmos>,
+    mut halo: Gizmos<GizmoHalo>,
+    mut fill: Gizmos<GizmoFill>,
 ) {
     if state.viewing_game() || state.brush_active || !state.show.gizmos {
         return;
     }
-    let (Some(entity), Ok(camera)) = (state.primary(), camera.single()) else {
+    let (Some(entity), Ok((camera, camera_transform))) = (state.primary(), camera.single()) else {
         return;
     };
     // A box around the other selected entities, to see them.
     for other in state.selection.iter().filter(|other| **other != entity) {
         if let Ok(global) = targets.get(*other) {
-            let size = (camera.translation() - global.translation()).length().max(0.01) * 0.03;
-            gizmos.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
+            let size = (camera_transform.translation() - global.translation()).length().max(0.01) * 0.03;
+            strokes.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
         }
     }
     let Ok(global) = targets.get(entity) else {
         return;
     };
-    let frame = Frame::new(state.gizmo_mode, global, camera);
-    let highlighted = drag.active.as_ref().map(|active| active.axis).or(drag.hovered);
-    for (axis, direction) in frame.axes.iter().enumerate() {
-        let color = color(axis, highlighted == Some(axis));
-        let end = frame.origin + *direction * frame.size;
-        match state.gizmo_mode {
-            GizmoMode::Translate => {
-                gizmos.arrow(frame.origin, end, color).with_tip_length(frame.size * 0.2);
+    let frame = Frame::new(state.gizmo_mode, global, camera_transform);
+    let mut painter = Painter {
+        pixel: frame.pixel(camera, camera_transform),
+        view: frame.view,
+        strokes: &mut strokes,
+        halo: &mut halo,
+        fill: &mut fill,
+    };
+    let active = drag.active.as_ref();
+    let highlighted = active.map(|active| active.handle).or(drag.hovered);
+    // While dragging, the other handles step back.
+    let dim = |handle: usize| if active.is_some_and(|active| active.handle != handle) { 0.3 } else { 1.0 };
+    let paint = |handle: usize, visibility: f32| {
+        let color = color(handle, highlighted == Some(handle));
+        color.with_alpha(visibility * dim(handle))
+    };
+    let size = frame.size;
+
+    match state.gizmo_mode {
+        GizmoMode::Translate | GizmoMode::Scale => {
+            let translate = state.gizmo_mode == GizmoMode::Translate;
+            // The squares first, under the axes.
+            for normal in 0..3 {
+                let visibility = frame.plane_visibility(normal);
+                if visibility <= 0.0 {
+                    continue;
+                }
+                let handle = PLANE + normal;
+                let color = paint(handle, visibility);
+                let corners = frame.plane_corners(normal);
+                // The edges first: the first line drawn at a depth wins.
+                for side in 0..4 {
+                    painter.fill.line(corners[side], corners[(side + 1) % 4], color);
+                }
+                painter.fill_quad(corners, color.with_alpha(color.alpha() * 0.5));
             }
-            GizmoMode::Rotate => {
-                let rotation = Quat::from_rotation_arc(Vec3::Z, *direction);
-                gizmos
-                    .circle(Isometry3d::new(frame.origin, rotation), frame.ring_radius(), color)
-                    .resolution(64);
+            for (axis, direction) in frame.axes.iter().enumerate() {
+                let visibility = frame.axis_visibility(axis);
+                if visibility <= 0.0 {
+                    continue;
+                }
+                let color = paint(axis, visibility);
+                let start = frame.origin + *direction * size * SHAFT_START;
+                let tip = frame.origin + *direction * size;
+                if translate {
+                    let base = tip - *direction * size * ARROW_CONE_LENGTH;
+                    painter.line(start, base, color);
+                    painter.cone(base, tip, size * ARROW_CONE_RADIUS, color);
+                } else {
+                    let centre = tip - *direction * size * SCALE_CUBE_HALF;
+                    painter.line(start, centre - *direction * size * SCALE_CUBE_HALF, color);
+                    painter.cube(centre, frame.axes, size * SCALE_CUBE_HALF, color);
+                }
             }
-            GizmoMode::Scale => {
-                gizmos.line(frame.origin, end, color);
-                gizmos.cube(
-                    Transform::from_translation(end).with_scale(Vec3::splat(frame.size * 0.1)),
-                    color,
-                );
+            let color = paint(CENTRE, 1.0);
+            if translate {
+                // Free move in the plane of the view.
+                let rotation = facing_camera(camera_transform);
+                let radius = size * MOVE_CENTRE_RADIUS;
+                painter.halo.circle(Isometry3d::new(frame.origin, rotation), radius, color.with_alpha(0.22)).resolution(32);
+                painter.strokes.circle(Isometry3d::new(frame.origin, rotation), radius, color).resolution(32);
+            } else {
+                painter.cube(frame.origin, frame.axes, size * SCALE_CENTRE_HALF, color);
+            }
+        }
+        GizmoMode::Rotate => {
+            for (axis, direction) in frame.axes.iter().enumerate() {
+                let behind = if highlighted == Some(axis) { 0.55 } else { 0.25 };
+                painter.ring(frame.origin, *direction, frame.ring_radius(), paint(axis, 1.0), behind);
+            }
+            if let Some(active) = active
+                && active.handle < 3
+            {
+                let axis = frame.axes[active.handle];
+                let radius = frame.ring_radius();
+                let angle = active.rotation(state.snap);
+                painter.sector(frame.origin, axis, active.start_direction, angle, radius, ACTIVE_COLOR);
+                let end = Quat::from_axis_angle(axis, angle) * active.start_direction;
+                let rotation = facing_camera(camera_transform);
+                let label = frame.origin + end * (radius + size * 0.22);
+                painter.degrees(label, rotation, 15.0, angle.to_degrees());
             }
         }
     }
@@ -211,6 +580,13 @@ pub fn interact(
         return;
     };
     let cursor = window.cursor_position();
+
+    // A rotation follows the cursor around the centre, turn after turn.
+    if let (Some(active), Some(cursor)) = (drag.active.as_mut(), cursor)
+        && active.mode == GizmoMode::Rotate
+    {
+        advance_rotation(active, cursor, camera, camera_transform);
+    }
 
     // Drag in progress.
     if let Some(active) = &drag.active {
@@ -274,12 +650,28 @@ pub fn interact(
     let hovered = hit_test(state.gizmo_mode, &frame, cursor, camera, camera_transform);
     drag.hovered = hovered;
 
-    if let Some(axis) = hovered
+    if let Some(handle) = hovered
         && buttons.just_pressed(MouseButton::Left)
     {
-        let start_param = match state.gizmo_mode {
-            GizmoMode::Rotate => screen_angle(&frame, cursor, camera, camera_transform),
-            _ => axis_param(&frame, axis, cursor, camera, camera_transform),
+        let ray = camera.viewport_to_world(camera_transform, cursor).ok();
+        let plane_hit = |normal: Vec3| ray.and_then(|ray| ray_plane(frame.origin, normal, ray.origin, *ray.direction));
+        let mut start_hit = frame.origin;
+        let mut start_direction = Vec3::ZERO;
+        let start_param = match (state.gizmo_mode, handle) {
+            (GizmoMode::Rotate, axis) => {
+                start_direction = nearest_ring_direction(&frame, axis, cursor, camera, camera_transform);
+                screen_angle(&frame, cursor, camera, camera_transform)
+            }
+            (GizmoMode::Scale, CENTRE) => Some(uniform_param(cursor)),
+            (GizmoMode::Translate, CENTRE) => plane_hit(frame.view).map(|hit| {
+                start_hit = hit;
+                0.0
+            }),
+            (_, plane) if plane >= PLANE => plane_hit(frame.axes[plane - PLANE]).map(|hit| {
+                start_hit = hit;
+                0.0
+            }),
+            (_, axis) => axis_param(&frame, axis, cursor, camera, camera_transform),
         };
         // The main one first, then the other selected ones.
         let order = std::iter::once(primary).chain(state.selection.iter().copied().filter(|entity| *entity != primary));
@@ -294,10 +686,14 @@ pub fn interact(
             .collect();
         if let Some(start_param) = start_param {
             drag.active = Some(ActiveDrag {
-                axis,
+                handle,
                 mode: state.gizmo_mode,
                 held,
                 start_param,
+                start_hit,
+                start_direction,
+                last_screen_angle: start_param,
+                turned: 0.0,
             });
         }
     }
@@ -311,24 +707,36 @@ fn hit_test(
     camera_transform: &GlobalTransform,
 ) -> Option<usize> {
     let project = |point: Vec3| camera.world_to_viewport(camera_transform, point).ok();
+    // The centre handle wins over the axes that start there.
+    if mode != GizmoMode::Rotate
+        && let Some(centre) = project(frame.origin)
+    {
+        let reach = if mode == GizmoMode::Scale { SCALE_CENTRE_HALF * 1.2 } else { MOVE_CENTRE_RADIUS };
+        let edge = project(frame.origin + camera_transform.up().as_vec3() * frame.size * reach).unwrap_or(centre);
+        if cursor.distance(centre) < edge.distance(centre).max(HANDLE_TOLERANCE * 0.8) {
+            return Some(CENTRE);
+        }
+    }
     let mut best: Option<(usize, f32)> = None;
     for (axis, direction) in frame.axes.iter().enumerate() {
         let distance = match mode {
             GizmoMode::Rotate => {
-                let rotation = Quat::from_rotation_arc(Vec3::Z, *direction);
-                let points: Vec<Vec2> = (0..=48)
+                let start = direction.any_orthonormal_vector();
+                let points: Vec<(Vec2, bool)> = (0..=64)
                     .filter_map(|step| {
-                        let angle = step as f32 / 48.0 * std::f32::consts::TAU;
-                        let local = Vec3::new(angle.cos(), angle.sin(), 0.0) * frame.ring_radius();
-                        project(frame.origin + rotation * local)
+                        let turn = Quat::from_axis_angle(*direction, step as f32 / 64.0 * std::f32::consts::TAU);
+                        let offset = turn * start * frame.ring_radius();
+                        project(frame.origin + offset).map(|point| (point, offset.dot(frame.view) > 0.0))
                     })
                     .collect();
                 points
                     .windows(2)
-                    .map(|pair| distance_to_segment(cursor, pair[0], pair[1]))
+                    // The half behind the centre gives way to the one in front.
+                    .map(|pair| distance_to_segment(cursor, pair[0].0, pair[1].0) + if pair[0].1 && pair[1].1 { 3.0 } else { 0.0 })
                     .fold(f32::INFINITY, f32::min)
             }
-            _ => match (project(frame.origin), project(frame.origin + *direction * frame.size)) {
+            _ if frame.axis_visibility(axis) < 0.3 => f32::INFINITY,
+            _ => match (project(frame.origin + *direction * frame.size * SHAFT_START), project(frame.origin + *direction * frame.size)) {
                 (Some(a), Some(b)) => distance_to_segment(cursor, a, b),
                 _ => f32::INFINITY,
             },
@@ -337,7 +745,30 @@ fn hit_test(
             best = Some((axis, distance));
         }
     }
-    best.map(|(axis, _)| axis)
+    if let Some((axis, _)) = best {
+        return Some(axis);
+    }
+    if mode == GizmoMode::Rotate {
+        return None;
+    }
+    (0..3).find_map(|normal| {
+        if frame.plane_visibility(normal) < 0.3 {
+            return None;
+        }
+        let corners: Option<Vec<Vec2>> = frame.plane_corners(normal).into_iter().map(project).collect();
+        corners.filter(|corners| inside_quad(cursor, corners)).map(|_| PLANE + normal)
+    })
+}
+
+/// Whether `point` is inside the convex quad `corners` (either winding).
+fn inside_quad(point: Vec2, corners: &[Vec2]) -> bool {
+    let sides: Vec<f32> = (0..corners.len())
+        .map(|index| {
+            let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
+            (b - a).perp_dot(point - a)
+        })
+        .collect();
+    sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)
 }
 
 fn distance_to_segment(point: Vec2, a: Vec2, b: Vec2) -> f32 {
@@ -378,6 +809,38 @@ fn screen_angle(frame: &Frame, cursor: Vec2, camera: &Camera, camera_transform: 
     Some(offset.y.atan2(offset.x))
 }
 
+/// The direction (from the centre, across the axis) of the ring point nearest to the cursor on screen.
+fn nearest_ring_direction(frame: &Frame, axis: usize, cursor: Vec2, camera: &Camera, camera_transform: &GlobalTransform) -> Vec3 {
+    let direction = frame.axes[axis];
+    let start = direction.any_orthonormal_vector();
+    (0..128)
+        .map(|step| Quat::from_axis_angle(direction, step as f32 / 128.0 * std::f32::consts::TAU) * start)
+        .filter_map(|across| {
+            let point = camera.world_to_viewport(camera_transform, frame.origin + across * frame.ring_radius()).ok()?;
+            Some((across, point.distance(cursor)))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(start, |(across, _)| across)
+}
+
+/// Adds the cursor's turn around the centre since the last frame to a rotation drag.
+fn advance_rotation(active: &mut ActiveDrag, cursor: Vec2, camera: &Camera, camera_transform: &GlobalTransform) {
+    let frame = Frame::new(active.mode, &active.held[0].start_global, camera_transform);
+    let direction = frame.axes[active.handle];
+    let Some(angle) = screen_angle(&frame, cursor, camera, camera_transform) else { return };
+    // On screen y grows downwards and the picture is mirrored
+    // (`oxide_render::axes`): the turn depends on both and on which side
+    // of the axis the camera sees.
+    let facing = direction.dot(camera_transform.forward().as_vec3()).signum() * camera.clip_from_view().x_axis.x.signum();
+    active.turned += unwrap_angle(angle - active.last_screen_angle) * facing;
+    active.last_screen_angle = angle;
+}
+
+/// An angle step brought into -π..π: crossing ±180° on screen is a small step.
+fn unwrap_angle(step: f32) -> f32 {
+    (step + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
 /// The new (local) `Transform` of a dragged entity.
 fn apply_drag(
     active: &ActiveDrag,
@@ -391,7 +854,6 @@ fn apply_drag(
     let mut transform = held.start;
     let primary = &active.held[0];
     let frame = Frame::new(active.mode, &primary.start_global, camera_transform);
-    let direction = frame.axes[active.axis];
     let parent_affine = parent_global.map(|parent| parent.affine().inverse());
     let (_, parent_rotation, _) = parent_global
         .map(|parent| parent.to_scale_rotation_translation())
@@ -400,41 +862,60 @@ fn apply_drag(
         Some(inverse) => inverse.transform_point3(world),
         None => world,
     };
+    let ray = camera.viewport_to_world(camera_transform, cursor).ok();
+    let plane_hit = |normal: Vec3| ray.and_then(|ray| ray_plane(frame.origin, normal, ray.origin, *ray.direction));
 
-    match active.mode {
-        GizmoMode::Translate => {
-            let Some(param) = axis_param(&frame, active.axis, cursor, camera, camera_transform) else {
+    match (active.mode, active.handle) {
+        (GizmoMode::Scale, CENTRE) => {
+            let ratio = uniform_ratio(active.start_param, uniform_param(cursor));
+            transform.scale = (held.start.scale * ratio).map(|axis| snap_to(axis, snap.scale).max(0.001));
+        }
+        (GizmoMode::Translate, CENTRE) => {
+            // Free in the plane of the view, each world axis snapped.
+            let Some(hit) = plane_hit(frame.view) else { return transform };
+            let delta = (hit - active.start_hit).map(|axis| snap_to(axis, snap.translate));
+            transform.translation = to_local(held.start_global.translation() + delta);
+        }
+        (GizmoMode::Translate, plane) if plane >= PLANE => {
+            let (a, b) = plane_axes(plane - PLANE);
+            let Some(hit) = plane_hit(frame.axes[plane - PLANE]) else { return transform };
+            let delta = plane_move(active.start_hit, hit, frame.axes[a], frame.axes[b], snap.translate);
+            transform.translation = to_local(held.start_global.translation() + delta);
+        }
+        (GizmoMode::Scale, plane) if plane >= PLANE => {
+            let (a, b) = plane_axes(plane - PLANE);
+            let Some(hit) = plane_hit(frame.axes[plane - PLANE]) else { return transform };
+            let Some(ratio) = plane_ratio(frame.origin, active.start_hit, hit, frame.axes[a], frame.axes[b]) else {
+                return transform;
+            };
+            for axis in [a, b] {
+                transform.scale[axis] = snap_to(held.start.scale[axis] * ratio, snap.scale).max(0.001);
+            }
+        }
+        (GizmoMode::Translate, axis) => {
+            let Some(param) = axis_param(&frame, axis, cursor, camera, camera_transform) else {
                 return transform;
             };
             let delta = snap_to(param - active.start_param, snap.translate);
-            transform.translation = to_local(held.start_global.translation() + direction * delta);
+            transform.translation = to_local(held.start_global.translation() + frame.axes[axis] * delta);
         }
-        GizmoMode::Rotate => {
-            let Some(angle) = screen_angle(&frame, cursor, camera, camera_transform) else {
-                return transform;
-            };
-            // On screen y grows downwards and the picture is mirrored
-            // (`oxide_render::axes`): the turn depends on both and on which side
-            // of the axis the camera sees.
-            let facing = direction.dot(camera_transform.forward().as_vec3()).signum() * camera.clip_from_view().x_axis.x.signum();
-            let delta = (angle - active.start_param) * facing;
-            let delta = snap_to(delta.to_degrees(), snap.rotate).to_radians();
-            let turn = Quat::from_axis_angle(direction, delta);
+        (GizmoMode::Rotate, axis) => {
+            let delta = active.rotation(snap);
+            let turn = Quat::from_axis_angle(frame.axes[axis], delta);
             let pivot = primary.start_global.translation();
             let (_, start_rotation, start_position) = held.start_global.to_scale_rotation_translation();
             transform.translation = to_local(pivot + turn * (start_position - pivot));
             transform.rotation = (parent_rotation.inverse() * turn * start_rotation).normalize();
         }
-        GizmoMode::Scale => {
-            let Some(param) = axis_param(&frame, active.axis, cursor, camera, camera_transform) else {
+        (GizmoMode::Scale, axis) => {
+            let Some(param) = axis_param(&frame, axis, cursor, camera, camera_transform) else {
                 return transform;
             };
             if active.start_param.abs() < 1e-4 {
                 return transform;
             }
             let ratio = (param / active.start_param).max(0.01);
-            let scaled = snap_to(held.start.scale[active.axis] * ratio, snap.scale).max(0.001);
-            transform.scale[active.axis] = scaled;
+            transform.scale[axis] = snap_to(held.start.scale[axis] * ratio, snap.scale).max(0.001);
         }
     }
     transform
@@ -463,10 +944,118 @@ mod tests {
     }
 
     #[test]
+    fn uniform_scale_follows_the_mouse() {
+        let start = uniform_param(Vec2::new(100.0, 100.0));
+        assert_eq!(uniform_ratio(start, start), 1.0);
+        // Right (or up) by the doubling distance doubles, left halves.
+        assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0 + UNIFORM_DRAG_PIXELS, 100.0))) - 2.0).abs() < 1e-5);
+        assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0, 100.0 + UNIFORM_DRAG_PIXELS))) - 0.5).abs() < 1e-5);
+        assert!(uniform_ratio(start, start - 10_000.0) > 0.0);
+    }
+
+    #[test]
     fn snapping() {
         assert_eq!(snap_to(1.26, Some(0.25)), 1.25);
         assert_eq!(snap_to(-0.13, Some(0.25)), -0.25);
         assert_eq!(snap_to(1.26, None), 1.26);
         assert_eq!(snap_to(1.26, Some(0.0)), 1.26);
+    }
+
+    #[test]
+    fn a_ray_meets_the_plane() {
+        // A camera above the ground (Z up) looking down hits the XY plane under it.
+        let hit = ray_plane(Vec3::ZERO, oxide_axes::UP, Vec3::new(2.0, 3.0, 10.0), Vec3::NEG_Z).unwrap();
+        assert!(hit.distance(Vec3::new(2.0, 3.0, 0.0)) < 1e-5);
+        // Behind the ray, or along the plane: no point.
+        assert_eq!(ray_plane(Vec3::ZERO, oxide_axes::UP, Vec3::new(0.0, 0.0, 10.0), Vec3::Z), None);
+        assert_eq!(ray_plane(Vec3::ZERO, oxide_axes::UP, Vec3::new(0.0, 0.0, 10.0), Vec3::X), None);
+    }
+
+    #[test]
+    fn the_squares_lie_across_the_other_two_axes() {
+        // The blue square (across Z, the up axis) moves on the ground: X and Y.
+        assert_eq!(plane_axes(2), (0, 1));
+        assert_eq!(plane_axes(0), (1, 2));
+        assert_eq!(plane_axes(1), (2, 0));
+        assert_eq!(color(PLANE + 2, false), AXIS_COLORS[2]);
+        for normal in 0..3 {
+            let (a, b) = plane_axes(normal);
+            let axes = [oxide_axes::FORWARD, oxide_axes::RIGHT, oxide_axes::UP];
+            assert_eq!(axes[a].cross(axes[b]), axes[normal]);
+        }
+    }
+
+    #[test]
+    fn a_square_moves_along_its_two_axes_only() {
+        let (forward, right, up) = (oxide_axes::FORWARD, oxide_axes::RIGHT, oxide_axes::UP);
+        // Dragged on the ground (XY) from (1, 1) to (3.1, -0.4): no height change.
+        let start = Vec3::new(1.0, 1.0, 0.0);
+        let moved = plane_move(start, Vec3::new(3.1, -0.4, 0.7), forward, right, None);
+        assert!(moved.distance(Vec3::new(2.1, -1.4, 0.0)) < 1e-5);
+        assert_eq!(moved.dot(up), 0.0);
+        // With snapping, each axis rounds on its own.
+        let snapped = plane_move(start, Vec3::new(3.1, -0.4, 0.0), forward, right, Some(0.5));
+        assert!(snapped.distance(Vec3::new(2.0, -1.5, 0.0)) < 1e-5);
+        // The red square (across X) moves in Y and Z.
+        let side = plane_move(Vec3::ZERO, Vec3::new(5.0, 1.0, 2.0), right, up, None);
+        assert!(side.distance(Vec3::new(0.0, 1.0, 2.0)) < 1e-5);
+    }
+
+    #[test]
+    fn a_square_drag_from_the_camera_stays_on_its_plane() {
+        // Camera up and behind, looking at the gizmo at (0, 0, 1): the ray under
+        // the cursor meets the XY plane through the gizmo, never off it.
+        let origin = Vec3::new(0.0, 0.0, 1.0);
+        let camera = Vec3::new(-6.0, -3.0, 5.0);
+        let start = ray_plane(origin, oxide_axes::UP, camera, (Vec3::new(0.5, 0.5, 1.0) - camera).normalize()).unwrap();
+        let hit = ray_plane(origin, oxide_axes::UP, camera, (Vec3::new(2.0, -1.0, 1.0) - camera).normalize()).unwrap();
+        assert!((start.z - 1.0).abs() < 1e-4 && (hit.z - 1.0).abs() < 1e-4);
+        let moved = plane_move(start, hit, oxide_axes::FORWARD, oxide_axes::RIGHT, None);
+        assert!(moved.distance(Vec3::new(1.5, -1.5, 0.0)) < 1e-3);
+    }
+
+    #[test]
+    fn a_square_scales_both_axes_by_the_diagonal() {
+        let (a, b) = (Vec3::X, Vec3::Y);
+        let ratio = plane_ratio(Vec3::ZERO, Vec3::new(0.3, 0.3, 0.0), Vec3::new(0.6, 0.6, 0.0), a, b).unwrap();
+        assert!((ratio - 2.0).abs() < 1e-5);
+        // Across the centre it does not flip.
+        assert!(plane_ratio(Vec3::ZERO, Vec3::new(0.3, 0.3, 0.0), Vec3::new(-1.0, -1.0, 0.0), a, b).unwrap() > 0.0);
+        assert_eq!(plane_ratio(Vec3::ZERO, Vec3::ZERO, Vec3::ONE, a, b), None);
+    }
+
+    #[test]
+    fn points_inside_a_quad() {
+        let square = [Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0), Vec2::new(0.0, 10.0)];
+        assert!(inside_quad(Vec2::new(5.0, 5.0), &square));
+        assert!(!inside_quad(Vec2::new(15.0, 5.0), &square));
+        let mut reversed = square;
+        reversed.reverse();
+        assert!(inside_quad(Vec2::new(5.0, 5.0), &reversed));
+    }
+
+    #[test]
+    fn handles_fade_towards_the_camera() {
+        assert_eq!(fade(0.99, 0.985, 0.94), 0.0);
+        assert_eq!(fade(0.5, 0.985, 0.94), 1.0);
+        assert_eq!(fade(0.05, 0.1, 0.25), 0.0);
+        assert_eq!(fade(0.9, 0.1, 0.25), 1.0);
+    }
+
+    #[test]
+    fn a_rotation_goes_on_past_half_a_turn() {
+        // From 170° to -170° on screen is 20° more, not 340° back.
+        let step = unwrap_angle((-170f32).to_radians() - 170f32.to_radians());
+        assert!((step.to_degrees() - 20.0).abs() < 1e-3);
+        assert!((unwrap_angle(0.3) - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn systems_have_valid_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(draw).initialize(&mut world);
+        IntoSystem::into_system(interact).initialize(&mut world);
+        IntoSystem::into_system(draw_grid).initialize(&mut world);
+        IntoSystem::into_system(configure).initialize(&mut world);
     }
 }

@@ -27,7 +27,7 @@ All of them are RON, so they are versionable and readable. The code is in `crate
 ## Using it
 
 1. In the Content Browser: **Create** opens the choice of what to create (a material, a function or an instance), with name and folder. Then its document opens (a tab next to the scene). For an instance, you can also right-click the material and choose **Create Material Instance**.
-2. In the graph: right-click (or Tab) opens the node search. Drag a wire from one pin to another. If you drop it in empty space, the search shows only the nodes compatible with that type and connects the one you pick.
+2. In the graph: right-click on empty space (or Tab) opens the node search. Drag a wire from one pin to another. If you drop it in empty space, the search shows only the nodes compatible with that type and connects the one you pick. A texture dragged from the Content Browser onto the graph becomes a **Texture Sample** reading it, where you drop it (a material function becomes a call to it; anything else is refused with a message).
 3. Assign the material to a mesh by dragging it from the Content Browser onto the viewport (onto the mesh under the cursor) or onto the **Material** row of the Details panel, or use **Apply to Selection** in the document toolbar.
    A model placed in the level (an `AssetInstance`) has **material slots** instead, one per glTF material (`GltfMaterialName`, or the label of the handle): the Details panel shows a **Materials** section, and a drop on the model in the viewport goes to the slot of the mesh under the cursor. The choice is the `ModelMaterials` component on the instance (saved with the level: the meshes of a glTF are not), which `apply_model_materials` turns into `GraphMaterial` on the meshes. Removing a graph material gives the mesh back the material it had (`OriginalMaterial`).
 4. **Save** (Ctrl+S) writes the file: the import copies it and the game hot-reloads it. With **Live** on, the meshes in the scene follow your changes even before you save.
@@ -140,7 +140,7 @@ Bindings of the material group: the parameter uniform (110, 64 `vec4` slots), ei
 (version: 1, parent: "materials/stone.oxmat", overrides: {"Tint": Color((0.5, 0.72, 0.38, 1.0)), "Roughness": Float(0.95)})
 ```
 
-An instance uses the shader of its parent and changes only uniforms and textures. The parent can be another instance: the closest override wins. The instance editor lists the parameters of the graph at the top of the chain, each with an **override** checkbox. Without the check, you see the inherited value. Static switches (⚑) give the instance its own variant of the shader.
+An instance uses the shader of its parent and changes only uniforms and textures. The parent can be another instance: the closest override wins. The instance editor lists the parameters of the graph at the top of the chain, each with an **override** checkbox. Without the check, you see the inherited value. The yellow Reset to Default arrow on an overridden parameter removes the override. Static switches (⚑) give the instance its own variant of the shader.
 
 ## Node library
 
@@ -330,7 +330,10 @@ The document of a material has the graph in the center, **Preview** and **Detail
 
 | Gesture | Effect |
 |---|---|
-| right-click, Tab | node search at the cursor position |
+| right-click on empty space, Tab | node search at the cursor position |
+| right-click on a node | its menu: **Convert to Parameter** (constants), **Convert to Texture Parameter** (a Texture Sample's own texture), **Convert to Constant** (parameters), Duplicate, Delete |
+| right-click on an input pin | **Promote to Parameter** (unconnected pins), Break Link |
+| drop a texture from the Content Browser | a Texture Sample with that texture, at the drop point |
 | drag from a pin | a wire; on a pin it connects, in empty space it opens the search filtered by type |
 | drag an input that is already connected | detaches the wire to take it elsewhere |
 | Alt+click on a pin or a wire | disconnects it |
@@ -352,6 +355,8 @@ The graph's own shortcuts (Tab, F, C, P) are commands of the *Material Graph* ca
   - Above 1 a color is a light: this is needed for Emissive. The swatch shows it as it is on screen, with how much brighter than white it is next to it (×4). The picker has Intensity. Base Color stops at 1.
   - A color written in 0–255 (255, 0, 0) is recognized: the details offer Convert, and the picker already reads it as #FF0000.
 - **Node Preview**: a toggle in the bar (or P), the same for all graphs and remembered. When on, each node shows its first output as an unlit color (not constants, which would be a uniform square). It is a single shader for all the nodes (at most 64).
+- **Parameters from constants and pins**, as in Unreal. **Convert to Parameter** turns a Constant, Constant 2/3/4, Color, Bool or Texture Object into the matching parameter node in place: the value becomes the default, the links stay, and the name comes from the one input it feeds (Roughness) or the texture file (rock_albedo.png → Rock Albedo), else Param, Param 2… On a Texture Sample (or another node with its own texture) the texture moves to a new Texture Parameter, named after the file and wired to its texture pin. **Convert to Constant** does the opposite. **Promote to Parameter** on an unconnected input creates a parameter with the pin's value, named after the pin and wired to it (Base Color and Emissive get a Color Parameter). Each is one undo step; the new parameter appears in the Parameters tab.
+- **Reset to Default**: in Details a yellow arrow appears next to a property or an unconnected input whose value differs from the node library's default; a click puts the default back (one undo step). In an instance the arrow on an overridden parameter goes back to the parent's value.
 - **Document**: the tab shows ● with unsaved changes. **Save** and **Revert** are in the bar. When you close, it asks whether to save. Detaching the document into a window does not lose work in progress.
 
 ## Facet
@@ -424,6 +429,10 @@ oxide material check Content/materials/metal.oxmat --json
 | `material.connect` | `path`, `from: [node, pin]`, `to: [node, pin]` | error if the types do not match or a cycle would arise |
 | `material.disconnect` | `path`, `node`, `pin`, `output`? | |
 | `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | |
+| `material.reset` | `path`, `node`, `prop` \| `input` | Reset to Default |
+| `material.convert` | `path`, `node`, `to`: `parameter` \| `constant` | Convert to Parameter / Constant → `{ node }` (the parameter node) |
+| `material.promote` | `path`, `node`, `pin` | Promote to Parameter → `{ node }` |
+| `material.drop_asset` | `path`, `asset`, `x`?, `y`? | like dropping a texture (or a function) of the Content Browser on the graph → `{ node }` |
 | `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | the preview view; also reports `latency_ms`, how long the image took to follow the last gesture |
 | `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`? | |
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |

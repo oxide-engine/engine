@@ -127,7 +127,9 @@ impl DetailsPanel {
             (_, used) => trf("{kind}. Drives {used}", &[("kind", &kind), ("used", &used.join(", "))]).to_string(),
         };
         let reset_hint = if known && !row.in_graph { tr("Remove") } else { tr("Reset to the graph's value") };
-        let reset = row.changed.then(|| row_button(id("reset"), if known && !row.in_graph { "trash" } else { "reset" }, reset_hint).on_click(set(None, cx)));
+        let reset = row.changed.then(|| {
+            if known && !row.in_graph { row_button(id("reset"), "trash", reset_hint) } else { super::reset_button(id("reset"), reset_hint) }.on_click(set(None, cx))
+        });
         div()
             .flex()
             .items_center()
