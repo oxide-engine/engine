@@ -14,6 +14,10 @@ pub mod methods {
     pub const VIEW_MODES: &str = "oxide.view.modes";
 }
 
+/// Console variable (bool) of the game: whether the Patina Overview shows the
+/// final image in the middle of its tiles. The editor's toggle sets it.
+pub const OVERVIEW_FINAL_CVAR: &str = "r.visualize.overview_final";
+
 /// A visualizer available in the game.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VisualizationInfo {

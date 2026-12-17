@@ -136,6 +136,7 @@ impl ViewportPanel {
         let snap = state.snap;
         let view_mode = state.view_mode;
         let view_modes = state.view_modes.clone();
+        let overview_final = crate::cvars::overview_final(state);
         let stats = state.stats.filter(|_| connected).map(|stats| {
             let fps = stats.fps.map(|fps| format!("{fps:.0} FPS")).unwrap_or_else(|| "– FPS".to_owned());
             let frame = stats.frame_time.map(|ms| format!("{ms:.1} ms")).unwrap_or_default();
@@ -252,6 +253,16 @@ impl ViewportPanel {
             .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
             .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe)))
             .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
+            // Only with the Patina Overview: the final image in the middle, or only the tiles.
+            .when(view_mode == ViewMode::Visualize(oxide_protocol::visualization::Visualization::PatinaOverview), |this| {
+                let tip = crate::actions::tip(&tr("Show the final image in the middle of the Overview"), "viewport.overview_final", cx);
+                this.child(
+                    ui::icon_button("overview-final", "overview-final", (density == Density::Full).then(|| tr("Final")), overview_final, |_, _, cx| {
+                        crate::cvars::toggle_overview_final(cx)
+                    })
+                    .tooltip(ui::tooltip(tip)),
+                )
+            })
             .child(show_menu(session.clone(), density))
             .child(stats_menu(session.clone(), density))
             .child(self.speed_control(density, cx))

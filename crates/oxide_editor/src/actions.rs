@@ -93,6 +93,7 @@ actions!(
         ViewLit,
         ViewUnlit,
         ViewWireframe,
+        ToggleOverviewFinal,
         GraphAddNode,
         GraphFrame,
         GraphComment,
@@ -194,6 +195,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
+    command!("viewport.overview_final", "Patina Overview: Show Final Image", "Viewport", None, ToggleOverviewFinal),
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
@@ -464,6 +466,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ViewLit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Lit, cx)));
     cx.on_action(move |_: &ViewUnlit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Unlit, cx)));
     cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
+    cx.on_action(move |_: &ToggleOverviewFinal, cx| crate::cvars::toggle_overview_final(cx));
 }
 
 /// Emergency stop of the lasers: every laser of the game blanks until
