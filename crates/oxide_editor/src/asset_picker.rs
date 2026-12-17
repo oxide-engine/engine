@@ -184,6 +184,27 @@ fn small_button(id: impl Into<gpui::ElementId>, icon: &str, hint: SharedString, 
 /// from the Content Browser replaces it. `pick` receives the path, empty for
 /// "none".
 pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, pick: impl Fn(String, &mut Window, &mut App) + 'static, cx: &mut App) -> AnyElement {
+    field_with(id, current, kinds, None, pick, cx)
+}
+
+/// What an empty field shows instead of "None": what is used when no asset is
+/// chosen (the material a model came with).
+pub struct Fallback {
+    pub label: SharedString,
+    /// A 22 px picture.
+    pub picture: AnyElement,
+    pub hint: SharedString,
+}
+
+/// [`field`], with what it shows while it is empty.
+pub fn field_with(
+    id: impl Into<SharedString>,
+    current: &str,
+    kinds: Vec<AssetKind>,
+    fallback: Option<Fallback>,
+    pick: impl Fn(String, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) -> AnyElement {
     let id: SharedString = id.into();
     let pick: Pick = Rc::new(pick);
     let found = record(current, cx);
@@ -193,14 +214,21 @@ pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, 
         let state = AssetPicker::global(cx).read(cx);
         state.open.as_ref().is_some_and(|open| open.id == id)
     };
+    let fallback = fallback.filter(|_| current.is_empty());
+    let (fallback_label, fallback_picture, fallback_hint) = match fallback {
+        Some(Fallback { label, picture, hint }) => (Some(label), Some(picture), Some(hint)),
+        None => (None, None, None),
+    };
     let label: SharedString = match current {
-        "" => tr("None"),
+        "" => fallback_label.unwrap_or_else(|| tr("None")),
         path => display_name(path).to_owned().into(),
     };
-    let picture = match &found {
-        Some(record) => picture(current, record.kind, 22., cx),
-        None => div().size(px(22.)).flex_none().flex().items_center().justify_center().opacity(0.5).children(kinds.first().map(|kind| kind_icon_small(*kind))).into_any_element(),
+    let picture = match (&found, fallback_picture) {
+        (Some(record), _) => picture(current, record.kind, 22., cx),
+        (None, Some(fallback)) => fallback,
+        (None, None) => div().size(px(22.)).flex_none().flex().items_center().justify_center().opacity(0.5).children(kinds.first().map(|kind| kind_icon_small(*kind))).into_any_element(),
     };
+    let shows_fallback = fallback_hint.is_some();
     let request = {
         let (id, kinds, current, pick, bounds) = (id.clone(), kinds.clone(), current.to_owned(), pick.clone(), bounds.clone());
         move |window: &mut Window, cx: &mut App| AssetPicker::show(id.clone(), bounds.get(), kinds.clone(), current.clone(), pick.clone(), window, cx)
@@ -233,7 +261,7 @@ pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, 
                 .hover(|this| this.border_color(rgb(0x5a5a5a)))
                 .cursor_pointer()
                 .text_xs()
-                .text_color(rgb(match (missing, current.is_empty()) {
+                .text_color(rgb(match (missing, current.is_empty() && !shows_fallback) {
                     (true, _) => ui::ERROR,
                     (_, true) => ui::TEXT_DIM,
                     _ => ui::TEXT,
@@ -243,6 +271,7 @@ pub fn field(id: impl Into<SharedString>, current: &str, kinds: Vec<AssetKind>, 
                 .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(label))
                 .child(div().flex_none().pr_1().text_color(rgb(ui::TEXT_DIM)).child("▾"))
                 .when(!current.is_empty() && !open, |this| this.tooltip(tooltip(current)))
+                .when_some(fallback_hint.filter(|_| !open), |this, hint| this.tooltip(ui::tooltip(hint)))
                 .drag_over::<DraggedAsset>(move |style, asset, _, _| {
                     let color = if accepts.contains(&asset.kind) { ui::ACCENT } else { ui::ERROR };
                     style.border_color(rgb(color)).bg(ui::with_alpha(color, 0.25))

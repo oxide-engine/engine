@@ -698,7 +698,10 @@ pub mod methods {
     /// material goes to that slot (see `material.slots`), saved on the model.
     pub const MATERIAL_ASSIGN: &str = "material.assign";
     /// `{ "entity" }`: the material slots of a model placed in the level, one
-    /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes" }] }`.
+    /// per material of its glTF: `{ "slots": [{ "name", "material", "meshes",
+    /// "imported" }] }`. `material` is empty while the slot shows the material
+    /// imported with the model; `imported` describes that one (`base_color`
+    /// sRGB, `textured`).
     pub const MATERIAL_SLOTS: &str = "material.slots";
     /// Edit Pivot on a model placed in the level. `{ "entity" }` starts it: a
     /// marker (answered as `marker`) appears on the pivot, to move with

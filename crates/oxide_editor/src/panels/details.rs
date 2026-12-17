@@ -1652,7 +1652,7 @@ fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPa
 }
 
 /// The Materials section of a model placed in the level: a row per material
-/// of its glTF. Empty is the glTF's own material.
+/// of its glTF. Empty is the material imported with the model, shown as such.
 fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mut Context<DetailsPanel>) -> AnyElement {
     use oxide_project::AssetKind;
     let header = div()
@@ -1666,7 +1666,7 @@ fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mu
         .border_color(rgb(ui::BORDER))
         .text_sm()
         .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0xe8e8e8)).child(tr("Materials")))
-        .tooltip(ui::tooltip(tr("A material for each material of the model: pick one, or drop it from the Content Browser on the model or on its row. None keeps the model's own.")));
+        .tooltip(ui::tooltip(tr("A material for each material of the model: the one imported with it, or one you pick here or drop from the Content Browser on the model or on its row.")));
     let mut section = div().flex().flex_col().child(header);
     for (index, slot) in slots.iter().enumerate() {
         let name = slot.name.clone();
@@ -1674,11 +1674,58 @@ fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mu
             let name = name.clone();
             Session::global(cx).update(cx, |session, cx| session.assign_slot_material(entity, name, path, cx));
         };
-        let field = crate::asset_picker::field(format!("details-slot-{entity}-{index}"), &slot.material, vec![AssetKind::Material, AssetKind::MaterialInstance], pick, cx);
+        // No material chosen: the slot shows the one imported with the model,
+        // which is what the meshes show.
+        let fallback = crate::asset_picker::Fallback {
+            label: trf("{name} (imported)", &[("name", &slot.name)]).into(),
+            picture: imported_swatch(slot.imported.as_ref()),
+            hint: tr("The material imported with the model. Pick a material, or drop one here, to replace it."),
+        };
+        let field = crate::asset_picker::field_with(
+            format!("details-slot-{entity}-{index}"),
+            &slot.material,
+            vec![AssetKind::Material, AssetKind::MaterialInstance],
+            Some(fallback),
+            pick,
+            cx,
+        );
+        // A replaced slot gets the arrow back to the imported material.
+        let field = if slot.material.is_empty() {
+            field
+        } else {
+            let name = slot.name.clone();
+            let reset = reset_button(SharedString::from(format!("details-slot-reset-{entity}-{index}")), tr("Reset to the imported material")).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let name = name.clone();
+                Session::global(cx).update(cx, |session, cx| session.assign_slot_material(entity, name, String::new(), cx));
+            });
+            div().flex_1().min_w(px(0.)).flex().items_center().gap(px(2.)).child(field).child(reset).into_any_element()
+        };
         let label: SharedString = if slot.meshes > 1 { format!("{} ({})", slot.name, slot.meshes).into() } else { slot.name.clone().into() };
         section = section.child(asset_row(label, field));
     }
     section.into_any_element()
+}
+
+/// The picture of a material imported with a model: its base color, with the
+/// texture icon when a texture paints it.
+fn imported_swatch(imported: Option<&oxide_protocol::material::ImportedMaterial>) -> AnyElement {
+    use oxide_project::AssetKind;
+    let [r, g, b, _] = imported.map_or([0.5, 0.5, 0.5, 1.0], |material| material.base_color);
+    let textured = imported.is_some_and(|material| material.textured);
+    div()
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .overflow_hidden()
+        .bg(gpui::Rgba { r, g, b, a: 1.0 })
+        .border_b_2()
+        .border_color(rgb(crate::panels::content_browser::kind_color(AssetKind::Material)))
+        .when(textured, |this| this.child(div().opacity(0.85).child(crate::panels::content_browser::kind_icon_small(AssetKind::Texture))))
+        .into_any_element()
 }
 
 /// The Pivot row of a model placed in the level: Edit Pivot.
