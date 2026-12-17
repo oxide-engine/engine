@@ -36,13 +36,13 @@ With *Export at Origin* (selection only), the roots of the export are moved so t
 |---|---|
 | Editor command *Install Blender Add-on…*, control API `blender.install` | `oxide_devloop::blender`: finds Blender (Program Files, the `.blend` association, `PATH`), zips `tools/blender/oxide_link` and runs Blender in the background: `--command extension install-file -r user_default --enable` for 4.2+, `preferences.addon_install` + `addon_enable` + `save_userpref` for older versions |
 | `oxide blender list` / `install` / `zip` | the same, from the CLI, without the editor |
-| By hand | the zip from `https://oxideengine.com/download/blender/oxide_link.zip`, *Install from Disk* (4.2+) or *Add-ons › Install* (older) |
+| By hand | the zip from `https://download.oxideengine.com/blender/oxide_link.zip`, *Install from Disk* (4.2+) or *Add-ons › Install* (older) |
 
 The installed engine has the add-on in `Engine\tools\blender\` (`tools/release/stage.ps1` archives the submodule, which `git archive` skips).
 
 ## Releases
 
-In the add-on repository: bump the version, tag `v<version>`, push the tag. On the docs page (`web-docs/content/3.content/5.blender.md`), add the version's entry to the changelog at the end and change the version in the download button and its `?v=` (the zip keeps one name and is cached for hours, so a new `?v=` is what makes browsers and the CDN fetch the new one). Its CI (`.gitlab-ci.yml`) builds `oxide_link-<version>.zip` with `build.py`, uploads it as a generic package, creates the GitLab release and runs the pipeline of `altercode/oxideengine-site`, whose `scripts/fetch-blender.sh` copies the latest zip into `public/download/blender/` with `release.json`, under its own name and as `oxide_link.zip`, like the engine installer. The add-on project allows the site project in its CI/CD job token permissions.
+In the add-on repository: bump the version, tag `v<version>`, push the tag. On the docs page (`web-docs/content/3.content/5.blender.md`), add the version's entry to the changelog at the end and change the version in the download button and its `?v=` (the zip keeps one name and is cached for hours, so a new `?v=` is what makes browsers and the CDN fetch the new one). Its CI (`.gitlab-ci.yml`) builds `oxide_link-<version>.zip` with `build.py`, uploads it as a generic package, creates the GitLab release and puts the zip on the download server (Cloudflare R2, `https://download.oxideengine.com/blender/`) under its own name and as `oxide_link.zip`, with `release.json`, which the download section of oxideengine.com reads. It keeps the latest three versioned zips. The add-on project needs the CI/CD variables `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`.
 
 ## Testing
 

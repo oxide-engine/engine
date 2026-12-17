@@ -3,11 +3,12 @@
 .SYNOPSIS
 Publishes a release staged by stage.ps1 on gitlab.altercode.dev: uploads the
 files to the generic package registry, creates the tag and the release with its
-notes, then rebuilds the presentation site (oxideengine.com), whose download card serves
-the latest installer.
+notes, then puts the installer on the download server (upload-download.ps1:
+https://download.oxideengine.com/editor/), where the site and the editor find it.
 
 .DESCRIPTION
-Needs glab, logged in to gitlab.altercode.dev with write access to the project.
+Needs glab, logged in to gitlab.altercode.dev with write access to the project, and
+rclone with the R2 keys in .env (see upload-download.ps1).
 The released commit must already be on the server (push dev first).
 
 The release links have stable "latest" addresses:
@@ -23,14 +24,12 @@ param(
     [Parameter(Mandatory)][string]$Release,
     [string]$WorkRoot = 'S:/oxide-release',
     [string]$Project = 'altercode/oxideengine',
-    # The presentation site: its pipeline copies the latest setup (web-site/scripts/fetch-release.sh).
-    [string]$SiteProject = 'altercode/oxideengine-site',
     # A few words of our own, put above the list of changes.
     [string]$Notes = '',
     # Print what would happen, change nothing on the server.
     [switch]$DryRun,
-    # Do not start the pipeline of the presentation site.
-    [switch]$SkipSite
+    # Do not put the installer on the download server.
+    [switch]$SkipDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -121,16 +120,10 @@ if ($DryRun) {
         --notes-file $notesFile --assets-links $linksJson
 }
 
-# --- Presentation site ----------------------------------------------------------
-if (-not $SkipSite) {
-    Step 'Presentation site'
-    if ($DryRun) {
-        Write-Host "would run the pipeline of $SiteProject on its default branch"
-    } else {
-        $site = Api "projects/$(Encode $SiteProject)" | ConvertFrom-Json
-        $pipeline = Api '--method', 'POST', "projects/$($site.id)/pipeline", '-f', "ref=$($site.default_branch)" | ConvertFrom-Json
-        Write-Host "pipeline $($pipeline.web_url)"
-    }
+# --- Download server -----------------------------------------------------------
+if (-not $SkipDownload) {
+    Step 'Download server'
+    & "$PSScriptRoot/upload-download.ps1" -Release $Release -WorkRoot $WorkRoot -DryRun:$DryRun
 }
 Step 'Done'
 Write-Host "https://$hostname/$Project/-/releases/$(Encode $info.tag)"

@@ -17,16 +17,18 @@ described right below; the rest of the document stays as a reference (the engine
   `tools/installer/oxide.iss`. The build folder chosen in the setup ends up in
   `Engine\.cargo\config.toml` (`[build] build-dir`), which the editor reads with `cargo metadata`.
 - **Publishing**: `tools/release/publish.ps1` uploads the files to the Package Registry, creates the tag
-  and the release with `glab`, then restarts the presentation site pipeline.
-- **Download** (user decisions of 11 December): on **GitLab Pages** (not Cloudflare R2, the free space
-  ran out), **a single online installer, the latest one**, downloadable from
-  **oxideengine.com** (`altercode/oxideengine-site`, submodule `web-site/`). Its CI
-  (`scripts/fetch-release.sh`) reads the latest engine release with the site project's job token
-  and puts the setup and `release.json` in `public/download/`
-  (`{ "version", "build", "file", "size", "sha256", "date" }`), which the download card of `public/main.js`
-  shows. The engine releases are private and the site is public: this is why the setup goes through the
-  site. The engine project must authorize `altercode/oxideengine-site` in Settings > CI/CD > Job token
-  permissions.
+  and the release with `glab`, then puts the setup on the download server (below).
+- **Download** (user decision of 17 December, replacing the GitLab Pages route of 11 December): on
+  **Cloudflare R2**, bucket `oxideengine`, public through **https://download.oxideengine.com** (custom
+  domain of the bucket). `tools/release/upload-download.ps1` (run by `publish.ps1`) puts the setup in
+  `editor/` and then `editor/release.json` (`{ "version", "build", "file", "size", "sha256", "date" }`),
+  and keeps **the latest installer and the two before it**. The download card of oxideengine.com
+  (`public/main.js` of `altercode/oxideengine-site`) and the editor's update check read that file; the
+  bucket's CORS policy allows `oxideengine.com` and `www.oxideengine.com`. The keys (an R2 API token
+  with object read and write on the bucket) are in `.env` at the root of the repository, never committed:
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_URL` (S3 endpoint). The Blender add-on works the same
+  way from its own CI, in `blender/`. The portable zip and the symbols stay only in the private package
+  registry of GitLab.
 - **Documentation** (oxideengine.org): a **Download** button in the header, on every page, and a
   pointer in the Installation page, both to `https://oxideengine.com/#download`.
 - Instance limits already raised by the user: `max_pages_size` and `max_artifacts_size` at 2048 MB;
@@ -394,7 +396,7 @@ and Tarsia scripts) would let people who do not write code skip installing Rust 
 - The `.oxideprj` records the engine version; the editor warns when it opens a project saved by a
   newer version.
 - **Update from the editor** (2026-12-12, `crates/oxide_editor/src/updates.rs`): the editor reads
-  `https://oxideengine.com/download/release.json` when it opens and every hour, and compares the build
+  `https://download.oxideengine.com/editor/release.json` when it opens and every hour, and compares the build
   number with its own. "Update Now" (toast, *Help › Check for Updates*, About; `update.*` in the control
   API) downloads the setup, checks its SHA-256, asks the other editors of the same installation to close
   (a named event: each one asks about its unsaved changes), then starts the setup with
