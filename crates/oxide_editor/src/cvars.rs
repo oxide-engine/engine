@@ -186,6 +186,22 @@ fn mark_session_values(entries: &mut [CvarEntry], overrides: &std::collections::
     }
 }
 
+/// Whether the Patina Overview shows the final image in the middle: the value
+/// set from the editor in this session, on by default.
+pub fn overview_final(session: &Session) -> bool {
+    session
+        .cvar_overrides
+        .get(oxide_protocol::visualization::OVERVIEW_FINAL_CVAR)
+        .is_none_or(|value| !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+}
+
+/// Shows or hides the final image in the Patina Overview (a console variable
+/// of the game, kept for the session like the others set from the editor).
+pub fn toggle_overview_final(cx: &mut App) {
+    let on = overview_final(Session::global(cx).read(cx));
+    CvarState::set(oxide_protocol::visualization::OVERVIEW_FINAL_CVAR.to_owned(), (!on).to_string(), false, cx);
+}
+
 /// The session value the editor hands back to the game at every start (`None`
 /// removes it). The control API (`cvar.set`, `cvar.reset`) uses it too.
 pub fn remember(name: &str, session_value: Option<String>, cx: &mut App) {
