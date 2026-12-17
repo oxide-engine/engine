@@ -424,6 +424,71 @@ pub fn color_with_channel(raw: &Value, channel: &str, value: f64) -> Option<Valu
     Some(raw)
 }
 
+/// The colour as linear RGBA (what the colour picker edits), if the variant
+/// is `Srgba` or `LinearRgba`.
+pub fn color_linear(raw: &Value) -> Option<[f32; 4]> {
+    let FieldKind::Color { variant, channels } = color_kind(raw)? else { return None };
+    let get = |name: &str| channels.iter().find(|(n, _)| n == name).map(|(_, v)| *v as f32);
+    let (r, g, b, a) = (get("red")?, get("green")?, get("blue")?, get("alpha").unwrap_or(1.0));
+    match variant.as_str() {
+        "LinearRgba" => Some([r, g, b, a]),
+        "Srgba" => Some([srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a]),
+        _ => None,
+    }
+}
+
+/// The colour `like` with the linear RGBA `rgba`, in the variant it has
+/// (`LinearRgba` stays linear, everything else becomes `Srgba`).
+pub fn color_with_linear(like: &Value, rgba: [f32; 4]) -> Value {
+    let variant = like.as_object().and_then(|map| map.keys().next()).map(String::as_str).unwrap_or("Srgba");
+    let round = |x: f32| f64::from((x * 1e6).round() / 1e6);
+    let (variant, [r, g, b]) = match variant {
+        "LinearRgba" => ("LinearRgba", [rgba[0], rgba[1], rgba[2]]),
+        _ => ("Srgba", [linear_to_srgb(rgba[0]), linear_to_srgb(rgba[1]), linear_to_srgb(rgba[2])]),
+    };
+    let channels = json!({ "red": round(r), "green": round(g), "blue": round(b), "alpha": round(rgba[3]) });
+    // The same wrapping as the value read (reflection may use a one-element array).
+    let wrapped = match like.as_object().and_then(|map| map.values().next()) {
+        Some(Value::Array(items)) if items.len() == 1 => json!([channels]),
+        _ => channels,
+    };
+    json!({ variant: wrapped })
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// Linear to sRGB without clamping: colours brighter than white stay brighter.
+fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// The fields of a tree by path, with their raw value: the default values of a
+/// component, to compare with the fields shown.
+pub fn values_by_path(field: &Field, out: &mut HashMap<String, Value>) {
+    out.insert(field.path.clone(), field.raw.clone());
+    match &field.kind {
+        FieldKind::Group(children) => children.iter().for_each(|child| values_by_path(child, out)),
+        FieldKind::List { items, .. } => items.iter().for_each(|item| values_by_path(item, out)),
+        _ => {}
+    }
+}
+
+/// Two values read from the game are the same, numbers within a small
+/// tolerance (they travel as text and back).
+pub fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => {
+            let (a, b) = (a.as_f64().unwrap_or_default(), b.as_f64().unwrap_or_default());
+            (a - b).abs() <= 1e-4 * a.abs().max(b.abs()).max(1.0)
+        }
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(key, a)| b.get(key).is_some_and(|b| same_value(a, b))),
+        _ => a == b,
+    }
+}
+
 /// sRGB color (0..1) to show in the swatch, if the variant is RGB.
 pub fn color_preview(variant: &str, channels: &[(String, f64)]) -> Option<[f32; 4]> {
     let get = |name: &str| channels.iter().find(|(n, _)| n == name).map(|(_, v)| *v as f32);
@@ -495,6 +560,27 @@ fn normalize(q: [f64; 4]) -> [f64; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_to_and_from_linear() {
+        let srgb = json!({ "Srgba": { "red": 1.0, "green": 0.5, "blue": 0.0, "alpha": 1.0 } });
+        let linear = color_linear(&srgb).unwrap();
+        assert!((linear[1] - 0.214).abs() < 1e-3);
+        let back = color_with_linear(&srgb, linear);
+        assert!(same_value(&back, &srgb), "{back}");
+        let wrapped = json!({ "LinearRgba": [{ "red": 0.2, "green": 0.3, "blue": 0.4, "alpha": 0.5 }] });
+        assert_eq!(color_linear(&wrapped), Some([0.2, 0.3, 0.4, 0.5]));
+        assert!(same_value(&color_with_linear(&wrapped, [0.2, 0.3, 0.4, 0.5]), &wrapped));
+        assert!(color_linear(&json!({ "Hsla": { "hue": 1.0, "saturation": 1.0, "lightness": 0.5, "alpha": 1.0 } })).is_none());
+    }
+
+    #[test]
+    fn values_compare_with_a_tolerance() {
+        assert!(same_value(&json!([1.0, 0.0, 2.0]), &json!([1.00000001, 0.0, 2.0])));
+        assert!(!same_value(&json!([1.0, 0.0, 2.0]), &json!([1.1, 0.0, 2.0])));
+        assert!(same_value(&json!({ "a": 1, "b": "x" }), &json!({ "b": "x", "a": 1.0 })));
+        assert!(!same_value(&json!("A"), &json!("B")));
+    }
 
     fn schema() -> Schema {
         Schema::from_registry(json!({

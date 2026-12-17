@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>reset-default</title>
+  <path d="M20.5 25.5 A18 18 0 1 1 18.4 45" fill="none" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M6 31 L11 12 L28 24 Z" fill="#ffffff"/>
+</svg>

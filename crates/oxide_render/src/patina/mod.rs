@@ -87,7 +87,7 @@ mod plugin {
             if std::env::args().any(|arg| arg == "--oxide-patina-hardware-rt") {
                 app.world_mut().resource_mut::<PatinaSettings>().hardware_ray_tracing = true;
             }
-            // `--oxide-patina-quality low|medium|high|epic`: level of the Patina cameras.
+            // `--oxide-patina-quality low|medium|high|ultra`: level of the Patina cameras.
             if let Some(quality) = cli_quality() {
                 app.add_systems(PostUpdate, move |mut cameras: Query<&mut Patina, Added<Patina>>| {
                     for mut patina in &mut cameras {
@@ -124,7 +124,7 @@ mod plugin {
         Some(match value.to_lowercase().as_str() {
             "low" => settings::PatinaQuality::Low,
             "medium" => settings::PatinaQuality::Medium,
-            "epic" => settings::PatinaQuality::Epic,
+            "ultra" => settings::PatinaQuality::Ultra,
             _ => settings::PatinaQuality::High,
         })
     }

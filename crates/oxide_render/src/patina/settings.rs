@@ -50,7 +50,7 @@ pub enum PatinaQuality {
     High,
     /// Like High, plus hardware ray tracing if the GPU allows it and
     /// twice the radiance cache probes per frame.
-    Epic,
+    Ultra,
 }
 
 impl Default for Patina {

@@ -7,9 +7,14 @@
 //! - left on a pin: pulls a wire; released on a pin it connects it,
 //!   released on empty space it opens the search for compatible nodes;
 //! - left on empty space: selection rectangle;
-//! - right or middle: pans the view; right without dragging: node search;
+//! - right or middle: pans the view; right without dragging: on a node or an
+//!   input pin its context menu (Convert to Parameter, Promote to
+//!   Parameter…), elsewhere the node search;
 //!   wheel: zoom on the cursor;
 //! - Alt+click on a pin or a wire: disconnects it; double click on a wire: reroute.
+//!
+//! A texture dropped from the Content Browser becomes a Texture Sample where
+//! it lands, a material function a call to it.
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::document::Document;
@@ -19,6 +24,7 @@ use super::picker::{ColorPicker, PickerEvent};
 use crate::settings::Settings;
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
+use crate::panels::content_browser::DraggedAsset;
 use crate::i18n::{tr, tr_dyn, trf};
 use crate::project::ProjectState;
 use crate::session::Session;
@@ -76,6 +82,14 @@ pub(super) enum Drag {
     Select { start: layout::Point, current: layout::Point, add: bool },
     ResizeComment { id: NodeId, start: layout::Point, size: layout::Point },
     Orbit { last: Point<Pixels> },
+}
+
+/// What the context menu of the canvas was opened on.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ContextTarget {
+    Node(NodeId),
+    /// An input pin.
+    Pin { node: NodeId, pin: String },
 }
 
 /// The node search open on the canvas.
@@ -154,6 +168,8 @@ pub struct MaterialEditor {
     pub(super) canvas: Rc<Cell<Bounds<Pixels>>>,
     pub(super) drag: Option<Drag>,
     pub(super) menu: Option<NodeMenu>,
+    /// The open context menu, where it sits in the window.
+    context: Option<(Point<Pixels>, ContextTarget)>,
     /// The open colour picker and where it sits in the window.
     picker: Option<(Entity<ColorPicker>, Point<Pixels>, Subscription)>,
     /// The version of the graph the preview knows.
@@ -204,6 +220,7 @@ impl MaterialEditor {
             canvas: Rc::new(Cell::new(Bounds::default())),
             drag: None,
             menu: None,
+            context: None,
             picker: None,
             previewed: 0,
             pressed_swatch: None,
@@ -745,10 +762,21 @@ impl MaterialEditor {
                     self.drag = Some(Drag::Pan { start_mouse, start_pan: self.pan, moved, button });
                     return;
                 }
-                // Right without dragging: the node search.
+                // Right without dragging: the context menu of a node or a
+                // pin, elsewhere the node search.
                 if !moved && button == MouseButton::Right {
-                    let origin = self.canvas.get().origin;
-                    self.open_menu(point(event.position.x - origin.x, event.position.y - origin.y), None, window, cx);
+                    let target = match layout::hit_test(&self.doc.graph, &self.doc.pins, self.to_graph(event.position)) {
+                        Hit::Node(node) | Hit::Swatch(node) => Some(ContextTarget::Node(node)),
+                        Hit::Pin { node, pin, output: false } => Some(ContextTarget::Pin { node, pin }),
+                        _ => None,
+                    };
+                    match target {
+                        Some(target) => self.open_context(event.position, target, cx),
+                        None => {
+                            let origin = self.canvas.get().origin;
+                            self.open_menu(point(event.position.x - origin.x, event.position.y - origin.y), None, window, cx);
+                        }
+                    }
                 }
             }
             Drag::Nodes { .. } | Drag::ResizeComment { .. } => {
@@ -803,6 +831,186 @@ impl MaterialEditor {
         let origin = self.canvas.get().origin;
         self.pan = [f32::from(event.position.x - origin.x) - before[0] * self.zoom, f32::from(event.position.y - origin.y) - before[1] * self.zoom];
         cx.notify();
+    }
+
+    // ----- parameters and the context menu ---------------------------------
+
+    fn open_context(&mut self, at: Point<Pixels>, target: ContextTarget, cx: &mut Context<Self>) {
+        if let ContextTarget::Node(node) = &target
+            && !self.doc.selection.contains(node)
+        {
+            self.doc.select_only(*node);
+        }
+        self.context = Some((at, target));
+        cx.notify();
+    }
+
+    /// "Convert to Parameter" / "Convert to Texture Parameter" on a node.
+    pub fn convert_to_parameter(&mut self, node: NodeId, cx: &mut Context<Self>) -> Result<NodeId, String> {
+        let result = self.doc.convert_to_parameter(node);
+        self.after_parameter_change(&result, cx);
+        result
+    }
+
+    pub fn convert_to_constant(&mut self, node: NodeId, cx: &mut Context<Self>) -> Result<(), String> {
+        let result = self.doc.convert_to_constant(node);
+        self.after_parameter_change(&result, cx);
+        result
+    }
+
+    pub fn promote_input(&mut self, node: NodeId, pin: &str, cx: &mut Context<Self>) -> Result<NodeId, String> {
+        let result = self.doc.promote_input(node, pin);
+        self.after_parameter_change(&result, cx);
+        result
+    }
+
+    fn after_parameter_change<T>(&mut self, result: &Result<T, String>, cx: &mut Context<Self>) {
+        match result {
+            // The new parameter is in the Parameters tab.
+            Ok(_) => self.side_tab = SideTab::Parameters,
+            Err(problem) => self.toast(tr_dyn(problem), true, cx),
+        }
+        cx.notify();
+    }
+
+    fn render_context(&mut self, at: Point<Pixels>, target: ContextTarget, cx: &mut Context<Self>) -> AnyElement {
+        type Run = Rc<dyn Fn(&mut MaterialEditor, &mut Context<MaterialEditor>)>;
+        // (icon, label, enabled, action, hint); `None` is a separator.
+        let mut items: Vec<Option<(&'static str, SharedString, bool, Run, Option<SharedString>)>> = Vec::new();
+        match &target {
+            ContextTarget::Node(node) => {
+                let node = *node;
+                match super::promote::conversion_of(&self.doc.graph, node) {
+                    Some(super::promote::NodeConversion::ToParameter) => items.push(Some((
+                        "promote-parameter",
+                        tr("Convert to Parameter"),
+                        true,
+                        Rc::new(move |this, cx| {
+                            let _ = this.convert_to_parameter(node, cx);
+                        }),
+                        Some(tr("The constant becomes a parameter with the same value: instances can override it and the game can change it.")),
+                    ))),
+                    Some(super::promote::NodeConversion::TextureToParameter) => items.push(Some((
+                        "promote-parameter",
+                        tr("Convert to Texture Parameter"),
+                        true,
+                        Rc::new(move |this, cx| {
+                            let _ = this.convert_to_parameter(node, cx);
+                        }),
+                        Some(tr("The texture moves to a Texture Parameter wired to this node: instances can swap it.")),
+                    ))),
+                    Some(super::promote::NodeConversion::ToConstant) => items.push(Some((
+                        "convert-constant",
+                        tr("Convert to Constant"),
+                        true,
+                        Rc::new(move |this, cx| {
+                            let _ = this.convert_to_constant(node, cx);
+                        }),
+                        Some(tr("The parameter becomes a constant with its default value: instances that override it lose the override.")),
+                    ))),
+                    None => {}
+                }
+                if !items.is_empty() {
+                    items.push(None);
+                }
+                items.push(Some(("duplicate", tr("Duplicate"), true, Rc::new(|this, cx| {
+                    this.doc.duplicate_selection();
+                    cx.notify();
+                }), None)));
+                let deletable = self.doc.graph.node(node).is_some_and(|n| n.kind != nodes::MATERIAL_OUTPUT);
+                items.push(Some(("trash", tr("Delete"), deletable, Rc::new(|this, cx| this.delete(cx)), None)));
+            }
+            ContextTarget::Pin { node, pin } => {
+                let (node, pin) = (*node, pin.clone());
+                let connected = self.doc.graph.source_of(node, &pin).is_some();
+                let mut probe = self.doc.graph.clone();
+                let promotable = super::promote::promote_input(&mut probe, node, &pin).is_ok();
+                let promote = pin.clone();
+                items.push(Some((
+                    "promote-parameter",
+                    tr("Promote to Parameter"),
+                    promotable,
+                    Rc::new(move |this, cx| {
+                        let _ = this.promote_input(node, &promote, cx);
+                    }),
+                    Some(if connected { tr("The pin is already connected.") } else { tr("A parameter with the pin's value, wired to it.") }),
+                )));
+                items.push(Some((
+                    "trash",
+                    tr("Break Link"),
+                    connected,
+                    Rc::new(move |this, cx| {
+                        this.doc.disconnect_pin(node, &pin, false);
+                        cx.notify();
+                    }),
+                    None,
+                )));
+            }
+        }
+        let mut list = div()
+            .id("mat-context-menu")
+            .occlude()
+            .min_w(px(210.))
+            .py_1()
+            .bg(rgb(0x262626))
+            .border_1()
+            .border_color(rgb(0x4a4a4a))
+            .rounded(px(4.))
+            .shadow_lg()
+            .text_sm()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.context = None;
+                cx.notify();
+            }));
+        for (index, item) in items.into_iter().enumerate() {
+            let Some((icon, label, enabled, run, tip)) = item else {
+                list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
+                continue;
+            };
+            let danger = icon == "trash";
+            let color = if !enabled { 0x666666 } else if danger { ui::ERROR } else { ui::TEXT };
+            list = list.child(
+                div()
+                    .id(("mat-context-item", index))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py(px(4.))
+                    .text_color(rgb(color))
+                    .when(enabled, |this| this.cursor_pointer().hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff))))
+                    .child(crate::icons::icon(icon, color, 13.))
+                    .child(label)
+                    .when_some(tip, |this, tip| this.tooltip(ui::tooltip(tip)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !enabled {
+                            return;
+                        }
+                        this.context = None;
+                        run(this, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        gpui::deferred(gpui::anchored().position(at).snap_to_window_with_margin(px(6.)).child(list)).with_priority(2).into_any_element()
+    }
+
+    /// An asset dropped on the canvas: a texture becomes a Texture Sample, a
+    /// material function a call to it, where it lands.
+    pub fn drop_asset(&mut self, path: &str, kind: oxide_project::AssetKind, label: &str, at: layout::Point, cx: &mut Context<Self>) -> Result<NodeId, String> {
+        use oxide_project::AssetKind;
+        let at = [(at[0] / SNAP).round() * SNAP, (at[1] / SNAP).round() * SNAP];
+        let node = match kind {
+            AssetKind::Texture | AssetKind::HdrTexture => self.doc.add_texture_sample(path, at),
+            AssetKind::MaterialFunction if path != self.doc.path => self.doc.add_function_call(path, at),
+            _ => {
+                let problem = trf("{name} is not a texture or a material function", &[("name", &label)]);
+                crate::toasts::Toast::warning(problem.clone()).show(cx);
+                return Err(problem);
+            }
+        };
+        cx.notify();
+        Ok(node)
     }
 
     // ----- colours ---------------------------------------------------------
@@ -1096,7 +1304,15 @@ impl MaterialEditor {
                     window,
                     cx,
                 );
-                body = body.child(Self::row(tr_dyn(prop.label), editor));
+                // The name of a parameter is its own: no default to go back to.
+                let reset = (prop.name != "name" && value != prop.default).then(|| {
+                    let prop_name = prop.name.to_owned();
+                    crate::panels::details::reset_button(SharedString::from(format!("mat-reset|{}|{}", node.id, prop.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
+                        this.doc.reset_prop(id, &prop_name);
+                        cx.notify();
+                    }))
+                });
+                body = body.child(Self::row(tr_dyn(prop.label), with_reset(editor, reset)));
                 if is_color {
                     body = body.children(self.byte_color_hint(node.id, prop.name, &value, cx));
                 }
@@ -1114,7 +1330,7 @@ impl MaterialEditor {
                 nodes::PinDefault::Value(value) => Some(value.clone()),
                 _ => None,
             };
-            let Some(value) = node.inputs.get(&pin.name).cloned().or(default) else { continue };
+            let Some(value) = node.inputs.get(&pin.name).cloned().or(default.clone()) else { continue };
             any_input = true;
             let (id, pin_name) = (node.id, pin.name.clone());
             // Quantities from 0 to 1 (metallic, roughness, opacity…) get the bar.
@@ -1129,7 +1345,15 @@ impl MaterialEditor {
                 window,
                 cx,
             );
-            inputs = inputs.child(Self::row(tr_dyn(&pin.label), editor));
+            let changed = node.inputs.contains_key(&pin.name) && default.as_ref() != Some(&value);
+            let reset = changed.then(|| {
+                let pin_name = pin.name.clone();
+                crate::panels::details::reset_button(SharedString::from(format!("mat-reset-input|{}|{}", node.id, pin.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
+                    this.doc.reset_input(id, &pin_name);
+                    cx.notify();
+                }))
+            });
+            inputs = inputs.child(Self::row(tr_dyn(&pin.label), with_reset(editor, reset)));
         }
         if any_input {
             body = body.child(Self::section(tr("Unconnected Inputs"))).child(inputs);
@@ -1317,7 +1541,7 @@ impl MaterialEditor {
                 .p_3()
                 .text_xs()
                 .text_color(rgb(ui::TEXT_DIM))
-                .child(tr("No parameters yet. Add a Scalar, Color or Texture Parameter node: instances can override it and the game can change it at runtime."))
+                .child(tr("No parameters yet. Right-click a constant and choose Convert to Parameter, right-click an input pin and choose Promote to Parameter, or add a Scalar, Color or Texture Parameter node: instances can override parameters and the game can change them at runtime."))
                 .into_any_element();
         }
         let mut groups: Vec<String> = Vec::new();
@@ -1612,6 +1836,7 @@ impl Render for MaterialEditor {
             self.window = Some(window_id);
             self.fields = Fields::default();
             self.menu = None;
+            self.context = None;
             self.picker = None;
         }
         if self.needs_frame {
@@ -1633,6 +1858,7 @@ impl Render for MaterialEditor {
         let side = self.side_panel(window, cx);
         let graph_canvas = self.render_canvas(window, cx);
         let menu_open = self.menu.is_some();
+        let context = self.context.clone().map(|(at, target)| self.render_context(at, target, cx));
 
         div()
             .track_focus(&self.focus)
@@ -1720,11 +1946,22 @@ impl Render for MaterialEditor {
                                 }
                             }))
                             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.canvas_scroll(event, cx)))
+                            // Textures (and material functions) from the Content Browser.
+                            .drag_over::<DraggedAsset>(|style, asset, _, _| {
+                                let color = if accepts_drop(asset.kind) { ui::ACCENT } else { ui::ERROR };
+                                style.border_2().border_color(rgb(color)).bg(ui::with_alpha(color, 0.08))
+                            })
+                            .on_drop(cx.listener(|this, asset: &DraggedAsset, window, cx| {
+                                let at = this.to_graph(window.mouse_position());
+                                let _ = this.drop_asset(&asset.path, asset.kind, &asset.label, at, cx);
+                                this.focus.focus(window, cx);
+                            }))
                             .child(graph_canvas),
                     )
                     .child(side),
             )
             .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
+            .children(context)
             // During a drag the mouse is followed across the whole window. It
             // always listens: in a fast click the release arrives before a draw.
             .map(|root| {
@@ -1753,6 +1990,25 @@ impl Render for MaterialEditor {
             })
             .child(fields::scrub_listeners(cx))
     }
+}
+
+/// The assets that can be dropped on the canvas.
+fn accepts_drop(kind: oxide_project::AssetKind) -> bool {
+    use oxide_project::AssetKind;
+    matches!(kind, AssetKind::Texture | AssetKind::HdrTexture | AssetKind::MaterialFunction)
+}
+
+/// A value editor with the Reset to Default arrow after it (or its empty place).
+fn with_reset(editor: AnyElement, reset: Option<gpui::Stateful<gpui::Div>>) -> AnyElement {
+    div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .items_center()
+        .gap_1()
+        .child(div().flex().flex_1().min_w(px(0.)).items_center().child(editor))
+        .child(div().w(px(20.)).flex_none().children(reset))
+        .into_any_element()
 }
 
 /// The picker above everything else, inside the window.

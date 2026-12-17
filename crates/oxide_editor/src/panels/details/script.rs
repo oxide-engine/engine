@@ -9,7 +9,7 @@
 //! an asset picker and a menu of the components the `.ox` file declares, read
 //! by the editor itself so they work before Play.
 
-use super::{Binding, DetailsPanel, Slot, format_float, row_button, writes};
+use super::{Binding, DetailsPanel, Slot, format_float, writes};
 use crate::i18n::{tr, trf};
 use crate::reflect::Field;
 use crate::session::Session;
@@ -162,6 +162,23 @@ pub fn number_text(value: f64, integer: bool) -> String {
 pub fn vector(text: &str) -> Option<[f64; 3]> {
     let numbers: Vec<f64> = text.split(',').filter_map(|part| part.trim().parse().ok()).collect();
     (numbers.len() == 3).then(|| [numbers[0], numbers[1], numbers[2]])
+}
+
+/// A `color` setting as text (`r, g, b, a`, linear) to its four channels;
+/// without the alpha it is opaque.
+pub fn color(text: &str) -> Option<[f64; 4]> {
+    let inner = text.trim().trim_start_matches("color(").trim_start_matches('(').trim_end_matches(')');
+    let numbers: Vec<f64> = inner.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+    match numbers.len() {
+        3 => Some([numbers[0], numbers[1], numbers[2], 1.0]),
+        4 => Some([numbers[0], numbers[1], numbers[2], numbers[3]]),
+        _ => None,
+    }
+}
+
+/// The text of a `color` override.
+pub fn color_text(rgba: [f64; 4]) -> String {
+    rgba.iter().map(|channel| number_text(*channel, false)).collect::<Vec<_>>().join(", ")
 }
 
 impl DetailsPanel {
@@ -326,6 +343,40 @@ impl DetailsPanel {
                 }
                 axes.into_any_element()
             }
+            "color" if let Some(rgba) = color(&row.value) => {
+                // The swatch opens the colour picker, the channels one per row.
+                let mut channels = div().flex().flex_col().gap(px(3.)).flex_1().min_w(px(0.));
+                for (index, value) in rgba.iter().enumerate() {
+                    let channel_key = format!("{key}|c{index}");
+                    let input = self.input(&channel_key, binding(Slot::ScriptColor(row.name.clone(), index, rgba), format_float(*value)), window, cx);
+                    let letter = ["R", "G", "B", "A"][index].to_owned();
+                    let color = [ui::AXIS_X, ui::AXIS_Y, ui::AXIS_Z, ui::TEXT_DIM][index];
+                    channels = channels.child(div().flex().child(self.number_field(channel_key, &input, Some((letter, rgb(color).into())), cx)));
+                }
+                let linear = rgba.map(|c| c as f32);
+                let target = super::ColorTarget {
+                    entity,
+                    component: TARSIA_SCRIPT.to_owned(),
+                    path: field.path.clone(),
+                    label: label.clone(),
+                    script: Some(row.name.clone()),
+                };
+                let raw = field.raw.clone();
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .gap(px(6.))
+                    .child(
+                        crate::material::fields::color_swatch(id("swatch"), crate::material::fields::swatch_color(linear))
+                            .tooltip(ui::tooltip(tr("Choose a color")))
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                this.open_picker(target.clone(), raw.clone(), linear, event.position(), Some(window), cx);
+                            })),
+                    )
+                    .child(channels)
+                    .into_any_element()
+            }
             _ => crate::number_box::read_only(SharedString::from(row.value.clone())),
         };
         let mut tip = row.doc.clone().unwrap_or_default();
@@ -340,7 +391,7 @@ impl DetailsPanel {
             tip.push('\n');
         }
         tip.push_str(&trf("Script value: {value}", &[("value", &row.default)]));
-        let reset = row.overridden.then(|| row_button(id("reset"), "reset", tr("Reset to the script's value")).on_click(set(None, cx)));
+        let reset = row.overridden.then(|| super::reset_button(id("reset"), tr("Reset to the script's value")).on_click(set(None, cx)));
         let name = div()
             .id(id("name"))
             .flex()
@@ -402,6 +453,14 @@ mod tests {
         let first = with_script(&raw, "c.ox", &["Beacon".into()]);
         assert_eq!(first["component"].as_str(), Some("Beacon"));
         assert_eq!(with_script(&raw, "d.ox", &[])["component"].as_str(), Some(""));
+    }
+
+    #[test]
+    fn colors_as_text() {
+        assert_eq!(color("1, 0.5, 0, 0.25"), Some([1.0, 0.5, 0.0, 0.25]));
+        assert_eq!(color("color(1, 0, 0)"), Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(color("1, 2"), None);
+        assert_eq!(color_text([1.0, 0.5, 0.0, 1.0]), "1, 0.5, 0, 1");
     }
 
     #[test]

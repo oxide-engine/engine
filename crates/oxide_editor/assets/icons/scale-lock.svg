@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>scale-lock</title>
+  <path d="M18 29 V21 A14 14 0 0 1 46 21 V29 H39 V21 A7 7 0 0 0 25 21 V29 Z" fill="#ffffff"/>
+  <path fill-rule="evenodd" d="M17 29 H47 A5 5 0 0 1 52 34 V54 A5 5 0 0 1 47 59 H17 A5 5 0 0 1 12 54 V34 A5 5 0 0 1 17 29 Z M27 42 A5 5 0 1 0 37 42 A5 5 0 1 0 27 42 Z" fill="#ffffff"/>
+</svg>

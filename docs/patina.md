@@ -25,7 +25,7 @@ specification are in each phase's section.
 Flags for testing, valid for every game with Patina:
 - `--oxide-view <id>` and `--oxide-screenshot <png>`;
 - `--oxide-timing`;
-- `--oxide-patina-quality low|medium|high|epic`;
+- `--oxide-patina-quality low|medium|high|ultra`;
 - `--oxide-patina-hardware-rt`;
 - `--oxide-patina-no-radiance-cache`.
 
@@ -75,7 +75,7 @@ tracer. The causes, from the most serious:
 (*) With translucents already excluded: at the start it was even lower.
 (**) Only gather, radiance cache and reflections: the other passes had no
 timer. The medians of two runs differ by 0.1 ms at most. Low 0.8 ms,
-Medium 1.5 ms, Epic 1.75 ms, with hardware ray tracing 1.5 ms.
+Medium 1.5 ms, Ultra 1.75 ms, with hardware ray tracing 1.5 ms.
 
 Areas still under the reference: the vault and the left wall (0.5–0.6).
 
@@ -710,13 +710,13 @@ Differences and limits:
   filler normals, UVs and tangents); not measured.
 - **Without ray queries** Solari's plugin does not load (warning in the log), the
   `HARDWARE_RT` variants are not created and Patina stays on the distance fields,
-  even with `hardware_ray_tracing` on or in Epic; `rt_compare` writes
+  even with `hardware_ray_tracing` on or in Ultra; `rt_compare` writes
   "hardware RT not supported by this GPU" in the label. To test it on a
   GPU that has them: `OXIDE_DISABLE_RAY_QUERY=1` in the environment of the game (or
   of the editor, which passes it to the game) creates the device without the feature.
   Tested on PatinaTest (RTX 4080 without ray queries, Development game): Cornell
   box with colored bounces, reflections on the sphere and on the slab, 137 FPS
-  in the viewport; in Epic with `hardware_ray_tracing` on no errors
+  in the viewport; in Ultra with `hardware_ray_tracing` on no errors
   (`docs/patina/senza_ray_query.jpg`).
 
 ## F8 — Polish (done, simplified)
@@ -737,9 +737,9 @@ Differences and limits:
   | Low | irradiance field gather, cache light at half speed | 0.47 |
   | Medium | screen probes without SDF meshes, no reflection rays | 1.09 |
   | High (default) | screen probes with SDF meshes and reflections | 1.34 |
-  | Epic | like High, plus hardware ray tracing if available and double the radiance cache probes | 1.08 (with RT) |
+  | Ultra | like High, plus hardware ray tracing if available and double the radiance cache probes | 1.08 (with RT) |
 
-- `--oxide-patina-quality low|medium|high|epic` for testing.
+- `--oxide-patina-quality low|medium|high|ultra` for testing.
 - Without SDF meshes the global SDF starts two voxels of the finest clipmap away:
   starting from zero it hit the surface itself and Medium came out nearly black.
 - The surface cache light is shared by all views: it slows down only if

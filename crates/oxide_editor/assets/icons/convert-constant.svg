@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>convert-constant</title>
+  <path d="M10 14 H30 A4 4 0 0 1 34 18 V46 A4 4 0 0 1 30 50 H10 A4 4 0 0 1 6 46 V18 A4 4 0 0 1 10 14 Z" fill="#ffffff"/>
+  <path d="M60 29 H48 V21 L34 32 L48 43 V35 H60 Z" fill="#ffffff"/>
+</svg>

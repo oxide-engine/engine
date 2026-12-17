@@ -47,7 +47,7 @@
         "settings.quality.low": "Low",
         "settings.quality.medium": "Medium",
         "settings.quality.high": "High",
-        "settings.quality.epic": "Epic",
+        "settings.quality.ultra": "Ultra",
         "settings.ui_scale": "Interface scale",
         "settings.master": "Master volume",
         "settings.music": "Music",

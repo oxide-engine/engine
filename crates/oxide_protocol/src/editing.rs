@@ -55,6 +55,10 @@ pub mod methods {
     /// Parameters: [`super::ComponentRef`]. Inserts the component with its
     /// default value and replies with the inserted value (JSON).
     pub const COMPONENT_ADD_DEFAULT: &str = "oxide.component.add_default";
+    /// Parameters: [`super::ComponentDefaultsRequest`]. Replies with
+    /// [`super::ComponentDefaults`]: the default value of each component
+    /// that has one (Details compares the fields with it: Reset to Default).
+    pub const COMPONENT_DEFAULTS: &str = "oxide.component.defaults";
     /// Parameters: [`super::Snap`].
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
     /// Parameters: [`super::ViewMode`].
@@ -450,6 +454,19 @@ pub struct ComponentRef {
     pub entity: u64,
     /// Full name of the type.
     pub component: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ComponentDefaultsRequest {
+    /// Full names of the types.
+    pub components: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ComponentDefaults {
+    /// Default value by full type name, in the form `world.get_components`
+    /// serves the components. Types without a default are left out.
+    pub defaults: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Snapping steps; `None` turns it off.
