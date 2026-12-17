@@ -196,6 +196,7 @@ fn value_kind(value: &oxide_tarsia::vm::Value) -> &'static str {
         V::Angle(_) => "angle",
         V::String(_) => "string",
         V::Vec3(_) => "vec3",
+        V::Color(_) => "color",
         _ => "other",
     }
 }
@@ -214,6 +215,7 @@ fn value_text(value: &oxide_tarsia::vm::Value) -> String {
         V::Float(value) | V::Duration(value) | V::Angle(value) => number(*value),
         V::String(text) => text.clone(),
         V::Vec3([x, y, z]) => format!("{}, {}, {}", number(*x), number(*y), number(*z)),
+        V::Color([r, g, b, a]) => format!("{}, {}, {}, {}", number(*r), number(*g), number(*b), number(*a)),
         V::None | V::Void => "none".to_owned(),
         V::List(items) => format!("[{} items]", items.len()),
         other => format!("{other:?}"),
@@ -681,10 +683,12 @@ mod tests {
         assert_eq!(value_text(&V::Float(7.0)), "7");
         assert_eq!(value_text(&V::Int(-2)), "-2");
         assert_eq!(value_text(&V::Vec3([1.0, 0.5, -2.0])), "1, 0.5, -2");
-        for value in [V::Float(3.3), V::Bool(true), V::Int(4), V::Vec3([1.0, 2.0, 3.0]), V::String("a b".into())] {
+        assert_eq!(value_text(&V::Color([1.0, 0.5, 0.0, 1.0])), "1, 0.5, 0, 1");
+        for value in [V::Float(3.3), V::Bool(true), V::Int(4), V::Vec3([1.0, 2.0, 3.0]), V::String("a b".into()), V::Color([0.25, 0.5, 1.0, 0.75])] {
             assert_eq!(parse_override_value(&value_text(&value), &value), Some(value.clone()), "{value:?}");
         }
         assert_eq!(value_kind(&V::Duration(1.0)), "duration");
         assert_eq!(value_kind(&V::List(Vec::new())), "other");
+        assert_eq!(value_kind(&V::Color([1.0; 4])), "color");
     }
 }

@@ -191,6 +191,15 @@ impl InstanceEditor {
         });
     }
 
+    /// Removes the override of a parameter: the parent's value applies again.
+    pub fn reset_override(&mut self, name: &str) {
+        if self.instance.overrides.contains_key(name) {
+            self.edit(|instance| {
+                instance.overrides.remove(name);
+            });
+        }
+    }
+
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
         match std::fs::write(&self.file, self.instance.to_ron()) {
             Ok(()) => {
@@ -341,6 +350,23 @@ impl InstanceEditor {
                     .gap_2()
                     .child(check)
                     .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().text_color(rgb(if overridden { ui::TEXT } else { ui::TEXT_DIM })).child(label));
+                // Reset to Default: back to the parent's value (the override goes away).
+                let inherited = parameter_value(&parameter.default, &self.inherited.values, &parameter.name);
+                let reset = (overridden && value != inherited).then(|| {
+                    let reset_name = name.clone();
+                    crate::panels::details::reset_button(SharedString::from(format!("inst-reset-{name}")), tr("Reset to the parent's value")).on_click(cx.listener(move |this, _, _, cx| {
+                        this.reset_override(&reset_name);
+                        cx.notify();
+                    }))
+                });
+                let editor = div()
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex().flex_1().min_w(px(0.)).items_center().child(editor))
+                    .child(div().w(px(20.)).flex_none().children(reset));
                 body = body.child(ui::property_row(ui::property_label(name_cell, 0), editor));
             }
         }

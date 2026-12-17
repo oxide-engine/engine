@@ -18,6 +18,7 @@ pub mod instance;
 pub mod layout;
 pub mod picker;
 pub mod preview;
+pub mod promote;
 
 pub use editor::MaterialEditor;
 pub use instance::InstanceEditor;
