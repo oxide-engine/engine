@@ -16,3 +16,6 @@
 {"path":"live/garden.ox","guid":"29641ec4-e7f5-477e-96c6-b271a58a2b29"}
 {"path":"live/stage.ox","guid":"c543b638-65c1-4b28-9e8f-33ac105fe95b"}
 {"path":"splats/flowers.spz","guid":"c415f0bb-2092-48d1-b9f1-21e9a6dbcc51"}
+{"path":"effects/surface.oxfx","guid":"edd6f2dc-9b45-425e-b24b-eb83b3e5b2bc"}
+{"path":"effects/swirl.oxfx","guid":"b58562ff-1f6a-4486-b5ac-ccfb03ac0e0d"}
+{"path":"fields/swirl.fga","guid":"3c68992b-9715-4107-acce-6e472d66f29c"}

@@ -5,6 +5,9 @@
 {"path":"effects/burst.oxfx","guid":"aab72ccd-b099-421a-b53c-4694745fed1e"}
 {"path":"effects/riser.oxfx","guid":"017a9671-6d3c-4db6-bbe4-869cbbc7a61b"}
 {"path":"effects/sparks.oxfx","guid":"e723bf1e-f311-4763-bf46-f50984d8e09a"}
+{"path":"effects/surface.oxfx","guid":"edd6f2dc-9b45-425e-b24b-eb83b3e5b2bc"}
+{"path":"effects/swirl.oxfx","guid":"b58562ff-1f6a-4486-b5ac-ccfb03ac0e0d"}
+{"path":"fields/swirl.fga","guid":"3c68992b-9715-4107-acce-6e472d66f29c"}
 {"path":"levels/club.scn.ron","guid":"57df0494-909b-4903-bc14-7a42c98e9da0"}
 {"path":"levels/club_2.scn.ron","guid":"34b84c60-1740-41c6-9c28-c5bfe883497b"}
 {"path":"levels/garden.scn.ron","guid":"d03c47c2-4bbd-42a7-9a79-79691b920749"}

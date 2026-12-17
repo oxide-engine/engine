@@ -1,0 +1,21 @@
+(
+    version: 1,
+    source_hash: "a6bfbdfdbb912af60032552d885cf13e",
+    duration: 0.34997732426303857,
+    detected: (
+        grid: (
+            bpm: 199.4,
+            first_beat: 0.07015873015873016,
+            downbeat: 0,
+            beats_per_bar: 4,
+        ),
+        tempo_confidence: 1.0,
+        downbeat_confidence: 0.0,
+        energy: [1.0],
+        sections: [(
+            bar: 0,
+            kind: intro,
+        )],
+    ),
+    manual: (),
+)
