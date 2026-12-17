@@ -162,7 +162,7 @@ screenshots.
 
 | Id | Phase | Shows |
 |---|---|---|
-| `patina.overview` | F0–F4 | 3×2 grid: final image, diffuse indirect, screen probes, global SDF, cards, Patina scene |
+| `patina.overview` | F0–F4 | Final image in the middle; above it indirect diffuse, screen probes, reflections, direct and indirect lighting of the surface cache; below it Patina scene, global SDF, mesh SDF, cards, coverage. Every tile keeps the aspect ratio of the view. `r.visualize.overview_final=false` (the Final button in the viewport bar, `viewport.overview_final`) hides the final image and centres the ten buffers in a grid |
 | `patina.gbuffer.*` | F0 | One G-buffer channel: `base_color`, `normal`, `roughness`, `metallic`, `emissive`, `depth` |
 | `patina.mesh_sdf` | F1 | Camera rays against the meshes' distance fields only, color per object |
 | `patina.global_sdf` | F1 | Camera rays against the global SDF clipmaps, color per clipmap |
