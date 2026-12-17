@@ -1,5 +1,6 @@
-//! The colour picker: saturation/value area, hue bar, alpha, RGB (0–255) and
-//! hex fields, intensity, previous and current colour.
+//! The colour picker: a hue wheel with the saturation/value square inside,
+//! the eyedropper, alpha, the recent colours, RGB (0–255) and hex fields,
+//! intensity, previous and current colour.
 //!
 //! The graph colours are linear; here the colour is chosen as it appears on
 //! screen (sRGB), which is the one of the object without lights. Values above
@@ -8,21 +9,36 @@
 //!
 //! It does not touch the document: it emits [`PickerEvent`] and the host
 //! writes the value. A whole drag sits between a `Begin` and an `End`: a
-//! single undo step.
+//! single undo step. Every `End` puts the colour among the recent ones
+//! (shared by all the pickers, kept in the editor preferences).
 
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
 use crate::i18n::tr;
 use crate::ui;
 use gpui::{
     AnyElement, App, Background, Bounds, Context, DispatchPhase, EventEmitter, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, Rgba, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb,
+    MouseUpEvent, PathBuilder, Pixels, Point, Render, Rgba, SharedString, Task, Window, canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    rgb,
 };
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 const WIDTH: f32 = 248.;
-const AREA_HEIGHT: f32 = 160.;
+/// The diameter of the hue wheel.
+const WHEEL: f32 = 168.;
+/// The thickness of the hue ring.
+const RING: f32 = 16.;
 const BAR: f32 = 16.;
+/// The side of a recent colour.
+const RECENT: f32 = 18.;
+/// How often the eyedropper reads the colour under the cursor.
+const SAMPLE_EVERY: Duration = Duration::from_millis(30);
+
+/// The saturation/value square inside the ring: its side.
+fn square_side() -> f32 {
+    ((WHEEL / 2. - RING) * std::f32::consts::SQRT_2 - 8.).floor()
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PickerEvent {
@@ -36,9 +52,25 @@ pub enum PickerEvent {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
+    /// The saturation/value square.
     Area,
+    /// The hue ring.
     Hue,
     Alpha,
+}
+
+/// Where the wheel and the alpha bar sit in the window.
+#[derive(Default)]
+struct Places {
+    wheel: Rc<Cell<Bounds<Pixels>>>,
+    alpha: Rc<Cell<Bounds<Pixels>>>,
+}
+
+/// The eyedropper is on: the colour under the cursor is shown live.
+struct Sampling {
+    /// The colour before it started, back on Escape.
+    before: Picked,
+    _task: Task<()>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,11 +186,22 @@ pub struct ColorPicker {
     before: [f32; 4],
     with_alpha: bool,
     drag: Option<Part>,
-    /// Where the area, hue and alpha sit in the window.
-    bounds: [Rc<Cell<Bounds<Pixels>>>; 3],
+    places: Places,
     fields: Fields<Field>,
     /// A numeric field is being dragged: the `Begin` has already gone out.
     scrub_open: bool,
+    sampling: Option<Sampling>,
+    /// The recent colour this picker added (replaced by the next one, so a
+    /// picker leaves one entry, the last colour chosen).
+    remembered: Option<[f32; 4]>,
+}
+
+impl Drop for ColorPicker {
+    fn drop(&mut self) {
+        if self.sampling.is_some() {
+            crate::win32::eyedropper::stop(true);
+        }
+    }
 }
 
 impl EventEmitter<PickerEvent> for ColorPicker {}
@@ -173,9 +216,89 @@ impl ColorPicker {
             before: value,
             with_alpha,
             drag: None,
-            bounds: Default::default(),
+            places: Places::default(),
             fields: Fields::default(),
             scrub_open: false,
+            sampling: None,
+            remembered: None,
+        }
+    }
+
+    /// The end of an edit: the host closes its undo step, the colour goes
+    /// among the recent ones.
+    fn end(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PickerEvent::End);
+        let color = self.picked.linear();
+        let previous = self.remembered.replace(color);
+        crate::settings::remember_color(color, previous, cx);
+    }
+
+    /// Sets a whole colour as one edit (a recent colour, the eyedropper).
+    fn choose(&mut self, linear: [f32; 4], cx: &mut Context<Self>) {
+        cx.emit(PickerEvent::Begin);
+        self.picked = Picked::from_linear(linear);
+        cx.emit(PickerEvent::Change(linear));
+        self.end(cx);
+        cx.notify();
+    }
+
+    /// Turns the eyedropper on: the next click anywhere on the screen (the
+    /// level in the viewport included) takes the colour there.
+    pub fn start_eyedropper(&mut self, cx: &mut Context<Self>) {
+        if self.sampling.is_some() {
+            return self.cancel_eyedropper(cx);
+        }
+        crate::win32::eyedropper::start();
+        let task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SAMPLE_EVERY).await;
+                let outcome = crate::win32::eyedropper::poll();
+                let escape = crate::win32::escape_down();
+                let alive = this.update(cx, |this, cx| {
+                    match (outcome, escape) {
+                        (_, true) | (crate::win32::eyedropper::Outcome::Cancelled, _) => this.cancel_eyedropper(cx),
+                        (crate::win32::eyedropper::Outcome::Picked(x, y), _) => {
+                            let before = this.sampling.take().map(|sampling| sampling.before);
+                            match crate::win32::screen_pixel(x, y) {
+                                Some(pixel) => {
+                                    let mut picked = before.unwrap_or(this.picked);
+                                    picked.intensity = 1.;
+                                    picked.set_seen(pixel.map(|c| f32::from(c) / 255.));
+                                    this.choose(picked.linear(), cx);
+                                }
+                                None => this.picked = before.unwrap_or(this.picked),
+                            }
+                            finish_eyedropper(cx);
+                        }
+                        (crate::win32::eyedropper::Outcome::Waiting, _) => {
+                            // The colour under the cursor, shown in the picker only.
+                            if let Some(pixel) = crate::win32::cursor_position().and_then(|(x, y)| crate::win32::screen_pixel(x, y))
+                                && let Some(sampling) = &this.sampling
+                            {
+                                let mut picked = sampling.before;
+                                picked.intensity = 1.;
+                                picked.set_seen(pixel.map(|c| f32::from(c) / 255.));
+                                this.picked = picked;
+                            }
+                        }
+                    }
+                    cx.notify();
+                    this.sampling.is_some()
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+        });
+        self.sampling = Some(Sampling { before: self.picked, _task: task });
+        cx.notify();
+    }
+
+    fn cancel_eyedropper(&mut self, cx: &mut Context<Self>) {
+        if let Some(sampling) = self.sampling.take() {
+            self.picked = sampling.before;
+            finish_eyedropper(cx);
+            cx.notify();
         }
     }
 
@@ -185,24 +308,136 @@ impl ColorPicker {
     }
 
     fn drag_to(&mut self, part: Part, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let bounds = self.bounds[part as usize].get();
-        let x = (f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.)).clamp(0., 1.);
-        let y = (f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.)).clamp(0., 1.);
         match part {
             Part::Area => {
+                let square = square_bounds(self.places.wheel.get());
+                let (x, y) = relative_in(square, position);
                 self.picked.hsv[1] = x;
                 self.picked.hsv[2] = 1. - y;
             }
-            // The last point of the bar is the starting red again.
-            Part::Hue => self.picked.hsv[0] = x.min(0.9999),
-            Part::Alpha => self.picked.alpha = x,
+            Part::Hue => {
+                let wheel = self.places.wheel.get();
+                let centre = wheel.center();
+                self.picked.hsv[0] = hue_at(f32::from(position.x - centre.x), f32::from(position.y - centre.y));
+            }
+            Part::Alpha => self.picked.alpha = relative_in(self.places.alpha.get(), position).0,
         }
         self.changed(cx);
     }
 
-    fn bar(&self, part: Part, layers: Vec<AnyElement>, at: f32, cx: &mut Context<Self>) -> AnyElement {
+    /// A press on the wheel: the square inside, or the ring around it.
+    fn press_wheel(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let wheel = self.places.wheel.get();
+        if square_bounds(wheel).contains(&position) {
+            return self.press(Part::Area, position, cx);
+        }
+        let centre = wheel.center();
+        let distance = f32::from(position.x - centre.x).hypot(f32::from(position.y - centre.y));
+        let outer = f32::from(wheel.size.width) / 2.;
+        if distance >= outer - RING - 4. && distance <= outer + 2. {
+            self.press(Part::Hue, position, cx);
+        }
+    }
+
+    fn tracker(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+        canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    }
+
+    fn press(&mut self, part: Part, position: Point<Pixels>, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        self.cancel_eyedropper(cx);
+        self.drag = Some(part);
+        cx.emit(PickerEvent::Begin);
+        self.drag_to(part, position, cx);
+    }
+
+    /// The hue ring, the square inside it and the two markers.
+    fn wheel(&self, cx: &mut Context<Self>) -> AnyElement {
+        let hue = opaque(hsv_to_rgb([self.picked.hsv[0], 1., 1.]));
+        let (white, black) = (gpui::white(), gpui::black());
+        let side = square_side();
+        let inset = (WHEEL - side) / 2.;
+        // The ring is painted in small slices, one hue each.
+        let ring = canvas(
+            |_, _, _| {},
+            |bounds, _, window, _| {
+                let centre = bounds.center();
+                let outer = f32::from(bounds.size.width) / 2.;
+                let inner = outer - RING;
+                const SLICES: usize = 120;
+                for slice in 0..SLICES {
+                    let a0 = slice as f32 / SLICES as f32 * std::f32::consts::TAU;
+                    // A little overlap: no seams between the slices.
+                    let a1 = (slice as f32 + 1.15) / SLICES as f32 * std::f32::consts::TAU;
+                    let at = |angle: f32, radius: f32| point(centre.x + px(angle.sin() * radius), centre.y - px(angle.cos() * radius));
+                    let mut path = PathBuilder::fill();
+                    path.move_to(at(a0, inner));
+                    path.line_to(at(a0, outer));
+                    path.line_to(at(a1, outer));
+                    path.line_to(at(a1, inner));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        let color = opaque(hsv_to_rgb([(slice as f32 + 0.5) / SLICES as f32, 1., 1.]));
+                        window.paint_path(path, color);
+                    }
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let angle = self.picked.hsv[0] * std::f32::consts::TAU;
+        let middle = WHEEL / 2. - RING / 2.;
+        let hue_marker = div()
+            .absolute()
+            .left(px(WHEEL / 2. + angle.sin() * middle - 7.))
+            .top(px(WHEEL / 2. - angle.cos() * middle - 7.))
+            .size(px(14.))
+            .rounded_full()
+            .border_2()
+            .border_color(white)
+            .bg(hue);
+        let seen = self.picked.seen();
+        let square = div()
+            .absolute()
+            .left(px(inset))
+            .top(px(inset))
+            .size(px(side))
+            .rounded(px(2.))
+            .overflow_hidden()
+            .bg(horizontal(white, hue))
+            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(black.opacity(0.), 0.), linear_color_stop(black, 1.))))
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(self.picked.hsv[1]))
+                    .top(relative(1. - self.picked.hsv[2]))
+                    .ml(px(-6.))
+                    .mt(px(-6.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if self.picked.hsv[2] > 0.6 && self.picked.hsv[1] < 0.5 { black } else { white })
+                    .bg(opaque(seen)),
+            );
         div()
-            .id(("picker-bar", part as usize))
+            .id("picker-wheel")
+            .relative()
+            .flex_none()
+            .size(px(WHEEL))
+            .child(ring)
+            .child(Self::tracker(self.places.wheel.clone()))
+            .child(square)
+            .child(hue_marker)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.press_wheel(event.position, cx)))
+            .into_any_element()
+    }
+
+    fn alpha_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let seen = self.picked.seen();
+        div()
+            .id("picker-alpha")
             .relative()
             .w_full()
             .h(px(BAR))
@@ -210,25 +445,79 @@ impl ColorPicker {
             .overflow_hidden()
             .border_1()
             .border_color(rgb(0x555555))
-            .flex()
-            .children(layers)
-            .child(self.tracker(part))
-            .child(div().absolute().top_0().bottom_0().left(relative(at.clamp(0., 1.))).ml(px(-2.)).w(px(4.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0x000000)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.press(part, event.position, cx)))
+            .bg(gpui::checkerboard(rgb(0x808080), 6.))
+            .child(div().size_full().bg(horizontal(opaque(seen).opacity(0.), opaque(seen))))
+            .child(Self::tracker(self.places.alpha.clone()))
+            .child(div().absolute().top_0().bottom_0().left(relative(self.picked.alpha.clamp(0., 1.))).ml(px(-2.)).w(px(4.)).bg(rgb(0xffffff)).border_1().border_color(rgb(0x000000)))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.press(Part::Alpha, event.position, cx)))
+            .tooltip(ui::tooltip(tr("Opacity")))
             .into_any_element()
     }
 
-    fn tracker(&self, part: Part) -> impl IntoElement + use<> {
-        let cell = self.bounds[part as usize].clone();
-        canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+    /// The last colours chosen in any picker: a click takes one.
+    fn recent_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let recent = crate::settings::Settings::global(cx).recent_colors.clone();
+        let mut row = div().flex().flex_wrap().gap(px(3.)).items_center();
+        if recent.is_empty() {
+            row = row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Recent colors appear here.")));
+        }
+        for (index, color) in recent.into_iter().enumerate() {
+            row = row.child(
+                div()
+                    .id(("picker-recent", index))
+                    .size(px(RECENT))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(rgb(0x555555))
+                    .hover(|swatch| swatch.border_color(rgb(0xffffff)))
+                    .cursor_pointer()
+                    .bg(fields::swatch_color(color))
+                    .tooltip(ui::tooltip(SharedString::from(Picked::from_linear(color).hex())))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.cancel_eyedropper(cx);
+                        this.choose(color, cx);
+                    })),
+            );
+        }
+        row.into_any_element()
     }
+}
 
-    fn press(&mut self, part: Part, position: Point<Pixels>, cx: &mut Context<Self>) {
-        cx.stop_propagation();
-        self.drag = Some(part);
-        cx.emit(PickerEvent::Begin);
-        self.drag_to(part, position, cx);
+/// Once the pick is over the hook goes away (after the release of the click).
+fn finish_eyedropper(cx: &mut App) {
+    if crate::win32::eyedropper::stop(false) {
+        return;
     }
+    cx.spawn(async move |cx| {
+        for _ in 0..200 {
+            cx.background_executor().timer(SAMPLE_EVERY).await;
+            if crate::win32::eyedropper::stop(false) {
+                return;
+            }
+        }
+        crate::win32::eyedropper::stop(true);
+    })
+    .detach();
+}
+
+/// The square inside the wheel, from the wheel's bounds.
+fn square_bounds(wheel: Bounds<Pixels>) -> Bounds<Pixels> {
+    let side = px(square_side());
+    let centre = wheel.center();
+    Bounds::new(point(centre.x - side / 2., centre.y - side / 2.), gpui::size(side, side))
+}
+
+/// Where a point sits in the bounds, from 0 to 1 on both axes.
+fn relative_in(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+    let x = (f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.)).clamp(0., 1.);
+    let y = (f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.)).clamp(0., 1.);
+    (x, y)
+}
+
+/// The hue at an offset from the centre of the wheel: red at the top,
+/// going clockwise.
+fn hue_at(dx: f32, dy: f32) -> f32 {
+    (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.).min(0.9999)
 }
 
 fn opaque(c: [f32; 3]) -> Hsla {
@@ -276,7 +565,7 @@ impl FieldHost for ColorPicker {
         self.changed(cx);
         if !live {
             self.scrub_open = false;
-            cx.emit(PickerEvent::End);
+            self.end(cx);
         }
     }
 }
@@ -289,54 +578,10 @@ impl Focusable for ColorPicker {
 
 impl Render for ColorPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let hue = opaque(hsv_to_rgb([self.picked.hsv[0], 1., 1.]));
         let seen = self.picked.seen();
-        let white = gpui::white();
-        let black = gpui::black();
-
-        // Saturation horizontal (white → hue), value vertical (→ black).
-        let area = div()
-            .id("picker-area")
-            .relative()
-            .w_full()
-            .h(px(AREA_HEIGHT))
-            .rounded(px(3.))
-            .overflow_hidden()
-            .border_1()
-            .border_color(rgb(0x555555))
-            .bg(horizontal(white, hue))
-            .child(div().absolute().top_0().left_0().size_full().bg(linear_gradient(180., linear_color_stop(black.opacity(0.), 0.), linear_color_stop(black, 1.))))
-            .child(self.tracker(Part::Area))
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(self.picked.hsv[1]))
-                    .top(relative(1. - self.picked.hsv[2]))
-                    .ml(px(-6.))
-                    .mt(px(-6.))
-                    .size(px(12.))
-                    .rounded_full()
-                    .border_2()
-                    .border_color(if self.picked.hsv[2] > 0.6 && self.picked.hsv[1] < 0.5 { black } else { white })
-                    .bg(opaque(seen)),
-            )
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| this.press(Part::Area, event.position, cx)));
-
-        let rainbow = (0..6)
-            .map(|i| {
-                let stop = |i: i32| opaque(hsv_to_rgb([i as f32 / 6., 1., 1.]));
-                div().flex_1().h_full().bg(horizontal(stop(i), stop(i + 1))).into_any_element()
-            })
-            .collect();
-        let hue_bar = self.bar(Part::Hue, rainbow, self.picked.hsv[0], cx);
-        let alpha_bar = self.with_alpha.then(|| {
-            let fade = div()
-                .size_full()
-                .bg(gpui::checkerboard(rgb(0x808080), 6.))
-                .child(div().size_full().bg(horizontal(opaque(seen).opacity(0.), opaque(seen))))
-                .into_any_element();
-            self.bar(Part::Alpha, vec![fade], self.picked.alpha, cx)
-        });
+        let wheel = self.wheel(cx);
+        let alpha_bar = self.with_alpha.then(|| self.alpha_bar(cx));
+        let recent = self.recent_row(cx);
 
         let byte = NumberOptions { min: Some(0.), max: Some(255.), step: Some(0.5), integer: true, ..Default::default() };
         let mut channels = div().flex().gap_1();
@@ -356,23 +601,30 @@ impl Render for ColorPicker {
         });
         let label = |text: &'static str| div().w(px(58.)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(text));
 
-        let half = |id: &'static str, color: [f32; 4]| div().id(id).flex_1().h(px(26.)).bg(fields::swatch_color(color));
+        // Previous (top, a click restores it) and current colour, stacked.
+        let half = |id: &'static str, color: [f32; 4]| div().id(id).w_full().h(px(28.)).bg(fields::swatch_color(color));
         let compare = div()
             .flex()
+            .flex_col()
+            .w_full()
             .rounded(px(3.))
             .overflow_hidden()
             .border_1()
             .border_color(rgb(0x555555))
-            // A click on the previous colour restores it.
-            .child(half("picker-before", self.before).cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+            .child(half("picker-before", self.before).cursor_pointer().tooltip(ui::tooltip(tr("Previous color: click to restore it"))).on_click(cx.listener(|this, _, _, cx| {
+                this.cancel_eyedropper(cx);
                 this.picked = Picked::from_linear(this.before);
                 cx.emit(PickerEvent::Begin);
                 // The exact previous value, without going through the conversions.
                 cx.emit(PickerEvent::Change(this.before));
-                cx.emit(PickerEvent::End);
+                this.end(cx);
                 cx.notify();
             })))
-            .child(half("picker-after", self.picked.linear()));
+            .child(half("picker-after", self.picked.linear()).tooltip(ui::tooltip(tr("New color"))));
+        let sampling = self.sampling.is_some();
+        let eyedropper = ui::icon_button("picker-eyedropper", "eyedropper", None, sampling, cx.listener(|this, _, _, cx| this.start_eyedropper(cx)))
+            .tooltip(ui::tooltip(tr("Pick a color from the screen, the level included (I)")));
+        let side = div().flex_1().min_w(px(0.)).flex().flex_col().gap_2().items_center().child(eyedropper).child(compare);
 
         div()
             .id("color-picker")
@@ -385,29 +637,47 @@ impl Render for ColorPicker {
             .gap_2()
             .bg(rgb(0x262626))
             .border_1()
-            .border_color(rgb(0x4a4a4a))
+            .border_color(rgb(if sampling { ui::ACCENT } else { 0x4a4a4a }))
             .rounded(px(6.))
             .shadow_lg()
             .text_color(rgb(ui::TEXT))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(PickerEvent::Close)))
-            // While typing in a field, Escape is an action of the field: we catch it first.
-            .capture_action(cx.listener(|_, _: &gpui_component::input::Escape, _, cx| {
-                cx.stop_propagation();
-                cx.emit(PickerEvent::Close);
-            }))
-            .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                // While picking, a click elsewhere is the pick, not a close.
+                if this.sampling.is_none() {
                     cx.emit(PickerEvent::Close);
                 }
             }))
-            .child(area)
-            .child(hue_bar)
+            // While typing in a field, Escape is an action of the field: we catch it first.
+            .capture_action(cx.listener(|this, _: &gpui_component::input::Escape, _, cx| {
+                cx.stop_propagation();
+                if this.sampling.is_some() {
+                    return this.cancel_eyedropper(cx);
+                }
+                cx.emit(PickerEvent::Close);
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                "escape" => {
+                    cx.stop_propagation();
+                    if this.sampling.is_some() {
+                        return this.cancel_eyedropper(cx);
+                    }
+                    cx.emit(PickerEvent::Close);
+                }
+                // I: the eyedropper, as in Unreal's picker.
+                // Not while typing in one of the fields.
+                "i" if !event.keystroke.modifiers.modified() && this.focus.is_focused(window) => {
+                    cx.stop_propagation();
+                    this.start_eyedropper(cx);
+                }
+                _ => {}
+            }))
+            .child(div().flex().gap_2().items_start().child(wheel).child(side))
+            .when(sampling, |root| root.child(div().text_xs().text_color(rgb(ui::ACCENT)).child(tr("Click anywhere to pick a color. Esc or right click cancels."))))
             .children(alpha_bar)
-            .child(compare)
+            .child(recent)
             .child(channels)
             .child(div().flex().items_center().gap_1().child(label("Hex")).child(hex))
             .children(alpha.map(|alpha| div().flex().items_center().gap_1().child(label("Opacity")).child(alpha)))
@@ -434,7 +704,7 @@ impl Render for ColorPicker {
                                 if phase == DispatchPhase::Capture {
                                     let _ = released.update(cx, |this, cx| {
                                         if this.drag.take().is_some() {
-                                            cx.emit(PickerEvent::End);
+                                            this.end(cx);
                                             cx.notify();
                                         }
                                     });
@@ -464,6 +734,16 @@ mod tests {
         }
         let bright = Picked::from_linear([255., 0., 0., 1.]);
         assert_eq!((bright.intensity, bright.hex().as_str()), (255., "#FF0000"));
+    }
+
+    #[test]
+    fn the_wheel_starts_red_at_the_top() {
+        assert_eq!(hue_at(0., -10.), 0.);
+        assert!((hue_at(10., 0.) - 0.25).abs() < 1e-5);
+        assert!((hue_at(0., 10.) - 0.5).abs() < 1e-5);
+        assert!((hue_at(-10., 0.) - 0.75).abs() < 1e-5);
+        // The square fits inside the ring.
+        assert!(square_side() * std::f32::consts::FRAC_1_SQRT_2 < WHEEL / 2. - RING);
     }
 
     #[test]

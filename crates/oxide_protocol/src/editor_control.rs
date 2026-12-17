@@ -89,11 +89,15 @@ pub mod methods {
     pub const ENTITIES: &str = "entity.list";
     /// `{ "entity": id | null }` or `{ "name": string }`.
     pub const SELECT: &str = "entity.select";
-    /// `{ "entity": id }` → components with their values.
+    /// `{ "entity": id }` → components with their values, and the default
+    /// value of each component that has one (`defaults`).
     pub const COMPONENTS: &str = "entity.components";
     /// `{ "entity", "component", "path", "value" }`: like the inspector, with
     /// undo. `path` is a reflect path, for example `.translation.x`.
     pub const SET_FIELD: &str = "entity.set_field";
+    /// `{ "entity", "component", "path" }`: Reset to Default, with undo: the
+    /// field takes the value it has in the component's default.
+    pub const RESET_FIELD: &str = "entity.reset_field";
 
     pub const UNDO: &str = "edit.undo";
     pub const REDO: &str = "edit.redo";
@@ -179,6 +183,20 @@ pub mod methods {
     /// `{ "open"?: bool, "search"?: string }`: opens (by default) or closes
     /// the Add Component list of the Details panel, with a search.
     pub const DETAILS_ADD_COMPONENT: &str = "details.add_component";
+    /// `{ "locked"?: bool }`: the scale lock of Details (editing one axis of a
+    /// Transform's scale scales the others in proportion). Answers the state.
+    pub const DETAILS_SCALE_LOCK: &str = "details.scale_lock";
+    /// `{ "entity", "component", "path", "x"?, "y"?, "eyedropper"?: bool }`: opens
+    /// the colour picker of Details on a colour field (at the window point
+    /// `x, y`); `eyedropper` also starts picking from the screen.
+    /// `{ "close": true }` closes it.
+    pub const DETAILS_COLOR_PICKER: &str = "details.color_picker";
+    /// `{ "clear"?: bool }`: the recent colours of the colour pickers (linear
+    /// RGBA, the most recent first).
+    pub const COLOR_RECENT: &str = "color.recent";
+    /// `{ "x"?, "y"? }`: the colour of a pixel of the screen (physical
+    /// pixels; without them, under the mouse), as the eyedropper reads it.
+    pub const COLOR_SAMPLE: &str = "color.sample";
     /// `{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }`.
     pub const VIEWPORT_SNAP: &str = "viewport.snap";
     /// `{ "mode": "lit" | "unlit" | "wireframe" | id of a visualizer }`, for
@@ -642,6 +660,20 @@ pub mod methods {
     /// `{ "path", "node", "prop" | "input" | "pos", "value" }`:
     /// a property, the value of an unconnected input or the position.
     pub const MATERIAL_SET: &str = "material.set";
+    /// `{ "path", "node", "prop" | "input" }`: Reset to Default of a property
+    /// (the node library's default) or of an unconnected input.
+    pub const MATERIAL_RESET: &str = "material.reset";
+    /// `{ "path", "node", "to": "parameter" | "constant" }`: Convert to
+    /// Parameter (a constant, or the texture of a Texture Sample) / Convert to
+    /// Constant. Answers `{ node }`: the parameter node.
+    pub const MATERIAL_CONVERT: &str = "material.convert";
+    /// `{ "path", "node", "pin" }`: Promote to Parameter on an unconnected
+    /// input: a parameter node with the pin's value, wired to it → `{ node }`.
+    pub const MATERIAL_PROMOTE: &str = "material.promote";
+    /// `{ "path", "asset": <content path>, "x"?, "y"? }`: like dropping an
+    /// asset of the Content Browser on the graph at `x, y` (graph units): a
+    /// texture becomes a Texture Sample, a material function a call → `{ node }`.
+    pub const MATERIAL_DROP_ASSET: &str = "material.drop_asset";
     /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
     /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
@@ -969,6 +1001,7 @@ pub mod methods {
         (SELECT, r#"{ "entity": <id> | null } | { "name": string }"#),
         (COMPONENTS, r#"{ "entity": <id> }"#),
         (SET_FIELD, r#"{ "entity": <id>, "component": <type path>, "path": ".translation.x", "value": <json> }"#),
+        (RESET_FIELD, r#"{ "entity": <id>, "component": <type path>, "path": ".scale" }"#),
         (UNDO, "{}"),
         (REDO, "{}"),
         (SIMULATION, r#"{ "paused": bool }"#),
@@ -1007,6 +1040,10 @@ pub mod methods {
         (OUTLINER_FILTER, r#"{ "text": string }"#),
         (DETAILS_SEARCH, r#"{ "text": string }"#),
         (DETAILS_ADD_COMPONENT, r#"{ "open"?: bool, "search"?: string }"#),
+        (DETAILS_SCALE_LOCK, r#"{ "locked"?: bool }"#),
+        (DETAILS_COLOR_PICKER, r#"{ "entity": <id>, "component": <type path>, "path": string, "x"?: px, "y"?: px, "eyedropper"?: bool } | { "close": true }"#),
+        (COLOR_RECENT, r#"{ "clear"?: bool }"#),
+        (COLOR_SAMPLE, r#"{ "x"?: px, "y"?: px }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
         (VIEWPORT_VIEW_MODE, r#"{ "mode": "lit" | "unlit" | "wireframe" }"#),
         (PROJECT_PACKAGE, r#"{ "path"?: <folder>, "configuration"?: "shipping" | "development", "zip"?: bool }"#),
@@ -1086,6 +1123,10 @@ pub mod methods {
         (MATERIAL_CONNECT, r#"{ "path", "from": [<node id>, "pin"], "to": [<node id>, "pin"] }"#),
         (MATERIAL_DISCONNECT, r#"{ "path", "node": <id>, "pin": string, "output"?: bool }"#),
         (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }"#),
+        (MATERIAL_RESET, r#"{ "path", "node": <id>, "prop" | "input": string }"#),
+        (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
+        (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string }"#),
+        (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
         (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),

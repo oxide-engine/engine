@@ -143,7 +143,7 @@ bind: [
 
 - **Paths.** `Type.field` is a resource (short or full name of the type); `self:Type.field` is a component of the UI root's entity or of the first ancestor that has it; `#Name:Type.field` is a component of the entity with that `Name`; `item.field` is the element of a list. Fields follow Bevy's reflection paths (`.0`, `[2]`). The type must be registered (`register_type`) with `#[reflect(Resource)]` or `#[reflect(Component)]`.
 - **Targets** (`to`): `Value` (default), `Text`, `Visible`, `Enabled`, `Max`, `Image`, `Background`, `Color`. Several `Visible` (or `Enabled`) bindings on the same widget apply together.
-- **Values.** Numbers, `bool`, `String`, enums without data (by variant name), `Option` of these, lists (the length). Writing converts to the field's type: a dropdown writes `"Epic"` into a `Quality` enum.
+- **Values.** Numbers, `bool`, `String`, enums without data (by variant name), `Option` of these, lists (the length). Writing converts to the field's type: a dropdown writes `"Ultra"` into a `Quality` enum.
 - **Text.** `format` has `{}` (the value), `{:.1}` (decimals), `{:date}` (Unix seconds as a UTC date), `{:time}` (seconds as `m:ss`), `{Other.path}`; it can be an `@key`.
 - **Cost.** It rereads only if the component changed (Bevy's change tick); texts with other paths are reread every frame.
 

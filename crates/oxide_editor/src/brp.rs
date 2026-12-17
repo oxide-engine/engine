@@ -31,6 +31,9 @@ pub struct BrpClient {
     /// Last frame time of the game, in ms: the game answers BRP once
     /// per frame, so a slow game needs more time.
     frame_ms: std::sync::atomic::AtomicU32,
+    /// The default values of the components, by type: they do not change
+    /// while the game runs. `None`: the type has no default.
+    defaults: std::sync::Mutex<std::collections::HashMap<String, Option<Value>>>,
 }
 
 /// The timeout of a call: at least 3 s, or 40 game frames, at most 30 s.
@@ -65,6 +68,8 @@ pub struct EntityComponents {
     pub script_fields: Option<Value>,
     /// The material slots of a model placed in the level (an asset instance).
     pub material_slots: Option<Vec<oxide_protocol::material::Slot>>,
+    /// The default value of the components that have one (Reset to Default).
+    pub defaults: std::collections::HashMap<String, Value>,
 }
 
 impl BrpClient {
@@ -74,6 +79,7 @@ impl BrpClient {
             agent,
             url: format!("http://127.0.0.1:{port}"),
             frame_ms: std::sync::atomic::AtomicU32::new(16),
+            defaults: Default::default(),
         }
     }
 
@@ -255,9 +261,35 @@ impl BrpClient {
         if out.values.iter().any(|(name, _)| name == TARSIA_SCRIPT) {
             out.script_fields = self.call(oxide_protocol::editing::methods::TARSIA_FIELDS, Some(json!({ "entity": entity }))).ok();
         }
+        let names: Vec<String> = out.values.iter().map(|(name, _)| name.clone()).collect();
+        out.defaults = self.component_defaults(&names);
         out.values.sort_by(|a, b| a.0.cmp(&b.0));
         out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
+    }
+
+    /// The default values of the components (those that have one), asked to
+    /// the game once per type.
+    pub fn component_defaults(&self, components: &[String]) -> std::collections::HashMap<String, Value> {
+        let missing: Vec<String> = {
+            let cache = self.defaults.lock().unwrap_or_else(|poison| poison.into_inner());
+            components.iter().filter(|name| !cache.contains_key(*name)).cloned().collect()
+        };
+        if !missing.is_empty() {
+            let request = editing::ComponentDefaultsRequest { components: missing.clone() };
+            // A game that cannot answer: no defaults, asked again next time.
+            if let Ok(reply) = self.call(editing::methods::COMPONENT_DEFAULTS, serde_json::to_value(request).ok())
+                && let Ok(mut reply) = serde_json::from_value::<editing::ComponentDefaults>(reply)
+            {
+                let mut cache = self.defaults.lock().unwrap_or_else(|poison| poison.into_inner());
+                for name in missing {
+                    let value = reply.defaults.remove(&name);
+                    cache.insert(name, value);
+                }
+            }
+        }
+        let cache = self.defaults.lock().unwrap_or_else(|poison| poison.into_inner());
+        components.iter().filter_map(|name| Some((name.clone(), cache.get(name)?.clone()?))).collect()
     }
 
     /// Writes `value` to the field `path` (reflection path syntax,

@@ -353,7 +353,7 @@ Requirements: R01-04, R01-18, R01-19, R05-15…R05-18, R05-22, R06-19…R06-29.
 ### F8 — Polish
 
 - Volume for translucents and volumetric fog (ch. 09).
-- Scalability presets low/medium/high/epic (R01-29).
+- Scalability presets low/medium/high/ultra (R01-29).
 - Irradiance field gather for the low tier (R09-18…R09-21).
 
 ## 4 ms budget (initial target, to correct with measurements)
