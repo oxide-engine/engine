@@ -6,3 +6,4 @@
 .claude/
 # Saved/ of the games: recordings, screenshots, profiles, local cvars.
 games/*/Saved/
+/.env
