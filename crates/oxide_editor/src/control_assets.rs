@@ -332,19 +332,48 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             // `files`: files or folders from outside, copied into `folder`
             // (the open one by default) as a drop from Explorer would.
             if let Some(files) = params.get("files") {
-                let files: Vec<std::path::PathBuf> = match files {
-                    Value::String(file) => vec![file.into()],
-                    Value::Array(items) => items.iter().map(|item| item.as_str().map(Into::into).context("files must be strings")).collect::<Result<_>>()?,
-                    _ => bail!("files: a path or a list of paths"),
+                use crate::import_dialog::ItemChange;
+                use crate::import_files::ImportItem;
+                // The settings at the top level apply to every file they fit;
+                // a file given as an object adds its own.
+                let all = ItemChange::from_json(params)?;
+                let item = |value: &Value| -> Result<ImportItem> {
+                    let (path, own) = match value {
+                        Value::String(path) => (path.clone(), None),
+                        Value::Object(_) => (
+                            value.get("path").and_then(Value::as_str).context("a file given as an object needs \"path\"")?.to_owned(),
+                            Some(ItemChange::from_json(value)?),
+                        ),
+                        _ => bail!("files: paths, or objects with \"path\" and settings"),
+                    };
+                    let mut item = ImportItem::new(path.into());
+                    all.apply(&mut item);
+                    if let Some(own) = own {
+                        own.apply(&mut item);
+                    }
+                    Ok(item)
+                };
+                let items: Vec<ImportItem> = match files {
+                    Value::Array(values) => values.iter().map(item).collect::<Result<_>>()?,
+                    value => vec![item(value)?],
                 };
                 let folder = params.get("folder").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| state.read(cx).folder.clone());
-                let split = params.get("split").and_then(Value::as_bool).unwrap_or(false);
-                let copied = crate::import_files::import_with(files, folder, split, cx)?;
+                if params.get("dialog").and_then(Value::as_bool).unwrap_or(false) {
+                    crate::import_dialog::open(items, folder, cx);
+                    return Ok(Step::Done(json!({ "dialog": crate::import_dialog::state(cx) })));
+                }
+                let copied = crate::import_files::import_items(items, folder, cx)?;
                 let missing: Vec<Value> = copied.missing_textures.iter().map(|(file, textures)| json!({ "file": file, "textures": textures })).collect();
                 return Ok(Step::Done(json!({ "assets": copied.assets, "missing_textures": missing, "note": "importing: poll project.status until busy is null" })));
             }
             state.update(cx, |state, cx| state.import_all(tr("control API").to_string(), cx));
             Ok(Step::Done(json!("importing: poll project.status until busy is null")))
+        })(),
+        methods::CONTENT_IMPORT_DIALOG => (|| {
+            let settings = params.as_object().is_some_and(|object| object.keys().any(|key| key != "action"));
+            let change = if settings { Some(crate::import_dialog::ItemChange::from_json(params)?) } else { None };
+            let action = params.get("action").and_then(Value::as_str);
+            Ok(Step::Done(crate::import_dialog::control(action, change.as_ref(), cx)?))
         })(),
         methods::CONTENT_REIMPORT => (|| {
             let paths: Vec<String> = match (params.get("path").and_then(Value::as_str), params.get("paths")) {
@@ -557,6 +586,9 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     let max_size = optional_u32(params, "max_size")?;
     let merge = optional_bool(params, "merge_point_lights")?;
     let lights = optional_u32(params, "max_point_lights")?;
+    let virtual_geometry = optional_bool(params, "virtual_geometry")?;
+    let alpha_blend_as_mask = optional_bool(params, "alpha_blend_as_mask")?;
+    let ignore_vertex_colors = optional_bool(params, "ignore_vertex_colors")?;
     let axes = match params.get("axes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -589,12 +621,20 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
     };
     let texture_change = role.is_some() || max_size.is_some();
-    let gltf_change = merge.is_some() || lights.is_some() || pivot.is_some() || pivot_offset.is_some();
+    let gltf_change = merge.is_some()
+        || lights.is_some()
+        || pivot.is_some()
+        || pivot_offset.is_some()
+        || virtual_geometry.is_some()
+        || alpha_blend_as_mask.is_some()
+        || ignore_vertex_colors.is_some();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
-        bail!("merge_point_lights, max_point_lights, pivot and pivot_offset apply to models (glTF, GLB) only");
+        bail!(
+            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask and ignore_vertex_colors apply to models (glTF, GLB) only"
+        );
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
     if splat_change && kind != oxide_project::AssetKind::Splat {
@@ -626,6 +666,15 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(offset) = pivot_offset {
                         gltf.pivot_offset = offset;
+                    }
+                    if let Some(value) = virtual_geometry {
+                        gltf.virtual_geometry = value.filter(|on| *on);
+                    }
+                    if let Some(value) = alpha_blend_as_mask {
+                        gltf.alpha_blend_as_mask = value.filter(|on| *on);
+                    }
+                    if let Some(value) = ignore_vertex_colors {
+                        gltf.ignore_vertex_colors = value.filter(|on| *on);
                     }
                 }
                 if splat_change {
@@ -695,10 +744,12 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// The capture: an editor window or the Project Browser.
+/// The capture: an editor window, the Project Browser or the Import dialog.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
-    let hwnd = if browser_requested || Workspace::try_global(cx).is_none() {
+    let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
+        crate::import_dialog::hwnd(cx).context("no Import dialog is open")?
+    } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle
             .update(cx, |_, window, _| win32::hwnd_of(window))

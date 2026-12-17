@@ -159,6 +159,19 @@ impl AssetRegistry {
         Ok(meta)
     }
 
+    /// Like [`update`](Self::update), for a file the scan has not seen yet:
+    /// a missing entry is created with a new GUID, which the scan keeps. The
+    /// import dialog uses it to give a file its settings before the first import.
+    pub fn preset(content: &Path, path: &str, change: impl FnOnce(&mut AssetMeta)) -> anyhow::Result<AssetMeta> {
+        let mut registry = Self::load(content)?;
+        let meta = registry.assets.entry(path.to_owned()).or_insert_with(|| AssetMeta::new(AssetGuid::new()));
+        change(meta);
+        meta.normalize();
+        let meta = meta.clone();
+        registry.save(content)?;
+        Ok(meta)
+    }
+
     /// A renamed or moved asset keeps its GUID and settings.
     pub fn rename(content: &Path, from: &str, to: &str) -> anyhow::Result<()> {
         let mut registry = Self::load(content)?;
@@ -421,6 +434,26 @@ mod tests {
         for role in TextureRole::ALL {
             assert_eq!(TextureRole::from_key(role.key()), Some(role));
         }
+        std::fs::remove_dir_all(&content).unwrap();
+    }
+
+    #[test]
+    fn preset_creates_the_entry_and_keeps_its_guid() {
+        let content = temp_content("preset");
+        let meta = AssetRegistry::preset(&content, "models/rock.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).virtual_geometry = Some(true);
+        })
+        .unwrap();
+        let again = AssetRegistry::preset(&content, "models/rock.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).pivot = Some(Pivot::Center);
+        })
+        .unwrap();
+        assert_eq!(again.guid, meta.guid);
+        let gltf = again.gltf.unwrap();
+        assert_eq!((gltf.virtual_geometry, gltf.pivot), (Some(true), Some(Pivot::Center)));
+        // Nothing to set: the entry is there anyway, without settings.
+        assert!(AssetRegistry::preset(&content, "sounds/hit.wav", |_| {}).unwrap().gltf.is_none());
+        assert_eq!(AssetRegistry::load(&content).unwrap().assets.len(), 2);
         std::fs::remove_dir_all(&content).unwrap();
     }
 

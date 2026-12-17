@@ -47,11 +47,11 @@ impl ConvertOptions {
     }
 }
 
-/// Converts all the primitives of the document. `buffer(uri)` returns the
-/// bytes of an external buffer.
+/// Converts all the primitives of the document. `buffer(Some(uri))` returns
+/// the bytes of an external buffer, `buffer(None)` the binary chunk of a GLB.
 pub fn convert(
     doc: &Value,
-    buffer: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>,
+    buffer: &dyn Fn(Option<&str>) -> anyhow::Result<Vec<u8>>,
     options: ConvertOptions,
 ) -> anyhow::Result<(FacetFile, FacetStats)> {
     let precision = options.precision;
@@ -62,9 +62,9 @@ pub fn convert(
         .unwrap_or_default()
         .iter()
         .map(|b| match b["uri"].as_str() {
-            Some(uri) if !uri.starts_with("data:") => buffer(uri),
+            Some(uri) if !uri.starts_with("data:") => buffer(Some(uri)),
             Some(_) => bail!("buffers embedded in data URIs are not supported"),
-            None => bail!("buffers without a URI (GLB) are not supported"),
+            None => buffer(None),
         })
         .collect::<anyhow::Result<_>>()?;
     let reader = Accessors { doc, buffers: &buffers, options };
@@ -301,13 +301,23 @@ mod tests {
     fn converts_a_gltf() {
         let (doc, bin) = sample();
         let (file, stats) = convert(&doc, &|uri| {
-            assert_eq!(uri, "sphere.bin");
+            assert_eq!(uri, Some("sphere.bin"));
             Ok(bin.clone())
         }, ConvertOptions::new(14))
         .unwrap();
         assert_eq!(file.meshes.len(), 1);
         assert_eq!(file.meshes[0].name, "Mesh0/Primitive0");
         assert_eq!(stats.triangles, 6 * 16 * 16 * 2);
+
+        // The same document as a GLB: the buffer without a URI is the binary chunk.
+        let mut glb = doc.clone();
+        glb["buffers"][0].as_object_mut().unwrap().remove("uri");
+        let (file, _) = convert(&glb, &|uri| {
+            assert_eq!(uri, None);
+            Ok(bin.clone())
+        }, ConvertOptions::new(14))
+        .unwrap();
+        assert_eq!(file.meshes.len(), 1);
         assert_eq!(stats.skipped.len(), 1, "the line primitive must be skipped");
         let bytes = file.write_meta();
         let (meshes, streaming) = FacetFile::read_meta(&bytes).unwrap();

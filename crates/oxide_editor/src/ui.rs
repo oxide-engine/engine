@@ -58,6 +58,26 @@ pub fn tool_button(
         .on_click(on_click)
 }
 
+/// The ice blue of Facet (virtual geometry) when it is on.
+pub const FACET_ICE: u32 = 0xa8e6ff;
+
+/// The switch of virtual geometry: the Facet mark, which turns ice blue
+/// when it is on. Everywhere the editor offers virtual geometry.
+pub fn facet_switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    tool_button(id, "", false, on_click)
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(on, |this| this.border_color(rgb(FACET_ICE)).bg(rgb(0x1b3644)).text_color(rgb(FACET_ICE)))
+        .child(crate::icons::icon("facet", if on { FACET_ICE } else { 0x8c8c8c }, 13.))
+        .child(label.into())
+}
+
 /// Bar button with an icon and, if present, a label. Colored
 /// icons (Move/Rotate/Scale) stay as they are, the others take the color
 /// of the text.

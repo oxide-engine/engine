@@ -242,6 +242,47 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         })
         .tooltip(ui::tooltip(tr("One model per object of this file, in a folder next to it")))
     });
+    let vg = settings.virtual_geometry == Some(true);
+    let virtual_geometry = {
+        let path = path.clone();
+        ui::facet_switch("virtual-geometry", tr("Virtual Geometry (Facet)"), vg, move |_, _, cx| {
+            change_meta(
+                path.clone(),
+                move |meta| {
+                    let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);
+                    gltf.virtual_geometry = (!vg).then_some(true);
+                    // The foliage switches only work with virtual geometry.
+                    if vg {
+                        gltf.alpha_blend_as_mask = None;
+                        gltf.ignore_vertex_colors = None;
+                    }
+                },
+                cx,
+            )
+        })
+        .tooltip(ui::tooltip(tr("Facet draws the model with clusters and streaming: millions of triangles, no LODs to make")))
+    };
+    let foliage = vg.then(|| {
+        let mask = settings.alpha_blend_as_mask == Some(true);
+        let colors = settings.ignore_vertex_colors == Some(true);
+        let (mask_path, colors_path) = (path.clone(), path.clone());
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .child(
+                ui::tool_button("alpha-blend-as-mask", tr("Transparent as Cutout"), mask, move |_, _, cx| {
+                    change_meta(mask_path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).alpha_blend_as_mask = (!mask).then_some(true), cx)
+                })
+                .tooltip(ui::tooltip(tr("Transparent materials are drawn as an alpha cutout at 0.5: Facet does not draw transparency"))),
+            )
+            .child(
+                ui::tool_button("ignore-vertex-colors", tr("Ignore Vertex Colors"), colors, move |_, _, cx| {
+                    change_meta(colors_path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).ignore_vertex_colors = (!colors).then_some(true), cx)
+                })
+                .tooltip(ui::tooltip(tr("Vertex colors that hold data for another engine (wind, masks) are not used as a tint"))),
+            )
+    });
     div()
         .flex()
         .flex_col()
@@ -249,6 +290,8 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         .child(row(tr("Pivot"), pivots))
         .children(offset.map(|offset| row(tr("Pivot offset"), offset)))
         .children(split.map(|split| row(tr("Objects"), split)))
+        .child(row(tr("Virtual geometry"), virtual_geometry))
+        .children(foliage.map(|foliage| row(tr("Fab foliage"), foliage)))
         .child(
             div()
                 .px_3()
