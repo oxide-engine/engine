@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// `content.import` fill them. Each applies to the kinds it fits.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ItemSettings {
-    /// Models: pivot, virtual geometry (Facet) and the Fab foliage switches.
+    /// Models: pivot, virtual geometry (Facet) and the foliage switches.
     pub gltf: GltfSettings,
     /// Models: one model per object.
     pub split: bool,
