@@ -1,0 +1,22 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        opacity_mask_threshold: 0.333,
+        max_wpo_displacement: 0.5,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (0.0, 0.0),
+        inputs: {
+            "base_color": Vec3((0.95, 0.95, 0.95)),
+            "metallic": Float(1.0),
+            "roughness": Float(0.12),
+        },
+    )],
+    links: [],
+)

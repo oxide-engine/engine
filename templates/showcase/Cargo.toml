@@ -1,0 +1,55 @@
+# Made from the Showcase template of OxideEngine.
+# The placeholders in double braces were replaced when the project was created.
+
+[package]
+name = "{{name}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The game is a project of its own, even when created inside another workspace.
+[workspace]
+
+[features]
+# Hot-patching of systems with `dx serve --hot-patch` (see the documentation).
+hotpatching = ["oxide_runtime/hotpatching"]
+
+[dependencies]
+oxide_runtime = { path = "{{oxide_runtime_path}}" }
+# The engine's own version: the derives (`Component`, `Reflect`) look for the
+# `bevy` crate among the game's direct dependencies.
+bevy = "{{bevy_version}}"
+
+# As in the engine: the game's code rebuilds quickly, dependencies run
+# optimized.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Development, like Unreal's configuration of the same name: the one the
+# editor uses for the game. Optimized (the game runs at full speed in the
+# viewport) but still quick to rebuild: incremental, line tables only as
+# debug info, no debug assertions. Debug stays `dev`, Release `release`;
+# choose in Editor Preferences or with `[game] profile` in the project's
+# .oxideprj file.
+[profile.development]
+inherits = "dev"
+opt-level = 2
+debug = "line-tables-only"
+debug-assertions = false
+overflow-checks = false
+incremental = true
+
+[profile.development.package."*"]
+opt-level = 3
+
+# Distribution: used by `oxide package`. As in the engine.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+debug = "line-tables-only"
+strip = "none"
