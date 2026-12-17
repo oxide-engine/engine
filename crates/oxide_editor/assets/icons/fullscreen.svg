@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>fullscreen</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 9 C6 7.343 7.343 6 9 6 L24 6 L24 12 L12 12 L12 24 L6 24 Z" fill="#ffffff"/>
+    <path d="M58 9 C58 7.343 56.657 6 55 6 L40 6 L40 12 L52 12 L52 24 L58 24 Z" fill="#ffffff"/>
+    <path d="M6 55 C6 56.657 7.343 58 9 58 L24 58 L24 52 L12 52 L12 40 L6 40 Z" fill="#ffffff"/>
+    <path d="M58 55 C58 56.657 56.657 58 55 58 L40 58 L40 52 L52 52 L52 40 L58 40 Z" fill="#ffffff"/>
+    <rect x="20" y="20" width="24" height="24" rx="3" fill="#ffffff" opacity="0.45"/>
+  </g>
+</svg>

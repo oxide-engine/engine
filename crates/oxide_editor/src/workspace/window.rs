@@ -38,6 +38,8 @@ pub struct EditorWindow {
     area: Entity<DockArea>,
     main: bool,
     open_menu: Option<usize>,
+    /// The window fills the screen (Window > Fullscreen, F11).
+    fullscreen: bool,
     /// The scroll of the documents bar and the document it brought
     /// into view the last time (`None` = the scene).
     document_scroll: gpui::ScrollHandle,
@@ -114,6 +116,7 @@ impl EditorWindow {
             area,
             main,
             open_menu: None,
+            fullscreen: false,
             document_scroll: gpui::ScrollHandle::new(),
             document_shown: std::cell::Cell::new(None),
             _subscriptions: subscriptions,
@@ -233,6 +236,12 @@ impl EditorWindow {
         windows.push(MenuEntry::Separator);
         windows.push(command("window.command_palette", true));
         windows.push(command("window.reset_layout", true));
+        windows.push(MenuEntry::Separator);
+        let mut fullscreen = command("window.fullscreen", true);
+        if let MenuEntry::Item { checked, .. } = &mut fullscreen {
+            *checked = self.fullscreen;
+        }
+        windows.push(fullscreen);
         let mut game = vec![command("play.toggle", connected)];
         if let Some(MenuEntry::Item { label, .. }) = game.first_mut() {
             *label = match (state.playing, state.paused) {
@@ -687,6 +696,7 @@ impl EditorWindow {
 impl Render for EditorWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let window_id = window.window_handle().window_id();
+        self.fullscreen = window.is_fullscreen();
         // The preferences font size scales all the text.
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let workspace = Workspace::global(cx);
@@ -858,6 +868,7 @@ fn command_tooltip(id: &str) -> Option<&'static str> {
         "add.physics_cube" => "A cube that falls and can be pushed when you press Play",
         "add.physics_sphere" => "A ball that falls, rolls and can be pushed when you press Play",
         "add.audio_emitter" => "A sound in the level: choose its clip in Details, or drag a sound from the Content Browser",
+        "window.fullscreen" => "Fill the whole screen with this editor window, without the Windows taskbar; again to go back",
         _ => return None,
     })
 }
@@ -903,6 +914,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "live.show_launch" => "show-launch",
         "window.outputs" => "outputs",
         "window.command_palette" => "keyboard",
+        "window.fullscreen" => "fullscreen",
         "play.toggle" => "play",
         "play.stop" => "stop",
         "play.eject" => "eject",

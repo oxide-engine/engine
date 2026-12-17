@@ -84,6 +84,10 @@ pub mod methods {
     /// them, the centre of the main window). Its panels dock there and the window
     /// closes.
     pub const WINDOW_DROP: &str = "window.drop";
+    /// `{ "on"?: bool }`: Window > Fullscreen (F11) on the active editor
+    /// window (the main one when none is active); without `on` it toggles.
+    /// Answers `{ "fullscreen": bool }`, the state it goes to.
+    pub const WINDOW_FULLSCREEN: &str = "window.fullscreen";
 
     /// Entities of the game world (id, name, parent).
     pub const ENTITIES: &str = "entity.list";
@@ -1007,6 +1011,7 @@ pub mod methods {
         (RESET_FIELD, r#"{ "entity": <id>, "component": <type path>, "path": ".scale" }"#),
         (UNDO, "{}"),
         (REDO, "{}"),
+        (WINDOW_FULLSCREEN, r#"{ "on"?: bool }"#),
         (SIMULATION, r#"{ "paused": bool }"#),
         (GIZMO, r#"{ "mode": "translate" | "rotate" | "scale" }"#),
         (RESTART_GAME, "{}"),
