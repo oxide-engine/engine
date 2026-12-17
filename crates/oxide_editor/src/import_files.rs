@@ -11,10 +11,66 @@
 //! - Files the engine does not use (`.txt`, licences…) are left out.
 //! - On request a model becomes one model per object ([`split_model`]), as
 //!   Unreal's import with Combine Meshes off.
+//! - Each file can bring its import settings ([`ItemSettings`]): the Import
+//!   dialog (`crate::import_dialog`) chooses them before the copy.
 
 use anyhow::{Context as _, Result};
-use oxide_project::AssetKind;
+use oxide_project::{AssetKind, GltfSettings, TextureSettings};
 use std::path::{Path, PathBuf};
+
+/// The settings a file gets on its way in: the Import dialog and
+/// `content.import` fill them. Each applies to the kinds it fits.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemSettings {
+    /// Models: pivot, virtual geometry (Facet) and the Fab foliage switches.
+    pub gltf: GltfSettings,
+    /// Models: one model per object.
+    pub split: bool,
+    /// Textures: role and maximum side.
+    pub texture: TextureSettings,
+}
+
+/// A file or folder from outside, with its settings.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportItem {
+    pub source: PathBuf,
+    pub settings: ItemSettings,
+}
+
+impl ImportItem {
+    pub fn new(source: PathBuf) -> Self {
+        Self { source, settings: ItemSettings::default() }
+    }
+
+    /// What the file becomes: an FBX is a model, a folder is `None`.
+    pub fn kind(&self) -> Option<AssetKind> {
+        source_kind(&self.source)
+    }
+
+    /// A model that can become one model per object (GLB, or FBX which comes in as GLB).
+    pub fn can_split(&self) -> bool {
+        !self.source.is_dir() && matches!(split(&self.file_name()).1.to_ascii_lowercase().as_str(), "glb" | "fbx")
+    }
+
+    /// The file has settings to choose on the way in.
+    pub fn has_settings(&self) -> bool {
+        matches!(self.kind(), Some(AssetKind::Gltf | AssetKind::Texture))
+    }
+
+    pub fn file_name(&self) -> String {
+        self.source.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default()
+    }
+}
+
+/// The kind of asset a file from outside becomes; `None` for a folder or a
+/// file the engine does not use.
+pub fn source_kind(source: &Path) -> Option<AssetKind> {
+    if source.is_dir() {
+        return None;
+    }
+    let file = source.file_name()?.to_string_lossy().to_string();
+    if is_fbx(&file) { Some(AssetKind::Gltf) } else { AssetKind::from_path(&file) }
+}
 
 /// What a copy did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -212,44 +268,48 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Copies the files into `Content/<folder>` of the open project, imports
-/// them and shows the first one in the Content Browser. Says what happened
-/// in a toast. Answers the content paths of the new assets.
-pub fn import(sources: Vec<PathBuf>, folder: String, cx: &mut gpui::App) -> Result<Copied> {
-    import_with(sources, folder, false, cx)
-}
-
-/// [`import`]; with `split` every model with several objects becomes one
-/// model per object (the combined one is not kept).
-pub fn import_with(sources: Vec<PathBuf>, folder: String, split: bool, cx: &mut gpui::App) -> Result<Copied> {
+/// Copies the files into `Content/<folder>` of the open project, each with
+/// its own settings, imports them and shows the first one in the Content
+/// Browser. Says what happened in a toast. Answers the content paths of the
+/// new assets. The settings go into the asset registry before the first
+/// import, so each file comes in already set.
+pub fn import_items(items: Vec<ImportItem>, folder: String, cx: &mut gpui::App) -> Result<Copied> {
     use crate::i18n::{tr, trf};
     use crate::toasts::Toast;
     let state = crate::project::ProjectState::global(cx);
     let content = state.read(cx).current.as_ref().map(|open| open.content_dir()).context("no project is open")?;
-    let mut copied = match copy_into_content(&content, &folder, &sources) {
-        Ok(copied) => copied,
-        Err(err) => {
-            Toast::error(tr("Import failed")).text(format!("{err:#}")).show(cx);
-            return Err(err);
-        }
-    };
-    if split {
+    let mut copied = Copied::default();
+    // (content path, settings) of what came in.
+    let mut presets: Vec<(String, ItemSettings)> = Vec::new();
+    for item in &items {
+        let one = match copy_into_content(&content, &folder, std::slice::from_ref(&item.source)) {
+            Ok(one) => one,
+            Err(err) => {
+                Toast::error(tr("Import failed")).text(format!("{err:#}")).show(cx);
+                return Err(err);
+            }
+        };
         let mut assets = Vec::new();
-        for asset in std::mem::take(&mut copied.assets) {
-            if !asset.to_ascii_lowercase().ends_with(".glb") {
-                assets.push(asset);
-                continue;
-            }
-            match split_model(&content, &asset) {
-                Ok((_, parts)) => {
-                    let _ = std::fs::remove_file(content.join(&asset));
-                    assets.extend(parts);
+        for asset in one.assets {
+            if item.settings.split && asset.to_ascii_lowercase().ends_with(".glb") {
+                match split_model(&content, &asset) {
+                    Ok((_, parts)) => {
+                        let _ = std::fs::remove_file(content.join(&asset));
+                        assets.extend(parts);
+                        continue;
+                    }
+                    // A single object, or a file that cannot be split: it stays whole.
+                    Err(_) => {}
                 }
-                // A single object, or a file that cannot be split: it stays whole.
-                Err(_) => assets.push(asset),
             }
+            assets.push(asset);
         }
-        copied.assets = assets;
+        if item.settings != ItemSettings::default() {
+            presets.extend(assets.iter().map(|asset| (asset.clone(), item.settings.clone())));
+        }
+        copied.assets.extend(assets);
+        copied.skipped.extend(one.skipped);
+        copied.missing_textures.extend(one.missing_textures);
     }
     if !copied.skipped.is_empty() {
         let names: Vec<String> = copied.skipped.iter().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().to_string()).collect();
@@ -268,20 +328,77 @@ pub fn import_with(sources: Vec<PathBuf>, folder: String, split: bool, cx: &mut 
     }
     let first = copied.assets[0].clone();
     let reason = if copied.assets.len() == 1 { trf("Import {path}", &[("path", &first)]) } else { trf("Import {count} files", &[("count", &copied.assets.len())]) };
-    state.update(cx, |state, cx| {
-        state.reveal(&first, cx);
-        state.import_all(reason.to_string(), cx);
-    });
+    state.update(cx, |state, cx| state.reveal(&first, cx));
+    // An import already running writes the registry when it ends: the
+    // settings go in after it, then the import of the new files starts.
+    cx.spawn(async move |cx| {
+        loop {
+            let busy = cx.update(|cx| crate::project::ProjectState::global(cx).read(cx).busy.is_some());
+            if !busy {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+        }
+        cx.update(|cx| {
+            for (asset, settings) in &presets {
+                let result = oxide_project::AssetRegistry::preset(&content, asset, |meta| apply_settings(meta, asset, settings));
+                crate::asset_actions::report(result.map(|_| ()), tr("Cannot set the import settings"), cx);
+            }
+            crate::project::ProjectState::global(cx).update(cx, |state, cx| state.import_all(reason.to_string(), cx));
+        });
+    })
+    .detach();
     Toast::success(if copied.assets.len() == 1 { trf("Imported {path}", &[("path", &first)]) } else { trf("Imported {count} files", &[("count", &copied.assets.len())]) }).show(cx);
     Ok(copied)
 }
 
-/// The Import button: a window to pick files, then [`import`] into `folder`.
+/// Writes the settings that fit the kind of `asset` into its registry entry.
+fn apply_settings(meta: &mut oxide_project::AssetMeta, asset: &str, settings: &ItemSettings) {
+    match AssetKind::from_path(asset) {
+        Some(AssetKind::Gltf) => {
+            let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);
+            let wanted = &settings.gltf;
+            if wanted.pivot.is_some() {
+                gltf.pivot = wanted.pivot;
+            }
+            if wanted.virtual_geometry.is_some() {
+                gltf.virtual_geometry = wanted.virtual_geometry;
+                gltf.alpha_blend_as_mask = wanted.alpha_blend_as_mask;
+                gltf.ignore_vertex_colors = wanted.ignore_vertex_colors;
+            }
+        }
+        Some(AssetKind::Texture) => {
+            let texture = meta.texture.get_or_insert_with(TextureSettings::default);
+            if settings.texture.role.is_some() {
+                texture.role = settings.texture.role;
+            }
+            if settings.texture.max_size.is_some() {
+                texture.max_size = settings.texture.max_size;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Files from outside on their way in: the Import dialog when one of them
+/// has settings to choose, otherwise straight in. `split` is the starting
+/// choice for models ("Import as Separate Objects").
+pub fn choose_and_import(sources: Vec<PathBuf>, folder: String, split: bool, cx: &mut gpui::App) {
+    let items: Vec<ImportItem> =
+        sources.into_iter().map(|source| ImportItem { settings: ItemSettings { split, ..Default::default() }, source }).collect();
+    if items.iter().any(ImportItem::has_settings) {
+        crate::import_dialog::open(items, folder, cx);
+    } else {
+        let _ = import_items(items, folder, cx);
+    }
+}
+
+/// The Import button: a window to pick files, then the Import dialog for `folder`.
 pub fn pick_and_import(folder: String, cx: &mut gpui::App) {
     pick_and_import_with(folder, false, cx)
 }
 
-/// [`pick_and_import`], with one model per object when `split`.
+/// [`pick_and_import`], with one model per object chosen when `split`.
 pub fn pick_and_import_with(folder: String, split: bool, cx: &mut gpui::App) {
     let answer = cx.prompt_for_paths(gpui::PathPromptOptions {
         files: true,
@@ -294,9 +411,7 @@ pub fn pick_and_import_with(folder: String, split: bool, cx: &mut gpui::App) {
         if paths.is_empty() {
             return;
         }
-        cx.update(|cx| {
-            let _ = import_with(paths, folder, split, cx);
-        });
+        cx.update(|cx| choose_and_import(paths, folder, split, cx));
     })
     .detach();
 }

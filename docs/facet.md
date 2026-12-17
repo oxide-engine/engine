@@ -18,8 +18,11 @@ Code in `crates/oxide_render/src/facet`:
 
 ## Usage
 
-1. In the glTF's line of the asset registry (`Content/.oxassets`, or Import
-   Settings): `virtual_geometry`. Only for foliage exported from Fab (marked
+1. **Virtual Geometry (Facet)** in Import Settings, in the Import dialog
+   (or its Advanced table), or `content.settings virtual_geometry=true`: all
+   write `virtual_geometry` in the glTF's line of the asset registry
+   (`Content/.oxassets`). The switch shows the Facet mark, ice blue when on
+   (`ui::facet_switch`). Only for foliage exported from Fab (marked
    BLEND but cut out, with `COLOR_0` holding Unreal shader data rather than a
    tint) also `alpha_blend_as_mask` and `ignore_vertex_colors`:
 

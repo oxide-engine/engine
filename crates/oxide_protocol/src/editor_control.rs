@@ -41,7 +41,8 @@ pub mod methods {
     pub const STATUS: &str = "editor.status";
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
-    /// `{ "path"?: string, "window"?: "main" | id | panel }` → PNG of the window.
+    /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
+    /// "import_dialog" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -768,20 +769,36 @@ pub mod methods {
     /// Answers `{ "paths" }`, the new paths.
     pub const CONTENT_MOVE: &str = "content.move";
     /// `{}`: scan and import of the whole project (with the cache).
-    /// `{ "files": [<file or folder>], "folder"? }`: copies files from outside
-    /// into `Content/<folder>` (the open folder by default) and imports them;
-    /// with `"split": true` a model with several objects becomes one per object.
-    /// Answers `{ "assets", "missing_textures": [{ "file", "textures" }] }`:
-    /// the textures an FBX names that were neither inside it nor next to it.
+    /// `{ "files": [<file or folder> | { "path", <setting>… }], "folder"? }`:
+    /// copies files from outside into `Content/<folder>` (the open folder by
+    /// default) and imports them with their settings, as the Import dialog
+    /// does. The settings: `"split"` (one model per object), `"pivot"`,
+    /// `"virtual_geometry"`, `"alpha_blend_as_mask"`, `"ignore_vertex_colors"`
+    /// for models; `"role"`, `"max_size"` for textures. Given at the top
+    /// level they apply to every file they fit; inside a file's object, to
+    /// that file. Answers `{ "assets", "missing_textures": [{ "file",
+    /// "textures" }] }`: the textures an FBX names that were neither inside
+    /// it nor next to it. With `"dialog": true` it opens the Import dialog
+    /// instead, as a drop from Explorer does, and answers `{ "dialog" }`.
     pub const CONTENT_IMPORT: &str = "content.import";
+    /// `{ "action"?: "import" | "advanced" | "cancel", <setting>… }`: the
+    /// open Import dialog. The settings (the keys of `content.import`)
+    /// change every file they fit; `advanced` turns the dialog for several
+    /// files into the table. Answers `{ "mode": "single" | "bulk" | "table",
+    /// "folder", "files": [{ "source", "kind", "split", "gltf", "texture" }] }`,
+    /// or `null` once it is closed.
+    pub const CONTENT_IMPORT_DIALOG: &str = "content.import_dialog";
     /// `{ "path" | "paths": [..] }`: redoes the processed files even if the cache is valid.
     pub const CONTENT_REIMPORT: &str = "content.reimport";
     /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
     ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
     ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
-    ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null }`: import
-    /// settings of the asset (in the asset registry, `Content/.oxassets`),
-    /// then reimport. The pivot settings move the origin of a model.
+    ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null,
+    ///   "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null,
+    ///   "ignore_vertex_colors"?: bool | null }`: import settings of the asset
+    /// (in the asset registry, `Content/.oxassets`), then reimport. The pivot
+    /// settings move the origin of a model; `virtual_geometry` draws it with
+    /// Facet, and the other two are for foliage from Fab.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
     /// a folder named after it next to it; the file itself stays. Answers
@@ -863,7 +880,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1121,9 +1138,10 @@ pub mod methods {
         (CONTENT_CREATE_FOLDER, r#"{ "name": string, "folder"?: <parent folder> }"#),
         (CONTENT_SPLIT, r#"{ "path": <GLB> }"#),
         (CONTENT_MOVE, r#"{ "paths": [<asset or folder>], "folder": <destination folder> }"#),
-        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path>], "folder"?: <content folder>, "split"?: bool (one model per object) }"#),
+        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
+        (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
