@@ -13,11 +13,23 @@ import package::patina::shaders::radiance_cache_common::{
     RC_FINAL_RES, RC_EMPTY, RC_GRID, RC_ATLAS_PROBES_X, RC_MAX_PROBES, rc_valid, rc_grid_position, rc_probe_center,
 };
 
+// A tile of the Overview, laid out on the CPU (`overview_layout`).
+struct OverviewTile {
+    // Left, top, width, height as fractions of the view.
+    rect: vec4<f32>,
+    // x: the mode drawn; y: 1 for the final image instead of a mode.
+    mode: vec4<u32>,
+}
+
+const OVERVIEW_MAX_TILES: u32 = 11u;
+
 struct VisualizeParams {
     mode: u32,
+    // Tiles used in `tiles` (Overview only).
+    tile_count: u32,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
+    tiles: array<OverviewTile, 11>,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -630,25 +642,34 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         return vec4(visualize_mode(params.mode, pixel), 1.0);
     }
 
-    // Overview: 3 × 2 grid with the final image and the G-buffer channels.
-    let grid = vec2(3.0, 2.0);
-    let cell = floor(in.uv * grid);
-    let local_uv = fract(in.uv * grid);
-    // Edge of one pixel between the tiles.
-    let tile_pixel = local_uv * size / grid;
-    if any(tile_pixel < vec2(1.0)) {
-        return vec4(0.0, 0.0, 0.0, 1.0);
+    // Overview: tiles that are the whole view scaled down (so they keep its
+    // aspect ratio), each with a one-pixel dark edge. Outside the tiles, a
+    // dark background.
+    for (var i = 0u; i < min(params.tile_count, OVERVIEW_MAX_TILES); i++) {
+        let tile = params.tiles[i];
+        let corner = tile.rect.xy;
+        let extent = tile.rect.zw;
+        if any(in.uv < corner) || any(in.uv >= corner + extent) {
+            continue;
+        }
+        let local_uv = (in.uv - corner) / extent;
+        let tile_pixel = local_uv * extent * size;
+        if any(tile_pixel < vec2(1.0)) || any(tile_pixel > extent * size - 1.0) {
+            return vec4(0.0, 0.0, 0.0, 1.0);
+        }
+        let at = local_uv * size;
+        if tile.mode.y == 1u {
+            // The final image scaled down: four taps a texel apart in the
+            // tile, so it does not shimmer as a single point sample would.
+            let step = 0.25 / extent;
+            var color = vec3(0.0);
+            for (var k = 0u; k < 4u; k++) {
+                let offset = vec2(select(-1.0, 1.0, (k & 1u) == 1u), select(-1.0, 1.0, k >= 2u)) * step;
+                color += textureLoad(source, vec2<i32>(clamp(at + offset, vec2(0.0), size - 1.0)), 0).rgb;
+            }
+            return vec4(color * 0.25, 1.0);
+        }
+        return vec4(visualize_mode(tile.mode.x, vec2<i32>(clamp(at, vec2(0.0), size - 1.0))), 1.0);
     }
-    let sample_pixel = vec2<i32>(clamp(local_uv * size, vec2(0.0), size - 1.0));
-    let tile = u32(cell.x) + u32(cell.y) * 3u;
-    var color: vec3<f32>;
-    switch tile {
-        case 0u: { color = textureLoad(source, sample_pixel, 0).rgb; }
-        case 1u: { color = visualize_mode(MODE_INDIRECT_DIFFUSE, sample_pixel); }
-        case 2u: { color = visualize_mode(MODE_SCREEN_PROBES, sample_pixel); }
-        case 3u: { color = visualize_mode(MODE_GLOBAL_SDF, sample_pixel); }
-        case 4u: { color = visualize_mode(MODE_CARD_PLACEMENT, sample_pixel); }
-        default: { color = visualize_mode(MODE_SCENE, sample_pixel); }
-    }
-    return vec4(color, 1.0);
+    return vec4(0.02, 0.02, 0.025, 1.0);
 }
