@@ -2,8 +2,9 @@
 //! simplified version: see `docs/patina.md`.
 //!
 //! Per view: a probe every 16×16 pixels, 64 rays each (nearby mesh SDFs, then
-//! global SDF, then sky; light from the surface cache), SH L1, per-pixel
-//! interpolation and temporal accumulation. The composite adds the irradiance × diffuse colour
+//! global SDF, then sky; light from the surface cache), SH L1, a spatial filter
+//! between neighbouring probes, per-pixel interpolation and temporal
+//! accumulation. The composite adds the irradiance × diffuse colour
 //! to the scene after Bevy's direct light.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -38,8 +39,6 @@ use super::settings::{Patina, PatinaQuality, PatinaSettings};
 use crate::visualize::ActiveVisualization;
 
 pub const PROBE_TILE: u32 = 16;
-/// Weight of the new frame in the temporal accumulation.
-const HISTORY_WEIGHT: f32 = 0.1;
 /// Roughness below which dedicated reflections are traced (`gi.Reflections.MaxRoughnessToTrace`).
 pub const MAX_ROUGHNESS_TO_TRACE: f32 = 0.4;
 
@@ -72,9 +71,14 @@ pub struct GatherTextures {
     size: UVec2,
     probes: UVec2,
     probe_buffer: Buffer,
+    /// SH of the probes as traced, then ping-pong with `sh_filtered` through
+    /// the spatial filter passes.
     sh_buffer: Buffer,
+    sh_filtered: Buffer,
     pub probe_radiance: (Texture, TextureView),
     history: [(Texture, TextureView); 2],
+    /// Frames accumulated in `history`, per pixel (R32Float).
+    history_frames: [(Texture, TextureView); 2],
     /// Reflections: half-resolution rays and full-resolution history.
     reflection_rays: (Texture, TextureView),
     reflection_history: [(Texture, TextureView); 2],
@@ -107,6 +111,8 @@ pub(crate) struct GatherPipelines {
     /// Variants with ray queries (F7), if the GPU has the Solari features.
     trace_hw: Option<CachedComputePipelineId>,
     reflect_trace_hw: Option<CachedComputePipelineId>,
+    /// Spatial filter between screen probes (one 3×3 pass).
+    filter_probes: CachedComputePipelineId,
     integrate: CachedComputePipelineId,
     /// Gather as an irradiance field (Low quality).
     integrate_field: CachedComputePipelineId,
@@ -176,6 +182,9 @@ fn init_gather(
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                storage_buffer_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_storage_2d(TextureFormat::R32Float, StorageTextureAccess::WriteOnly),
             ),
         ),
     );
@@ -292,6 +301,7 @@ fn init_gather(
         reflect_resolve,
         place: pipeline("place"),
         trace: pipeline("trace"),
+        filter_probes: pipeline("filter_probes"),
         integrate: pipeline("integrate"),
         integrate_field: pipeline("integrate_field"),
         layout,
@@ -302,13 +312,22 @@ fn init_gather(
 }
 
 fn storage_texture(device: &RenderDevice, label: &'static str, size: UVec2) -> (Texture, TextureView) {
+    storage_texture_with(device, label, size, TextureFormat::Rgba16Float)
+}
+
+fn storage_texture_with(
+    device: &RenderDevice,
+    label: &'static str,
+    size: UVec2,
+    format: TextureFormat,
+) -> (Texture, TextureView) {
     let texture = device.create_texture(&TextureDescriptor {
         label: Some(label),
         size: Extent3d { width: size.x.max(1), height: size.y.max(1), depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba16Float,
+        format,
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
         view_formats: &[],
     });
@@ -336,10 +355,15 @@ fn prepare_gather(
             probes,
             probe_buffer: buffer("patina_screen_probes", count * 32),
             sh_buffer: buffer("patina_screen_probe_sh", count * 48),
+            sh_filtered: buffer("patina_screen_probe_sh_filtered", count * 48),
             probe_radiance: storage_texture(&device, "patina_screen_probe_radiance", probes * 8),
             history: [
                 storage_texture(&device, "patina_gather_history_a", size),
                 storage_texture(&device, "patina_gather_history_b", size),
+            ],
+            history_frames: [
+                storage_texture_with(&device, "patina_gather_frames_a", size, TextureFormat::R32Float),
+                storage_texture_with(&device, "patina_gather_frames_b", size, TextureFormat::R32Float),
             ],
             reflection_rays: storage_texture(&device, "patina_reflection_rays", (size + UVec2::ONE) / 2),
             reflection_history: [
@@ -377,9 +401,10 @@ pub(super) fn patina_gather(
     let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
-    let (Some(place), Some(trace), Some(integrate)) = (
+    let (Some(place), Some(trace), Some(filter_probes), Some(integrate)) = (
         pipeline_cache.get_compute_pipeline(pipelines.place),
         pipeline_cache.get_compute_pipeline(pipelines.trace),
+        pipeline_cache.get_compute_pipeline(pipelines.filter_probes),
         pipeline_cache.get_compute_pipeline(integrate_id),
     ) else {
         return;
@@ -404,6 +429,8 @@ pub(super) fn patina_gather(
     };
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let trace_scale = settings.as_ref().map(|s| s.trace_distance_scale).unwrap_or(1.0);
+    let filter_passes = settings.as_ref().map(|s| s.screen_probe_spatial_filter_passes).unwrap_or(3).min(8);
+    let max_frames = settings.as_ref().map(|s| s.screen_probe_max_frames_accumulated).unwrap_or(20.0).clamp(1.0, 64.0);
     let params = GpuGatherParams {
         size: [gather.probes.x, gather.probes.y, frame, rt_mode],
         // Medium and Low: no mesh SDFs, global SDF only (R01-29 c).
@@ -411,7 +438,7 @@ pub(super) fn patina_gather(
             pre_exposure,
             if quality >= PatinaQuality::High { units::MESH_SDF_TRACE_DISTANCE } else { 0.0 },
             100.0 * trace_scale,
-            HISTORY_WEIGHT,
+            max_frames,
         ],
         sky: lights.map(|l| l.sky).unwrap_or_default(),
     };
@@ -421,24 +448,38 @@ pub(super) fn patina_gather(
         contents: bytemuck::bytes_of(&params),
         usage: BufferUsages::UNIFORM,
     });
-    // Writes to the history at index (frame % 2), reads the other.
-    let (read, write) = (&gather.history[frame as usize % 2].1, &gather.history[(frame as usize + 1) % 2].1);
-    let bind_group = device.create_bind_group(
-        "patina_gather",
-        &pipeline_cache.get_bind_group_layout(&pipelines.layout),
-        &BindGroupEntries::sequential((
-            view_binding,
-            params_buffer.as_entire_binding(),
-            depth,
-            gbuffer,
-            motion,
-            gather.probe_buffer.as_entire_binding(),
-            gather.sh_buffer.as_entire_binding(),
-            &gather.probe_radiance.1,
-            read,
-            write,
-        )),
-    );
+    // Reads the history at index (frame % 2), writes the other.
+    let (read, write) = (frame as usize % 2, (frame as usize + 1) % 2);
+    // `sh` is what the passes read as `probe_sh`, `sh_out` what a filter pass writes.
+    let group = |sh: &Buffer, sh_out: &Buffer| {
+        device.create_bind_group(
+            "patina_gather",
+            &pipeline_cache.get_bind_group_layout(&pipelines.layout),
+            &BindGroupEntries::sequential((
+                view_binding.clone(),
+                params_buffer.as_entire_binding(),
+                depth,
+                gbuffer,
+                motion,
+                gather.probe_buffer.as_entire_binding(),
+                sh.as_entire_binding(),
+                &gather.probe_radiance.1,
+                &gather.history[read].1,
+                &gather.history[write].1,
+                sh_out.as_entire_binding(),
+                &gather.history_frames[read].1,
+                &gather.history_frames[write].1,
+            )),
+        )
+    };
+    // The trace writes `sh_buffer`; the filter passes alternate between the two
+    // buffers. Low has no screen probe rays, so nothing to filter.
+    let filter_passes = if quality == PatinaQuality::Low { 0 } else { filter_passes };
+    let bind_group = group(&gather.sh_buffer, &gather.sh_filtered);
+    let swapped_group = (filter_passes > 0).then(|| group(&gather.sh_filtered, &gather.sh_buffer));
+    let filter_group = |pass: u32| if pass % 2 == 0 { &bind_group } else { swapped_group.as_ref().expect("filter passes > 0") };
+    // After an odd number of passes the result is in `sh_filtered`.
+    let integrate_group = if filter_passes % 2 == 1 { filter_group(1) } else { &bind_group };
     let size = gather.size;
     // Radiance cache: the update between placement and the trace of the screen probes,
     // the lookup (group 4) in the trace.
@@ -494,6 +535,12 @@ pub(super) fn patina_gather(
             _ => pass.set_pipeline(trace),
         }
         pass.dispatch_workgroups(gather.probes.x, gather.probes.y, 1);
+        pass.set_pipeline(filter_probes);
+        for filter_pass in 0..filter_passes {
+            pass.set_bind_group(0, filter_group(filter_pass), &[view_offset.offset]);
+            pass.dispatch_workgroups(gather.probes.x.div_ceil(8), gather.probes.y.div_ceil(8), 1);
+        }
+        pass.set_bind_group(0, integrate_group, &[view_offset.offset]);
     }
     pass.set_pipeline(integrate);
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
