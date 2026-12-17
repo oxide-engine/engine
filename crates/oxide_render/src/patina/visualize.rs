@@ -10,7 +10,7 @@ use bevy::core_pipeline::upscaling::upscaling;
 use bevy::core_pipeline::{FullscreenShader, prepass::ViewPrepassTextures};
 use bevy::prelude::*;
 use bevy::render::render_resource::binding_types::{texture_3d, 
-    storage_buffer_read_only_sized, texture_2d, texture_depth_2d, uniform_buffer,
+    storage_buffer_read_only_sized, texture_2d, texture_depth_2d, uniform_buffer, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, ViewQuery};
@@ -79,7 +79,7 @@ impl VisualizeDummies {
     }
 }
 use crate::settings::RenderInternal;
-use crate::visualize::{ActiveVisualization, VisualizationRegistry};
+use crate::visualize::{spawn_labels, VisualizeLabel, ActiveVisualization, VisualizationRegistry, VisualizeOptions};
 
 const GROUP_GBUFFER: &str = "Patina / G-Buffer";
 const GROUP_SDF: &str = "Patina / Distance Fields";
@@ -133,8 +133,53 @@ fn needs_patina(mode: Visualization) -> bool {
     shader_mode(mode).is_some_and(|index| index == 0 || index >= 7)
 }
 
-/// The labels of the Overview tiles, row by row (3 × 2).
-const OVERVIEW_TILES: [&str; 6] = ["Final", "Indirect Diffuse", "Screen Probes", "Global SDF", "Card Placement", "Patina Scene"];
+/// The buffers of the Overview, row by row: five above the final image, five below.
+const OVERVIEW_TILES: [(Visualization, &str); 10] = [
+    (Visualization::IndirectDiffuse, "Indirect Diffuse"),
+    (Visualization::ScreenProbes, "Screen Probes"),
+    (Visualization::Reflections, "Reflections"),
+    (Visualization::SurfaceCacheDirect, "Direct Lighting"),
+    (Visualization::SurfaceCacheIndirect, "Indirect Lighting"),
+    (Visualization::Scene, "Patina Scene"),
+    (Visualization::GlobalSdf, "Global SDF"),
+    (Visualization::MeshSdf, "Mesh SDF"),
+    (Visualization::CardPlacement, "Card Placement"),
+    (Visualization::SurfaceCacheCoverage, "Coverage"),
+];
+
+/// Tiles the shader can draw: the buffers and the final image.
+const OVERVIEW_MAX_TILES: usize = OVERVIEW_TILES.len() + 1;
+
+/// The tiles of the Overview: what each shows (`None` is the final image), its
+/// label and where it goes (left, top, width, height as fractions of the view).
+/// Every tile is the whole view scaled down by the same factor on both axes,
+/// so it keeps the aspect ratio of the view.
+fn overview_layout(show_final: bool) -> Vec<(Option<Visualization>, &'static str, Vec4)> {
+    let mut tiles = Vec::with_capacity(OVERVIEW_MAX_TILES);
+    if show_final {
+        // A fifth of the view each: five above, five below, and the final
+        // image at three fifths in the middle, as wide as the rows are.
+        let scale = 0.2;
+        tiles.push((None, "Final", Vec4::new(scale, scale, 1.0 - 2.0 * scale, 1.0 - 2.0 * scale)));
+        for (index, (mode, label)) in OVERVIEW_TILES.iter().enumerate() {
+            let top = if index < 5 { 0.0 } else { 1.0 - scale };
+            tiles.push((Some(*mode), *label, Vec4::new((index % 5) as f32 * scale, top, scale, scale)));
+        }
+    } else {
+        // Only the buffers: four per row at a quarter of the view, centred.
+        let (scale, columns) = (0.25, 4);
+        let rows = OVERVIEW_TILES.len().div_ceil(columns);
+        let first_top = (1.0 - rows as f32 * scale) / 2.0;
+        for (index, (mode, label)) in OVERVIEW_TILES.iter().enumerate() {
+            let (column, row) = (index % columns, index / columns);
+            let in_row = (OVERVIEW_TILES.len() - row * columns).min(columns);
+            let first_left = (1.0 - in_row as f32 * scale) / 2.0;
+            let corner = Vec2::new(first_left + column as f32 * scale, first_top + row as f32 * scale);
+            tiles.push((Some(*mode), *label, corner.extend(scale).extend(scale)));
+        }
+    }
+    tiles
+}
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/visualize.wesl");
@@ -239,12 +284,41 @@ pub(super) fn build(app: &mut App) {
 
 pub(super) fn finish(_app: &mut App) {}
 
-#[derive(Clone, Copy, ShaderType)]
+/// `OverviewTile` of the shader.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuOverviewTile {
+    rect: [f32; 4],
+    /// x: shader mode; y: 1 for the final image.
+    mode: [u32; 4],
+}
+
+/// `VisualizeParams` of the shader.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct VisualizeParams {
     mode: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
+    tile_count: u32,
+    _pad: [u32; 2],
+    tiles: [GpuOverviewTile; OVERVIEW_MAX_TILES],
+}
+
+impl VisualizeParams {
+    fn new(mode: u32, overview_final: bool) -> Self {
+        let mut params = Self { mode, tile_count: 0, _pad: [0; 2], tiles: [GpuOverviewTile::default(); OVERVIEW_MAX_TILES] };
+        if mode == 0 {
+            let layout = overview_layout(overview_final);
+            params.tile_count = layout.len() as u32;
+            for (gpu, (tile_mode, _, rect)) in params.tiles.iter_mut().zip(layout) {
+                gpu.rect = rect.to_array();
+                gpu.mode = match tile_mode.and_then(shader_mode) {
+                    Some(index) => [index, 0, 0, 0],
+                    None => [0, 1, 0, 0],
+                };
+            }
+        }
+        params
+    }
 }
 
 #[derive(Resource)]
@@ -295,7 +369,7 @@ fn init_pipeline(
                 texture_2d(TextureSampleType::Uint),
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
-                uniform_buffer::<VisualizeParams>(false),
+                uniform_buffer_sized(false, None),
                 // Final gather: irradiance, probe radiance, probes.
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
@@ -361,6 +435,7 @@ fn patina_visualize(
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
     active: Res<ActiveVisualization>,
+    options: Option<Res<VisualizeOptions>>,
     mut ctx: RenderContext,
 ) {
     let (target, prepass, view_offset, pipeline_id, cull, gather, cache, volume) = view.into_inner();
@@ -396,8 +471,7 @@ fn patina_visualize(
     };
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_visualize_params"),
-        // `VisualizeParams`: four u32.
-        contents: &[mode, 0u32, 0, 0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>(),
+        contents: bytemuck::bytes_of(&VisualizeParams::new(mode, options.as_ref().is_none_or(|o| o.overview_final))),
         usage: BufferUsages::UNIFORM,
     });
     let post_process = target.post_process_write();
@@ -440,19 +514,18 @@ fn patina_visualize(
     pass.draw(0..3, 0..1);
 }
 
-/// Overlay label with the name of the visualizer (and of the tiles
-/// of the Overview).
-#[derive(Component)]
-struct VisualizeLabel;
-
+/// The labels of the Patina modes: the name of the mode (the tiles of the
+/// Overview) or, when Patina is off in the level, a notice that says so in
+/// place of a picture that would only be the normal one.
 fn update_labels(
     mut commands: Commands,
     active: Res<ActiveVisualization>,
     registry: Res<VisualizationRegistry>,
-    labels: Query<Entity, With<VisualizeLabel>>,
+    labels: Query<(Entity, &VisualizeLabel)>,
     patina_cameras: Query<(), With<Patina>>,
     hardware: Res<HardwareRtStatus>,
-    mut shown: Local<Option<(Visualization, &'static str)>>,
+    options: Res<VisualizeOptions>,
+    mut shown: Local<Option<(Visualization, &'static str, bool, bool)>>,
 ) {
     let current = active.0.filter(|mode| shader_mode(*mode).is_some());
     // `rt_compare` says whether hardware ray tracing is missing or is preparing the meshes.
@@ -461,45 +534,65 @@ fn update_labels(
         Some(Visualization::RtCompare) if hardware.pending > 0 || hardware.meshes == 0 => " (preparing ray tracing meshes)",
         _ => "",
     };
-    let key = current.map(|mode| (mode, note));
+    let off = current.is_some_and(needs_patina) && patina_cameras.is_empty();
+    let key = current.map(|mode| (mode, note, off, options.overview_final));
     if *shown == key {
         return;
     }
     *shown = key;
-    for entity in &labels {
-        commands.entity(entity).despawn();
-    }
-    let Some(mode) = current else { return };
-    let label = |text: String, left: f32, top: f32| {
-        (
-            VisualizeLabel,
-            Name::new("Patina Visualizer Label"),
-            Text::new(text),
-            TextFont { font_size: FontSize::Px(14.0), ..default() },
-            TextColor(Color::WHITE),
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Percent(left),
-                top: Val::Percent(top),
-                margin: UiRect::all(Val::Px(6.0)),
-                padding: UiRect::axes(Val::Px(4.0), Val::Px(1.0)),
-                ..default()
-            },
-        )
+    let Some(mode) = current else {
+        spawn_labels(&mut commands, GROUP_PATINA, &labels, None, &[], None);
+        return;
     };
-    if mode == Visualization::PatinaOverview {
-        for (index, name) in OVERVIEW_TILES.iter().enumerate() {
-            let (column, row) = (index % 3, index / 3);
-            commands.spawn(label((*name).to_owned(), column as f32 * 100.0 / 3.0, row as f32 * 50.0));
+    let title = registry.modes().iter().find(|info| info.id == mode).map(|info| format!("{} / {}{note}", info.group, info.label));
+    // The Overview: each label at the corner of its tile.
+    let tiles: Vec<(&str, Vec2)> = if mode == Visualization::PatinaOverview {
+        overview_layout(options.overview_final).into_iter().map(|(_, label, rect)| (label, rect.truncate().truncate())).collect()
+    } else {
+        Vec::new()
+    };
+    spawn_labels(&mut commands, GROUP_PATINA, &labels, title, &tiles, off.then_some(PATINA_OFF));
+}
+
+/// What the Patina modes show when no camera uses Patina.
+pub(crate) const PATINA_OFF: &str =
+    "Patina is off in this level: nothing to show here.\nTurn it on in Render Settings, Global Illumination: Patina.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_system_has_no_access_conflicts() {
+        IntoSystem::into_system(update_labels).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn overview_tiles_fit_the_view_without_overlapping() {
+        for show_final in [true, false] {
+            let tiles = overview_layout(show_final);
+            assert!(tiles.len() <= OVERVIEW_MAX_TILES);
+            assert_eq!(tiles.iter().any(|(mode, _, _)| mode.is_none()), show_final);
+            for (index, (mode, label, rect)) in tiles.iter().enumerate() {
+                // Same scale on both axes: the tile keeps the aspect ratio of the view.
+                assert_eq!(rect.z, rect.w, "{label}");
+                assert!(rect.x >= 0.0 && rect.y >= 0.0 && rect.x + rect.z <= 1.0 + 1e-6 && rect.y + rect.w <= 1.0 + 1e-6, "{label}");
+                assert!(mode.is_none_or(|mode| shader_mode(mode).is_some()), "{label}");
+                for (_, other, b) in &tiles[index + 1..] {
+                    let apart = rect.x + rect.z <= b.x + 1e-6 || b.x + b.z <= rect.x + 1e-6 || rect.y + rect.w <= b.y + 1e-6 || b.y + b.w <= rect.y + 1e-6;
+                    assert!(apart, "{label} overlaps {other}");
+                }
+            }
         }
-    } else if let Some(info) = registry.modes().iter().find(|info| info.id == mode) {
-        // ASCII characters only: the game font may not have the symbols.
-        let mut text = format!("{} / {}", info.group, info.label);
-        if needs_patina(mode) && patina_cameras.is_empty() {
-            text.push_str(" (needs Patina on the camera)");
-        }
-        text.push_str(note);
-        commands.spawn(label(text, 0.0, 0.0));
+        // The final image sits in the middle.
+        let (_, _, center) = overview_layout(true)[0];
+        assert!((center.x + center.z / 2.0 - 0.5).abs() < 1e-6 && (center.y + center.w / 2.0 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn overview_needs_patina_and_the_g_buffer_does_not() {
+
+        assert!(needs_patina(Visualization::PatinaOverview));
+        assert!(!needs_patina(Visualization::GBufferBaseColor));
     }
 }
