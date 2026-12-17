@@ -125,6 +125,16 @@ pub struct PatinaSettings {
         @CvarHelp("Smoothing of the indirect light across nearby pixels, strongest while the view moves (0 is off).")
     )]
     pub screen_probe_denoise: f32,
+    /// `gi.Reflections.Temporal.MaxFramesAccumulated` (R08-19): frames the
+    /// traced reflections average over once a pixel has a steady history. The
+    /// history is held within the spread of the rays of this frame (tighter
+    /// while the view moves), so reflections follow moving lights and do not
+    /// trail behind.
+    #[reflect(
+        @CvarRange::new(1.0, 64.0),
+        @CvarHelp("Frames the reflections average over (more is steadier, fewer reacts faster).")
+    )]
+    pub reflections_max_frames_accumulated: f32,
 }
 
 impl Default for PatinaSettings {
@@ -138,6 +148,7 @@ impl Default for PatinaSettings {
             screen_probe_spatial_filter_passes: 3,
             screen_probe_max_frames_accumulated: 20.0,
             screen_probe_denoise: 2.0,
+            reflections_max_frames_accumulated: 32.0,
         }
     }
 }

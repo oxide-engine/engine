@@ -2,6 +2,12 @@
 // 2×2 block on the pixels below the maximum roughness, SDF meshes then global SDF,
 // radiance from the surface cache; full-resolution reconstruction and temporal
 // accumulation.
+//
+// Steadiness: the GGX samples of a pixel follow a low-discrepancy sequence
+// over the frames (not white noise), the reconstruction takes only the rays
+// of nearby pixels on the same surface, and the history averages over up to
+// `params.temporal.x` frames, held within the spread of this frame's rays
+// (tighter while the view moves) so a reflection does not trail behind.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -18,6 +24,8 @@ struct ReflectionParams {
     values: vec4<f32>,
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
+    // x: frames the history averages over at most.
+    temporal: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -35,8 +43,17 @@ struct ReflectionParams {
 @group(0) @binding(6) var history_in: texture_2d<f32>;
 @if(PASS_RESOLVE)
 @group(0) @binding(7) var history_out: texture_storage_2d<rgba16float, write>;
+@if(PASS_RESOLVE)
+@group(0) @binding(8) var frames_in: texture_2d<f32>;
+@if(PASS_RESOLVE)
+@group(0) @binding(9) var frames_out: texture_storage_2d<r32float, write>;
 
 const PI: f32 = 3.14159265;
+// A history texel whose depth differs more than this (relative) is another surface.
+const HISTORY_DEPTH_TOLERANCE: f32 = 0.1;
+// How fast the weight of a ray falls with its distance from the plane of the
+// pixel (relative to the depth): a ray from another surface does not count.
+const PLANE_WEIGHT: f32 = 2000.0;
 
 fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     let f = v * 2.0 - 1.0;
@@ -62,6 +79,18 @@ fn hash(v: u32) -> u32 {
     let state = v * 747796405u + 2891336453u;
     let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
     return (word >> 22u) ^ word;
+}
+
+// The `index`-th point of the R2 sequence, shifted by a random offset per pixel
+// (Cranley-Patterson rotation). Consecutive samples of one pixel cover the
+// square evenly, so the temporal accumulation converges faster than with white
+// noise; the offsets keep nearby pixels apart. Fixed point: exact for any index.
+fn r2_sample(pixel: vec2<i32>, index: u32) -> vec2<f32> {
+    let offset_x = hash(u32(pixel.x) * 1973u + u32(pixel.y) * 9277u);
+    let offset_y = hash(offset_x ^ 0x5bd1e995u);
+    let x = offset_x + index * 3242174889u;
+    let y = offset_y + index * 2447445413u;
+    return vec2(f32(x >> 8u), f32(y >> 8u)) / 16777216.0;
 }
 
 // GGX sample of the normal (visible, approximated with the D distribution).
@@ -104,8 +133,8 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     var h = n;
     // Below 0.001 roughness, the exact mirror (R08-06).
     if roughness > 0.001 {
-        let seed = hash(u32(pixel.x) * 1973u + u32(pixel.y) * 9277u + params.counts.x * 26699u);
-        let u = vec2(f32(seed & 0xFFFFu), f32(seed >> 16u)) / 65536.0;
+        // A pixel is traced every fourth frame: frame / 4 is its own sample index.
+        let u = r2_sample(pixel, params.counts.x / 4u);
         h = sample_ggx(n, roughness, u * vec2(1.0, 0.7));
     }
     var dir = reflect(-v, h);
@@ -155,6 +184,24 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
 }
 
+// Weight of a ray traced at `traced` for the pixel at `p` with normal `n`:
+// rays of another surface (off the plane of the pixel, or facing elsewhere)
+// do not count, and farther ones count less.
+@if(PASS_RESOLVE)
+fn ray_weight(pixel: vec2<i32>, traced: vec2<i32>, p: vec3<f32>, n: vec3<f32>, linear_depth: f32) -> f32 {
+    let depth = textureLoad(depth_buffer, traced, 0);
+    if depth <= 0.0 {
+        return 0.0;
+    }
+    let q = world_position(traced, depth);
+    let nq = gbuffer_normal(textureLoad(gbuffer, traced, 0));
+    let d = vec2<f32>(traced - pixel);
+    let spatial = exp2(-dot(d, d) / 4.5);
+    let plane = dot(n, q - p) / linear_depth;
+    let facing = pow(saturate(dot(n, nq)), 8.0);
+    return spatial * facing * exp2(-PLANE_WEIGHT * plane * plane);
+}
+
 @if(PASS_RESOLVE)
 @compute @workgroup_size(8, 8, 1)
 fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -164,16 +211,23 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let pixel = vec2<i32>(id.xy);
     let depth = textureLoad(depth_buffer, pixel, 0);
-    let roughness = unpack4x8unorm(textureLoad(gbuffer, pixel, 0).x).a;
+    let g = textureLoad(gbuffer, pixel, 0);
+    let roughness = unpack4x8unorm(g.x).a;
     if depth <= 0.0 || roughness >= params.values.w {
         textureStore(history_out, pixel, vec4(0.0));
+        textureStore(frames_out, pixel, vec4(0.0));
         return;
     }
     let linear_depth = view.clip_from_view[3][2] / depth;
-    // Reconstruction: the valid rays of the nearby 2×2 block (R08-16, simplified).
+    let p = world_position(pixel, depth);
+    let n = gbuffer_normal(g);
+    // Reconstruction: the valid rays of the nearby 2×2 blocks on the same
+    // surface (R08-16, simplified). Also their mean and spread, for the clamp.
     let half = vec2<i32>(textureDimensions(rays_in));
     let center = pixel / 2;
+    let offset = vec2<i32>(traced_offset(params.counts.x));
     var sum = vec3(0.0);
+    var sum_sq = vec3(0.0);
     var weight = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -182,21 +236,58 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
             if ray.a < 0.0 {
                 continue;
             }
-            let w = select(0.25, 1.0, x == 0 && y == 0);
+            let traced = min(t * 2 + offset, vec2<i32>(size) - 1);
+            let w = ray_weight(pixel, traced, p, n, linear_depth) + 1e-5;
             sum += ray.rgb * w;
+            sum_sq += ray.rgb * ray.rgb * w;
             weight += w;
         }
     }
     let current = select(vec3(0.0), sum / weight, weight > 0.0);
-    // Temporal accumulation with reprojection (R08-19, without neighbourhood clamp).
+    let spread = sqrt(max(select(vec3(0.0), sum_sq / weight, weight > 0.0) - current * current, vec3(0.0)));
+
+    // Temporal accumulation with reprojection (R08-19): bilinear history,
+    // skipping texels of another surface; the new frame weighs 1 / frames.
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
-    let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
-    var result = current;
+    let motion = textureLoad(motion_vectors, pixel, 0).xy;
+    let previous_uv = uv - motion;
+    var history = vec3(0.0);
+    var history_frames = 0.0;
+    var total = 0.0;
     if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
-        let history = textureLoad(history_in, vec2<i32>(previous_uv * vec2<f32>(size)), 0);
-        if history.a > 0.0 && abs(history.a - linear_depth) < 0.1 * linear_depth {
-            result = mix(history.rgb, current, 0.25);
+        let f = previous_uv * vec2<f32>(size) - 0.5;
+        let base = vec2<i32>(floor(f));
+        let frac = f - floor(f);
+        for (var k = 0u; k < 4u; k++) {
+            let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
+            let t = base + o;
+            if any(t < vec2(0)) || any(t >= vec2<i32>(size)) {
+                continue;
+            }
+            let texel = textureLoad(history_in, t, 0);
+            if texel.a <= 0.0 || abs(texel.a - linear_depth) >= HISTORY_DEPTH_TOLERANCE * linear_depth {
+                continue;
+            }
+            let w = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1);
+            history += texel.rgb * w;
+            history_frames += textureLoad(frames_in, t, 0).r * w;
+            total += w;
         }
     }
+    var result = current;
+    var frames = 1.0;
+    if total > 0.05 && weight > 0.0 {
+        history /= total;
+        // Keep the history within the spread of this frame's rays: loose on a
+        // still view (steady, but a light that moves is followed), tight while
+        // the view moves, since the surface motion vectors do not follow a
+        // reflection.
+        let moved = length(motion * vec2<f32>(size));
+        let k = 2.0 + 2.0 * (1.0 - saturate(moved * 2.0));
+        history = clamp(history, current - k * spread, current + k * spread);
+        frames = min(history_frames / total + 1.0, max(params.temporal.x, 1.0));
+        result = mix(history, current, 1.0 / frames);
+    }
     textureStore(history_out, pixel, vec4(result, linear_depth));
+    textureStore(frames_out, pixel, vec4(frames, 0.0, 0.0, 0.0));
 }
