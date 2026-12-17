@@ -139,7 +139,7 @@ impl Plugin for FacetPlugin {
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
             .add_observer(render::depth_texture_binding)
-            .add_systems(Update, (replace_gltf_meshes, follow_visualization));
+            .add_systems(Update, (replace_gltf_meshes, follow_visualization, update_labels));
         register_visualizations(app);
         if std::env::args().any(|a| a == "--facet-deferred") {
             app.add_systems(Update, deferred_cameras);
@@ -311,7 +311,10 @@ fn deferred_cameras(mut commands: Commands, cameras: Query<Entity, (With<Camera3
 
 use oxide_protocol::visualization::Visualization;
 
-use crate::visualize::{ActiveVisualization, VisualizationRegistry};
+use super::asset::FacetMesh3d;
+use super::bulk::FacetInstances;
+use crate::settings::RenderInternal;
+use crate::visualize::{ActiveVisualization, VisualizationRegistry, VisualizeLabel, spawn_labels};
 
 const GROUP: &str = "Facet";
 
@@ -343,6 +346,32 @@ fn register_visualizations(app: &mut App) {
     }
 }
 
+/// What the Facet modes show when nothing in the level is drawn by Facet.
+pub(crate) const NOTHING_IN_FACET: &str = "Nothing in this level is drawn by Facet: nothing to show here.\nTurn on Virtual Geometry in the Import Settings of a model (the foliage of terrains always uses it).";
+
+/// The labels of the Facet modes: the name of the mode or, when nothing in
+/// the level is drawn by Facet, a notice in place of the normal picture.
+fn update_labels(
+    mut commands: Commands,
+    active: Option<Res<ActiveVisualization>>,
+    registry: Res<VisualizationRegistry>,
+    labels: Query<(Entity, &VisualizeLabel)>,
+    drawn: Query<(), (Or<(With<FacetMesh3d>, With<FacetInstances>)>, Without<RenderInternal>)>,
+    mut shown: Local<Option<(Visualization, bool)>>,
+) {
+    // Without VisualizePlugin (Facet alone) there are no labels.
+    let Some(active) = active else { return };
+    let current = active.0.filter(|id| FacetDebugView::ALL.into_iter().any(|view| view.visualization() == Some(*id)));
+    let key = current.map(|mode| (mode, drawn.is_empty()));
+    if *shown == key {
+        return;
+    }
+    *shown = key;
+    let title = current.and_then(|mode| registry.modes().iter().find(|info| info.id == mode)).map(|info| format!("{} / {}", info.group, info.label));
+    let notice = key.is_some_and(|(_, empty)| empty).then_some(NOTHING_IN_FACET);
+    spawn_labels(&mut commands, GROUP, &labels, title, &[], notice);
+}
+
 /// The visualizer chosen by the editor (or by `--oxide-view`) becomes the
 /// debug view of Facet. Only when it changes: `--facet-view` stays valid.
 fn follow_visualization(active: Option<Res<ActiveVisualization>>, mut view: ResMut<FacetDebugView>) {
@@ -357,5 +386,16 @@ fn follow_visualization(active: Option<Res<ActiveVisualization>>, mut view: ResM
         .unwrap_or_default();
     if *view != wanted {
         *view = wanted;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        IntoSystem::into_system(update_labels).initialize(&mut World::new());
+        IntoSystem::into_system(follow_visualization).initialize(&mut World::new());
     }
 }

@@ -904,7 +904,7 @@
             steps: 64,
           ),
           global_illumination: (
-            mode: Game,
+            mode: Patina,
             quality: High,
           ),
           depth_of_field: (
