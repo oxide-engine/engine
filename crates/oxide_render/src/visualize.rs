@@ -178,44 +178,70 @@ fn visualization_from_args(mut active: ResMut<ActiveVisualization>, registry: Re
     }
 }
 
-/// Exit after the screenshot: the saving happens a few frames after the request.
+/// Screenshots saved so far: the exit waits for all of them, which are written a
+/// few frames after the request.
 #[derive(Resource, Default)]
-struct ScreenshotSaved(std::sync::Arc<std::sync::atomic::AtomicBool>);
+struct ScreenshotSaved(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+/// What `--oxide-screenshot` asks for.
+struct ScreenshotRequest {
+    path: String,
+    delay: f32,
+    count: u32,
+    interval: f32,
+    taken: u32,
+    exit_after: bool,
+}
 
 /// `--oxide-screenshot <file.png>`: after `--oxide-screenshot-delay` seconds (5 by
-/// default) saves a screenshot of the window; with `--oxide-exit-after-screenshot`
-/// it closes as soon as the file is written. It is used to check the visualizers without the editor.
+/// default) saves a screenshot of the window; with `--oxide-screenshot-count <n>`
+/// it saves `n` frames as `<file>-0.png`, `<file>-1.png`…, consecutive or
+/// `--oxide-screenshot-interval <seconds>` apart (to measure what changes over
+/// time); with `--oxide-exit-after-screenshot` it
+/// closes as soon as the files are written. It is used to check the visualizers without the editor.
 fn screenshot_from_args(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut state: Local<Option<(String, f32, bool, bool)>>,
+    mut state: Local<Option<Option<ScreenshotRequest>>>,
     mut exit: MessageWriter<AppExit>,
     saved: Local<ScreenshotSaved>,
 ) {
     use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
     use std::sync::atomic::Ordering;
-    if state.is_none() {
+    let request = state.get_or_insert_with(|| {
         let args: Vec<String> = std::env::args().collect();
         let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
-        let Some(path) = value("--oxide-screenshot") else {
-            *state = Some((String::new(), 0.0, true, false));
-            return;
+        let path = value("--oxide-screenshot")?;
+        Some(ScreenshotRequest {
+            path,
+            delay: value("--oxide-screenshot-delay").and_then(|v| v.parse().ok()).unwrap_or(5.0),
+            count: value("--oxide-screenshot-count").and_then(|v| v.parse().ok()).unwrap_or(1).max(1),
+            interval: value("--oxide-screenshot-interval").and_then(|v| v.parse().ok()).unwrap_or(0.0),
+            taken: 0,
+            exit_after: args.iter().any(|a| a == "--oxide-exit-after-screenshot"),
+        })
+    });
+    let Some(request) = request else { return };
+    if request.taken < request.count && time.elapsed_secs() >= request.delay + request.taken as f32 * request.interval {
+        let path = if request.count == 1 {
+            request.path.clone()
+        } else {
+            let file = std::path::Path::new(&request.path);
+            let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("screenshot");
+            let extension = file.extension().and_then(|s| s.to_str()).unwrap_or("png");
+            file.with_file_name(format!("{stem}-{}.{extension}", request.taken)).to_string_lossy().into_owned()
         };
-        let delay = value("--oxide-screenshot-delay").and_then(|v| v.parse().ok()).unwrap_or(5.0);
-        let exit_after = args.iter().any(|a| a == "--oxide-exit-after-screenshot");
-        *state = Some((path, delay, false, exit_after));
-    }
-    let Some((path, delay, done, exit_after)) = state.as_mut() else { return };
-    if !*done && time.elapsed_secs() >= *delay {
-        *done = true;
+        request.taken += 1;
         info!("screenshot in {path}");
         let flag = saved.0.clone();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.clone()))
-            .observe(move |_: On<ScreenshotCaptured>| flag.store(true, Ordering::Release));
+            .observe(save_to_disk(path))
+            .observe(move |_: On<ScreenshotCaptured>| {
+                flag.fetch_add(1, Ordering::AcqRel);
+            });
     }
-    if *exit_after && saved.0.load(Ordering::Acquire) {
+    if request.exit_after && saved.0.load(Ordering::Acquire) >= request.count {
         exit.write(AppExit::Success);
     }
 }
