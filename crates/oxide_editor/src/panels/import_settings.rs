@@ -291,7 +291,7 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         .children(offset.map(|offset| row(tr("Pivot offset"), offset)))
         .children(split.map(|split| row(tr("Objects"), split)))
         .child(row(tr("Virtual geometry"), virtual_geometry))
-        .children(foliage.map(|foliage| row(tr("Fab foliage"), foliage)))
+        .children(foliage.map(|foliage| row(tr("Foliage"), foliage)))
         .child(
             div()
                 .px_3()
