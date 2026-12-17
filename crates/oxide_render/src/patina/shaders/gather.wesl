@@ -1,6 +1,7 @@
 // Final gather with screen probes (ch. 07), simplified version: one probe per
-// 16×16 pixel tile, 8×8 rays per probe, SH L1 for the irradiance,
-// per-pixel interpolation with plane weights and temporal accumulation.
+// 16×16 pixel tile, 8×8 rays per probe, SH L1 for the irradiance, a spatial
+// filter between neighbouring probes, per-pixel interpolation with plane
+// weights and temporal accumulation.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -18,7 +19,7 @@ struct GatherParams {
     // x, y: probes per axis; z: frame; w: hardware ray tracing (0 no, 1 yes,
     // 2 right half of the screen only, for `rt_compare`).
     size: vec4<u32>,
-    // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: weight of the new frame.
+    // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: max frames accumulated.
     values: vec4<f32>,
     // Sky radiance (linear).
     // w: maximum radiance of a ray (not pre-exposed).
@@ -43,9 +44,25 @@ struct Probe {
 @group(0) @binding(7) var probe_radiance: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var history_in: texture_2d<f32>;
 @group(0) @binding(9) var history_out: texture_storage_2d<rgba16float, write>;
+// Destination of a spatial filter pass (same layout as `probe_sh`).
+@group(0) @binding(10) var<storage, read_write> probe_sh_out: array<vec4<f32>>;
+// Frames accumulated in the history, per pixel.
+@group(0) @binding(11) var frames_in: texture_2d<f32>;
+@group(0) @binding(12) var frames_out: texture_storage_2d<r32float, write>;
 
 const PI: f32 = 3.14159265;
 const TILE: u32 = 16u;
+// Weight of the distance from a probe's plane, relative to its depth (R07-04).
+const PLANE_WEIGHT: f32 = 10000.0;
+// Relative depth change past which the history belongs to another surface (R07-16).
+const HISTORY_DEPTH_TOLERANCE: f32 = 0.1;
+
+// Weight of a point at `position` seen from a probe at `origin` with normal
+// `normal` and linear depth `depth`: 1 on the probe's plane, falling fast off it.
+fn plane_weight(origin: vec3<f32>, normal: vec3<f32>, depth: f32, position: vec3<f32>) -> f32 {
+    let relative = abs(dot(position - origin, normal)) / depth;
+    return exp2(-PLANE_WEIGHT * relative * relative);
+}
 
 fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     let f = v * 2.0 - 1.0;
@@ -229,6 +246,50 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     }
 }
 
+// Spatial filter between screen probes (R07-10): one 3×3 pass from `probe_sh`
+// into `probe_sh_out`. A neighbour counts if it lies on the plane of this probe
+// and faces the same way, so light does not leak across depth edges or around
+// corners. Several passes widen the filter.
+@compute @workgroup_size(8, 8, 1)
+fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
+    if any(id.xy >= params.size.xy) {
+        return;
+    }
+    let index = id.y * params.size.x + id.x;
+    let center = probes[index];
+    var r = probe_sh[index * 3u];
+    var g = probe_sh[index * 3u + 1u];
+    var b = probe_sh[index * 3u + 2u];
+    if center.position.w > 0.0 {
+        var total = 1.0;
+        for (var k = 0u; k < 9u; k++) {
+            let offset = vec2<i32>(i32(k % 3u) - 1, i32(k / 3u) - 1);
+            let t = vec2<i32>(id.xy) + offset;
+            if k == 4u || any(t < vec2(0)) || any(t >= vec2<i32>(params.size.xy)) {
+                continue;
+            }
+            let neighbor_index = u32(t.y) * params.size.x + u32(t.x);
+            let neighbor = probes[neighbor_index];
+            if neighbor.position.w <= 0.0 {
+                continue;
+            }
+            let facing = smoothstep(0.8, 0.95, dot(center.normal.xyz, neighbor.normal.xyz));
+            let weight = facing
+                * plane_weight(center.position.xyz, center.normal.xyz, center.position.w, neighbor.position.xyz);
+            r += probe_sh[neighbor_index * 3u] * weight;
+            g += probe_sh[neighbor_index * 3u + 1u] * weight;
+            b += probe_sh[neighbor_index * 3u + 2u] * weight;
+            total += weight;
+        }
+        r /= total;
+        g /= total;
+        b /= total;
+    }
+    probe_sh_out[index * 3u] = r;
+    probe_sh_out[index * 3u + 1u] = g;
+    probe_sh_out[index * 3u + 2u] = b;
+}
+
 // Irradiance from SH L1 for a normal (convolution with the cosine: π and 2π/3).
 fn sh_irradiance(probe: u32, n: vec3<f32>) -> vec3<f32> {
     let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
@@ -246,6 +307,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     let depth = textureLoad(depth_buffer, pixel, 0);
     if depth <= 0.0 {
         textureStore(history_out, pixel, vec4(0.0));
+        textureStore(frames_out, pixel, vec4(0.0));
         return;
     }
     let p = world_position(pixel, depth);
@@ -269,8 +331,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let bilinear = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) + 1e-4;
-        let plane_distance = abs(dot(probe.position.xyz - p, n));
-        let plane = exp2(-10000.0 * (plane_distance / linear_depth) * (plane_distance / linear_depth));
+        let plane = plane_weight(p, n, linear_depth, probe.position.xyz);
         let e = sh_irradiance(index, n);
         irradiance += e * bilinear * plane;
         total += bilinear * plane;
@@ -286,20 +347,48 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     accumulate(id.xy, size, irradiance, linear_depth);
 }
 
-// Temporal accumulation with reprojection from the motion vectors (R07-16), rejecting
-// the history when the depth does not match (disocclusion).
+// Temporal accumulation with reprojection from the motion vectors (R07-16).
+// The history is read bilinearly from the four texels around the previous
+// position, skipping those whose depth does not match (disocclusion). The new
+// frame weighs 1 / frames: a pixel with no history takes the new value, one
+// with a steady history averages over up to `params.values.w` frames.
 fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_depth: f32) {
     let pixel = vec2<i32>(id);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
     let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
-    var result = irradiance;
+    var history = vec3(0.0);
+    var history_frames = 0.0;
+    var total = 0.0;
     if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
-        let history = textureLoad(history_in, vec2<i32>(previous_uv * vec2<f32>(size)), 0);
-        if history.a > 0.0 && abs(history.a - linear_depth) < 0.1 * linear_depth {
-            result = mix(history.rgb, irradiance, params.values.w);
+        let f = previous_uv * vec2<f32>(size) - 0.5;
+        let base = vec2<i32>(floor(f));
+        let frac = f - floor(f);
+        for (var k = 0u; k < 4u; k++) {
+            let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
+            let t = base + o;
+            if any(t < vec2(0)) || any(t >= vec2<i32>(size)) {
+                continue;
+            }
+            let texel = textureLoad(history_in, t, 0);
+            if texel.a <= 0.0 || abs(texel.a - linear_depth) >= HISTORY_DEPTH_TOLERANCE * linear_depth {
+                continue;
+            }
+            let weight = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1);
+            history += texel.rgb * weight;
+            history_frames += textureLoad(frames_in, t, 0).r * weight;
+            total += weight;
         }
     }
+    var result = irradiance;
+    var frames = 1.0;
+    // Below this the valid texels are slivers at the edge of a disocclusion.
+    if total > 0.05 {
+        history /= total;
+        frames = min(history_frames / total + 1.0, max(params.values.w, 1.0));
+        result = mix(history, irradiance, 1.0 / frames);
+    }
     textureStore(history_out, pixel, vec4(result, linear_depth));
+    textureStore(frames_out, pixel, vec4(frames, 0.0, 0.0, 0.0));
 }
 
 // Gather as an irradiance field (Low quality, R09-18…21): no rays per pixel or
@@ -314,6 +403,7 @@ fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
     let depth = textureLoad(depth_buffer, pixel, 0);
     if depth <= 0.0 {
         textureStore(history_out, pixel, vec4(0.0));
+        textureStore(frames_out, pixel, vec4(0.0));
         return;
     }
     let p = world_position(pixel, depth);
