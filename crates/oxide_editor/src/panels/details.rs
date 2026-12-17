@@ -15,12 +15,13 @@ use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
 use crate::number_box::{self, DragSpec, Gauge, NumberLook, SCRUB_THRESHOLD};
+use crate::material::picker::{ColorPicker, PickerEvent};
 use crate::reflect::{self, Field, FieldKind, Schema};
 use crate::session::Session;
 use crate::ui;
 use crate::undo::Edit;
 use gpui::{
-    AnyElement, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle,
+    AnyElement, Context, DispatchPhase, Entity, FocusHandle, Focusable as _, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
     SharedString, Subscription, Window, WindowId, canvas, div, prelude::*, px, rgb, rgba,
 };
 use gpui_component::Sizable as _;
@@ -45,7 +46,9 @@ enum Slot {
     Text,
     /// The name of the entity (`Name` component, replaced as a whole).
     Name,
-    VectorAxis(usize, Vec<f64>),
+    /// One axis of a vector; with `proportional` (the scale lock) the
+    /// other axes follow in proportion.
+    VectorAxis { axis: usize, values: Vec<f64>, proportional: bool },
     /// One angle (degrees) of a rotation: the quaternion is rewritten. `true` for
     /// entities that look along their -Z (see [`reflect::quat_to_euler_deg`]).
     Euler(usize, [f64; 3], bool),
@@ -58,6 +61,8 @@ enum Slot {
     ScriptText(String),
     /// One axis of a `vec3` setting of a Tarsia script.
     ScriptVector(String, usize, [f64; 3]),
+    /// One channel (linear RGBA) of a `color` setting of a Tarsia script.
+    ScriptColor(String, usize, [f64; 4]),
 }
 
 /// The link between a box and the field it edits, updated at every draw.
@@ -105,6 +110,34 @@ pub struct DetailsPanel {
     fold_top_groups: bool,
     /// The fields of the entity driven by Live patches, with their values.
     live: live::LiveBindings,
+    /// The default values of the components drawn, by component and field
+    /// path: rows that differ get Reset to Default.
+    defaults: HashMap<String, HashMap<String, Value>>,
+    /// The open colour picker.
+    picker: Option<ColorEdit>,
+}
+
+/// A colour of Details being edited in the colour picker.
+struct ColorEdit {
+    picker: Entity<ColorPicker>,
+    at: Point<Pixels>,
+    target: ColorTarget,
+    /// The value written last (the one shown).
+    last: Value,
+    /// The value when the current drag began: one undo step per drag.
+    before: Value,
+    _subscription: Subscription,
+}
+
+/// What the picker writes.
+#[derive(Clone)]
+pub(super) struct ColorTarget {
+    entity: u64,
+    component: String,
+    path: String,
+    label: String,
+    /// A setting of a Tarsia script: the value is the override list.
+    script: Option<String>,
 }
 
 /// From how many groups up a component shows them closed, like the categories of Unreal.
@@ -162,6 +195,8 @@ impl DetailsPanel {
             pending_search: None,
             fold_top_groups: false,
             live: live::LiveBindings::default(),
+            defaults: HashMap::new(),
+            picker: None,
         }
     }
 
@@ -475,12 +510,14 @@ impl DetailsPanel {
                     .into_any_element()
             }
             FieldKind::Vector { values, labels } => {
+                // The scale of a Transform can be locked: the axes change together.
+                let proportional = is_scale(component, &field.path) && crate::settings::Settings::global(cx).scale_locked;
                 // If there is not enough space to read all the numbers, they wrap.
                 let mut row = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in values.iter().enumerate() {
                     let input = self.input(
                         &key(&axis.to_string()),
-                        binding(Slot::VectorAxis(axis, values.clone()), format_float(*value)),
+                        binding(Slot::VectorAxis { axis, values: values.clone(), proportional }, format_float(*value)),
                         window,
                         cx,
                     );
@@ -537,12 +574,31 @@ impl DetailsPanel {
                     let field = self.number_field(key(name), &input, Some((letter, rgb(color).into())), cx);
                     column = column.child(div().flex().child(field));
                 }
+                let target = ColorTarget {
+                    entity,
+                    component: component.to_owned(),
+                    path: field.path.clone(),
+                    label: format!("{} › {}", short(component), if field.label.is_empty() { "value" } else { &field.label }),
+                    script: None,
+                };
+                let (open, raw) = (target.clone(), field.raw.clone());
+                let editable = reflect::color_linear(&field.raw).is_some();
                 div()
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
                     .gap(px(6.))
-                    .child(crate::material::fields::color_swatch(SharedString::from(key("swatch")), swatch).cursor_default())
+                    .child(
+                        crate::material::fields::color_swatch(SharedString::from(key("swatch")), swatch)
+                            .when(!editable, |swatch| swatch.cursor_default())
+                            .when(editable, |swatch| {
+                                swatch.tooltip(ui::tooltip(tr("Choose a color (or double click the row)"))).on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                                    if let Some(rgba) = reflect::color_linear(&raw) {
+                                        this.open_picker(open.clone(), raw.clone(), rgba, event.position(), Some(window), cx);
+                                    }
+                                }))
+                            }),
+                    )
                     .child(column)
                     .into_any_element()
             }
@@ -600,9 +656,164 @@ impl DetailsPanel {
             }
         };
 
-        ui::property_row(row_label(if label.is_empty() { &value_label } else { &label }, depth), editor).into_any_element()
+        // Reset to Default: the arrow appears when the value differs from the
+        // component's default (the name of an entity has none worth going back to).
+        let resettable = !matches!(field.kind, FieldKind::ReadOnly(_)) && component != brp::NAME;
+        let default = self.defaults.get(component).and_then(|defaults| defaults.get(&field.path)).filter(|default| !reflect::same_value(default, &field.raw)).cloned();
+        let reset = default.filter(|_| resettable).map(|default| reset_button(SharedString::from(key("reset")), tr("Reset to Default")).on_click(writes(entity, component, field, default, cx)));
+        let editor = div().flex().flex_1().min_w(px(0.)).items_center().gap_1().child(div().flex().flex_1().min_w(px(0.)).items_center().child(editor)).child(div().w(px(20.)).flex_none().children(reset));
+        let name: AnyElement = if is_scale(component, &field.path) && matches!(field.kind, FieldKind::Vector { .. }) {
+            // The scale lock sits next to the name, as in Unreal.
+            let locked = crate::settings::Settings::global(cx).scale_locked;
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().child(ui::pretty_name(&label)))
+                .child(
+                    row_button(SharedString::from(key("lock")), if locked { "scale-lock" } else { "scale-unlock" }, if locked { tr("Unlock the scale: each axis changes alone") } else { tr("Lock the scale: changing one axis scales the others in proportion") })
+                        .when(locked, |button| button.bg(rgb(0x3d3d3d)))
+                        .on_click(|_, _, cx| toggle_scale_lock(cx)),
+                )
+                .into_any_element()
+        } else {
+            div().child(ui::pretty_name(if label.is_empty() { &value_label } else { &label })).into_any_element()
+        };
+        // A double click on the name of a colour row opens the picker too (the
+        // channel fields keep their own clicks).
+        let name: AnyElement = match (&field.kind, reflect::color_linear(&field.raw)) {
+            (FieldKind::Color { .. }, Some(_)) => {
+                let target = ColorTarget { entity, component: component.to_owned(), path: field.path.clone(), label: format!("{} › {}", short(component), label), script: None };
+                let raw = field.raw.clone();
+                div()
+                    .id(SharedString::from(key("color-name")))
+                    .size_full()
+                    .child(name)
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        if event.click_count() >= 2
+                            && let Some(rgba) = reflect::color_linear(&raw)
+                        {
+                            this.open_picker(target.clone(), raw.clone(), rgba, event.position(), Some(window), cx);
+                        }
+                    }))
+                    .into_any_element()
+            }
+            _ => name,
+        };
+        ui::property_row(ui::property_label(name, depth), editor).into_any_element()
+    }
+
+    /// Opens the colour picker on a colour of Details; each drag in it is one
+    /// undo step.
+    pub(super) fn open_picker(&mut self, target: ColorTarget, raw: Value, rgba: [f32; 4], at: Point<Pixels>, window: Option<&mut Window>, cx: &mut Context<Self>) -> Entity<ColorPicker> {
+        let picker = cx.new(|cx| ColorPicker::new(rgba, true, cx));
+        if let Some(window) = window {
+            picker.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        let subscription = cx.subscribe(&picker, |this, _, event: &PickerEvent, cx| {
+            let Some(edit) = this.picker.as_mut() else { return };
+            match event {
+                PickerEvent::Begin => edit.before = edit.last.clone(),
+                PickerEvent::Change(rgba) => {
+                    let after = written_color(&edit.target, &edit.last, *rgba);
+                    edit.last = after.clone();
+                    let target = edit.target.clone();
+                    Session::global(cx).update(cx, |session, cx| session.preview_field(target.entity, target.component, target.path, after, cx));
+                }
+                PickerEvent::End => {
+                    if !reflect::same_value(&edit.before, &edit.last) {
+                        let change = Edit {
+                            label: edit.target.label.clone(),
+                            entity: edit.target.entity,
+                            component: edit.target.component.clone(),
+                            path: edit.target.path.clone(),
+                            before: edit.before.clone(),
+                            after: edit.last.clone(),
+                        };
+                        edit.before = edit.last.clone();
+                        Session::global(cx).update(cx, |session, cx| session.edit_field(change, cx));
+                    }
+                }
+                PickerEvent::Close => this.picker = None,
+            }
+            cx.notify();
+        });
+        self.picker = Some(ColorEdit { picker: picker.clone(), at, target, last: raw.clone(), before: raw, _subscription: subscription });
+        cx.notify();
+        picker
+    }
+
+    /// Opens the colour picker on a reflected colour field of the selected
+    /// entity (control API); `None` closes it.
+    pub fn control_picker(target: Option<(u64, String, String)>, at: Point<Pixels>, eyedropper: bool, cx: &mut gpui::App) -> anyhow::Result<serde_json::Value> {
+        let details = cx.global::<super::Panels>().details.clone();
+        let Some((entity, component, path)) = target else {
+            details.update(cx, |details, cx| {
+                details.picker = None;
+                cx.notify();
+            });
+            return Ok(json!({ "open": false }));
+        };
+        let raw = Session::global(cx)
+            .read(cx)
+            .details
+            .as_ref()
+            .filter(|details| details.entity == entity)
+            .and_then(|details| details.components.values.iter().find(|(name, _)| *name == component).map(|(_, value)| value.clone()))
+            .ok_or_else(|| anyhow::anyhow!("select the entity first: its components are not in Details"))?;
+        let schema = Session::global(cx).read(cx).schema.clone();
+        let mut by_path = HashMap::new();
+        reflect::values_by_path(&reflect::build_field(&schema, Some(&component), "", "", &raw), &mut by_path);
+        let value = by_path.remove(&path).ok_or_else(|| anyhow::anyhow!("{component} has no field {path}"))?;
+        let rgba = reflect::color_linear(&value).ok_or_else(|| anyhow::anyhow!("{path} is not an RGB colour"))?;
+        let label = format!("{} › {}", short(&component), path.trim_start_matches('.'));
+        let picker = details.update(cx, |details, cx| {
+            details.open_picker(ColorTarget { entity, component, path, label, script: None }, value, rgba, at, None, cx)
+        });
+        if eyedropper {
+            picker.update(cx, |picker, cx| picker.start_eyedropper(cx));
+        }
+        cx.refresh_windows();
+        Ok(json!({ "open": true, "color": rgba, "eyedropper": eyedropper }))
     }
 }
+
+/// The value to write for the colour `rgba` picked.
+fn written_color(target: &ColorTarget, like: &Value, rgba: [f32; 4]) -> Value {
+    match &target.script {
+        None => reflect::color_with_linear(like, rgba),
+        Some(name) => script::with_override(like, name, Some(script::color_text(rgba.map(f64::from)))),
+    }
+}
+
+/// The scale of a Transform: it has the lock.
+fn is_scale(component: &str, path: &str) -> bool {
+    component == brp::TRANSFORM && path == ".scale"
+}
+
+/// Turns the scale lock on or off (a preference).
+pub fn toggle_scale_lock(cx: &mut gpui::App) {
+    crate::settings::update(cx, |settings| settings.scale_locked = !settings.scale_locked);
+}
+
+/// The Reset to Default arrow, yellow as in Unreal.
+pub(crate) fn reset_button(id: SharedString, hint: SharedString) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .size(px(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .hover(|this| this.bg(rgb(0x3d3d3d)))
+        .child(crate::icons::icon("reset-default", RESET_COLOR, 12.))
+        .tooltip(ui::tooltip(hint))
+}
+
+/// The colour of the Reset to Default arrow.
+pub(crate) const RESET_COLOR: u32 = 0xe0a526;
 
 /// The elements of a list shown: beyond that, only how many there are is read.
 const LIST_SHOWN: usize = 64;
@@ -719,10 +930,11 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
             let text = values.iter().map(|value| script::number_text(*value, false)).collect::<Vec<_>>().join(", ");
             Some(script::with_override(&binding.raw, name, Some(text)))
         }
-        Slot::VectorAxis(axis, values) => {
-            let mut values = values.clone();
-            values[*axis] = v;
-            Some(json!(values))
+        Slot::VectorAxis { axis, values, proportional } => Some(json!(vector_with_axis(values, *axis, v, *proportional))),
+        Slot::ScriptColor(name, channel, values) => {
+            let mut values = *values;
+            values[*channel] = v;
+            Some(script::with_override(&binding.raw, name, Some(script::color_text(values))))
         }
         Slot::Euler(axis, euler, looker) => {
             let mut euler = *euler;
@@ -734,13 +946,31 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
     }
 }
 
+/// A vector with one axis changed. `proportional` (the scale lock): the
+/// other axes keep their ratio to it, as in Unreal.
+fn vector_with_axis(values: &[f64], axis: usize, value: f64, proportional: bool) -> Vec<f64> {
+    let mut out = values.to_vec();
+    let old = values[axis];
+    if !proportional {
+        out[axis] = value;
+    } else if old.abs() > 1e-9 {
+        let ratio = value / old;
+        out.iter_mut().for_each(|other| *other *= ratio);
+        out[axis] = value;
+    } else {
+        // From zero there is no ratio: every axis takes the value.
+        out.iter_mut().for_each(|other| *other = value);
+    }
+    out
+}
+
 /// By how much the value changes per dragged pixel: degrees for rotations,
 /// thousandths for color channels, for the rest in proportion to the value
 /// (0.01 around 1, 0.1 around 10, 1 around 100).
 fn scrub_step(slot: &Slot, start: f64) -> f64 {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => 0.5,
-        Slot::ColorChannel(_) => 0.005,
+        Slot::ColorChannel(_) | Slot::ScriptColor(..) => 0.005,
         Slot::Int | Slot::ScriptNumber { integer: true, .. } => 0.25,
         _ => number_box::free_step(start),
     }
@@ -754,7 +984,7 @@ fn gauge(slot: &Slot) -> Gauge {
         // The color channels: the bar goes from 0 to 1 (beyond, HDR, it is typed);
         // the hue of the HSL/HSV spaces in degrees.
         Slot::ColorChannel(channel) if channel == "hue" => Gauge::bar(Some(0.), Some(360.), 1.),
-        Slot::ColorChannel(_) => Gauge::bar(Some(0.), Some(1.), 1.),
+        Slot::ColorChannel(_) | Slot::ScriptColor(..) => Gauge::bar(Some(0.), Some(1.), 1.),
         _ => Gauge::None,
     }
 }
@@ -763,7 +993,7 @@ fn gauge(slot: &Slot) -> Gauge {
 fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
     match slot {
         Slot::Radians(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => (Some(*min), Some(*max)),
-        Slot::ColorChannel(_) => (Some(0.), None),
+        Slot::ColorChannel(_) | Slot::ScriptColor(..) => (Some(0.), None),
         _ => (None, None),
     }
 }
@@ -907,6 +1137,7 @@ impl Render for DetailsPanel {
         if self.entity != selected {
             self.entity = selected;
             self.inputs.clear();
+            self.picker = None;
         }
         self.bindings.clear();
 
@@ -925,6 +1156,16 @@ impl Render for DetailsPanel {
                 body = body.child(empty_message(tr("Reading components…")));
             }
             (Some(entity), Some(components)) => {
+                // The default of every component, field by field: Reset to Default.
+                self.defaults = components
+                    .defaults
+                    .iter()
+                    .map(|(name, value)| {
+                        let mut by_path = HashMap::new();
+                        reflect::values_by_path(&reflect::build_field(&schema, Some(name), "", "", value), &mut by_path);
+                        (name.clone(), by_path)
+                    })
+                    .collect();
                 let mut values = components.values;
                 // Name and Transform first, as in Unreal; then in alphabetical order.
                 let rank = |name: &str| match name {
@@ -1081,6 +1322,7 @@ impl Render for DetailsPanel {
             .child(
                 ui::scroll_column("details-scroll", &self.scroll, |this| this.child(body.pr(px(10.)))),
             )
+            .children(self.picker.as_ref().map(|edit| crate::material::editor::picker_overlay(edit.picker.clone(), edit.at)))
             // During a drag the mouse is followed over the whole window.
             // Always listening: in a quick click the release arrives before the
             // draw that follows the press.
@@ -1486,6 +1728,14 @@ fn empty_message(text: SharedString) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn locked_scale_changes_every_axis_in_proportion() {
+        assert_eq!(vector_with_axis(&[1., 2., 4.], 1, 3., false), vec![1., 3., 4.]);
+        assert_eq!(vector_with_axis(&[1., 2., 4.], 1, 4., true), vec![2., 4., 8.]);
+        // From zero there is no ratio: every axis takes the value.
+        assert_eq!(vector_with_axis(&[0., 2., 4.], 0, 3., true), vec![3., 3., 3.]);
+    }
 
     #[test]
     fn meshes_get_the_material_row() {

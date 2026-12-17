@@ -5,7 +5,8 @@
 //! entity of the selection. The handles are hit in screen space;
 //! dragging them modifies the `Transform`s of the whole selection: same
 //! translation, rotation around the pivot (the main entity), same
-//! relative scale. At the end of the drag the changes end up in
+//! relative scale. In scale mode the cube at the centre scales all three
+//! axes together (uniform scale), as in Unreal. At the end of the drag the changes end up in
 //! [`EditorState::pending_edits`], from where the editor reads them and records them for
 //! undo.
 
@@ -26,6 +27,10 @@ pub struct GridGizmos;
 const HANDLE_TOLERANCE: f32 = 9.0;
 /// Gizmo size relative to the distance from the camera: it stays constant on screen.
 const SCREEN_SIZE: f32 = 0.16;
+/// The handle at the centre of the scale gizmo: all three axes at once.
+const UNIFORM: usize = 3;
+/// Pixels of mouse travel (right or up) that double the uniform scale.
+const UNIFORM_DRAG_PIXELS: f32 = 120.0;
 /// Half the number of grid cells per side.
 const GRID_HALF_CELLS: u32 = 20;
 
@@ -53,8 +58,8 @@ struct ActiveDrag {
     mode: GizmoMode,
     /// The main one first: it gives the pivot and the axes.
     held: Vec<Held>,
-    /// Parameter along the axis (translation, scale) or screen angle (rotation)
-    /// at the moment of the grab.
+    /// Parameter along the axis (translation, scale), screen angle (rotation)
+    /// or screen travel (uniform scale) at the moment of the grab.
     start_param: f32,
 }
 
@@ -111,7 +116,25 @@ impl Frame {
 }
 
 fn color(axis: usize, highlighted: bool) -> Color {
-    if highlighted { ACTIVE_COLOR } else { AXIS_COLORS[axis] }
+    match (highlighted, AXIS_COLORS.get(axis)) {
+        (true, _) => ACTIVE_COLOR,
+        (false, Some(color)) => *color,
+        // The uniform handle.
+        (false, None) => Color::srgb(0.85, 0.85, 0.85),
+    }
+}
+
+/// Where the cursor is along the screen diagonal of the uniform scale:
+/// right and up grow, left and down shrink.
+fn uniform_param(cursor: Vec2) -> f32 {
+    cursor.x - cursor.y
+}
+
+/// The factor of a uniform scale drag, from the screen travel.
+fn uniform_ratio(start_param: f32, param: f32) -> f32 {
+    let travel = (param - start_param) / UNIFORM_DRAG_PIXELS;
+    // Doubling to the right, halving to the left, never through zero.
+    2f32.powf(travel).max(0.01)
 }
 
 /// Rounds `value` to the nearest multiple of `step`, if there is a step.
@@ -168,6 +191,13 @@ pub fn draw(
                 );
             }
         }
+    }
+    if state.gizmo_mode == GizmoMode::Scale {
+        let (_, rotation, _) = global.to_scale_rotation_translation();
+        gizmos.cube(
+            Transform::from_translation(frame.origin).with_rotation(rotation).with_scale(Vec3::splat(frame.size * 0.16)),
+            color(UNIFORM, highlighted == Some(UNIFORM)),
+        );
     }
 }
 
@@ -279,6 +309,7 @@ pub fn interact(
     {
         let start_param = match state.gizmo_mode {
             GizmoMode::Rotate => screen_angle(&frame, cursor, camera, camera_transform),
+            GizmoMode::Scale if axis == UNIFORM => Some(uniform_param(cursor)),
             _ => axis_param(&frame, axis, cursor, camera, camera_transform),
         };
         // The main one first, then the other selected ones.
@@ -311,6 +342,14 @@ fn hit_test(
     camera_transform: &GlobalTransform,
 ) -> Option<usize> {
     let project = |point: Vec3| camera.world_to_viewport(camera_transform, point).ok();
+    // The centre cube of the scale gizmo wins over the axes that start there.
+    if mode == GizmoMode::Scale
+        && let Some(centre) = project(frame.origin)
+        && let Some(edge) = project(frame.origin + frame.axes[0] * frame.size * 0.08).or(Some(centre))
+        && cursor.distance(centre) < (edge.distance(centre)).max(HANDLE_TOLERANCE)
+    {
+        return Some(UNIFORM);
+    }
     let mut best: Option<(usize, f32)> = None;
     for (axis, direction) in frame.axes.iter().enumerate() {
         let distance = match mode {
@@ -391,6 +430,11 @@ fn apply_drag(
     let mut transform = held.start;
     let primary = &active.held[0];
     let frame = Frame::new(active.mode, &primary.start_global, camera_transform);
+    if active.mode == GizmoMode::Scale && active.axis == UNIFORM {
+        let ratio = uniform_ratio(active.start_param, uniform_param(cursor));
+        transform.scale = (held.start.scale * ratio).map(|axis| snap_to(axis, snap.scale).max(0.001));
+        return transform;
+    }
     let direction = frame.axes[active.axis];
     let parent_affine = parent_global.map(|parent| parent.affine().inverse());
     let (_, parent_rotation, _) = parent_global
@@ -460,6 +504,16 @@ mod tests {
     fn segment_distance() {
         assert!((distance_to_segment(Vec2::new(1.0, 1.0), Vec2::ZERO, Vec2::new(2.0, 0.0)) - 1.0).abs() < 1e-6);
         assert!((distance_to_segment(Vec2::new(3.0, 0.0), Vec2::ZERO, Vec2::new(2.0, 0.0)) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn uniform_scale_follows_the_mouse() {
+        let start = uniform_param(Vec2::new(100.0, 100.0));
+        assert_eq!(uniform_ratio(start, start), 1.0);
+        // Right (or up) by the doubling distance doubles, left halves.
+        assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0 + UNIFORM_DRAG_PIXELS, 100.0))) - 2.0).abs() < 1e-5);
+        assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0, 100.0 + UNIFORM_DRAG_PIXELS))) - 0.5).abs() < 1e-5);
+        assert!(uniform_ratio(start, start - 10_000.0) > 0.0);
     }
 
     #[test]

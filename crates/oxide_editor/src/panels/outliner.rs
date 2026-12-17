@@ -80,9 +80,23 @@ pub struct OutlinerPanel {
     /// Rename of a folder requested but not started yet.
     folder_rename_request: Option<String>,
     scroll: ScrollHandle,
-    /// An entity to bring into view and blink, with the serial of the
-    /// request; `bool`: still to scroll to.
-    reveal: Option<(u64, u64, bool)>,
+    /// An entity to bring into view (and blink, for "show in Outliner").
+    reveal: Option<Reveal>,
+    /// The primary selected entity the Outliner last followed: when the
+    /// selection changes elsewhere (the viewport), the row comes into view.
+    followed: Option<u64>,
+}
+
+/// An entity the Outliner brings into view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reveal {
+    entity: u64,
+    /// Changes at every request, so a new blink starts.
+    serial: u64,
+    /// Still to scroll to.
+    scroll: bool,
+    /// The row blinks (explicit "show in Outliner" only).
+    flash: bool,
 }
 
 /// A row of the tree, already in display order.
@@ -306,7 +320,11 @@ pub fn click_selection(current: &[u64], rows: &[u64], clicked: u64, anchor: Opti
 impl OutlinerPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        cx.observe(&session, |this, session, cx| {
+            this.follow_selection(session.read(cx));
+            cx.notify();
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             collapsed: HashSet::new(),
@@ -321,7 +339,55 @@ impl OutlinerPanel {
             folder_rename_request: None,
             scroll: ScrollHandle::new(),
             reveal: None,
+            followed: None,
         }
+    }
+
+    /// Opens the parents and the folders of `entity`, so its row is in the tree.
+    fn expand_to(&mut self, entity: u64, session: &Session) {
+        let mut current = session.entities.iter().find(|row| row.id == entity);
+        let mut seen = HashSet::new();
+        while let Some(row) = current {
+            if !seen.insert(row.id) {
+                break;
+            }
+            if row.id != entity {
+                self.collapsed.remove(&row.id);
+            }
+            match row.parent.and_then(|parent| session.entities.iter().find(|other| other.id == parent)) {
+                Some(parent) => current = Some(parent),
+                None => {
+                    // A root: its folder and the folders around it open.
+                    if let Some(folder) = &row.folder {
+                        for path in crate::folders::with_ancestors(folder) {
+                            self.collapsed.remove(&crate::folders::row_id(path));
+                        }
+                    }
+                    current = None;
+                }
+            }
+        }
+    }
+
+    /// The primary selected entity changed (in the viewport, from the control
+    /// API, anywhere): its row comes into view, without blinking and
+    /// without bringing the Outliner to the front. A click in the Outliner
+    /// itself finds the row already in view, so nothing moves.
+    fn follow_selection(&mut self, session: &Session) {
+        if session.selected == self.followed {
+            return;
+        }
+        self.followed = session.selected;
+        if let Some(entity) = session.selected {
+            self.expand_to(entity, session);
+            self.request_reveal(entity, false);
+        }
+    }
+
+    /// Asks to bring `entity` into view at the next draw.
+    fn request_reveal(&mut self, entity: u64, flash: bool) {
+        let serial = self.reveal.map_or(1, |reveal| reveal.serial + 1);
+        self.reveal = Some(Reveal { entity, serial, scroll: true, flash });
     }
 
     /// Selects an entity, opens its parents, scrolls the Outliner to it and
@@ -330,26 +396,11 @@ impl OutlinerPanel {
     pub fn reveal(entity: u64, cx: &mut App) {
         let session = Session::global(cx);
         session.update(cx, |session, cx| session.select(Some(entity), cx));
-        let parents: Vec<u64> = {
-            let state = session.read(cx);
-            let mut parents = Vec::new();
-            let mut current = state.entities.iter().find(|row| row.id == entity).and_then(|row| row.parent);
-            while let Some(parent) = current {
-                if parents.contains(&parent) {
-                    break;
-                }
-                parents.push(parent);
-                current = state.entities.iter().find(|row| row.id == parent).and_then(|row| row.parent);
-            }
-            parents
-        };
         let outliner = cx.global::<Panels>().outliner.clone();
         outliner.update(cx, |outliner, cx| {
-            for parent in parents {
-                outliner.collapsed.remove(&parent);
-            }
-            let serial = outliner.reveal.map_or(1, |(_, serial, _)| serial + 1);
-            outliner.reveal = Some((entity, serial, true));
+            outliner.expand_to(entity, session.read(cx));
+            outliner.request_reveal(entity, true);
+            outliner.followed = Some(entity);
             cx.notify();
         });
         if let Some(workspace) = crate::workspace::Workspace::try_global(cx) {
@@ -697,6 +748,11 @@ impl Render for OutlinerPanel {
         let filter = self.filter(cx);
         let (rows, selection, count) = {
             let state = session.read(cx);
+            // A row still to bring into view may have arrived since the request
+            // (an entity just created): its parents open now.
+            if let Some(reveal) = self.reveal.filter(|reveal| reveal.scroll) {
+                self.expand_to(reveal.entity, state);
+            }
             // The level's settings entity is the Level row, not a row of its own.
             let shown: Vec<EntityRow> = state.entities.iter().filter(|row| !row.kinds.contains(&crate::icons::EntityIcon::LevelSettings)).cloned().collect();
             let count = shown.len();
@@ -712,16 +768,16 @@ impl Render for OutlinerPanel {
             self.selected_folder = None;
         }
         let order: Vec<u64> = rows.iter().filter(|row| row.folder.is_none()).map(|row| row.id).collect();
-        // A revealed entity: scroll its row into view once, blink it.
-        if let Some((entity, serial, true)) = self.reveal
-            && let Some(index) = rows.iter().position(|row| row.folder.is_none() && row.id == entity)
+        // A revealed entity: scroll its row into view once.
+        if let Some(reveal) = self.reveal.filter(|reveal| reveal.scroll)
+            && let Some(index) = rows.iter().position(|row| row.folder.is_none() && row.id == reveal.entity)
         {
             // The Level row comes first.
             let offset = usize::from(super::level_settings::level_name(cx).is_some());
             self.scroll.scroll_to_item(index + offset);
-            self.reveal = Some((entity, serial, false));
+            self.reveal = Some(Reveal { scroll: false, ..reveal });
         }
-        let reveal = self.reveal;
+        let reveal = self.reveal.filter(|reveal| reveal.flash);
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
         let items: Vec<AnyElement> = rows
@@ -894,7 +950,7 @@ impl Render for OutlinerPanel {
                     .on_drop(cx.listener(move |this, drag: &OutlinerDrag, _, cx| {
                         drop_on(this, drag, folder.clone(), Some(id), cx);
                     }))
-                    .children(reveal.filter(|(entity, _, _)| !is_folder && *entity == id).map(|(_, serial, _)| ui::flash("outliner-flash", serial)))
+                    .children(reveal.filter(|reveal| !is_folder && reveal.entity == id).map(|reveal| ui::flash("outliner-flash", reveal.serial)))
                     .into_any_element()
             })
             .collect();
