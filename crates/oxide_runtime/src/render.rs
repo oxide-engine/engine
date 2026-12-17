@@ -297,11 +297,32 @@ pub struct RenderGluePlugin;
 impl Plugin for RenderGluePlugin {
     fn build(&self, app: &mut App) {
         crate::material::build(app);
+        // Vertex snap (V while moving, Edit Pivot) reaches the meshes Facet draws too.
+        match app.world_mut().get_resource_mut::<oxide_remote::editor::VertexSources>() {
+            Some(mut sources) => sources.0.push(facet_vertices),
+            None => {
+                app.insert_resource(oxide_remote::editor::VertexSources(vec![facet_vertices]));
+            }
+        }
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
             .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin))
             .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
+    }
+}
+
+/// The vertices of the meshes Facet draws, for vertex snap: those of their
+/// fallback mesh (a simplified cut, the original mesh is gone from memory),
+/// so a snap on a Facet model lands on a vertex near the real one.
+fn facet_vertices(world: &World, visit: &mut dyn FnMut(Entity, &GlobalTransform, Option<&bevy::camera::primitives::Aabb>, &[[f32; 3]])) {
+    use oxide_render::facet::{FacetAsset, FacetMesh3d};
+    let Some(mut meshes) = world.try_query::<(Entity, &FacetMesh3d, &GlobalTransform, Option<&bevy::camera::primitives::Aabb>)>() else { return };
+    let Some(assets) = world.get_resource::<Assets<FacetAsset>>() else { return };
+    for (entity, mesh, place, aabb) in meshes.iter(world) {
+        if let Some(data) = assets.get(&mesh.asset).and_then(|asset| asset.meshes.get(mesh.mesh as usize)) {
+            visit(entity, place, aabb, &data.fallback.positions);
+        }
     }
 }
 

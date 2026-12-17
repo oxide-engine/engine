@@ -51,6 +51,18 @@ pub struct Slot {
     pub material: String,
     /// How many meshes use it.
     pub meshes: usize,
+    /// The material that came with the model, which the meshes show while
+    /// `material` is empty. `None` when the game has not loaded it.
+    pub imported: Option<ImportedMaterial>,
+}
+
+/// The material of a glTF as it was imported (not an asset of the Content).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ImportedMaterial {
+    /// Base color, sRGB with alpha, 0..1.
+    pub base_color: [f32; 4],
+    /// Whether a texture paints the base color.
+    pub textured: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

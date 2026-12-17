@@ -29,7 +29,7 @@ All of them are RON, so they are versionable and readable. The code is in `crate
 1. In the Content Browser: **Create** opens the choice of what to create (a material, a function or an instance), with name and folder. Then its document opens (a tab next to the scene). For an instance, you can also right-click the material and choose **Create Material Instance**.
 2. In the graph: right-click on empty space (or Tab) opens the node search. Drag a wire from one pin to another. If you drop it in empty space, the search shows only the nodes compatible with that type and connects the one you pick. A texture dragged from the Content Browser onto the graph becomes a **Texture Sample** reading it, where you drop it (a material function becomes a call to it; anything else is refused with a message).
 3. Assign the material to a mesh by dragging it from the Content Browser onto the viewport (onto the mesh under the cursor) or onto the **Material** row of the Details panel, or use **Apply to Selection** in the document toolbar.
-   A model placed in the level (an `AssetInstance`) has **material slots** instead, one per glTF material (`GltfMaterialName`, or the label of the handle): the Details panel shows a **Materials** section, and a drop on the model in the viewport goes to the slot of the mesh under the cursor. The choice is the `ModelMaterials` component on the instance (saved with the level: the meshes of a glTF are not), which `apply_model_materials` turns into `GraphMaterial` on the meshes. Removing a graph material gives the mesh back the material it had (`OriginalMaterial`).
+   A model placed in the level (an `AssetInstance`) has **material slots** instead, one per glTF material (`GltfMaterialName`, or the label of the handle): the Details panel shows a **Materials** section, and a drop on the model in the viewport goes to the slot of the mesh under the cursor. The choice is the `ModelMaterials` component on the instance (saved with the level: the meshes of a glTF are not), which `apply_model_materials` turns into `GraphMaterial` on the meshes. Removing a graph material gives the mesh back the material it had (`OriginalMaterial`). A slot with no material chosen shows the material imported with the model, as "*Name* (imported)" with its base color (and a texture mark when a texture paints it), since that is what the meshes show; a slot with a chosen material has the yellow arrow **Reset to the imported material**.
 4. **Save** (Ctrl+S) writes the file: the import copies it and the game hot-reloads it. With **Live** on, the meshes in the scene follow your changes even before you save.
 
 From game code:
@@ -438,7 +438,7 @@ oxide material check Content/materials/metal.oxmat --json
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |
 | `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` removes the override |
 | `material.assign` | `entity`, `material`, `slot`? | on the mesh, with undo; empty removes it. With `slot`: on a slot of a model placed in the level |
-| `material.slots` | `entity` | the slots of a model placed in the level (one per glTF material) |
+| `material.slots` | `entity` | the slots of a model placed in the level (one per glTF material): `name`, `material` (empty: the imported one), `meshes`, `imported` (`base_color` sRGB, `textured`) |
 
 Every change goes through the editor document: undo, validation, preview and live version work as they do for the mouse.
 

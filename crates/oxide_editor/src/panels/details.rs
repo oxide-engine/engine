@@ -1652,7 +1652,7 @@ fn material_row(entity: u64, current: Option<String>, cx: &mut Context<DetailsPa
 }
 
 /// The Materials section of a model placed in the level: a row per material
-/// of its glTF. Empty is the glTF's own material.
+/// of its glTF. Empty is the material imported with the model, shown as such.
 fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mut Context<DetailsPanel>) -> AnyElement {
     use oxide_project::AssetKind;
     let header = div()
@@ -1666,7 +1666,7 @@ fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mu
         .border_color(rgb(ui::BORDER))
         .text_sm()
         .child(div().flex_1().font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(0xe8e8e8)).child(tr("Materials")))
-        .tooltip(ui::tooltip(tr("A material for each material of the model: pick one, or drop it from the Content Browser on the model or on its row. None keeps the model's own.")));
+        .tooltip(ui::tooltip(tr("A material for each material of the model: the one imported with it, or one you pick here or drop from the Content Browser on the model or on its row.")));
     let mut section = div().flex().flex_col().child(header);
     for (index, slot) in slots.iter().enumerate() {
         let name = slot.name.clone();
@@ -1674,11 +1674,58 @@ fn material_slots(entity: u64, slots: &[oxide_protocol::material::Slot], cx: &mu
             let name = name.clone();
             Session::global(cx).update(cx, |session, cx| session.assign_slot_material(entity, name, path, cx));
         };
-        let field = crate::asset_picker::field(format!("details-slot-{entity}-{index}"), &slot.material, vec![AssetKind::Material, AssetKind::MaterialInstance], pick, cx);
+        // No material chosen: the slot shows the one imported with the model,
+        // which is what the meshes show.
+        let fallback = crate::asset_picker::Fallback {
+            label: trf("{name} (imported)", &[("name", &slot.name)]).into(),
+            picture: imported_swatch(slot.imported.as_ref()),
+            hint: tr("The material imported with the model. Pick a material, or drop one here, to replace it."),
+        };
+        let field = crate::asset_picker::field_with(
+            format!("details-slot-{entity}-{index}"),
+            &slot.material,
+            vec![AssetKind::Material, AssetKind::MaterialInstance],
+            Some(fallback),
+            pick,
+            cx,
+        );
+        // A replaced slot gets the arrow back to the imported material.
+        let field = if slot.material.is_empty() {
+            field
+        } else {
+            let name = slot.name.clone();
+            let reset = reset_button(SharedString::from(format!("details-slot-reset-{entity}-{index}")), tr("Reset to the imported material")).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let name = name.clone();
+                Session::global(cx).update(cx, |session, cx| session.assign_slot_material(entity, name, String::new(), cx));
+            });
+            div().flex_1().min_w(px(0.)).flex().items_center().gap(px(2.)).child(field).child(reset).into_any_element()
+        };
         let label: SharedString = if slot.meshes > 1 { format!("{} ({})", slot.name, slot.meshes).into() } else { slot.name.clone().into() };
         section = section.child(asset_row(label, field));
     }
     section.into_any_element()
+}
+
+/// The picture of a material imported with a model: its base color, with the
+/// texture icon when a texture paints it.
+fn imported_swatch(imported: Option<&oxide_protocol::material::ImportedMaterial>) -> AnyElement {
+    use oxide_project::AssetKind;
+    let [r, g, b, _] = imported.map_or([0.5, 0.5, 0.5, 1.0], |material| material.base_color);
+    let textured = imported.is_some_and(|material| material.textured);
+    div()
+        .size(px(22.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .overflow_hidden()
+        .bg(gpui::Rgba { r, g, b, a: 1.0 })
+        .border_b_2()
+        .border_color(rgb(crate::panels::content_browser::kind_color(AssetKind::Material)))
+        .when(textured, |this| this.child(div().opacity(0.85).child(crate::panels::content_browser::kind_icon_small(AssetKind::Texture))))
+        .into_any_element()
 }
 
 /// The Pivot row of a model placed in the level: Edit Pivot.
@@ -1707,6 +1754,21 @@ fn pivot_edit_bar(cx: &mut Context<DetailsPanel>) -> AnyElement {
         .border_color(rgb(ui::ACCENT))
         .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(trf("Edit Pivot: {name}", &[("name", &name)])))
         .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Move the Pivot marker with the gizmo to where the origin of the model goes, then Apply.")))
+        .child(pivot_box_places())
+        .child(
+            div()
+                .id("edit-pivot-vertex-hint")
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(ui::TEXT_DIM))
+                .child(crate::icons::icon("snap-vertex", 0xc8c8c8, 13.))
+                .child(tr("Hold V while dragging the marker to snap it to a vertex"))
+                .tooltip(ui::tooltip(tr(
+                    "Snap to Vertex (hold V): while you drag the marker with the gizmo, it jumps to the vertex of this model or of any other mesh nearest to the cursor. On an arrow only that axis changes, on a square only those two.",
+                ))),
+        )
         .child(
             div()
                 .flex()
@@ -1721,6 +1783,46 @@ fn pivot_edit_bar(cx: &mut Context<DetailsPanel>) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+/// The places of the model's box the Edit Pivot marker jumps to: three quick
+/// ones, then one row per axis that moves the marker along that axis only
+/// (the centre of a face or a corner is a click per axis).
+fn pivot_box_places() -> AnyElement {
+    use crate::session::pivot::{BoxPlace, PivotTarget, Side};
+    let jump = |place: BoxPlace| {
+        move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+            Session::global(cx).update(cx, |session, cx| session.move_pivot_marker(PivotTarget::Box(place), cx))
+        }
+    };
+    let center = [Some(Side::Center); 3];
+    let quick = div()
+        .flex()
+        .gap_1()
+        .child(ui::tool_button("edit-pivot-center", tr("Center"), false, jump(center)).tooltip(ui::tooltip(tr("The pivot goes to the centre of the model's box"))))
+        .child(
+            ui::tool_button("edit-pivot-bottom-center", tr("Bottom Center"), false, jump([Some(Side::Center), Some(Side::Center), Some(Side::Min)]))
+                .tooltip(ui::tooltip(tr("The pivot goes to the centre of the bottom of the model: it stands on the floor where you place it"))),
+        )
+        .child(
+            ui::tool_button("edit-pivot-top-center", tr("Top Center"), false, jump([Some(Side::Center), Some(Side::Center), Some(Side::Max)]))
+                .tooltip(ui::tooltip(tr("The pivot goes to the centre of the top of the model"))),
+        );
+    let mut grid = div().flex().flex_col().gap(px(3.)).child(quick);
+    // X forward, Y right, Z up: the words of each side.
+    let axes: [(&str, [&str; 3]); 3] = [("X", ["Back", "Center", "Front"]), ("Y", ["Left", "Center", "Right"]), ("Z", ["Bottom", "Center", "Top"])];
+    for (axis, (name, words)) in axes.into_iter().enumerate() {
+        let mut row = div().flex().items_center().gap_1().child(div().w(px(14.)).flex_none().text_xs().text_color(ui::axis_color(axis)).child(name));
+        for (side, word) in [Side::Min, Side::Center, Side::Max].into_iter().zip(words) {
+            let mut place: BoxPlace = [None; 3];
+            place[axis] = Some(side);
+            let id = SharedString::from(format!("edit-pivot-{}-{}", name.to_ascii_lowercase(), word.to_ascii_lowercase()));
+            let hint = trf("Along {axis} only: the pivot goes to the {side} of the model's box, the other axes stay", &[("axis", &name), ("side", &tr(word).to_lowercase())]);
+            row = row.child(ui::tool_button(id, tr(word), false, jump(place)).tooltip(ui::tooltip(hint)));
+        }
+        grid = grid.child(row);
+    }
+    grid.into_any_element()
 }
 
 fn asset_row(label: SharedString, field: AnyElement) -> AnyElement {
