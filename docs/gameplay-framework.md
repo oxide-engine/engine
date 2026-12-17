@@ -276,6 +276,7 @@ The constants are in `oxide_protocol::gameplay::methods` and the parameters in t
 | `oxide.ai.agents` | none | entities with a tree or machine: name, tree, action, state |
 | `oxide.ai.inspect` | `{"entity": <bit of the Entity>}` | tree with the result of every node (index, depth, label), running action, state machine, blackboard |
 | `oxide.ai.define` | `{"kind": "behavior_tree" \| "state_machine", "name", "ron"}` | registers or replaces the definition; the agents of that tree restart from scratch |
+| `oxide.camera.state`, `.mode`, `.target`, `.click` | see [cameraman.md](cameraman.md#brp) | the Cameraman's view, target and point-and-click destination |
 
 The editor panel that uses these methods will be built by the editor session. Meanwhile they are called with `game.brp`:
 
@@ -293,12 +294,12 @@ First Person and Third Person templates, as components set up in the level:
 | `FirstPersonController` | the player (adds a `CharacterController` capsule) | WASD walk (`walk_speed`), Shift run (`run_speed`), Space jump (`jump_speed`), relative to where the camera looks |
 | `FirstPersonCamera` | a camera | sits at the player's eyes (`eye_height` of the controller), turns with the mouse (`sensitivity`, `max_pitch_degrees`) |
 | `ThirdPersonController` | the player | the same keys relative to the camera; turns towards where it walks (`turn_rate`) |
-| `ThirdPersonCamera` | a camera | orbits the player with the mouse (`yaw_degrees`, `pitch_degrees` and limits), zooms with the wheel (`distance`, `min_distance`, `max_distance`) |
+| `Cameraman` | a camera | the camera rig ([cameraman.md](cameraman.md)): a spring arm that orbits the player without going through walls, a top-down strategy view, point and click, with smooth transitions between them |
 
 They run in `GameplaySystems` (only in `GameState::Playing`: a game without a
 main menu sets `GameMode { start_in_menu: false, .. }`) and, in the editor,
 only during Play, so the level does not change while it is edited. While they
-play they capture the mouse; Shift+F1 frees it in the editor, Esc in a game
+play they capture the mouse (with a Cameraman, only in third person); Shift+F1 frees it in the editor, Esc in a game
 running on its own (a click captures it again). Animation stays in the game:
 the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
 `grounded` and `jump` from `CharacterState`. The First Person, Third Person

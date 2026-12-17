@@ -444,3 +444,35 @@ component MacroTester {
     vm.step_tick(unit, &mut inst, 0.016, &mut host).unwrap();
     assert_eq!(inst.fields["out"], Value::Float(12.0));
 }
+
+/// `camera.*` type-checks, and the modes reach the natives as their own text.
+#[test]
+fn camera_namespace_checks_and_passes_modes_as_text() {
+    let schema = WorldSchema::with_oxide_builtins();
+    let src = r#"
+component Overlook {
+    @unit("s")
+    blend: float = 1.5
+
+    initial state Show {
+        camera.mode(TopDown, blend)
+        wait 4s
+        camera.mode(ThirdPerson, blend)
+        camera.follow(self)
+        camera.move_to(vec3(1.0, 2.0, 0.0))
+        wait forever
+    }
+}
+"#;
+    let file = FileId(0);
+    let pr = parse(file, &lex(file, src));
+    assert!(pr.diagnostics.iter().all(|d| d.severity != Severity::Error), "{:?}", pr.diagnostics);
+    let chk = oxide_tarsia::checker::check_module(&pr.module, &schema);
+    let errors: Vec<_> = chk.diagnostics.iter().filter(|d| d.severity == Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let bc = BytecodeModule::compile(&pr.module);
+    let constants = &bc.units[0].constants;
+    for mode in ["TopDown", "ThirdPerson"] {
+        assert!(constants.contains(&Value::String(mode.into())), "{mode} in {constants:?}");
+    }
+}
