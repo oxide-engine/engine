@@ -277,6 +277,33 @@ let spark = spawn {
 }
 ```
 
+### 7. The camera (`camera.*`)
+
+The `camera` namespace drives the Cameraman, the camera rig of the gameplay framework ([cameraman.md](cameraman.md)). Every call goes to every Cameraman of the level, in the next frame:
+
+| Call | What it does |
+|---|---|
+| `camera.mode(mode, seconds)` | moves to `ThirdPerson`, `TopDown` or `PointAndClick`, blending position, rotation and field of view over `seconds` (left out: the camera's `transition_seconds`) |
+| `camera.follow(target)` | follows an entity: `self`, one found by name with `Entity("Boss")`, one received in an event |
+| `camera.follow_named(name)` | follows the entity with that name |
+| `camera.follow_player()` | back to the camera's own target (the player, unless the Cameraman names another) |
+| `camera.move_to(point)` | Point and Click: walks the followed character to `point`, as a click on the ground |
+
+```rust
+// A look from above at the start of the level, then back behind the player.
+component Overlook {
+    @unit("s")
+    blend: float = 1.5
+
+    initial state Show {
+        camera.mode(TopDown, blend)
+        wait 4s
+        camera.mode(ThirdPerson, blend)
+        wait forever
+    }
+}
+```
+
 ---
 
 ## Types and memory

@@ -10,6 +10,8 @@
 //! - [`ai`]: behavior trees and state machines, from code or RON;
 //! - [`character`]: first- and third-person player controllers, set up from
 //!   the level (the project templates use them);
+//! - [`cameraman`]: the camera rig, third person, top-down and point and
+//!   click, with smooth transitions (`docs/cameraman.md`);
 //! - BRP methods for the editor ([`register_methods`]).
 //!
 //! `oxide_runtime` adds it by itself with the `gameplay` feature (on by
@@ -18,6 +20,7 @@
 
 pub mod ai;
 mod brp;
+pub mod cameraman;
 pub mod character;
 pub mod flow;
 pub mod input;
@@ -35,7 +38,7 @@ pub struct OxideGameplayPlugin;
 
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin));
+        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin));
     }
 }
 
@@ -65,9 +68,11 @@ pub mod prelude {
         AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
         Condition, StateChanged, StateMachine, StateMachineDef, StateMachines, Test,
     };
-    pub use crate::character::{
-        CharacterControlSystems, FirstPersonCamera, FirstPersonController, ThirdPersonCamera, ThirdPersonController, game_running,
+    pub use crate::cameraman::{
+        CameraMode, Cameraman, CameramanAction, CameramanCommand, CameramanPoseSystems, CameramanRig, CameramanSystems,
+        PointAndClickSettings, ThirdPersonView, TopDownView,
     };
+    pub use crate::character::{CharacterControlSystems, FirstPersonCamera, FirstPersonController, ThirdPersonController, game_running};
     pub use crate::flow::{
         GameFlow, GameMode, GameState, GameplaySystems, InMatch, MatchEnded, MatchResult, MatchScoped, MatchStarted,
         MatchState, PlayerPawn, PlayerSpawner, PlayerStart,

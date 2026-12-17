@@ -21,6 +21,7 @@ mod brp;
 mod build_animation;
 mod audio_preview;
 mod cli;
+mod component_info;
 mod control;
 mod control_assets;
 mod control_blender;

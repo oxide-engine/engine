@@ -554,7 +554,11 @@ pub fn evaluate(map: &InputMap, raw: &RawInput, injected: &InjectedInput, state:
                     blocked[i] |= raw.read(&binding.source).length() > binding.dead_zone;
                     continue;
                 }
-                let raw_value = raw.read(&binding.source);
+                let mut raw_value = raw.read(&binding.source);
+                // A wheel turns along y (x only on wheels that tilt); a 1D action reads x.
+                if action.kind == ActionKind::Axis1D && binding.source == InputSource::MouseWheel {
+                    raw_value = Vec2::new(if raw_value.y != 0.0 { raw_value.y } else { raw_value.x }, 0.0);
+                }
                 if raw_value.length() <= binding.dead_zone {
                     continue;
                 }
@@ -748,6 +752,21 @@ mod tests {
         keys.release(KeyCode::Space);
         evaluate(&map, &raw(&keys), &InjectedInput::default(), &mut state, 0.1);
         assert!(state.just_released("jump") && !state.pressed("jump"));
+    }
+
+    /// The wheel turns along y: a 1D zoom action reads it.
+    #[test]
+    fn the_vertical_wheel_drives_one_dimensional_actions() {
+        let mut map = InputMap::default();
+        map.add_context("gameplay", 0, true);
+        map.add_action(ActionDef::new("zoom", ActionKind::Axis1D, "gameplay").bind(InputSource::MouseWheel));
+        map.add_action(ActionDef::new("scroll", ActionKind::Axis2D, "gameplay").bind(InputSource::MouseWheel));
+        let keys = ButtonInput::<KeyCode>::default();
+        let raw = RawInput { wheel: Vec2::new(0.0, 1.0), ..raw(&keys) };
+        let mut state = ActionState::default();
+        evaluate(&map, &raw, &InjectedInput::default(), &mut state, 0.0);
+        assert_eq!(state.value("zoom"), 1.0);
+        assert_eq!(state.axis2d("scroll"), Vec2::new(0.0, 1.0));
     }
 
     #[test]
