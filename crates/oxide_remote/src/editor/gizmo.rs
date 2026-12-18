@@ -331,6 +331,17 @@ pub fn snap_to(value: f32, step: Option<f32>) -> f32 {
     }
 }
 
+/// The move of a drag with grid snap, as in Unreal: the dragged entity (the
+/// first of the selection, at `start`) lands on the world grid along the
+/// `axes` it moves on, and the rest of the selection moves by the same amount.
+/// Translation handles are always along world axes.
+fn grid_move(start: Vec3, delta: Vec3, axes: [bool; 3], step: Option<f32>) -> Vec3 {
+    let Some(step) = step.filter(|step| *step > 0.0) else { return delta };
+    Vec3::from_array(std::array::from_fn(|axis| {
+        if axes[axis] { snap_to(start[axis] + delta[axis], Some(step)) - start[axis] } else { delta[axis] }
+    }))
+}
+
 /// Where a ray meets the plane through `origin` across `normal` (in front of the ray).
 fn ray_plane(origin: Vec3, normal: Vec3, ray_origin: Vec3, ray_direction: Vec3) -> Option<Vec3> {
     let facing = normal.dot(ray_direction);
@@ -1045,15 +1056,19 @@ fn apply_drag(
             transform.scale = (held.start.scale * ratio).map(|axis| snap_to(axis, snap.scale).max(0.001));
         }
         (GizmoMode::Translate, CENTRE) => {
-            // Free in the plane of the view, each world axis snapped.
+            // Free in the plane of the view, each world axis on the grid.
             let Some(hit) = plane_hit(frame.view) else { return transform };
-            let delta = (hit - active.start_hit).map(|axis| snap_to(axis, snap.translate));
+            let delta = grid_move(primary.start_global.translation(), hit - active.start_hit, [true; 3], snap.translate);
             transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Translate, plane) if plane >= PLANE => {
             let (a, b) = plane_axes(plane - PLANE);
             let Some(hit) = plane_hit(frame.axes[plane - PLANE]) else { return transform };
-            let delta = plane_move(active.start_hit, hit, frame.axes[a], frame.axes[b], snap.translate);
+            let delta = plane_move(active.start_hit, hit, frame.axes[a], frame.axes[b], None);
+            let mut axes = [false; 3];
+            axes[a] = true;
+            axes[b] = true;
+            let delta = grid_move(primary.start_global.translation(), delta, axes, snap.translate);
             transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Scale, plane) if plane >= PLANE => {
@@ -1070,8 +1085,10 @@ fn apply_drag(
             let Some(param) = axis_param(&frame, axis, cursor, camera, camera_transform) else {
                 return transform;
             };
-            let delta = snap_to(param - active.start_param, snap.translate);
-            transform.translation = to_local(held.start_global.translation() + frame.axes[axis] * delta);
+            let mut axes = [false; 3];
+            axes[axis] = true;
+            let delta = grid_move(primary.start_global.translation(), frame.axes[axis] * (param - active.start_param), axes, snap.translate);
+            transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Rotate, axis) => {
             let delta = active.rotation(snap);
@@ -1125,6 +1142,95 @@ mod tests {
         assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0 + UNIFORM_DRAG_PIXELS, 100.0))) - 2.0).abs() < 1e-5);
         assert!((uniform_ratio(start, uniform_param(Vec2::new(100.0, 100.0 + UNIFORM_DRAG_PIXELS))) - 0.5).abs() < 1e-5);
         assert!(uniform_ratio(start, start - 10_000.0) > 0.0);
+    }
+
+    /// A camera at the origin looking along -Z, 800 × 600.
+    fn test_camera() -> (Camera, GlobalTransform) {
+        use bevy::camera::CameraProjection as _;
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = PerspectiveProjection::default().get_clip_from_view();
+        camera.computed.target_info = Some(bevy::camera::RenderTargetInfo { physical_size: UVec2::new(800, 600), scale_factor: 1.0 });
+        (camera, GlobalTransform::IDENTITY)
+    }
+
+    /// A drag of `start` by `handle` in `mode`, grabbed with the cursor at `grab`.
+    fn test_drag(mode: GizmoMode, handle: usize, start: Transform, grab: Vec2, camera: &(Camera, GlobalTransform)) -> (ActiveDrag, Held) {
+        let held = Held { entity: Entity::PLACEHOLDER, start, start_global: GlobalTransform::from(start) };
+        let frame = Frame::new(mode, &held.start_global, &camera.1);
+        let start_param = if handle < CENTRE { axis_param(&frame, handle, grab, &camera.0, &camera.1).unwrap() } else { 0.0 };
+        let start_hit = if handle >= PLANE {
+            let ray = camera.0.viewport_to_world(&camera.1, grab).unwrap();
+            ray_plane(frame.origin, frame.axes[handle - PLANE], ray.origin, *ray.direction).unwrap()
+        } else {
+            start.translation
+        };
+        let active = ActiveDrag {
+            handle,
+            mode,
+            held: vec![Held { entity: Entity::PLACEHOLDER, start, start_global: GlobalTransform::from(start) }],
+            start_param,
+            start_hit,
+            start_direction: Vec3::ZERO,
+            last_screen_angle: 0.0,
+            turned: 0.0,
+            duplicate: None,
+            camera_start: Vec3::ZERO,
+        };
+        (active, held)
+    }
+
+    fn on_grid(value: f32, step: f32) -> bool {
+        ((value / step).round() * step - value).abs() < 1e-4
+    }
+
+    #[test]
+    fn dragging_with_snap_lands_on_the_steps() {
+        let camera = test_camera();
+        let snap = Snap { translate: Some(0.5), rotate: Some(15.0), scale: Some(0.25) };
+        // Off the grid, in front of the camera (5 m along -Z).
+        let start = Transform::from_xyz(0.13, 0.37, -5.0);
+        let grab = camera.0.world_to_viewport(&camera.1, start.translation).unwrap();
+
+        // The X arrow, dragged 87 pixels to the right: X on the grid, Y and Z untouched.
+        let (active, held) = test_drag(GizmoMode::Translate, 0, start, grab, &camera);
+        let moved = apply_drag(&active, &held, grab + Vec2::new(87.0, 0.0), &camera.0, &camera.1, None, snap).translation;
+        assert!(on_grid(moved.x, 0.5) && moved.x > 0.13, "x {moved}");
+        assert_eq!((moved.y, moved.z), (0.37, -5.0));
+
+        // The square across Z (X and Y), dragged diagonally: both on the grid.
+        let (active, held) = test_drag(GizmoMode::Translate, PLANE + 2, start, grab, &camera);
+        let moved = apply_drag(&active, &held, grab + Vec2::new(61.0, -43.0), &camera.0, &camera.1, None, snap).translation;
+        assert!(on_grid(moved.x, 0.5) && on_grid(moved.y, 0.5), "plane {moved}");
+        assert_eq!(moved.z, -5.0);
+
+        // Without the snap the same drag is free.
+        let free = apply_drag(&active, &held, grab + Vec2::new(61.0, -43.0), &camera.0, &camera.1, None, Snap::default()).translation;
+        assert!(!on_grid(free.x, 0.5), "free {free}");
+
+        // Rotation: 20 degrees turned become 15.
+        let (mut active, held) = test_drag(GizmoMode::Rotate, 2, start, grab, &camera);
+        active.turned = 20f32.to_radians();
+        let turned = apply_drag(&active, &held, grab, &camera.0, &camera.1, None, snap).rotation;
+        assert!((turned.to_euler(EulerRot::XYZ).2.to_degrees() - 15.0).abs() < 1e-3, "{turned}");
+
+        // Scale along X: the scale lands on a quarter.
+        let (active, held) = test_drag(GizmoMode::Scale, 0, start, grab + Vec2::new(40.0, 0.0), &camera);
+        let scale = apply_drag(&active, &held, grab + Vec2::new(55.0, 0.0), &camera.0, &camera.1, None, snap).scale;
+        assert!(on_grid(scale.x, 0.25) && scale.x > 1.0, "scale {scale}");
+        assert_eq!((scale.y, scale.z), (1.0, 1.0));
+    }
+
+    #[test]
+    fn grid_snap_puts_the_entity_on_the_grid() {
+        // Off the grid at the start, it lands on it along the dragged axis only.
+        // 0.13 + 0.6 = 0.73 lands on 0.5: a move of 0.37; Y is not snapped.
+        let moved = grid_move(Vec3::new(0.13, 0.37, 1.0), Vec3::new(0.6, 0.2, 0.0), [true, false, false], Some(0.5));
+        assert!(moved.distance(Vec3::new(0.37, 0.2, 0.0)) < 1e-5, "{moved}");
+        // Every axis of a free move.
+        let moved = grid_move(Vec3::new(0.13, -0.37, 1.0), Vec3::new(0.6, 0.2, 0.3), [true; 3], Some(0.25));
+        assert!((Vec3::new(0.13, -0.37, 1.0) + moved).distance(Vec3::new(0.75, -0.25, 1.25)) < 1e-5, "{moved}");
+        // Without a step the move is free.
+        assert_eq!(grid_move(Vec3::ZERO, Vec3::new(0.33, 0.0, 0.0), [true; 3], None), Vec3::new(0.33, 0.0, 0.0));
     }
 
     #[test]

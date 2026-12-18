@@ -12,6 +12,7 @@ pub mod devloop;
 pub mod editing;
 pub mod editor_control;
 pub mod fingerprint;
+pub mod icon_colors;
 pub mod gameplay;
 pub mod live;
 pub mod outputs;

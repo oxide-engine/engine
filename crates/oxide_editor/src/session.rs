@@ -33,6 +33,64 @@ pub mod level;
 pub mod show;
 pub use level::Code;
 
+/// The three snaps of the viewport bar, like Unreal's grid, rotation and
+/// scale snaps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapKind {
+    Translate = 0,
+    Rotate = 1,
+    Scale = 2,
+}
+
+impl SnapKind {
+    pub const ALL: [SnapKind; 3] = [SnapKind::Translate, SnapKind::Rotate, SnapKind::Scale];
+
+    /// The steps of the menu, like Unreal's (metres, degrees, scale).
+    pub fn steps(self) -> &'static [f32] {
+        match self {
+            SnapKind::Translate => &[0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0],
+            SnapKind::Rotate => &[1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 120.0],
+            SnapKind::Scale => &[0.0625, 0.125, 0.25, 0.5, 1.0, 10.0],
+        }
+    }
+
+    /// The step a snap has before anyone picks one.
+    pub fn default_step(self) -> f32 {
+        match self {
+            SnapKind::Translate => 0.1,
+            SnapKind::Rotate => 15.0,
+            SnapKind::Scale => 0.25,
+        }
+    }
+
+    pub fn get(self, snap: &Snap) -> Option<f32> {
+        match self {
+            SnapKind::Translate => snap.translate,
+            SnapKind::Rotate => snap.rotate,
+            SnapKind::Scale => snap.scale,
+        }
+    }
+
+    pub fn set(self, snap: &mut Snap, value: Option<f32>) {
+        match self {
+            SnapKind::Translate => snap.translate = value,
+            SnapKind::Rotate => snap.rotate = value,
+            SnapKind::Scale => snap.scale = value,
+        }
+    }
+
+    /// A step as the bar shows it: `0.25 m`, `15°`, `0.25`.
+    pub fn format(self, step: f32) -> String {
+        let text = format!("{step:.4}");
+        let number = text.trim_end_matches('0').trim_end_matches('.');
+        match self {
+            SnapKind::Translate => format!("{number} m"),
+            SnapKind::Rotate => format!("{number}°"),
+            SnapKind::Scale => number.to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum GameState {
     NotStarted,
@@ -183,6 +241,9 @@ pub struct Session {
     /// In Play, with the mouse released.
     pub mouse_released: bool,
     pub snap: Snap,
+    /// The step of each snap (move, rotate, scale), kept while it is off:
+    /// turning it back on uses the same step, as in Unreal.
+    pub snap_steps: [f32; 3],
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
@@ -334,6 +395,7 @@ impl Session {
                 ejected: false,
                 mouse_released: false,
                 snap: Snap::default(),
+                snap_steps: SnapKind::ALL.map(SnapKind::default_step),
                 view_mode: ViewMode::default(),
                 camera_speed: crate::settings::Settings::global(cx).camera_speed,
                 camera_speed_save: None,
@@ -837,6 +899,7 @@ impl Session {
             self.mouse_released = poll.mouse_released;
             self.play_hint(cx);
             self.snap = poll.snap;
+            self.remember_snap_steps();
             self.view_mode = poll.view_mode;
             changed = true;
         }
@@ -1772,8 +1835,37 @@ impl Session {
 
     pub fn set_snap(&mut self, snap: Snap, cx: &mut Context<Self>) {
         self.snap = snap;
+        self.remember_snap_steps();
         self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
         cx.notify();
+    }
+
+    /// The step of a snap: the one in use, or the one it had before it was turned off.
+    pub fn snap_step(&self, kind: SnapKind) -> f32 {
+        kind.get(&self.snap).unwrap_or(self.snap_steps[kind as usize])
+    }
+
+    /// Turns a snap on (with its last step) or off.
+    pub fn toggle_snap(&mut self, kind: SnapKind, cx: &mut Context<Self>) {
+        let mut snap = self.snap;
+        let value = if kind.get(&snap).is_some() { None } else { Some(self.snap_step(kind)) };
+        kind.set(&mut snap, value);
+        self.set_snap(snap, cx);
+    }
+
+    /// Picks the step of a snap from its menu, and turns it on.
+    pub fn set_snap_step(&mut self, kind: SnapKind, step: f32, cx: &mut Context<Self>) {
+        let mut snap = self.snap;
+        kind.set(&mut snap, Some(step));
+        self.set_snap(snap, cx);
+    }
+
+    fn remember_snap_steps(&mut self) {
+        for kind in SnapKind::ALL {
+            if let Some(step) = kind.get(&self.snap).filter(|step| *step > 0.0) {
+                self.snap_steps[kind as usize] = step;
+            }
+        }
     }
 
     pub fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {

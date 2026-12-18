@@ -485,8 +485,8 @@ fn visualize_surface_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             return s.normal * 0.5 + 0.5;
         }
         case MODE_CACHE_EMISSIVE: {
-            let e = s.emissive * 16.0;
-            return e / (1.0 + e);
+            // Radiance in the cache, like the light: shown at the view exposure.
+            return show_lighting(s.emissive);
         }
         case MODE_CACHE_DEPTH: {
             return turbo(s.depth);

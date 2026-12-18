@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>shape-capsule</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M17 18 C17 9.716 23.716 3 32 3 C40.284 3 47 9.716 47 18 L47 46 C47 54.284 40.284 61 32 61 C23.716 61 17 54.284 17 46 Z M24.5 15 C23.119 15 22 16.119 22 17.5 L22 38.5 C22 39.881 23.119 41 24.5 41 C25.881 41 27 39.881 27 38.5 L27 17.5 C27 16.119 25.881 15 24.5 15 Z" fill="#ffffff"/>
+  </g>
+</svg>

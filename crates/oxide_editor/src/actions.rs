@@ -45,6 +45,7 @@ actions!(
         SelectNone,
         Rename,
         BrowseToAsset,
+        EditAsset,
         CommandPalette,
         ShowLandscape,
         ShowConsoleVariables,
@@ -145,6 +146,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.delete", "Delete", "Edit", Some("delete"), Delete),
     command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
     command!("edit.browse", "Show in Content Browser", "Edit", Some("ctrl-b"), BrowseToAsset),
+    command!("edit.edit_asset", "Edit Asset", "Edit", Some("ctrl-e"), EditAsset),
     command!("edit.references", "Show References", "Edit", Some("alt-shift-r"), ShowReferences),
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
@@ -449,6 +451,13 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &Rename, cx| crate::panels::OutlinerPanel::start_rename_selected(cx));
     cx.on_action(|_: &BrowseToAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
         Some(path) => crate::asset_actions::show_in_content_browser(path, cx),
+        None => {
+            crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
+        }
+    });
+    // Like Unreal's Edit Asset: the editor of the first asset the selection uses.
+    cx.on_action(|_: &EditAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
+        Some(path) => crate::asset_actions::open_asset(&path.clone(), cx),
         None => {
             crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
         }

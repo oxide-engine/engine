@@ -10,17 +10,25 @@
 use gpui::{AssetSource, IntoElement, Result, SharedString, Styled as _, px, rgb, svg};
 use std::borrow::Cow;
 
+use oxide_protocol::icon_colors as colors;
+
 /// Semantic color of scenes (Outliner, Content Browser, tabs): a
 /// faded light yellow.
-pub const SCENE_COLOR: u32 = 0xd9cc8a;
+pub const SCENE_COLOR: u32 = colors::SCENE;
 /// The colour of Gaussian splats (Content Browser, Outliner).
-pub const SPLAT_COLOR: u32 = 0xd88ac8;
+pub const SPLAT_COLOR: u32 = colors::SPLAT;
 /// The color of Tarsia scripts (Content Browser, Outliner, Reference Viewer).
-pub const SCRIPT_COLOR: u32 = 0x56d4dd;
+pub const SCRIPT_COLOR: u32 = colors::SCRIPT;
 
 /// The embedded SVGs, by name.
 const ICONS: &[(&str, &[u8])] = &[
     ("camera", include_bytes!("../assets/icons/camera.svg")),
+    // The shapes of the Add menu (icons-shapes.ps1).
+    ("shape-cube", include_bytes!("../assets/icons/shape-cube.svg")),
+    ("shape-sphere", include_bytes!("../assets/icons/shape-sphere.svg")),
+    ("shape-plane", include_bytes!("../assets/icons/shape-plane.svg")),
+    ("shape-cylinder", include_bytes!("../assets/icons/shape-cylinder.svg")),
+    ("shape-capsule", include_bytes!("../assets/icons/shape-capsule.svg")),
     // The Cameraman camera rig (icons-cameraman.ps1).
     ("cameraman", include_bytes!("../assets/icons/cameraman.svg")),
     // The viewport (icons-viewport.ps1): the Player Start actor icon and Game View (G).
@@ -405,34 +413,31 @@ impl EntityIcon {
         }
     }
 
-    /// Icon color: warm lights, faded light yellow scenes, light-blue
-    /// meshes, the rest by family.
+    /// Icon colour, by family (`oxide_protocol::icon_colors`, shared with the
+    /// viewport icons): clay meshes, warm lights, white cameras, blue
+    /// environment, violet sound and effects, cyan UI, coral stage devices.
     pub fn color(self) -> u32 {
         match self {
-            Self::Camera => 0x9fb4c8,
-            Self::DirectionalLight | Self::PointLight | Self::SpotLight => 0xf0c95a,
-            Self::RenderSettings => 0xb0a0d8,
-            Self::Sky => 0x7fb8e8,
-            Self::FogVolume => 0xa8b8c0,
-            Self::ReflectionProbe => 0x7fd0d0,
-            Self::Decal => 0xd89a6a,
-            Self::AudioEmitter => 0x9b6fd8,
-            Self::Script => SCRIPT_COLOR,
-            Self::Particles => 0xe0a03f,
-            Self::Splat => SPLAT_COLOR,
-            Self::Animated => 0x4fc3a1,
-            Self::Terrain => 0x8fb86a,
-            Self::UiRoot => 0x4fc1c9,
-            Self::LevelSettings => SCENE_COLOR,
-            Self::Fixture => 0xf0c95a,
-            Self::Projector => 0xe8b96a,
-            Self::Screen => 0x6fc8e8,
-            Self::Laser => 0x5fe08a,
-            Self::LaserZone => 0xe86a5f,
-            Self::Scene => SCENE_COLOR,
-            Self::Mesh => 0x6fa8dc,
-            Self::Group => 0xa89a7a,
-            Self::Empty => 0x7a7a7a,
+            Self::Camera => colors::CAMERA,
+            Self::DirectionalLight | Self::PointLight | Self::SpotLight => colors::LIGHT,
+            Self::RenderSettings => colors::RENDER_SETTINGS,
+            Self::Sky => colors::SKY,
+            Self::FogVolume => colors::FOG,
+            Self::ReflectionProbe => colors::REFLECTION_PROBE,
+            Self::Decal => colors::DECAL,
+            Self::AudioEmitter => colors::AUDIO,
+            Self::Script => colors::SCRIPT,
+            Self::Particles => colors::PARTICLES,
+            Self::Splat => colors::SPLAT,
+            Self::Animated => colors::ANIMATED,
+            Self::Terrain => colors::TERRAIN,
+            Self::UiRoot => colors::UI,
+            Self::LevelSettings => colors::LEVEL_SETTINGS,
+            Self::Fixture | Self::Projector | Self::Screen | Self::Laser | Self::LaserZone => colors::LIVE,
+            Self::Scene => colors::SCENE,
+            Self::Mesh => colors::MESH,
+            Self::Group => colors::GROUP,
+            Self::Empty => colors::EMPTY,
         }
     }
 
