@@ -68,6 +68,20 @@ pub struct PatinaLights {
     pub lights: Vec<GpuLight>,
     /// Radiance of the sky (linear); `w` is the maximum radiance of a ray.
     pub sky: [f32; 4],
+    /// The exposure of the view Patina lights (the active camera with Patina,
+    /// the brightest if several). Emissive colours are in its units: Bevy
+    /// shows them as they are, without the exposure (`emissive_exposure_weight`
+    /// 0), so the card capture divides them by it to get the radiance.
+    pub exposure: f32,
+}
+
+impl PatinaLights {
+    /// From the emissive of the G-buffer (what the screen shows) to the
+    /// cache, which keeps radiance times `pre_exposure`.
+    pub fn emissive_to_cache(&self, pre_exposure: f32) -> f32 {
+        let exposure = if self.exposure > 0.0 && self.exposure.is_finite() { self.exposure } else { Exposure::default().exposure() };
+        pre_exposure / exposure
+    }
 }
 
 /// Maximum radiance of a GI ray, against fireflies (R04-17, R07-09):
@@ -107,7 +121,7 @@ fn linear(color: Color) -> Vec3 {
 fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
-    cameras: Query<Option<&Exposure>, With<Patina>>,
+    cameras: Query<(&Camera, Option<&Exposure>), With<Patina>>,
     settings: Query<(Entity, &crate::settings::RenderSettings), Without<Camera>>,
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
@@ -179,10 +193,18 @@ fn gather_lights(
     });
     lights.truncate(MAX_LIGHTS);
     let sky = linear(ambient.color) * ambient.brightness;
-    let exposure = cameras.iter().map(|e| e.copied().unwrap_or_default().exposure()).fold(f32::MAX, f32::min);
+    // The cameras that draw (in the editor, the game camera with Patina is
+    // inactive while the viewport camera shows the level).
+    let active = cameras.iter().any(|(camera, _)| camera.is_active);
+    let exposure = cameras
+        .iter()
+        .filter(|(camera, _)| camera.is_active || !active)
+        .map(|(_, e)| e.copied().unwrap_or_default().exposure())
+        .fold(f32::MAX, f32::min);
     let sun = lights.iter().filter(|l| l.position[3] == 0.0).flat_map(|l| l.color[..3].to_vec()).fold(0.0, f32::max);
     out.lights = lights;
     out.sky = [sky.x, sky.y, sky.z, ray_radiance_limit(exposure, sun)];
+    out.exposure = exposure;
 }
 
 #[derive(Resource)]
@@ -440,6 +462,21 @@ mod global_key_tests {
     }
 
     #[test]
+    fn emissive_reaches_the_cache_as_radiance() {
+        // Bevy's default exposure (EV 9.7): an emissive of 1, white on screen, is
+        // about a thousand nits; in the cache, times its pre-exposure.
+        let exposure = Exposure::default().exposure();
+        let lights = PatinaLights { exposure, ..default() };
+        let scale = lights.emissive_to_cache(1.0 / 16.0);
+        assert!((scale - 1.0 / 16.0 / exposure).abs() < 1e-3, "{scale}");
+        assert!(scale > 50.0, "{scale}");
+        // Without a Patina camera seen yet: Bevy's default exposure.
+        assert_eq!(PatinaLights::default().emissive_to_cache(1.0), 1.0 / exposure);
+        // An emissive of 1 at the exposure of the view is not cut by the ray limit.
+        assert!(lights.emissive_to_cache(1.0) <= ray_radiance_limit(exposure, 0.0));
+    }
+
+    #[test]
     fn the_ray_limit_never_cuts_the_bounce_of_the_sun() {
         // Sun at 40,000 lux, Bevy's exposure and that of a dark interior.
         for ev100 in [9.7, 5.0, 15.0] {
@@ -452,7 +489,7 @@ mod global_key_tests {
     fn global_lighting_changes_reset_the_radiance_cache() {
         let sun = GpuLight { position: [0.0, 1.0, 0.0, 0.0], color: [1.0; 4], ..default() };
         let lamp = GpuLight { position: [2.0, 1.0, 0.0, 1.0], color: [5.0, 4.0, 3.0, 0.0], ..default() };
-        let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0] };
+        let base = PatinaLights { lights: vec![sun, lamp], sky: [0.1, 0.2, 0.3, 0.0], exposure: 1.0 };
         let reference = key(&base);
         // A local light that moves: the cache stays.
         let mut moved = base.clone();
