@@ -55,7 +55,8 @@ fn glow(mut materials: Query<&mut GraphMaterial>) {
 (
     version: 1,
     kind: Material,
-    settings: (blend: Opaque, shading: Lit, two_sided: false, opacity_mask_threshold: 0.333, max_wpo_displacement: 0.5),
+    settings: (blend: Opaque, shading: Lit, two_sided: false, opacity_mask_threshold: 0.333, max_wpo_displacement: 0.5,
+               displacement_magnitude: 0.1, displacement_center: 0.5, tessellation_edge: 0.05),
     nodes: [
         (id: 1, kind: "material_output", pos: (0.0, 0.0), inputs: {"roughness": Float(0.8)}),
         (id: 2, kind: "color_parameter", pos: (-300.0, 20.0), props: {"name": Text("Tint"), "default": Color((0.2, 0.4, 0.6, 1.0))}),
@@ -97,7 +98,7 @@ Many math nodes have *dynamic* pins: they work in the widest type among their in
 - required pins that are not connected;
 - links to nodes or pins that no longer exist;
 - parameters with the same name and different types;
-- nodes that use per-pixel data (Screen Position, Scene Depth, Triplanar, Parallax, Normal From Height) in the World Position Offset branch, which runs in the vertex shader;
+- nodes that use per-pixel data (Screen Position, Scene Depth, Triplanar, Parallax, Parallax Occlusion, Normal From Height) in the World Position Offset or Displacement branch, which run in the vertex shader;
 - missing or duplicate Material Output; function inputs and outputs in a material, and the reverse;
 - too many textures (8) or too many parameters (64).
 
@@ -110,7 +111,7 @@ The editor already refuses, at the source, links that would create a cycle or an
 - **Dead code**: a node enters the shader only if something reads one of its outputs. Unconnected nodes cost nothing, not even their parameters and textures.
 - **Static switches**: Static Switch Parameter evaluates only one branch. The other one does not enter the shader. An instance that changes it has its own variant.
 - **Material functions**: they are expanded in place. Errors inside a function appear on the node that calls it.
-- **Three functions**: `oxmat_surface` (all the surface properties), `oxmat_opacity` (opacity or mask only, for the depth prepass and the shadows) and `oxmat_wpo` (World Position Offset, in the vertex shader).
+- **Three functions**: `oxmat_surface` (all the surface properties), `oxmat_opacity` (opacity or mask only, for the depth prepass and the shadows) and `oxmat_wpo` (World Position Offset plus Displacement, in the vertex shader). With Displacement there are two more: `oxmat_height` (the Displacement pin per pixel) and `oxmat_displaced`, which gives `oxmat_surface` the normal of the displaced surface (see "Displacement").
 - **Cache**: the shader is identified by the hash of the WESL. Parameter defaults live in the uniform, not in the code. Two materials that differ only in their values, and all the instances of a material, use the same `Shader` and the same pipeline. Changing a value only rewrites the uniform.
 - **In the editor** (the game runs inside it) every number written in the graph goes into the uniform too: constants, the values of unconnected inputs and their defaults, the pins of Material Output, the arguments of a function call. Writing a value for the first time, or Reset to Default, does not change the code, so the master material reacts like an instance (up to 120 such values; beyond them the values stay in the code). The built game keeps them as literals.
 - **New shader, old image**: when the code does change (a new node or link), Bevy needs a few seconds to compile the pipelines and would not draw the mesh meanwhile. The mesh keeps its previous shader until the new one is ready: a hidden twin of the mesh with the new material makes Bevy compile it, then the two swap. A mesh out of view swaps after a second, and after 30 seconds the swap happens anyway. Facet meshes swap at once.
@@ -128,7 +129,7 @@ The material is an `ExtendedMaterial<StandardMaterial, GraphShader>`. The genera
 | deferred G-buffer | `deferred_output`: from there on, deferred lighting and **Patina** apply |
 | normal and motion vector prepass | graph normal, motion vector |
 | depth and **shadows** | discards the pixels below the mask (Masked materials) |
-| vertex of all passes | only with World Position Offset: Bevy's vertex plus the displacement |
+| vertex of all passes | only with World Position Offset or Displacement: Bevy's vertex plus the offset. With Displacement the depth-only prepass and the shadows read the vertex normal too (Bevy leaves it out there) |
 
 So the rendering settings (`RenderSettings`), the deferred path, the shadows and TAA all apply. With World Position Offset, the motion vectors follow the object but not the animation of the displacement (the position of the previous frame receives the same offset).
 
@@ -146,7 +147,7 @@ An instance uses the shader of its parent and changes only uniforms and textures
 
 ## Node library
 
-100 nodes. `oxide material nodes` gives the complete list, with pins and properties (`--json` for agents, `--markdown` for this table).
+101 nodes. `oxide material nodes` gives the complete list, with pins and properties (`--json` for agents, `--markdown` for this table).
 
 ### Constants
 
@@ -256,6 +257,13 @@ An instance uses the shader of its parent and changes only uniforms and textures
 | Rotator | `rotator` | uv, center, speed, time | uv | Rotates UVs around a center over time (Speed in radians per second). |
 | Flipbook | `flipbook` | uv, columns, rows, fps, time | uv | The UVs of one frame of a sprite sheet, advancing over time. |
 | Parallax | `parallax` | uv, height, scale | uv | Shifts UVs along the view by a height (0..1) to fake depth: one step, cheap. |
+| Parallax Occlusion | `parallax_occlusion` | texture, uv, height_scale, reference_plane, min_steps, max_steps, relief_steps | uv, height, depth_offset | Marches the view ray through a height texture and gives the UVs it really hits (see below). |
+
+**Parallax Occlusion** is Bevy's relief mapping (`parallax_mapping.wesl` of `StandardMaterial`) as a node, the same idea as Unreal's Parallax Occlusion Mapping. The ray enters at the top of the heights and goes down one layer at a time until it is below them (steep parallax); then **Occlusion** blends the last two layers (one more read, can swim a little) or **Relief** refines them with a binary search (Relief Steps reads, sharper). The layers go from Min Steps, looking straight at the surface, to Max Steps at grazing angles (at most 256).
+- **Height**: the Height Texture (property, or a Texture Object / Texture Parameter on the pin) in the chosen Channel, white high. In the loop it is read with `textureSampleLevel` at the mip the original UVs would use (no derivatives inside a loop). A procedural texture (Brick, Noise…) plugged into the pin works too: its pattern is computed at every step.
+- **Height Scale** is the depth of the relief in UV units (0.05: a twentieth of the texture); **Reference Plane** is the height that sits on the mesh: 1 (the default) digs everything in, 0 raises everything out (the edges of the mesh then cut the relief).
+- **Outputs**: UV (plug it into the Texture Samples of the material: albedo, normal map, roughness), Height (0..1 at the hit point, a good occlusion mask) and Depth Offset, how far behind the mesh the hit point is along the view, in metres (the size of a UV on the surface comes from the screen derivatives). There is no Pixel Depth Offset pin on Material Output: Bevy's passes and Facet's visibility buffer write the depth of the mesh, so contact shadows and intersections see the flat surface.
+- Height Scale, Reference Plane and the steps are values: dragging them does not recompile. The silhouette stays flat: for geometry that really moves, use Displacement.
 
 ### Procedural
 
@@ -336,10 +344,31 @@ Panner, Rotator and Flipbook read this time when their Time input is not connect
 | Opacity | Float | 1 | Translucent and Additive |
 | Opacity Mask | Float | 1 | Masked: below the threshold the pixel is discarded |
 | World Position Offset | Vector 3 | 0 | in the vertex shader, in meters |
+| Displacement | Float | none | a height 0..1 (clamped): the vertices move along their normal, see "Displacement" |
 
-Settings (in the Details panel with no node selected, or on Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, and Max WPO Displacement when World Position Offset is connected. With Unlit you see Emissive (plus Base Color, if connected).
+Settings (in the Details panel with no node selected, or on Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, Max WPO Displacement when World Position Offset is connected, and Displacement Magnitude, Displacement Center and Tessellation Edge when Displacement is connected. With Unlit you see Emissive (plus Base Color, if connected).
 
 **Max WPO Displacement** (`max_wpo_displacement`, meters, 0.5 by default) is how far the displacement can move a vertex from its position. Facet widens the cluster bounds by that amount in culling. With a value that is too low, displaced parts outside the bounds vanish at the screen edges or behind an occluder. With a value that is too high, clusters that are not needed get drawn.
+
+### Displacement
+
+Displacement is a height that really moves the surface, silhouette and shadows included, as Unreal's Displacement for Nanite Tessellation. WGSL and wgpu have no tessellation stage, so the engine does it in three parts:
+
+1. **Vertex**: the height is evaluated in the vertex shader (the World Position Offset path, `oxmat_wpo`: textures at mip 0) and each vertex moves along its normal by `(saturate(height) − Center) × Magnitude` metres. **Magnitude** (`displacement_magnitude`, 0.1 m) is how far a height of 1 goes; **Center** (`displacement_center`, 0.5) is the height that stays where the mesh is: 0 raises everything out of the surface, 1 digs everything in. It adds up with World Position Offset. Every pass moves the same way: forward, G-buffer, prepasses and shadows (the depth-only prepass gets the vertex normal for it, see the table above). In the editor Magnitude and Center are live values: dragging them does not recompile.
+2. **Fragment**: the normal follows the displaced surface. `oxmat_displaced` reads the height per pixel at the pixel and one pixel to the right and below (the three taps of Unreal's high-quality bump, so no 2×2 blocks, with mips), and Mikkelsen's surface gradient tilts the mesh normal by that slope. Everything after it sees the new normal: the tangent basis, the Normal pin (a normal map adds its detail on top), Fresnel and the G-buffer. A height that depends on the position (noise on World Position) is read back where the vertex read it, one step back along the normal.
+3. **Density**: a height needs vertices to move.
+   - **Meshes without Facet** (shapes, glTF meshes, the material preview): the entity gets a subdivided copy of its mesh, until no edge is longer than **Tessellation Edge** (`tessellation_edge`, 0.05 m, in metres of the mesh; 0 keeps the mesh). The edges are cut in half, longest first, and every triangle that shares an edge is cut there too: the mesh stays closed, UV seams included. The copy is shared by the entities with the same mesh and edge, has bounds grown by how far the vertices can move (so it is not culled at the edges of the view), stops at 2 million triangles, and is made again when the mesh changes (a Shape resized). The original stays aside (`TessellatedMesh`) and comes back when the material changes; the level saves the original. Meshes that cannot be read on the CPU (kept only on the GPU, compressed or skinned attributes, morph targets) are displaced at their own vertices, with a warning in the log. Code: `material_graph/tessellation.rs` and `facet/core/tessellate.rs`.
+   - **Facet meshes** are as dense as the file. **Tessellation** in the model's Import Settings (with Virtual Geometry on; `content.settings facet_tessellation=<metres>`) subdivides the primitives at import with the same code, before the clusters are built: 5 cm, 2 cm, 1 cm or 5 mm, at most 8 million triangles per primitive. Then the displacement runs in Facet's raster (`graph_raster_vertex`, the shadows too) and the material pass rebuilds the displaced triangles, as for World Position Offset; culling widens the cluster bounds by Magnitude × max(Center, 1 − Center) (plus Max WPO Displacement with World Position Offset). Far away the LOD simplifies the clusters, and the height is read at fewer vertices: the detail fades with the distance, as Nanite's. A flat tessellated surface would simplify for free (no geometric error) and lose all the bumps a few metres away, so a tessellated mesh counts every simplified level as off by half its mean edge (`DETAIL_FLOOR`): the levels change about when the lost triangles get under a pixel.
+
+Trade-offs, and what was not chosen:
+- **Static density, not adaptive**: the subdivision is made once (at import for Facet, when the material arrives for other meshes), not per frame from the size on screen as Nanite Tessellation does. A large floor at 2 cm is many triangles also far away (Facet's LOD helps, normal meshes have none). An adaptive GPU subdivision of Facet's clusters (split the visible clusters in a compute pass, raster the micro-triangles) is in `docs/roadmap.md`.
+- **Mesh shaders**: wgpu 30 (Bevy 0.20's) has them behind `Features::EXPERIMENTAL_MESH_SHADER`, but Bevy's `RenderPipelineDescriptor` has no task or mesh stage: they would mean raw wgpu pipelines outside Bevy's materials, on an experimental feature that not every GPU and backend has. Facet's raster already moves its vertices in a vertex shader with the same result. Not used.
+- **Hard edges** (a cube's split normals) open when displaced, as in every engine: give the mesh smooth normals, or set Center so the edges stay where they are.
+- The vertex reads textures at mip 0: a height with very fine detail and a coarse mesh aliases. Keep Tessellation Edge near the size of a texel on the surface.
+
+**From a glTF (Blender)**: glTF has no displacement, so a material can carry the extension `OXIDE_materials_displacement` (`heightTexture`, `scale`, `midlevel`, `method`, `tessellationEdge`; the contract is in `docs/blender.md`, "Displacement"). The import (`oxide_import::displacement`) turns such a material into a graph, `<gltf path>.<material index>.oxmat`, a processed file next to the `.facet` ones (not in `Content`, made again at every import): the glTF's PBR (base color factor × texture with its alpha, metallic and roughness factors × the blue and green of their texture, occlusion, emissive with `KHR_materials_emissive_strength`, normal map with its scale, `MASK`/`BLEND`, double sided, `KHR_materials_unlit`) plus Displacement from the red of the height (Magnitude = `scale`, Center = `midlevel`, Tessellation Edge = `tessellationEdge`), or for `"bump"` a Normal From Height blended over the normal map. The converted glTF names it in the material's `extras.oxide_material`, and the game gives it to the meshes of that slot unless the level set another material on the slot (`ModelMaterials`). With Virtual Geometry the primitives of that material are subdivided at import at `tessellationEdge`, unless the model has its own Tessellation. Not read: `texCoord` other than 0 and `KHR_texture_transform` (warnings), images inside a GLB or `data:` URIs (the extension is then ignored, with a warning).
+
+![A flat plane with the same bricks: Parallax Occlusion on the left, Displacement on the right](material-graph/displacement.png)
 
 ## The editor
 
@@ -396,7 +425,7 @@ C and F keep their own use (comment, frame); Node Preview moved from P to Shift+
 
 ## Facet
 
-**Opaque and Masked** materials, **even with World Position Offset**, are drawn in Facet: the primitive stays virtualized geometry and takes the graph material, like a `StandardMaterial`.
+**Opaque and Masked** materials, **even with World Position Offset or Displacement**, are drawn in Facet: the primitive stays virtualized geometry and takes the graph material, like a `StandardMaterial`.
 
 - **Shader**: every compatible graph has a second module, for Facet's material pass (`crates/oxide_render/src/facet/graph.rs`, also cached by hash). It is `facet.wesl` plus the graph functions and a fragment, `graph_fragment`, which fills `OxIn` from the attributes rebuilt from the visibility buffer and writes the G-buffer as the standard pass does. There is one pipeline per shader (with the four variants of normal and motion vector). The parameter uniform, textures and samplers are one bind group per material in group 1, at the same bindings (110–122). Changing a value only rewrites the uniform.
 - **Derivatives**: nodes that sample textures (mip) and those with `dpdx`/`dpdy` (Normal From Height, Parallax, the tangent basis) use the derivatives of the 2×2 pixel quad. In the visibility buffer, the four pixels can belong to different triangles, or to none. The quad evaluates the graph once for each triangle of that material it contains. All four pixels rebuild that triangle at their own point (outside the triangle, on its plane), and each keeps the result of its own. This is what the raster does with helper pixels, at the same cost: a quad touched by three triangles is shaded three times.
@@ -409,7 +438,7 @@ C and F keep their own use (comment, frame); Node Preview moved from P to Shift+
 
   Lit or Unlit and fog come from the material.
 - **Masked**: the mask decides which pixels enter the visibility buffer, so it is evaluated in the raster, like Nanite's programmable raster. The common raster skips the clusters of Masked graphs. After the culling of each pass, a small compute (`facet/shaders/bins.wesl`) groups them by material, and each group is drawn with the pipeline of its graph. `graph_raster_vertex` rebuilds the vertices, and `graph_raster_fragment` fills `OxIn` from the interpolated attributes and discards below the threshold (`oxmat_opacity`, that is, only the nodes that lead to Opacity Mask). Shadow maps do the same with `graph_shadow_fragment`. Then the material pass is the one for opaque materials. These clusters always go to the hardware raster, even when they are small: the derivatives are the real raster ones, but dense foliage costs more than with the software raster. The threshold is in the module (each threshold is its own module). There are at most 63 Masked graph materials per frame. The others are drawn without the mask (a warning in the log).
-- **World Position Offset**: the displacement is also evaluated in the raster, with the same per-graph groups as Masked (a graph with World Position Offset always goes in its own group, Masked or not). `graph_raster_vertex` moves each vertex with `oxmat_wpo` (normal, UV, color and Time as in Bevy's vertex shader), and the shadows follow it. The material pass rebuilds the triangles with the displaced vertices, so position, geometric normal and derivatives are those of the displaced surface. Culling widens the cluster bounds by **Max WPO Displacement** (in bits 16–30 of the instance `flags`, in centimeters, divided by the scale of each axis). The LOD error stays that of the still mesh. A graph with displacement but without its group (pipelines not ready, more than 63 groups) is drawn with the default material and without displacement, because the material pass would not match the common raster.
+- **World Position Offset** (and Displacement, which goes through the same `oxmat_wpo`): the displacement is also evaluated in the raster, with the same per-graph groups as Masked (a graph with World Position Offset always goes in its own group, Masked or not). `graph_raster_vertex` moves each vertex with `oxmat_wpo` (normal, UV, color and Time as in Bevy's vertex shader), and the shadows follow it. The material pass rebuilds the triangles with the displaced vertices, so position, geometric normal and derivatives are those of the displaced surface. Culling widens the cluster bounds by **Max WPO Displacement** (in bits 16–30 of the instance `flags`, in centimeters, divided by the scale of each axis). The LOD error stays that of the still mesh. A graph with displacement but without its group (pipelines not ready, more than 63 groups) is drawn with the default material and without displacement, because the material pass would not match the common raster.
 - **While compiling**: for the few frames in which the pipeline compiles, the slot is drawn with the default material, and a Masked one without the mask until the raster pipelines are ready too. If the shader does not compile in Facet, it stays that way and the log says so.
 
 A glTF primitive with a graph material waits for the graph to be compiled before entering Facet. A graph with errors gets the error material, which Facet draws. `material.assign` (control API) also works for Facet primitives.
@@ -470,7 +499,7 @@ oxide material check Content/materials/metal.oxmat --json
 | `material.place` | `path`, `key`, `x`?, `y`? | like holding a placement key and clicking at `x, y` → `{ node, kind }` |
 | `material.drop_asset` | `path`, `asset`, `x`?, `y`? | like dropping a texture (or a function) of the Content Browser on the graph → `{ node }` |
 | `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | the preview view; also reports `latency_ms`, how long the image took to follow the last gesture |
-| `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`? | |
+| `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`?, `displacement_magnitude`?, `displacement_center`?, `tessellation_edge`? | the settings of Material Output |
 | `material.undo`, `material.redo`, `material.save`, `material.revert` | `path` | |
 | `material.instance_state`, `material.instance_set` | `path`, `parent`?, `name`?, `value`? | `value: null` removes the override |
 | `material.assign` | `entity`, `material`, `slot`? | on the mesh, with undo; empty removes it. With `slot`: on a slot of a model placed in the level |
@@ -515,6 +544,7 @@ More captures: `material-graph/editor-lava.png` (a large graph in frame), `mater
 - Only two samplers (repeated and clamped to the edge): filtering is always linear with mips.
 - Eight textures and 128 parameter slots per material (in the editor the live values share them).
 - Motion vectors do not follow the World Position Offset animation.
+- Displacement: static subdivision (see "Displacement"), no Pixel Depth Offset for Parallax Occlusion.
 - Scene Depth and Depth Fade need the depth prepass (it is always there in the deferred path).
 - Normal From Height and the tangent basis without tangents use screen-space derivatives. On high-frequency noise the normal is blocky in 2×2 pixels, so keep the strength low (it is the height of the bumps in meters).
 - The game renders the preview: without a connected game, the editor shows the graph but not the images.
