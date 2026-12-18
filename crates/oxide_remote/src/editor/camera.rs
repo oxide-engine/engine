@@ -390,6 +390,7 @@ pub fn navigate(
     mut input: ResMut<EditorInput>,
     mut navigation: ResMut<Navigation>,
     gizmo: Res<super::gizmo::GizmoDrag>,
+    handles: Res<super::handles::RadiusHandles>,
     mut cursor: MessageReader<CursorMoved>,
     mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
     places: Query<&GlobalTransform>,
@@ -424,8 +425,9 @@ pub fn navigate(
 
     // A left press: the gizmo's (on a handle), the brush's, or the camera's.
     if buttons.just_pressed(MouseButton::Left) && drag.gesture.is_none() {
-        // A handle of the gizmo is the gizmo's, also with Alt (it duplicates).
-        navigation.left_is_camera = gizmo.hovered().is_none() && !state.brush_active;
+        // A handle of the gizmo is the gizmo's, also with Alt (it duplicates);
+        // so is a radius under the cursor.
+        navigation.left_is_camera = gizmo.hovered().is_none() && !handles.is_busy() && !state.brush_active;
         if navigation.left_is_camera && !alt {
             drag.press = pointer.map(|at| Press { at, additive: ctrl_down(keys, in_front), moved: 0.0 });
         }

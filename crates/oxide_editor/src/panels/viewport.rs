@@ -244,7 +244,7 @@ impl ViewportPanel {
             .when(!playing, |this| {
                 let session = session.clone();
                 let on = game_view;
-                let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid and selection outline"), "viewport.game_view", cx);
+                let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid, selection outline and radii"), "viewport.game_view", cx);
                 this.child(
                     ui::icon_button("game-view", "game-view", (density == Density::Full).then(|| tr("Game View")), on, move |_, _, cx| {
                         session.update(cx, |session, cx| session.toggle_game_view(cx));
@@ -618,7 +618,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, colliders, navmesh, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, sound radii, colliders, navmesh, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {

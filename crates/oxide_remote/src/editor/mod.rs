@@ -21,6 +21,7 @@ use serde_json::Value;
 
 mod camera;
 mod gizmo;
+mod handles;
 mod icons;
 mod keystrokes;
 mod picking;
@@ -30,7 +31,8 @@ mod vertex_snap;
 mod view;
 
 pub use camera::{EditorCamera, Gesture, Navigation};
-pub use gizmo::{DuplicateHook, EditorGizmos};
+pub use gizmo::{DuplicateHook, EditorGizmos, HelperGizmos, HiddenHelperGizmos, facing_camera};
+pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sphere_outline};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub use picking::SurfaceRaycasts;
@@ -98,6 +100,9 @@ pub struct EditorState {
     pub keystrokes: Vec<String>,
     /// What a click would select under the cursor (the outline highlights it).
     pub hovered: Option<Entity>,
+    /// Fields changed with handles in the viewport (radii) that the editor
+    /// has not read yet.
+    pub pending_field_edits: Vec<oxide_protocol::FieldEdit>,
 }
 
 impl EditorState {
@@ -151,6 +156,7 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<SurfaceRaycasts>()
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
+            .init_resource::<RadiusHandles>()
             .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
@@ -160,8 +166,11 @@ impl Plugin for EditorToolsPlugin {
                     camera::choose_active_camera,
                     note_viewport_press,
                     camera::navigate,
-                    (gizmo::interact, picking::click_to_select, picking::track_hover).chain().after(camera::navigate),
-                    keystrokes::collect.after(gizmo::interact),
+                    (gizmo::interact, handles::interact.in_set(EditorHandles), picking::click_to_select, picking::track_hover)
+                        .chain()
+                        .after(camera::navigate),
+                    // Before the radius handles: an Esc that cancels their drag is theirs.
+                    keystrokes::collect.after(gizmo::interact).before(EditorHandles),
                     vertex_snap::snap_drag.after(gizmo::interact).before(picking::click_to_select),
                     drop_dead_selection,
                     track_world_revision,
@@ -317,6 +326,7 @@ fn poll(
         selected_on_screen: on_screen,
         terrain_edits: std::mem::take(&mut state.terrain_edits),
         ready: ready.is_none_or(|ready| ready.get()),
+        field_edits: std::mem::take(&mut state.pending_field_edits),
     };
     to_json(reply)
 }
