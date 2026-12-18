@@ -31,18 +31,22 @@ pub enum OverlayMode {
     Fps,
     /// Frame, game CPU, render CPU, GPU: like `stat unit`.
     Unit,
+    /// The same four times as `Unit`, with a graph of the last seconds
+    /// that scrolls in real time: like `stat unitgraph`.
+    UnitGraph,
     /// The most expensive GPU passes: like `stat gpu`.
     Gpu,
 }
 
 impl OverlayMode {
-    pub const ALL: [OverlayMode; 4] = [Self::Off, Self::Fps, Self::Unit, Self::Gpu];
+    pub const ALL: [OverlayMode; 5] = [Self::Off, Self::Fps, Self::Unit, Self::UnitGraph, Self::Gpu];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Fps => "fps",
             Self::Unit => "unit",
+            Self::UnitGraph => "unitgraph",
             Self::Gpu => "gpu",
         }
     }

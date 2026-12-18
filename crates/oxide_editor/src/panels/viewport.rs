@@ -783,7 +783,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
 }
 
 /// The "Stats" menu: the statistics overlay in the viewport, like
-/// Unreal's `stat unit` and `stat gpu`; the detail is in the Profiler panel.
+/// Unreal's `stat unit`, `stat unitgraph` and `stat gpu`; the detail is in the Profiler panel.
 fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -796,7 +796,7 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .xsmall()
         .dropdown_menu(move |mut menu, _, cx| {
             let current = session.read(cx).stats_overlay;
-            for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
+            for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("Unit Graph (the same over time)", OverlayMode::UnitGraph), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
                 menu = menu.item(
                     PopupMenuItem::new(tr(label))

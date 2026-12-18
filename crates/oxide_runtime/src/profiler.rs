@@ -64,6 +64,7 @@ impl Plugin for ProfilerPlugin {
         let enabled = self.enabled();
         app.insert_resource(Profiler { enabled, ..default() })
             .insert_resource(Overlay { mode: cli_overlay().unwrap_or_default(), ..default() })
+            .init_resource::<crate::unit_graph::UnitGraph>()
             .add_systems(Update, update_overlay);
         if !enabled {
             return;
@@ -173,6 +174,12 @@ impl Profiler {
                 .collect()
         };
         (summarize(&self.schedules, &|row| &row.main), summarize(&Self::render_phase_names(), &|row| &row.render))
+    }
+
+    /// The last `count` frames, oldest first.
+    pub(crate) fn recent(&self, count: usize) -> Vec<FrameSample> {
+        let skip = self.rows.len().saturating_sub(count);
+        self.rows.iter().skip(skip).map(|row| row.sample).collect()
     }
 
     fn average_frame_ms(&self) -> Option<f64> {
@@ -398,7 +405,7 @@ fn overlay_method(In(params): In<Option<Value>>, overlay: Option<ResMut<Overlay>
 
 /// The modes that read the profiler times (`Fps` needs only the frame time).
 pub fn needs_profiler(mode: OverlayMode) -> bool {
-    matches!(mode, OverlayMode::Unit | OverlayMode::Gpu)
+    matches!(mode, OverlayMode::Unit | OverlayMode::UnitGraph | OverlayMode::Gpu)
 }
 
 /// The statistics overlay in the viewport.
@@ -424,6 +431,17 @@ fn update_overlay(world: &mut World) {
     let node = world.resource::<Overlay>().node;
     // An entity removed from outside (scene change) is recreated.
     let node = node.filter(|entity| world.get_entity(*entity).is_ok());
+    if mode == OverlayMode::UnitGraph || world.resource::<crate::unit_graph::UnitGraph>().root.is_some() {
+        // The graph has its own overlay; leaving it removes it.
+        crate::unit_graph::update(world, mode == OverlayMode::UnitGraph);
+        if mode == OverlayMode::UnitGraph {
+            if let Some(entity) = node {
+                world.entity_mut(entity).despawn();
+            }
+            world.resource_mut::<Overlay>().node = None;
+            return;
+        }
+    }
     if mode == OverlayMode::Off {
         if let Some(entity) = node {
             world.entity_mut(entity).despawn();
@@ -436,6 +454,7 @@ fn update_overlay(world: &mut World) {
         return;
     }
     let text = overlay_text(world, mode);
+    let px = crate::unit_graph::ui_px(world);
     let entity = match node {
         Some(entity) => entity,
         None => world
@@ -445,15 +464,15 @@ fn update_overlay(world: &mut World) {
                 oxide_remote::editor::ViewportOverlay,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(8.0),
-                    right: Val::Px(8.0),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                    top: Val::Px(px(8.0)),
+                    right: Val::Px(px(8.0)),
+                    padding: UiRect::axes(Val::Px(px(8.0)), Val::Px(px(6.0))),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
                 GlobalZIndex(i32::MAX - 1),
                 Pickable::IGNORE,
-                children![(Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(Color::srgb(0.85, 0.95, 0.85)), OverlayText, Pickable::IGNORE)],
+                children![(Text::new(""), TextFont { font_size: FontSize::Px(px(16.0)), ..default() }, TextColor(Color::srgb(0.85, 0.95, 0.85)), OverlayText, Pickable::IGNORE)],
             ))
             .id(),
     };
@@ -484,7 +503,7 @@ fn overlay_text(world: &World, mode: OverlayMode) -> String {
     let gpu = world.get_resource::<oxide_render::profiler::GpuTimings>().cloned().unwrap_or_default();
     let mut out = String::new();
     match mode {
-        OverlayMode::Off | OverlayMode::Fps => {}
+        OverlayMode::Off | OverlayMode::Fps | OverlayMode::UnitGraph => {}
         OverlayMode::Unit => {
             out.push_str(&format!("Frame  {frame_ms:6.2} ms  ({fps:.0} FPS)\n"));
             out.push_str(&format!("Game   {game:6.2} ms\n"));
