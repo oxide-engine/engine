@@ -398,6 +398,12 @@ impl ProjectState {
         if let Err(err) = &game_dir {
             log(Level::Warn, err.clone(), cx);
         }
+        // The skills of AI agents in the project follow the engine of this editor.
+        if let Some(engine) = oxide_devloop::template::engine_root()
+            && let Err(err) = oxide_devloop::skills::update_project(&engine, &project.root)
+        {
+            log(Level::Warn, trf("Cannot update the skills for AI agents: {error}", &[("error", &format!("{err:#}"))]), cx);
+        }
         crate::settings::remember_project(&project.root, project.name(), cx);
         let dirs = Arc::new(content_dirs(&project.content_dir()));
         self.current = Some(OpenProject {

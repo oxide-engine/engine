@@ -13,6 +13,7 @@
 //! oxide material new|check|wesl|nodes|examples …      (see `material.rs`)
 //! oxide track   analyze|show|edit <track> …           (see `track.rs`)
 //! oxide blender list|install|zip …                   (see `blender.rs`)
+//! oxide skills  list|install|update|status …         (see `skills.rs`)
 //! oxide editor  <method> [<json> | key=value …]       (see `editor.rs`)
 //! ```
 
@@ -30,6 +31,7 @@ use oxide_project::{AssetDatabase, Project, ScanReport};
 mod blender;
 mod editor;
 mod material;
+mod skills;
 mod tarsia;
 mod track;
 
@@ -53,7 +55,7 @@ impl Args {
         while let Some(arg) = raw.next() {
             if let Some(name) = arg.strip_prefix("--") {
                 let value = match name {
-                    "help" | "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" | "dry-run" => None,
+                    "help" | "force" | "json" | "no-zip" | "no-game" | "markdown" | "body" | "dry-run" | "user" => None,
                     _ => raw.next(),
                 };
                 flags.push((name.to_owned(), value));
@@ -154,6 +156,14 @@ fn run() -> anyhow::Result<()> {
             engine: engine_root(&args),
             blender: args.value("blender"),
             out: args.value("out"),
+            json: args.flag("json"),
+        })?,
+        "skills" => skills::run(skills::SkillsArgs {
+            positional: &args.positional,
+            engine: engine_root(&args),
+            project: args.value("project"),
+            dir: args.value("dir"),
+            user: args.flag("user"),
             json: args.flag("json"),
         })?,
         "tarsia" => tarsia::run(tarsia::TarsiaArgs {
