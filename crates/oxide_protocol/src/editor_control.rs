@@ -577,8 +577,10 @@ pub mod methods {
     /// CSV (without `path`, in the project's `Saved/Profiling`). Answers with the
     /// path, the frames and the averages.
     pub const PROFILER_CAPTURE: &str = "profiler.capture";
-    /// `{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu" }`: the statistics overlay in the
-    /// viewport (like `stat unit` / `stat unitgraph` / `stat gpu`).
+    /// `{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu", "corner"?, "graph_corner"? }`: the
+    /// statistics overlay in the viewport (like `stat unit` / `stat unitgraph` / `stat gpu`). The
+    /// corners are the Editor Preferences `viewport.stats_position` and
+    /// `viewport.stats_graph_position` (`with_values` puts the graph under the values).
     pub const PROFILER_OVERLAY: &str = "profiler.overlay";
     /// `{ "path": <content path> }` opens the editor of an asset (a scene goes into the
     /// level, `force` if there are changes) or `{ "panel": <name> }` makes a
@@ -1219,7 +1221,7 @@ pub mod methods {
         (PROFILER_SNAPSHOT, "{}"),
         (PROFILER_HISTORY, r#"{ "since"?: <frame> }"#),
         (PROFILER_CAPTURE, r#"{ "frames": N, "path"?: <file .csv> }"#),
-        (PROFILER_OVERLAY, r#"{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu" }"#),
+        (PROFILER_OVERLAY, r#"{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu", "corner"?: "top_left" | "top_right" | "bottom_left" | "bottom_right", "graph_corner"?: <corner> | "with_values" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),

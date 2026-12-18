@@ -20,7 +20,7 @@ use bevy::ecs::schedule::{InternedScheduleLabel, ScheduleLabel};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::profiler::{
-    CaptureRequest, CaptureState, CapturedFrame, Counts, FrameHistory, FrameSample, HistoryRequest, MemoryStats, OverlayMode,
+    CaptureRequest, CaptureState, CapturedFrame, Corner, Counts, FrameHistory, FrameSample, HistoryRequest, MemoryStats, OverlayMode,
     ProfilerSnapshot, SetOverlay, Timing, methods,
 };
 use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, parse_params};
@@ -400,6 +400,8 @@ fn overlay_method(In(params): In<Option<Value>>, overlay: Option<ResMut<Overlay>
     }
     let mut overlay = overlay.ok_or_else(|| internal_error("the profiler is not available in this game"))?;
     overlay.mode = request.mode;
+    overlay.corner = request.corner;
+    overlay.graph_corner = request.graph_corner;
     Ok(Value::Null)
 }
 
@@ -412,6 +414,10 @@ pub fn needs_profiler(mode: OverlayMode) -> bool {
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub mode: OverlayMode,
+    /// Where the values go.
+    pub corner: Corner,
+    /// Where the graph of `unitgraph` goes; `None` under the values.
+    pub graph_corner: Option<Corner>,
     node: Option<Entity>,
     last_update: Option<Instant>,
     /// Average frame duration in seconds, for `stat fps`.
@@ -434,7 +440,9 @@ fn update_overlay(world: &mut World) {
     let unit = matches!(mode, OverlayMode::Unit | OverlayMode::UnitGraph);
     if unit || world.resource::<crate::unit_graph::UnitGraph>().root.is_some() {
         // Unit and Unit Graph have their own overlay, with coloured rows; leaving them removes it.
-        crate::unit_graph::update(world, unit.then_some(mode == OverlayMode::UnitGraph));
+        let (corner, graph_corner) = (world.resource::<Overlay>().corner, world.resource::<Overlay>().graph_corner);
+        let layout = crate::unit_graph::Layout { with_graph: mode == OverlayMode::UnitGraph, corner, graph_corner };
+        crate::unit_graph::update(world, unit.then_some(layout));
         if unit {
             if let Some(entity) = node {
                 world.entity_mut(entity).despawn();
@@ -465,8 +473,6 @@ fn update_overlay(world: &mut World) {
                 oxide_remote::editor::ViewportOverlay,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(px(8.0)),
-                    right: Val::Px(px(8.0)),
                     padding: UiRect::axes(Val::Px(px(8.0)), Val::Px(px(6.0))),
                     ..default()
                 },
@@ -477,6 +483,10 @@ fn update_overlay(world: &mut World) {
             ))
             .id(),
     };
+    let corner = world.resource::<Overlay>().corner;
+    if let Some(mut node) = world.get_mut::<Node>(entity) {
+        crate::unit_graph::place(&mut node, corner, &px);
+    }
     let child = world.entity(entity).get::<Children>().and_then(|children| children.first().copied());
     if let Some(child) = child
         && let Some(mut value) = world.get_mut::<Text>(child)

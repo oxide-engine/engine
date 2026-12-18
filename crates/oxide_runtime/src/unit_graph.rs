@@ -12,7 +12,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use oxide_protocol::profiler::FrameSample;
+use oxide_protocol::profiler::{Corner, FrameSample};
 use oxide_remote::EditorOnly;
 
 /// Size of the graph, in pixels: one column per frame.
@@ -111,6 +111,8 @@ pub fn rasterize(samples: &[FrameSample], top_ms: f32) -> Vec<u8> {
 #[derive(Resource, Default)]
 pub struct UnitGraph {
     pub root: Option<Entity>,
+    /// The graph's own box, when it sits in another corner than the values.
+    graph_root: Option<Entity>,
     image: Handle<Image>,
     /// The numbers of the four rows.
     values: [Option<Entity>; 4],
@@ -120,8 +122,33 @@ pub struct UnitGraph {
     /// The `UiScale` it was built for: the game may scale its interface,
     /// the graph keeps its size on screen.
     scale: f32,
-    /// Built with the graph (`unitgraph`) or only the rows (`unit`).
-    with_graph: bool,
+    /// What it was built for.
+    layout: Layout,
+}
+
+/// What the overlay shows and where.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Layout {
+    /// With the graph (`unitgraph`) or only the rows (`unit`).
+    pub with_graph: bool,
+    /// Where the values go.
+    pub corner: Corner,
+    /// Where the graph goes; `None` (or the same corner) under the values.
+    pub graph_corner: Option<Corner>,
+}
+
+impl Layout {
+    /// The corner of the graph's own box, if it has one.
+    fn separate_graph(self) -> Option<Corner> {
+        self.graph_corner.filter(|corner| self.with_graph && *corner != self.corner)
+    }
+}
+
+/// Puts an overlay box in a corner of the viewport, 8 pixels from the edges.
+pub fn place(node: &mut Node, corner: Corner, px: &impl Fn(f32) -> f32) {
+    let edge = Val::Px(px(8.0));
+    (node.top, node.bottom) = if corner.is_top() { (edge, Val::Auto) } else { (Val::Auto, edge) };
+    (node.left, node.right) = if corner.is_left() { (edge, Val::Auto) } else { (Val::Auto, edge) };
 }
 
 /// Logical pixels for the overlays over the viewport, whatever `UiScale`
@@ -134,29 +161,31 @@ pub fn ui_px(world: &World) -> impl Fn(f32) -> f32 + use<> {
 #[derive(Component)]
 struct GraphRoot;
 
-/// Builds, refreshes or removes the overlay: `None` hides it, `Some(true)`
-/// shows the rows with the graph, `Some(false)` the rows only.
-pub fn update(world: &mut World, shown: Option<bool>) {
-    let root = world.resource::<UnitGraph>().root.filter(|entity| world.get_entity(*entity).is_ok());
-    let Some(with_graph) = shown else {
-        if let Some(root) = root {
-            world.entity_mut(root).despawn();
+fn despawn(world: &mut World) {
+    let mut graph = world.resource_mut::<UnitGraph>();
+    let roots = [graph.root.take(), graph.graph_root.take()];
+    for root in roots.into_iter().flatten() {
+        if let Ok(entity) = world.get_entity_mut(root) {
+            entity.despawn();
         }
-        world.resource_mut::<UnitGraph>().root = None;
+    }
+}
+
+/// Builds, refreshes or removes the overlay: `None` hides it.
+pub fn update(world: &mut World, shown: Option<Layout>) {
+    let Some(layout) = shown else {
+        despawn(world);
         return;
     };
+    let root = world.resource::<UnitGraph>().root.filter(|entity| world.get_entity(*entity).is_ok());
     let ui_scale = world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0);
-    if let Some(root) = root
-        && ((world.resource::<UnitGraph>().scale - ui_scale).abs() > 1e-3 || world.resource::<UnitGraph>().with_graph != with_graph)
-    {
-        world.entity_mut(root).despawn();
-        world.resource_mut::<UnitGraph>().root = None;
-    }
-    if world.resource::<UnitGraph>().root.is_none() {
-        build(world, with_graph);
+    let graph = world.resource::<UnitGraph>();
+    if root.is_none() || (graph.scale - ui_scale).abs() > 1e-3 || graph.layout != layout {
+        despawn(world);
+        build(world, layout);
         let mut graph = world.resource_mut::<UnitGraph>();
         graph.scale = ui_scale;
-        graph.with_graph = with_graph;
+        graph.layout = layout;
     }
     let samples = world.get_resource::<crate::profiler::Profiler>().map(|profiler| profiler.recent(WIDTH as usize)).unwrap_or_default();
     let top = scale(&samples);
@@ -214,7 +243,7 @@ pub fn update(world: &mut World, shown: Option<bool>) {
     world.resource_mut::<UnitGraph>().last_text = Some(std::time::Instant::now());
 }
 
-fn build(world: &mut World, with_graph: bool) {
+fn build(world: &mut World, layout: Layout) {
     let image = Image::new_fill(
         Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -225,26 +254,30 @@ fn build(world: &mut World, with_graph: bool) {
     let image = world.resource_mut::<Assets<Image>>().add(image);
     let px = ui_px(world);
     let font = |size: f32| TextFont { font_size: FontSize::Px(px(size)), ..default() };
-    let root = world
-        .spawn((
-            Name::new("Unit Graph"),
-            EditorOnly,
-            GraphRoot,
-            oxide_remote::editor::ViewportOverlay,
-            Node {
-                position_type: PositionType::Absolute,
-                top: Val::Px(px(8.0)),
-                right: Val::Px(px(8.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(px(4.0)),
-                padding: UiRect::axes(Val::Px(px(8.0)), Val::Px(px(6.0))),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            GlobalZIndex(i32::MAX - 1),
-            Pickable::IGNORE,
-        ))
-        .id();
+    let spawn_box = |world: &mut World, name: &'static str, corner: Corner| {
+        let mut node = Node {
+            position_type: PositionType::Absolute,
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(px(4.0)),
+            padding: UiRect::axes(Val::Px(px(8.0)), Val::Px(px(6.0))),
+            ..default()
+        };
+        place(&mut node, corner, &px);
+        world
+            .spawn((
+                Name::new(name),
+                EditorOnly,
+                GraphRoot,
+                oxide_remote::editor::ViewportOverlay,
+                node,
+                BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+                GlobalZIndex(i32::MAX - 1),
+                Pickable::IGNORE,
+            ))
+            .id()
+    };
+    let root = spawn_box(world, "Unit Stats", layout.corner);
+    let graph_root = layout.separate_graph().map(|corner| spawn_box(world, "Unit Graph", corner));
     let mut values = [None; 4];
     for (index, (name, [r, g, b])) in SERIES.iter().enumerate() {
         let row = world
@@ -272,12 +305,12 @@ fn build(world: &mut World, with_graph: bool) {
                 width: Val::Px(px(WIDTH as f32)),
                 height: Val::Px(px(HEIGHT as f32)),
                 margin: UiRect::top(Val::Px(px(2.0))),
-                display: if with_graph { Display::Flex } else { Display::None },
+                display: if layout.with_graph { Display::Flex } else { Display::None },
                 ..default()
             },
             BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.04)),
             Pickable::IGNORE,
-            ChildOf(root),
+            ChildOf(graph_root.unwrap_or(root)),
         ))
         .id();
     world.spawn((
@@ -305,6 +338,7 @@ fn build(world: &mut World, with_graph: bool) {
     }
     let mut graph = world.resource_mut::<UnitGraph>();
     graph.root = Some(root);
+    graph.graph_root = graph_root;
     graph.image = image;
     graph.values = values;
     graph.labels = labels;
@@ -353,14 +387,21 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Assets<Image>>();
         world.init_resource::<UnitGraph>();
-        update(&mut world, Some(true));
+        let graph = Layout { with_graph: true, ..default() };
+        update(&mut world, Some(graph));
         let root = world.resource::<UnitGraph>().root.expect("built");
         assert!(world.get::<oxide_remote::editor::ViewportOverlay>(root).is_some());
-        update(&mut world, Some(true));
+        assert!(world.resource::<UnitGraph>().graph_root.is_none(), "the graph under the values");
+        update(&mut world, Some(graph));
         assert_eq!(world.resource::<UnitGraph>().root, Some(root), "built once");
-        update(&mut world, Some(false));
+        // The graph in another corner: a box of its own, at the bottom left.
+        update(&mut world, Some(Layout { graph_corner: Some(Corner::BottomLeft), ..graph }));
+        let graph_root = world.resource::<UnitGraph>().graph_root.expect("a box for the graph");
+        let node = world.get::<Node>(graph_root).unwrap();
+        assert!(node.bottom != Val::Auto && node.left != Val::Auto && node.top == Val::Auto && node.right == Val::Auto);
+        update(&mut world, Some(Layout::default()));
+        assert!(world.get_entity(graph_root).is_err(), "rows only: the graph box goes");
         let rows_only = world.resource::<UnitGraph>().root.expect("rebuilt without the graph");
-        assert_ne!(rows_only, root);
         assert!(world.get_entity(root).is_err());
         update(&mut world, None);
         assert!(world.resource::<UnitGraph>().root.is_none());

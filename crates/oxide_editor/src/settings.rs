@@ -139,6 +139,10 @@ pub struct Settings {
     pub snap_steps: [f32; 3],
     /// Colour and width of the selection outline in the viewport.
     pub selection_style: oxide_protocol::editing::SelectionStyle,
+    /// The corner of the viewport where the statistics (Stats menu) go.
+    pub stats_corner: oxide_protocol::profiler::Corner,
+    /// The corner of the Unit Graph's graph; `None` under the values.
+    pub stats_graph_corner: Option<oxide_protocol::profiler::Corner>,
 }
 
 /// How many recent colours the pickers remember.
@@ -172,6 +176,8 @@ impl Settings {
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
         self.selection_style = default.selection_style;
+        self.stats_corner = default.stats_corner;
+        self.stats_graph_corner = default.stats_graph_corner;
     }
 }
 
@@ -206,6 +212,8 @@ impl Default for Settings {
             snap: oxide_protocol::editing::Snap::default(),
             snap_steps: crate::session::SnapKind::ALL.map(crate::session::SnapKind::default_step),
             selection_style: oxide_protocol::editing::SelectionStyle::default(),
+            stats_corner: Default::default(),
+            stats_graph_corner: None,
         }
     }
 }

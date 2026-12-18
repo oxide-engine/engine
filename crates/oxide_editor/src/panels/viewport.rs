@@ -794,7 +794,7 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .icon(crate::icons::component("profiler"))
         .label(menu_label("Stats ▾", density))
         .xsmall()
-        .dropdown_menu(move |mut menu, _, cx| {
+        .dropdown_menu(move |mut menu, window, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("Unit Graph (the same over time)", OverlayMode::UnitGraph), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -803,6 +803,29 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
                         .checked(current == mode)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_stats_overlay(mode, cx))),
                 );
+            }
+            // Where they go: the Editor Preferences' corners, also from here.
+            let settings = crate::settings::Settings::global(cx);
+            let positions = [
+                ("Values Position", "viewport.stats_position", crate::preferences::catalog::CORNERS, serde_json::json!(settings.stats_corner.key())),
+                (
+                    "Graph Position",
+                    "viewport.stats_graph_position",
+                    crate::preferences::catalog::GRAPH_CORNERS,
+                    serde_json::json!(settings.stats_graph_corner.map_or("with_values", |corner| corner.key())),
+                ),
+            ];
+            menu = menu.separator();
+            for (title, key, options, current) in positions {
+                menu = menu.submenu(tr(title), window, cx, move |mut menu, _, _| {
+                    for (value, label) in options {
+                        menu = menu.item(PopupMenuItem::new(tr(label)).checked(current == serde_json::json!(value)).on_click(move |_, _, cx| {
+                            // The value comes from the preference's own list: it cannot be refused.
+                            crate::preferences::catalog::set(key, &serde_json::json!(value), cx).ok();
+                        }));
+                    }
+                    menu
+                });
             }
             menu.separator().item(PopupMenuItem::new(tr("Open Profiler")).on_click(|_, _, cx| {
                 let workspace = Workspace::global(cx);

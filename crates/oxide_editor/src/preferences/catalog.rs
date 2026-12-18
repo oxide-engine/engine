@@ -22,7 +22,7 @@ pub struct Section {
 
 pub const SECTIONS: &[Section] = &[
     Section { id: "appearance", title: "Appearance", icon: "appearance", description: "How the editor looks: text, font and tabs." },
-    Section { id: "viewport", title: "Viewport", icon: "viewport", description: "How the selection is drawn over the level." },
+    Section { id: "viewport", title: "Viewport", icon: "viewport", description: "How the selection and the statistics are drawn over the level." },
     Section { id: "build", title: "Build", icon: "play", description: "How the editor compiles and runs your game." },
     Section { id: "startup", title: "Startup", icon: "startup", description: "What happens when the editor opens." },
     Section { id: "language", title: "Region & Language", icon: "language", description: "The language of the interface." },
@@ -79,6 +79,9 @@ pub struct Setting {
 pub const FONTS: &[(&str, &str)] = &[("lato", "Lato"), ("roboto", "Roboto")];
 pub const ANTIALIASING: &[(&str, &str)] = &[("grayscale", "Grayscale"), ("cleartype", "ClearType"), ("system", "System")];
 pub const BUILDS: &[(&str, &str)] = &[("debug", "Debug"), ("development", "Development"), ("release", "Release")];
+pub const CORNERS: &[(&str, &str)] = &[("top_left", "Top Left"), ("top_right", "Top Right"), ("bottom_left", "Bottom Left"), ("bottom_right", "Bottom Right")];
+pub const GRAPH_CORNERS: &[(&str, &str)] =
+    &[("with_values", "With the Values"), ("top_left", "Top Left"), ("top_right", "Top Right"), ("bottom_left", "Bottom Left"), ("bottom_right", "Bottom Right")];
 
 pub const SETTINGS: &[Setting] = &[
     Setting {
@@ -129,6 +132,20 @@ pub const SETTINGS: &[Setting] = &[
         title: "Hover highlight",
         description: "Outlines the mesh under the cursor. Off by default: it casts a ray at every mouse move, which costs on heavy levels.",
         kind: Kind::Toggle,
+    },
+    Setting {
+        key: "viewport.stats_position",
+        section: "viewport",
+        title: "Statistics position",
+        description: "The corner of the viewport where the Stats menu shows its values (FPS, Unit, Unit Graph, GPU).",
+        kind: Kind::Choice(CORNERS),
+    },
+    Setting {
+        key: "viewport.stats_graph_position",
+        section: "viewport",
+        title: "Unit Graph position",
+        description: "Where the graph of Unit Graph goes: under the values, or in a corner of its own.",
+        kind: Kind::Choice(GRAPH_CORNERS),
     },
     Setting {
         key: "build.configuration",
@@ -270,6 +287,8 @@ pub fn value_in(key: &str, settings: &Settings) -> Result<Value> {
         "viewport.selection_color" => json!(hex(settings.selection_style.color)),
         "viewport.selection_width" => json!(settings.selection_style.width),
         "viewport.hover_highlight" => json!(settings.selection_style.hover),
+        "viewport.stats_position" => json!(settings.stats_corner.key()),
+        "viewport.stats_graph_position" => json!(settings.stats_graph_corner.map_or("with_values", |corner| corner.key())),
         "build.configuration" => json!(choice_key(settings.game_build, &BuildConfiguration::ALL, BUILDS)),
         "build.tracy" => json!(settings.game_tracy),
         "startup.splash" => json!(settings.show_splash),
@@ -349,6 +368,19 @@ pub fn set(key: &str, value: &Value, cx: &mut App) -> Result<Value> {
         "viewport.hover_highlight" => {
             let hover = flag(&value)?;
             super::set_selection_style(oxide_protocol::editing::SelectionStyle { hover, ..Settings::global(cx).selection_style }, cx);
+        }
+        "viewport.stats_position" => {
+            use oxide_protocol::profiler::Corner;
+            let corner = choice_value(&value, &Corner::ALL, CORNERS, key)?;
+            settings::update(cx, |settings| settings.stats_corner = corner);
+            crate::session::refresh_stats_overlay(cx);
+        }
+        "viewport.stats_graph_position" => {
+            use oxide_protocol::profiler::Corner;
+            let all = [None, Some(Corner::TopLeft), Some(Corner::TopRight), Some(Corner::BottomLeft), Some(Corner::BottomRight)];
+            let corner = choice_value(&value, &all, GRAPH_CORNERS, key)?;
+            settings::update(cx, |settings| settings.stats_graph_corner = corner);
+            crate::session::refresh_stats_overlay(cx);
         }
         "build.configuration" => {
             let config = choice_value(&value, &BuildConfiguration::ALL, BUILDS, key)?;

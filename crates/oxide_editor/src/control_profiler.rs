@@ -34,11 +34,19 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
         methods::PROFILER_OVERLAY => (|| {
             let key = params.get("mode").and_then(Value::as_str).context("`mode`: off, fps, unit, unitgraph or gpu")?;
             let mode = OverlayMode::parse(key).with_context(|| format!("unknown mode {key:?}: off, fps, unit, unitgraph or gpu"))?;
+            // The corners are the Editor Preferences' (viewport.stats_position,
+            // viewport.stats_graph_position): given here, they change them.
+            for (param, preference) in [("corner", "viewport.stats_position"), ("graph_corner", "viewport.stats_graph_position")] {
+                if let Some(value) = params.get(param) {
+                    crate::preferences::catalog::set(preference, value, cx)?;
+                }
+            }
+            let request = crate::session::stats_request(mode, cx);
             let client = client(cx)?;
             Ok(Step::Offload {
                 work: Box::new(move || {
-                    client.call(profiler_protocol::methods::OVERLAY, Some(json!({ "mode": mode })))?;
-                    Ok(json!({ "mode": mode }))
+                    client.call(profiler_protocol::methods::OVERLAY, Some(json!(request)))?;
+                    Ok(json!(request))
                 }),
                 // The viewport Stats menu shows the choice.
                 after: Some(Box::new(move |_: &Value, cx: &mut App| {
