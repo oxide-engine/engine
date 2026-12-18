@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" }` → PNG of the window.
+    /// "import_dialog" | "preferences" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -1047,7 +1047,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
