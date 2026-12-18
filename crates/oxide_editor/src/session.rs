@@ -244,9 +244,14 @@ pub struct Session {
     /// The step of each snap (move, rotate, scale), kept while it is off:
     /// turning it back on uses the same step, as in Unreal.
     pub snap_steps: [f32; 3],
+    /// The snap the game showed the last time it was sent again: a game that
+    /// keeps showing it (one that cannot take it) is not sent it on every poll.
+    snap_resent: Option<Snap>,
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
+    /// Colour and width of the selection outline, from the preferences.
+    pub selection_style: oxide_protocol::editing::SelectionStyle,
     /// Saving the speed, when it stops changing.
     camera_speed_save: Option<gpui::Task<()>>,
     /// The visualizers the connected game knows how to draw ("Visualize" menu).
@@ -306,10 +311,26 @@ pub enum ShowItem {
     ZoneWeights,
     /// Game View (G), as in Unreal: no actor icons and no grid.
     GameView,
+    /// The outline of the selected meshes and the highlight under the cursor.
+    SelectionOutline,
+    /// The attenuation radii of every sound, not only of the selected ones.
+    AudioRadii,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 9] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::Zones, Self::ZoneWeights, Self::GameView];
+    pub const ALL: [ShowItem; 11] = [
+        Self::Grid,
+        Self::Gizmos,
+        Self::Icons,
+        Self::SelectionOutline,
+        Self::AudioRadii,
+        Self::Colliders,
+        Self::Navmesh,
+        Self::Skeletons,
+        Self::Zones,
+        Self::ZoneWeights,
+        Self::GameView,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -322,6 +343,8 @@ impl ShowItem {
             Self::Zones => "zones",
             Self::ZoneWeights => "zone_weights",
             Self::GameView => "game_view",
+            Self::SelectionOutline => "outline",
+            Self::AudioRadii => "audio_radii",
         }
     }
 
@@ -336,6 +359,42 @@ impl ShowItem {
             Self::Zones => "Zones",
             Self::ZoneWeights => "Zone Weights",
             Self::GameView => "Game View",
+            Self::SelectionOutline => "Selection Outline",
+            Self::AudioRadii => "Sound Attenuation",
+        }
+    }
+
+    /// What the entry does, for its tooltip.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Grid => "The grid on the ground",
+            Self::Gizmos => "The transform gizmo and the handles of the selection",
+            Self::Icons => "The icons of lights, cameras, sounds and the other actors without a mesh",
+            Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
+            Self::AudioRadii => "The attenuation radii of every sound emitter; the selected ones always show theirs",
+            Self::Colliders => "The collision shapes of physics",
+            Self::Navmesh => "Where characters can walk",
+            Self::Skeletons => "The bones of animated characters",
+            Self::Zones => "A faint outline of every zone of the level, not only of the selected ones",
+            Self::ZoneWeights => "The weight of the zones painted over the ground, one colour per zone",
+            Self::GameView => "The scene as the game shows it: no icons, grid, outline or radii",
+        }
+    }
+
+    /// The icon of the entry in the Show menu.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Grid => "snap-grid",
+            Self::Gizmos => "edit-pivot",
+            Self::Icons => "light-point",
+            Self::SelectionOutline => "show-outline",
+            Self::AudioRadii => "show-audio-radii",
+            Self::Colliders => "physics-cube",
+            Self::Navmesh => "player-start",
+            Self::Skeletons => "skeleton",
+            Self::Zones => "zone-sphere",
+            Self::ZoneWeights => "zone-region",
+            Self::GameView => "game-view",
         }
     }
 }
@@ -402,10 +461,12 @@ impl Session {
                 hinted: Default::default(),
                 ejected: false,
                 mouse_released: false,
-                snap: Snap::default(),
-                snap_steps: SnapKind::ALL.map(SnapKind::default_step),
+                snap: crate::settings::Settings::global(cx).snap,
+                snap_steps: crate::settings::Settings::global(cx).snap_steps,
+                snap_resent: None,
                 view_mode: ViewMode::default(),
                 camera_speed: crate::settings::Settings::global(cx).camera_speed,
+                selection_style: crate::settings::Settings::global(cx).selection_style.sanitized(),
                 camera_speed_save: None,
                 view_modes: Vec::new(),
                 stats: None,
@@ -419,7 +480,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
-                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons],
+                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons, ShowItem::SelectionOutline],
                 selected_on_screen: None,
                 scene_path: None,
                 saved_changes: 0,
@@ -703,6 +764,8 @@ impl Session {
                 }
                 this.send_camera_speed(cx);
                 this.send_view_quality(cx);
+                this.snap_resent = None;
+                this.send_snap(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // The editor's flags travel together; the others start off.
@@ -893,6 +956,23 @@ impl Session {
             self.undo.record(Command::Terrain(edit));
             changed = true;
         }
+        // Handles dragged in the viewport (the radii of a sound): one step each.
+        let field_edits = !poll.field_edits.is_empty();
+        for edit in poll.field_edits {
+            let component = edit.component.rsplit("::").next().unwrap_or(&edit.component).to_owned();
+            self.undo.record(Command::Write(Edit {
+                label: format!("{component} › {}", crate::i18n::tr_dyn(&edit.label)),
+                entity: edit.entity,
+                component: edit.component,
+                path: edit.path,
+                before: edit.before,
+                after: edit.after,
+            }));
+        }
+        if field_edits {
+            self.refresh_details(cx);
+            changed = true;
+        }
         if self.world_revision != Some(poll.world_revision) {
             self.world_revision = Some(poll.world_revision);
             self.refresh_entities(cx);
@@ -902,7 +982,6 @@ impl Session {
             || self.playing != poll.playing
             || self.ejected != poll.ejected
             || self.mouse_released != poll.mouse_released
-            || self.snap != poll.snap
             || self.view_mode != poll.view_mode
         {
             self.gizmo_mode = poll.gizmo_mode;
@@ -911,10 +990,14 @@ impl Session {
             self.ejected = poll.ejected;
             self.mouse_released = poll.mouse_released;
             self.play_hint(cx);
-            self.snap = poll.snap;
-            self.remember_snap_steps();
             self.view_mode = poll.view_mode;
             changed = true;
+        }
+        // Only the editor sets the snap: a game that shows another one (it has
+        // just restarted, or a change is still on its way) gets it again.
+        if poll.snap != self.snap && self.snap_resent != Some(poll.snap) {
+            self.snap_resent = Some(poll.snap);
+            self.send_snap(cx);
         }
         if changed {
             cx.notify();
@@ -1849,7 +1932,13 @@ impl Session {
     pub fn set_snap(&mut self, snap: Snap, cx: &mut Context<Self>) {
         self.snap = snap;
         self.remember_snap_steps();
-        self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
+        let steps = self.snap_steps;
+        crate::settings::update(cx, |settings| {
+            settings.snap = snap;
+            settings.snap_steps = steps;
+        });
+        self.snap_resent = None;
+        self.send_snap(cx);
         cx.notify();
     }
 
@@ -1871,6 +1960,11 @@ impl Session {
         let mut snap = self.snap;
         kind.set(&mut snap, Some(step));
         self.set_snap(snap, cx);
+    }
+
+    fn send_snap(&mut self, cx: &mut Context<Self>) {
+        let snap = self.snap;
+        self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
     }
 
     fn remember_snap_steps(&mut self) {
@@ -1956,7 +2050,22 @@ impl Session {
             game_view: self.shows(ShowItem::GameView),
             zones: self.shows(ShowItem::Zones),
             zone_weights: self.shows(ShowItem::ZoneWeights),
+            outline: self.shows(ShowItem::SelectionOutline),
+            audio_radii: self.shows(ShowItem::AudioRadii),
+            selection: self.selection_style,
         }
+    }
+
+    /// The colour and width of the selection outline (editor preferences).
+    pub fn set_selection_style(&mut self, style: oxide_protocol::editing::SelectionStyle, cx: &mut Context<Self>) {
+        let style = style.sanitized();
+        if style == self.selection_style {
+            return;
+        }
+        self.selection_style = style;
+        crate::settings::update(cx, |settings| settings.selection_style = style);
+        self.send_show(ShowItem::Grid, cx);
+        cx.notify();
     }
 
     /// G: Game View on or off.

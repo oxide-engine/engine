@@ -248,6 +248,14 @@ pub fn import(
 
     // 3. Rewritten glTF files and their buffers.
     for (record, mut doc) in documents {
+        // Displacement from Blender: a material graph per material that has it,
+        // before the images point to their KTX2.
+        let (graphs, warnings) = crate::displacement::apply(&mut doc, &record.path);
+        report.warnings.extend(warnings);
+        for (path, ron) in graphs {
+            let entry = write_blob(&imported, record.guid, &path, ron.as_bytes(), options.force)?;
+            manifest.entries.insert(path, entry);
+        }
         report.lights_removed += rewrite_gltf(&mut doc);
         let settings = record.gltf.clone().unwrap_or_default();
         let budget = settings
@@ -283,6 +291,12 @@ pub fn import(
     for (record, result) in converted {
         match result {
             Ok(entry) => {
+                if let Ok(bytes) = std::fs::read(content.join(&record.path))
+                    && let Ok(doc) = gltf::parse_document(&bytes)
+                    && doc["materials"].as_array().is_some_and(|m| m.iter().any(|m| m["extensions"].get(crate::displacement::EXTENSION).is_some()))
+                {
+                    report.warnings.push(format!("{}: {} needs a .gltf with its images next to it, not a GLB: ignored", record.path, crate::displacement::EXTENSION));
+                }
                 let settings = record.gltf.clone().unwrap_or_default();
                 if settings.virtual_geometry == Some(true) {
                     // Facet reads the converted GLB: the same axes and nodes the game loads.
@@ -456,6 +470,7 @@ fn facet_options(project: &Project, settings: &oxide_project::GltfSettings) -> c
             .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION),
         blend_as_mask: settings.alpha_blend_as_mask == Some(true),
         ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
+        tessellation: settings.facet_tessellation.filter(|edge| *edge > 0.0),
     }
 }
 
@@ -478,6 +493,7 @@ fn import_facet(
         facet.precision.to_string(),
         format!("blend_as_mask={}", facet.blend_as_mask),
         format!("ignore_vertex_colors={}", facet.ignore_vertex_colors),
+        format!("tessellation={:?}", facet.tessellation),
         record.hash.clone(),
     ];
     for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {

@@ -74,6 +74,7 @@ fn facet_asset(mesh: &Mesh) -> FacetAsset {
         uvs: uvs.clone(),
         colors: colors.clone(),
         indices,
+        detail_floor: 0.0,
     };
     source.validate().unwrap();
     let dag = dag::build(&source);

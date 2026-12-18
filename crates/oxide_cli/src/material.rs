@@ -155,7 +155,12 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 "bytes": c.wesl.len(),
                 "parameters": c.params.len(),
                 "textures": c.textures.iter().map(|t| json!({ "slot": t.slot, "parameter": t.param, "path": t.path })).collect::<Vec<_>>(),
-                "world_position_offset": c.uses_wpo,
+                "world_position_offset": c.uses_offset,
+                "displacement": c.uses_displacement.then(|| json!({
+                    "magnitude": c.settings.displacement_magnitude,
+                    "center": c.settings.displacement_center,
+                    "tessellation_edge": c.settings.tessellation_edge,
+                })),
                 "blend": c.settings.blend.label(),
                 "shading": c.settings.shading.label(),
                 "two_sided": c.settings.two_sided,
@@ -182,7 +187,7 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
         }
         if let Some(compiled) = &compiled {
             println!(
-                "shader: {:016x}, {} bytes of WESL, {} parameters, {} textures, {}, {}{}{}",
+                "shader: {:016x}, {} bytes of WESL, {} parameters, {} textures, {}, {}{}{}{}",
                 compiled.hash,
                 compiled.wesl.len(),
                 compiled.params.len(),
@@ -190,7 +195,8 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 compiled.settings.blend.label(),
                 compiled.settings.shading.label(),
                 if compiled.settings.two_sided { ", two-sided" } else { "" },
-                if compiled.uses_wpo { ", world position offset" } else { "" },
+                if compiled.uses_offset { ", world position offset" } else { "" },
+                if compiled.uses_displacement { ", displacement" } else { "" },
             );
         }
         println!("{}", if errors == 0 { "ok".to_owned() } else { format!("{errors} errors") });

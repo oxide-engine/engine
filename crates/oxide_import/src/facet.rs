@@ -39,11 +39,17 @@ pub struct ConvertOptions {
     pub blend_as_mask: bool,
     /// `COLOR_0` ignored.
     pub ignore_vertex_colors: bool,
+    /// Subdivision before the clusters (for Displacement): the longest edge,
+    /// in metres; `None` keeps the triangles of the file.
+    pub tessellation: Option<f32>,
 }
+
+/// At most this many triangles per primitive come out of the subdivision.
+pub const MAX_TESSELLATED_TRIANGLES: usize = 8_000_000;
 
 impl ConvertOptions {
     pub fn new(precision: i32) -> Self {
-        Self { precision, blend_as_mask: false, ignore_vertex_colors: false }
+        Self { precision, blend_as_mask: false, ignore_vertex_colors: false, tessellation: None }
     }
 }
 
@@ -157,7 +163,7 @@ impl Accessors<'_> {
             Some(a) => self.indices(a as usize)?,
             None => (0..positions.len() as u32).collect(),
         };
-        let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices };
+        let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
         // Degenerate triangles (two equal indices): they cover nothing and
         // would confuse adjacency and simplification.
         let mut kept = Vec::with_capacity(mesh.indices.len());
@@ -173,6 +179,13 @@ impl Accessors<'_> {
         // seam and the DAG simplification would get stuck.
         if mesh.normals.is_empty() {
             mesh.normals = dag::smooth_normals(&mesh.positions, &mesh.indices);
+        }
+        // Dense enough for Displacement: the long edges are cut in half until
+        // they are short (the mesh stays closed).
+        // The model's Tessellation, else the one Blender's displacement asks for.
+        let from_material = || primitive["material"].as_u64().and_then(|m| crate::displacement::tessellation_edge(self.doc, m as usize));
+        if let Some(edge) = self.options.tessellation.filter(|edge| *edge > 0.0).or_else(from_material) {
+            oxide_render::facet::core::tessellate::tessellate_source(&mut mesh, edge, MAX_TESSELLATED_TRIANGLES);
         }
         Ok(mesh)
     }
