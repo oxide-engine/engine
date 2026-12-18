@@ -24,6 +24,36 @@ The `.blend` keeps the Content path in the custom property `oxide_asset` of the 
 
 Without an editor (no answer on the port), the add-on writes into the `Content` of the project folder set in its preferences (`[content] dir` of the `.oxideprj`), and the editor imports it when the project opens.
 
+## Displacement
+
+glTF has no displacement. The engine reads it from the material extension **`OXIDE_materials_displacement`** (import side: `oxide_import::displacement`; what the game makes of it: `docs/material-graph.md`, "Displacement"). The add-on writes it into the staged `.gltf`, next to `materials.repair`; list it in `extensionsUsed`, not in `extensionsRequired` (other glTF readers just ignore it).
+
+```json
+"materials": [{
+  "name": "Bricks",
+  "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } },
+  "extensions": {
+    "OXIDE_materials_displacement": {
+      "heightTexture": { "index": 3 },
+      "scale": 0.04,
+      "midlevel": 0.5,
+      "method": "displacement",
+      "tessellationEdge": 0.01
+    }
+  }
+}]
+```
+
+| Field | Type, default | From Blender |
+|---|---|---|
+| `heightTexture` | glTF `textureInfo`, required | The Image Texture feeding the Height of the Displacement node on Material Output › Displacement. Height in the **red** channel (a grayscale image), read linear (the import gives it the Linear role). The image must be a file next to the `.gltf` (the add-on exports `.gltf` + images): a GLB or a `data:` URI is ignored with a warning. `texCoord` other than 0 and `KHR_texture_transform` are not read. |
+| `scale` | number, metres, 0.1 | Displacement node Scale × the object's scale (Blender displaces in object space): how far a height of 1 moves the surface along the normal. Negative digs in. |
+| `midlevel` | number 0..1, 0.5 | Displacement node Midlevel: the height that stays on the mesh. |
+| `method` | `"displacement"` \| `"bump"` \| `"both"`, `"displacement"` | Material › Settings › Surface › Displacement: *Displacement Only* → `"displacement"`, *Bump Only* → `"bump"` (only the normal bends, strength = `scale`, no vertex moves), *Displacement and Bump* → `"both"` (the engine's displaced normal already carries the fine detail, so it is the same as `"displacement"`). |
+| `tessellationEdge` | number, metres of the mesh, 0 | The density the engine adds so the vertices have room to move: where the objects with this material have a **Subdivision Surface** modifier, the add-on exports the cage (modifier off for the export) and writes the cage's mean edge length × the object's scale ÷ 2^(render levels). The engine cuts edges in half, it does not smooth like Catmull-Clark: a cage that relies on the smoothing for its shape should be exported with the modifier applied and `tessellationEdge` 0. 0 uses the exported mesh as it is (as in Blender, a coarse mesh then barely moves). With several objects, the smallest edge. |
+
+The import turns the material into a material graph with the same PBR plus the displacement, gives it to the meshes of that slot (unless the level chose another material for the slot) and, with Virtual Geometry, subdivides those primitives at `tessellationEdge`. A material without the extension imports as before.
+
 ## Axes
 
 The add-on writes standard glTF (Y up) and converts nothing: the engine's import does ([axes.md](axes.md)). Blender (Z up, right-handed, front along −Y) ends up as: Blender −Y → engine +X (forward), Blender −X → engine +Y (right), Z → Z. The placement in the level uses the same mapping, `(-y, -x, z)` of the Blender point (`export.engine_position`).
