@@ -1199,7 +1199,7 @@ pub mod methods {
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
-        (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <asset or folder>, "name": string }"#),
         (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),
