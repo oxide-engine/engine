@@ -112,6 +112,8 @@ The editor already refuses, at the source, links that would create a cycle or an
 - **Material functions**: they are expanded in place. Errors inside a function appear on the node that calls it.
 - **Three functions**: `oxmat_surface` (all the surface properties), `oxmat_opacity` (opacity or mask only, for the depth prepass and the shadows) and `oxmat_wpo` (World Position Offset, in the vertex shader).
 - **Cache**: the shader is identified by the hash of the WESL. Parameter defaults live in the uniform, not in the code. Two materials that differ only in their values, and all the instances of a material, use the same `Shader` and the same pipeline. Changing a value only rewrites the uniform.
+- **In the editor** (the game runs inside it) every number written in the graph goes into the uniform too: constants, the values of unconnected inputs and their defaults, the pins of Material Output, the arguments of a function call. Writing a value for the first time, or Reset to Default, does not change the code, so the master material reacts like an instance (up to 120 such values; beyond them the values stay in the code). The built game keeps them as literals.
+- **New shader, old image**: when the code does change (a new node or link), Bevy needs a few seconds to compile the pipelines and would not draw the mesh meanwhile. The mesh keeps its previous shader until the new one is ready: a hidden twin of the mesh with the new material makes Bevy compile it, then the two swap. A mesh out of view swaps after a second, and after 30 seconds the swap happens anyway. Facet meshes swap at once.
 - **Errors**: graph errors arrive with the node. If the generated WESL does not compile in Bevy (it should not happen: every node is tested with naga), the game notices it from the pipeline, shows the magenta error material and reports the compiler message in the log and in the Problems panel.
 
 You can read the WESL of a material with `oxide material wesl <file>` (`--body` for the graph WGSL only).
@@ -132,7 +134,7 @@ So the rendering settings (`RenderSettings`), the deferred path, the shadows and
 
 Blend, shading and two-sided become fields of the base material: `Opaque`, `Masked` (`AlphaMode::Mask` with the threshold), `Translucent` (`Blend`), `Additive` (`Add`); `Unlit`; `double_sided` without culling.
 
-Bindings of the material group: the parameter uniform (110, 64 `vec4` slots), eight textures (111–118) and two shared samplers (120 repeated, 122 clamped to the edge). There are two samplers and not one per texture, to stay under the per-stage sampler limit, which `StandardMaterial` and the view already use up for the most part.
+Bindings of the material group: the parameter uniform (110, 128 `vec4` slots), eight textures (111–118) and two shared samplers (120 repeated, 122 clamped to the edge). There are two samplers and not one per texture, to stay under the per-stage sampler limit, which `StandardMaterial` and the view already use up for the most part.
 
 ## Instances
 
@@ -202,7 +204,7 @@ An instance uses the shader of its parent and changes only uniforms and textures
 | Max | `max` | a, b | out | The larger of A and B. |
 | Modulo | `modulo` | a, b | out | The remainder of A ÷ B (always positive for a positive B). |
 | Step | `step` | edge, value | out | 0 below Edge, 1 from Edge up. |
-| Smooth Step | `smoothstep` | min, max, value | out | A smooth 0..1 ramp between Min and Max. |
+| Smooth Ramp | `smooth_ramp` | value | color, alpha, gray | A colour ramp as in Blender: Value (0..1) picks a colour along the gradient. The stops (position and colour, at least one) are edited on the node's bar and in Details; Interpolation is Ease (smooth step between two stops), Linear or Constant. The search finds it as Smooth Step too. |
 | Remap | `remap` | value, in_min, in_max, out_min, out_max | out | Maps Value from one range to another. |
 | Dot | `dot` | a, b | out | Dot product. |
 | Cross | `cross` | a, b | out | Cross product. |
@@ -255,12 +257,27 @@ An instance uses the shader of its parent and changes only uniforms and textures
 | Flipbook | `flipbook` | uv, columns, rows, fps, time | uv | The UVs of one frame of a sprite sheet, advancing over time. |
 | Parallax | `parallax` | uv, height, scale | uv | Shifts UVs along the view by a height (0..1) to fake depth: one step, cheap. |
 
+### Procedural
+
+Patterns computed in the shader, without a texture asset. Each has a **Texture** output that plugs into the texture pin of a Texture Sample (the pattern is then computed at the UVs of the sample, so a Panner on the sample moves it), plus **Color** (Color A to Color B by the pattern) and **Value** (0..1) to use directly. UV takes a 2D point (by default the mesh UVs) or a 3D one (World Position, for patterns without seams); Scale is how many repetitions per unit. Seed changes the random pattern of Noise, Voronoi and Grunge. Triplanar does not take them: connect World Position to their UV instead. A procedural texture cannot enter or leave a material function.
+
+| Node | `kind` | Settings | Outputs | |
+|---|---|---|---|---|
+| Noise Texture | `noise_texture` | Noise (Perlin, Simplex, Value), Detail (octaves, also fractional), Roughness, Lacunarity, Distortion, Seed | texture, color, value | Fractal noise (fBm): clouds, rock, lava. |
+| Voronoi Texture | `voronoi_texture` | Feature (Distance, Edges, Cells), Randomness, Distortion, Seed | texture, color, value, cell | Cells: distance to the nearest point, distance to the edges, or a random value per cell. |
+| Brick Texture | `brick_texture` | Mortar, Smoothness, Offset, Height, Seed, Mortar Color | texture, color, value, cell | Rows of bricks with mortar; each brick a slightly different colour, Value 0 in the mortar. |
+| Checker Texture | `checker_texture` | — | texture, color, value | A checkerboard. |
+| Stripes Texture | `stripes_texture` | Angle, Width, Softness, Distortion | texture, color, value | Parallel stripes, straight or wavy. |
+| Grunge Texture | `grunge_texture` | Coverage, Sharpness, Detail, Scratches, Seed | texture, color, value | Stains, specks and scratches for weathering. |
+
 ### Time
 
 | Node | `kind` | Inputs | Outputs | |
 |---|---|---|---|---|
 | Time | `time` | scale | out | Seconds since the game started, times Scale. |
 | Sine Time | `sine_time` | speed | out | A 0..1 wave over time: Speed in cycles per second. |
+
+Panner, Rotator and Flipbook read this time when their Time input is not connected. In the built game and in Play it is the game's time, which stops with the game. In the editor outside Play the game is paused, but the materials keep a clock of their own running (`MaterialClock`), so Panner, Time and the material preview move while you edit.
 
 ### Noise
 
@@ -333,6 +350,8 @@ The document of a material has the graph in the center, **Preview** and **Detail
 | right-click on empty space, Tab | node search at the cursor position |
 | right-click on a node | its menu: **Convert to Parameter** (constants), **Convert to Texture Parameter** (a Texture Sample's own texture), **Convert to Constant** (parameters), Duplicate, Delete |
 | right-click on an input pin | **Promote to Parameter** (unconnected pins), Break Link |
+| drag a wire out of an unconnected input and drop it in empty space | the search opens with **Promote to Parameter** first: the parameter is created at the drop point, already wired |
+| hold a key and click in empty space | places a node there, as in Unreal (table below) |
 | drop a texture from the Content Browser | a Texture Sample with that texture, at the drop point |
 | drag from a pin | a wire; on a pin it connects, in empty space it opens the search filtered by type |
 | drag an input that is already connected | detaches the wire to take it elsewhere |
@@ -342,10 +361,25 @@ The document of a material has the graph in the center, **Preview** and **Detail
 | right or middle button drag, wheel | pans the view, zooms on the cursor |
 | Ctrl while dragging a node | no grid snapping |
 | double-click on a function | opens the function |
-| F, C, P | frame the selection, comment around the selection, node previews |
+| F, C, Shift+P | frame the selection, comment around the selection, node previews |
 | Ctrl+Z/Y, Ctrl+C/V/D, Del, Ctrl+A, Ctrl+S | undo/redo, copy/paste/duplicate, delete, select all, save |
 
-The graph's own shortcuts (Tab, F, C, P) are commands of the *Material Graph* category in Editor Preferences › Shortcuts, and you can change them. The others are the editor's own, which act on the graph when it has focus.
+The graph's own shortcuts (Tab, F, C, Shift+P) are commands of the *Material Graph* category in Editor Preferences › Shortcuts, and you can change them. The others are the editor's own, which act on the graph when it has focus.
+
+Placement keys (hold, then click; the palette and the search show the key next to the node, and its tooltip says so):
+
+| Key | Node | Key | Node |
+|---|---|---|---|
+| 1, 2, 3, 4 | Constant, Constant 2/3/4 | M | Multiply |
+| A | Add | N | Normalize |
+| B | Parallax (Bump Offset) | O | One Minus |
+| D | Divide | P | Panner |
+| E | Power | R | Reflect |
+| L | Lerp | S | Scalar Parameter |
+| T | Texture Sample | U | Texture Coordinate |
+| V | Color Parameter (Unreal's Vector Parameter) | | |
+
+C and F keep their own use (comment, frame); Node Preview moved from P to Shift+P.
 
 - **Pins**: colored by type (green scalar, light blue `Vector 2`, yellow `Vector 3`, orange `Vector 4`, pink color, red bool, purple texture, gray sampler). They are filled when connected. Next to an unconnected input you can read the value it has.
 - **Errors**: nodes with an error have a red border and a ✕. The message is in the node's Details and in the Problems list, where a click takes you to the node.
@@ -354,7 +388,8 @@ The graph's own shortcuts (Tab, F, C, P) are commands of the *Material Graph* ca
   - Graph values are **linear**, 0–1. The swatch is the same color on screen (sRGB), that is, what you see on the object without light.
   - Above 1 a color is a light: this is needed for Emissive. The swatch shows it as it is on screen, with how much brighter than white it is next to it (×4). The picker has Intensity. Base Color stops at 1.
   - A color written in 0–255 (255, 0, 0) is recognized: the details offer Convert, and the picker already reads it as #FF0000.
-- **Node Preview**: a toggle in the bar (or P), the same for all graphs and remembered. When on, each node shows its first output as an unlit color (not constants, which would be a uniform square). It is a single shader for all the nodes (at most 64).
+- **Smooth Ramp**: the node shows its gradient. In Details the bar has a marker per stop: click the bar to add a stop there (with the colour the ramp had at that point), drag a marker to move it, select it to change its position and colour (the swatch opens the picker) or delete it. Interpolation is a property of the node. The stops are live values: changing them does not recompile.
+- **Node Preview**: a toggle in the bar (or Shift+P), the same for all graphs and remembered. When on, each node shows its first output as an unlit color (not constants, which would be a uniform square). It is a single shader for all the nodes (at most 64).
 - **Parameters from constants and pins**, as in Unreal. **Convert to Parameter** turns a Constant, Constant 2/3/4, Color, Bool or Texture Object into the matching parameter node in place: the value becomes the default, the links stay, and the name comes from the one input it feeds (Roughness) or the texture file (rock_albedo.png → Rock Albedo), else Param, Param 2… On a Texture Sample (or another node with its own texture) the texture moves to a new Texture Parameter, named after the file and wired to its texture pin. **Convert to Constant** does the opposite. **Promote to Parameter** on an unconnected input creates a parameter with the pin's value, named after the pin and wired to it (Base Color and Emissive get a Color Parameter). Each is one undo step; the new parameter appears in the Parameters tab.
 - **Reset to Default**: in Details a yellow arrow appears next to a property or an unconnected input whose value differs from the node library's default; a click puts the default back (one undo step). In an instance the arrow on an overridden parameter goes back to the parent's value.
 - **Document**: the tab shows ● with unsaved changes. **Save** and **Revert** are in the bar. When you close, it asks whether to save. Detaching the document into a window does not lose work in progress.
@@ -422,16 +457,17 @@ oxide material check Content/materials/metal.oxmat --json
 |---|---|---|
 | `material.new` | `kind`: `material` \| `function` \| `instance`, `folder`?, `parent`? | creates the asset and opens the document |
 | `material.list` | — | the open editors |
-| `material.node_types` | — | the node library |
+| `material.node_types` | — | the node library, with the placement `shortcut` and the `icon` of each node |
 | `material.state` | `path` | the graph: nodes with pins and values, links, parameters, settings, errors |
 | `material.add_node` | `path`, `kind`, `x`?, `y`?, `props`?, `function`? | → `{ node }` |
 | `material.remove` | `path`, `nodes` | |
 | `material.connect` | `path`, `from: [node, pin]`, `to: [node, pin]` | error if the types do not match or a cycle would arise |
 | `material.disconnect` | `path`, `node`, `pin`, `output`? | |
-| `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | |
+| `material.set` | `path`, `node`, `prop` \| `input` \| `pos`, `value` | the `stops` of a Smooth Ramp are `[{ "position", "color": [r, g, b, a] }]` |
 | `material.reset` | `path`, `node`, `prop` \| `input` | Reset to Default |
 | `material.convert` | `path`, `node`, `to`: `parameter` \| `constant` | Convert to Parameter / Constant → `{ node }` (the parameter node) |
-| `material.promote` | `path`, `node`, `pin` | Promote to Parameter → `{ node }` |
+| `material.promote` | `path`, `node`, `pin`, `x`?, `y`? | Promote to Parameter → `{ node }`; with `x, y` like a wire dropped there (the parameter's output lands on the point) |
+| `material.place` | `path`, `key`, `x`?, `y`? | like holding a placement key and clicking at `x, y` → `{ node, kind }` |
 | `material.drop_asset` | `path`, `asset`, `x`?, `y`? | like dropping a texture (or a function) of the Content Browser on the graph → `{ node }` |
 | `material.preview` | `path`, `mesh`?, `unlit`?, `yaw`?, `pitch`?, `distance`?, `reset`?, `node_previews`? | the preview view; also reports `latency_ms`, how long the image took to follow the last gesture |
 | `material.settings` | `path`, `blend`?, `shading`?, `two_sided`?, `mask_threshold`?, `max_wpo_displacement`? | |
@@ -477,7 +513,7 @@ More captures: `material-graph/editor-lava.png` (a large graph in frame), `mater
 
 - Facet does not draw transparent graph materials (see above). Masked ones and those with World Position Offset all go through the hardware raster, and the LOD uses the still mesh.
 - Only two samplers (repeated and clamped to the edge): filtering is always linear with mips.
-- Eight textures and 64 parameters per material.
+- Eight textures and 128 parameter slots per material (in the editor the live values share them).
 - Motion vectors do not follow the World Position Offset animation.
 - Scene Depth and Depth Fade need the depth prepass (it is always there in the deferred path).
 - Normal From Height and the tangent basis without tangents use screen-space derivatives. On high-frequency noise the normal is blocky in 2×2 pixels, so keep the strength low (it is the height of the bumps in meters).

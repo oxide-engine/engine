@@ -43,6 +43,9 @@ pub struct ImportSummary {
     pub splats_processed: usize,
     pub lights_merged: Vec<(String, LightMerge)>,
     pub warnings: Vec<String>,
+    /// Errors of the Tarsia scripts, also among the warnings: the game keeps the
+    /// scripts of the last import that compiled.
+    pub script_errors: Vec<String>,
     pub seconds: f64,
     /// Assets added, modified, moved or removed by the scan.
     pub scan_changes: usize,
@@ -398,6 +401,12 @@ impl ProjectState {
         if let Err(err) = &game_dir {
             log(Level::Warn, err.clone(), cx);
         }
+        // The skills of AI agents in the project follow the engine of this editor.
+        if let Some(engine) = oxide_devloop::template::engine_root()
+            && let Err(err) = oxide_devloop::skills::update_project(&engine, &project.root)
+        {
+            log(Level::Warn, trf("Cannot update the skills for AI agents: {error}", &[("error", &format!("{err:#}"))]), cx);
+        }
         crate::settings::remember_project(&project.root, project.name(), cx);
         let dirs = Arc::new(content_dirs(&project.content_dir()));
         self.current = Some(OpenProject {
@@ -521,6 +530,11 @@ impl ProjectState {
                         let error = format!("{err:#}");
                         log(Level::Error, trf("Import failed: {error}", &[("error", &error)]), cx);
                         Toast::error(tr("Import failed")).text(error).show_log().show(cx);
+                        // The level waits for the first import: it opens anyway, with
+                        // what the previous imports left, instead of waiting forever.
+                        if let Some(open) = &mut this.current {
+                            open.imported = true;
+                        }
                     }
                 }
                 if let Some(next) = this.queued.take() {
@@ -545,7 +559,20 @@ impl ProjectState {
         }
         // Only the new problems: the others have been there since the project was opened.
         let known = open.last_import.as_ref().map(|last| last.warnings.as_slice()).unwrap_or_default();
-        let fresh: Vec<&str> = summary.warnings.iter().filter(|warning| !known.contains(warning)).map(String::as_str).collect();
+        let fresh: Vec<&str> = summary
+            .warnings
+            .iter()
+            .filter(|warning| !known.contains(warning) && !summary.script_errors.contains(warning))
+            .map(String::as_str)
+            .collect();
+        // Script errors are shown on opening too: the scripts that run are not the ones on disk.
+        let known_scripts = open.last_import.as_ref().map(|last| last.script_errors.as_slice()).unwrap_or_default();
+        if summary.script_errors.iter().any(|error| !known_scripts.contains(error)) {
+            Toast::warning(tr("A Tarsia script has errors"))
+                .text(format!("{}\n\n{}", summary.script_errors.join("\n"), tr("The game keeps the scripts as they were the last time they compiled.")))
+                .show_log()
+                .show(cx);
+        }
         if !first && !fresh.is_empty() {
             let title = if fresh.len() == 1 { tr("An asset was not imported correctly") } else { tr("Some assets were not imported correctly") };
             Toast::warning(title).text(fresh.join("\n")).show_log().show(cx);
@@ -910,6 +937,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         splats_processed: report.splats_processed,
         lights_merged: report.lights_merged,
         warnings: report.warnings,
+        script_errors: report.script_errors,
         seconds: 0.0,
         scan_changes: scan.added.len() + scan.changed.len() + scan.moved.len() + scan.removed.len(),
     };

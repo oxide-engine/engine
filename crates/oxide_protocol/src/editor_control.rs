@@ -656,7 +656,8 @@ pub mod methods {
     pub const STRINGS_REVERT: &str = "strings.revert";
     /// No parameters: the open material editors (`[{ path, dirty }]`).
     pub const MATERIAL_LIST: &str = "material.list";
-    /// No parameters: the node library (kind, pins, properties).
+    /// No parameters: the node library (kind, pins, properties, the placement
+    /// `shortcut` key and the `icon`).
     pub const MATERIAL_NODE_TYPES: &str = "material.node_types";
     /// `{ "kind"?: "material" | "function" | "instance", "folder"?, "parent"? }`:
     /// creates the asset in the Content and opens its document when the import is done.
@@ -667,6 +668,10 @@ pub mod methods {
     /// `{ "path", "kind", "x"?, "y"?, "props"?: {..}, "function"?: <.oxmatfn> }` → `{ node }`.
     /// `kind: "comment"` adds a box.
     pub const MATERIAL_ADD_NODE: &str = "material.add_node";
+    /// `{ "path", "key", "x"?, "y"? }`: like holding a placement key (S, V, M,
+    /// A, 1–4, T, L, P…, see `material.node_types`) and clicking the graph at
+    /// `x, y` (graph units): its node, selected → `{ node, kind }`.
+    pub const MATERIAL_PLACE: &str = "material.place";
     /// `{ "path", "nodes": [id] }`: deletes nodes and comments.
     pub const MATERIAL_REMOVE: &str = "material.remove";
     /// `{ "path", "from": [node, "pin"], "to": [node, "pin"] }`: connects
@@ -675,7 +680,8 @@ pub mod methods {
     /// `{ "path", "node", "pin", "output"?: bool }`: removes the links of the pin.
     pub const MATERIAL_DISCONNECT: &str = "material.disconnect";
     /// `{ "path", "node", "prop" | "input" | "pos", "value" }`:
-    /// a property, the value of an unconnected input or the position.
+    /// a property, the value of an unconnected input or the position. The
+    /// `stops` of a Smooth Ramp are `[{ "position": 0..1, "color": [r, g, b, a] }]`.
     pub const MATERIAL_SET: &str = "material.set";
     /// `{ "path", "node", "prop" | "input" }`: Reset to Default of a property
     /// (the node library's default) or of an unconnected input.
@@ -684,8 +690,10 @@ pub mod methods {
     /// Parameter (a constant, or the texture of a Texture Sample) / Convert to
     /// Constant. Answers `{ node }`: the parameter node.
     pub const MATERIAL_CONVERT: &str = "material.convert";
-    /// `{ "path", "node", "pin" }`: Promote to Parameter on an unconnected
-    /// input: a parameter node with the pin's value, wired to it → `{ node }`.
+    /// `{ "path", "node", "pin", "x"?, "y"? }`: Promote to Parameter on an
+    /// unconnected input: a parameter node with the pin's value, wired to it →
+    /// `{ node }`. With `x, y` it is a wire pulled from the pin and dropped
+    /// there: the parameter's output lands on that point.
     pub const MATERIAL_PROMOTE: &str = "material.promote";
     /// `{ "path", "asset": <content path>, "x"?, "y"? }`: like dropping an
     /// asset of the Content Browser on the graph at `x, y` (graph units): a
@@ -1149,13 +1157,14 @@ pub mod methods {
         (MATERIAL_NEW, r#"{ "kind"?: "material" | "function" | "instance", "folder"?: string, "parent"?: <content path> }"#),
         (MATERIAL_STATE, r#"{ "path": <content path> }"#),
         (MATERIAL_ADD_NODE, r#"{ "path", "kind": <node kind> | "comment", "x"?, "y"?, "props"?: {..}, "function"?: <.oxmatfn> }"#),
+        (MATERIAL_PLACE, r#"{ "path", "key": "S" | "V" | "M" | "A" | "1".."4" | "T" | "L" | "P" | …, "x"?, "y"? }"#),
         (MATERIAL_REMOVE, r#"{ "path", "nodes": [<node id>] }"#),
         (MATERIAL_CONNECT, r#"{ "path", "from": [<node id>, "pin"], "to": [<node id>, "pin"] }"#),
         (MATERIAL_DISCONNECT, r#"{ "path", "node": <id>, "pin": string, "output"?: bool }"#),
         (MATERIAL_SET, r#"{ "path", "node": <id>, "prop" | "input": string, "value": <json> } | { .., "pos": [x, y] }"#),
         (MATERIAL_RESET, r#"{ "path", "node": <id>, "prop" | "input": string }"#),
         (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
-        (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string }"#),
+        (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string, "x"?, "y"? }"#),
         (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
         (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
@@ -1206,7 +1215,7 @@ pub mod methods {
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
-        (CONTENT_CREATE, r#"{ "kind": "scene" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <asset or folder>, "name": string }"#),
         (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),

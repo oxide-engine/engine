@@ -32,7 +32,7 @@ use super::core::codegen::{CompileOptions, INTERNAL_PREFIX, Compiled, Diagnostic
 use super::core::graph::{BlendMode, MaterialGraph, PinRef, ShadingModel};
 use super::core::instance::{self, InstanceError, MaterialInstance};
 use super::core::types::Value;
-use crate::materials::{error_material, shader_by_index, shader_failure, shader_index};
+use crate::materials::{error_material, pipelines_ready, shader_by_index, shader_failure, shader_index};
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -403,6 +403,7 @@ impl Plugin for MaterialGraphPlugin {
             .register_type::<MaterialTexture>()
             .add_systems(PostUpdate, (watch_files, build_graph_materials).chain().in_set(MaterialGraphSystems));
         super::preview::build(app);
+        super::clock::build(app);
     }
 }
 
@@ -439,12 +440,53 @@ struct Built {
     /// The material's textures, to notice those that do not load.
     textures: Vec<(String, Handle<Image>)>,
     failed: bool,
+    /// A new shader whose pipelines are compiling: the mesh keeps the old
+    /// one in the meantime, and a twin of it with the new one makes Bevy
+    /// compile them.
+    warm: Option<Warm>,
+}
+
+/// A material waiting for its pipelines, on a hidden twin of the mesh.
+#[derive(Clone)]
+struct Warm {
+    twin: Entity,
+    material: Handle<GraphMaterialAsset>,
+    since: std::time::Instant,
+}
+
+/// How long a mesh in view keeps the old shader at most, waiting for the
+/// new one's pipelines.
+const WARM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long to wait for the pipelines to show up at all: a mesh out of view
+/// queues none, and nobody sees the change anyway.
+const WARM_UNSEEN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether a mesh that has `current` keeps it while `next` compiles: the
+/// current shader is drawn and the new one has pipelines still compiling.
+fn keep_while_compiling(current: Option<&Handle<Shader>>, next: Option<&Handle<Shader>>, waited: std::time::Duration) -> bool {
+    let (Some(current), Some(next)) = (current, next) else { return false };
+    if current == next || pipelines_ready(current) != Some(true) {
+        return false;
+    }
+    match pipelines_ready(next) {
+        Some(true) => false,
+        Some(false) => waited < WARM_TIMEOUT,
+        None => waited < WARM_UNSEEN,
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_graph_materials(
     mut commands: Commands,
-    entities: Query<(Entity, &GraphMaterial, Option<&crate::facet::FacetMesh3d>, Option<&MeshMaterial3d<StandardMaterial>>, Has<OriginalMaterial>)>,
+    entities: Query<(
+        Entity,
+        &GraphMaterial,
+        Option<&crate::facet::FacetMesh3d>,
+        Option<&MeshMaterial3d<StandardMaterial>>,
+        Has<OriginalMaterial>,
+        Option<&Mesh3d>,
+        Option<&MeshMaterial3d<GraphMaterialAsset>>,
+    )>,
     originals: Query<&OriginalMaterial>,
     facet_assets: Res<Assets<crate::facet::FacetAsset>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -499,7 +541,7 @@ fn build_graph_materials(
     }
 
     let mut seen = Vec::new();
-    for (entity, source, facet, standard_material, has_original) in &entities {
+    for (entity, source, facet, standard_material, has_original, mesh, current) in &entities {
         seen.push(entity);
         // Only the first time: later the mesh may carry the error material.
         if !has_original && !built.contains_key(&entity) && let Some(original) = standard_material {
@@ -511,11 +553,49 @@ fn build_graph_materials(
         let mut ctx = Resolver { state: &mut state, assets: &assets, graphs: &graphs, instances: &instances, shaders: &mut shaders, materials: &mut materials };
         let (resolved, textures) = ctx.resolve(entity, source);
         let was_failed = built.get(&entity).is_some_and(|b| b.failed);
+        let warm = built.get_mut(&entity).and_then(|b| b.warm.take());
         match resolved {
             Resolved::Pending => {
-                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed });
+                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed, warm });
             }
             Resolved::Ready(material) => {
+                // A new shader takes seconds to compile, and Bevy does not draw
+                // a mesh until it is: meanwhile the mesh keeps the old one
+                // (edits in the material editor stay visible) and a hidden
+                // twin with the new material makes Bevy compile it.
+                let since = warm.as_ref().filter(|w| w.material == material).map_or_else(std::time::Instant::now, |w| w.since);
+                let shader_of = |handle: &Handle<GraphMaterialAsset>| materials.get(handle).and_then(|m| m.extension.shader.clone());
+                let keep = facet.is_none()
+                    && current.is_some_and(|current| current.0 != material)
+                    && keep_while_compiling(current.and_then(|c| shader_of(&c.0)).as_ref(), shader_of(&material).as_ref(), since.elapsed());
+                if keep && let Some(mesh) = mesh {
+                    let twin = match warm.as_ref().filter(|w| commands.get_entity(w.twin).is_ok()) {
+                        Some(w) => {
+                            if w.material != material {
+                                commands.entity(w.twin).insert(MeshMaterial3d(material.clone()));
+                            }
+                            w.twin
+                        }
+                        None => commands
+                            .spawn((
+                                Name::new("Material warm-up"),
+                                Mesh3d(mesh.0.clone()),
+                                MeshMaterial3d(material.clone()),
+                                Transform::default(),
+                                ChildOf(entity),
+                                crate::settings::RenderInternal,
+                            ))
+                            .id(),
+                    };
+                    let warm = Some(Warm { twin, material, since });
+                    built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: false, warm });
+                    continue;
+                }
+                if let Some(w) = warm
+                    && let Ok(mut twin) = commands.get_entity(w.twin)
+                {
+                    twin.despawn();
+                }
                 // A graph that Facet does not draw (translucent or with World
                 // Position Offset): the primitive goes back to a normal mesh.
                 // The original is gone (Facet removed it from memory): the
@@ -537,14 +617,19 @@ fn build_graph_materials(
                         .insert(Mesh3d(meshes.add(asset.fallback_mesh(facet.mesh))));
                 }
                 commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(material));
-                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: false });
+                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: false, warm: None });
             }
             Resolved::Failed => {
+                if let Some(w) = warm
+                    && let Ok(mut twin) = commands.get_entity(w.twin)
+                {
+                    twin.despawn();
+                }
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<GraphMaterialAsset>>()
                     .insert(MeshMaterial3d(standard.add(error_material())));
-                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: true });
+                built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: true, warm: None });
             }
         }
     }
@@ -580,7 +665,11 @@ fn build_graph_materials(
     // (that of its glTF), or to a default `StandardMaterial`.
     let gone: Vec<Entity> = built.keys().copied().filter(|e| !seen.contains(e)).collect();
     for entity in gone {
-        built.remove(&entity);
+        if let Some(twin) = built.remove(&entity).and_then(|b| b.warm).map(|w| w.twin)
+            && let Ok(mut twin) = commands.get_entity(twin)
+        {
+            twin.despawn();
+        }
         let material = originals.get(entity).map(|original| original.0.clone()).unwrap_or_else(|_| standard.add(StandardMaterial::default()));
         if let Ok(mut e) = commands.get_entity(entity) {
             e.remove::<(MeshMaterial3d<GraphMaterialAsset>, OriginalMaterial)>().insert(MeshMaterial3d(material));
