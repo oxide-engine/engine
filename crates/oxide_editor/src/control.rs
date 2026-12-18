@@ -766,6 +766,34 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let eyedropper = params.get("eyedropper").and_then(Value::as_bool).unwrap_or(false);
             done(crate::panels::DetailsPanel::control_picker(target, at, eyedropper, cx)?)
         }
+        methods::DETAILS_OPEN_ASSET => {
+            let assets = crate::asset_actions::assets_of_selected(cx);
+            let listed: Vec<Value> = {
+                let state = crate::project::ProjectState::global(cx).read(cx);
+                let project = state.current.as_ref().context("no project open")?;
+                assets
+                    .iter()
+                    .map(|path| json!({ "path": path, "kind": project.record(path).map(|record| crate::project::kind_label(record.kind)) }))
+                    .collect()
+            };
+            let wanted = match (params.get("path").and_then(Value::as_str), params.get("index").and_then(Value::as_u64)) {
+                (Some(path), _) => Some(
+                    assets
+                        .iter()
+                        .find(|asset| asset.as_str() == path)
+                        .with_context(|| format!("the selected entity shows no asset {path:?} in Details (asset.open opens any asset)"))?
+                        .clone(),
+                ),
+                (None, Some(index)) => Some(
+                    assets.get(index as usize).with_context(|| format!("Details shows {} assets for the selection", assets.len()))?.clone(),
+                ),
+                (None, None) => None,
+            };
+            if let Some(path) = &wanted {
+                open_asset_or_scene(path, &params, cx)?;
+            }
+            done(json!({ "assets": listed, "opened": wanted }))
+        }
         methods::COLOR_RECENT => {
             if params.get("clear").and_then(Value::as_bool) == Some(true) {
                 crate::settings::update(cx, |settings| settings.recent_colors.clear());
