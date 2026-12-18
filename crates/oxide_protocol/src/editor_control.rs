@@ -195,6 +195,12 @@ pub mod methods {
     /// `x, y`); `eyedropper` also starts picking from the screen.
     /// `{ "close": true }` closes it.
     pub const DETAILS_COLOR_PICKER: &str = "details.color_picker";
+    /// `{ "path"?: <content path>, "index"?: n }`: opens in its editor an asset
+    /// the Details panel shows for the selected entity (its mesh, material,
+    /// material slots, script, textures…), like a double click on the field.
+    /// Without parameters it only lists them. Answers with the assets (path and
+    /// kind) and the asset opened.
+    pub const DETAILS_OPEN_ASSET: &str = "details.open_asset";
     /// `{ "clear"?: bool }`: the recent colours of the colour pickers (linear
     /// RGBA, the most recent first).
     pub const COLOR_RECENT: &str = "color.recent";
@@ -1064,6 +1070,7 @@ pub mod methods {
         (DETAILS_ADD_COMPONENT, r#"{ "open"?: bool, "search"?: string }"#),
         (DETAILS_SCALE_LOCK, r#"{ "locked"?: bool }"#),
         (DETAILS_COLOR_PICKER, r#"{ "entity": <id>, "component": <type path>, "path": string, "x"?: px, "y"?: px, "eyedropper"?: bool } | { "close": true }"#),
+        (DETAILS_OPEN_ASSET, r#"{ "path"?: <content path>, "index"?: n } | {}"#),
         (COLOR_RECENT, r#"{ "clear"?: bool }"#),
         (COLOR_SAMPLE, r#"{ "x"?: px, "y"?: px }"#),
         (VIEWPORT_SNAP, r#"{ "translate"?: m | null, "rotate"?: deg | null, "scale"?: n | null }"#),
