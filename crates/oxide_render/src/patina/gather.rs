@@ -7,7 +7,7 @@
 //! accumulation. The composite adds the irradiance × diffuse colour
 //! to the scene after Bevy's direct light.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -18,8 +18,10 @@ use bevy::light::AmbientLight;
 use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::pbr::generate::RenderEnvironmentMap;
 use bevy::render::render_resource::binding_types::{
-    storage_buffer_sized, texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer, uniform_buffer_sized,
+    sampler, storage_buffer_sized, texture_2d, texture_cube, texture_depth_2d, texture_storage_2d, uniform_buffer,
+    uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -49,8 +51,10 @@ struct GpuReflectionParams {
     values: [f32; 4],
     sky: [f32; 4],
     /// x: frames the history averages over at most; y: strength of the spatial
-    /// filter (0 off).
+    /// filter (0 off); z: intensity of the view's environment map.
     temporal: [f32; 4],
+    /// Rotation of the view's environment map, world to cubemap (quaternion).
+    environment_rotation: [f32; 4],
 }
 
 #[repr(C)]
@@ -115,6 +119,16 @@ impl GatherTextures {
     }
 }
 
+/// The lit scene of the previous frame, for the screen trace of the
+/// reflections: a copy of Bevy's main texture at the end of the main pass.
+#[derive(Component)]
+pub struct SceneColorHistory {
+    texture: Texture,
+    view: TextureView,
+    /// A frame has been copied (until then the screen trace is off).
+    valid: AtomicBool,
+}
+
 #[derive(Resource)]
 pub(crate) struct GatherPipelines {
     layout: BindGroupLayoutDescriptor,
@@ -135,6 +149,12 @@ pub(crate) struct GatherPipelines {
     reflect_resolve: CachedComputePipelineId,
     /// Spatial filter of the rough reflections, one axis per pass.
     reflect_denoise: [CachedComputePipelineId; 2],
+    /// Linear sampler of the view's environment map, and the black cubemap
+    /// bound in its place when the view has none.
+    environment_sampler: Sampler,
+    no_environment: TextureView,
+    /// Bound in place of the scene history when the view has none.
+    no_history: TextureView,
     composite_layout: BindGroupLayoutDescriptor,
     composite_shader: Handle<Shader>,
     fullscreen: FullscreenShader,
@@ -161,6 +181,7 @@ pub(super) fn build(app: &mut App) {
             (
                 patina_gather.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass),
                 patina_composite.after(deferred_lighting).before(main_opaque_pass_3d),
+                patina_scene_history.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess),
             ),
         );
 }
@@ -173,6 +194,7 @@ fn no_ambient_on_patina_cameras(mut commands: Commands, cameras: Query<Entity, (
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn init_gather(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
@@ -181,6 +203,8 @@ fn init_gather(
     sdf: Res<SdfGpu>,
     radiance_cache: Res<RadianceCachePipelines>,
     raytracing: Option<Res<RaytracingSceneBindings>>,
+    device: Res<RenderDevice>,
+    queue: Res<bevy::render::renderer::RenderQueue>,
 ) {
     let rt_layout = raytracing.as_ref().map(|r| r.bind_group_layout.clone());
     let layout = BindGroupLayoutDescriptor::new(
@@ -246,7 +270,18 @@ fn init_gather(
             ShaderStages::COMPUTE,
             {
                 let c = reflect_common();
-                (c.0, c.1, c.2, c.3, c.4, texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly))
+                (
+                    c.0,
+                    c.1,
+                    c.2,
+                    c.3,
+                    c.4,
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                    texture_cube(TextureSampleType::Float { filterable: true }),
+                    sampler(SamplerBindingType::Filtering),
+                    texture_2d(TextureSampleType::Float { filterable: false }),
+                    texture_cube(TextureSampleType::Float { filterable: true }),
+                )
             },
         ),
     );
@@ -336,7 +371,34 @@ fn init_gather(
             ),
         ),
     );
+    let environment_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("patina_environment_sampler"),
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..default()
+    });
+    let no_environment = device
+        .create_texture_with_data(
+            &queue,
+            &TextureDescriptor {
+                label: Some("patina_no_environment"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 6 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            bevy::render::render_resource::TextureDataOrder::default(),
+            &[0; 8 * 6],
+        )
+        .create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    let no_history = storage_texture(&device, "patina_no_scene_history", UVec2::ONE).1;
     commands.insert_resource(GatherPipelines {
+        environment_sampler,
+        no_environment,
+        no_history,
         reflect_layouts: [reflect_trace_layout, reflect_resolve_layout, reflect_denoise_layout],
         reflect_denoise,
         reflect_trace,
@@ -384,7 +446,26 @@ fn prepare_gather(
     mut commands: Commands,
     device: Res<RenderDevice>,
     views: Query<(Entity, &ExtractedCamera, Option<&GatherTextures>), With<Patina>>,
+    targets: Query<(Entity, &ViewTarget, Option<&SceneColorHistory>), With<Patina>>,
 ) {
+    for (entity, target, existing) in &targets {
+        let source = target.main_texture();
+        if existing.is_some_and(|h| h.texture.size() == source.size() && h.texture.format() == source.format()) {
+            continue;
+        }
+        let texture = device.create_texture(&TextureDescriptor {
+            label: Some("patina_scene_history"),
+            size: source.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: source.format(),
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor::default());
+        commands.entity(entity).insert(SceneColorHistory { texture, view, valid: AtomicBool::new(false) });
+    }
     for (entity, camera, existing) in &views {
         let Some(size) = camera.physical_viewport_size else { continue };
         if existing.is_some_and(|g| g.size == size) {
@@ -428,7 +509,7 @@ fn prepare_gather(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn patina_gather(
     view: ViewQuery<(
         &ViewPrepassTextures,
@@ -437,6 +518,8 @@ pub(super) fn patina_gather(
         &SdfCullGrid,
         Option<&RadianceCache>,
         &Patina,
+        Option<&RenderEnvironmentMap>,
+        Option<&SceneColorHistory>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
@@ -450,7 +533,7 @@ pub(super) fn patina_gather(
     active: Res<ActiveVisualization>,
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull, cache, patina) = view.into_inner();
+    let (prepass, view_offset, gather, cull, cache, patina, environment, history) = view.into_inner();
     let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
@@ -637,11 +720,19 @@ pub(super) fn patina_gather(
     };
     let reflect_trace_hw = pipelines.reflect_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
     let reflect_rt_mode = if reflect_trace_hw.is_some() { rt_mode } else { 0 };
+    // With an environment map Bevy already lights the view with its sky: the
+    // rays only replace it where they hit something (see reflections.wesl).
+    let (environment_view, irradiance_view, environment_intensity, environment_rotation) = match environment {
+        Some(env) => (&env.environment_map.texture_view, &env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
+        None => (&pipelines.no_environment, &pipelines.no_environment, 0.0, Quat::IDENTITY),
+    };
+    let history_view = history.filter(|h| h.valid.load(Ordering::Relaxed)).map(|h| &h.view);
     let reflection_params = GpuReflectionParams {
-        counts: [frame, reflect_rt_mode, 0, 0],
+        counts: [frame, reflect_rt_mode, environment.is_some() as u32, history_view.is_some() as u32],
         values: [pre_exposure, units::MESH_SDF_TRACE_DISTANCE, 100.0 * trace_scale, MAX_ROUGHNESS_TO_TRACE],
         sky: params.sky,
-        temporal: [reflection_max_frames, reflection_denoise, 0.0, 0.0],
+        temporal: [reflection_max_frames, reflection_denoise, environment_intensity, 0.0],
+        environment_rotation: environment_rotation.into(),
     };
     let reflection_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_reflection_params"),
@@ -659,6 +750,10 @@ pub(super) fn patina_gather(
             gbuffer,
             motion,
             &gather.reflection_rays.1,
+            environment_view,
+            &pipelines.environment_sampler,
+            history_view.unwrap_or(&pipelines.no_history),
+            irradiance_view,
         )),
     );
     let (read, write) =
@@ -810,4 +905,30 @@ pub(crate) fn patina_composite(
     pass.set_bind_group(0, &bind_group, &[view_offset.offset]);
     pass.draw(0..3, 0..1);
     span.end(&mut pass);
+}
+
+/// Copies the lit scene for the next frame's screen trace (see `SceneColorHistory`).
+pub(crate) fn patina_scene_history(view: ViewQuery<(&ViewTarget, &SceneColorHistory, &Patina)>, mut ctx: RenderContext) {
+    let (target, history, patina) = view.into_inner();
+    // Without reflection rays (Medium, Low) nobody reads it.
+    if patina.quality < PatinaQuality::High {
+        return;
+    }
+    let source = target.main_texture();
+    if source.size() != history.texture.size() || source.format() != history.texture.format() {
+        return;
+    }
+    ctx.command_encoder().copy_texture_to_texture(source.as_image_copy(), history.texture.as_image_copy(), source.size());
+    history.valid.store(true, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scene_history_systems_initialize_without_conflicts() {
+        IntoSystem::into_system(prepare_gather).initialize(&mut World::new());
+        IntoSystem::into_system(patina_scene_history).initialize(&mut World::new());
+    }
 }

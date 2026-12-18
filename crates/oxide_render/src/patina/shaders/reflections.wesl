@@ -12,24 +12,40 @@
 // pixel with its neighbours on the same surface over the screen footprint of
 // its specular lobe: wide on rough surfaces with distant hits, nothing on a
 // mirror or at a contact.
+//
+// Each ray is first marched on the depth buffer (screen trace, ch. 08 §3):
+// what it hits on screen takes its light from the previous frame, reprojected
+// with the motion vectors, so the objects in view reflect with their real
+// shape and material (a chrome sphere stays chrome in a mirror floor). Rays that
+// leave the screen or pass behind everything go on to the distance fields.
+//
+// With an environment map on the view (the sky of the atmosphere) Bevy already
+// adds its specular, unoccluded: then a ray that reaches the sky adds nothing
+// and a ray that hits something adds the difference between the hit and the
+// sky in that direction, so the object takes the place of the sky behind it.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, shade_global_hit, shade_mesh_hit, global_voxel_size,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, sample_global_hit, sample_mesh_hit, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 @if(HARDWARE_RT)
 import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
 
 struct ReflectionParams {
-    // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half).
+    // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half); z: 1 when
+    // Bevy lights the view with an environment map (`sky_cube`); w: 1 when
+    // `scene_history` holds the previous frame.
     counts: vec4<u32>,
     // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: maximum roughness.
     values: vec4<f32>,
     // w: maximum radiance of a ray (not pre-exposed).
     sky: vec4<f32>,
-    // x: frames the history averages over at most; y: strength of the spatial filter.
+    // x: frames the history averages over at most; y: strength of the spatial
+    // filter; z: intensity of the environment map.
     temporal: vec4<f32>,
+    // Rotation of the environment map (quaternion, world to cubemap).
+    environment_rotation: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -40,6 +56,16 @@ struct ReflectionParams {
 
 @if(PASS_TRACE)
 @group(0) @binding(5) var rays_out: texture_storage_2d<rgba16float, write>;
+@if(PASS_TRACE)
+@group(0) @binding(6) var sky_cube: texture_cube<f32>;
+@if(PASS_TRACE)
+@group(0) @binding(7) var sky_sampler: sampler;
+// The lit scene of the previous frame (Bevy's main texture, view exposure).
+@if(PASS_TRACE)
+@group(0) @binding(8) var scene_history: texture_2d<f32>;
+// Irradiance map of the view's environment (Bevy's diffuse sky light).
+@if(PASS_TRACE)
+@group(0) @binding(9) var sky_irradiance: texture_cube<f32>;
 
 @if(PASS_RESOLVE)
 @group(0) @binding(5) var rays_in: texture_2d<f32>;
@@ -121,6 +147,109 @@ fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
     return normalize(b1 * (sin_theta * cos(phi)) + b2 * (sin_theta * sin(phi)) + n * cos_theta);
 }
 
+// Radiance of the view's environment map towards `dir`, pre-exposed, as Bevy
+// reads it (rotation, then the axes of its cubemaps: see `axes.rs`).
+@if(PASS_TRACE)
+fn environment_radiance(dir: vec3<f32>) -> vec3<f32> {
+    let q = params.environment_rotation;
+    let t = 2.0 * cross(q.xyz, dir);
+    let d = dir + q.w * t + cross(q.xyz, t);
+    return textureSampleLevel(sky_cube, sky_sampler, d.yzx, 0.0).rgb * params.temporal.z * params.values.x;
+}
+
+// The diffuse light Bevy gives a surface with normal `n` from the environment
+// map, pre-exposed, for an albedo of 1. The surface cache does not have it (its
+// sky is the ambient light), so a hit off screen adds it, or it would look much
+// darker than the same surface on screen.
+@if(PASS_TRACE)
+fn environment_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let q = params.environment_rotation;
+    let t = 2.0 * cross(q.xyz, n);
+    let d = n + q.w * t + cross(q.xyz, t);
+    return textureSampleLevel(sky_irradiance, sky_sampler, d.yzx, 0.0).rgb * params.temporal.z * params.values.x;
+}
+
+// Screen trace: steps along the ray projected on screen, up to this distance in metres.
+const SCREEN_TRACE_DISTANCE: f32 = 40.0;
+const SCREEN_TRACE_STEPS: u32 = 48u;
+// Screen hits closer than this (metres) are not trusted.
+const SCREEN_TRACE_MIN_DISTANCE: f32 = 0.1;
+
+struct ScreenHit {
+    hit: bool,
+    pixel: vec2<i32>,
+};
+
+// Marches the ray on the depth buffer. The depth of the ray is interpolated in
+// screen space (near / depth is linear there); a hit is a step where the ray
+// goes behind the surface by less than its assumed thickness, refined by
+// bisection. A ray that passes far behind an object goes on, as behind a pillar.
+@if(PASS_TRACE)
+fn screen_trace(origin: vec3<f32>, dir: vec3<f32>, jitter: f32) -> ScreenHit {
+    var result = ScreenHit(false, vec2(0));
+    let size = vec2<f32>(textureDimensions(depth_buffer));
+    // Perspective only (infinite reverse Z); orthographic views use the distance fields.
+    if view.clip_from_view[3][3] == 1.0 {
+        return result;
+    }
+    let near = view.clip_from_view[3][2];
+    let start_clip = view.clip_from_world * vec4(origin, 1.0);
+    if start_clip.w <= near {
+        return result;
+    }
+    // A ray towards the camera stops just before the near plane.
+    var reach = SCREEN_TRACE_DISTANCE;
+    let far_clip = view.clip_from_world * vec4(origin + dir * reach, 1.0);
+    if far_clip.w < 2.0 * near {
+        reach *= (start_clip.w - 2.0 * near) / max(start_clip.w - far_clip.w, 1e-6);
+    }
+    let end_clip = view.clip_from_world * vec4(origin + dir * reach, 1.0);
+    let start = vec3(start_clip.xy / start_clip.w * vec2(0.5, -0.5) + 0.5, start_clip.z / start_clip.w);
+    let end = vec3(end_clip.xy / end_clip.w * vec2(0.5, -0.5) + 0.5, end_clip.z / end_clip.w);
+    let start_px = start.xy * size;
+    let end_px = end.xy * size;
+    let span = length(end_px - start_px);
+    if span < 2.0 {
+        return result;
+    }
+    let steps = min(SCREEN_TRACE_STEPS, u32(span / 2.0) + 1u);
+    // The first sample at least two pixels away: the start is the pixel itself.
+    let first = 2.0 / span;
+    var previous = 0.0;
+    for (var k = 0u; k < steps; k++) {
+        let f = mix(first, 1.0, (f32(k) + jitter) / f32(steps));
+        let px = mix(start_px, end_px, f);
+        if any(px < vec2(0.0)) || any(px >= size) {
+            return result;
+        }
+        let ray_depth = mix(start.z, end.z, f);
+        let scene_depth = textureLoad(depth_buffer, vec2<i32>(px), 0);
+        // Reverse Z: the ray is behind the surface when its depth is smaller.
+        if scene_depth > 0.0 && ray_depth < scene_depth {
+            let ray_distance = near / max(ray_depth, 1e-12);
+            let scene_distance = near / scene_depth;
+            if ray_distance - scene_distance < max(0.2, 0.04 * scene_distance) {
+                var lo = previous;
+                var hi = f;
+                for (var i = 0u; i < 5u; i++) {
+                    let mid = 0.5 * (lo + hi);
+                    let d = textureLoad(depth_buffer, vec2<i32>(mix(start_px, end_px, mid)), 0);
+                    if mix(start.z, end.z, mid) < d {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                result.hit = true;
+                result.pixel = vec2<i32>(mix(start_px, end_px, hi));
+                return result;
+            }
+        }
+        previous = f;
+    }
+    return result;
+}
+
 // The traced pixel in the 2×2 block rotates every frame (rook pattern, R08-05).
 fn traced_offset(frame: u32) -> vec2<u32> {
     let i = frame % 4u;
@@ -162,41 +291,78 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let cell = cull_cell(vec2<u32>(pixel), cull_slice(linear_depth));
     var radiance = params.sky.rgb * params.values.x;
     var distance = params.values.z;
+    var hit_something = false;
+    var on_screen = false;
+    if params.counts.w == 1u {
+        let jitter = r2_sample(pixel + vec2(7, 3), params.counts.x / 4u).x;
+        let screen = screen_trace(origin, dir, jitter);
+        if screen.hit {
+            let hit_depth = textureLoad(depth_buffer, screen.pixel, 0);
+            let hit_point = world_position(screen.pixel, hit_depth);
+            let hit_normal = gbuffer_normal(textureLoad(gbuffer, screen.pixel, 0));
+            let uv = (vec2<f32>(screen.pixel) + 0.5) / vec2<f32>(size);
+            let previous_uv = uv - textureLoad(motion_vectors, screen.pixel, 0).xy;
+            // The surface found must be on the ray (not the edge of an object
+            // in front of it) and not the surface the ray leaves: under the
+            // bulge of a sphere the depth buffer shows the sphere itself, a few
+            // centimetres away. Those, back faces and points that were off
+            // screen go to the distance fields.
+            let along = dot(hit_point - origin, dir);
+            let off_ray = length(hit_point - (origin + dir * along));
+            let on_ray = along > SCREEN_TRACE_MIN_DISTANCE && off_ray < max(0.05, 0.02 * along);
+            if on_ray && dot(hit_normal, dir) < 0.0 && all(previous_uv > vec2(0.0)) && all(previous_uv < vec2(1.0)) {
+                let texel = vec2<i32>(previous_uv * vec2<f32>(textureDimensions(scene_history)));
+                let lit = textureLoad(scene_history, texel, 0).rgb;
+                radiance = lit / max(view.exposure, 1e-12) * params.values.x;
+                distance = length(hit_point - origin);
+                hit_something = true;
+                on_screen = true;
+            }
+        }
+    }
     var hardware = false;
     @if(HARDWARE_RT)
     {
-        hardware = params.counts.y == 1u || (params.counts.y == 2u && u32(pixel.x) >= size.x / 2u);
+        hardware = !on_screen && (params.counts.y == 1u || (params.counts.y == 2u && u32(pixel.x) >= size.x / 2u));
         if hardware {
             let hit = hw_trace(origin, dir, 0.0, params.values.z);
             if hit.hit {
                 let shaded = hw_shade(hit);
                 radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
                 distance = hit.t;
+                hit_something = true;
             }
         }
     }
     var best = MeshSdfHit(false, params.values.y, vec3(0.0), 0u, 0u);
-    for (var i = 0u; i < select(min(cell.y, 64u), 0u, hardware); i++) {
+    for (var i = 0u; i < select(min(cell.y, 64u), 0u, hardware || on_screen); i++) {
         let hit = trace_mesh_sdf(cull_objects[cell.x + i], origin, dir, best.t);
         if hit.hit && hit.t < best.t {
             best = hit;
         }
     }
-    if hardware {
+    if hardware || on_screen {
     } else if best.hit {
-        radiance = shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb;
+        let s = sample_mesh_hit(best.object, origin + dir * best.t, best.normal);
+        radiance = s.lighting + s.albedo * environment_irradiance(best.normal);
         distance = best.t;
+        hit_something = true;
     } else {
         let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 2.0 * global_voxel_size(0u)), params.values.z);
         if global.hit {
-            let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
-            radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            let s = sample_global_hit(global.clipmap, origin + dir * global.t, global.normal);
+            radiance = select(vec3(0.0), s.lighting + s.albedo * environment_irradiance(global.normal), s.weight > 0.0);
             distance = global.t;
+            hit_something = true;
         }
     }
     // Intensity limit of the rays (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
+    // Bevy already adds the sky of its environment map: only what covers it.
+    if params.counts.z == 1u {
+        radiance = select(vec3(0.0), radiance - environment_radiance(dir), hit_something);
+    }
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
 }
 
