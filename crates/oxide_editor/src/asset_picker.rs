@@ -161,6 +161,18 @@ pub fn show_button(id: impl Into<gpui::ElementId>, path: String) -> impl IntoEle
     small_button(id, "browse", tr("Show in Content Browser"), move |_, cx| crate::asset_actions::show_in_content_browser(&path, cx))
 }
 
+/// The button that opens the asset in its editor, like a double click on the
+/// field or in the Content Browser.
+pub fn open_button(id: impl Into<gpui::ElementId>, path: String) -> impl IntoElement {
+    small_button(id, "open", tr("Open in its editor (double-click)"), move |_, cx| open_in_editor(&path, cx))
+}
+
+/// Opens an asset of a field in its editor, the list of the field closed first.
+fn open_in_editor(path: &str, cx: &mut App) {
+    AssetPicker::close(cx);
+    crate::asset_actions::open_asset(path, cx);
+}
+
 fn small_button(id: impl Into<gpui::ElementId>, icon: &str, hint: SharedString, run: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
     div()
         .id(id)
@@ -234,6 +246,7 @@ pub fn field_with(
         move |window: &mut Window, cx: &mut App| AssetPicker::show(id.clone(), bounds.get(), kinds.clone(), current.clone(), pick.clone(), window, cx)
     };
     let creatable = creatable(&kinds);
+    let openable = found.is_some().then(|| current.to_owned());
     let new_pick = pick.clone();
     let dropped = (kinds, pick);
     let accepts = dropped.0.clone();
@@ -285,12 +298,23 @@ pub fn field_with(
                     let wanted = kinds.first().map(|kind| tr(kind_label(*kind))).unwrap_or_default();
                     crate::toasts::Toast::warning(trf("{name} is not a {kind}", &[("name", &asset.label), ("kind", &wanted)])).show(cx);
                 })
-                .on_click(move |_, window, cx| {
+                .on_click(move |event, window, cx| {
                     cx.stop_propagation();
+                    // A double click opens the asset in its editor, as in the
+                    // Content Browser (the first click opened the list).
+                    if event.click_count() >= 2
+                        && let Some(path) = &openable
+                    {
+                        open_in_editor(path, cx);
+                        return;
+                    }
                     request(window, cx);
                 }),
         )
-        .when(found.is_some(), |this| this.child(show_button(SharedString::from(format!("asset-show|{id}")), current.to_owned())))
+        .when(found.is_some(), |this| {
+            this.child(open_button(SharedString::from(format!("asset-open|{id}")), current.to_owned()))
+                .child(show_button(SharedString::from(format!("asset-show|{id}")), current.to_owned()))
+        })
         .when(!creatable.is_empty(), |this| {
             let label = tr(kind_label(creatable[0].kind()));
             let then: crate::create_asset::Then = new_pick;
@@ -333,8 +357,18 @@ pub fn reference(id: impl Into<SharedString>, path: &str, cx: &mut App) -> AnyEl
                 .text_xs()
                 .child(picture(path, record.kind, 22., cx))
                 .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(display_name(path).to_owned()))
-                .tooltip(tooltip(path)),
+                .tooltip(tooltip(path))
+                .on_click({
+                    let path = path.to_owned();
+                    move |event, _, cx| {
+                        if event.click_count() >= 2 {
+                            cx.stop_propagation();
+                            open_in_editor(&path, cx);
+                        }
+                    }
+                }),
         )
+        .child(open_button(SharedString::from(format!("asset-ref-open|{id}")), path.to_owned()))
         .child(show_button(SharedString::from(format!("asset-ref-show|{id}")), path.to_owned()))
         .into_any_element()
 }
