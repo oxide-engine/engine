@@ -99,6 +99,9 @@ pub struct ImportReport {
     pub texture_time: Duration,
     pub total_time: Duration,
     pub warnings: Vec<String>,
+    /// Errors of the Tarsia scripts (`path:line: [code] message`), also among the
+    /// warnings. The import goes on without them; packaging stops on them.
+    pub script_errors: Vec<String>,
     /// glTF files converted to virtualized geometry (Facet) and taken from the cache.
     pub facet_processed: usize,
     pub facet_cached: usize,
@@ -342,7 +345,7 @@ pub fn import(
     crate::splat::import_splats(project, db, options, &mut manifest, &mut report)?;
 
     // 5. Tarsia scripts (`.ox`) -> `.oxbc` bytecode without including sources in the package.
-    compile_tarsia_scripts(&content, &imported, db, options.force, &mut manifest)?;
+    compile_tarsia_scripts(&content, &imported, db, options.force, &mut manifest, &mut report)?;
 
     report.output_bytes = manifest.entries.values().map(|e| e.size).sum();
     manifest.write(&imported.join(MANIFEST_FILE))?;
@@ -776,12 +779,19 @@ pub fn summarize(db: &AssetDatabase) -> BTreeMap<AssetKind, (usize, u64)> {
 
 pub const TARSIA_BYTECODE_ASSET: &str = "tarsia.oxbc";
 
+/// Compiles every Tarsia script of the project into one bytecode module.
+///
+/// A script that does not compile never stops the import: its errors go into
+/// `report.script_errors` (and the warnings), and the manifest keeps the bytecode
+/// of the last import that compiled, so the game goes on with the scripts as they
+/// were. Packaging refuses a project with script errors.
 fn compile_tarsia_scripts(
     content: &Path,
     imported: &Path,
     db: &AssetDatabase,
     force: bool,
     manifest: &mut Manifest,
+    report: &mut ImportReport,
 ) -> anyhow::Result<()> {
     let mut scripts: Vec<&AssetRecord> = db
         .assets
@@ -793,12 +803,17 @@ fn compile_tarsia_scripts(
     }
     scripts.sort_by(|a, b| a.path.cmp(&b.path));
 
+    let mut errors = Vec::new();
     let mut proj = oxide_tarsia::project::TarsiaProject::new();
     let mut hasher = blake3::Hasher::new();
     for record in &scripts {
-        let abs = content.join(&record.path);
-        let src = std::fs::read_to_string(&abs)
-            .with_context(|| format!("reading Tarsia script {}", abs.display()))?;
+        let src = match std::fs::read_to_string(content.join(&record.path)) {
+            Ok(src) => src,
+            Err(error) => {
+                errors.push(format!("{}: cannot read the script: {error}", record.path));
+                continue;
+            }
+        };
         hasher.update(record.path.as_bytes());
         hasher.update(src.as_bytes());
         proj.add_or_update(&record.path, src);
@@ -807,36 +822,45 @@ fn compile_tarsia_scripts(
     let hash = hasher.finalize().to_hex()[..32].to_string();
     let blob = format!("{hash}.oxbc");
     let out = imported.join(&blob);
-    let size = if force || !out.is_file() {
+    let compiled = if !errors.is_empty() {
+        None
+    } else if force || !out.is_file() {
         let schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
         let build = proj.check_and_compile(&schema);
-        let errors: Vec<String> = build
-            .diagnostics
-            .iter()
-            .filter(|d| d.severity == oxide_tarsia::diagnostic::Severity::Error)
-            .map(|d| format!("[{}] {}", d.code, d.message))
-            .collect();
-        if !errors.is_empty() {
-            bail!("Tarsia script compilation failed:\n  {}", errors.join("\n  "));
+        for diagnostic in build.diagnostics.iter().filter(|d| d.severity == oxide_tarsia::diagnostic::Severity::Error) {
+            let place = proj.file(diagnostic.span.file).map(|file| {
+                let line = oxide_tarsia::span::LineIndex::new(&file.source).line_col(diagnostic.span.start).line + 1;
+                format!("{}:{line}", file.path)
+            });
+            errors.push(format!("{}: [{}] {}", place.unwrap_or_else(|| "Tarsia".to_owned()), diagnostic.code, diagnostic.message));
         }
-        let bytes = build
-            .bytecode
-            .to_oxbc_bytes()
-            .map_err(|e| anyhow::anyhow!("Tarsia bytecode encoding failed: {e}"))?;
-        write_atomic(&out, &bytes)?;
-        bytes.len() as u64
+        if errors.is_empty() {
+            let bytes = build
+                .bytecode
+                .to_oxbc_bytes()
+                .map_err(|e| anyhow::anyhow!("Tarsia bytecode encoding failed: {e}"))?;
+            write_atomic(&out, &bytes)?;
+            Some(bytes.len() as u64)
+        } else {
+            None
+        }
     } else {
-        std::fs::metadata(&out)?.len()
+        Some(std::fs::metadata(&out)?.len())
     };
 
-    manifest.entries.insert(
-        TARSIA_BYTECODE_ASSET.to_string(),
-        ManifestEntry {
-            source: scripts[0].guid,
-            blob,
-            size,
-        },
-    );
+    let entry = match compiled {
+        Some(size) => Some(ManifestEntry { source: scripts[0].guid, blob, size }),
+        // The manifest on disk is still the one of the previous import.
+        None => Manifest::read(&imported.join(MANIFEST_FILE))
+            .ok()
+            .and_then(|previous| previous.entries.get(TARSIA_BYTECODE_ASSET).cloned())
+            .filter(|previous| imported.join(&previous.blob).is_file()),
+    };
+    if let Some(entry) = entry {
+        manifest.entries.insert(TARSIA_BYTECODE_ASSET.to_string(), entry);
+    }
+    report.warnings.extend(errors.iter().cloned());
+    report.script_errors = errors;
     Ok(())
 }
 

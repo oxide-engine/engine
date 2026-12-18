@@ -4,6 +4,8 @@ Status: **VM/Compiler core, multi-file, Director/Batch `system`, `@cvar` on `Tar
 
 Tarsia is the programming language for OxideEngine gameplay, next to [Facet](facet.md) and [Patina](patina-plan.md). Source files use the `.ox` extension; the compiled bytecode in `.oxpak` archives uses `.oxbc`.
 
+The asset import compiles every `.ox` of the project into `tarsia.oxbc`. A script that does not compile never stops the import: its errors become import warnings with file and line (`scripts/enemy.ox:12: [T0222] …`), the editor shows them in a notice and in the Output Log, and the manifest keeps the bytecode of the last import that compiled, so the game goes on with the scripts as they were. `oxide package` refuses a project whose scripts have errors.
+
 ## Why
 
 Today gameplay is written in Rust ([gameplay.md](gameplay.md)) plus separate `.bt.ron` and `.fsm.ron` files ([gameplay-framework.md](gameplay-framework.md)). From saving to the game being active again, **24–55 seconds** of compilation go by, and a single enemy like the demo's hunter ([hunter.rs](../games/gameplay_demo/src/hunter.rs)) is split between a Rust struct, strings in the `Blackboard` and a RON tree.
