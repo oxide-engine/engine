@@ -54,6 +54,25 @@ glTF has no displacement. The engine reads it from the material extension **`OXI
 
 The import turns the material into a material graph with the same PBR plus the displacement, gives it to the meshes of that slot (unless the level chose another material for the slot) and, with Virtual Geometry, subdivides those primitives at `tessellationEdge`. A material without the extension imports as before.
 
+## Lights
+
+The add-on exports point, spot and sun lights (`export_lights`) as `KHR_lights_punctual`, with the exporter's standard conversion (`export_import_convert_lighting_mode = "SPEC"`): watts become candela for point and spot lights (W × 683 / 4π) and lux for a sun (W/m² × 683). Bevy reads glTF candela as lumens × 4π and lux as they are, so a light keeps its photometric value. Area lights have no glTF equivalent: they are left out and the send says so.
+
+glTF has no shadows, so the add-on writes them into the `extras` of each light definition:
+
+```json
+"KHR_lights_punctual": { "lights": [
+  { "name": "Bulb", "type": "point", "intensity": 54351.4, "extras": { "oxide": { "shadows": true, "radius": 0.2 } } }
+] }
+```
+
+| Field | From Blender | In the engine |
+|---|---|---|
+| `shadows` | the light's Shadow checkbox (`use_shadow`) | `shadow_maps_enabled` of the `PointLight`, `SpotLight` or `DirectionalLight` |
+| `radius` | Radius (`shadow_soft_size`), point and spot only | `radius`: softer shadows and highlights |
+
+Bevy copies the light's `extras` onto the light entity as `GltfExtras`; `oxide_runtime::gltf_lights` applies them when the light is spawned. Without the `extras` (a glTF from elsewhere) glTF lights keep Bevy's default, shadows off. The import keeps the `extras` (the point-light merge of big scenes drops them: merged lights have no shadows).
+
 ## Axes
 
 The add-on writes standard glTF (Y up) and converts nothing: the engine's import does ([axes.md](axes.md)). Blender (Z up, right-handed, front along −Y) ends up as: Blender −Y → engine +X (forward), Blender −X → engine +Y (right), Z → Z. The placement in the level uses the same mapping, `(-y, -x, z)` of the Blender point (`export.engine_position`).
