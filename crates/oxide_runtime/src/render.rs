@@ -306,7 +306,10 @@ impl Plugin for RenderGluePlugin {
         }
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
             .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin))
-            .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
+            .add_systems(
+                PostUpdate,
+                (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera, outline_selection),
+            )
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);
     }
@@ -323,6 +326,62 @@ fn facet_vertices(world: &World, visit: &mut dyn FnMut(Entity, &GlobalTransform,
         if let Some(data) = assets.get(&mesh.asset).and_then(|asset| asset.meshes.get(mesh.mesh as usize)) {
             visit(entity, place, aabb, &data.fallback.positions);
         }
+    }
+}
+
+/// The selection outline of the editor camera: the selected entities (the
+/// main one brighter) and the one under the cursor, with the meshes of their
+/// children (a glTF model is outlined whole when its root is selected). Off
+/// in Play, in Game View and with Show › Selection Outline off; never on a
+/// game camera.
+fn outline_selection(
+    mut commands: Commands,
+    state: Option<Res<EditorState>>,
+    mut targets: ResMut<oxide_render::outline::OutlineTargets>,
+    cameras: Query<(Entity, Option<&oxide_render::outline::SelectionOutline>), With<EditorCamera>>,
+    children: Query<&Children>,
+    meshes: Query<
+        (),
+        Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>, With<oxide_render::facet::FacetInstances>)>,
+    >,
+    editor_only: Query<(), With<EditorOnly>>,
+) {
+    use oxide_render::outline::{OutlineClass, OutlineTargets, SelectionOutline};
+    let state = state.filter(|state| !state.viewing_game() && state.show.outline && !state.show.game_view);
+    let wanted = state.as_ref().map(|state| {
+        let style = state.show.selection.sanitized();
+        SelectionOutline { color: Color::srgb(style.color[0], style.color[1], style.color[2]), width: style.width }
+    });
+    for (camera, current) in &cameras {
+        match wanted {
+            Some(outline) if current != Some(&outline) => {
+                commands.entity(camera).insert(outline);
+            }
+            None if current.is_some() => {
+                commands.entity(camera).remove::<SelectionOutline>();
+            }
+            _ => {}
+        }
+    }
+    let mut next = OutlineTargets::default();
+    if let Some(state) = state {
+        let mut add = |root: Entity, class: OutlineClass| {
+            for entity in std::iter::once(root).chain(children.iter_descendants(root)) {
+                if meshes.contains(entity) && (entity == root || !editor_only.contains(entity)) {
+                    next.insert(entity, class);
+                }
+            }
+        };
+        let primary = state.primary();
+        for entity in &state.selection {
+            add(*entity, if Some(*entity) == primary { OutlineClass::Primary } else { OutlineClass::Selected });
+        }
+        if let Some(hovered) = state.hovered.filter(|hovered| !state.selection.contains(hovered)) {
+            add(hovered, OutlineClass::Hovered);
+        }
+    }
+    if *targets != next {
+        *targets = next;
     }
 }
 
@@ -434,5 +493,42 @@ fn hide_internal_entities(
 ) {
     for entity in &internal {
         commands.entity(entity).insert(EditorOnly);
+    }
+}
+
+#[cfg(test)]
+mod outline_tests {
+    use super::*;
+
+    #[test]
+    fn outline_selection_has_valid_access() {
+        IntoSystem::into_system(outline_selection).initialize(&mut World::new());
+    }
+
+    /// A selected glTF root outlines its meshes; the main selection wins over
+    /// the hover; editor helpers under the root are left out.
+    #[test]
+    fn outline_follows_the_selection() {
+        use oxide_render::outline::{OutlineClass, OutlineTargets};
+        let mut app = App::new();
+        app.init_resource::<OutlineTargets>().add_systems(Update, outline_selection);
+        let mesh = Mesh3d(Handle::default());
+        let root = app.world_mut().spawn_empty().id();
+        let part = app.world_mut().spawn((mesh.clone(), ChildOf(root))).id();
+        let helper = app.world_mut().spawn((mesh.clone(), EditorOnly, ChildOf(root))).id();
+        let other = app.world_mut().spawn(mesh).id();
+        let mut state = EditorState::default();
+        state.selection = vec![other, root];
+        state.hovered = Some(other);
+        app.insert_resource(state);
+        app.update();
+        let targets = &app.world().resource::<OutlineTargets>().0;
+        assert_eq!(targets.get(&part), Some(&OutlineClass::Primary));
+        assert_eq!(targets.get(&other), Some(&OutlineClass::Selected));
+        assert!(!targets.contains_key(&helper) && !targets.contains_key(&root));
+
+        app.world_mut().resource_mut::<EditorState>().show.outline = false;
+        app.update();
+        assert!(app.world().resource::<OutlineTargets>().0.is_empty());
     }
 }
