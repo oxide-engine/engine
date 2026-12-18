@@ -551,7 +551,7 @@ pub fn value_numbers<H: FieldHost>(
         Value::Vec3(v) => (v.to_vec(), &["X", "Y", "Z"]),
         Value::Vec4(v) => (v.to_vec(), &["X", "Y", "Z", "W"]),
         Value::Color(v) => (v.to_vec(), &["R", "G", "B", "A"]),
-        Value::Bool(_) | Value::Text(_) | Value::Texture(_) => return None,
+        Value::Bool(_) | Value::Text(_) | Value::Texture(_) | Value::Ramp(_) => return None,
     };
     let is_color = matches!(value, Value::Color(_)) || options.color || (letters.len() == 3 && letters[0] == "R");
     let is_int = matches!(value, Value::Int(_));

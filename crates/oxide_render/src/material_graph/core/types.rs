@@ -161,6 +161,66 @@ pub enum Value {
     Text(String),
     /// Path of a texture in the Content (empty = none).
     Texture(String),
+    /// The colour stops of a Smooth Ramp, by position.
+    Ramp(Vec<RampStop>),
+}
+
+/// A colour stop of a ramp: where it sits (0..1) and its linear RGBA.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RampStop {
+    pub position: f32,
+    pub color: [f32; 4],
+}
+
+impl RampStop {
+    pub fn new(position: f32, color: [f32; 4]) -> Self {
+        Self { position, color }
+    }
+}
+
+/// The stops of a ramp sorted by position, never empty (black to white when
+/// there are none).
+pub fn sorted_stops(stops: &[RampStop]) -> Vec<RampStop> {
+    let mut sorted: Vec<RampStop> = stops.iter().map(|stop| RampStop { position: if stop.position.is_finite() { stop.position.clamp(0.0, 1.0) } else { 0.0 }, ..*stop }).collect();
+    sorted.sort_by(|a, b| a.position.total_cmp(&b.position));
+    if sorted.is_empty() {
+        sorted = default_ramp();
+    }
+    sorted
+}
+
+/// The ramp of a new Smooth Ramp: black at 0, white at 1.
+pub fn default_ramp() -> Vec<RampStop> {
+    vec![RampStop::new(0.0, [0.0, 0.0, 0.0, 1.0]), RampStop::new(1.0, [1.0, 1.0, 1.0, 1.0])]
+}
+
+/// The interpolation modes of a ramp, as the editor names them.
+pub const RAMP_MODES: &[&str] = &["Ease", "Linear", "Constant"];
+
+/// The colour of a ramp at `t`, as the shader computes it (editor drawing, tests).
+pub fn ramp_color(stops: &[RampStop], mode: &str, t: f32) -> [f32; 4] {
+    let stops = sorted_stops(stops);
+    let mut color = stops[0].color;
+    for pair in stops.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let w = match mode {
+            "Constant" => {
+                if t >= b.position {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            _ => {
+                let x = ((t - a.position) / (b.position - a.position).max(1e-5)).clamp(0.0, 1.0);
+                if mode == "Linear" { x } else { x * x * (3.0 - 2.0 * x) }
+            }
+        };
+        for (c, target) in color.iter_mut().zip(b.color) {
+            *c += (target - *c) * w;
+        }
+    }
+    color
 }
 
 impl Value {
@@ -174,7 +234,7 @@ impl Value {
             Self::Color(_) => PinType::Color,
             Self::Bool(_) => PinType::Bool,
             Self::Texture(_) => PinType::Texture2d,
-            Self::Int(_) | Self::Text(_) => return None,
+            Self::Int(_) | Self::Text(_) | Self::Ramp(_) => return None,
         })
     }
 
@@ -200,7 +260,7 @@ impl Value {
             Self::Vec4(v) | Self::Color(v) => *v,
             Self::Bool(b) => [f32::from(u8::from(*b)), 0.0, 0.0, 0.0],
             Self::Int(i) => [*i as f32, 0.0, 0.0, 0.0],
-            Self::Text(_) | Self::Texture(_) => return None,
+            Self::Text(_) | Self::Texture(_) | Self::Ramp(_) => return None,
         })
     }
 
@@ -271,7 +331,7 @@ impl Value {
             ),
             Self::Bool(b) => b.to_string(),
             Self::Int(i) => format!("f32({})", float_literal(*i as f32)),
-            Self::Text(_) | Self::Texture(_) => return None,
+            Self::Text(_) | Self::Texture(_) | Self::Ramp(_) => return None,
         })
     }
 }

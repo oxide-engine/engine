@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>checker-texture</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 12 C6 8.686 8.686 6 12 6 L52 6 C55.314 6 58 8.686 58 12 L58 52 C58 55.314 55.314 58 52 58 L12 58 C8.686 58 6 55.314 6 52 Z M25 10 L25 24.5 L39 24.5 L39 10 Z M10 25 L10 39 L24.5 39 L24.5 25 Z M39.5 25 L39.5 39 L54 39 L54 25 Z M25 39.5 L25 54 L39 54 L39 39.5 Z" fill="#ffffff"/>
+  </g>
+</svg>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>stripes-texture</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 14 C6 9.582 9.582 6 14 6 L20.464 6 L6 20.464 Z M6 27.536 L27.536 6 L50 6 C54.418 6 58 9.582 58 14 L58 36.464 L36.464 58 L14 58 C9.582 58 6 54.418 6 50 Z M48.232 8.232 L8.232 48.232 L11.768 51.768 L51.768 11.768 Z M43.536 58 L58 43.536 L58 50 C58 54.418 54.418 58 50 58 Z" fill="#ffffff"/>
+  </g>
+</svg>

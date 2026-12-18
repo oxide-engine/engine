@@ -14,7 +14,7 @@ use gpui::{App, Entity};
 use oxide_protocol::editor_control::methods;
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::nodes::{self, PinDefault, PinKind};
-use oxide_render::material_graph::core::{BlendMode, NodeId, PinRef, ShadingModel, Value as GraphValue};
+use oxide_render::material_graph::core::{BlendMode, NodeId, PinRef, RampStop, ShadingModel, Value as GraphValue};
 use serde_json::{Value, json};
 
 /// `Some` if the method belongs to this module.
@@ -54,6 +54,23 @@ pub fn value_from_json(value: &Value, like: Option<&GraphValue>) -> Result<Graph
         (Value::Number(n), _) => GraphValue::Float(n.as_f64().unwrap_or(0.) as f32),
         (Value::String(text), Some(GraphValue::Texture(_))) => GraphValue::Texture(text.replace('\\', "/")),
         (Value::String(text), _) => GraphValue::Text(text.clone()),
+        // The stops of a ramp: [{ "position", "color": [r, g, b, a?] }].
+        (Value::Array(items), Some(GraphValue::Ramp(_))) => GraphValue::Ramp(
+            items
+                .iter()
+                .map(|item| {
+                    let position = item.get("position").and_then(Value::as_f64).context("a stop needs a position")? as f32;
+                    let color = item.get("color").and_then(Value::as_array).context("a stop needs a color [r, g, b, a]")?;
+                    let color = numbers(color).context("a color holds numbers")?;
+                    let color = match color.as_slice() {
+                        [r, g, b] => [*r, *g, *b, 1.],
+                        [r, g, b, a] => [*r, *g, *b, *a],
+                        _ => bail!("a color has 3 or 4 numbers"),
+                    };
+                    Ok(RampStop::new(position, color))
+                })
+                .collect::<Result<Vec<_>>>()?,
+        ),
         (Value::Array(items), like) => {
             let v = numbers(items).context("an array value must hold numbers")?;
             match (v.as_slice(), like) {
@@ -78,6 +95,7 @@ pub fn value_to_json(value: &GraphValue) -> Value {
         GraphValue::Vec3(v) => json!(v),
         GraphValue::Vec4(v) | GraphValue::Color(v) => json!(v),
         GraphValue::Text(text) | GraphValue::Texture(text) => json!(text),
+        GraphValue::Ramp(stops) => json!(stops.iter().map(|stop| json!({ "position": stop.position, "color": stop.color })).collect::<Vec<_>>()),
     }
 }
 
@@ -266,6 +284,8 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                     "inputs": def.inputs.iter().map(|pin| json!({ "name": pin.name, "type": kind_name(pin.kind) })).collect::<Vec<_>>(),
                     "outputs": def.outputs.iter().map(|pin| json!({ "name": pin.name, "type": kind_name(pin.kind) })).collect::<Vec<_>>(),
                     "props": def.props.iter().map(|prop| json!({ "name": prop.name, "default": value_to_json(&prop.default), "choices": prop.choices })).collect::<Vec<_>>(),
+                    "shortcut": material::placement::hint(def.kind),
+                    "icon": material::canvas::node_icon(def.kind),
                 }))
                 .collect::<Vec<_>>()
         )),
@@ -443,8 +463,23 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
             let editor = graph_editor(params, cx)?;
             let node = node_param(params, "node")?;
             let pin = str_param(params, "pin")?.to_owned();
-            let id = editor.update(cx, |editor, cx| editor.promote_input(node, &pin, cx)).map_err(|problem| anyhow::anyhow!(problem))?;
+            let at = match (params.get("x").and_then(Value::as_f64), params.get("y").and_then(Value::as_f64)) {
+                (Some(x), Some(y)) => Some([x as f32, y as f32]),
+                _ => None,
+            };
+            let id = editor.update(cx, |editor, cx| editor.promote_input(node, &pin, at, cx)).map_err(|problem| anyhow::anyhow!(problem))?;
             Ok(json!({ "node": id.0 }))
+        }
+        methods::MATERIAL_PLACE => {
+            let editor = graph_editor(params, cx)?;
+            let key = str_param(params, "key")?;
+            let kind = material::placement::kind_for(key).with_context(|| {
+                let keys: String = material::placement::KEYS.iter().map(|(key, _)| key.to_string()).collect::<Vec<_>>().join(" ");
+                format!("'{key}' places no node: the keys are {keys}")
+            })?;
+            let at = [params.get("x").and_then(Value::as_f64).unwrap_or(0.) as f32, params.get("y").and_then(Value::as_f64).unwrap_or(0.) as f32];
+            let id = editor.update(cx, |editor, cx| editor.place_node(kind, at, cx));
+            Ok(json!({ "node": id.0, "kind": kind }))
         }
         methods::MATERIAL_DROP_ASSET => {
             let editor = graph_editor(params, cx)?;

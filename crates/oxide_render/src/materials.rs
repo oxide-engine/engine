@@ -94,6 +94,20 @@ pub(crate) fn shader_failure(shader: &Handle<Shader>) -> Option<String> {
     FAILURES.lock().unwrap_or_else(|e| e.into_inner()).get(&index).map(|(error, _)| error.clone())
 }
 
+/// Whether the pipelines of each shader are all created, by index, as the
+/// render world saw them on its last frame. A shader without pipelines (no
+/// mesh in view uses it yet) is not in the map.
+static PIPELINES_READY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u32, bool>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Whether the pipelines of the shader are ready: `None` when no mesh in view
+/// uses it yet, `Some(false)` while one of them is still compiling. A failed
+/// pipeline counts as done (the error is in [`shader_failure`]).
+pub(crate) fn pipelines_ready(shader: &Handle<Shader>) -> Option<bool> {
+    let index = shader_index(shader);
+    PIPELINES_READY.lock().unwrap_or_else(|e| e.into_inner()).get(&index).copied()
+}
+
 /// After a change to the shader, the errors seen before this margin
 /// are those of the old version (Bevy puts the pipelines back in the queue on the
 /// next frame).
@@ -195,6 +209,7 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
         return;
     }
     let mut failures = FAILURES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ready: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
     for (id, pipeline) in cache.pipelines().enumerate() {
         let PipelineDescriptor::RenderPipelineDescriptor(descriptor) = &pipeline.descriptor else { continue };
         // The Content shader can be in the fragment or (graph materials with
@@ -202,6 +217,8 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
         let fragment = descriptor.fragment.as_ref().and_then(|f| shaders.iter().position(|s| s.id() == f.shader.id()));
         let Some(position) = fragment.or_else(|| shaders.iter().position(|s| s.id() == descriptor.vertex.shader.id())) else { continue };
         let index = position as u32 + 1;
+        let compiling = matches!(pipeline.state, CachedPipelineState::Queued | CachedPipelineState::Creating(_));
+        *ready.entry(index).or_insert(true) &= !compiling;
         match &pipeline.state {
             CachedPipelineState::Ok(_) => {
                 waiting.remove(&id);
@@ -218,6 +235,7 @@ fn watch_pipelines(cache: Res<PipelineCache>, mut waiting: Local<HashMap<usize, 
             CachedPipelineState::Queued | CachedPipelineState::Creating(_) => {}
         }
     }
+    *PIPELINES_READY.lock().unwrap_or_else(|e| e.into_inner()) = ready;
 }
 
 /// The state of a material's shader.

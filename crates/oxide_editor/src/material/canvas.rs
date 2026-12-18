@@ -24,6 +24,7 @@ pub fn category_color(category: &str) -> u32 {
         "Vector" => 0x7a5ba5,
         "Coordinates" => 0xa5533b,
         "Texture" => 0x8a6d1f,
+        "Procedural" => 0x9a5a7a,
         "Time" => 0x4f7f8a,
         "Noise" => 0x6a4f8a,
         "Surface" => 0x3f7f6a,
@@ -31,6 +32,31 @@ pub fn category_color(category: &str) -> u32 {
         "Functions" => 0x4f5f9a,
         _ => 0x555555,
     }
+}
+
+/// The icon of a node in the lists, for the nodes that have their own.
+pub fn node_icon(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "smooth_ramp" => "smooth-ramp",
+        "noise_texture" => "noise-texture",
+        "voronoi_texture" => "voronoi-texture",
+        "brick_texture" => "brick-texture",
+        "checker_texture" => "checker-texture",
+        "stripes_texture" => "stripes-texture",
+        "grunge_texture" => "grunge-texture",
+        _ => return None,
+    })
+}
+
+/// The colours of a ramp sampled along its bar, for drawing it.
+pub fn ramp_samples(node: &Node) -> Vec<gpui::Hsla> {
+    use oxide_render::material_graph::core::types;
+    let stops = match node.props.get("stops") {
+        Some(oxide_render::material_graph::core::Value::Ramp(stops)) => stops.clone(),
+        _ => types::default_ramp(),
+    };
+    let mode = node.prop_text("interpolation").unwrap_or(types::RAMP_MODES[0]);
+    (0..=48).map(|i| swatch_color(types::ramp_color(&stops, mode, i as f32 / 48.))).collect()
 }
 
 /// The title shown on the node: the name for parameters, the value for
@@ -134,6 +160,10 @@ impl MaterialEditor {
                 });
                 scene_node.decorations.push(Decoration::Swatch { origin, size, color: swatch_color(rgba), label });
             }
+            // The gradient of a Smooth Ramp.
+            if let Some((origin, size)) = layout::ramp_rect(node, pins) {
+                scene_node.decorations.push(Decoration::Gradient { origin, size, colors: ramp_samples(node) });
+            }
             // Node preview.
             if layout::shows_thumbnail(node, pins) {
                 scene_node.decorations.push(Decoration::Image { side: THUMBNAIL, image: self.preview.thumbnails.get(&node.id).cloned() });
@@ -194,6 +224,8 @@ impl MaterialEditor {
                 category: entry.category().to_owned().into(),
                 color: category_color(entry.category()),
                 description: entry.description().into(),
+                icon: entry.icon(),
+                shortcut: entry.shortcut().map(SharedString::from),
             })
             .collect();
         let search = SearchMenu {
