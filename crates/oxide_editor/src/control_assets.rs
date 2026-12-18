@@ -623,6 +623,18 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     let virtual_geometry = optional_bool(params, "virtual_geometry")?;
     let alpha_blend_as_mask = optional_bool(params, "alpha_blend_as_mask")?;
     let ignore_vertex_colors = optional_bool(params, "ignore_vertex_colors")?;
+    // Subdivision of the Facet clusters for Displacement: the longest edge in metres, null = off.
+    let facet_tessellation = match params.get("facet_tessellation") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => {
+            let edge = value.as_f64().context("facet_tessellation: the longest edge in metres, or null")? as f32;
+            if !(0.0..=100.0).contains(&edge) {
+                bail!("facet_tessellation goes from 0 (off) to 100 metres");
+            }
+            Some((edge > 0.0).then_some(edge))
+        }
+    };
     let axes = match params.get("axes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -661,13 +673,14 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         || pivot_offset.is_some()
         || virtual_geometry.is_some()
         || alpha_blend_as_mask.is_some()
-        || ignore_vertex_colors.is_some();
+        || ignore_vertex_colors.is_some()
+        || facet_tessellation.is_some();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
         bail!(
-            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask and ignore_vertex_colors apply to models (glTF, GLB) only"
+            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask, ignore_vertex_colors and facet_tessellation apply to models (glTF, GLB) only"
         );
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
@@ -709,6 +722,9 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(value) = ignore_vertex_colors {
                         gltf.ignore_vertex_colors = value.filter(|on| *on);
+                    }
+                    if let Some(value) = facet_tessellation {
+                        gltf.facet_tessellation = value;
                     }
                 }
                 if splat_change {

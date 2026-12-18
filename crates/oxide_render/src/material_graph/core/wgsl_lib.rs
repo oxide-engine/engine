@@ -209,6 +209,45 @@ fn oxmat_parallax(in: OxIn, uv: vec2<f32>, height: f32, scale: f32) -> vec2<f32>
     return uv + vec2<f32>(offset.x, -offset.y);
 }"#,
     },
+    // The mip a texture would be read at with these UVs, for the reads that
+    // cannot use derivatives (in a loop).
+    Helper {
+        name: "texture_lod",
+        deps: &[],
+        source: r#"
+fn oxmat_texture_lod(t: texture_2d<f32>, uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(t));
+    let dx = dpdx(uv) * size;
+    let dy = dpdy(uv) * size;
+    return max(0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12)), 0.0);
+}"#,
+    },
+    // How many metres one unit of UV covers on the surface, from the screen
+    // derivatives (the square root of the area ratio: isotropic).
+    Helper {
+        name: "metres_per_uv",
+        deps: &[],
+        source: r#"
+fn oxmat_metres_per_uv(in: OxIn, uv: vec2<f32>) -> f32 {
+    let area = length(cross(dpdx(in.world_position), dpdy(in.world_position)));
+    let duv1 = dpdx(uv);
+    let duv2 = dpdy(uv);
+    let uv_area = abs(duv1.x * duv2.y - duv1.y * duv2.x);
+    return sqrt(area / max(uv_area, 1e-12));
+}"#,
+    },
+    // A world direction in the space of the mesh: the inverse of the 3×3 of
+    // `world_from_local` for rotation and scale (no shear), without inverting it.
+    Helper {
+        name: "local_direction",
+        deps: &["mat3"],
+        source: r#"
+fn oxmat_local_direction(world_from_local: mat4x4<f32>, v: vec3<f32>) -> vec3<f32> {
+    let m = oxmat_mat3(world_from_local);
+    let squared = vec3<f32>(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2]));
+    return (transpose(m) * v) / max(squared, vec3<f32>(1e-12));
+}"#,
+    },
     Helper {
         name: "hash",
         deps: &[],

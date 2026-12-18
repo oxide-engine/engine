@@ -12,6 +12,7 @@ pub mod format;
 pub mod hierarchy;
 pub mod math;
 pub mod residency;
+pub mod tessellate;
 pub mod testmesh;
 pub mod validate;
 
