@@ -1,6 +1,6 @@
 //! Editing the points of a spline in the viewport and from the control API.
 //!
-//! The points of the selected spline are handles (`oxide_remote::editor::handles`):
+//! The points of the selected spline are handles (`oxide_remote::editor::component_handles`):
 //! a drag moves a point over the ground (with Shift, up and down), Alt+drag
 //! pulls a copy out of it, Ctrl+click on the curve adds a point there, a
 //! click selects a point and puts the transform gizmo on it, Delete removes
@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use oxide_protocol::spline::{EditParams, EditResult, PointRow, SplineChange, SplineParams, SplineState};
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::handles::{component_edit, pixel_at};
+use oxide_remote::editor::component_handles::{component_edit, pixel_at};
 use oxide_remote::editor::{EditorCamera, EditorGizmos, EditorState, GizmoDrag, Handle, HandleId, HandleSystems, Handles, Motion, Navigation};
 use oxide_render::zones::spline::{Spline, SplinePoint, Tangent};
 use serde_json::Value;

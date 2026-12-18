@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" }` → PNG of the window.
+    /// "import_dialog" | "preferences" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -223,12 +223,39 @@ pub mod methods {
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "zones"?, "zone_weights"?, "game_view"? }` (bool): what is shown over
-    /// the scene (`icons`: the actor icons; `zones`: a faint outline of every
-    /// zone; `zone_weights`: the weight of the zones painted over the ground,
-    /// one colour per zone; `game_view`: Game View, G). Answers with the state;
-    /// without parameters it only reads it.
+    /// "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
+    /// (bool): what is shown over the scene (`icons`: the actor icons;
+    /// `zones`: a faint outline of every zone; `zone_weights`: the weight of
+    /// the zones painted over the ground, one colour per zone; `game_view`:
+    /// Game View, G; `outline`: the selection outline and the highlight under
+    /// the cursor; `audio_radii`: the attenuation radii of every sound, not
+    /// only of the selected ones). Answers with the state; without parameters
+    /// it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
+    /// `{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }`: the colour and
+    /// width of the selection outline (editor preferences, 1 to 5 logical
+    /// pixels) and the highlight under the cursor (off by default). Answers
+    /// `{ color, width, hover }`; without parameters it only reads them.
+    pub const VIEWPORT_SELECTION_STYLE: &str = "viewport.selection_style";
+    /// `{ "section"?, "search"? }`: the Editor Preferences, as the window
+    /// lists them: `{ sections: [{ id, title, description }], settings: [{ key,
+    /// section, title, description, kind, value, default, modified, options?,
+    /// min?, max?, step?, unit? }] }`. Keys are `<section>.<name>`; keyboard
+    /// shortcuts are `keyboard.<command id>`.
+    pub const PREFERENCES_LIST: &str = "preferences.list";
+    /// `{ "key" }`: one preference, described as in `preferences.list`.
+    pub const PREFERENCES_GET: &str = "preferences.get";
+    /// `{ "key", "value" }`: changes a preference (`null` puts its default
+    /// back) and answers it as in `preferences.get`.
+    pub const PREFERENCES_SET: &str = "preferences.set";
+    /// `{ "section"?, "key"?, "search"? }`: opens the Editor Preferences (or
+    /// brings them forward) on a section; with `key`, on that setting,
+    /// scrolled to and highlighted; with `search`, on the matching settings.
+    /// Answers `{ open, section, highlighted, search }`.
+    pub const PREFERENCES_OPEN: &str = "preferences.open";
+    /// `{ "section"? }`: puts every preference (or those of a section) back
+    /// to its default.
+    pub const PREFERENCES_RESET: &str = "preferences.reset";
     /// `{ "intensity"? }`: the light controls next to the selected light
     /// (point, spot or directional). Answers `{ entity, component, intensity,
     /// unit, color, shown, at }` (`shown`: the controls are in the viewport,
@@ -763,7 +790,9 @@ pub mod methods {
     /// asset of the Content Browser on the graph at `x, y` (graph units): a
     /// texture becomes a Texture Sample, a material function a call → `{ node }`.
     pub const MATERIAL_DROP_ASSET: &str = "material.drop_asset";
-    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
+    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"?,
+    /// "max_wpo_displacement"?, "displacement_magnitude"?, "displacement_center"?,
+    /// "tessellation_edge"? }`: the settings of the Material Output.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
     /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
     /// the preview view (material or instance) and the previews in the nodes;
@@ -929,10 +958,12 @@ pub mod methods {
     ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
     ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null,
     ///   "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null,
-    ///   "ignore_vertex_colors"?: bool | null }`: import settings of the asset
-    /// (in the asset registry, `Content/.oxassets`), then reimport. The pivot
-    /// settings move the origin of a model; `virtual_geometry` draws it with
-    /// Facet, and the other two are for foliage from Fab.
+    ///   "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null }`:
+    /// import settings of the asset (in the asset registry, `Content/.oxassets`),
+    /// then reimport. The pivot settings move the origin of a model;
+    /// `virtual_geometry` draws it with Facet, the next two are for foliage
+    /// from Fab, and `facet_tessellation` subdivides its clusters until no edge
+    /// is longer than that, for the Displacement of graph materials.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
     /// a folder named after it next to it; the file itself stays. Answers
@@ -1014,7 +1045,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1152,7 +1183,13 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool }"#),
+        (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
+        (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
+        (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
+        (PREFERENCES_SET, r#"{ "key": "<section>.<name>", "value": any | null (default) }"#),
+        (PREFERENCES_OPEN, r#"{ "section"?: string, "key"?: "<section>.<name>", "search"?: string }"#),
+        (PREFERENCES_RESET, r#"{ "section"?: string }"#),
         (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
@@ -1230,7 +1267,7 @@ pub mod methods {
         (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
         (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string, "x"?, "y"? }"#),
         (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
-        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
+        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off) }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),
@@ -1300,7 +1337,7 @@ pub mod methods {
         (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
         (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),

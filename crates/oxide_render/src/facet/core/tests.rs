@@ -117,6 +117,7 @@ fn mesh_minima() {
         uvs: vec![],
         colors: vec![],
         indices: vec![0, 1, 2],
+        detail_floor: 0.0,
     };
     let dag = built(&mesh);
     assert_eq!(dag.clusters.len(), 1);

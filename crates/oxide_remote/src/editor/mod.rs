@@ -21,7 +21,8 @@ use serde_json::Value;
 
 mod camera;
 mod gizmo;
-pub mod handles;
+pub mod component_handles;
+mod handles;
 pub mod labels;
 mod icons;
 mod keystrokes;
@@ -32,8 +33,9 @@ mod vertex_snap;
 mod view;
 
 pub use camera::{EditorCamera, Gesture, Navigation};
-pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo};
-pub use handles::{Handle, HandleId, HandleSystems, Handles, Motion};
+pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
+pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};
+pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sphere_outline};
 pub use labels::{Label, ViewportLabels};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
@@ -107,6 +109,11 @@ pub struct EditorState {
     pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
     /// Shortcuts pressed in the viewport that the editor has not read yet.
     pub keystrokes: Vec<String>,
+    /// What a click would select under the cursor (the outline highlights it).
+    pub hovered: Option<Entity>,
+    /// Fields changed with handles in the viewport (radii) that the editor
+    /// has not read yet.
+    pub pending_field_edits: Vec<oxide_protocol::FieldEdit>,
 }
 
 impl EditorState {
@@ -160,7 +167,8 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<SurfaceRaycasts>()
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
-            .add_plugins((gizmo::plugin, handles::plugin, labels::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
+            .init_resource::<RadiusHandles>()
+            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -169,8 +177,11 @@ impl Plugin for EditorToolsPlugin {
                     camera::choose_active_camera,
                     note_viewport_press,
                     camera::navigate,
-                    (gizmo::interact, picking::click_to_select).chain().after(camera::navigate),
-                    keystrokes::collect.after(gizmo::interact),
+                    (gizmo::interact, handles::interact.in_set(EditorHandles), picking::click_to_select, picking::track_hover)
+                        .chain()
+                        .after(camera::navigate),
+                    // Before the radius handles: an Esc that cancels their drag is theirs.
+                    keystrokes::collect.after(gizmo::interact).before(EditorHandles),
                     vertex_snap::snap_drag.after(gizmo::interact).before(picking::click_to_select),
                     drop_dead_selection,
                     track_world_revision,
@@ -327,6 +338,7 @@ fn poll(
         selected_on_screen: on_screen,
         terrain_edits: std::mem::take(&mut state.terrain_edits),
         ready: ready.is_none_or(|ready| ready.get()),
+        field_edits: std::mem::take(&mut state.pending_field_edits),
     };
     to_json(reply)
 }
@@ -399,5 +411,6 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(note_viewport_press).initialize(&mut world);
         IntoSystem::into_system(picking::click_to_select).initialize(&mut world);
+        IntoSystem::into_system(picking::track_hover).initialize(&mut world);
     }
 }

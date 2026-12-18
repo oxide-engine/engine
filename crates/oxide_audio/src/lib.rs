@@ -32,6 +32,7 @@ pub mod engine;
 pub mod line_in;
 pub mod mixer;
 pub mod music;
+mod radii;
 pub mod structure;
 #[cfg(test)]
 mod tests;
@@ -135,7 +136,7 @@ impl Plugin for OxideAudioPlugin {
                     .in_set(AudioSystems),
             );
         if app.is_plugin_added::<bevy::gizmos::GizmoPlugin>() {
-            app.add_systems(PostUpdate, draw_selected_emitters.after(AudioSystems));
+            app.add_plugins(radii::plugin);
         }
     }
 }
@@ -371,32 +372,6 @@ pub(crate) fn start_oneshot(inner: &mut EngineInner, clip: &AudioClip, request: 
     match emitter::start_voice(clip, bus, frame.id, spec) {
         Ok((voice, track)) => inner.oneshots.push(OneShot { voice, _track: track, bus: request.bus.clone(), generation, preview }),
         Err(err) => warn!("sound not played: {err}"),
-    }
-}
-
-/// In the editor: attenuation radii of the selected emitters (full volume
-/// and silence), on the editor's gizmo layer.
-fn draw_selected_emitters(
-    editor: Option<Res<EditorState>>,
-    emitters: Query<(&AudioEmitter, &GlobalTransform, &EmitterPlayback)>,
-    // Optional: the gizmo group exists only if the game has the editor
-    // plugins (outside the editor, e.g. in examples, it would be missing and Bevy
-    // would panic on parameter validation).
-    gizmos: Option<Gizmos<oxide_remote::editor::EditorGizmos>>,
-) {
-    let (Some(editor), Some(mut gizmos)) = (editor, gizmos) else { return };
-    if editor.playing {
-        return;
-    }
-    for entity in &editor.selection {
-        let Ok((emitter, transform, playback)) = emitters.get(*entity) else { continue };
-        if !emitter.spatial {
-            continue;
-        }
-        let center = transform.translation();
-        let color = if playback.playing { Color::srgb(0.35, 0.85, 1.0) } else { Color::srgb(0.25, 0.6, 0.9) };
-        gizmos.sphere(Isometry3d::from_translation(center), emitter.min_distance.max(0.01), color);
-        gizmos.sphere(Isometry3d::from_translation(center), emitter.max_distance.max(0.02), color.with_alpha(0.45));
     }
 }
 

@@ -277,19 +277,25 @@ fn apply_model_materials(
     models: Query<Ref<ModelMaterials>>,
     added: Query<&oxide_remote::AssetPart, Added<oxide_remote::AssetPart>>,
     mut removed: RemovedComponents<ModelMaterials>,
-    parts: Query<(Entity, &oxide_remote::AssetPart, PartMaterial, Option<&GraphMaterial>, Has<FromSlot>), Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>>,
+    parts: Query<
+        (Entity, &oxide_remote::AssetPart, PartMaterial, Option<&GraphMaterial>, Has<FromSlot>, Option<&bevy::gltf::GltfMaterialExtras>),
+        Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>,
+    >,
 ) {
     let mut dirty: Vec<Entity> = added.iter().map(|part| part.instance).collect();
     dirty.extend(removed.read());
     if dirty.is_empty() && !models.iter().any(|m| m.is_changed()) {
         return;
     }
-    for (entity, part, material, graph, from_slot) in &parts {
+    for (entity, part, material, graph, from_slot, extras) in &parts {
         let model = models.get(part.instance).ok();
         if !dirty.contains(&part.instance) && !model.as_ref().is_some_and(|m| m.is_changed()) {
             continue;
         }
-        match model.as_ref().and_then(|m| m.get(&slot_name(material))) {
+        // The slot's choice, else the graph the import made for the glTF material
+        // (Blender's displacement, `oxide_import::displacement`).
+        let imported = extras.and_then(|extras| imported_graph(&extras.value));
+        match model.as_ref().and_then(|m| m.get(&slot_name(material))).or(imported.as_deref()) {
             Some(chosen) => {
                 if graph.is_none_or(|g| g.material != chosen) {
                     commands.entity(entity).insert((GraphMaterial::new(chosen), FromSlot));
@@ -301,6 +307,13 @@ fn apply_model_materials(
             None => {}
         }
     }
+}
+
+/// The material graph the import made for a glTF material: `oxide_material`
+/// in its extras.
+fn imported_graph(extras: &str) -> Option<String> {
+    let extras: Value = serde_json::from_str(extras).ok()?;
+    extras.get("oxide_material")?.as_str().filter(|path| !path.is_empty()).map(str::to_owned)
 }
 
 /// The material the glTF gave a mesh, before any slot replaced it.
@@ -354,6 +367,13 @@ mod slot_tests {
     fn the_slot_systems_have_no_access_conflicts() {
         IntoSystem::into_system(apply_model_materials).initialize(&mut World::new());
         IntoSystem::into_system(slots_method).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_imported_graph_comes_from_the_material_extras() {
+        assert_eq!(super::imported_graph(r#"{"oxide_material": "models/wall.gltf.1.oxmat", "x": 1}"#).as_deref(), Some("models/wall.gltf.1.oxmat"));
+        assert_eq!(super::imported_graph(r#"{"x": 1}"#), None);
+        assert_eq!(super::imported_graph("not json"), None);
     }
 
     #[test]

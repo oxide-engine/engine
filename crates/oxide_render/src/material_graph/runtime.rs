@@ -36,10 +36,11 @@ use crate::materials::{error_material, pipelines_ready, shader_by_index, shader_
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::mesh::{MeshAttributeCompressionFlags, MeshVertexBufferLayoutRef};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
+use bevy::shader::ShaderDefVal;
 use bevy::render::render_resource::{
     AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat,
 };
@@ -190,10 +191,17 @@ pub struct GraphShader {
     /// the graph (opaque or Masked, also with World Position Offset).
     #[reflect(ignore)]
     pub facet_shader: Option<Handle<Shader>>,
-    /// The graph uses World Position Offset: the vertex is also the generated one.
+    /// The graph moves the vertices (World Position Offset or Displacement):
+    /// the vertex is also the generated one.
     pub uses_wpo: bool,
-    /// By how much Facet widens the cluster bounds for the offset (Max
-    /// WPO Displacement), in metres; 0 without World Position Offset.
+    /// The graph has Displacement: the vertex reads the normal in every pass
+    /// (shadows too), and meshes are subdivided to `tessellation_edge`.
+    pub uses_displacement: bool,
+    /// With Displacement, the longest edge (metres of the mesh) that meshes
+    /// drawn without Facet are subdivided to; 0 = as they are.
+    pub tessellation_edge: f32,
+    /// By how much Facet widens the cluster bounds for the moved vertices
+    /// (Max WPO Displacement plus the reach of Displacement), in metres.
     pub facet_wpo_margin: f32,
 }
 
@@ -203,19 +211,48 @@ pub struct GraphShader {
 pub struct GraphShaderKey {
     shader: u32,
     uses_wpo: bool,
+    uses_displacement: bool,
 }
 
 impl From<&GraphShader> for GraphShaderKey {
     fn from(material: &GraphShader) -> Self {
-        Self { shader: material.shader.as_ref().map_or(0, shader_index), uses_wpo: material.uses_wpo }
+        Self { shader: material.shader.as_ref().map_or(0, shader_index), uses_wpo: material.uses_wpo, uses_displacement: material.uses_displacement }
     }
+}
+
+/// `true` if the pipeline's shader has the boolean def `name`.
+fn has_def(defs: &[ShaderDefVal], name: &str) -> bool {
+    defs.iter().any(|def| matches!(def, ShaderDefVal::Bool(def, true) if def == name))
+}
+
+/// Displacement moves the vertices along the normal in every pass, but Bevy's
+/// depth-only prepass (shadows, depth prepass) does not read the normal: it is
+/// added there, at location 3 with the defs of the normal prepass, which
+/// `prepass::io` and the generated vertex follow.
+fn add_prepass_normals(descriptor: &mut RenderPipelineDescriptor, layout: &MeshVertexBufferLayoutRef) -> Result<(), SpecializedMeshPipelineError> {
+    let defs = &descriptor.vertex.shader_defs;
+    if !has_def(defs, "PREPASS_PIPELINE") || has_def(defs, "NORMAL_PREPASS_OR_DEFERRED_PREPASS") || !layout.0.contains(Mesh::ATTRIBUTE_NORMAL) {
+        return Ok(());
+    }
+    let mut added: Vec<ShaderDefVal> = vec!["NORMAL_PREPASS_OR_DEFERRED_PREPASS".into(), "VERTEX_NORMALS".into()];
+    if layout.0.get_attribute_compression().contains(MeshAttributeCompressionFlags::COMPRESS_NORMAL) {
+        added.push("VERTEX_NORMALS_COMPRESSED".into());
+    }
+    let normal = layout.0.get_layout(&[Mesh::ATTRIBUTE_NORMAL.at_shader_location(3)])?;
+    let Some(buffer) = descriptor.vertex.buffers.first_mut() else { return Ok(()) };
+    buffer.attributes.extend(normal.attributes);
+    descriptor.vertex.shader_defs.extend(added.iter().cloned());
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        fragment.shader_defs.extend(added);
+    }
+    Ok(())
 }
 
 impl MaterialExtension for GraphShader {
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
-        _layout: &MeshVertexBufferLayoutRef,
+        layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
@@ -227,6 +264,9 @@ impl MaterialExtension for GraphShader {
         }
         if key.bind_group_data.uses_wpo {
             descriptor.vertex.shader = shader;
+        }
+        if key.bind_group_data.uses_displacement {
+            add_prepass_normals(descriptor, layout)?;
         }
         Ok(())
     }
@@ -404,6 +444,7 @@ impl Plugin for MaterialGraphPlugin {
             .add_systems(PostUpdate, (watch_files, build_graph_materials).chain().in_set(MaterialGraphSystems));
         super::preview::build(app);
         super::clock::build(app);
+        super::tessellation::build(app);
     }
 }
 
@@ -998,6 +1039,8 @@ impl Resolver<'_> {
                         shader: Some(shader),
                         facet_shader,
                         uses_wpo: compiled.uses_wpo,
+                        uses_displacement: compiled.uses_displacement,
+                        tessellation_edge: if compiled.uses_displacement { settings.tessellation_edge.max(0.0) } else { 0.0 },
                         facet_wpo_margin: crate::facet::graph::wpo_margin(&compiled),
                     },
                 });

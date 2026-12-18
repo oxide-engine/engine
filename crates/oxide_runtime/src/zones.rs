@@ -9,7 +9,7 @@ use bevy::remote::{BrpError, BrpResult};
 use oxide_protocol::zones::{OverrideParams, OverrideResult, StateParams, TargetField, ZoneField, ZoneRow, ZoneState};
 use oxide_render::zones::{Overridable, ZoneOverride, ZoneValue};
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::handles::component_edit;
+use oxide_remote::editor::component_handles::component_edit;
 use oxide_remote::editor::{Label, ViewportLabels};
 use oxide_remote::editor::{EditorCamera, EditorGizmos, EditorState, GizmoFill, Handle, HandleId, HandleSystems, Handles, Motion};
 use oxide_render::resolved::{LevelRenderSettings, ZONE_TARGET};
@@ -232,7 +232,7 @@ pub fn state_method(
     let mut catalog = Vec::new();
     if let Some(base) = level.as_deref().and_then(|level| level.0.as_ref()) {
         for field in oxide_render::zones::overridable(ZONE_TARGET, base) {
-            if let Some(value) = oxide_remote::editor::handles::component_json(&registry, &field.value) {
+            if let Some(value) = oxide_remote::editor::component_handles::component_json(&registry, &field.value) {
                 catalog.push(TargetField { field: field.field, value, options: field.options });
             }
         }
@@ -257,7 +257,7 @@ pub fn state_method(
         fields.sort_by(|a, b| a.field.cmp(&b.field));
     }
     for field in other_targets() {
-        if let Some(value) = oxide_remote::editor::handles::component_json(&registry, &field.value) {
+        if let Some(value) = oxide_remote::editor::component_handles::component_json(&registry, &field.value) {
             catalog.push(TargetField { field: field.field, value, options: field.options });
         }
     }

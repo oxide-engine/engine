@@ -211,7 +211,7 @@ pub fn bake_method(
     domain.baked = path.clone();
     // The state in memory is the one saved: no reload.
     runtime.loaded = path.clone();
-    let edit = oxide_remote::editor::handles::component_edit(&registry, entity, "Bake Flow", &before, &*domain);
+    let edit = oxide_remote::editor::component_handles::component_edit(&registry, entity, "Bake Flow", &before, &*domain);
     let result = BakeResult { domain: domain_row(entity, name, &domain, Some(&runtime)), path, bytes: bytes.len() as u64, edit };
     serde_json::to_value(result).map_err(|e| internal_error(e.to_string()))
 }
@@ -230,7 +230,7 @@ pub fn set_mode_method(
     if domain.mode != mode {
         domain.mode = mode;
     }
-    let edit = oxide_remote::editor::handles::component_edit(&registry, entity, "Flow Mode", &before, &*domain);
+    let edit = oxide_remote::editor::component_handles::component_edit(&registry, entity, "Flow Mode", &before, &*domain);
     let result = ModeResult { domain: domain_row(entity, name, &domain, runtime), edit };
     serde_json::to_value(result).map_err(|e| internal_error(e.to_string()))
 }
