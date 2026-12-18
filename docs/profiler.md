@@ -89,8 +89,8 @@ The **Stats** menu in the viewport toolbar, the panel buttons, or
 - **Unit Graph**: the same four times, each in its colour, with a graph of the last 300 frames that scrolls in real time (newest on the right) and dashed lines at the 60 and 30 FPS budgets; the scale grows when a frame does not fit. A number turns yellow over the 60 FPS budget and red over 30. Like Unreal's `stat unitgraph` (`crates/oxide_runtime/src/unit_graph.rs`: an image drawn on the CPU every frame).
 - **GPU**: the 14 most expensive passes.
 
-The overlay is a `bevy_ui` node at the top right, updated four times a
-second (the graph every frame). It keeps its size whatever `UiScale` the game sets for its own interface. It does not enter the saved scene and does not appear in the Outliner.
+The overlay is a `bevy_ui` node in a corner (top right by default), updated four times a
+second (the graph every frame). It keeps its size whatever `UiScale` the game sets for its own interface. Its corner is the preference `viewport.stats_position`, the graph's `viewport.stats_graph_position` (`with_values` or a corner; a corner of its own gives the graph its own box), also as `corner` and `graph_corner` of `profiler.overlay`. It does not enter the saved scene and does not appear in the Outliner.
 
 Outside the editor: `--oxide-stat unit` (or `unitgraph`, `gpu`) when starting the game.
 
