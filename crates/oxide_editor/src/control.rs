@@ -1043,6 +1043,64 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 })),
             })
         }
+        methods::WATER_QUERY => {
+            let client = client(cx)?;
+            let request: oxide_protocol::water::QueryParams = serde_json::from_value(params.clone()).context("position must be [x, y, z]")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::water::methods::QUERY, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
+        }
+        methods::WATER_BODIES | methods::WATER_COST => {
+            let client = client(cx)?;
+            let method = if method == methods::WATER_BODIES { oxide_protocol::water::methods::BODIES } else { oxide_protocol::water::methods::COST };
+            Ok(Step::Offload { work: Box::new(move || client.call(method, None)), after: None })
+        }
+        methods::FLOW_SIMULATE => {
+            let client = client(cx)?;
+            let request: oxide_protocol::water::SimulateParams = serde_json::from_value(params.clone()).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::water::methods::SIMULATE, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
+        }
+        methods::FLOW_BAKE => {
+            let client = client(cx)?;
+            let request: oxide_protocol::water::BakeParams = serde_json::from_value(params.clone()).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::water::methods::BAKE, Some(serde_json::to_value(request)?))),
+                // The game made the change: the history remembers it.
+                after: Some(Box::new(|value, cx| {
+                    if let Ok(result) = serde_json::from_value::<oxide_protocol::water::BakeResult>(value.clone())
+                        && let Some(edit) = result.edit
+                    {
+                        Session::global(cx).update(cx, |session, cx| {
+                            session.record_component_edit(edit);
+                            session.refresh_details(cx);
+                            cx.notify();
+                        });
+                    }
+                })),
+            })
+        }
+        methods::FLOW_SET_MODE => {
+            let client = client(cx)?;
+            let request: oxide_protocol::water::SetModeParams = serde_json::from_value(params.clone()).context("entity and mode (Baked, BakedLocal, Live) required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::water::methods::SET_MODE, Some(serde_json::to_value(request)?))),
+                after: Some(Box::new(|value, cx| {
+                    if let Ok(result) = serde_json::from_value::<oxide_protocol::water::ModeResult>(value.clone())
+                        && let Some(edit) = result.edit
+                    {
+                        Session::global(cx).update(cx, |session, cx| {
+                            session.record_component_edit(edit);
+                            session.refresh_details(cx);
+                            cx.notify();
+                        });
+                    }
+                })),
+            })
+        }
         methods::SPLINE_GET => {
             let client = client(cx)?;
             let request: oxide_protocol::spline::SplineParams = serde_json::from_value(params.clone()).context("entity required")?;

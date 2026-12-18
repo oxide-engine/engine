@@ -8373,6 +8373,7 @@ dependencies = [
  "oxide_tarsia",
  "oxide_terrain",
  "oxide_ui",
+ "oxide_water",
  "png 0.18.1",
  "ron",
  "serde",
@@ -8431,6 +8432,33 @@ dependencies = [
  "oxide_protocol",
  "oxide_remote",
  "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxide_water"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_axes",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "oxide_render",
+ "oxide_spline",
+ "oxide_water_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxide_water_core"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "glam 0.33.12",
+ "rayon",
  "serde",
  "serde_json",
 ]

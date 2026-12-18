@@ -124,6 +124,12 @@ impl WaveField {
     /// The displacement of the water that is at rest at `at`, at time `time`
     /// (seconds of the level).
     pub fn displacement(&self, at: Vec2, time: f32) -> Displacement {
+        self.displacement_scaled(at, time, 1.0)
+    }
+
+    /// As [`Self::displacement`], with every wave times `scale` (zones,
+    /// shallow water) on top of [`Self::scale`].
+    pub fn displacement_scaled(&self, at: Vec2, time: f32, scale: f32) -> Displacement {
         // Not `default()`: glam's default matrix is the identity.
         let mut out = Displacement { jacobian: Mat2::ZERO, ..Displacement::default() };
         for i in 0..self.modes.len() {
@@ -170,10 +176,11 @@ impl WaveField {
             out.velocity.x += side_velocity.x;
             out.velocity.y += side_velocity.y;
         }
-        out.offset *= self.scale;
-        out.jacobian *= self.scale;
-        out.slope *= self.scale;
-        out.velocity *= self.scale;
+        let scale = self.scale * scale;
+        out.offset *= scale;
+        out.jacobian *= scale;
+        out.slope *= scale;
+        out.velocity *= scale;
         out
     }
 
@@ -181,8 +188,13 @@ impl WaveField {
     /// at `level`. Walks back from `at` to the water that the waves carry
     /// over it.
     pub fn sample(&self, at: Vec2, level: f32, time: f32) -> WaterSample {
+        self.sample_scaled(at, level, time, 1.0)
+    }
+
+    /// As [`Self::sample`], with every wave times `scale`.
+    pub fn sample_scaled(&self, at: Vec2, level: f32, time: f32, scale: f32) -> WaterSample {
         let mut rest = at;
-        let mut d = self.displacement(rest, time);
+        let mut d = self.displacement_scaled(rest, time, scale);
         // Newton: the sideways motion is known with its derivative.
         for _ in 0..6 {
             let landed = rest + d.offset.truncate();
@@ -192,7 +204,7 @@ impl WaveField {
             }
             let j = Mat2::IDENTITY + d.jacobian;
             rest += if j.determinant() > 0.2 { j.inverse() * error } else { error };
-            d = self.displacement(rest, time);
+            d = self.displacement_scaled(rest, time, scale);
         }
         let normal = Vec3::new(-d.slope.x, -d.slope.y, 1.0).normalize();
         WaterSample { height: level + d.offset.z, normal, velocity: d.velocity, depth: None, deterministic: true }

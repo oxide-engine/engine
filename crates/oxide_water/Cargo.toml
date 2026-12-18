@@ -1,0 +1,19 @@
+[package]
+name = "oxide_water"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Water of OxideEngine: Surface bodies (ocean, lake, river), Flow domains, the water query, buoyancy and the camera under water (docs/water.md)"
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_remote"] }
+oxide_axes.workspace = true
+oxide_protocol.workspace = true
+oxide_remote.workspace = true
+oxide_physics.workspace = true
+oxide_render = { workspace = true, features = ["bevy"] }
+oxide_spline.workspace = true
+oxide_water_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
