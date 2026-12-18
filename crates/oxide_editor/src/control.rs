@@ -917,10 +917,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 }
                 style.width = width;
             }
+            if let Some(hover) = params.get("hover") {
+                style.hover = hover.as_bool().context("`hover` must be true or false")?;
+            }
             crate::preferences::set_selection_style(style, cx);
             let style = crate::settings::Settings::global(cx).selection_style;
             let [r, g, b] = style.color.map(|channel| (channel * 255.0).round() as u8);
-            done(json!({ "color": format!("#{r:02x}{g:02x}{b:02x}"), "width": style.width }))
+            done(json!({ "color": format!("#{r:02x}{g:02x}{b:02x}"), "width": style.width, "hover": style.hover }))
         }
         methods::VIEWPORT_LIGHT => done(crate::panels::light_controls::control(&params, cx)?),
         methods::VIEWPORT_STATS => {

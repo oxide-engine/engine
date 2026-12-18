@@ -299,6 +299,12 @@ impl Render for PreferencesView {
                         Some(tr("In pixels, the same at any distance").to_string()),
                         selection_widths(cx).into_any_element(),
                     ))
+                    .child(div().h_1())
+                    .child(row(
+                        tr("Hover highlight"),
+                        Some(tr("Outline the mesh under the cursor. Off by default: it casts a ray at every mouse move, which costs on heavy levels").to_string()),
+                        hover_highlight(cx).into_any_element(),
+                    ))
                     .child(section("play", tr("Build")))
                     .child(row(
                         tr("Game build configuration"),
@@ -405,6 +411,24 @@ fn selection_widths(cx: &App) -> impl IntoElement {
             current.width == width,
             move |_, _, cx| {
                 let style = oxide_protocol::editing::SelectionStyle { width, ..Settings::global(cx).selection_style };
+                set_selection_style(style, cx);
+            },
+        ));
+    }
+    buttons
+}
+
+/// On / Off for the highlight of the mesh under the cursor.
+fn hover_highlight(cx: &App) -> impl IntoElement {
+    let current = Settings::global(cx).selection_style.hover;
+    let mut buttons = div().flex().gap_1();
+    for (label, value) in [("On", true), ("Off", false)] {
+        buttons = buttons.child(ui::tool_button(
+            SharedString::from(format!("hover-highlight-{label}")),
+            tr(label),
+            current == value,
+            move |_, _, cx| {
+                let style = oxide_protocol::editing::SelectionStyle { hover: value, ..Settings::global(cx).selection_style };
                 set_selection_style(style, cx);
             },
         ));
