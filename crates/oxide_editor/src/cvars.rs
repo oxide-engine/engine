@@ -494,7 +494,7 @@ mod tests {
     fn completions_mix_commands_and_variables() {
         let entries = vec![entry("r.ssr.enabled"), entry("sg.shadows")];
         let commands = vec![
-            CommandInfo { name: "stat".into(), usage: "fps | unit | gpu | none".into(), help: "Shows frame statistics.".into() },
+            CommandInfo { name: "stat".into(), usage: "fps | unit | unitgraph | gpu | none".into(), help: "Shows frame statistics.".into() },
             CommandInfo { name: "screenshot".into(), usage: "[file]".into(), help: "Saves a screenshot.".into() },
         ];
         let found = completions(&entries, &commands, "s", 8);
