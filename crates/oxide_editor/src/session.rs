@@ -306,14 +306,17 @@ pub enum ShowItem {
     GameView,
     /// The outline of the selected meshes and the highlight under the cursor.
     SelectionOutline,
+    /// The attenuation radii of every sound, not only of the selected ones.
+    AudioRadii,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 8] = [
+    pub const ALL: [ShowItem; 9] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
         Self::SelectionOutline,
+        Self::AudioRadii,
         Self::Colliders,
         Self::Navmesh,
         Self::Skeletons,
@@ -330,6 +333,7 @@ impl ShowItem {
             Self::Skeletons => "skeletons",
             Self::GameView => "game_view",
             Self::SelectionOutline => "outline",
+            Self::AudioRadii => "audio_radii",
         }
     }
 
@@ -343,6 +347,7 @@ impl ShowItem {
             Self::Skeletons => "Skeletons",
             Self::GameView => "Game View",
             Self::SelectionOutline => "Selection Outline",
+            Self::AudioRadii => "Sound Attenuation",
         }
     }
 
@@ -353,10 +358,11 @@ impl ShowItem {
             Self::Gizmos => "The transform gizmo and the handles of the selection",
             Self::Icons => "The icons of lights, cameras, sounds and the other actors without a mesh",
             Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
+            Self::AudioRadii => "The attenuation radii of every sound emitter; the selected ones always show theirs",
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
-            Self::GameView => "The scene as the game shows it: no icons, grid or outline",
+            Self::GameView => "The scene as the game shows it: no icons, grid, outline or radii",
         }
     }
 
@@ -367,6 +373,7 @@ impl ShowItem {
             Self::Gizmos => "edit-pivot",
             Self::Icons => "light-point",
             Self::SelectionOutline => "show-outline",
+            Self::AudioRadii => "show-audio-radii",
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
@@ -922,6 +929,23 @@ impl Session {
         }
         for edit in poll.terrain_edits {
             self.undo.record(Command::Terrain(edit));
+            changed = true;
+        }
+        // Handles dragged in the viewport (the radii of a sound): one step each.
+        let field_edits = !poll.field_edits.is_empty();
+        for edit in poll.field_edits {
+            let component = edit.component.rsplit("::").next().unwrap_or(&edit.component).to_owned();
+            self.undo.record(Command::Write(Edit {
+                label: format!("{component} › {}", crate::i18n::tr_dyn(&edit.label)),
+                entity: edit.entity,
+                component: edit.component,
+                path: edit.path,
+                before: edit.before,
+                after: edit.after,
+            }));
+        }
+        if field_edits {
+            self.refresh_details(cx);
             changed = true;
         }
         if self.world_revision != Some(poll.world_revision) {
@@ -1986,6 +2010,7 @@ impl Session {
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
             outline: self.shows(ShowItem::SelectionOutline),
+            audio_radii: self.shows(ShowItem::AudioRadii),
             selection: self.selection_style,
         }
     }

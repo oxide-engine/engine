@@ -236,18 +236,21 @@ pub struct ViewHint {
 #[serde(default)]
 pub struct ShowFlags {
     pub grid: bool,
-    /// The transform gizmo on the selection.
+    /// The transform gizmo on the selection (and the handles of radii).
     pub gizmos: bool,
     /// The skeleton of animated entities.
     pub skeletons: bool,
     /// The icons of the actors that have no mesh (lights, cameras, sounds…).
     pub icons: bool,
     /// Game View (G), as in Unreal: the scene as the game shows it, without
-    /// actor icons, grid and selection outline.
+    /// actor icons, grid, selection outline and radii.
     pub game_view: bool,
     /// The outline around the selected meshes, and the highlight of the
     /// mesh under the cursor.
     pub outline: bool,
+    /// The attenuation radii of every sound emitter, faint; the selected
+    /// emitters always show theirs.
+    pub audio_radii: bool,
     /// The style of the selection outline.
     pub selection: SelectionStyle,
 }
@@ -261,6 +264,7 @@ impl Default for ShowFlags {
             icons: true,
             game_view: false,
             outline: true,
+            audio_radii: false,
             selection: SelectionStyle::default(),
         }
     }

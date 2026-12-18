@@ -27,4 +27,13 @@ function Icon-show-outline {
     Unite $cube | Out-Null
 }
 
-$script:ViewportIcons = 'player-start', 'game-view', 'show-outline'
+# Show › Sound Attenuation: a source with its two radii, full volume and silence.
+function Icon-show-audio-radii {
+    Shapes @((Circ 32 32 6)) | Out-Null
+    $near = Shapes @((Circ 32 32 16), (Circ 32 32 11.5))
+    Minus @($near[0], $near[1]) | Out-Null
+    $far = Shapes @((Circ 32 32 27), (Circ 32 32 22.5))
+    Minus @($far[0], $far[1]) | Out-Null
+}
+
+$script:ViewportIcons = 'player-start', 'game-view', 'show-outline', 'show-audio-radii'
