@@ -25,7 +25,7 @@ use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
-    crate::material::register(remote)
+    crate::weather::register(crate::material::register(remote))
         .with_method(methods::VIEW_MODES, view_modes_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
         .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
@@ -309,7 +309,7 @@ impl Plugin for RenderGluePlugin {
             }
         }
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
-            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin, crate::zones::plugin, crate::spline_edit::plugin))
+            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin, crate::zones::plugin, crate::spline_edit::plugin, crate::weather::plugin))
             .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);

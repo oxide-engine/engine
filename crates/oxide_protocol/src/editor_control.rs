@@ -606,6 +606,43 @@ pub mod methods {
     pub const ZONE_ADD_OVERRIDE: &str = "zone.add_override";
     /// `{ "entity", "field" }`: the zone stops overriding the field. With undo.
     pub const ZONE_REMOVE_OVERRIDE: &str = "zone.remove_override";
+    /// No parameters: the weather of the level now (`docs/weather.md`): preset, values,
+    /// surface state (wetness, puddles, snow and dust cover), the wind with its gust,
+    /// which values the Sky and gameplay pin, season and temperature, recent strikes.
+    pub const WEATHER_STATE: &str = "weather.state";
+    /// `{ "preset"?, "transition"?, "wind_direction"?, "forecast"?, "seed"?,
+    /// "days_per_year"?, "surface"?: "Simulated" | "Manual", "wetness"?, "puddles"?,
+    /// "snow_cover"?, "dust_cover"?, "wet_time"?, … }`: changes the Sky of the level,
+    /// with undo. `preset` takes `rain`, `Light Snow`, `engine://weather/rain` or a
+    /// `.oxweather` of the Content; `forecast` a climate (`temperate`, …) or `""`.
+    pub const WEATHER_SET: &str = "weather.set";
+    /// `{ "field", "value", "direction"?, "gameplay"? }`: pins a weather value
+    /// (`rain`, `wind` in m/s with its direction in degrees, …) whatever the preset
+    /// says. On the Sky with undo, or for gameplay (`"gameplay": true`, not saved).
+    pub const WEATHER_SET_VALUE: &str = "weather.set_value";
+    /// `{ "field", "gameplay"? }`: the preset decides the value again.
+    pub const WEATHER_RELEASE_VALUE: &str = "weather.release_value";
+    /// `{ "preset"?, "transition"? }`: gameplay changes the weather (as a game would:
+    /// not saved in the level); without `preset` the Sky decides again.
+    pub const WEATHER_CHANGE: &str = "weather.change";
+    /// `{ "position"?: [x, y, z] }`: lightning strikes now (near the camera without a position).
+    pub const WEATHER_STRIKE: &str = "weather.strike";
+    /// `{ "hours"? }`: what the Sky's climate has in store (`[{ preset, from, to, season }]`).
+    pub const WEATHER_FORECAST: &str = "weather.forecast";
+    /// `{ "preset"? }`: Preview Weather: shows a preset in the viewport without
+    /// changing the level; without `preset` it turns off.
+    pub const WEATHER_PREVIEW: &str = "weather.preview";
+    /// No parameters: the presets, the engine's first (`[{ path, name, icon, engine }]`).
+    pub const WEATHER_PRESETS: &str = "weather.presets";
+    /// `{ "path" }`: a preset with its values.
+    pub const WEATHER_PRESET_GET: &str = "weather.preset.get";
+    /// `{ "path", "name"?, "icon"?, "cloud_coverage"?, "fog"?, "rain"?, "snow"?,
+    /// "dust"?, "thunder"?, "gusts"?, "wind"?: speed | [x, y], "wind_from_sky"? }`:
+    /// changes a project preset (`.oxweather`).
+    pub const WEATHER_PRESET_SET: &str = "weather.preset.set";
+    /// `{ "path", "from"?, "overwrite"?, …values }`: a new project preset, empty or a
+    /// copy of another (*Copy to Project* of an engine preset).
+    pub const WEATHER_PRESET_NEW: &str = "weather.preset.new";
     /// `{ "entity" }`: the points of a spline (`{ entity, closed, length,
     /// points: [{ position, world, mode, tangent, width, roll }], selected }`).
     /// A spline is the outline of a region zone (`entity.create kind=zone_region`).
@@ -1233,6 +1270,18 @@ pub mod methods {
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
+        (WEATHER_STATE, "{}"),
+        (WEATHER_SET, r#"{ "preset"?: "rain" | "engine://weather/rain" | <content path .oxweather>, "transition"?: s, "wind_direction"?: deg, "forecast"?: "temperate" | <content path .oxclimate> | "", "seed"?: n, "days_per_year"?: n, "surface"?: "Simulated" | "Manual", "wetness"?: 0-1, "puddles"?: 0-1, "snow_cover"?: 0-1, "dust_cover"?: 0-1, "wet_time"?: s, "dry_time"?: s, "snow_time"?: s, "melt_time"?: s }"#),
+        (WEATHER_SET_VALUE, r#"{ "field": "cloud_coverage" | "fog" | "rain" | "snow" | "dust" | "thunder" | "wind" | "gusts", "value": number, "direction"?: deg, "gameplay"?: bool }"#),
+        (WEATHER_RELEASE_VALUE, r#"{ "field": "rain", "gameplay"?: bool }"#),
+        (WEATHER_CHANGE, r#"{ "preset"?: "thunderstorm" | <path>, "transition"?: s }"#),
+        (WEATHER_STRIKE, r#"{ "position"?: [x, y, z] }"#),
+        (WEATHER_FORECAST, r#"{ "hours"?: n }"#),
+        (WEATHER_PREVIEW, r#"{ "preset"?: "blizzard" | <path> }"#),
+        (WEATHER_PRESETS, "{}"),
+        (WEATHER_PRESET_GET, r#"{ "path": "rain" | <content path .oxweather> }"#),
+        (WEATHER_PRESET_SET, r#"{ "path": <content path .oxweather>, "name"?: s, "icon"?: "Rain", "cloud_coverage"?: 0-1, "fog"?: 0-1, "rain"?: 0-1, "snow"?: 0-1, "dust"?: 0-1, "thunder"?: 0-1, "gusts"?: 0-1, "wind"?: m/s | [x, y], "wind_from_sky"?: bool }"#),
+        (WEATHER_PRESET_NEW, r#"{ "path": <content path .oxweather>, "from"?: "rain" | <path>, "overwrite"?: bool, ...values }"#),
         (SPLINE_GET, r#"{ "entity": <id> }"#),
         (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),

@@ -47,6 +47,8 @@ tracy = ["bevy/trace_tracy"]
 
 [dependencies]
 oxide_render = { workspace = true, optional = true, features = ["bevy"] }
+# The weather's presets and functions of time (no Bevy), for `oxide.weather.*`.
+oxide_weather_core.workspace = true
 bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
 oxide_protocol.workspace = true
