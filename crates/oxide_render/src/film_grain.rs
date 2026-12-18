@@ -45,12 +45,12 @@ impl Plugin for FilmGrainPlugin {
 
 /// The grain of a view, in the shader's values.
 #[derive(Component, Clone, Copy)]
-struct ViewFilmGrain(GpuFilmGrain);
+pub(crate) struct ViewFilmGrain(GpuFilmGrain);
 
 /// `FilmGrain` in `film_grain.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
-struct GpuFilmGrain {
+pub(crate) struct GpuFilmGrain {
     intensity: f32,
     /// Side of a grain, in pixels.
     size: f32,
@@ -89,14 +89,14 @@ fn extract_film_grain(
 }
 
 #[derive(Resource)]
-struct FilmGrainShader {
+pub(crate) struct FilmGrainShader {
     layout: BindGroupLayoutDescriptor,
     shader: Handle<Shader>,
     fullscreen: FullscreenShader,
 }
 
 #[derive(Resource, Default)]
-struct FilmGrainPipelines(HashMap<TextureFormat, CachedRenderPipelineId>);
+pub(crate) struct FilmGrainPipelines(HashMap<TextureFormat, CachedRenderPipelineId>);
 
 fn init_film_grain(mut commands: Commands, fullscreen: Res<FullscreenShader>, asset_server: Res<AssetServer>) {
     commands.insert_resource(FilmGrainShader {
@@ -112,7 +112,7 @@ fn init_film_grain(mut commands: Commands, fullscreen: Res<FullscreenShader>, as
     });
 }
 
-fn film_grain(
+pub(crate) fn film_grain(
     view: ViewQuery<(&ViewTarget, &ViewFilmGrain)>,
     shader: Option<Res<FilmGrainShader>>,
     mut pipelines: ResMut<FilmGrainPipelines>,

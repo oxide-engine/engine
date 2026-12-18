@@ -25,6 +25,15 @@ use crate::grid::Grid;
 use crate::{GRAVITY, WaterSample};
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
+
+/// Cells one thread takes at least: below this a domain runs on one thread,
+/// where handing rows to the pool costs more than it saves.
+const CELLS_PER_JOB: usize = 16 * 1024;
+
+/// Rows of `width` cells one thread takes at least.
+fn rows_per_job(width: usize) -> usize {
+    (CELLS_PER_JOB / width.max(1)).max(1)
+}
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
@@ -245,8 +254,8 @@ impl FlowState {
 
     /// The longest step that stays stable now.
     pub fn stable_step(&self, settings: &FlowSettings) -> f32 {
-        let wave = self.depth.par_iter().map(|d| (GRAVITY * d.max(0.0)).sqrt()).reduce(|| 0.0, f32::max);
-        let flow = self.u.par_iter().chain(self.v.par_iter()).map(|s| s.abs()).reduce(|| 0.0, f32::max);
+        let wave = self.depth.par_iter().with_min_len(CELLS_PER_JOB).map(|d| (GRAVITY * d.max(0.0)).sqrt()).reduce(|| 0.0, f32::max);
+        let flow = self.u.par_iter().with_min_len(CELLS_PER_JOB).chain(self.v.par_iter().with_min_len(CELLS_PER_JOB)).map(|s| s.abs()).reduce(|| 0.0, f32::max);
         let speed = (wave + flow).max(0.5);
         settings.courant.clamp(0.05, 0.5) * self.cell / speed
     }
@@ -299,7 +308,7 @@ impl FlowState {
             let mid = p - here * (0.5 * dt / cell);
             p - velocity_at(mid) * (dt / cell)
         };
-        self.u.par_chunks_mut(w + 1).enumerate().for_each(|(y, row)| {
+        self.u.par_chunks_mut(w + 1).with_min_len(rows_per_job(w + 1)).enumerate().for_each(|(y, row)| {
             for (x, value) in row.iter_mut().enumerate() {
                 let p = Vec2::new(x as f32 - 0.5, y as f32);
                 let here = Vec2::new(u_old[y * (w + 1) + x], sample_field(&v_old, w, h + 1, p + Vec2::new(0.0, 0.5)));
@@ -307,7 +316,7 @@ impl FlowState {
                 *value = sample_field(&u_old, w + 1, h, from + Vec2::new(0.5, 0.0));
             }
         });
-        self.v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        self.v.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, value) in row.iter_mut().enumerate() {
                 let p = Vec2::new(x as f32, y as f32 - 0.5);
                 let here = Vec2::new(sample_field(&u_old, w + 1, h, p + Vec2::new(0.5, 0.0)), v_old[y * w + x]);
@@ -346,7 +355,7 @@ impl FlowState {
         };
         // How much of its outflow each cell can pay for.
         let mut limit = vec![1.0f32; w * h];
-        limit.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        limit.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, l) in row.iter_mut().enumerate() {
                 let out = flux_u(x, y).min(0.0).abs() + flux_u(x + 1, y).max(0.0) + flux_v(x, y).min(0.0).abs() + flux_v(x, y + 1).max(0.0);
                 let available = depth[y * w + x];
@@ -366,7 +375,7 @@ impl FlowState {
             from.map_or(f, |c| f * limit[c * w + x])
         };
         let mut next = vec![0.0f32; w * h];
-        next.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        next.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, d) in row.iter_mut().enumerate() {
                 let net = face_u(x, y) - face_u(x + 1, y) + face_v(x, y) - face_v(x, y + 1);
                 *d = (depth[y * w + x] + net * k).max(0.0);
@@ -401,7 +410,7 @@ impl FlowState {
             s.clamp(-max, max)
         };
         let open = |side: usize| borders[side] == Border::Open;
-        self.u.par_chunks_mut(w + 1).enumerate().for_each(|(y, row)| {
+        self.u.par_chunks_mut(w + 1).with_min_len(rows_per_job(w + 1)).enumerate().for_each(|(y, row)| {
             for (x, s) in row.iter_mut().enumerate() {
                 *s = if x == 0 {
                     // Open: the water keeps the speed it had leaving.
@@ -413,7 +422,7 @@ impl FlowState {
                 };
             }
         });
-        self.v.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        self.v.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, s) in row.iter_mut().enumerate() {
                 *s = if y == 0 {
                     if open(2) { s.min(0.0).max(-max) } else { 0.0 }
@@ -542,7 +551,7 @@ impl FlowState {
         let fade = (-dt / settings.foam_decay.max(0.01)).exp();
         let state = &*self;
         let mut next = vec![0.0f32; w * h];
-        next.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        next.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, f) in row.iter_mut().enumerate() {
                 let i = y * w + x;
                 let d = state.depth[i];

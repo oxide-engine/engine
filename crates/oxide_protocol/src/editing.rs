@@ -297,6 +297,18 @@ pub enum EntityKind {
     /// A zone shaped as a region of the ground (`ZoneRegion`): the inside of
     /// an outline drawn as a closed spline, fading inwards from it.
     ZoneRegion,
+    /// An ocean (`WaterBody`): unbounded water with waves, at its height.
+    Ocean,
+    /// A lake (`WaterBody`): water inside a closed spline.
+    Lake,
+    /// A river (`WaterBody`): water along an open spline, flowing.
+    River,
+    /// A Flow domain (`FlowDomain`): real shallow water over the level.
+    FlowDomain,
+    /// A Flow source (`FlowModifier`): adds water to the domains it is in.
+    FlowSource,
+    /// A Flow drain (`FlowModifier`): removes water.
+    FlowDrain,
     /// Live stage: a DMX light (`Fixture`) with its channel profile.
     Fixture,
     /// Live stage: a video projector that projects a texture on the stage.
@@ -315,7 +327,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 30] = [
+    pub const ALL: [EntityKind; 36] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -339,6 +351,12 @@ impl EntityKind {
         Self::Sky,
         Self::ZoneSphere,
         Self::ZoneRegion,
+        Self::Ocean,
+        Self::Lake,
+        Self::River,
+        Self::FlowDomain,
+        Self::FlowSource,
+        Self::FlowDrain,
         Self::Fixture,
         Self::Projector,
         Self::Screen,
@@ -374,6 +392,12 @@ impl EntityKind {
             Self::Sky => "Sky",
             Self::ZoneSphere => "Sphere Zone",
             Self::ZoneRegion => "Region Zone",
+            Self::Ocean => "Ocean",
+            Self::Lake => "Lake",
+            Self::River => "River",
+            Self::FlowDomain => "Flow Domain",
+            Self::FlowSource => "Flow Source",
+            Self::FlowDrain => "Flow Drain",
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Screen => "Screen",
@@ -410,6 +434,12 @@ impl EntityKind {
             Self::Sky => "sky",
             Self::ZoneSphere => "zone_sphere",
             Self::ZoneRegion => "zone_region",
+            Self::Ocean => "ocean",
+            Self::Lake => "lake",
+            Self::River => "river",
+            Self::FlowDomain => "flow_domain",
+            Self::FlowSource => "flow_source",
+            Self::FlowDrain => "flow_drain",
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Screen => "screen",
