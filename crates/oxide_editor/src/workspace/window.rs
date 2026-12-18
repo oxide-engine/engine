@@ -24,6 +24,8 @@ enum MenuEntry {
         label: SharedString,
         /// Icon from `icons.rs`, to the left of the label.
         icon: Option<&'static str>,
+        /// Its colour (the family colour of what it adds); grey without it.
+        icon_color: Option<u32>,
         shortcut: Option<SharedString>,
         /// What the command does, shown on hover.
         tooltip: Option<SharedString>,
@@ -136,6 +138,7 @@ impl EditorWindow {
             MenuEntry::Item {
                 label: tr(def.label),
                 icon: command_icon(id),
+                icon_color: command_icon_color(id),
                 shortcut: actions::keystroke_for(def, cx).map(|key| display_keystroke(&key).into()),
                 tooltip: command_tooltip(id).map(|text| tr(text)),
                 checked: false,
@@ -226,6 +229,7 @@ impl EditorWindow {
                 MenuEntry::Item {
                     label: tr(kind.title()),
                     icon: Some(kind.icon()),
+                    icon_color: None,
                     shortcut: None,
                     tooltip: None,
                     checked: workspace.read(cx).locate(kind, cx).is_some(),
@@ -345,6 +349,7 @@ impl EditorWindow {
                 MenuEntry::Item {
                     label,
                     icon,
+                    icon_color,
                     shortcut,
                     tooltip,
                     checked,
@@ -361,7 +366,8 @@ impl EditorWindow {
                     .when(!enabled, |this| this.text_color(rgb(0x666666)))
                     .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
                     .child(div().w(px(16.)).flex().items_center().children(icon.map(|icon| {
-                        crate::icons::icon(icon, if enabled { 0xb8b8b8 } else { 0x555555 }, 14.)
+                        // A disabled entry keeps its colour, faded.
+                        div().when(!enabled, |this| this.opacity(0.4)).child(crate::icons::icon(icon, icon_color.unwrap_or(0xb8b8b8), 14.))
                     })))
                     .child(div().flex_1().child(label))
                     .children(shortcut.map(|shortcut| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(shortcut)))
@@ -874,6 +880,32 @@ fn command_tooltip(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The colour of a command's icon in the menus: what the Add menu adds has the
+/// colour of its family, as in the Outliner and the viewport
+/// (`oxide_protocol::icon_colors`); the other commands stay grey.
+fn command_icon_color(id: &str) -> Option<u32> {
+    use oxide_protocol::icon_colors as colors;
+    Some(match id {
+        "add.empty" => colors::EMPTY,
+        "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" | "add.physics_cube" | "add.physics_sphere" => colors::MESH,
+        "add.terrain" | "window.landscape" => colors::TERRAIN,
+        "add.directional_light" | "add.point_light" | "add.spot_light" => colors::LIGHT,
+        "add.camera" => colors::CAMERA,
+        "add.sky" => colors::SKY,
+        "add.render_settings" => colors::RENDER_SETTINGS,
+        "add.fog_volume" => colors::FOG,
+        "add.reflection_probe" => colors::REFLECTION_PROBE,
+        "add.decal" => colors::DECAL,
+        "add.audio_emitter" => colors::AUDIO,
+        "add.particle_effect" => colors::PARTICLES,
+        "add.gaussian_splat" => colors::SPLAT,
+        "add.ui_root" => colors::UI,
+        "add.fixture" | "add.projector" | "add.screen" | "add.laser" | "add.laser_zone" => colors::LIVE,
+        "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => colors::SCENE,
+        _ => return None,
+    })
+}
+
 /// The icon of the commands that have one, in the menus.
 fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -886,7 +918,11 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "edit.browse" => "browse",
         "edit.edit_asset" => "open",
         "add.empty" => "empty",
-        "add.cube" | "add.sphere" | "add.plane" | "add.cylinder" | "add.capsule" => "mesh",
+        "add.cube" => "shape-cube",
+        "add.sphere" => "shape-sphere",
+        "add.plane" => "shape-plane",
+        "add.cylinder" => "shape-cylinder",
+        "add.capsule" => "shape-capsule",
         "add.physics_cube" => "physics-cube",
         "add.physics_sphere" => "physics-sphere",
         "add.directional_light" => "light-directional",

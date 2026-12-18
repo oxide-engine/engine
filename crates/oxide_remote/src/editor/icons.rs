@@ -160,23 +160,24 @@ impl ActorIcon {
         matches!(self, Self::Decal)
     }
 
-    /// The colour of the icon, as in the Outliner (lights take their own).
+    /// The colour of the icon, the family colour of the Outliner and the Add
+    /// menu (`oxide_protocol::icon_colors`); lights take their own.
     fn color(self) -> Color {
+        use oxide_protocol::icon_colors as colors;
         let rgb = match self {
-            Self::PointLight | Self::SpotLight | Self::DirectionalLight | Self::Fixture => 0xf0c95a,
-            Self::Camera | Self::Cameraman => 0x9fb4c8,
-            Self::PlayerStart => 0x7fd08a,
-            Self::Audio => 0x9b6fd8,
-            Self::Particles => 0xe0a03f,
-            Self::Splat => 0xd88ac8,
-            Self::Decal => 0xd89a6a,
-            Self::ReflectionProbe => 0x7fd0d0,
-            Self::Fog => 0xa8b8c0,
-            Self::Sky => 0x7fb8e8,
-            Self::RenderSettings => 0xb0a0d8,
-            Self::LevelSettings => 0xd9cc8a,
-            Self::Projector => 0xe8b96a,
-            Self::Laser => 0x5fe08a,
+            Self::PointLight | Self::SpotLight | Self::DirectionalLight => colors::LIGHT,
+            Self::Camera | Self::Cameraman => colors::CAMERA,
+            Self::PlayerStart => colors::PLAYER_START,
+            Self::Audio => colors::AUDIO,
+            Self::Particles => colors::PARTICLES,
+            Self::Splat => colors::SPLAT,
+            Self::Decal => colors::DECAL,
+            Self::ReflectionProbe => colors::REFLECTION_PROBE,
+            Self::Fog => colors::FOG,
+            Self::Sky => colors::SKY,
+            Self::RenderSettings => colors::RENDER_SETTINGS,
+            Self::LevelSettings => colors::LEVEL_SETTINGS,
+            Self::Fixture | Self::Projector | Self::Laser => colors::LIVE,
         };
         Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
     }

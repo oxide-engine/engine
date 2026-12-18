@@ -206,6 +206,8 @@ $icons += $WaveIcons
 $icons += $BlenderIcons
 . "$here\icons-physics.ps1"
 $icons += $PhysicsIcons
+. "$here\icons-shapes.ps1"
+$icons += $ShapeIcons
 . "$here\icons-visualize.ps1"
 $icons += $VisualizeIcons
 . "$here\icons-cameraman.ps1"
