@@ -54,11 +54,11 @@ fn stat(world: &mut World, args: &[String]) -> Result<String, String> {
     let wanted = args.first().map(|arg| arg.to_ascii_lowercase());
     let mode = match wanted.as_deref() {
         Some("none" | "off") => OverlayMode::Off,
-        Some(key) => OverlayMode::parse(key).filter(|mode| *mode != OverlayMode::Off).ok_or_else(|| format!("Unknown statistic: {key}. Use fps, unit, gpu or none"))?,
-        None => return Err("Choose what to show: stat fps, stat unit, stat gpu or stat none".into()),
+        Some(key) => OverlayMode::parse(key).filter(|mode| *mode != OverlayMode::Off).ok_or_else(|| format!("Unknown statistic: {key}. Use fps, unit, unitgraph, gpu or none"))?,
+        None => return Err("Choose what to show: stat fps, stat unit, stat unitgraph, stat gpu or stat none".into()),
     };
     if crate::profiler::needs_profiler(mode) && !world.get_resource::<crate::profiler::Profiler>().is_some_and(|profiler| profiler.enabled()) {
-        return Err("stat unit and stat gpu need the profiler: start the game with --oxide-profiler".into());
+        return Err("stat unit, stat unitgraph and stat gpu need the profiler: start the game with --oxide-profiler".into());
     }
     let mut overlay = world.get_resource_mut::<crate::profiler::Overlay>().ok_or("Statistics are not available in this game")?;
     overlay.mode = mode;

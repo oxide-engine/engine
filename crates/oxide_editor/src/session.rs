@@ -504,6 +504,11 @@ impl Session {
         cx.global::<GlobalSession>().0.clone()
     }
 
+    /// The session, if a project is open.
+    pub fn try_global(cx: &App) -> Option<Entity<Session>> {
+        cx.try_global::<GlobalSession>().map(|global| global.0.clone())
+    }
+
     fn start_ticking(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -2091,10 +2096,11 @@ impl Session {
     /// Shows or hides the statistics overlay in the viewport.
     pub fn set_stats_overlay(&mut self, mode: oxide_protocol::profiler::OverlayMode, cx: &mut Context<Self>) {
         self.stats_overlay = mode;
+        let request = stats_request(mode, cx);
         self.run_brp(
             "Stats Overlay",
             cx,
-            move |client| client.call(oxide_protocol::profiler::methods::OVERLAY, Some(serde_json::json!({ "mode": mode }))).map(|_| ()),
+            move |client| client.call(oxide_protocol::profiler::methods::OVERLAY, Some(serde_json::json!(request))).map(|_| ()),
             |_, _, _| {},
         );
         cx.notify();
@@ -2482,5 +2488,21 @@ mod slot_tests {
         let replaced = slots_with(Some(&json!({ "slots": two })), "Bark", "materials/oak.oxmat");
         assert_eq!(replaced, json!([{ "slot": "Bark", "material": "materials/oak.oxmat" }, { "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
         assert_eq!(slots_with(Some(&json!({ "slots": replaced })), "Bark", ""), json!([{ "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
+    }
+}
+
+/// What the game needs to draw the statistics overlay: the mode and the
+/// corners chosen in the Editor Preferences.
+pub fn stats_request(mode: oxide_protocol::profiler::OverlayMode, cx: &App) -> oxide_protocol::profiler::SetOverlay {
+    let settings = crate::settings::Settings::global(cx);
+    oxide_protocol::profiler::SetOverlay { mode, corner: settings.stats_corner, graph_corner: settings.stats_graph_corner }
+}
+
+/// Sends the corners to the game again after they change, if the overlay is shown.
+pub fn refresh_stats_overlay(cx: &mut App) {
+    let Some(session) = Session::try_global(cx) else { return };
+    let mode = session.read(cx).stats_overlay;
+    if mode != oxide_protocol::profiler::OverlayMode::Off {
+        session.update(cx, |session, cx| session.set_stats_overlay(mode, cx));
     }
 }
