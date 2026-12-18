@@ -324,6 +324,8 @@ pub fn import(
                 | AssetKind::Font
                 | AssetKind::AnimGraph
                 | AssetKind::Terrain
+                | AssetKind::WeatherPreset
+                | AssetKind::Climate
         )
     }) {
         if record.kind == AssetKind::Audio {

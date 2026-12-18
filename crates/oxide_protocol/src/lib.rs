@@ -31,6 +31,7 @@ pub mod ui;
 pub mod vfx;
 pub mod visualization;
 pub mod wave;
+pub mod weather;
 
 /// The editor ⇄ game protocol version: the fingerprint of this crate's
 /// sources, computed at build time ([`fingerprint`]). Never bumped by hand.
