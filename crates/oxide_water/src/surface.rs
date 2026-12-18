@@ -44,8 +44,24 @@ pub const SHORE_SIZE: f32 = 1536.0;
 pub(crate) fn build(app: &mut App) {
     app.init_resource::<Shore>().add_systems(
         Update,
-        (update_shapes, update_shore, draw_oceans, draw_meshes).chain().in_set(WaterSystems::Draw),
+        (drop_orphans, update_shapes, update_shore, draw_oceans, draw_meshes).chain().in_set(WaterSystems::Draw),
     );
+}
+
+/// What draws a body or a domain is not its child (the ocean patches stay in
+/// world space): when the body goes (deleted, or its level closed), its
+/// drawing goes too, or the sea of the last level stays on screen.
+#[allow(clippy::type_complexity)]
+fn drop_orphans(
+    mut commands: Commands,
+    drawings: Query<(Entity, &oxide_remote::FramedWith), Or<(With<OceanPatch>, With<BodyMesh>, With<crate::flow::DomainMesh>)>>,
+    owners: Query<(), Or<(With<WaterBody>, With<crate::FlowDomain>)>>,
+) {
+    for (entity, owner) in &drawings {
+        if !owners.contains(owner.0) {
+            commands.entity(entity).try_despawn();
+        }
+    }
 }
 
 /// The shape of a lake or a river on the ground, kept up to date from its
@@ -606,6 +622,22 @@ pub fn river_mesh(river: &RiverPath, speed: f32) -> Option<Mesh> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_drawing_of_a_body_goes_with_it() {
+        let mut world = World::new();
+        let body = world.spawn(WaterBody::ocean()).id();
+        let patch = world.spawn((OceanPatch, oxide_remote::FramedWith(body))).id();
+        let mut system = IntoSystem::into_system(drop_orphans);
+        system.initialize(&mut world);
+        system.run((), &mut world).unwrap();
+        world.flush();
+        assert!(world.get_entity(patch).is_ok(), "kept while the body is there");
+        world.despawn(body);
+        system.run((), &mut world).unwrap();
+        world.flush();
+        assert!(world.get_entity(patch).is_err(), "gone with the body");
+    }
+
     use super::*;
 
     #[test]
