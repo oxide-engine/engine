@@ -253,12 +253,31 @@ impl ViewportPanel {
                 )
             })
             .child(show_menu(session.clone(), density))
+            .child(weather_menu(density, cx))
             .child(stats_menu(session.clone(), density))
             .child(self.speed_control(density, cx))
             .child(quality_menu(session.clone(), cx))
             .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
             .child(div().flex_1())
             .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
+            // Preview Weather says so until it is turned off.
+            .children(weather_preview(cx).filter(|_| density < Density::Overflow).map(|preset| {
+                let name = preset_name(&preset, cx);
+                div()
+                    .id("weather-preview-badge")
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .px_2()
+                    .rounded(px(3.))
+                    .bg(rgb(oxide_protocol::icon_colors::SKY))
+                    .text_xs()
+                    .text_color(rgb(0x111111))
+                    .cursor_pointer()
+                    .child(crate::i18n::trf("Previewing {name}", &[("name", &name)]))
+                    .tooltip(ui::tooltip(crate::actions::tip(&tr("Preview Weather is on: the level keeps its own weather. Click to turn it off"), "viewport.preview_weather_off", cx)))
+                    .on_click(|_, _, cx| send_weather_preview(None, cx))
+            }))
             // The coloured border already says it: the badge only if there is room.
             .when(playing && density == Density::Full, |this| {
                 this.child(
@@ -273,6 +292,80 @@ impl ViewportPanel {
             })
             .when(density < Density::Overflow && !playing, |this| this.child(compile_button(session.clone(), density, cx)))
     }
+}
+
+/// The preset of the editor's Preview Weather (`None` = off).
+#[derive(Default)]
+struct WeatherPreviewState(Option<String>);
+
+impl gpui::Global for WeatherPreviewState {}
+
+/// The preset the viewport previews, if any.
+pub fn weather_preview(cx: &gpui::App) -> Option<String> {
+    cx.try_global::<WeatherPreviewState>().and_then(|state| state.0.clone())
+}
+
+/// Remembers the preview (the game was told already).
+pub fn set_weather_preview(preset: Option<String>, cx: &mut gpui::App) {
+    cx.set_global(WeatherPreviewState(preset));
+    Session::global(cx).update(cx, |_, cx| cx.notify());
+}
+
+/// Turns Preview Weather on (with a preset) or off, in the editor and in the game.
+pub fn send_weather_preview(preset: Option<String>, cx: &mut gpui::App) {
+    set_weather_preview(preset.clone(), cx);
+    if let Ok(client) = crate::control::client(cx) {
+        cx.background_executor()
+            .spawn(async move {
+                let request = oxide_protocol::weather::PreviewParams { preset };
+                let _ = client.call(oxide_protocol::weather::methods::PREVIEW, serde_json::to_value(request).ok());
+            })
+            .detach();
+    }
+}
+
+fn preset_name(path: &str, cx: &gpui::App) -> String {
+    let content = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir());
+    crate::control_weather::read_preset(content.as_deref(), path).map(|p| p.name).unwrap_or_else(|_| path.rsplit('/').next().unwrap_or(path).to_string())
+}
+
+/// "Weather": Preview Weather, a preset shown in the viewport without changing the
+/// level (the engine's presets, then the project's).
+fn weather_menu(density: Density, cx: &gpui::App) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use gpui_component::{Selectable, Sizable};
+
+    let current = weather_preview(cx);
+    let button = Button::new("view-weather")
+        .icon(crate::icons::component("preview-weather"))
+        .label(menu_label("Weather ▾", density))
+        .xsmall()
+        .selected(current.is_some())
+        .dropdown_menu(move |mut menu, _, cx| {
+            let content = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir());
+            let rows = crate::control_weather::list_presets(content.as_deref());
+            let current = weather_preview(cx);
+            menu = menu.item(PopupMenuItem::new(tr("Level Weather")).checked(current.is_none()).on_click(|_, _, cx| send_weather_preview(None, cx))).separator();
+            let mut engine = true;
+            for row in rows {
+                if engine && !row.engine {
+                    menu = menu.separator();
+                    engine = false;
+                }
+                let path = row.path.clone();
+                let label: SharedString = if row.engine { tr(row.icon.label()) } else { row.name.clone().into() };
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .icon(crate::icons::component(&format!("weather-{}", row.icon.id())))
+                        .checked(current.as_deref() == Some(row.path.as_str()))
+                        .on_click(move |_, _, cx| send_weather_preview(Some(path.clone()), cx)),
+                );
+            }
+            menu
+        });
+    let tip = crate::actions::tip(&tr("Preview Weather: show a weather in the viewport without changing the level"), "viewport.preview_weather_off", cx);
+    ui::with_tooltip("view-weather-tip", button, tip)
 }
 
 /// "Compile": the icon tells whether the code is up to date, changed or has errors.

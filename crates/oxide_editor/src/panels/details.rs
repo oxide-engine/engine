@@ -35,6 +35,7 @@ mod animator;
 mod live;
 mod material_params;
 mod script;
+mod weather;
 mod zone;
 
 /// What a text box of the inspector stands for.
@@ -752,6 +753,13 @@ impl DetailsPanel {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
                         oxide_protocol::zones::ZONE if child.path == ".overrides" => self.zone_overrides(entity, child, window, cx),
+                        // The weather preset: a grid of icons, then the field itself.
+                        oxide_protocol::weather::SKY if child.path == ".weather" => div()
+                            .flex()
+                            .flex_col()
+                            .child(self.weather_presets(entity, child, cx))
+                            .child(self.render_field(entity, component, child, child_depth, window, cx))
+                            .into_any_element(),
                         // The strip of the gradient, over the fields that set it.
                         zone::ZONE_SPHERE | zone::ZONE_REGION if child.path == ".falloff" => div()
                             .flex()
@@ -1146,7 +1154,10 @@ fn hint(path: &str) -> Hint {
         "time_of_day" => Hint::Range((0., 24.)),
         "latitude" => Hint::Range((-90., 90.)),
         "day_of_year" => Hint::Range((1., 365.)),
-        "north" => Hint::Range((0., 360.)),
+        "north" | "wind_direction" | "direction" => Hint::Range((0., 360.)),
+        // The weather values and the surface state (`Sky.overrides`, `Sky.surface`).
+        "cloud_coverage" | "fog" | "rain" | "snow" | "dust" | "thunder" | "gusts" | "wetness" | "puddles" | "snow_cover" | "dust_cover" => Hint::Range((0., 1.)),
+        "speed" => Hint::Range((0., 30.)),
         _ => Hint::None,
     }
 }

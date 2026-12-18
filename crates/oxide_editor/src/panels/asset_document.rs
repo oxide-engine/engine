@@ -90,7 +90,7 @@ pub fn draft_or(path: &str, fallback: &str) -> String {
 
 /// The assets whose source is edited in the document.
 pub fn is_editable(kind: AssetKind) -> bool {
-    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale | AssetKind::Script)
+    matches!(kind, AssetKind::Shader | AssetKind::Effect | AssetKind::AudioMixer | AssetKind::UiTheme | AssetKind::Locale | AssetKind::Script | AssetKind::Climate)
 }
 
 /// Beyond this size the source is not shown in full.
@@ -133,6 +133,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::tarsia_editor::TarsiaEditorPanel::new(path, cx)))
     });
+    register_panel(cx, crate::weather_editor::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::weather_editor::WeatherPresetPanel::new(path, cx)))
+    });
     register_panel(cx, DETAILS_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| AssetDetailsPanel::new(path, cx)))
@@ -156,6 +160,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     // Particle effects: a single panel, the editor with the preview.
     if kind == AssetKind::Effect {
         let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
+    // Weather presets: the sliders, with the viewport showing the weather.
+    if kind == AssetKind::WeatherPreset {
+        let editor = panel_handle(cx.new(|cx| crate::weather_editor::WeatherPresetPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
@@ -506,6 +517,8 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::UiTheme
         | AssetKind::Locale
         | AssetKind::AnimGraph
+        | AssetKind::WeatherPreset
+        | AssetKind::Climate
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::MaterialFunction => source_view(&source),
