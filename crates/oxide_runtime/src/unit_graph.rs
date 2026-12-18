@@ -1,5 +1,7 @@
-//! `stat unitgraph`: Frame, Game, Render and GPU times with a graph of the
-//! last seconds that scrolls in real time, over the viewport, like Unreal's.
+//! `stat unit` and `stat unitgraph`: Frame, Game, Render and GPU times, each
+//! name in the colour of its series and each number coloured by the budget,
+//! and for `unitgraph` a graph of the last seconds that scrolls in real time,
+//! over the viewport, like Unreal's.
 //!
 //! The four times come from the profiler's frame history ([`FrameSample`]);
 //! the graph is an image drawn on the CPU every frame (one column per
@@ -118,6 +120,8 @@ pub struct UnitGraph {
     /// The `UiScale` it was built for: the game may scale its interface,
     /// the graph keeps its size on screen.
     scale: f32,
+    /// Built with the graph (`unitgraph`) or only the rows (`unit`).
+    with_graph: bool,
 }
 
 /// Logical pixels for the overlays over the viewport, whatever `UiScale`
@@ -130,26 +134,29 @@ pub fn ui_px(world: &World) -> impl Fn(f32) -> f32 + use<> {
 #[derive(Component)]
 struct GraphRoot;
 
-/// Builds, refreshes or removes the overlay.
-pub fn update(world: &mut World, shown: bool) {
+/// Builds, refreshes or removes the overlay: `None` hides it, `Some(true)`
+/// shows the rows with the graph, `Some(false)` the rows only.
+pub fn update(world: &mut World, shown: Option<bool>) {
     let root = world.resource::<UnitGraph>().root.filter(|entity| world.get_entity(*entity).is_ok());
-    if !shown {
+    let Some(with_graph) = shown else {
         if let Some(root) = root {
             world.entity_mut(root).despawn();
         }
         world.resource_mut::<UnitGraph>().root = None;
         return;
-    }
+    };
     let ui_scale = world.get_resource::<UiScale>().map_or(1.0, |scale| scale.0);
     if let Some(root) = root
-        && (world.resource::<UnitGraph>().scale - ui_scale).abs() > 1e-3
+        && ((world.resource::<UnitGraph>().scale - ui_scale).abs() > 1e-3 || world.resource::<UnitGraph>().with_graph != with_graph)
     {
         world.entity_mut(root).despawn();
         world.resource_mut::<UnitGraph>().root = None;
     }
     if world.resource::<UnitGraph>().root.is_none() {
-        build(world);
-        world.resource_mut::<UnitGraph>().scale = ui_scale;
+        build(world, with_graph);
+        let mut graph = world.resource_mut::<UnitGraph>();
+        graph.scale = ui_scale;
+        graph.with_graph = with_graph;
     }
     let samples = world.get_resource::<crate::profiler::Profiler>().map(|profiler| profiler.recent(WIDTH as usize)).unwrap_or_default();
     let top = scale(&samples);
@@ -174,7 +181,9 @@ pub fn update(world: &mut World, shown: bool) {
             ("  n/a".to_owned(), Color::srgb(0.6, 0.6, 0.6))
         } else {
             let ms = measured.iter().sum::<f32>() / measured.len() as f32;
-            (format!("{ms:6.2} ms"), budget_color(ms))
+            // The frame row also says the frames per second.
+            let text = if series == 0 { format!("{ms:6.2} ms  {:4.0} FPS", 1000.0 / ms) } else { format!("{ms:6.2} ms") };
+            (text, budget_color(ms))
         };
         if let Some(entity) = entity
             && let Ok(mut node) = world.get_entity_mut(*entity)
@@ -205,7 +214,7 @@ pub fn update(world: &mut World, shown: bool) {
     world.resource_mut::<UnitGraph>().last_text = Some(std::time::Instant::now());
 }
 
-fn build(world: &mut World) {
+fn build(world: &mut World, with_graph: bool) {
     let image = Image::new_fill(
         Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
         TextureDimension::D2,
@@ -259,7 +268,13 @@ fn build(world: &mut World) {
     }
     let frame = world
         .spawn((
-            Node { width: Val::Px(px(WIDTH as f32)), height: Val::Px(px(HEIGHT as f32)), margin: UiRect::top(Val::Px(px(2.0))), ..default() },
+            Node {
+                width: Val::Px(px(WIDTH as f32)),
+                height: Val::Px(px(HEIGHT as f32)),
+                margin: UiRect::top(Val::Px(px(2.0))),
+                display: if with_graph { Display::Flex } else { Display::None },
+                ..default()
+            },
             BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.04)),
             Pickable::IGNORE,
             ChildOf(root),
@@ -338,13 +353,17 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Assets<Image>>();
         world.init_resource::<UnitGraph>();
-        update(&mut world, true);
+        update(&mut world, Some(true));
         let root = world.resource::<UnitGraph>().root.expect("built");
         assert!(world.get::<oxide_remote::editor::ViewportOverlay>(root).is_some());
-        update(&mut world, true);
+        update(&mut world, Some(true));
         assert_eq!(world.resource::<UnitGraph>().root, Some(root), "built once");
-        update(&mut world, false);
-        assert!(world.resource::<UnitGraph>().root.is_none());
+        update(&mut world, Some(false));
+        let rows_only = world.resource::<UnitGraph>().root.expect("rebuilt without the graph");
+        assert_ne!(rows_only, root);
         assert!(world.get_entity(root).is_err());
+        update(&mut world, None);
+        assert!(world.resource::<UnitGraph>().root.is_none());
+        assert!(world.get_entity(rows_only).is_err());
     }
 }
