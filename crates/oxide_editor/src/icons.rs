@@ -31,9 +31,12 @@ const ICONS: &[(&str, &[u8])] = &[
     ("shape-capsule", include_bytes!("../assets/icons/shape-capsule.svg")),
     // The Cameraman camera rig (icons-cameraman.ps1).
     ("cameraman", include_bytes!("../assets/icons/cameraman.svg")),
-    // The viewport (icons-viewport.ps1): the Player Start actor icon and Game View (G).
+    // The viewport (icons-viewport.ps1): the Player Start actor icon, Game View (G)
+    // and the entries of the Show menu.
     ("player-start", include_bytes!("../assets/icons/player-start.svg")),
     ("game-view", include_bytes!("../assets/icons/game-view.svg")),
+    ("show-outline", include_bytes!("../assets/icons/show-outline.svg")),
+    ("show-audio-radii", include_bytes!("../assets/icons/show-audio-radii.svg")),
     ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
     ("light-point", include_bytes!("../assets/icons/light-point.svg")),
     ("light-spot", include_bytes!("../assets/icons/light-spot.svg")),
@@ -93,6 +96,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("material-function", include_bytes!("../assets/icons/material-function.svg")),
     // Material graph nodes (icons-material.ps1).
     ("smooth-ramp", include_bytes!("../assets/icons/smooth-ramp.svg")),
+    ("parallax-occlusion", include_bytes!("../assets/icons/parallax-occlusion.svg")),
+    ("tessellation", include_bytes!("../assets/icons/tessellation.svg")),
     ("noise-texture", include_bytes!("../assets/icons/noise-texture.svg")),
     ("voronoi-texture", include_bytes!("../assets/icons/voronoi-texture.svg")),
     ("brick-texture", include_bytes!("../assets/icons/brick-texture.svg")),
@@ -324,6 +329,13 @@ pub enum EntityIcon {
     LaserZone,
     /// Instance of a glTF (imported scene).
     Scene,
+    /// A shape described by data (`Shape`), one icon per shape: the BRP
+    /// query reads its value (`shape_from_value`).
+    Cube,
+    Sphere,
+    Plane,
+    Cylinder,
+    Capsule,
     Mesh,
     /// Empty entity with children.
     Group,
@@ -336,7 +348,7 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 29] = [
+    pub const DETECTED: [EntityIcon; 34] = [
         Self::LevelSettings,
         Self::Camera,
         Self::DirectionalLight,
@@ -360,6 +372,11 @@ impl EntityIcon {
         Self::Laser,
         Self::LaserZone,
         Self::Animated,
+        Self::Cube,
+        Self::Sphere,
+        Self::Plane,
+        Self::Cylinder,
+        Self::Capsule,
         Self::Mesh,
         Self::Splat,
         Self::Particles,
@@ -402,7 +419,10 @@ impl EntityIcon {
             Self::Screen => &["Screen"],
             Self::Laser => &["LaserProjector"],
             Self::LaserZone => &["LaserZone"],
-            Self::Mesh => &["Mesh3d", "Shape"],
+            // Every shape has the same component: the first one is detected,
+            // then the value of `Shape` says which (`shape_from_value`).
+            Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule => &["Shape"],
+            Self::Mesh => &["Mesh3d"],
             Self::Group | Self::Empty => &[],
         }
     }
@@ -437,6 +457,11 @@ impl EntityIcon {
             Self::Laser => "laser",
             Self::LaserZone => "laser-zone",
             Self::Scene => "scene",
+            Self::Cube => "shape-cube",
+            Self::Sphere => "shape-sphere",
+            Self::Plane => "shape-plane",
+            Self::Cylinder => "shape-cylinder",
+            Self::Capsule => "shape-capsule",
             Self::Mesh => "mesh",
             Self::Group => "group",
             Self::Empty => "empty",
@@ -467,7 +492,7 @@ impl EntityIcon {
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Screen | Self::Laser | Self::LaserZone => colors::LIVE,
             Self::Scene => colors::SCENE,
-            Self::Mesh => colors::MESH,
+            Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule | Self::Mesh => colors::MESH,
             Self::Group => colors::GROUP,
             Self::Empty => colors::EMPTY,
         }
@@ -503,10 +528,19 @@ impl EntityIcon {
             Self::Laser => "Laser",
             Self::LaserZone => "Laser Zone",
             Self::Scene => "Scene Instance",
+            Self::Cube => "Cube",
+            Self::Sphere => "Sphere",
+            Self::Plane => "Plane",
+            Self::Cylinder => "Cylinder",
+            Self::Capsule => "Capsule",
             Self::Mesh => "Mesh",
             Self::Group => "Group",
             Self::Empty => "Empty",
         }
+    }
+
+    pub fn is_shape(self) -> bool {
+        matches!(self, Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule)
     }
 
     pub fn element(self, size: f32) -> impl IntoElement {
@@ -537,13 +571,31 @@ pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityI
 pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     let mut out: Vec<EntityIcon> = Vec::new();
     for kind in EntityIcon::DETECTED {
-        // A decal also has internal mesh components: they do not count.
-        let implied = kind == EntityIcon::Mesh && primary == EntityIcon::Decal;
+        // A decal also has internal mesh components, and a shape makes its
+        // own mesh: they do not count.
+        let implied = kind == EntityIcon::Mesh && (primary == EntityIcon::Decal || primary.is_shape());
         if kind != primary && !implied && found.contains(&kind) && !out.contains(&kind) {
             out.push(kind);
         }
     }
     out
+}
+
+/// The shape of a `Shape` value as BRP serves it (`{ "Sphere": { "radius": 0.5 } }`);
+/// a value it cannot read is a cube, `Shape`'s default.
+pub fn shape_from_value(value: Option<&serde_json::Value>) -> EntityIcon {
+    let variant = match value {
+        Some(serde_json::Value::Object(map)) => map.keys().next().map(String::as_str),
+        Some(serde_json::Value::String(name)) => Some(name.as_str()),
+        _ => None,
+    };
+    match variant {
+        Some("Sphere") => EntityIcon::Sphere,
+        Some("Plane") => EntityIcon::Plane,
+        Some("Cylinder") => EntityIcon::Cylinder,
+        Some("Capsule") => EntityIcon::Capsule,
+        _ => EntityIcon::Cube,
+    }
 }
 
 /// The type of an entity given the components found (`has`) and whether it has children.
@@ -596,5 +648,27 @@ mod tests {
         assert_eq!(classify(&[EntityIcon::Mesh, EntityIcon::Camera], false), EntityIcon::Camera);
         assert_eq!(classify(&[], true), EntityIcon::Group);
         assert_eq!(classify(&[], false), EntityIcon::Empty);
+    }
+
+    #[test]
+    fn shapes_have_their_own_icon() {
+        use serde_json::json;
+        // `Shape` is detected once (as the cube), not once per shape.
+        let types = detection_types(
+            ["oxide_runtime::primitives::Shape", "bevy_mesh::components::Mesh3d"].into_iter().map(str::to_owned),
+        );
+        let kinds: Vec<EntityIcon> = types.iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, vec![EntityIcon::Cube, EntityIcon::Mesh]);
+        assert_eq!(shape_from_value(Some(&json!({ "Sphere": { "radius": 0.5 } }))), EntityIcon::Sphere);
+        assert_eq!(shape_from_value(Some(&json!({ "Plane": { "size": [1.0, 1.0] } }))), EntityIcon::Plane);
+        assert_eq!(shape_from_value(Some(&json!({ "Cylinder": { "radius": 0.5, "height": 1.0 } }))), EntityIcon::Cylinder);
+        assert_eq!(shape_from_value(Some(&json!({ "Capsule": { "radius": 0.5, "length": 1.0 } }))), EntityIcon::Capsule);
+        assert_eq!(shape_from_value(Some(&json!({ "Cuboid": { "size": [1.0, 1.0, 1.0] } }))), EntityIcon::Cube);
+        assert_eq!(shape_from_value(None), EntityIcon::Cube);
+        // A sphere with its mesh is a sphere, without a Mesh badge; a camera still wins.
+        let sphere = [EntityIcon::Sphere, EntityIcon::Mesh, EntityIcon::AudioEmitter];
+        assert_eq!(classify(&sphere, false), EntityIcon::Sphere);
+        assert_eq!(extras(&sphere, EntityIcon::Sphere), vec![EntityIcon::AudioEmitter]);
+        assert_eq!(classify(&[EntityIcon::Camera, EntityIcon::Capsule], false), EntityIcon::Camera);
     }
 }

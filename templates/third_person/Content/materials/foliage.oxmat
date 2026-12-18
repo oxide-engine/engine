@@ -7,6 +7,9 @@
         two_sided: true,
         opacity_mask_threshold: 0.4,
         max_wpo_displacement: 0.5,
+        displacement_magnitude: 0.1,
+        displacement_center: 0.5,
+        tessellation_edge: 0.05,
     ),
     nodes: [(
         id: 1,

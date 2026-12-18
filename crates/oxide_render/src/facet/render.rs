@@ -603,6 +603,8 @@ pub(crate) fn extract_assets(
 
 #[derive(Clone)]
 struct ExtractedInstance {
+    /// The entity in the game world (the selection outline looks for it).
+    entity: Entity,
     asset: AssetId<FacetAsset>,
     mesh: u32,
     world_from_local: Affine3A,
@@ -641,6 +643,7 @@ pub(crate) fn extract_instances(
         current.insert(entity, world_from_local);
         if visibility.get() {
             instances.0.push(ExtractedInstance {
+                entity,
                 asset: mesh.asset.id(),
                 mesh: mesh.mesh,
                 world_from_local,
@@ -991,9 +994,32 @@ pub(crate) struct FacetViewResources {
     /// Texture of the pyramid: the one of the previous frame and the one of this.
     hzb_previous: usize,
     hzb_levels: Vec<UVec2>,
+    /// What the selection outline needs to find the instances in the picture.
+    pub(crate) outline: FacetOutlineSource,
+}
+
+/// The instances of a view as the visibility buffer numbers them, for the
+/// selection outline (`crate::outline`): a pixel of the buffer names a
+/// cluster of `visible`, whose `x` is the index of the instance.
+pub(crate) struct FacetOutlineSource {
+    pub visible: Buffer,
+    /// Index of the first instance of the view (after the bulk ones).
+    pub first: u32,
+    /// The game entity of each instance of the view, from `first`.
+    pub entities: Vec<Entity>,
+    /// The bulk instances of each entity with `FacetInstances`.
+    pub bulk: Vec<(Entity, std::ops::Range<u32>)>,
 }
 
 impl FacetViewResources {
+    pub(crate) fn visbuffer(&self) -> &TextureView {
+        &self.visbuffer.default_view
+    }
+
+    pub(crate) fn size(&self) -> UVec2 {
+        self.size
+    }
+
     fn hzb_current(&self) -> usize {
         1 - self.hzb_previous
     }
@@ -1067,7 +1093,7 @@ pub(crate) fn prepare_views(
         if mesh as usize >= gpu.meshes.len() {
             continue;
         }
-        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers));
+        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity));
         previous_world.push(Mat4::from(instance.previous_world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
@@ -1085,11 +1111,13 @@ pub(crate) fn prepare_views(
         let mut view_instances = Vec::new();
         let mut view_resolved = Vec::new();
         let mut view_previous = Vec::new();
-        for &(index, mesh, world_from_local, layers) in &resolved {
+        let mut view_entities = Vec::new();
+        for &(index, mesh, world_from_local, layers, main_entity) in &resolved {
             if layers.intersects(&view_layers) {
                 view_resolved.push((base + view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
                 view_previous.push(previous_world[index as usize]);
+                view_entities.push(main_entity);
             }
         }
         let bulk_count = if view_layers.intersects(&RenderLayers::default()) && !bulk.is_empty() { bulk.len() } else { 0 };
@@ -1229,6 +1257,12 @@ pub(crate) fn prepare_views(
             bin_indirect: buffers.bin_indirect.clone(),
             hzb_previous,
             hzb_levels,
+            outline: FacetOutlineSource {
+                visible: buffers.visible.clone(),
+                first: ranges[1].0,
+                entities: view_entities,
+                bulk: if bulk_count > 0 { bulk.batch_ranges() } else { Vec::new() },
+            },
         });
     }
     cache.0.retain(|e, _| seen.contains(e));

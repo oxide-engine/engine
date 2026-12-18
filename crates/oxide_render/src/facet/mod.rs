@@ -25,7 +25,7 @@ mod material;
 #[cfg(feature = "bevy")]
 mod plugin;
 #[cfg(feature = "bevy")]
-mod render;
+pub(crate) mod render;
 #[cfg(feature = "bevy")]
 mod streaming;
 #[cfg(feature = "bevy")]

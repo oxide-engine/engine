@@ -245,6 +245,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_references::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
+    // The Editor Preferences: also from the Project Browser.
+    if let Some(result) = crate::preferences::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     // The Help commands (About, updates, shortcuts) need no project: the
     // Project Browser shows them too.
     if method == methods::COMMAND_RUN
@@ -903,6 +907,27 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             }
             let state = session.read(cx);
             done(Value::Object(crate::session::ShowItem::ALL.into_iter().map(|item| (item.key().to_owned(), json!(state.shows(item)))).collect()))
+        }
+        methods::VIEWPORT_SELECTION_STYLE => {
+            let mut style = crate::settings::Settings::global(cx).selection_style;
+            if let Some(color) = params.get("color") {
+                let text = color.as_str().context("`color` must be a string like \"#ff8f1f\"")?;
+                style.color = parse_hex_color(text).with_context(|| format!("`color`: \"#rrggbb\", not `{text}`"))?;
+            }
+            if let Some(width) = params.get("width") {
+                let width = width.as_f64().filter(|width| width.is_finite()).context("`width` must be a number of pixels")? as f32;
+                if !(oxide_protocol::editing::SelectionStyle::MIN_WIDTH..=oxide_protocol::editing::SelectionStyle::MAX_WIDTH).contains(&width) {
+                    bail!("`width`: 1 to 5 pixels");
+                }
+                style.width = width;
+            }
+            if let Some(hover) = params.get("hover") {
+                style.hover = hover.as_bool().context("`hover` must be true or false")?;
+            }
+            crate::preferences::set_selection_style(style, cx);
+            let style = crate::settings::Settings::global(cx).selection_style;
+            let [r, g, b] = style.color.map(|channel| (channel * 255.0).round() as u8);
+            done(json!({ "color": format!("#{r:02x}{g:02x}{b:02x}"), "width": style.width, "hover": style.hover }))
         }
         methods::VIEWPORT_LIGHT => done(crate::panels::light_controls::control(&params, cx)?),
         methods::VIEWPORT_STATS => {
@@ -1661,4 +1686,25 @@ pub(crate) fn default_screenshot_path() -> PathBuf {
         .map(|elapsed| elapsed.as_millis())
         .unwrap_or_default();
     std::env::temp_dir().join(format!("oxide-editor-{stamp}.png"))
+}
+
+/// `#rrggbb` (or `rrggbb`) as sRGB channels from 0 to 1.
+pub(crate) fn parse_hex_color(text: &str) -> Option<[f32; 3]> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok().map(|value| value as f32 / 255.0);
+    Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+#[cfg(test)]
+mod color_tests {
+    #[test]
+    fn hex_colors() {
+        assert_eq!(super::parse_hex_color("#ff0080"), Some([1.0, 0.0, 128.0 / 255.0]));
+        assert_eq!(super::parse_hex_color("00ff00"), Some([0.0, 1.0, 0.0]));
+        assert_eq!(super::parse_hex_color("#fff"), None);
+        assert_eq!(super::parse_hex_color("#gg0000"), None);
+    }
 }

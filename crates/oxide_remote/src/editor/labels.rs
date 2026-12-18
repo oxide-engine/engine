@@ -69,7 +69,7 @@ const FONT: &[u8] = include_bytes!("../../../oxide_ui/builtin/ui/fonts/Roboto-Re
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<ViewportLabels>().add_systems(
         PostUpdate,
-        place.after(TransformSystems::Propagate).after(super::handles::draw).before(bevy::ui::UiSystems::Prepare),
+        place.after(TransformSystems::Propagate).after(super::component_handles::draw).before(bevy::ui::UiSystems::Prepare),
     );
 }
 
