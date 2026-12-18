@@ -81,8 +81,8 @@ written linear).
 | Stage | Modules |
 |---|---|
 | **Emitter** (CPU, every frame) | `SpawnRate` (`rate`), `SpawnBurst` (`count`, `interval`: 0 = once at the start) |
-| **Particle Spawn** (GPU, at birth) | `Lifetime`, `Shape` (`Point`, `Sphere`, `Hemisphere` ("Dome"), `Disc`, `Box`, `Ring`; `radius`, `size`, `axis`, `surface`), `MeshSurface` (`mesh`, `offset`), `Velocity` (`speed`, `mode`: `Direction` or `Outward` ("From Shape"), `direction`, `spread`), `Rotation` (`spin`, `random_start`) |
-| **Particle Update** (GPU, every frame) | `Gravity`, `Drag`, `Turbulence` (`strength`, `frequency`, `speed`), `Attractor` (`position`, `strength`, `radius`, `kill_radius`), `Vortex` (`center`, `axis`, `strength`, `pull`), `VectorField` (`field`, `strength`, `tightness`, `scale`, `tile`), `Collision` (`bounce`, `friction`, `radius`, `thickness`, `kill`) |
+| **Particle Spawn** (GPU, at birth) | `Lifetime`, `Shape` (`Point`, `Sphere`, `Hemisphere` ("Dome"), `Disc`, `Box`, `Ring`; `radius`, `size`, `axis`, `surface`), `MeshSurface` (`mesh`, `offset`), `Velocity` (`speed`, `mode`: `Direction` or `Outward` ("From Shape"), `direction`, `spread`), `Rotation` (`spin`, `random_start`), `CameraBox` (`size`, `offset`, `wrap`), `GroundSurface` (`radius`, `offset`) |
+| **Particle Update** (GPU, every frame) | `Gravity`, `Drag`, `Turbulence` (`strength`, `frequency`, `speed`), `Attractor` (`position`, `strength`, `radius`, `kill_radius`), `Vortex` (`center`, `axis`, `strength`, `pull`), `VectorField` (`field`, `strength`, `tightness`, `scale`, `tile`), `Collision` (`bounce`, `friction`, `radius`, `thickness`, `kill`, `source`: `Camera` or `Above`), `Wind` (`strength`, `response`) |
 | **Render** | `ColorOverLife` (`start`, `middle`, `end`, `middle_time`, `intensity`), `SizeOverLife` (`start`, `end`, `random`), `Sprite` (`texture`, `columns`, `rows`, `fps`, `stretch`, `blend`, `soft_distance`, `lighting`, `wrap`), `Ribbon` (`texture`, `width`, `blend`, `soft_distance`, `lighting`, `wrap`), `Light` (`intensity`, `color`, `range`, `flicker`, `shadows`) |
 
 Each kind is a row of a table (`effect_model/modules.rs`): its parameters
@@ -112,7 +112,17 @@ module id alone means its first parameter (`spawn_rate` is
   of them, from the depth of the prepass (Bevy and Facet) and its normal:
   `radius` keeps them off the surface, `thickness` is how far behind the
   surface a particle still counts as hitting it (thin walls), `kill` makes
-  them die instead. What the camera does not see does not collide.
+  them die instead. What the camera does not see does not collide. With
+  `source: Above` they hit the precipitation depth map of the weather instead
+  (the level seen from above, tilted with the wind): rain stops on roofs and
+  does not fall under them.
+- **Camera Box** spawns in a box around the camera and, with `wrap`, moves
+  particles that leave it to the other side: rain and snow that are always
+  around the player with a bounded count.
+- **Ground Surface** spawns on the ground under the precipitation depth map,
+  in a disc around the camera: splashes where the rain lands.
+- **Wind** pulls the velocity toward the weather's wind (with gusts) at
+  `response` per second, times `strength`.
 - **Ribbon** joins the particles in the order they were born (the ring of
   the buffer), wide as their size times `width`: a trail, or a band with a
   high spawn rate.

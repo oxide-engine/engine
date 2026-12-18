@@ -129,7 +129,7 @@ pub fn pack(def: &EffectDef) -> Vec<[f32; 4]> {
 
 /// Bytes of the part of the uniform before `modules` (`EmitterHeader` in
 /// `vfx::render`).
-pub const HEADER_BYTES: usize = 64 + 64 + 16 * 4;
+pub const HEADER_BYTES: usize = 64 + 64 + 16 * 5;
 
 /// Whether a renderer of the stack is lit: its shader needs the view's lights
 /// (Bevy's mesh view bindings in group 0).
@@ -269,7 +269,51 @@ pub fn body(def: &EffectDef) -> String {
             }
             Module::Collision(_) => {
                 after += &tag;
-                let _ = writeln!(after, "    collide(&p, {}.x, {}.x, {}.x, {}.x, {}.x > 0.5);", p(0), p(1), p(2), p(3), p(4));
+                let _ = writeln!(
+                    after,
+                    "    if {source}.x > 0.5 {{\n        collide_above(&p, {0}.x, {1}.x, {2}.x, {3}.x, {4}.x > 0.5);\n    }} else {{\n        collide(&p, {0}.x, {1}.x, {2}.x, {3}.x, {4}.x > 0.5);\n    }}",
+                    p(0),
+                    p(1),
+                    p(2),
+                    p(3),
+                    p(4),
+                    source = p(5)
+                );
+            }
+            Module::CameraBox(_) => {
+                spawn += &tag;
+                let _ = writeln!(
+                    spawn,
+                    "    {{\n        let center = view.world_position + {off}.xyz;\n        let q = vec3(rand(&state), rand(&state), rand(&state)) - 0.5;\n        position = (emitter.local_from_world * vec4(center + q * max({size}.xyz, vec3(0.1)), 1.0)).xyz;\n        normal = vec3(0.0, 0.0, 1.0);\n    }}",
+                    size = p(0),
+                    off = p(1)
+                );
+                after += &tag;
+                let _ = writeln!(
+                    after,
+                    "    if {wrap}.x > 0.5 {{\n        let center = view.world_position + {off}.xyz;\n        let size = max({size}.xyz, vec3(0.1));\n        let rel = p.position - center;\n        p.position = center + rel - size * round(rel / size);\n    }}",
+                    size = p(0),
+                    off = p(1),
+                    wrap = p(2)
+                );
+            }
+            Module::GroundSurface(_) => {
+                spawn += &tag;
+                let _ = writeln!(
+                    spawn,
+                    "    {{\n        let g = sample_ground({radius}.x, &state);\n        if g.w > 0.5 {{\n            position = (emitter.local_from_world * vec4(g.xyz + vec3(0.0, 0.0, {off}.x), 1.0)).xyz;\n            normal = vec3(0.0, 0.0, 1.0);\n        }} else {{\n            p.age = 3.0e38;\n        }}\n    }}",
+                    radius = p(0),
+                    off = p(1)
+                );
+            }
+            Module::Wind(_) => {
+                force += &tag;
+                let _ = writeln!(
+                    force,
+                    "    {{\n        let air = emitter.wind.xyz * {strength}.x;\n        force += vec3((air - p.velocity).xy, 0.0) * {response}.x;\n    }}",
+                    strength = p(0),
+                    response = p(1)
+                );
             }
             Module::ColorOverLife(_) => {
                 color += &tag;
@@ -423,6 +467,8 @@ struct Emitter {
     field_max: vec4<f32>,
     /// First cell to be born, how many, capacity, seed of the frame.
     spawn: vec4<u32>,
+    /// The weather's wind of this moment (m/s, gust included); `w` is the gust factor.
+    wind: vec4<f32>,
     modules: array<vec4<f32>, MODULE_SLOTS>,
 }
 
@@ -434,6 +480,19 @@ const TAU: f32 = 6.2831853;
 /// Depth of the prepass (Bevy and Facet): soft particles and collisions. A
 /// 1×1 texture at 0 (infinitely far) when the view has none.
 @group(2) @binding(0) var scene_depth: texture_depth_2d;
+
+/// The weather's precipitation map: the depth seen from where the rain comes
+/// (`weather::depth_map`), an orthographic view around the camera.
+struct PrecipitationMap {
+    clip_from_world: mat4x4<f32>,
+    world_from_clip: mat4x4<f32>,
+    /// x 1 when there is a map, y depth range in metres, z side in metres, w texels per side.
+    info: vec4<f32>,
+}
+
+/// Reverse-Z depth of the map (1 at the top, 0 nothing below).
+@group(2) @binding(1) var precip_depth: texture_2d<f32>;
+@group(2) @binding(2) var<uniform> precip: PrecipitationMap;
 
 @group(1) @binding(0) var<uniform> emitter: Emitter;
 @group(1) @binding(1) var<storage, read_write> particles: array<Particle>;
@@ -675,6 +734,77 @@ fn collide(p: ptr<function, Particle>, bounce: f32, friction: f32, radius: f32, 
     (*p).position = surface + n * radius;
     let tangent = (*p).velocity - n * vn;
     (*p).velocity = tangent * (1.0 - friction) - n * min(vn, 0.0) * bounce;
+}
+
+/// Where a point of the world falls in the precipitation map: uv and depth.
+fn precip_uv(world: vec3<f32>) -> vec3<f32> {
+    let clip = precip.clip_from_world * vec4(world, 1.0);
+    let ndc = clip.xyz / clip.w;
+    return vec3(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, ndc.z);
+}
+
+fn precip_surface(uv: vec2<f32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(precip_depth));
+    let texel = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2(0), size - 1);
+    return textureLoad(precip_depth, texel, 0).x;
+}
+
+fn precip_world(uv: vec2<f32>, depth: f32) -> vec3<f32> {
+    let w = precip.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    return w.xyz / w.w;
+}
+
+/// A point of the ground (or of a roof) around the camera, as the map sees it;
+/// `w` is 0 when there is none.
+fn sample_ground(radius: f32, state: ptr<function, u32>) -> vec4<f32> {
+    if precip.info.x < 0.5 {
+        return vec4(0.0);
+    }
+    let center = precip_uv(view.world_position).xy;
+    let a = rand(state) * TAU;
+    let r = sqrt(rand(state)) * radius / max(precip.info.z, 1e-3);
+    let uv = center + vec2(cos(a), sin(a)) * r;
+    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
+        return vec4(0.0);
+    }
+    let depth = precip_surface(uv);
+    if depth <= 0.0 {
+        return vec4(0.0);
+    }
+    return vec4(precip_world(uv, depth), 1.0);
+}
+
+/// Bounces a particle off the ground and the roofs seen from above (or kills it):
+/// rain stops under a roof, also behind the camera and behind walls.
+fn collide_above(p: ptr<function, Particle>, bounce: f32, friction: f32, radius: f32, thickness: f32, kill: bool) {
+    if precip.info.x < 0.5 {
+        return;
+    }
+    let m = precip_uv((*p).position);
+    if any(m.xy < vec2(0.0)) || any(m.xy > vec2(1.0)) {
+        return;
+    }
+    let surface = precip_surface(m.xy);
+    if surface <= 0.0 || m.z > surface {
+        // Nothing below, or still above the first surface.
+        return;
+    }
+    if kill {
+        (*p).age = (*p).lifetime;
+        return;
+    }
+    let below = (surface - m.z) * precip.info.y;
+    if below > thickness {
+        // Under cover: it was born or blown under a roof.
+        (*p).age = (*p).lifetime;
+        return;
+    }
+    // Back on the surface, along the direction the map looks.
+    let up = safe_normalize(precip_world(m.xy, 1.0) - precip_world(m.xy, 0.0));
+    (*p).position = precip_world(m.xy, surface) + up * radius;
+    let vn = dot((*p).velocity, up);
+    let tangent = (*p).velocity - up * vn;
+    (*p).velocity = tangent * (1.0 - friction) - up * min(vn, 0.0) * bounce;
 }
 
 // ---------------------------------------------------------------------------

@@ -20,6 +20,8 @@ oxide_protocol = { workspace = true, optional = true }
 oxide_cvar = { workspace = true, optional = true }
 # Zones change the settings of a camera by place.
 oxide_zones = { workspace = true, optional = true }
+# The weather's values, presets and functions of time (no Bevy).
+oxide_weather_core = { workspace = true }
 # The axes of the world and the conversions of what comes with Y up.
 oxide_axes = { workspace = true }
 # Same glam version as Bevy 0.20 uses.
