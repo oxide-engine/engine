@@ -366,13 +366,27 @@ const GLOBAL_GRID_CELLS: u32 = 16u;
 // have well over 24, and half of the hits came back black.
 const GLOBAL_GRID_OBJECTS: u32 = 128u;
 
+// The surface cache at a hit: final light and albedo, averaged by `weight`
+// (0 = no sample).
+struct HitSample {
+    lighting: vec3<f32>,
+    albedo: vec3<f32>,
+    weight: f32,
+};
+
 // Surface cache radiance at a global SDF hit (ch. 05 §5.5): the
 // objects of the clipmap cell close to the point (within two voxels) are
 // sampled and averaged by weight. `w` = total weight (0 = no sample).
 fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let s = sample_global_hit(clipmap, p, n);
+    return vec4(s.lighting, s.weight);
+}
+
+fn sample_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
+    var result = HitSample(vec3(0.0), vec3(0.0), 0.0);
     let uvw = global_uvw(clipmap, p);
     if any(uvw < vec3(0.0)) || any(uvw >= vec3(1.0)) {
-        return vec4(0.0);
+        return result;
     }
     let cell = min(vec3<u32>(uvw * f32(GLOBAL_GRID_CELLS)), vec3(GLOBAL_GRID_CELLS - 1u));
     let index = clipmap * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS * GLOBAL_GRID_CELLS
@@ -380,8 +394,6 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let first = global_grid_cells[index * 2u];
     let count = min(global_grid_cells[index * 2u + 1u], GLOBAL_GRID_OBJECTS);
     let voxel = global_voxel_size(clipmap);
-    var radiance = vec3(0.0);
-    var weight = 0.0;
     for (var i = 0u; i < count; i++) {
         let object = global_grid_objects[first + i];
         // The cheap test first: almost all the objects of the cell are far away.
@@ -393,35 +405,42 @@ fn shade_global_hit(clipmap: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
         }
         let s = sample_surface_cache(object, p, n, voxel);
         if s.weight > 0.0 {
-            radiance += s.lighting * s.weight;
-            weight += s.weight;
+            result.lighting += s.lighting * s.weight;
+            result.albedo += s.albedo * s.weight;
+            result.weight += s.weight;
             // One full sample is enough: the other objects are the same surface.
-            if weight > 0.75 {
+            if result.weight > 0.75 {
                 break;
             }
         }
     }
-    if weight > 0.0 {
-        radiance /= weight;
+    if result.weight > 0.0 {
+        result.lighting /= result.weight;
+        result.albedo /= result.weight;
     }
-    return vec4(radiance, weight);
+    return result;
 }
 
 // Surface cache radiance at an SDF mesh hit; `w` = weight (0 = nothing).
 // If the hit object has no valid sample the neighbours are searched: two sheets
 // closer than a voxel (the double walls of Sponza) cover each other.
 fn shade_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let s = sample_mesh_hit(object, p, n);
+    return vec4(s.lighting, s.weight);
+}
+
+fn sample_mesh_hit(object: u32, p: vec3<f32>, n: vec3<f32>) -> HitSample {
     let s = sample_surface_cache(object, p, n, 0.2);
     if s.weight > 0.0 {
-        return vec4(s.lighting, s.weight);
+        return HitSample(s.lighting, s.albedo, s.weight);
     }
     for (var clipmap = 0u; clipmap < u32(global_info.params.y); clipmap++) {
         let uvw = global_uvw(clipmap, p);
         if all(uvw > vec3(0.0)) && all(uvw < vec3(1.0)) {
-            return shade_global_hit(clipmap, p, n);
+            return sample_global_hit(clipmap, p, n);
         }
     }
-    return vec4(0.0);
+    return HitSample(vec3(0.0), vec3(0.0), 0.0);
 }
 
 fn global_voxel_size(clipmap: u32) -> f32 {

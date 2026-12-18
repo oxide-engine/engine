@@ -420,7 +420,9 @@ Differences and limits (to review):
   do not see the interior surfaces. Lumen has the same problem and solves it
   by splitting the meshes; for us Facet will solve it, with separate instances, or an
   import step that splits large meshes.
-- **No resample** of the lighting between resolutions (R03-18/19): it will come with F3.
+- **No resample** of the lighting between resolutions (R03-18/19). A card
+  keeps its old rectangle until the new one is captured, then the new one
+  waits for the relight (a few frames at 2048 tiles per frame).
 - **Card visibility threshold at 4 texels**: the specification gives no default.
 - Card bake time: from seconds to minutes for meshes of 100,000+ triangles
   at first start; then from the cache.
@@ -795,8 +797,31 @@ What exists (`reflections.wesl`, in the gather system):
     (R08-06). The samples of a pixel follow the R2 sequence over the frames,
     shifted by a random offset per pixel, so the accumulation converges
     faster than with white noise;
-  - chain SDF meshes → global SDF → sky with the surface cache light;
+  - chain screen trace → SDF meshes → global SDF → sky, with the surface
+    cache light at SDF hits;
   - intensity limit.
+- **Screen trace** first (ch. 08 §3): up to 48 steps along the ray projected
+  on screen (at most 40 m), with the depth of the ray interpolated in screen
+  space and a hit where the ray goes behind the depth buffer by less than
+  max(0.2 m, 4% of the depth), refined by bisection. The light of the hit
+  comes from the previous frame (`SceneColorHistory`, a copy of Bevy's main
+  texture after the main pass), reprojected with the motion vectors and
+  divided by the view exposure. A hit is rejected, and the ray goes on to the
+  distance fields, when it is a back face, was off screen in the previous
+  frame, is closer than 10 cm (under the bulge of a sphere the depth buffer
+  shows the sphere itself) or is not on the ray (the edge of an object in
+  front). So what is on screen reflects with its real shape and material: the
+  chrome sphere next to a mirror floor reflects as chrome, not as the coarse,
+  black shape of its distance field (metals have no diffuse albedo in the
+  cache).
+- **Views lit by an environment map** (the sky of the atmosphere, with
+  `AtmosphereEnvironmentMapLight`): Bevy already adds the specular of its
+  environment map, unoccluded. A ray that reaches the sky then adds nothing,
+  and a ray that hits something adds the hit minus the environment map in
+  that direction, so the object takes the place of the sky behind it. Hits
+  from the distance fields also get albedo × the environment's irradiance
+  map, the diffuse sky light Bevy gives the same surface on screen and the
+  cache does not have (its sky is `GlobalAmbientLight`).
 - **Reconstruction** at full resolution from the valid rays of the nearby 2×2
   blocks, weighted by distance and taken only from the same surface (plane
   and normal of the traced pixel).
@@ -850,6 +875,10 @@ Verification:
   accumulation 0.0276 / 0.0181 → 0.0086 / 0.0078, and the floor loses its
   grain. The whole reflections pass takes 0.23 ms at 1600×900 with or without
   the filter (RTX 4080, `--oxide-timing`).
+- Screen trace: the Showcase glossy floor reflects the sky, the red wall and
+  the inside of the Cornell box, and the sphere reflects the ground under it;
+  the `patina_test` mirror floor reflects the cliff, the fern and the box. The
+  reflections pass takes 0.14 ms in the Showcase at 1600×900 (RTX 4080).
 
 **Problem found and solved.** The floor at first reflected only the ground's light.
 The 80 m ground has a coarse SDF mesh (0.67 m voxel) and the
@@ -858,7 +887,39 @@ surface expansion grows with the distance from the origin (R05-06),
 as the specification asks. This also removes self-intersections from the gather's
 probes.
 
+**The same problem, at grazing angles.** On the glossy floor of the
+Showcase template (Patina level) the rays still hit the ground: the expansion
+grows by half a metre per metre, faster than a ray climbs below about 27°,
+up to a quarter of a voxel (16 cm). The ground is Bevy's `Plane3d`, two
+triangles of 80 m: splitting by triangle gave two 80 m chunks. Now triangles
+longer than 2 m are bisected before the split (`chunks::MAX_EDGE`), so the
+ground has 4 m chunks with 10 cm voxels like any large mesh.
+
+**Reflections missing from the built game (Showcase, Play detached).**
+- The start level is loaded in `PostStartup`, and clearing the scene
+  despawned every entity with a `Transform`, Patina's capture cameras
+  included: they are marked `EditorOnly` only at the next `PreUpdate`. With no
+  capture cameras the surface cache stays empty and every hit is black. In the
+  editor the level is loaded later, so it did not show. The scene now leaves
+  out `PatinaInternal` and `RenderInternal` entities.
+- With the atmosphere's environment map the rays that reached the sky added
+  `GlobalAmbientLight`, about nothing next to the real sky, and Bevy's sky
+  was added on top without objects: see the environment map bullet above.
+
+**Objects vanishing from reflections for a moment.** When the camera moved
+and a card changed resolution, its old rectangle was freed at once and the
+card stayed without light until the new capture (two frames of wait, the
+queue, then the relight), so it disappeared from the rays and from the
+reflections. Now the card keeps its old rectangle until the capture at the
+new resolution is done (`CardState::pending`).
+
 Differences from the specification:
+- the screen trace marches linearly on the full-resolution depth buffer, not
+  on the HZB, and does not continue from where it left the screen;
+- where screen hits and distance field hits disagree the reflection
+  flickers: at the contact of the chrome sphere of `patina_test` the screen
+  sees the floor in its shadow and the cache, whose shadows are coarser, sees
+  it lit;
 - no resolve with the neighbors' BRDF weights (R08-17);
 - the spatial filter is separable and weighs only geometry and roughness:
   no BRDF weights or bilateral on the hit distance (R08-20…22); the clamp is
