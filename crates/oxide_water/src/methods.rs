@@ -147,8 +147,10 @@ pub fn cost_method(In(_): In<Option<Value>>, bodies: BodyRowQuery, domains: Doma
     let bodies = body_rows(&bodies);
     let domains = domain_rows(&domains);
     let cost = WaterCost {
-        cpu_ms: domains.iter().map(|d| d.ms).sum(),
-        gpu_ms: bodies.iter().map(|b| b.gpu_ms).sum::<f32>() + domains.iter().filter(|d| d.cells > 0).count() as f32 * 0.1,
+        // Folded from 0.0: an empty `sum` of floats is -0.0, which reads
+        // "-0.00 ms" in the Water panel.
+        cpu_ms: domains.iter().map(|d| d.ms).fold(0.0, |a, b| a + b),
+        gpu_ms: bodies.iter().map(|b| b.gpu_ms).fold(0.0, |a, b| a + b) + domains.iter().filter(|d| d.cells > 0).count() as f32 * 0.1,
         memory: domains.iter().map(|d| d.memory).sum(),
         budget_ms: BUDGET_MS,
         bodies,
@@ -245,6 +247,16 @@ mod tests {
         IntoSystem::into_system(simulate_method).initialize(&mut World::new());
         IntoSystem::into_system(bake_method).initialize(&mut World::new());
         IntoSystem::into_system(set_mode_method).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn a_level_without_domains_costs_plus_zero() {
+        let mut world = World::new();
+        let mut system = IntoSystem::into_system(cost_method);
+        system.initialize(&mut world);
+        let cost = system.run(None, &mut world).unwrap().unwrap();
+        let cpu = cost["cpu_ms"].as_f64().unwrap();
+        assert!(cpu == 0.0 && cpu.is_sign_positive(), "{cpu}");
     }
 
     #[test]
