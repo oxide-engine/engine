@@ -6,14 +6,21 @@
 //! cards: the GI rays hit the swollen shape of the distance field, far from
 //! the surface captured in the cards, and the surface cache sample is
 //! discarded. Split into 4 m chunks, each chunk has 10 cm voxels and cards of
-//! its own size, like a modular mesh.
+//! its own size, like a modular mesh. Triangles longer than [`MAX_EDGE`] are
+//! bisected first: a ground plane made of two 80 m triangles would otherwise
+//! give two 80 m chunks, with voxels of more than half a metre, and the
+//! reflection rays of an object lying on it would hit that swollen ground
+//! right away.
 
-use super::bvh::{Vec3, add, scale, sub};
+use super::bvh::{Vec3, add, length_sq, scale, sub};
 
 /// Side of the chunks, in metres (mesh space).
 pub const CHUNK_SIZE: f32 = 4.0;
 /// Meshes larger than this (longest side) are split.
 pub const SPLIT_THRESHOLD: f32 = 1.5 * CHUNK_SIZE;
+/// Longest edge of a triangle in a split mesh: with triangles assigned by
+/// their barycentre, a chunk reaches at most this far beyond its cell.
+pub const MAX_EDGE: f32 = 0.5 * CHUNK_SIZE;
 
 /// A chunk: triangles with only the vertices they use.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,6 +56,8 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
     if max_dim <= SPLIT_THRESHOLD {
         return vec![Chunk { positions: positions.to_vec(), indices: triangles.into_iter().flatten().collect() }];
     }
+    let mut positions = positions.to_vec();
+    let triangles = bisect_long_edges(&mut positions, triangles);
     let dims = extent.map(|e| ((e / CHUNK_SIZE).ceil() as usize).max(1));
     let cell = [0, 1, 2].map(|k| (extent[k] / dims[k] as f32).max(1e-6));
     let mut buckets: Vec<Vec<[u32; 3]>> = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
@@ -77,6 +86,31 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
             chunk
         })
         .collect()
+}
+
+/// Splits every triangle longer than [`MAX_EDGE`] at the middle of its longest
+/// edge, until none is. The two halves keep the winding of the triangle; the
+/// midpoints are shared between the triangles of the same edge.
+fn bisect_long_edges(positions: &mut Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Vec<[u32; 3]> {
+    let mut midpoints = std::collections::HashMap::new();
+    let mut done = Vec::with_capacity(triangles.len());
+    let mut pending = triangles;
+    while let Some(t) = pending.pop() {
+        let edge_length = |k: usize| length_sq(sub(positions[t[k] as usize], positions[t[(k + 1) % 3] as usize]));
+        let k = (0..3).max_by(|&a, &b| edge_length(a).total_cmp(&edge_length(b))).unwrap_or(0);
+        if edge_length(k) <= MAX_EDGE * MAX_EDGE {
+            done.push(t);
+            continue;
+        }
+        let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+        let m = *midpoints.entry((a.min(b), a.max(b))).or_insert_with(|| {
+            positions.push(scale(add(positions[a as usize], positions[b as usize]), 0.5));
+            positions.len() as u32 - 1
+        });
+        pending.push([a, m, c]);
+        pending.push([m, b, c]);
+    }
+    done
 }
 
 #[cfg(test)]
@@ -117,5 +151,35 @@ mod tests {
             let width = xs.iter().cloned().fold(f32::MIN, f32::max) - xs.iter().cloned().fold(f32::MAX, f32::min);
             assert!(width <= CHUNK_SIZE + 1.5, "{width}");
         }
+    }
+
+    #[test]
+    fn large_triangles_are_bisected_into_small_chunks() {
+        // An 80 m ground plane made of two triangles, like Bevy's `Plane3d`.
+        let p = vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0]];
+        let i = vec![0, 1, 2, 0, 2, 3];
+        let chunks = split(&p, &i);
+        assert!(chunks.len() >= 400, "{} chunks", chunks.len());
+        let mut area = 0.0;
+        for chunk in &chunks {
+            let mut min = [f32::MAX; 2];
+            let mut max = [f32::MIN; 2];
+            for v in &chunk.positions {
+                for k in 0..2 {
+                    min[k] = min[k].min(v[k]);
+                    max[k] = max[k].max(v[k]);
+                }
+            }
+            assert!(max[0] - min[0] <= CHUNK_SIZE + 2.0 * MAX_EDGE, "{min:?} {max:?}");
+            assert!(max[1] - min[1] <= CHUNK_SIZE + 2.0 * MAX_EDGE, "{min:?} {max:?}");
+            for t in chunk.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| chunk.positions[t[k] as usize]);
+                let n = super::super::bvh::cross(sub(b, a), sub(c, a));
+                // Same winding as the plane: the normal stays +Z.
+                assert!(n[2] > 0.0);
+                area += 0.5 * n[2];
+            }
+        }
+        assert!((area - 6400.0f32).abs() < 1.0, "{area}");
     }
 }

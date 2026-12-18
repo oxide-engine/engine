@@ -76,7 +76,11 @@ const CAPTURE_WAIT_FRAMES: u8 = 2;
 #[derive(Clone, Copy, Debug)]
 pub struct CardState {
     pub rect: Option<AtlasRect>,
-    /// The contents of the atlas are valid (capture completed).
+    /// The rectangle at the new resolution while it is being captured: until
+    /// then the card keeps `rect`, so it does not vanish from the rays (and the
+    /// reflections) for a few frames every time the camera moves.
+    pub pending: Option<AtlasRect>,
+    /// The contents of `rect` are valid (capture completed).
     pub captured: bool,
     /// Number of the capture that wrote it: the oldest ones are redone first.
     pub captured_at: u64,
@@ -247,6 +251,19 @@ fn update_surface_cache(
         if let Some(job) = capture.job.take() {
             if let Some(states) = cache.cards.get_mut(&job.entity)
                 && let Some((_, state)) = states.get_mut(job.card as usize)
+                && state.pending == Some(job.rect)
+            {
+                // The new resolution is ready: it takes the place of the old one.
+                if let Some(old) = state.rect.replace(job.rect) {
+                    cache.allocator.free(old);
+                }
+                state.pending = None;
+                cache.dirty = true;
+                state.captured = true;
+                cache.captured_total += 1;
+                state.captured_at = cache.captured_total;
+            } else if let Some(states) = cache.cards.get_mut(&job.entity)
+                && let Some((_, state)) = states.get_mut(job.card as usize)
                 && state.rect == Some(job.rect)
             {
                 // A recapture rewrites the same texels: the cards on the GPU do not
@@ -269,7 +286,7 @@ fn update_surface_cache(
     let gone: Vec<Entity> = cache.cards.keys().filter(|e| !alive.contains_key(*e)).copied().collect();
     for entity in gone {
         for (_, state) in cache.cards.remove(&entity).unwrap_or_default() {
-            if let Some(rect) = state.rect {
+            for rect in [state.rect, state.pending].into_iter().flatten() {
                 cache.allocator.free(rect);
             }
         }
@@ -280,7 +297,7 @@ fn update_surface_cache(
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
         let states = cache.cards.entry(instance.entity).or_insert_with(|| {
-            data.cards().map(|card| (*card, CardState { rect: None, captured: false, captured_at: 0 })).collect()
+            data.cards().map(|card| (*card, CardState { rect: None, pending: None, captured: false, captured_at: 0 })).collect()
         });
         for (index, (card, state)) in states.iter().enumerate() {
             let (axes, extent) = world_axes(card, &instance.world_from_local);
@@ -295,7 +312,8 @@ fn update_surface_cache(
             let distance = outside.length();
             let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
             let current = state.rect.map(|r| (r.w, r.h));
-            if wanted != current || (wanted.is_some() && !state.captured) {
+            let pending = state.pending.map(|r| (r.w, r.h));
+            if wanted != current || pending.is_some() || (wanted.is_some() && !state.captured) {
                 // First those that matter most for the light: large and near.
                 let priority = distance * distance / (extent.x * extent.y).max(1e-4);
                 requests.push((priority, instance.entity, index as u32, wanted));
@@ -314,27 +332,52 @@ fn update_surface_cache(
         let Some(states) = cache.cards.get_mut(&entity) else { continue };
         let (card_data, state) = &mut states[card as usize];
         let current = state.rect.map(|r| (r.w, r.h));
+        // A capture in flight writes into its rectangle: that one is not freed yet.
+        if in_flight.contains(&(entity, card)) {
+            continue;
+        }
+        if state.pending.is_some_and(|p| Some((p.w, p.h)) != wanted || wanted == current)
+            && let Some(rect) = state.pending.take()
+        {
+            cache.allocator.free(rect);
+        }
         if wanted != current {
-            if wanted.is_some() && free_cameras.is_empty() {
-                continue;
-            }
-            if let Some(rect) = state.rect.take() {
-                cache.allocator.free(rect);
-            }
-            state.captured = false;
-            cache.dirty = true;
-            if let Some((w, h)) = wanted {
-                state.rect = cache.allocator.allocate(w, h);
+            match wanted {
+                None => {
+                    if let Some(rect) = state.rect.take() {
+                        cache.allocator.free(rect);
+                    }
+                    state.captured = false;
+                    cache.dirty = true;
+                }
+                Some(_) if free_cameras.is_empty() => continue,
+                // Nothing valid to keep: the old rectangle goes now.
+                Some((w, h)) if !state.captured => {
+                    if let Some(rect) = state.rect.take() {
+                        cache.allocator.free(rect);
+                    }
+                    cache.dirty = true;
+                    state.rect = cache.allocator.allocate(w, h);
+                }
+                Some((w, h)) => {
+                    if state.pending.is_none() {
+                        state.pending = cache.allocator.allocate(w, h);
+                    }
+                }
             }
         }
-        let (Some(rect), false) = (state.rect, state.captured) else { continue };
-        if free_cameras.is_empty() || in_flight.contains(&(entity, card)) {
+        let target = match (state.pending, state.rect, state.captured) {
+            (Some(rect), ..) => rect,
+            (None, Some(rect), false) => rect,
+            _ => continue,
+        };
+        if free_cameras.is_empty() {
             continue;
         }
         let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i]) else { continue };
         let (axes, _) = world_axes(card_data, &instance.world_from_local);
         free_cameras.pop();
-        jobs.push(CaptureJob { entity, card, rect, axes, ready: false, waited: 0 });
+        jobs.push(CaptureJob { entity, card, rect: target, axes, ready: false, waited: 0 });
     }
 
     // 3b. Recapture (R03-20) of the card captured longest ago. It costs a whole view

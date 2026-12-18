@@ -110,12 +110,24 @@ fn clear(world: &mut World) {
     }
 }
 
-/// The entities that belong to the scene.
+/// The entities that belong to the scene. The renderer's internal entities
+/// (Patina's card capture cameras, the atmosphere planet) are left out even
+/// before `hide_internal_entities` marks them `EditorOnly`: the start level
+/// is loaded in `PostStartup`, and clearing the scene there would otherwise despawn
+/// the capture cameras and leave Patina's surface cache empty in the game.
 pub(crate) fn scene_entities(world: &mut World) -> Vec<Entity> {
-    world
+    #[allow(unused_mut)]
+    let mut entities: Vec<Entity> = world
         .query_filtered::<Entity, (With<Transform>, Without<EditorOnly>, Without<AssetPart>)>()
         .iter(world)
-        .collect()
+        .collect();
+    #[cfg(feature = "render")]
+    entities.retain(|&entity| {
+        let entity = world.entity(entity);
+        !entity.contains::<oxide_render::patina::surface_cache::PatinaInternal>()
+            && !entity.contains::<oxide_render::settings::RenderInternal>()
+    });
+    entities
 }
 
 /// Serializes the current scene to RON.
