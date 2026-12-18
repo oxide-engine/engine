@@ -51,6 +51,8 @@ pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
             std::fs::copy(&from, game_dir.join(to)).with_context(|| format!("copying {}", from.display()))?;
         }
     }
+    // The skills of the agents describe this engine.
+    crate::skills::update_project(engine, &project.root)?;
     Ok(())
 }
 
