@@ -31,6 +31,24 @@ pub struct RenderScalability {
     pub shadows: ShadowsScalability,
     pub ssao: AmbientOcclusionScalability,
     pub patina: PatinaScalability,
+    pub weather: WeatherScalability,
+}
+
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct WeatherScalability {
+    #[reflect(@CvarRange::new(0.0, 1.0), @CvarHelp("Scales how many drops, flakes and grains of dust the weather draws (0 to 1)."))]
+    pub precipitation_density: f32,
+    #[reflect(@CvarHelp("Heavy rain beyond the drops around the camera, drawn as layers (0 turns them off)."))]
+    pub far_rain: bool,
+    #[reflect(@CvarRange::new(0.0, 1.0), @CvarHelp("Strength of lightning flashes: lower it for players sensitive to them (0 leaves a soft glow)."))]
+    pub lightning_flash: f32,
+}
+
+impl Default for WeatherScalability {
+    fn default() -> Self {
+        Self { precipitation_density: 1.0, far_rain: true, lightning_flash: 1.0 }
+    }
 }
 
 #[derive(Reflect, Clone, Debug, PartialEq)]

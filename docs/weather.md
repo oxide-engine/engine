@@ -1,7 +1,7 @@
 # Weather
 
-**Status: design, nothing is implemented yet** beyond the five presets of the Sky
-(`crates/oxide_render/src/sky.rs`). Decisions taken with the user on 2026-12-18. Zones,
+**Status: implemented except zones, materials and far rain** (see *Order of work*).
+Decisions taken with the user on 2026-12-18. Zones,
 which give weather to a part of the level, are in [zones.md](zones.md); the pieces shared
 with the water ([water.md](water.md)) are listed in *Shared with water and zones*.
 
@@ -421,8 +421,8 @@ Three rules keep the sea the same for every player, and bound what the wind may 
 | Piece | Crate |
 |---|---|
 | Weather values, `.oxweather` and `.oxclimate` formats, forecast and lightning schedule as pure functions (no Bevy, used by the editor) | `oxide_weather_core` |
-| Sources and resolution, surface state, sounds, events, gameplay API, Tarsia bindings | `oxide_weather` (Bevy) |
-| `WeatherData`, precipitation depth map, surface pass, far rain, lightning pass, cloud flash | `oxide_render::weather` |
+| Sources and resolution, surface state, events, `WeatherData`, precipitation depth map, engine effects, surface pass, lightning | `oxide_render::weather` (Bevy) |
+| Control methods (`oxide.weather.*`) and the sounds on the Weather bus | `oxide_runtime::weather` |
 | Camera Box, Ground Surface, Wind, collision from above | `oxide_render::vfx` |
 | Capture from above | `oxide_render` |
 | Weather nodes | `oxide_render::material_graph` |
@@ -431,7 +431,9 @@ Three rules keep the sea the same for every player, and bound what the wind may 
 
 `Sky` stays in `oxide_render::sky` and keeps the sun, the time and the exposure; its
 weather fields hold the preset path and the overrides, and the resolved values come from
-`oxide_weather`.
+`LevelWeather` in `oxide_render::weather`. The planned `oxide_weather` crate was not made:
+the resolution needs the Sky and the render settings, which live in `oxide_render`, and a
+crate between them would only forward types.
 
 The engine's effects, generated textures and sounds are embedded in the crates, as the
 shaders are, so a new project has weather without copying files.
