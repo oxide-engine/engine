@@ -232,7 +232,7 @@ pub struct ViewHint {
 }
 
 /// What the editor draws over the scene (Show menu of the viewport).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ShowFlags {
     pub grid: bool,
@@ -243,13 +243,56 @@ pub struct ShowFlags {
     /// The icons of the actors that have no mesh (lights, cameras, sounds…).
     pub icons: bool,
     /// Game View (G), as in Unreal: the scene as the game shows it, without
-    /// actor icons and grid.
+    /// actor icons, grid and selection outline.
     pub game_view: bool,
+    /// The outline around the selected meshes, and the highlight of the
+    /// mesh under the cursor.
+    pub outline: bool,
+    /// The style of the selection outline.
+    pub selection: SelectionStyle,
 }
 
 impl Default for ShowFlags {
     fn default() -> Self {
-        Self { grid: true, gizmos: true, skeletons: false, icons: true, game_view: false }
+        Self {
+            grid: true,
+            gizmos: true,
+            skeletons: false,
+            icons: true,
+            game_view: false,
+            outline: true,
+            selection: SelectionStyle::default(),
+        }
+    }
+}
+
+/// How the selection outline is drawn (editor preferences).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SelectionStyle {
+    /// sRGB colour of the main selection; the other selected meshes take a
+    /// dimmer shade of it.
+    pub color: [f32; 3],
+    /// Width of the outline in logical pixels.
+    pub width: f32,
+}
+
+impl SelectionStyle {
+    pub const MIN_WIDTH: f32 = 1.0;
+    pub const MAX_WIDTH: f32 = 5.0;
+
+    /// The width inside its range, the colour inside 0..1.
+    pub fn sanitized(self) -> Self {
+        let width = if self.width.is_finite() { self.width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH) } else { Self::default().width };
+        let color = self.color.map(|channel| if channel.is_finite() { channel.clamp(0.0, 1.0) } else { 1.0 });
+        Self { color, width }
+    }
+}
+
+impl Default for SelectionStyle {
+    fn default() -> Self {
+        // A warm orange, as Unreal's.
+        Self { color: [1.0, 0.56, 0.12], width: 2.0 }
     }
 }
 

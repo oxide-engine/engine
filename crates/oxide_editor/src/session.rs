@@ -247,6 +247,8 @@ pub struct Session {
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
+    /// Colour and width of the selection outline, from the preferences.
+    pub selection_style: oxide_protocol::editing::SelectionStyle,
     /// Saving the speed, when it stops changing.
     camera_speed_save: Option<gpui::Task<()>>,
     /// The visualizers the connected game knows how to draw ("Visualize" menu).
@@ -302,10 +304,21 @@ pub enum ShowItem {
     Skeletons,
     /// Game View (G), as in Unreal: no actor icons and no grid.
     GameView,
+    /// The outline of the selected meshes and the highlight under the cursor.
+    SelectionOutline,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 7] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::GameView];
+    pub const ALL: [ShowItem; 8] = [
+        Self::Grid,
+        Self::Gizmos,
+        Self::Icons,
+        Self::SelectionOutline,
+        Self::Colliders,
+        Self::Navmesh,
+        Self::Skeletons,
+        Self::GameView,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -316,6 +329,7 @@ impl ShowItem {
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
             Self::GameView => "game_view",
+            Self::SelectionOutline => "outline",
         }
     }
 
@@ -328,6 +342,35 @@ impl ShowItem {
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
             Self::GameView => "Game View",
+            Self::SelectionOutline => "Selection Outline",
+        }
+    }
+
+    /// What the entry does, for its tooltip.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Grid => "The grid on the ground",
+            Self::Gizmos => "The transform gizmo and the handles of the selection",
+            Self::Icons => "The icons of lights, cameras, sounds and the other actors without a mesh",
+            Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
+            Self::Colliders => "The collision shapes of physics",
+            Self::Navmesh => "Where characters can walk",
+            Self::Skeletons => "The bones of animated characters",
+            Self::GameView => "The scene as the game shows it: no icons, grid or outline",
+        }
+    }
+
+    /// The icon of the entry in the Show menu.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Grid => "snap-grid",
+            Self::Gizmos => "edit-pivot",
+            Self::Icons => "light-point",
+            Self::SelectionOutline => "show-outline",
+            Self::Colliders => "physics-cube",
+            Self::Navmesh => "player-start",
+            Self::Skeletons => "skeleton",
+            Self::GameView => "game-view",
         }
     }
 }
@@ -398,6 +441,7 @@ impl Session {
                 snap_steps: SnapKind::ALL.map(SnapKind::default_step),
                 view_mode: ViewMode::default(),
                 camera_speed: crate::settings::Settings::global(cx).camera_speed,
+                selection_style: crate::settings::Settings::global(cx).selection_style.sanitized(),
                 camera_speed_save: None,
                 view_modes: Vec::new(),
                 stats: None,
@@ -411,7 +455,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
-                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons],
+                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons, ShowItem::SelectionOutline],
                 selected_on_screen: None,
                 scene_path: None,
                 saved_changes: 0,
@@ -1941,7 +1985,21 @@ impl Session {
             skeletons: self.shows(ShowItem::Skeletons),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
+            outline: self.shows(ShowItem::SelectionOutline),
+            selection: self.selection_style,
         }
+    }
+
+    /// The colour and width of the selection outline (editor preferences).
+    pub fn set_selection_style(&mut self, style: oxide_protocol::editing::SelectionStyle, cx: &mut Context<Self>) {
+        let style = style.sanitized();
+        if style == self.selection_style {
+            return;
+        }
+        self.selection_style = style;
+        crate::settings::update(cx, |settings| settings.selection_style = style);
+        self.send_show(ShowItem::Grid, cx);
+        cx.notify();
     }
 
     /// G: Game View on or off.
