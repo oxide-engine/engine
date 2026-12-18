@@ -308,4 +308,227 @@ fn oxmat_noise_fbm(p: vec3<f32>, octaves: i32, lacunarity: f32, gain: f32) -> f3
     return sum / max(total, 1e-5);
 }"#,
     },
+    // ----- Procedural textures -------------------------------------------
+    Helper {
+        name: "procedural",
+        deps: &["hash"],
+        source: r#"
+// The point of a procedural texture: scaled, and moved far by the seed.
+fn oxmat_proc_domain(p: vec3<f32>, scale: f32, seed: f32) -> vec3<f32> {
+    let offset = (oxmat_hash3(vec3<f32>(seed, seed * 1.37, seed * 2.11) + vec3<f32>(0.5)) - vec3<f32>(0.5)) * 512.0 * sign(abs(seed));
+    return p * scale + offset;
+}"#,
+    },
+    Helper {
+        name: "simplex",
+        deps: &[],
+        source: r#"
+fn oxmat_mod289_3(x: vec3<f32>) -> vec3<f32> {
+    return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn oxmat_mod289_4(x: vec4<f32>) -> vec4<f32> {
+    return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+fn oxmat_permute4(x: vec4<f32>) -> vec4<f32> {
+    return oxmat_mod289_4(((x * 34.0) + vec4<f32>(1.0)) * x);
+}
+
+// Simplex noise (Ashima Arts / Stefan Gustavson, MIT), about -1..1.
+fn oxmat_simplex3(v: vec3<f32>) -> f32 {
+    let c = vec2<f32>(1.0 / 6.0, 1.0 / 3.0);
+    let d = vec4<f32>(0.0, 0.5, 1.0, 2.0);
+    var i = floor(v + vec3<f32>(dot(v, c.yyy)));
+    let x0 = v - i + vec3<f32>(dot(i, c.xxx));
+    let g = step(x0.yzx, x0.xyz);
+    let l = vec3<f32>(1.0) - g;
+    let i1 = min(g.xyz, l.zxy);
+    let i2 = max(g.xyz, l.zxy);
+    let x1 = x0 - i1 + c.xxx;
+    let x2 = x0 - i2 + c.yyy;
+    let x3 = x0 - d.yyy;
+    i = oxmat_mod289_3(i);
+    let p = oxmat_permute4(oxmat_permute4(oxmat_permute4(
+        vec4<f32>(i.z) + vec4<f32>(0.0, i1.z, i2.z, 1.0))
+        + vec4<f32>(i.y) + vec4<f32>(0.0, i1.y, i2.y, 1.0))
+        + vec4<f32>(i.x) + vec4<f32>(0.0, i1.x, i2.x, 1.0));
+    let ns = 0.142857142857 * d.wyz - d.xzx;
+    let j = p - 49.0 * floor(p * ns.z * ns.z);
+    let x_ = floor(j * ns.z);
+    let y_ = floor(j - 7.0 * x_);
+    let x = x_ * ns.x + vec4<f32>(ns.y);
+    let y = y_ * ns.x + vec4<f32>(ns.y);
+    let h = vec4<f32>(1.0) - abs(x) - abs(y);
+    let b0 = vec4<f32>(x.xy, y.xy);
+    let b1 = vec4<f32>(x.zw, y.zw);
+    let s0 = floor(b0) * 2.0 + vec4<f32>(1.0);
+    let s1 = floor(b1) * 2.0 + vec4<f32>(1.0);
+    let sh = -step(h, vec4<f32>(0.0));
+    let a0 = b0.xzyw + s0.xzyw * sh.xxyy;
+    let a1 = b1.xzyw + s1.xzyw * sh.zzww;
+    var p0 = vec3<f32>(a0.xy, h.x);
+    var p1 = vec3<f32>(a0.zw, h.y);
+    var p2 = vec3<f32>(a1.xy, h.z);
+    var p3 = vec3<f32>(a1.zw, h.w);
+    let norm = vec4<f32>(1.79284291400159) - 0.85373472095314 * vec4<f32>(dot(p0, p0), dot(p1, p1), dot(p2, p2), dot(p3, p3));
+    p0 = p0 * norm.x;
+    p1 = p1 * norm.y;
+    p2 = p2 * norm.z;
+    p3 = p3 * norm.w;
+    var m = max(vec4<f32>(0.6) - vec4<f32>(dot(x0, x0), dot(x1, x1), dot(x2, x2), dot(x3, x3)), vec4<f32>(0.0));
+    m = m * m;
+    return 42.0 * dot(m * m, vec4<f32>(dot(p0, x0), dot(p1, x1), dot(p2, x2), dot(p3, x3)));
+}"#,
+    },
+    Helper {
+        name: "proc_noise",
+        deps: &["procedural", "noise_value", "noise_gradient", "simplex"],
+        source: r#"
+// One octave, 0..1: 0 Perlin, 1 Simplex, 2 Value.
+fn oxmat_proc_basis(p: vec3<f32>, kind: i32) -> f32 {
+    if kind == 1 {
+        return saturate(oxmat_simplex3(p) * 0.5 + 0.5);
+    }
+    if kind == 2 {
+        return oxmat_noise_value(p);
+    }
+    return oxmat_noise_gradient(p);
+}
+
+// Octaves as in Blender: Detail 0 is one octave, the fraction fades in the next.
+fn oxmat_proc_layers(p: vec3<f32>, kind: i32, detail: f32, roughness: f32, lacunarity: f32) -> f32 {
+    let octaves = clamp(detail, 0.0, 8.0);
+    let whole = i32(floor(octaves));
+    let rest = octaves - f32(whole);
+    var sum = 0.0;
+    var total = 0.0;
+    var amplitude = 1.0;
+    var q = p;
+    for (var i: i32 = 0; i < 10; i++) {
+        if i > whole + 1 {
+            break;
+        }
+        var weight = amplitude;
+        if i == whole + 1 {
+            weight = amplitude * rest;
+        }
+        sum = sum + weight * oxmat_proc_basis(q, kind);
+        total = total + weight;
+        amplitude = amplitude * clamp(roughness, 0.0, 1.0);
+        q = q * lacunarity + vec3<f32>(19.1, 7.3, 3.7);
+    }
+    return sum / max(total, 1e-5);
+}
+
+fn oxmat_proc_noise(p: vec3<f32>, kind: i32, detail: f32, roughness: f32, lacunarity: f32, distortion: f32) -> f32 {
+    var q = p;
+    if distortion != 0.0 {
+        let warp = vec3<f32>(
+            oxmat_noise_gradient(p + vec3<f32>(13.5, 2.1, 7.7)),
+            oxmat_noise_gradient(p + vec3<f32>(3.3, 17.9, 1.4)),
+            oxmat_noise_gradient(p + vec3<f32>(9.2, 5.6, 23.8)),
+        );
+        q = p + (warp - vec3<f32>(0.5)) * 2.0 * distortion;
+    }
+    return oxmat_proc_layers(q, kind, detail, roughness, lacunarity);
+}"#,
+    },
+    Helper {
+        name: "proc_voronoi",
+        deps: &["procedural", "noise_gradient"],
+        source: r#"
+// Voronoi: x = distance to the nearest point, y = to the second nearest,
+// z = random value of the nearest cell.
+fn oxmat_proc_voronoi(p: vec3<f32>, randomness: f32, distortion: f32) -> vec3<f32> {
+    var q = p;
+    if distortion != 0.0 {
+        q = q + (vec3<f32>(oxmat_noise_gradient(p * 0.5), oxmat_noise_gradient(p * 0.5 + vec3<f32>(5.2)), oxmat_noise_gradient(p * 0.5 + vec3<f32>(11.7))) - vec3<f32>(0.5)) * 2.0 * distortion;
+    }
+    let i = floor(q);
+    let f = fract(q);
+    var first = 8.0;
+    var second = 8.0;
+    var cell = 0.0;
+    for (var z: i32 = -1; z <= 1; z++) {
+        for (var y: i32 = -1; y <= 1; y++) {
+            for (var x: i32 = -1; x <= 1; x++) {
+                let o = vec3<f32>(f32(x), f32(y), f32(z));
+                let point = (oxmat_hash3(i + o) - vec3<f32>(0.5)) * clamp(randomness, 0.0, 1.0) + vec3<f32>(0.5);
+                let dist = length(o + point - f);
+                if dist < first {
+                    second = first;
+                    first = dist;
+                    cell = oxmat_hash1(i + o + vec3<f32>(17.0, 3.0, 9.0));
+                } else if dist < second {
+                    second = dist;
+                }
+            }
+        }
+    }
+    return vec3<f32>(first, second, cell);
+}"#,
+    },
+    Helper {
+        name: "proc_bricks",
+        deps: &["procedural"],
+        source: r#"
+// Bricks one unit wide and `height` tall, every other row shifted by
+// `offset`: x = 1 on a brick and 0 in the mortar, y = random value of the brick.
+fn oxmat_proc_bricks(p: vec2<f32>, mortar: f32, smoothness: f32, offset: f32, height: f32, seed: f32) -> vec2<f32> {
+    let h = max(height, 0.001);
+    let row = floor(p.y / h);
+    let shift = offset * (row - 2.0 * floor(row * 0.5));
+    let x = p.x + shift;
+    let column = floor(x);
+    let local = vec2<f32>(fract(x), fract(p.y / h) * h);
+    let edge = min(min(local.x, 1.0 - local.x), min(local.y, h - local.y));
+    let mask = smoothstep(mortar * 0.5, mortar * 0.5 + max(smoothness, 0.0001), edge);
+    return vec2<f32>(mask, oxmat_hash1(vec3<f32>(column, row, seed) + vec3<f32>(0.37)));
+}"#,
+    },
+    Helper {
+        name: "proc_checker",
+        deps: &["procedural"],
+        source: r#"
+fn oxmat_proc_checker(p: vec3<f32>) -> f32 {
+    let c = floor(p.x) + floor(p.y) + floor(p.z);
+    return c - 2.0 * floor(c * 0.5);
+}"#,
+    },
+    Helper {
+        name: "proc_stripes",
+        deps: &["procedural", "noise_gradient"],
+        source: r#"
+// Stripes across the direction at `angle` degrees: 1 in the middle of a stripe.
+fn oxmat_proc_stripes(p: vec3<f32>, angle: f32, width: f32, softness: f32, distortion: f32) -> f32 {
+    let a = radians(angle);
+    var s = p.x * cos(a) + p.y * sin(a);
+    if distortion != 0.0 {
+        s = s + (oxmat_noise_gradient(p * 0.7) - 0.5) * 2.0 * distortion;
+    }
+    let from_middle = abs(fract(s) - 0.5) * 2.0;
+    let soft = max(softness, 0.0001);
+    return 1.0 - smoothstep(width - soft, width + soft, from_middle);
+}"#,
+    },
+    Helper {
+        name: "proc_grunge",
+        deps: &["procedural", "proc_noise", "proc_voronoi"],
+        source: r#"
+// Dirt: stains from layered noise, specks from small cells, thin scratches.
+fn oxmat_proc_grunge(p: vec3<f32>, coverage: f32, sharpness: f32, detail: f32, scratches: f32) -> f32 {
+    let amount = clamp(coverage, 0.0, 1.0);
+    let soft = mix(0.3, 0.02, clamp(sharpness, 0.0, 1.0));
+    let stains_noise = oxmat_proc_layers(p, 0, detail, 0.55, 2.1) * 0.75 + oxmat_proc_layers(p * 3.7 + vec3<f32>(11.3, 5.1, 2.7), 1, detail * 0.5, 0.5, 2.0) * 0.25;
+    let threshold = mix(0.75, 0.3, amount);
+    let stains = smoothstep(threshold - soft, threshold + soft, stains_noise);
+    let specks_cells = oxmat_proc_voronoi(p * 9.0, 1.0, 0.0);
+    let specks = (1.0 - smoothstep(0.06, 0.06 + soft * 0.5, specks_cells.x)) * step(1.0 - amount * 0.5, specks_cells.z);
+    let along = vec3<f32>(p.x * 0.35, p.y * 14.0, p.z);
+    let ridge = 1.0 - abs(oxmat_noise_gradient(along) * 2.0 - 1.0);
+    let scratch = smoothstep(0.93, 0.985, ridge) * step(0.55, oxmat_noise_gradient(p * 0.6 + vec3<f32>(4.1, 8.3, 0.7)));
+    return saturate(max(max(stains, specks * 0.85), scratch * clamp(scratches, 0.0, 1.0)));
+}"#,
+    },
 ];

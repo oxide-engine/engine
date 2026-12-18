@@ -59,11 +59,17 @@
         },
     ), (
         id: 9,
-        kind: "smoothstep",
+        kind: "smooth_ramp",
         pos: (-480.0, 0.0),
-        inputs: {
-            "max": Float(0.72),
-            "min": Float(0.42),
+        props: {
+            "interpolation": Text("Ease"),
+            "stops": Ramp([(
+                position: 0.42,
+                color: (0.0, 0.0, 0.0, 1.0),
+            ), (
+                position: 0.72,
+                color: (1.0, 1.0, 1.0, 1.0),
+            )]),
         },
     ), (
         id: 10,
@@ -242,7 +248,7 @@
     ), (
         from: (
             node: 9,
-            pin: "out",
+            pin: "gray",
         ),
         to: (
             node: 12,
@@ -260,7 +266,7 @@
     ), (
         from: (
             node: 9,
-            pin: "out",
+            pin: "gray",
         ),
         to: (
             node: 16,
@@ -314,7 +320,7 @@
     ), (
         from: (
             node: 9,
-            pin: "out",
+            pin: "gray",
         ),
         to: (
             node: 19,
@@ -323,7 +329,7 @@
     ), (
         from: (
             node: 9,
-            pin: "out",
+            pin: "gray",
         ),
         to: (
             node: 20,

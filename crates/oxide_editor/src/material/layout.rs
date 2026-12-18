@@ -14,6 +14,8 @@ pub use crate::node_canvas::{COMMENT_TITLE, HEADER, PADDING, REROUTE, ROW};
 pub const THUMBNAIL: f32 = 96.;
 /// Minimum rows taken by a node with a colour swatch.
 const SWATCH_ROWS: f32 = 3.;
+/// Height of the gradient bar of a Smooth Ramp, under its pins.
+pub const RAMP_BAR: f32 = 18.;
 
 pub type Point = [f32; 2];
 
@@ -41,6 +43,14 @@ pub fn color_prop(kind: &str) -> Option<&'static str> {
 /// The colour swatch of a node: position in the node and size.
 pub fn swatch_rect(node: &Node) -> Option<(Point, Point)> {
     color_prop(&node.kind).map(|_| ([PADDING, HEADER + PADDING], [112., SWATCH_ROWS * ROW - PADDING]))
+}
+
+/// The gradient bar of a Smooth Ramp: position in the node and size.
+pub fn ramp_rect(node: &Node, pins: &NodePins) -> Option<(Point, Point)> {
+    (node.kind == "smooth_ramp").then(|| {
+        let rows = pins.inputs.len().max(pins.outputs.len()).max(1) as f32;
+        ([PADDING, HEADER + rows * ROW + PADDING * 0.5], [node_width(node) - PADDING * 2., RAMP_BAR])
+    })
 }
 
 thread_local! {
@@ -71,7 +81,8 @@ pub fn node_size(node: &Node, pins: &NodePins) -> Point {
     let rows = pins.inputs.len().max(pins.outputs.len()).max(1) as f32;
     let rows = if color_prop(&node.kind).is_some() { rows.max(SWATCH_ROWS) } else { rows };
     let thumbnail = if shows_thumbnail(node, pins) { THUMBNAIL + PADDING } else { 0. };
-    [node_width(node), HEADER + rows * ROW + PADDING + thumbnail]
+    let ramp = if ramp_rect(node, pins).is_some() { RAMP_BAR + PADDING } else { 0. };
+    [node_width(node), HEADER + rows * ROW + PADDING + ramp + thumbnail]
 }
 
 /// Where a pin is, in the graph. `None` if the node has no such pin.

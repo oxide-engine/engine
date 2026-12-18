@@ -212,6 +212,8 @@ $icons += $VisualizeIcons
 $icons += $CameramanIcons
 . "$here\icons-viewport.ps1"
 $icons += $ViewportIcons
+. "$here\icons-material.ps1"
+$icons += $MaterialIcons
 # With -Only only the listed icons are regenerated.
 if ($Only) { $icons = $icons | Where-Object { $Only -contains $_ } }
 foreach ($name in $icons) {

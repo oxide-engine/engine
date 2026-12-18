@@ -166,6 +166,7 @@ impl EffectDef {
             Value::Color(_) => Value::Color([get(0), get(1), get(2), if n >= 4 { v[3] } else { 1.0 }]),
             Value::Text(_) => Value::Float(x),
             Value::Texture(_) => return Err(format!("`{path}` is a file, not a number")),
+            Value::Ramp(_) => return Err(format!("`{path}` is a colour ramp, not a number")),
         };
         if self.set(path, &value) { Ok(()) } else { Err(format!("cannot write `{path}`")) }
     }

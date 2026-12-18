@@ -10,6 +10,8 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+pub mod clock;
+#[cfg(feature = "bevy")]
 pub mod preview;
 #[cfg(feature = "bevy")]
 mod runtime;
