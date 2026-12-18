@@ -218,8 +218,9 @@ fn template_files(template: &TemplateInfo) -> Result<Vec<PathBuf>> {
 }
 
 /// A complete Oxide project: the game from the template plus `<name>.oxideprj`
-/// and `Content/` in the same folder, starting from the template's level. It
-/// is what `oxide new` and Create in the editor's Project Browser do.
+/// and `Content/` in the same folder, starting from the template's level, with
+/// the engine's skills for AI agents ([`crate::skills`]). It is what `oxide new`
+/// and Create in the editor's Project Browser do.
 pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
     let (_, template) = instantiate(new)?;
     let name = new.title.clone().unwrap_or_else(|| {
@@ -231,6 +232,8 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
         project.config.game.start_level = Some(level);
         project.save()?;
     }
+    // Agents that open the new project find the skills of this engine.
+    crate::skills::install_in_project(&new.engine_root, &project.root)?;
     Ok(project)
 }
 

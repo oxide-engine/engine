@@ -46,6 +46,14 @@ Blender (the OxideEngine Link add-on)
   oxide blender install [--blender <blender.exe>]   installs and enables the add-on (the newest Blender by default)
   oxide blender zip [--out <file.zip>]              the add-on zip, for Blender's Install from Disk
 
+Skills for AI agents (Claude Code, Codex, Cursor, Copilot, Gemini CLI…)
+  oxide skills list [--json]                 the skills of this engine: driving the editor, writing Tarsia
+  oxide skills install [--project <folder> | --user | --dir <skills folder>]
+      copies them into the project's .claude/skills and .agents/skills (new projects have them already),
+      with --user into those of your home folder, with --dir into any other folder
+  oxide skills update  [--project <folder> | --user | --dir <skills folder>]   refreshes the copies (oxide-* only)
+  oxide skills status  [--project <folder> | --user | --dir <skills folder>] [--json]
+
 Editor
   oxide editor launch [--project <folder> | --game <exe>] [--port <n>] [--nosplash]
   oxide editor wait [--timeout <seconds>]     until the game built from the current code runs

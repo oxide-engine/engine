@@ -113,9 +113,9 @@ New-Item -ItemType Directory -Force "$stage/bin", "$stage/Engine" | Out-Null
 foreach ($binary in $binaries) { Copy-Item "$dist/$binary.exe" "$stage/bin/" }
 
 # The engine sources exactly as committed: the crates games depend on, the
-# templates, the lock file and the toolchain.
+# templates, the skills for AI agents, the lock file and the toolchain.
 $tar = Join-Path $WorkRoot 'engine.tar'
-git -C $repo archive --format=tar -o $tar $sha crates templates Cargo.toml Cargo.lock rust-toolchain.toml
+git -C $repo archive --format=tar -o $tar $sha crates templates skills Cargo.toml Cargo.lock rust-toolchain.toml
 tar -xf $tar -C "$stage/Engine"
 Remove-Item $tar
 
@@ -157,6 +157,7 @@ bin\oxide_editor.exe   the editor
 bin\oxide.exe          the command line (oxide help)
 Engine\                the engine sources your games build against, and the project templates
 Engine\tools\blender\  the OxideEngine Link add-on for Blender (oxide blender install)
+Engine\skills\         skills for AI agents: driving the editor, writing Tarsia (oxide skills install)
 
 Games are Rust crates: building them needs rustup (https://rustup.rs) and the
 Microsoft C++ build tools with the Windows SDK. The setup installs them for you.
