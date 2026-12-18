@@ -140,7 +140,9 @@ Every action is also available from `oxide editor`; `oxide editor command.list` 
 
 The interface is in English, with support for other languages (`crates/oxide_editor/src/i18n.rs`: the English text is the key, a language is a JSON table of translations). There are no translations yet. The font is Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), embedded in the executable.
 
-**Edit › Editor Preferences…** sets the font size (11–18 px), the language and the text antialiasing (greyscale, ClearType or the system one), saved in `%APPDATA%\OxideEngine\editor_settings.json`.
+**Edit › Editor Preferences…** is a window of its own: the sections on the left (Appearance, Viewport, Build, Startup, Region & Language, Keyboard Shortcuts) under a search over every setting, the settings of the chosen section on the right, each with its title, description and control. A setting changed from its default has a yellow dot and a Reset to Default arrow; the footer resets the section or everything. Saved in `%APPDATA%\OxideEngine\editor_settings.json`.
+
+Every preference is data in `crates/oxide_editor/src/preferences/catalog.rs` (key `<section>.<name>`, section, title, description, kind); the window draws from it and the control API reads and writes the same keys, also from the Project Browser: `preferences.list` (with values, defaults, options), `preferences.get`, `preferences.set` (`null` = default), `preferences.reset`, and `preferences.open` with `key` to open the window on one setting, scrolled to and highlighted (`editor.screenshot window=preferences` captures it). Keyboard shortcuts are `keyboard.<command id>`. A new preference is a field in `Settings`, an entry in `SETTINGS` and a line in `value_in` and `set`.
 
 ## For contributors: drawing over the viewport
 

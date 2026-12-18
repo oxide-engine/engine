@@ -245,6 +245,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_references::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
+    // The Editor Preferences: also from the Project Browser.
+    if let Some(result) = crate::preferences::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     // The Help commands (About, updates, shortcuts) need no project: the
     // Project Browser shows them too.
     if method == methods::COMMAND_RUN
@@ -1571,7 +1575,7 @@ pub(crate) fn default_screenshot_path() -> PathBuf {
 }
 
 /// `#rrggbb` (or `rrggbb`) as sRGB channels from 0 to 1.
-fn parse_hex_color(text: &str) -> Option<[f32; 3]> {
+pub(crate) fn parse_hex_color(text: &str) -> Option<[f32; 3]> {
     let hex = text.trim().trim_start_matches('#');
     if hex.len() != 6 || !hex.is_ascii() {
         return None;

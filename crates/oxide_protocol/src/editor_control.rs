@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" }` → PNG of the window.
+    /// "import_dialog" | "preferences" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -234,6 +234,25 @@ pub mod methods {
     /// pixels) and the highlight under the cursor (off by default). Answers
     /// `{ color, width, hover }`; without parameters it only reads them.
     pub const VIEWPORT_SELECTION_STYLE: &str = "viewport.selection_style";
+    /// `{ "section"?, "search"? }`: the Editor Preferences, as the window
+    /// lists them: `{ sections: [{ id, title, description }], settings: [{ key,
+    /// section, title, description, kind, value, default, modified, options?,
+    /// min?, max?, step?, unit? }] }`. Keys are `<section>.<name>`; keyboard
+    /// shortcuts are `keyboard.<command id>`.
+    pub const PREFERENCES_LIST: &str = "preferences.list";
+    /// `{ "key" }`: one preference, described as in `preferences.list`.
+    pub const PREFERENCES_GET: &str = "preferences.get";
+    /// `{ "key", "value" }`: changes a preference (`null` puts its default
+    /// back) and answers it as in `preferences.get`.
+    pub const PREFERENCES_SET: &str = "preferences.set";
+    /// `{ "section"?, "key"?, "search"? }`: opens the Editor Preferences (or
+    /// brings them forward) on a section; with `key`, on that setting,
+    /// scrolled to and highlighted; with `search`, on the matching settings.
+    /// Answers `{ open, section, highlighted, search }`.
+    pub const PREFERENCES_OPEN: &str = "preferences.open";
+    /// `{ "section"? }`: puts every preference (or those of a section) back
+    /// to its default.
+    pub const PREFERENCES_RESET: &str = "preferences.reset";
     /// `{ "intensity"? }`: the light controls next to the selected light
     /// (point, spot or directional). Answers `{ entity, component, intensity,
     /// unit, color, shown, at }` (`shown`: the controls are in the viewport,
@@ -961,7 +980,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1101,6 +1120,11 @@ pub mod methods {
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
+        (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
+        (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
+        (PREFERENCES_SET, r#"{ "key": "<section>.<name>", "value": any | null (default) }"#),
+        (PREFERENCES_OPEN, r#"{ "section"?: string, "key"?: "<section>.<name>", "search"?: string }"#),
+        (PREFERENCES_RESET, r#"{ "section"?: string }"#),
         (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),

@@ -794,11 +794,13 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// The capture: an editor window, the Project Browser or the Import dialog.
+/// The capture: an editor window, the Project Browser, the Import dialog or the Editor Preferences.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
         crate::import_dialog::hwnd(cx).context("no Import dialog is open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
+        crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle
