@@ -1,0 +1,12 @@
+[package]
+name = "oxide_weather_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Weather of OxideEngine without Bevy: values, presets (.oxweather), climates (.oxclimate), gusts, surface state, lightning schedule and forecast as pure functions"
+
+[dependencies]
+serde.workspace = true
+# `.oxweather` and `.oxclimate` are RON, same version as the scenes.
+ron = "0.12"

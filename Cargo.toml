@@ -59,6 +59,7 @@ oxide_spline = { path = "crates/oxide_spline" }
 oxide_live = { path = "crates/oxide_live" }
 oxide_beat = { path = "crates/oxide_beat" }
 oxide_wave = { path = "crates/oxide_wave" }
+oxide_weather_core = { path = "crates/oxide_weather_core" }
 
 # Il nostro codice resta veloce da ricompilare, le dipendenze girano ottimizzate.
 [profile.dev]
