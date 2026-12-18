@@ -31,7 +31,7 @@ use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
 
-use crate::settings::{LensFlareSettings, RenderInternal, RenderSettings};
+use crate::settings::{LensFlareSettings, RenderInternal, ResolvedRenderSettings};
 
 pub struct LensFlarePlugin;
 
@@ -104,21 +104,19 @@ fn flare_sizes(size: UVec2) -> (UVec2, UVec2) {
 #[allow(clippy::type_complexity)]
 fn extract_lens_flare(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, &GlobalTransform, Option<&RenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Without<RenderInternal>)>>,
-    globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, &GlobalTransform, Option<&ResolvedRenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Without<RenderInternal>)>>,
     lights: Extract<Query<(&DirectionalLight, &GlobalTransform, &ViewVisibility)>>,
 ) {
-    let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
     // The sun: the brightest visible directional light, as for the sky.
     let sun = lights
         .iter()
         .filter(|(light, _, visible)| visible.get() && light.illuminance > 0.0)
         .max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance))
         .map(|(_, transform, _)| transform.back().as_vec3());
-    for (render_entity, camera, transform, own, style) in &cameras {
+    for (render_entity, camera, transform, resolved, style) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
         let lit = style.is_none_or(|style| *style == crate::view_style::ViewStyle::Lit);
-        let settings = own.or(global).filter(|s| camera.is_active && lit && s.lens_flare.enabled && s.lens_flare.intensity > 0.0);
+        let settings = resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && lit && s.lens_flare.enabled && s.lens_flare.intensity > 0.0);
         let Some(settings) = settings else {
             entity.remove::<ViewLensFlare>();
             continue;

@@ -137,6 +137,16 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 }
             }
         }
+        // Ten metres around the point, fading to nothing at the edge.
+        EntityKind::ZoneSphere => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::zones::ZoneSphere::default());
+        }
+        // An outline of eight points on a circle, to drag into shape.
+        EntityKind::ZoneRegion => {
+            #[cfg(feature = "render")]
+            entity.insert((oxide_render::zones::ZoneRegion::default(), oxide_render::zones::Spline::circle(10.0, 8)));
+        }
         EntityKind::FogVolume => {
             entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 20.0, 6.0))));
         }

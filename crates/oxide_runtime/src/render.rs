@@ -34,6 +34,10 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(oxide_protocol::vfx::methods::SAVE, vfx_save_method)
         .with_method(oxide_protocol::vfx::methods::PREVIEW, vfx_preview_method)
         .with_method(oxide_protocol::splat::methods::STATE, crate::splat::state_method)
+        .with_method(oxide_protocol::zones::methods::STATE, crate::zones::state_method)
+        .with_method(oxide_protocol::zones::methods::OVERRIDE, crate::zones::override_method)
+        .with_method(oxide_protocol::spline::methods::GET, crate::spline_edit::get_method)
+        .with_method(oxide_protocol::spline::methods::EDIT, crate::spline_edit::edit_method)
         .with_method(oxide_protocol::thumbnail::methods::RENDER, crate::thumbnails::render_method)
         .with_method(oxide_protocol::thumbnail::methods::MODEL_PREVIEW, crate::model_preview::preview_method)
 }
@@ -305,7 +309,7 @@ impl Plugin for RenderGluePlugin {
             }
         }
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
-            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin))
+            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin, crate::zones::plugin, crate::spline_edit::plugin))
             .add_systems(PostUpdate, (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera))
             .add_systems(Update, write_back_effects)
             .add_systems(PreUpdate, hide_internal_entities);

@@ -360,6 +360,7 @@ impl DetailsPanel {
                     path: field.path.clone(),
                     label: label.clone(),
                     script: Some(row.name.clone()),
+                    zone: None,
                 };
                 let raw = field.raw.clone();
                 div()

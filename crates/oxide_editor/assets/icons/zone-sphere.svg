@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>zone-sphere</title>
+  <g fill="#ffffff" fill-rule="evenodd">
+    <path d="M4 32 a28 28 0 1 0 56 0 a28 28 0 1 0 -56 0 Z M8 32 a24 24 0 1 1 48 0 a24 24 0 1 1 -48 0 Z" opacity="0.55"/>
+    <path d="M15 32 a17 17 0 1 0 34 0 a17 17 0 1 0 -34 0 Z M19 32 a13 13 0 1 1 26 0 a13 13 0 1 1 -26 0 Z" opacity="0.8"/>
+    <circle cx="32" cy="32" r="7"/>
+  </g>
+</svg>

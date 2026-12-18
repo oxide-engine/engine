@@ -223,8 +223,10 @@ pub mod methods {
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "game_view"? }` (bool): what is shown over the scene (`icons`: the
-    /// actor icons; `game_view`: Game View, G). Answers with the state;
+    /// "zones"?, "zone_weights"?, "game_view"? }` (bool): what is shown over
+    /// the scene (`icons`: the actor icons; `zones`: a faint outline of every
+    /// zone; `zone_weights`: the weight of the zones painted over the ground,
+    /// one colour per zone; `game_view`: Game View, G). Answers with the state;
     /// without parameters it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
     /// `{ "intensity"? }`: the light controls next to the selected light
@@ -586,6 +588,40 @@ pub mod methods {
     /// `.deform.noise`); a new one comes from `entity.create kind=gaussian_splat`
     /// or `content.spawn` of a `.ply`/`.spz`.
     pub const SPLAT_LIST: &str = "splat.list";
+    /// `{ "position"?: [x, y, z] }`: what the zones do at a position, by
+    /// default where the viewport camera is (`{ position, zones: [{ entity,
+    /// name, weight, strength, overrides }], fields: [{ field, level, value }] }`).
+    /// A zone comes from `entity.create kind=zone_sphere` or
+    /// `kind=zone_region`; its values change with `entity.set_field` on
+    /// `ZoneSphere` (`path=.radius`, `.falloff.edge`), `ZoneRegion` (`.fade`),
+    /// `Spline` (`.points`, the outline of a region) and `Zone` (`.strength`,
+    /// `.overrides`).
+    pub const ZONE_STATE: &str = "zone.state";
+    /// `{ "entity", "field", "value"? }`: makes a zone override a field of
+    /// the level (one of `catalog` in `zone.state`, as
+    /// `RenderSettings.height_fog.density`), or changes the value it wants: a
+    /// number, `true`/`false`, the name of a choice, `[x, y, z]`, or
+    /// `[r, g, b, a]` linear for a colour. Without `value` the override starts
+    /// from the level's value. With undo; answers `{ edit, overrides }`.
+    pub const ZONE_ADD_OVERRIDE: &str = "zone.add_override";
+    /// `{ "entity", "field" }`: the zone stops overriding the field. With undo.
+    pub const ZONE_REMOVE_OVERRIDE: &str = "zone.remove_override";
+    /// `{ "entity" }`: the points of a spline (`{ entity, closed, length,
+    /// points: [{ position, world, mode, tangent, width, roll }], selected }`).
+    /// A spline is the outline of a region zone (`entity.create kind=zone_region`).
+    pub const SPLINE_GET: &str = "spline.get";
+    /// `{ "entity", "change", … }`: one change to a spline, with undo; answers
+    /// `{ edit, state }` (`state` as `spline.get`). The changes:
+    /// `set_point` (`index`, and any of `position`, `world` = the position is
+    /// in the world, `mode` = `Auto` | `Linear` | `Free`, `tangent`, `width`,
+    /// `roll`), `insert_point` (`t` on the curve, `1.5` = halfway between the
+    /// second and the third point, or `position` to add at the end),
+    /// `remove_point` (`index`), `set_closed` (`closed`), `select_point`
+    /// (`index` or nothing: the point the viewport gizmo is on). In the
+    /// viewport: drag a point, Shift+drag up and down, Alt+drag to pull out a
+    /// copy, Ctrl+click on the curve to add a point, Delete to remove the
+    /// selected one.
+    pub const SPLINE_EDIT: &str = "spline.edit";
     /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: opens the effect document and reports its fields,
@@ -1056,7 +1092,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1088,7 +1124,7 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool }"#),
         (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
@@ -1194,6 +1230,11 @@ pub mod methods {
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
         (SPLAT_LIST, "{}"),
+        (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
+        (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
+        (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
+        (SPLINE_GET, r#"{ "entity": <id> }"#),
+        (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),

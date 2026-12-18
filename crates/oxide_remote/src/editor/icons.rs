@@ -44,6 +44,8 @@ pub enum ActorIcon {
     ReflectionProbe,
     Fog,
     Sky,
+    Zone,
+    ZoneRegion,
     RenderSettings,
     LevelSettings,
     Fixture,
@@ -52,7 +54,7 @@ pub enum ActorIcon {
 }
 
 impl ActorIcon {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
@@ -66,6 +68,8 @@ impl ActorIcon {
         Self::ReflectionProbe,
         Self::Fog,
         Self::Sky,
+        Self::Zone,
+        Self::ZoneRegion,
         Self::RenderSettings,
         Self::LevelSettings,
         Self::Fixture,
@@ -90,6 +94,8 @@ impl ActorIcon {
             Self::ReflectionProbe => "ReflectionProbe",
             Self::Fog => "FogVolume",
             Self::Sky => "Sky",
+            Self::Zone => "ZoneSphere",
+            Self::ZoneRegion => "ZoneRegion",
             Self::RenderSettings => "RenderSettings",
             Self::LevelSettings => "LevelMusic",
             Self::Fixture => "Fixture",
@@ -114,6 +120,8 @@ impl ActorIcon {
             Self::ReflectionProbe => "probe",
             Self::Fog => "fog",
             Self::Sky => "sky",
+            Self::Zone => "zone-sphere",
+            Self::ZoneRegion => "zone-region",
             Self::RenderSettings => "render-settings",
             Self::LevelSettings => "level-settings",
             Self::Fixture => "fixture",
@@ -142,6 +150,8 @@ impl ActorIcon {
             Self::ReflectionProbe => mask!("probe"),
             Self::Fog => mask!("fog"),
             Self::Sky => mask!("sky"),
+            Self::Zone => mask!("zone-sphere"),
+            Self::ZoneRegion => mask!("zone-region"),
             Self::RenderSettings => mask!("render-settings"),
             Self::LevelSettings => mask!("level-settings"),
             Self::Fixture => mask!("fixture"),
@@ -175,6 +185,7 @@ impl ActorIcon {
             Self::ReflectionProbe => colors::REFLECTION_PROBE,
             Self::Fog => colors::FOG,
             Self::Sky => colors::SKY,
+            Self::Zone | Self::ZoneRegion => colors::ZONE,
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Laser => colors::LIVE,

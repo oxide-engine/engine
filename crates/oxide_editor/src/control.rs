@@ -1015,6 +1015,62 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let client = client(cx)?;
             Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::splat::methods::STATE, None)), after: None })
         }
+        methods::ZONE_STATE => {
+            let client = client(cx)?;
+            let request: oxide_protocol::zones::StateParams = serde_json::from_value(params.clone()).context("position must be [x, y, z]")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::zones::methods::STATE, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
+        }
+        methods::ZONE_ADD_OVERRIDE | methods::ZONE_REMOVE_OVERRIDE => {
+            let client = client(cx)?;
+            let mut request: oxide_protocol::zones::OverrideParams = serde_json::from_value(params.clone()).context("entity and field required")?;
+            request.remove = method == methods::ZONE_REMOVE_OVERRIDE;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::zones::methods::OVERRIDE, Some(serde_json::to_value(request)?))),
+                // The game made the change: the history remembers it.
+                after: Some(Box::new(|value, cx| {
+                    if let Ok(result) = serde_json::from_value::<oxide_protocol::zones::OverrideResult>(value.clone())
+                        && let Some(edit) = result.edit
+                    {
+                        Session::global(cx).update(cx, |session, cx| {
+                            session.record_component_edit(edit);
+                            session.refresh_details(cx);
+                            cx.notify();
+                        });
+                    }
+                })),
+            })
+        }
+        methods::SPLINE_GET => {
+            let client = client(cx)?;
+            let request: oxide_protocol::spline::SplineParams = serde_json::from_value(params.clone()).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::spline::methods::GET, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
+        }
+        methods::SPLINE_EDIT => {
+            let client = client(cx)?;
+            let request: oxide_protocol::spline::EditParams =
+                serde_json::from_value(params.clone()).context("entity and change (set_point, insert_point, remove_point, set_closed, select_point) required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::spline::methods::EDIT, Some(serde_json::to_value(request)?))),
+                // The game made the change: the history remembers it.
+                after: Some(Box::new(|value, cx| {
+                    if let Ok(result) = serde_json::from_value::<oxide_protocol::spline::EditResult>(value.clone())
+                        && let Some(edit) = result.edit
+                    {
+                        Session::global(cx).update(cx, |session, cx| {
+                            session.record_component_edit(edit);
+                            session.refresh_details(cx);
+                            cx.notify();
+                        });
+                    }
+                })),
+            })
+        }
         methods::RENDER_BAKE_PROBE => {
             let client = client(cx)?;
             let entity = params.get("entity").and_then(Value::as_u64).context("entity required")?;
