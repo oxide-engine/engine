@@ -22,6 +22,8 @@ mod recover;
 pub mod primitives;
 pub mod profiler;
 #[cfg(feature = "render")]
+mod gltf_lights;
+#[cfg(feature = "render")]
 pub mod material;
 #[cfg(feature = "render")]
 pub mod render;

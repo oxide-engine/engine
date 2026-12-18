@@ -305,7 +305,7 @@ impl Plugin for RenderGluePlugin {
             }
         }
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
-            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin))
+            .add_plugins((crate::studio::plugin, crate::thumbnails::plugin, crate::model_preview::plugin, crate::splat::plugin, crate::gltf_lights::plugin))
             .add_systems(
                 PostUpdate,
                 (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera, outline_selection),
