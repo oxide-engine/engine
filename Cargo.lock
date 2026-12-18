@@ -8446,6 +8446,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_weather_core"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+]
+
+[[package]]
 name = "oxide_zones"
 version = "0.1.0"
 dependencies = [
