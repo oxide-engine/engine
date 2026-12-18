@@ -699,7 +699,9 @@ pub mod methods {
     /// asset of the Content Browser on the graph at `x, y` (graph units): a
     /// texture becomes a Texture Sample, a material function a call → `{ node }`.
     pub const MATERIAL_DROP_ASSET: &str = "material.drop_asset";
-    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"? }`.
+    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"?,
+    /// "max_wpo_displacement"?, "displacement_magnitude"?, "displacement_center"?,
+    /// "tessellation_edge"? }`: the settings of the Material Output.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
     /// `{ "path", "mesh"?, "unlit"?, "yaw"?, "pitch"?, "distance"?, "reset"?, "node_previews"? }`:
     /// the preview view (material or instance) and the previews in the nodes;
@@ -865,10 +867,12 @@ pub mod methods {
     ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
     ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null,
     ///   "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null,
-    ///   "ignore_vertex_colors"?: bool | null }`: import settings of the asset
-    /// (in the asset registry, `Content/.oxassets`), then reimport. The pivot
-    /// settings move the origin of a model; `virtual_geometry` draws it with
-    /// Facet, and the other two are for foliage from Fab.
+    ///   "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null }`:
+    /// import settings of the asset (in the asset registry, `Content/.oxassets`),
+    /// then reimport. The pivot settings move the origin of a model;
+    /// `virtual_geometry` draws it with Facet, the next two are for foliage
+    /// from Fab, and `facet_tessellation` subdivides its clusters until no edge
+    /// is longer than that, for the Displacement of graph materials.
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
     /// a folder named after it next to it; the file itself stays. Answers
@@ -1166,7 +1170,7 @@ pub mod methods {
         (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
         (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string, "x"?, "y"? }"#),
         (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
-        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number }"#),
+        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off) }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),
@@ -1225,7 +1229,7 @@ pub mod methods {
         (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
         (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),

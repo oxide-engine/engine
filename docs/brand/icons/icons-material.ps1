@@ -1,4 +1,5 @@
-# The icons of the material graph nodes (Smooth Ramp, procedural textures).
+# The icons of the material graph nodes (Smooth Ramp, procedural textures,
+# Parallax Occlusion) and of the subdivision for Displacement (Tessellation).
 # Same style as build.ps1: filled, rounded shapes, one colour.
 function Icon-smooth-ramp {
     # A gradient bar drawn as steps that grow, with two stop markers below.
@@ -60,4 +61,20 @@ function Icon-grunge-texture {
     foreach ($h in $holes) { $t = Minus @($t, $h) }
 }
 
-$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture'
+function Icon-parallax-occlusion {
+    # A ray from the eye that stops on the side of the tallest block of a
+    # stepped relief: the view marched through the heights.
+    Unite (Shapes @(
+            (Box 6 42 52 16 3), (Box 6 32 12 12 2), (Box 22 36 12 8 2), (Box 40 22 18 22 2),
+            (Strip 8 6 30 23.5 4), (Path 'M37 28.5 L27.4 27.8 L33.6 19.7 Z')
+        )) | Out-Null
+}
+function Icon-tessellation {
+    # A triangle cut into four by its midlines: a mesh made denser.
+    $tri = Shapes @((Path 'M32 6 L59 55 L5 55 Z'))
+    $cuts = Shapes @((Strip 15 30.5 49 30.5 3.5), (Strip 18.5 30.5 32 55 3.5), (Strip 45.5 30.5 32 55 3.5))
+    $t = $tri[0]
+    foreach ($c in $cuts) { $t = Minus @($t, $c) }
+}
+
+$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture', 'parallax-occlusion', 'tessellation'

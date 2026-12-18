@@ -260,6 +260,12 @@ pub struct GltfSettings {
     /// masks) and not a tint. It applies to the primitives drawn by Facet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignore_vertex_colors: Option<bool>,
+    /// With `virtual_geometry`: the primitives are subdivided before they
+    /// become clusters, until no edge is longer than this many metres, so that
+    /// the Displacement of a graph material has vertices to move (as Nanite
+    /// Tessellation does, but once, at import).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet_tessellation: Option<f32>,
     /// Where the origin of the model goes; `file` (the default) leaves it
     /// where the file has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +283,7 @@ impl GltfSettings {
             && self.virtual_geometry.is_none()
             && self.alpha_blend_as_mask.is_none()
             && self.ignore_vertex_colors.is_none()
+            && self.facet_tessellation.is_none()
             && self.pivot.is_none()
             && self.pivot_offset.is_none()
     }

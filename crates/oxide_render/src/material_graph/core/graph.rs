@@ -90,6 +90,24 @@ pub struct MaterialSettings {
     /// By how much, in metres, the World Position Offset can move the vertices:
     /// the virtual geometry widens the cluster bounds by that much in culling.
     pub max_wpo_displacement: f32,
+    /// Displacement: how far, in metres, a height of 1 moves the surface along
+    /// its normal (negative heights go inwards).
+    pub displacement_magnitude: f32,
+    /// Displacement: the height (0..1) that stays where the mesh is. 0 raises
+    /// everything out of the surface, 1 digs everything in.
+    pub displacement_center: f32,
+    /// Displacement: meshes drawn without Facet are subdivided until no edge is
+    /// longer than this, in metres of the mesh, so the height has vertices to
+    /// move. 0 keeps the mesh as it is.
+    pub tessellation_edge: f32,
+}
+
+impl MaterialSettings {
+    /// How far Displacement can move a vertex from the mesh, in metres.
+    pub fn displacement_reach(&self) -> f32 {
+        let center = self.displacement_center.clamp(0.0, 1.0);
+        self.displacement_magnitude.abs() * center.max(1.0 - center)
+    }
 }
 
 impl Default for MaterialSettings {
@@ -100,6 +118,9 @@ impl Default for MaterialSettings {
             two_sided: false,
             opacity_mask_threshold: 0.333,
             max_wpo_displacement: 0.5,
+            displacement_magnitude: 0.1,
+            displacement_center: 0.5,
+            tessellation_edge: 0.05,
         }
     }
 }
