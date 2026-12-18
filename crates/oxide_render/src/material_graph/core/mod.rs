@@ -34,4 +34,4 @@ pub use graph::{
 };
 pub use instance::{InstanceError, MaterialInstance, ResolvedMaterial};
 pub use nodes::{NodeDef, PinDef, PinDefault, PinKind, PropDef, PropKind};
-pub use types::{Conversion, PinType, Value, conversion, convert_expr};
+pub use types::{Conversion, PinType, RampStop, Value, conversion, convert_expr};

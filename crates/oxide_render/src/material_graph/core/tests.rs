@@ -1036,3 +1036,125 @@ fn a_texture_straight_into_normal_is_a_warning() {
     use super::usage::{TextureUse, texture_usage};
     assert_eq!(texture_usage(&graph).paths.get("tex/normal.png"), Some(&TextureUse::Normal));
 }
+
+// ----- Smooth Ramp and procedural textures ----------------------------------
+
+#[test]
+fn a_ramp_is_found_as_smooth_step_and_its_stops_are_live_values() {
+    let def = nodes::find("smooth_ramp").expect("in the library");
+    assert_eq!(def.title, "Smooth Ramp");
+    assert!(def.keywords.contains("smoothstep") && def.keywords.contains("smooth step"));
+    assert!(nodes::find("smoothstep").is_none(), "Smooth Ramp replaces Smooth Step");
+
+    let live = CompileOptions { live_values: true, ..Default::default() };
+    let build = |stops: Vec<RampStop>, mode: &str| {
+        let mut graph = MaterialGraph::new_material();
+        let out = output_id(&graph);
+        let ramp = graph.add_node("smooth_ramp", [0.0, 0.0]);
+        graph.set_prop(ramp, "stops", Value::Ramp(stops));
+        graph.set_prop(ramp, "interpolation", Value::Text(mode.into()));
+        graph.link(ramp, "color", out, "base_color");
+        graph.link(ramp, "gray", out, "roughness");
+        compile(&graph, &NoFunctions, &live).expect("compiles")
+    };
+    let a = build(vec![RampStop::new(0.0, [0.0; 4]), RampStop::new(1.0, [1.0; 4])], "Ease");
+    // Moved and recoloured stops (even past each other): the same shader.
+    let b = build(vec![RampStop::new(0.8, [1.0, 0.0, 0.0, 1.0]), RampStop::new(0.3, [0.0, 0.0, 1.0, 1.0])], "Ease");
+    assert_eq!(a.hash, b.hash);
+    assert_ne!(instance::uniform_values(&a, &BTreeMap::new()), instance::uniform_values(&b, &BTreeMap::new()));
+    // Another mode or another stop count is another shader.
+    assert_ne!(a.hash, build(vec![RampStop::new(0.0, [0.0; 4]), RampStop::new(1.0, [1.0; 4])], "Constant").hash);
+    let three = build(vec![RampStop::new(0.0, [0.0; 4]), RampStop::new(0.5, [1.0, 0.0, 0.0, 1.0]), RampStop::new(1.0, [1.0; 4])], "Linear");
+    assert_ne!(a.hash, three.hash);
+    for compiled in [&a, &b, &three] {
+        naga_check(&compiled.validation_wgsl());
+    }
+
+    // The CPU ramp of the editor: Ease between two stops is Smooth Step.
+    let stops = [RampStop::new(0.42, [0.0, 0.0, 0.0, 1.0]), RampStop::new(0.72, [1.0; 4])];
+    for t in [0.0, 0.5, 0.6, 1.0] {
+        let x = ((t - 0.42) / 0.3f32).clamp(0.0, 1.0);
+        assert!((ramp_color(&stops, "Ease", t)[0] - x * x * (3.0 - 2.0 * x)).abs() < 1e-5);
+    }
+    assert_eq!(ramp_color(&stops, "Constant", 0.6)[0], 0.0);
+    assert_eq!(ramp_color(&stops, "Constant", 0.75)[0], 1.0);
+    assert!((ramp_color(&stops, "Linear", 0.57)[0] - 0.5).abs() < 1e-5);
+}
+
+#[test]
+fn a_procedural_texture_plugs_into_a_texture_sample() {
+    for kind in ["noise_texture", "voronoi_texture", "brick_texture", "checker_texture", "stripes_texture", "grunge_texture"] {
+        let mut graph = MaterialGraph::new_material();
+        let out = output_id(&graph);
+        let generator = graph.add_node(kind, [0.0, 0.0]);
+        let sample = graph.add_node("texture_sample", [0.0, 0.0]);
+        let panner = graph.add_node("panner", [0.0, 0.0]);
+        graph.link(generator, nodes::PROCEDURAL_TEXTURE_PIN, sample, "texture");
+        graph.link(panner, "uv", sample, "uv");
+        graph.link(sample, "rgb", out, "base_color");
+        assert!(errors(&graph).is_empty(), "{kind}: {:?}", errors(&graph));
+        let compiled = compile_ok(&graph);
+        // No texture binding: the pattern is computed at the sample's UVs.
+        assert!(compiled.textures.is_empty(), "{kind}");
+        assert!(!compiled.body.contains("textureSample("), "{kind}");
+        assert!(compiled.body.contains("oxmat_proc_domain"), "{kind}");
+        naga_check(&compiled.validation_wgsl());
+        // Editing its numbers does not change the shader in the editor.
+        let live = CompileOptions { live_values: true, ..Default::default() };
+        let before = compile(&graph, &NoFunctions, &live).unwrap().hash;
+        graph.set_input(generator, "scale", Value::Float(13.0));
+        assert_eq!(before, compile(&graph, &NoFunctions, &live).unwrap().hash, "{kind}");
+    }
+    // Triplanar needs an asset.
+    let mut graph = MaterialGraph::new_material();
+    let noise = graph.add_node("noise_texture", [0.0, 0.0]);
+    let triplanar = graph.add_node("triplanar", [0.0, 0.0]);
+    graph.link(noise, nodes::PROCEDURAL_TEXTURE_PIN, triplanar, "texture");
+    assert!(errors(&graph).iter().any(|(node, message)| *node == Some(triplanar) && message.contains("World Position")));
+}
+
+#[test]
+fn procedural_textures_take_a_3d_point_too() {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let position = graph.add_node("world_position", [0.0, 0.0]);
+    let noise = graph.add_node("noise_texture", [0.0, 0.0]);
+    graph.set_prop(noise, "noise", Value::Text("Simplex".into()));
+    graph.link(position, "out", noise, "uv");
+    graph.link(noise, "color", out, "base_color");
+    graph.link(noise, "value", out, "roughness");
+    let compiled = compile_ok(&graph);
+    assert!(compiled.body.contains("oxmat_simplex3"));
+    naga_check(&compiled.validation_wgsl());
+}
+
+#[test]
+fn writing_or_resetting_a_value_in_the_editor_does_not_change_the_shader() {
+    let live = CompileOptions { live_values: true, ..Default::default() };
+    let hash = |graph: &MaterialGraph| compile(graph, &NoFunctions, &live).unwrap().hash;
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let multiply = graph.add_node("multiply", [0.0, 0.0]);
+    graph.link(multiply, "out", out, "roughness");
+    let before = hash(&graph);
+    // An unconnected input written the first time, then reset to its default.
+    graph.set_input(multiply, "b", Value::Float(0.25));
+    assert_eq!(before, hash(&graph));
+    graph.node_mut(multiply).unwrap().inputs.remove("b");
+    assert_eq!(before, hash(&graph));
+    // A pin of the Material Output written the first time.
+    graph.set_input(out, "metallic", Value::Float(1.0));
+    graph.set_input(out, "base_color", Value::Vec3([0.2, 0.4, 0.9]));
+    graph.set_input(out, "emissive", Value::Vec3([1.0, 0.0, 0.0]));
+    assert_eq!(before, hash(&graph));
+    // Outside the editor the values stay in the code.
+    let baked = compile_ok(&graph);
+    assert!(baked.params.iter().all(|slot| !slot.name.starts_with(super::codegen::INTERNAL_PREFIX)));
+    assert!(baked.body.contains("vec3<f32>(0.2, 0.4, 0.9)") || baked.body.contains("0.4"));
+}
+
+#[test]
+fn the_uniform_has_room_for_every_slot() {
+    let header = super::codegen::layer_types();
+    assert!(header.contains(&format!("array<vec4<f32>, {}>", super::codegen::MAX_PARAMS)), "{header}");
+}

@@ -121,6 +121,8 @@ pub enum Decoration {
     Row { row: usize, label: SharedString, value: SharedString, color: u32 },
     /// A bar at the bottom of the node: a live value.
     Meter { fraction: f32, label: SharedString, color: u32 },
+    /// A horizontal gradient through colours evenly spaced (a colour ramp).
+    Gradient { origin: Point, size: Point, colors: Vec<Hsla> },
 }
 
 #[derive(Clone, Default)]
@@ -647,6 +649,17 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
                             )
                         }),
                 ),
+                Decoration::Gradient { origin, size: extent2, colors } => element.child(
+                    gradient_bar(colors)
+                        .absolute()
+                        .left(px(origin[0] * zoom))
+                        .top(px(origin[1] * zoom))
+                        .w(px(extent2[0] * zoom))
+                        .h(px(extent2[1] * zoom))
+                        .rounded(px(3. * zoom))
+                        .border_1()
+                        .border_color(rgb(0x151515)),
+                ),
                 Decoration::Image { side, image } => {
                     let side_px = side * zoom;
                     let picture: AnyElement = match image {
@@ -813,6 +826,10 @@ pub struct MenuItem {
     pub category: SharedString,
     pub color: u32,
     pub description: SharedString,
+    /// Drawn instead of the category dot (an icon of `crate::icons`).
+    pub icon: Option<&'static str>,
+    /// A shortcut shown at the right of the entry ("S + Click").
+    pub shortcut: Option<SharedString>,
 }
 
 /// Where and how the search is drawn.
@@ -861,9 +878,14 @@ pub fn search_menu<V: 'static>(
                 .cursor_pointer()
                 .when(index == selected, |row| row.bg(rgb(ui::SELECTED)).text_color(rgb(0xffffff)))
                 .when(index != selected, |row| row.hover(|row| row.bg(rgb(ui::ROW_HOVER))))
-                .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(item.color)))
+                .child(match item.icon {
+                    Some(icon) => crate::icons::icon(icon, item.color, 12.).into_any_element(),
+                    None => div().w(px(8.)).h(px(8.)).mx(px(2.)).flex_none().rounded_full().bg(rgb(item.color)).into_any_element(),
+                })
                 .child(div().flex_none().child(tr_dyn(&item.title)))
                 .when(menu.searching, |row| row.child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x7a7a7a)).child(tr_dyn(&item.category))))
+                .when(!menu.searching, |row| row.child(div().flex_1()))
+                .children(item.shortcut.clone().map(key_badge))
                 .on_click(cx.listener(move |this, _, window, cx| pick(this, index, window, cx))),
         );
     }
@@ -896,6 +918,27 @@ pub fn search_menu<V: 'static>(
         .child(list)
         .children(description.filter(|d| !d.is_empty()).map(|text| div().px_2().py_1().border_t_1().border_color(rgb(0x3a3a3a)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr_dyn(&text))))
         .into_any_element()
+}
+
+/// A gradient through `colors`, evenly spaced from left to right: one linear
+/// piece between each two of them.
+pub fn gradient_bar(colors: &[Hsla]) -> gpui::Div {
+    let mut bar = div().flex().overflow_hidden();
+    match colors {
+        [] => {}
+        [only] => bar = bar.bg(*only),
+        _ => {
+            for pair in colors.windows(2) {
+                bar = bar.child(div().flex_1().h_full().bg(gpui::linear_gradient(90., gpui::linear_color_stop(pair[0], 0.), gpui::linear_color_stop(pair[1], 1.))));
+            }
+        }
+    }
+    bar
+}
+
+/// A shortcut drawn as a key cap ("S + Click").
+pub fn key_badge(text: SharedString) -> impl IntoElement {
+    div().flex_none().px(px(4.)).rounded(px(3.)).border_1().border_color(rgb(0x4a4a4a)).bg(rgb(0x1e1e1e)).text_color(rgb(0x9a9a9a)).text_size(px(10.)).child(text)
 }
 
 /// Words of the query all found in `haystack` (case ignored).

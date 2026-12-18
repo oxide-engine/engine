@@ -6,7 +6,7 @@
 //! of the node); the others a function ([`CustomEmit`]).
 
 use super::codegen::{NodeCtx, Out, R, Stage};
-use super::types::{PinType, Value};
+use super::types::{self, PinType, Value};
 use std::sync::LazyLock;
 
 pub const MATERIAL_OUTPUT: &str = "material_output";
@@ -71,6 +71,8 @@ pub enum PropKind {
     Texture,
     /// Path of a material function (`.oxmatfn`).
     Function,
+    /// The colour stops of a ramp ([`Value::Ramp`]).
+    Ramp,
 }
 
 #[derive(Clone, Debug)]
@@ -109,7 +111,11 @@ pub struct NodeDef {
 
 /// The categories, in the order of the editor menu.
 pub const CATEGORIES: &[&str] =
-    &["Constants", "Parameters", "Math", "Vector", "Coordinates", "Texture", "Time", "Noise", "Surface", "Logic", "Functions", "Utility"];
+    &["Constants", "Parameters", "Math", "Vector", "Coordinates", "Texture", "Procedural", "Time", "Noise", "Surface", "Logic", "Functions", "Utility"];
+
+/// The output of the procedural textures that plugs into the Texture pin of a
+/// Texture Sample or a Normal Map: the pattern is computed at their UVs.
+pub const PROCEDURAL_TEXTURE_PIN: &str = "texture";
 
 pub fn all() -> &'static [NodeDef] {
     &LIBRARY
@@ -193,6 +199,7 @@ impl NodeDef {
         let kind = match &default {
             Value::Text(_) => PropKind::Text,
             Value::Texture(_) => PropKind::Texture,
+            Value::Ramp(_) => PropKind::Ramp,
             _ => PropKind::Value,
         };
         self.props.push(PropDef { name, label, default, kind, choices: &[] });
@@ -247,6 +254,23 @@ fn unary(kind: &'static str, title: &'static str, description: &'static str, exp
 /// Node with two inputs and one output of the same dynamic type.
 fn binary(kind: &'static str, title: &'static str, description: &'static str, b_default: f32, expr: &'static str) -> NodeDef {
     node(kind, title, "Math", description).i("a", D, f(0.0)).i("b", D, f(b_default)).o("out", D, expr)
+}
+
+/// A procedural texture: the position (UVs, or a 3D point such as World
+/// Position) and the scale first; the outputs Color, Value and the Texture to
+/// plug into a Texture Sample. Each one adds its own inputs after these.
+fn procedural(kind: &'static str, title: &'static str, description: &'static str) -> NodeDef {
+    node(kind, title, "Procedural", description)
+        .i("uv", D, PinDefault::Uv0)
+        .i("scale", F, f(5.0))
+        .o("color", COL, "")
+        .o("value", F, "")
+        .custom(emit_procedural)
+}
+
+/// `true` for the procedural textures.
+pub fn is_procedural(kind: &str) -> bool {
+    find(kind).is_some_and(|def| def.category == "Procedural")
 }
 
 const WRAP_CHOICES: &[&str] = &["Repeat", "Clamp"];
@@ -401,11 +425,15 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
         binary("max", "Max", "The larger of A and B.", 0.0, "max({a}, {b})"),
         binary("modulo", "Modulo", "The remainder of A ÷ B (always positive for a positive B).", 1.0, "({a} - {b} * floor({a} / {b}))").kw("fmod mod %"),
         node("step", "Step", "Math", "0 below Edge, 1 from Edge up.").i("edge", D, f(0.5)).i("value", D, f(0.0)).o("out", D, "step({edge}, {value})"),
-        node("smoothstep", "Smooth Step", "Math", "A smooth 0..1 ramp between Min and Max.")
-            .i("min", D, f(0.0))
-            .i("max", D, f(1.0))
-            .i("value", D, f(0.0))
-            .o("out", D, "smoothstep({min}, {max}, {value})"),
+        node("smooth_ramp", "Smooth Ramp", "Math", "A colour ramp, as in Blender: Value (0..1) picks a colour along the gradient. Add, move, colour and delete the stops in Details; Ease between two stops is Smooth Step.")
+            .p("stops", "Ramp", Value::Ramp(types::default_ramp()))
+            .choice("interpolation", "Interpolation", types::RAMP_MODES)
+            .i("value", F, f(0.5))
+            .o("color", COL, "")
+            .o("alpha", F, "")
+            .o("gray", F, "")
+            .custom(emit_smooth_ramp)
+            .kw("smoothstep smooth step color colour ramp gradient map curve remap"),
         node("remap", "Remap", "Math", "Maps Value from one range to another.")
             .i("value", D, f(0.0))
             .i("in_min", D, f(0.0))
@@ -609,6 +637,58 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .helpers(&["parallax"])
             .frag()
             .kw("bump offset height"),
+        // ----- Procedural textures ---------------------------------------
+        procedural("noise_texture", "Noise Texture", "Fractal noise computed in the shader, no texture asset needed: Perlin, Simplex or Value, with Detail octaves. Plug Texture into a Texture Sample or use Color and Value directly.")
+            .choice("noise", "Noise", &["Perlin", "Simplex", "Value"])
+            .i("detail", F, f(4.0))
+            .i("roughness", F, f(0.5))
+            .i("lacunarity", F, f(2.0))
+            .i("distortion", F, f(0.0))
+            .i("seed", F, f(0.0))
+            .i("color_a", COL, PinDefault::Value(Value::Color([0.0, 0.0, 0.0, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([1.0, 1.0, 1.0, 1.0])))
+            .kw("perlin simplex value fbm fractal clouds random generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
+        procedural("voronoi_texture", "Voronoi Texture", "Cells computed in the shader: distance to the nearest point, distance to the cell edges, or a random value per cell.")
+            .choice("feature", "Feature", &["Distance", "Edges", "Cells"])
+            .i("randomness", F, f(1.0))
+            .i("distortion", F, f(0.0))
+            .i("seed", F, f(0.0))
+            .i("color_a", COL, PinDefault::Value(Value::Color([0.0, 0.0, 0.0, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([1.0, 1.0, 1.0, 1.0])))
+            .o("cell", F, "")
+            .kw("worley cellular cells crackle stone tiles generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
+        procedural("brick_texture", "Brick Texture", "Rows of bricks with mortar, each brick a slightly different colour. Value is 1 on the bricks and 0 in the mortar.")
+            .i("mortar", F, f(0.03))
+            .i("smoothness", F, f(0.01))
+            .i("offset", F, f(0.5))
+            .i("height", F, f(0.5))
+            .i("seed", F, f(0.0))
+            .i("color_a", COL, PinDefault::Value(Value::Color([0.42, 0.12, 0.06, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([0.25, 0.07, 0.04, 1.0])))
+            .i("mortar_color", COL, PinDefault::Value(Value::Color([0.55, 0.53, 0.5, 1.0])))
+            .o("cell", F, "")
+            .kw("bricks wall tiles pattern generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
+        procedural("checker_texture", "Checker Texture", "A checkerboard of Color A and Color B.")
+            .i("color_a", COL, PinDefault::Value(Value::Color([0.0, 0.0, 0.0, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([1.0, 1.0, 1.0, 1.0])))
+            .kw("checkerboard chess squares grid pattern generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
+        procedural("stripes_texture", "Stripes Texture", "Parallel stripes: Width is how much of each period is Color B, Softness blurs their edges, Distortion makes them wavy.")
+            .i("angle", F, f(0.0))
+            .i("width", F, f(0.5))
+            .i("softness", F, f(0.05))
+            .i("distortion", F, f(0.0))
+            .i("color_a", COL, PinDefault::Value(Value::Color([0.0, 0.0, 0.0, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([1.0, 1.0, 1.0, 1.0])))
+            .kw("lines wave bands pattern generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
+        procedural("grunge_texture", "Grunge Texture", "Dirt for weathering: stains, specks and scratches. Value is how dirty each point is; Coverage is how much is dirty.")
+            .i("coverage", F, f(0.4))
+            .i("sharpness", F, f(0.5))
+            .i("detail", F, f(5.0))
+            .i("scratches", F, f(0.3))
+            .i("seed", F, f(0.0))
+            .i("color_a", COL, PinDefault::Value(Value::Color([1.0, 1.0, 1.0, 1.0])))
+            .i("color_b", COL, PinDefault::Value(Value::Color([0.18, 0.15, 0.12, 1.0])))
+            .kw("dirt grime stains scratches weathering wear mask generator procedural").o(PROCEDURAL_TEXTURE_PIN, TEX, ""),
         // ----- Time -------------------------------------------------------
         node("time", "Time", "Time", "Seconds since the game started, times Scale.").i("scale", F, f(1.0)).o("out", F, "(in.time * {scale})").kw("seconds clock"),
         node("sine_time", "Sine Time", "Time", "A 0..1 wave over time: Speed in cycles per second.")
@@ -950,6 +1030,11 @@ fn node_sampler(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
 
 fn sample(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
     let texture = node_texture(ctx)?;
+    // A procedural texture: computed here, at these UVs if they are connected.
+    if super::codegen::procedural_node(&texture).is_some() {
+        let uv = if ctx.is_connected("uv") { Some(ctx.input_as("uv", PinType::Vec2)?) } else { None };
+        return ctx.procedural_at(&texture, uv);
+    }
     let sampler = node_sampler(ctx)?;
     let uv = ctx.input_as("uv", PinType::Vec2)?;
     // There are no derivatives in the vertex: mip 0 is read.
@@ -981,6 +1066,9 @@ fn emit_normal_map(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 
 fn emit_triplanar(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let texture = node_texture(ctx)?;
+    if super::codegen::procedural_node(&texture).is_some() {
+        return ctx.error("Triplanar projects a texture asset: connect World Position to the procedural texture's UV input instead");
+    }
     let position = ctx.input_as("position", PinType::Vec3)?;
     let normal = ctx.input_as("normal", PinType::Vec3)?;
     let scale = ctx.input_as("scale", PinType::Float)?;
@@ -1000,6 +1088,9 @@ fn emit_triplanar(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 
 fn emit_triplanar_normal(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let texture = node_texture(ctx)?;
+    if super::codegen::procedural_node(&texture).is_some() {
+        return ctx.error("Triplanar projects a texture asset: connect World Position to the procedural texture's UV input instead");
+    }
     let position = ctx.input_as("position", PinType::Vec3)?;
     let normal = ctx.input_as("normal", PinType::Vec3)?;
     let scale = ctx.input_as("scale", PinType::Float)?;
@@ -1039,4 +1130,133 @@ fn emit_noise(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
         }
         _ => vec![out("out", format!("oxmat_{kind}({p})"), PinType::Float)],
     })
+}
+
+/// The ramp in code: the colour of the first stop, then each next stop mixed in
+/// by how far Value has gone towards it. Positions and colours are values (live
+/// in the editor): moving or recolouring a stop does not change the shader.
+fn emit_smooth_ramp(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let value = ctx.input_as("value", PinType::Float)?;
+    let stops = match ctx.prop("stops") {
+        Value::Ramp(stops) => types::sorted_stops(&stops),
+        _ => types::default_ramp(),
+    };
+    let mode = ctx.prop_text("interpolation");
+    let t = ctx.bind(PinType::Float, &format!("saturate({value})"));
+    let first = ctx.value("stop0.color", &Value::Color(stops[0].color));
+    let mut color = ctx.bind(PinType::Color, &first);
+    for index in 1..stops.len() {
+        let from = ctx.value(&format!("stop{}.position", index - 1), &Value::Float(stops[index - 1].position));
+        let to = ctx.value(&format!("stop{index}.position"), &Value::Float(stops[index].position));
+        let next = ctx.value(&format!("stop{index}.color"), &Value::Color(stops[index].color));
+        let along = format!("saturate(({t} - {from}) / max({to} - {from}, 0.00001))");
+        let weight = match mode.as_str() {
+            "Constant" => format!("step({to}, {t})"),
+            "Linear" => along,
+            _ => format!("smoothstep(f32(0.0), f32(1.0), {along})"),
+        };
+        color = ctx.bind(PinType::Color, &format!("mix({color}, {next}, {weight})"));
+    }
+    Ok(vec![
+        out("color", color.clone(), PinType::Color),
+        out("alpha", format!("{color}.a"), PinType::Float),
+        out("gray", format!("dot({color}.rgb, vec3<f32>(0.2126, 0.7152, 0.0722))"), PinType::Float),
+    ])
+}
+
+/// A procedural texture. Its point is the `uv` input (2D or 3D), or the UVs of
+/// the Texture Sample its Texture output is plugged into; every number is a
+/// pin, so changing it does not change the shader.
+fn emit_procedural(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let kind = ctx.def().kind;
+    let (position, ty) = ctx.input_numeric("uv")?;
+    let p3 = match ty.components().unwrap_or(1) {
+        1 => format!("vec3<f32>({position})"),
+        2 => format!("vec3<f32>({position}, 0.0)"),
+        3 => position,
+        _ => format!("({position}).xyz"),
+    };
+    let scale = ctx.input_as("scale", PinType::Float)?;
+    let seed = if ctx.has_input("seed") { ctx.input_as("seed", PinType::Float)? } else { "f32(0.0)".to_owned() };
+    ctx.helper("procedural");
+    // The patterns keep their layout with the seed (it varies only their colours).
+    let random_domain = matches!(kind, "noise_texture" | "voronoi_texture" | "grunge_texture");
+    let p = ctx.bind(PinType::Vec3, &format!("oxmat_proc_domain({p3}, {scale}, {})", if random_domain { seed.as_str() } else { "f32(0.0)" }));
+    let mut cell = None;
+    let mut brick = None;
+    let value = match kind {
+        "noise_texture" => {
+            let noise = match ctx.prop_text("noise").as_str() {
+                "Simplex" => 1,
+                "Value" => 2,
+                _ => 0,
+            };
+            let detail = ctx.input_as("detail", PinType::Float)?;
+            let roughness = ctx.input_as("roughness", PinType::Float)?;
+            let lacunarity = ctx.input_as("lacunarity", PinType::Float)?;
+            let distortion = ctx.input_as("distortion", PinType::Float)?;
+            ctx.helper("proc_noise");
+            format!("oxmat_proc_noise({p}, {noise}, {detail}, {roughness}, {lacunarity}, {distortion})")
+        }
+        "voronoi_texture" => {
+            let randomness = ctx.input_as("randomness", PinType::Float)?;
+            let distortion = ctx.input_as("distortion", PinType::Float)?;
+            ctx.helper("proc_voronoi");
+            let result = ctx.bind(PinType::Vec3, &format!("oxmat_proc_voronoi({p}, {randomness}, {distortion})"));
+            cell = Some(format!("{result}.z"));
+            match ctx.prop_text("feature").as_str() {
+                "Edges" => format!("saturate({result}.y - {result}.x)"),
+                "Cells" => format!("{result}.z"),
+                _ => format!("saturate({result}.x)"),
+            }
+        }
+        "brick_texture" => {
+            let mortar = ctx.input_as("mortar", PinType::Float)?;
+            let smoothness = ctx.input_as("smoothness", PinType::Float)?;
+            let offset = ctx.input_as("offset", PinType::Float)?;
+            let height = ctx.input_as("height", PinType::Float)?;
+            let mortar_color = ctx.input_as("mortar_color", PinType::Color)?;
+            ctx.helper("proc_bricks");
+            let result = ctx.bind(PinType::Vec2, &format!("oxmat_proc_bricks({p}.xy, {mortar}, {smoothness}, {offset}, {height}, {seed})"));
+            cell = Some(format!("{result}.y"));
+            brick = Some((result.clone(), mortar_color));
+            format!("{result}.x")
+        }
+        "checker_texture" => {
+            ctx.helper("proc_checker");
+            format!("oxmat_proc_checker({p})")
+        }
+        "stripes_texture" => {
+            let angle = ctx.input_as("angle", PinType::Float)?;
+            let width = ctx.input_as("width", PinType::Float)?;
+            let softness = ctx.input_as("softness", PinType::Float)?;
+            let distortion = ctx.input_as("distortion", PinType::Float)?;
+            ctx.helper("proc_stripes");
+            format!("oxmat_proc_stripes({p}, {angle}, {width}, {softness}, {distortion})")
+        }
+        "grunge_texture" => {
+            let coverage = ctx.input_as("coverage", PinType::Float)?;
+            let sharpness = ctx.input_as("sharpness", PinType::Float)?;
+            let detail = ctx.input_as("detail", PinType::Float)?;
+            let scratches = ctx.input_as("scratches", PinType::Float)?;
+            ctx.helper("proc_grunge");
+            format!("oxmat_proc_grunge({p}, {coverage}, {sharpness}, {detail}, {scratches})")
+        }
+        other => return ctx.error(format!("Unknown procedural texture '{other}'")),
+    };
+    let value = ctx.bind(PinType::Float, &value);
+    let a = ctx.input_as("color_a", PinType::Color)?;
+    let b = ctx.input_as("color_b", PinType::Color)?;
+    let color = match brick {
+        // Each brick between Color A and B by its random value, the mortar around it.
+        Some((result, mortar_color)) => format!("mix({mortar_color}, mix({a}, {b}, {result}.y), {result}.x)"),
+        None => format!("mix({a}, {b}, {value})"),
+    };
+    let color = ctx.bind(PinType::Color, &color);
+    let mut outs = vec![out("color", color, PinType::Color), out("value", value, PinType::Float)];
+    if let Some(cell) = cell {
+        outs.push(out("cell", cell, PinType::Float));
+    }
+    outs.push(out(PROCEDURAL_TEXTURE_PIN, super::codegen::procedural_marker(ctx.node().id), PinType::Texture2d));
+    Ok(outs)
 }

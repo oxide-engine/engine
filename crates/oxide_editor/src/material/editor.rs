@@ -5,7 +5,10 @@
 //! Mouse on the canvas:
 //! - left on a node: selects (Ctrl/Shift adds) and drags;
 //! - left on a pin: pulls a wire; released on a pin it connects it,
-//!   released on empty space it opens the search for compatible nodes;
+//!   released on empty space it opens the search for compatible nodes (from
+//!   an unconnected input, Promote to Parameter comes first, as in Unreal);
+//! - a placement key held and left on empty space: places its node there
+//!   (S a Scalar Parameter, M a Multiply…: see [`super::placement`]);
 //! - left on empty space: selection rectangle;
 //! - right or middle: pans the view; right without dragging: on a node or an
 //!   input pin its context menu (Convert to Parameter, Promote to
@@ -61,6 +64,10 @@ pub enum Target {
     Input { node: NodeId, pin: String, index: usize },
     Note(NodeId),
     CommentTitle(NodeId),
+    /// The position (0..1) of stop `index` of a Smooth Ramp.
+    RampPosition { node: NodeId, index: usize },
+    /// The colour of stop `index` of a Smooth Ramp.
+    RampColor { node: NodeId, index: usize },
     MaskThreshold,
     MaxWpoDisplacement,
     Description,
@@ -82,6 +89,8 @@ pub(super) enum Drag {
     Select { start: layout::Point, current: layout::Point, add: bool },
     ResizeComment { id: NodeId, start: layout::Point, size: layout::Point },
     Orbit { last: Point<Pixels> },
+    /// A stop of a Smooth Ramp dragged along its gradient in Details.
+    RampStop { node: NodeId, index: usize },
 }
 
 /// What the context menu of the canvas was opened on.
@@ -112,6 +121,8 @@ pub(super) enum MenuEntry {
     Node { def: &'static NodeDef, pin: Option<String> },
     Function { path: String, description: String },
     Comment,
+    /// The wire comes from this unconnected input: a parameter with its value.
+    Promote { node: NodeId, pin: String },
 }
 
 impl MenuEntry {
@@ -120,6 +131,7 @@ impl MenuEntry {
             Self::Node { def, .. } => def.title.to_owned(),
             Self::Function { path, .. } => crate::project::file_name(path).trim_end_matches(".oxmatfn").to_owned(),
             Self::Comment => "Comment".to_owned(),
+            Self::Promote { .. } => "Promote to Parameter".to_owned(),
         }
     }
 
@@ -128,6 +140,24 @@ impl MenuEntry {
             Self::Node { def, .. } => def.category,
             Self::Function { .. } => "Functions",
             Self::Comment => "Utility",
+            Self::Promote { .. } => "Parameters",
+        }
+    }
+
+    /// The placement shortcut of the node, for the lists ("S + Click").
+    pub fn shortcut(&self) -> Option<String> {
+        match self {
+            Self::Node { def, .. } => super::placement::hint(def.kind),
+            _ => None,
+        }
+    }
+
+    pub fn icon(&self) -> Option<&'static str> {
+        match self {
+            Self::Node { def, .. } => super::canvas::node_icon(def.kind),
+            Self::Function { .. } => Some("material-function"),
+            Self::Promote { .. } => Some("promote-parameter"),
+            Self::Comment => None,
         }
     }
 
@@ -142,6 +172,7 @@ impl MenuEntry {
                 }
             }
             Self::Comment => "A titled box that groups the nodes inside it.".to_owned(),
+            Self::Promote { .. } => "A parameter with the pin's value, wired to it: instances can override it and the game can change it.".to_owned(),
         }
     }
 
@@ -153,6 +184,7 @@ impl MenuEntry {
             Self::Node { def, .. } => format!("{} {} {} {}", def.title, def.kind, def.category, def.keywords),
             Self::Function { path, description } => format!("{path} {description} function"),
             Self::Comment => "comment group box".to_owned(),
+            Self::Promote { .. } => "promote to parameter expose".to_owned(),
         }
         .to_lowercase();
         query.to_lowercase().split_whitespace().all(|word| haystack.contains(word))
@@ -191,6 +223,10 @@ pub struct MaterialEditor {
     pub(super) cursor: layout::Point,
     ron: (u64, String),
     window: Option<gpui::WindowId>,
+    /// The selected stop of a Smooth Ramp in Details.
+    pub(super) ramp_selected: Option<(NodeId, usize)>,
+    /// Where the gradient of the ramp is in the window (for clicks and drags).
+    pub(super) ramp_bar: Rc<Cell<Bounds<Pixels>>>,
     _observers: Vec<Subscription>,
 }
 
@@ -236,6 +272,8 @@ impl MaterialEditor {
             cursor: [0., 0.],
             ron: (u64::MAX, String::new()),
             window: None,
+            ramp_selected: None,
+            ramp_bar: Rc::new(Cell::new(Bounds::default())),
             _observers: observers,
         }
     }
@@ -500,6 +538,13 @@ impl MaterialEditor {
         if wire.is_none() || wire.is_some_and(|(_, output)| !output) {
             entries.extend(self.project_functions(cx).into_iter().map(|(path, description)| MenuEntry::Function { path, description }));
         }
+        // From an unconnected input with a value: Promote to Parameter first, as in Unreal.
+        if let Some((pin, false)) = wire {
+            let mut probe = self.doc.graph.clone();
+            if super::promote::promote_input(&mut probe, pin.node, &pin.pin, None).is_ok() {
+                entries.insert(0, MenuEntry::Promote { node: pin.node, pin: pin.pin.clone() });
+            }
+        }
         entries.retain(|entry| entry.matches(query));
         // With a search: titles that start with the text come first.
         if !query.is_empty() {
@@ -570,6 +615,12 @@ impl MaterialEditor {
                 cx.notify();
                 return;
             }
+            MenuEntry::Promote { node, pin } => {
+                // Born where the wire was dropped, already wired.
+                let result = self.doc.promote_input_at(*node, pin, Some(at));
+                self.after_parameter_change(&result, cx);
+                return;
+            }
             MenuEntry::Node { def, pin } => (self.doc.add_node(def.kind, at), pin.clone()),
             MenuEntry::Function { path, .. } => {
                 let node = self.doc.add_function_call(path, at);
@@ -611,8 +662,21 @@ impl MaterialEditor {
             MenuEntry::Function { path, .. } => {
                 self.doc.add_function_call(&path, at);
             }
+            MenuEntry::Promote { node, pin } => {
+                let result = self.doc.promote_input_at(node, &pin, None);
+                self.after_parameter_change(&result, cx);
+            }
         }
         cx.notify();
+    }
+
+    /// A placement shortcut: the node of `kind` with its header under `at`
+    /// (graph units), selected. As holding its key and clicking.
+    pub fn place_node(&mut self, kind: &str, at: layout::Point, cx: &mut Context<Self>) -> NodeId {
+        let pos = [((at[0] - 24.) / SNAP).round() * SNAP, ((at[1] - 12.) / SNAP).round() * SNAP];
+        let node = self.doc.add_node(kind, pos);
+        cx.notify();
+        node
     }
 
     // ----- mouse on the canvas ---------------------------------------------
@@ -683,6 +747,11 @@ impl MaterialEditor {
                 }
             }
             Hit::Empty => {
+                // A placement key held (S, V, M, A…): its node, where the click is.
+                if let Some(kind) = super::placement::held().filter(|_| !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                    self.place_node(kind, p, cx);
+                    return;
+                }
                 if !additive {
                     self.doc.selection.clear();
                 }
@@ -750,6 +819,17 @@ impl MaterialEditor {
                 *last = event.position;
                 self.preview.orbit(dx, dy);
             }
+            Drag::RampStop { node, index } => {
+                let (node, index) = (*node, *index);
+                let position = self.ramp_fraction(event.position.x);
+                self.doc.edit_live(|graph| {
+                    super::ramp::edit_stops(graph, node, |stops| {
+                        if let Some(stop) = stops.get_mut(index) {
+                            stop.position = position;
+                        }
+                    })
+                });
+            }
         }
         cx.notify();
     }
@@ -815,6 +895,13 @@ impl MaterialEditor {
                     _ => {}
                 }
             }
+            Drag::RampStop { .. } => {
+                if event.button != MouseButton::Left {
+                    self.drag = Some(drag);
+                    return;
+                }
+                self.doc.discard_checkpoint_if_unchanged();
+            }
             Drag::Select { .. } | Drag::Orbit { .. } => {}
         }
         cx.notify();
@@ -858,8 +945,8 @@ impl MaterialEditor {
         result
     }
 
-    pub fn promote_input(&mut self, node: NodeId, pin: &str, cx: &mut Context<Self>) -> Result<NodeId, String> {
-        let result = self.doc.promote_input(node, pin);
+    pub fn promote_input(&mut self, node: NodeId, pin: &str, at: Option<layout::Point>, cx: &mut Context<Self>) -> Result<NodeId, String> {
+        let result = self.doc.promote_input_at(node, pin, at);
         self.after_parameter_change(&result, cx);
         result
     }
@@ -924,14 +1011,14 @@ impl MaterialEditor {
                 let (node, pin) = (*node, pin.clone());
                 let connected = self.doc.graph.source_of(node, &pin).is_some();
                 let mut probe = self.doc.graph.clone();
-                let promotable = super::promote::promote_input(&mut probe, node, &pin).is_ok();
+                let promotable = super::promote::promote_input(&mut probe, node, &pin, None).is_ok();
                 let promote = pin.clone();
                 items.push(Some((
                     "promote-parameter",
                     tr("Promote to Parameter"),
                     promotable,
                     Rc::new(move |this, cx| {
-                        let _ = this.promote_input(node, &promote, cx);
+                        let _ = this.promote_input(node, &promote, None, cx);
                     }),
                     Some(if connected { tr("The pin is already connected.") } else { tr("A parameter with the pin's value, wired to it.") }),
                 )));
@@ -1030,6 +1117,11 @@ impl MaterialEditor {
                     this.doc.edit_live(|graph| match &written {
                         Target::Prop { node, name, .. } => graph.set_prop(*node, name, value),
                         Target::Input { node, pin, .. } => graph.set_input(*node, pin, value),
+                        Target::RampColor { node, index } => super::ramp::edit_stops(graph, *node, |stops| {
+                            if let Some(stop) = stops.get_mut(*index) {
+                                stop.color = *rgba;
+                            }
+                        }),
                         _ => {}
                     });
                 }
@@ -1140,7 +1232,7 @@ impl MaterialEditor {
             }))
             .child(
                 ui::icon_button("mat-node-preview", "visualize", Some(tr("Node Preview")), Settings::global(cx).material_node_previews, cx.listener(|this, _, _, cx| this.toggle_node_previews(cx)))
-                    .tooltip(ui::tooltip(tr("Show a preview inside every node"))),
+                    .tooltip(ui::tooltip(SharedString::from(actions::tip(&tr("Show a preview inside every node"), "graph.node_preview", cx)))),
             )
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(0x444444)))
             .when(!self.is_function(), |bar| {
@@ -1285,6 +1377,11 @@ impl MaterialEditor {
                 if node.kind == nodes::FUNCTION_INPUT && prop.name == "default" {
                     let ty = nodes::input_type_of(node.prop_text("type").unwrap_or("Float"));
                     value = value.coerce(ty).unwrap_or_else(|| Value::default_for(ty));
+                }
+                if prop.kind == PropKind::Ramp {
+                    let ramp = self.ramp_editor(&node, window, cx);
+                    body = body.child(Self::row(tr_dyn(prop.label), ramp));
+                    continue;
                 }
                 let (id, name) = (node.id, prop.name.to_owned());
                 let mut options = fields::NumberOptions::default();
@@ -1618,9 +1715,17 @@ impl MaterialEditor {
                         .text_xs()
                         .cursor_pointer()
                         .hover(|row| row.bg(rgb(ui::ROW_HOVER)))
-                        .child(div().w(px(8.)).h(px(8.)).flex_none().rounded_full().bg(rgb(super::canvas::category_color(category))))
+                        .child(match entry.icon() {
+                            Some(icon) => crate::icons::icon(icon, super::canvas::category_color(category), 12.).into_any_element(),
+                            None => div().w(px(8.)).h(px(8.)).mx(px(2.)).flex_none().rounded_full().bg(rgb(super::canvas::category_color(category))).into_any_element(),
+                        })
                         .child(div().flex_none().child(tr_dyn(&entry.title())))
                         .child(div().flex_1().overflow_hidden().whitespace_nowrap().text_color(rgb(0x6a6a6a)).child(tr_dyn(&entry.description())))
+                        .children(entry.shortcut().map(|key| crate::node_canvas::key_badge(SharedString::from(key))))
+                        .tooltip(ui::tooltip(SharedString::from(match entry.shortcut() {
+                            Some(key) => format!("{}\n{}", tr_dyn(&entry.description()), trf("Hold {key} and click the graph to place it", &[("key", &key.trim_end_matches(" + Click"))])),
+                            None => tr_dyn(&entry.description()).to_string(),
+                        })))
                         .on_click(cx.listener(move |this, _, _, cx| this.add_from_palette(picked.clone(), cx))),
                 );
             }
@@ -1771,6 +1876,19 @@ impl FieldHost for MaterialEditor {
                     self.palette_query = text;
                 }
             }
+            Target::RampPosition { node, index } => {
+                if let FieldEdit::Number(x) = edit {
+                    let (node, index) = (*node, *index);
+                    change(&mut self.doc, "Move Stop", &|graph| {
+                        super::ramp::edit_stops(graph, node, |stops| {
+                            if let Some(stop) = stops.get_mut(index) {
+                                stop.position = (x as f32).clamp(0., 1.);
+                            }
+                        })
+                    });
+                }
+            }
+            Target::RampColor { .. } => {}
         }
         cx.notify();
     }
@@ -1904,6 +2022,12 @@ impl Render for MaterialEditor {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &actions::GraphNodePreview, _, cx| this.toggle_node_previews(cx)))
+            // The placement keys E, R, W, G are the viewport's alone: held in the
+            // graph they must not change the gizmo or the view of the level.
+            .on_action(cx.listener(|_, _: &actions::GizmoTranslate, _, _| {}))
+            .on_action(cx.listener(|_, _: &actions::GizmoRotate, _, _| {}))
+            .on_action(cx.listener(|_, _: &actions::GizmoScale, _, _| {}))
+            .on_action(cx.listener(|_, _: &actions::ToggleGameView, _, _| {}))
             .when(menu_open, |root| {
                 root.on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
@@ -2047,6 +2171,7 @@ pub fn short_value(value: &Value) -> String {
         Value::Vec4(v) | Value::Color(v) => format!("({}, {}, {}, {})", n(&v[0]), n(&v[1]), n(&v[2]), n(&v[3])),
         Value::Bool(b) => b.to_string(),
         Value::Text(text) | Value::Texture(text) => crate::project::file_name(text).to_owned(),
+        Value::Ramp(stops) => format!("{} stops", stops.len()),
     }
 }
 
