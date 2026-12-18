@@ -51,6 +51,11 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "UiRoot", ".document") => &[AssetKind::Ui],
         (true, "GraphMaterial", ".material") => &[AssetKind::Material, AssetKind::MaterialInstance],
         (true, "TarsiaScript", ".script") => &[AssetKind::Script],
+        // The weather (`docs/weather.md`): the preset, the climate, the effects, the sounds.
+        (true, "Sky", ".weather") => &[AssetKind::WeatherPreset],
+        (true, "Sky", ".forecast") => &[AssetKind::Climate],
+        (true, "Sky", path) if path.starts_with(".effects.") => &[AssetKind::Effect],
+        (true, "Sky", path) if path.starts_with(".sounds.") => &[AssetKind::Audio],
         _ => &[],
     };
     if !known.is_empty() {
