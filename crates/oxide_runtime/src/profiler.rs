@@ -431,10 +431,11 @@ fn update_overlay(world: &mut World) {
     let node = world.resource::<Overlay>().node;
     // An entity removed from outside (scene change) is recreated.
     let node = node.filter(|entity| world.get_entity(*entity).is_ok());
-    if mode == OverlayMode::UnitGraph || world.resource::<crate::unit_graph::UnitGraph>().root.is_some() {
-        // The graph has its own overlay; leaving it removes it.
-        crate::unit_graph::update(world, mode == OverlayMode::UnitGraph);
-        if mode == OverlayMode::UnitGraph {
+    let unit = matches!(mode, OverlayMode::Unit | OverlayMode::UnitGraph);
+    if unit || world.resource::<crate::unit_graph::UnitGraph>().root.is_some() {
+        // Unit and Unit Graph have their own overlay, with coloured rows; leaving them removes it.
+        crate::unit_graph::update(world, unit.then_some(mode == OverlayMode::UnitGraph));
+        if unit {
             if let Some(entity) = node {
                 world.entity_mut(entity).despawn();
             }
@@ -494,26 +495,13 @@ fn overlay_text(world: &World, mode: OverlayMode) -> String {
         return format!("{fps:.0} FPS  {:.2} ms", secs * 1000.0);
     }
     let Some(profiler) = world.get_resource::<Profiler>() else { return String::new() };
-    let (main, render) = profiler.timings();
     let frame_ms = profiler.average_frame_ms().unwrap_or(0.0);
-    let fps = if frame_ms > 0.0 { 1000.0 / frame_ms } else { 0.0 };
-    let game: f64 = main.iter().map(|t| t.ms).sum();
-    let render_ms: f64 = render.iter().map(|t| t.ms).sum();
     #[cfg(feature = "render")]
     let gpu = world.get_resource::<oxide_render::profiler::GpuTimings>().cloned().unwrap_or_default();
     let mut out = String::new();
     match mode {
-        OverlayMode::Off | OverlayMode::Fps | OverlayMode::UnitGraph => {}
-        OverlayMode::Unit => {
-            out.push_str(&format!("Frame  {frame_ms:6.2} ms  ({fps:.0} FPS)\n"));
-            out.push_str(&format!("Game   {game:6.2} ms\n"));
-            out.push_str(&format!("Render {render_ms:6.2} ms"));
-            #[cfg(feature = "render")]
-            match gpu.total_ms {
-                Some(ms) => out.push_str(&format!("\nGPU    {ms:6.2} ms")),
-                None => out.push_str("\nGPU      n/a"),
-            }
-        }
+        // Unit and Unit Graph: `unit_graph`, with coloured rows.
+        OverlayMode::Off | OverlayMode::Fps | OverlayMode::Unit | OverlayMode::UnitGraph => {}
         OverlayMode::Gpu => {
             #[cfg(feature = "render")]
             {

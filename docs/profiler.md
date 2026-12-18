@@ -85,7 +85,7 @@ recompile it (Restart).
 The **Stats** menu in the viewport toolbar, the panel buttons, or
 `oxide editor profiler.overlay mode=unit|unitgraph|gpu|off`.
 
-- **Unit**: frame (with FPS), game CPU, render CPU, GPU.
+- **Unit**: frame (with FPS), game CPU, render CPU, GPU; each name in the colour of its line in the graph, each number green under the 60 FPS budget, yellow over it and red over 30 FPS's.
 - **Unit Graph**: the same four times, each in its colour, with a graph of the last 300 frames that scrolls in real time (newest on the right) and dashed lines at the 60 and 30 FPS budgets; the scale grows when a frame does not fit. A number turns yellow over the 60 FPS budget and red over 30. Like Unreal's `stat unitgraph` (`crates/oxide_runtime/src/unit_graph.rs`: an image drawn on the CPU every frame).
 - **GPU**: the 14 most expensive passes.
 
