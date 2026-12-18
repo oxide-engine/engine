@@ -6,6 +6,7 @@
 //! - `runtime` (feature `bevy`): the assets, the [`GraphMaterial`] component and
 //!   the Bevy material that uses the generated shader.
 //! - [`preview`] (feature `bevy`): the preview for the editor, rendered by the game.
+//! - [`tessellation`] (feature `bevy`): meshes subdivided for Displacement.
 
 pub mod core;
 
@@ -15,6 +16,8 @@ pub mod clock;
 pub mod preview;
 #[cfg(feature = "bevy")]
 mod runtime;
+#[cfg(feature = "bevy")]
+pub mod tessellation;
 
 #[cfg(feature = "bevy")]
 pub use runtime::*;
