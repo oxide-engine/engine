@@ -61,14 +61,6 @@ pub enum TextAntialiasing {
 impl TextAntialiasing {
     pub const ALL: [TextAntialiasing; 3] = [Self::Grayscale, Self::Subpixel, Self::System];
 
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Grayscale => "Grayscale",
-            Self::Subpixel => "ClearType",
-            Self::System => "System",
-        }
-    }
-
     fn mode(self) -> TextRenderingMode {
         match self {
             Self::Grayscale => TextRenderingMode::Grayscale,
