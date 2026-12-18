@@ -42,6 +42,9 @@ pub fn pack_project(
     let (db, _) = AssetDatabase::scan(project)?;
     db.save(project)?;
     let report = import(project, &db, options)?;
+    if !report.script_errors.is_empty() {
+        bail!("the Tarsia scripts do not compile:\n  {}", report.script_errors.join("\n  "));
+    }
     summary.warnings.extend(report.warnings);
     summary.import_time = started.elapsed();
 
@@ -254,6 +257,58 @@ component Guard {
         let module = oxide_tarsia::bytecode::BytecodeModule::from_oxbc_bytes(&oxbc).unwrap();
         assert_eq!(module.units.len(), 1);
         assert_eq!(module.units[0].name, "Guard");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Issue #16: a script with an error used to fail the whole import, so the
+    /// editor never saw renames and deletions and waited forever at start.
+    #[test]
+    fn a_script_with_errors_does_not_stop_the_import() {
+        use oxide_project::{AssetDatabase, Manifest, manifest::MANIFEST_FILE};
+        let root = std::env::temp_dir().join(format!("oxide_tarsia_errors_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let project = Project::create(&root, "TarsiaErrors").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("ai")).unwrap();
+        let script = content.join("ai/guard.ox");
+        std::fs::write(&script, "component Guard {\n    initial state Patrol {\n        wait forever\n    }\n}\n").unwrap();
+        let options = ImportOptions { quality: crate::import::Quality::UltraFast, force: false };
+        let import = || {
+            let (db, _) = AssetDatabase::scan(&project).unwrap();
+            db.save(&project).unwrap();
+            let report = crate::import::import(&project, &db, &options).unwrap();
+            let manifest = Manifest::read(&project.imported_dir().join(MANIFEST_FILE)).unwrap();
+            (report, manifest.entries.get(crate::import::TARSIA_BYTECODE_ASSET).cloned())
+        };
+        let (report, good) = import();
+        assert!(report.script_errors.is_empty(), "{:?}", report.script_errors);
+        let good = good.expect("bytecode of the good script");
+
+        // Broken: the import still succeeds, names the file and line, and keeps the last bytecode.
+        std::fs::write(&script, "component Guard {\n    initial state Patrol {\n        wait forever\n        nonsense here\n    }\n}\n").unwrap();
+        let (report, kept) = import();
+        assert!(!report.script_errors.is_empty());
+        assert!(report.script_errors[0].starts_with("ai/guard.ox:"), "{:?}", report.script_errors);
+        assert!(report.warnings.contains(&report.script_errors[0]));
+        assert_eq!(kept.as_ref(), Some(&good));
+
+        // Packaging refuses it.
+        let game = root.join("Source/game");
+        std::fs::create_dir_all(&game).unwrap();
+        let dist = root.join("dist");
+        std::fs::create_dir_all(&dist).unwrap();
+        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
+        let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
+        let packager = OxpakPackager { import: options.clone(), ..Default::default() };
+        let error = packager.package(&ctx).unwrap_err();
+        assert!(format!("{error:#}").contains("ai/guard.ox"), "{error:#}");
+
+        // Renamed and fixed: back to normal.
+        std::fs::remove_file(&script).unwrap();
+        std::fs::write(content.join("ai/sentry.ox"), "component Sentry {\n    initial state Patrol {\n        wait forever\n    }\n}\n").unwrap();
+        let (report, entry) = import();
+        assert!(report.script_errors.is_empty(), "{:?}", report.script_errors);
+        assert!(entry.is_some_and(|entry| entry.blob != good.blob));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

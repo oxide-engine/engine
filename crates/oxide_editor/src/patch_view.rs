@@ -884,7 +884,7 @@ impl PatchView {
         let items: Vec<MenuItem> = self
             .menu_items(&menu.query)
             .into_iter()
-            .map(|def| MenuItem { title: def.title.into(), category: def.kind.category().into(), color: kind_color(def.kind), description: def.description.into() })
+            .map(|def| MenuItem { title: def.title.into(), category: def.kind.category().into(), color: kind_color(def.kind), description: def.description.into(), icon: None, shortcut: None })
             .collect();
         let header = if menu.from.is_some() {
             Some(tr("Nodes that read this value"))
