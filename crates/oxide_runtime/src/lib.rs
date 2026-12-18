@@ -34,6 +34,8 @@ pub mod splat;
 #[cfg(feature = "render")]
 pub mod spline_edit;
 #[cfg(feature = "render")]
+pub mod weather;
+#[cfg(feature = "render")]
 pub mod zones;
 #[cfg(feature = "render")]
 pub mod studio;
