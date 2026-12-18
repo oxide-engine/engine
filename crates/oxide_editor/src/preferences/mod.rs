@@ -144,6 +144,7 @@ pub fn control(method: &str, params: &Value, cx: &mut App) -> Option<Result<Valu
                     None => {
                         crate::settings::update(cx, |settings| settings.reset_preferences());
                         crate::preferences::set_selection_style(oxide_protocol::editing::SelectionStyle::default(), cx);
+                        crate::session::refresh_stats_overlay(cx);
                     }
                 }
                 Ok(json!({ "reset": params.get("section").cloned().unwrap_or(Value::String("all".into())) }))
@@ -578,6 +579,7 @@ impl Render for PreferencesView {
                         ui::tool_button("preferences-reset", tr("Reset All to Defaults"), false, |_, _, cx| {
                             settings::update(cx, |settings| settings.reset_preferences());
                             set_selection_style(oxide_protocol::editing::SelectionStyle::default(), cx);
+                            crate::session::refresh_stats_overlay(cx);
                         })
                         .px_3()
                         .py_1(),
