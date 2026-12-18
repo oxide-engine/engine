@@ -246,7 +246,7 @@ pub struct ShowFlags {
     /// actor icons, grid, selection outline and radii.
     pub game_view: bool,
     /// The outline around the selected meshes, and the highlight of the
-    /// mesh under the cursor.
+    /// mesh under the cursor when `selection.hover` is on.
     pub outline: bool,
     /// The attenuation radii of every sound emitter, faint; the selected
     /// emitters always show theirs.
@@ -279,6 +279,9 @@ pub struct SelectionStyle {
     pub color: [f32; 3],
     /// Width of the outline in logical pixels.
     pub width: f32,
+    /// Highlight the mesh under the cursor (a ray every time the mouse
+    /// moves): off by default, it costs on heavy levels.
+    pub hover: bool,
 }
 
 impl SelectionStyle {
@@ -289,14 +292,14 @@ impl SelectionStyle {
     pub fn sanitized(self) -> Self {
         let width = if self.width.is_finite() { self.width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH) } else { Self::default().width };
         let color = self.color.map(|channel| if channel.is_finite() { channel.clamp(0.0, 1.0) } else { 1.0 });
-        Self { color, width }
+        Self { color, width, hover: self.hover }
     }
 }
 
 impl Default for SelectionStyle {
     fn default() -> Self {
         // A warm orange, as Unreal's.
-        Self { color: [1.0, 0.56, 0.12], width: 2.0 }
+        Self { color: [1.0, 0.56, 0.12], width: 2.0, hover: false }
     }
 }
 
