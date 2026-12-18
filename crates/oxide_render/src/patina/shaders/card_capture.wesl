@@ -1,13 +1,16 @@
 // Copy of the G-buffer of a capture camera into the surface cache atlas
 // (ch. 03 §6.3 and §6.6): albedo (root of the diffuse), normal in the space
-// of the card, pre-exposed emissive, depth along the axis of the card.
+// of the card, pre-exposed emissive radiance, depth along the axis of the card.
 
 struct CaptureParams {
     // Atlas rectangle: x, y, w, h.
     rect: vec4<u32>,
     axis_x: vec4<f32>,
     axis_y: vec4<f32>,
-    // w: pre-exposure of the light in the cache.
+    // w: from the emissive of the G-buffer to the cache. Bevy shows emissive
+    // colours as they are (`emissive_exposure_weight` 0): they are in the units of
+    // the screen, so they are divided by the exposure of the view to become
+    // radiance, then multiplied by the pre-exposure of the cache.
     axis_z: vec4<f32>,
 };
 
@@ -62,7 +65,9 @@ fn capture(@builtin(global_invocation_id) id: vec3<u32>) {
     let normal_packed = g.w;
     let n = octahedral_decode(vec2(f32(normal_packed & 0xFFFu), f32((normal_packed >> 12u) & 0xFFFu)) / 4095.0);
     let card_normal = vec2(dot(n, params.axis_x.xyz), dot(n, params.axis_y.xyz));
-    let emissive = rgb9e5_to_vec3(g.y) * params.axis_z.w;
+    // Under the half-float limit of the atlas: a very bright emissive with a
+    // very dark exposure would become infinite, and then NaN in the rays.
+    let emissive = min(rgb9e5_to_vec3(g.y) * params.axis_z.w, vec3(60000.0));
     // Reverse-Z orthographic projection: 1 on the face of the card, 0 at the back.
     let card_depth = min(1.0 - ndc_depth, 0.99998);
     textureStore(albedo_out, out, vec4(sqrt(diffuse), 1.0));

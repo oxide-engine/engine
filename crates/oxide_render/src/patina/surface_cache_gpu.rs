@@ -201,6 +201,7 @@ fn capture_cards(
     view: ViewQuery<(&CardCaptureCamera, &ViewPrepassTextures)>,
     gpu: Option<ResMut<SurfaceCacheGpu>>,
     settings: Option<Res<PatinaSettings>>,
+    lights: Option<Res<super::lighting::PatinaLights>>,
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
@@ -222,12 +223,13 @@ fn capture_cards(
         }));
     }
     let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let emissive_scale = lights.map(|lights| lights.emissive_to_cache(pre_exposure)).unwrap_or_else(|| super::lighting::PatinaLights::default().emissive_to_cache(pre_exposure));
     let axes = job.axes;
     let params = GpuCaptureParams {
         rect: [job.rect.x, job.rect.y, job.rect.w, job.rect.h],
         axis_x: [axes[0].x, axes[0].y, axes[0].z, 0.0],
         axis_y: [axes[1].x, axes[1].y, axes[1].z, 0.0],
-        axis_z: [axes[2].x, axes[2].y, axes[2].z, pre_exposure],
+        axis_z: [axes[2].x, axes[2].y, axes[2].z, emissive_scale],
     };
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_card_capture_params"),
