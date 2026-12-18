@@ -131,7 +131,7 @@ pub(super) struct HoverProbe {
 }
 
 /// The entity a click would select, under the cursor: the selection outline
-/// highlights it. Only while the cursor is still over the viewport and no
+/// highlights it. Only with the Hover Highlight preference on, while the cursor is still over the viewport and no
 /// button, gizmo or handle is in use; a ray is cast only when the cursor
 /// moves, or every [`HOVER_REFRESH`] seconds.
 pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
@@ -147,6 +147,7 @@ pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
         !state.viewing_game()
             && !state.brush_active
             && state.show.outline
+            && state.show.selection.hover
             && !state.show.game_view
             && !pressed
             && navigation.gesture.is_none()
