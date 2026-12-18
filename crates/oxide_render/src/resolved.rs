@@ -185,7 +185,6 @@ fn write_structure(value: &dyn PartialReflect, key: &mut Vec<u8>) {
 mod tests {
     use super::*;
     use crate::settings::{ExposureMode, SkyMode};
-    use crate::sky::Weather;
 
     fn app() -> App {
         let mut app = App::new();
@@ -235,7 +234,7 @@ mod tests {
         app.world_mut().spawn(RenderSettings::default());
         let lit = app.world_mut().spawn(Camera3d::default()).id();
         let unlit = app.world_mut().spawn((Camera3d::default(), ViewStyle::Unlit)).id();
-        app.world_mut().resource_mut::<SkyLayer>().0 = Some(SkyState { weather: Weather::Overcast.values(), exposure_ev100: Some(13.0) });
+        app.world_mut().resource_mut::<SkyLayer>().0 = Some(SkyState { exposure_ev100: Some(13.0), ..oxide_weather_core::engine_preset("overcast").unwrap().values(0.0).into() });
         app.update();
         let seen = resolved(&app, lit).unwrap();
         assert_eq!(seen.settings.sky.mode, SkyMode::Atmosphere);
