@@ -223,10 +223,15 @@ pub mod methods {
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "game_view"? }` (bool): what is shown over the scene (`icons`: the
-    /// actor icons; `game_view`: Game View, G). Answers with the state;
-    /// without parameters it only reads it.
+    /// "game_view"?, "outline"? }` (bool): what is shown over the scene
+    /// (`icons`: the actor icons; `game_view`: Game View, G; `outline`: the
+    /// selection outline and the highlight under the cursor). Answers with the
+    /// state; without parameters it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
+    /// `{ "color"?: "#rrggbb", "width"?: px }`: the colour and width of the
+    /// selection outline (editor preferences, 1 to 5 logical pixels). Answers
+    /// `{ color, width }`; without parameters it only reads them.
+    pub const VIEWPORT_SELECTION_STYLE: &str = "viewport.selection_style";
     /// `{ "intensity"? }`: the light controls next to the selected light
     /// (point, spot or directional). Answers `{ entity, component, intensity,
     /// unit, color, shown, at }` (`shown`: the controls are in the viewport,
@@ -1088,7 +1093,8 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool, "outline"?: bool }"#),
+        (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px }"##),
         (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),

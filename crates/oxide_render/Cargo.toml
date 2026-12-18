@@ -10,7 +10,7 @@ default = ["bevy"]
 # Plugin, GPU passes and shaders. Without this feature only the CPU cores
 # remain (`facet::core`, `patina::core`: builder, format, CPU references), used by
 # oxide_import, the CLI and the editor, which do not link Bevy.
-bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar"]
+bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar", "dep:indexmap", "dep:nonmax"]
 
 [dependencies]
 # `bevy_solari`: the ray tracing scene (BLAS/TLAS) for Patina's hardware ray tracing.
@@ -20,6 +20,10 @@ oxide_protocol = { workspace = true, optional = true }
 oxide_cvar = { workspace = true, optional = true }
 # The axes of the world and the conversions of what comes with Y up.
 oxide_axes = { workspace = true }
+# The render phase of the selection outline (`outline/mask.rs`): the same
+# versions Bevy's render phases use.
+indexmap = { version = "2", optional = true }
+nonmax = { version = "0.5", optional = true }
 # Same glam version as Bevy 0.20 uses.
 glam = "0.33"
 bytemuck = { version = "1", features = ["derive", "extern_crate_alloc"] }

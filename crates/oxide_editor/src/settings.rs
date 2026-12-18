@@ -140,6 +140,8 @@ pub struct Settings {
     /// The last colours chosen in a colour picker, the most recent first
     /// (linear RGBA), shared by every picker.
     pub recent_colors: Vec<[f32; 4]>,
+    /// Colour and width of the selection outline in the viewport.
+    pub selection_style: oxide_protocol::editing::SelectionStyle,
 }
 
 /// How many recent colours the pickers remember.
@@ -172,6 +174,7 @@ impl Settings {
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
+        self.selection_style = default.selection_style;
     }
 }
 
@@ -203,6 +206,7 @@ impl Default for Settings {
             content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
             scale_locked: false,
             recent_colors: Vec::new(),
+            selection_style: oxide_protocol::editing::SelectionStyle::default(),
         }
     }
 }

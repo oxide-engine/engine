@@ -18,4 +18,13 @@ function Icon-game-view {
     Minus @($body, $holes) | Out-Null
 }
 
-$script:ViewportIcons = 'player-start', 'game-view'
+# Show › Selection Outline: a cube seen corner-on, hugged by an outline with a gap.
+function Icon-show-outline {
+    $cube = Shapes @((Poly 32 32 13 6 30))
+    $outer = Shapes @((Poly 32 32 27 6 30))
+    $inner = Shapes @((Poly 32 32 20.5 6 30))
+    Minus @($outer[0], $inner[0]) | Out-Null
+    Unite $cube | Out-Null
+}
+
+$script:ViewportIcons = 'player-start', 'game-view', 'show-outline'

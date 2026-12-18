@@ -244,7 +244,7 @@ impl ViewportPanel {
             .when(!playing, |this| {
                 let session = session.clone();
                 let on = game_view;
-                let tip = crate::actions::tip(&tr("Game View: hide actor icons and grid"), "viewport.game_view", cx);
+                let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid and selection outline"), "viewport.game_view", cx);
                 this.child(
                     ui::icon_button("game-view", "game-view", (density == Density::Full).then(|| tr("Game View")), on, move |_, _, cx| {
                         session.update(cx, |session, cx| session.toggle_game_view(cx));
@@ -600,19 +600,25 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
         .icon(crate::icons::component("show"))
         .label(menu_label("Show ▾", density))
         .xsmall()
-        .dropdown_menu(move |mut menu, _, cx| {
+        .dropdown_menu(move |menu, _, cx| {
+            // Each entry has its icon on the left and the check on the right.
+            let mut menu = menu.check_side(gpui_component::Side::Right);
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
                 let session = session.clone();
+                let label = tr(item.label());
+                let id = SharedString::from(format!("view-show-{}", item.key()));
                 menu = menu.item(
-                    PopupMenuItem::new(tr(item.label()))
+                    PopupMenuItem::element(move |_, _| div().id(id.clone()).child(label.clone()).tooltip(ui::tooltip(tr(item.tooltip()))))
+                        .accessibility_label(tr(item.label()))
+                        .icon(crate::icons::component(item.icon()))
                         .checked(shown)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_show(item, !shown, cx))),
                 );
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, colliders, navmesh, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, colliders, navmesh, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {
