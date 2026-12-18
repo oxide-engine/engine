@@ -8346,6 +8346,7 @@ dependencies = [
  "oxide_axes",
  "oxide_cvar",
  "oxide_protocol",
+ "oxide_zones",
  "rayon",
  "ron",
  "serde",
@@ -8378,6 +8379,13 @@ dependencies = [
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_spline"
+version = "0.1.0"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]
@@ -8435,6 +8443,14 @@ dependencies = [
  "kira",
  "oxide_protocol",
  "serde",
+]
+
+[[package]]
+name = "oxide_zones"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_spline",
 ]
 
 [[package]]

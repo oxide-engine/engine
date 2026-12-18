@@ -300,12 +300,16 @@ pub enum ShowItem {
     Colliders,
     Navmesh,
     Skeletons,
+    /// A faint outline of every zone of the level, not only of the selected ones.
+    Zones,
+    /// The weight of the zones painted over the ground, one colour per zone.
+    ZoneWeights,
     /// Game View (G), as in Unreal: no actor icons and no grid.
     GameView,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 7] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::GameView];
+    pub const ALL: [ShowItem; 9] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::Zones, Self::ZoneWeights, Self::GameView];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -315,6 +319,8 @@ impl ShowItem {
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
+            Self::Zones => "zones",
+            Self::ZoneWeights => "zone_weights",
             Self::GameView => "game_view",
         }
     }
@@ -327,6 +333,8 @@ impl ShowItem {
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
+            Self::Zones => "Zones",
+            Self::ZoneWeights => "Zone Weights",
             Self::GameView => "Game View",
         }
     }
@@ -875,6 +883,11 @@ impl Session {
                 label: tr("Gizmo transform").to_string(),
                 commands: edits,
             }),
+        }
+        // A handle dragged in the viewport (a point of a spline, the radius of a zone).
+        for edit in poll.component_edits {
+            self.record_component_edit(edit);
+            changed = true;
         }
         for edit in poll.terrain_edits {
             self.undo.record(Command::Terrain(edit));
@@ -1941,6 +1954,8 @@ impl Session {
             skeletons: self.shows(ShowItem::Skeletons),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
+            zones: self.shows(ShowItem::Zones),
+            zone_weights: self.shows(ShowItem::ZoneWeights),
         }
     }
 
@@ -2024,6 +2039,19 @@ impl Session {
                 }
             },
         );
+    }
+
+    /// A change of a component already made by the game (a handle in the
+    /// viewport, `spline.edit`) enters the history.
+    pub fn record_component_edit(&mut self, edit: oxide_protocol::ComponentEdit) {
+        self.undo.record(Command::Write(Edit {
+            label: edit.label,
+            entity: edit.entity,
+            component: edit.component,
+            path: String::new(),
+            before: edit.before,
+            after: edit.after,
+        }));
     }
 
     /// A terrain change already made by the game enters the history.
