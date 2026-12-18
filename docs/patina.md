@@ -382,6 +382,18 @@ into the atlas. This way the capture uses Bevy's materials (textures, emissive,
 normal maps) without shaders of its own, and it will also work with Facet, which respects
 `RenderLayers` per view.
 
+**Emissive units.** Bevy shows an emissive colour as it is, whatever the
+exposure (`emissive_exposure_weight` is 0 for `StandardMaterial` and for the
+material graph): an Emissive of 1 is white on screen, 4 is four times brighter.
+In the G-buffer it is therefore in the units of the screen, while the cache keeps
+radiance times its pre-exposure. The capture divides the emissive by the exposure
+of the view Patina lights (the active camera with Patina, `PatinaLights::exposure`)
+and multiplies it by the pre-exposure: at Bevy's default EV 9.7 an Emissive of 1
+is about 1,000 nits and lights its surroundings as a lamp would. Until this was
+done the emissive entered the cache a thousand times too dim, and emissive
+meshes lit nothing (GitLab #15). Above 40 (the ray limit, 40 times the
+camera white) the light the rays carry is clamped against fireflies.
+
 Problems found and solved along the way:
 - **Bevy screenshots blocked.** The bakes ran on the `AsyncComputeTaskPool`,
   where Bevy also completes screenshot readback; now they have a pool
