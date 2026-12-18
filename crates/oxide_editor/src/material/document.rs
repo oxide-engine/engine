@@ -250,10 +250,11 @@ impl Document {
         self.try_edit("Convert to Constant", |graph| super::promote::to_constant(graph, id))
     }
 
-    /// "Promote to Parameter" on an unconnected input pin; the new parameter
-    /// node ends up selected.
-    pub fn promote_input(&mut self, node: NodeId, pin: &str) -> Result<NodeId, String> {
-        let parameter = self.try_edit("Promote to Parameter", |graph| super::promote::promote_input(graph, node, pin))?;
+    /// "Promote to Parameter" on an unconnected input pin (from its context
+    /// menu, or from a wire pulled out of it and dropped at `at`); the new
+    /// parameter node ends up selected.
+    pub fn promote_input_at(&mut self, node: NodeId, pin: &str, at: Option<layout::Point>) -> Result<NodeId, String> {
+        let parameter = self.try_edit("Promote to Parameter", |graph| super::promote::promote_input(graph, node, pin, at))?;
         self.selection = BTreeSet::from([parameter]);
         Ok(parameter)
     }

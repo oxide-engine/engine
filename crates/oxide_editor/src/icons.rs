@@ -75,6 +75,14 @@ const ICONS: &[(&str, &[u8])] = &[
     ("material", include_bytes!("../assets/icons/material.svg")),
     ("material-instance", include_bytes!("../assets/icons/material-instance.svg")),
     ("material-function", include_bytes!("../assets/icons/material-function.svg")),
+    // Material graph nodes (icons-material.ps1).
+    ("smooth-ramp", include_bytes!("../assets/icons/smooth-ramp.svg")),
+    ("noise-texture", include_bytes!("../assets/icons/noise-texture.svg")),
+    ("voronoi-texture", include_bytes!("../assets/icons/voronoi-texture.svg")),
+    ("brick-texture", include_bytes!("../assets/icons/brick-texture.svg")),
+    ("checker-texture", include_bytes!("../assets/icons/checker-texture.svg")),
+    ("stripes-texture", include_bytes!("../assets/icons/stripes-texture.svg")),
+    ("grunge-texture", include_bytes!("../assets/icons/grunge-texture.svg")),
     // Interface: panels, asset types, toolbar, menus (icons-ui.ps1).
     ("viewport", include_bytes!("../assets/icons/viewport.svg")),
     ("outliner", include_bytes!("../assets/icons/outliner.svg")),
