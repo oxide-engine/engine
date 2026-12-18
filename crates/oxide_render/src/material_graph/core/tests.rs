@@ -625,6 +625,156 @@ fn world_position_offset_adds_the_vertex_stage() {
     naga_check(&compiled.validation_wgsl());
 }
 
+#[test]
+fn parallax_occlusion_marches_a_texture_or_a_procedural() {
+    for method in ["Occlusion", "Relief"] {
+        let mut graph = MaterialGraph::new_material();
+        let out = output_id(&graph);
+        let pom = graph.add_node("parallax_occlusion", [0.0, 0.0]);
+        graph.set_prop(pom, "texture", Value::Texture("textures/bricks_height.png".into()));
+        graph.set_prop(pom, "method", Value::Text(method.into()));
+        graph.set_prop(pom, "channel", Value::Text("G".into()));
+        let albedo = graph.add_node("texture_sample", [0.0, 0.0]);
+        graph.set_prop(albedo, "texture", Value::Texture("textures/bricks.png".into()));
+        graph.link(pom, "uv", albedo, "uv");
+        graph.link(albedo, "rgb", out, "base_color");
+        graph.link(pom, "height", out, "ambient_occlusion");
+        graph.link(pom, "depth_offset", out, "roughness");
+        assert!(errors(&graph).is_empty(), "{:?}", errors(&graph));
+        let compiled = compile_ok(&graph);
+        let surface = compiled.body.split("fn oxmat_surface").nth(1).unwrap();
+        // The texture is read at a mip of its own in the loop (no derivatives there).
+        assert!(surface.contains("for (var") && surface.contains("textureSampleLevel(oxmat_tex"), "{surface}");
+        assert!(surface.contains(".g)"), "the chosen channel");
+        assert_eq!(surface.contains("_dd *= 0.5"), method == "Relief", "{method}");
+        assert!(compiled.body.contains("fn oxmat_texture_lod") && compiled.body.contains("fn oxmat_metres_per_uv"));
+        naga_check(&compiled.validation_wgsl());
+        // Live values: Height Scale and the steps are in the uniform.
+        let live = compile(&graph, &NoFunctions, &CompileOptions { live_values: true, ..Default::default() }).expect("compiles");
+        let mut deeper = graph.clone();
+        deeper.set_input(pom, "height_scale", Value::Float(0.2));
+        deeper.set_input(pom, "max_steps", Value::Float(64.0));
+        let live_deeper = compile(&deeper, &NoFunctions, &CompileOptions { live_values: true, ..Default::default() }).expect("compiles");
+        assert_eq!(live.hash, live_deeper.hash, "dragging the depth does not recompile");
+    }
+
+    // A procedural height: the pattern is computed at every step of the loop.
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let bricks = graph.add_node("brick_texture", [0.0, 0.0]);
+    let pom = graph.add_node("parallax_occlusion", [0.0, 0.0]);
+    graph.set_prop(pom, "method", Value::Text("Relief".into()));
+    graph.link(bricks, "texture", pom, "texture");
+    let sample = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.link(bricks, "texture", sample, "texture");
+    graph.link(pom, "uv", sample, "uv");
+    graph.link(sample, "rgb", out, "base_color");
+    assert!(errors(&graph).is_empty(), "{:?}", errors(&graph));
+    let compiled = compile_ok(&graph);
+    let surface = compiled.body.split("fn oxmat_surface").nth(1).unwrap();
+    let in_loops = surface.split("for (var").skip(1).filter(|body| body.contains("oxmat_proc_bricks")).count();
+    assert_eq!(in_loops, 2, "steep parallax and relief both compute the bricks:\n{surface}");
+    naga_check(&compiled.validation_wgsl());
+
+    // Per pixel: it cannot move vertices.
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let pom = graph.add_node("parallax_occlusion", [0.0, 0.0]);
+    graph.link(pom, "height", out, "displacement");
+    assert!(errors(&graph).iter().any(|(n, m)| *n == Some(pom) && m.contains("Displacement")), "{:?}", errors(&graph));
+}
+
+#[test]
+fn heights_are_imported_as_data() {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    // A height into Displacement, the same one read by Parallax Occlusion and
+    // turned into a normal by Normal From Height: linear data, not a color or a normal map.
+    let height = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(height, "texture", Value::Texture("tex/height.png".into()));
+    graph.link(height, "r", out, "displacement");
+    let pom = graph.add_node("parallax_occlusion", [0.0, 0.0]);
+    graph.set_prop(pom, "texture", Value::Texture("tex/pom.png".into()));
+    let bump = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(bump, "texture", Value::Texture("tex/bump.png".into()));
+    let normal = graph.add_node("normal_from_height", [0.0, 0.0]);
+    graph.link(pom, "uv", bump, "uv");
+    graph.link(bump, "r", normal, "height");
+    graph.link(normal, "normal", out, "normal");
+    let albedo = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(albedo, "texture", Value::Texture("tex/albedo.png".into()));
+    graph.link(pom, "uv", albedo, "uv");
+    graph.link(albedo, "rgb", out, "base_color");
+    let usage = super::usage::texture_usage(&graph);
+    use super::usage::TextureUse;
+    assert_eq!(usage.paths.get("tex/height.png"), Some(&TextureUse::Data));
+    assert_eq!(usage.paths.get("tex/pom.png"), Some(&TextureUse::Data));
+    assert_eq!(usage.paths.get("tex/bump.png"), Some(&TextureUse::Data));
+    assert_eq!(usage.paths.get("tex/albedo.png"), Some(&TextureUse::Color));
+}
+
+#[test]
+fn displacement_moves_the_vertices_and_bends_the_normal() {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let height = graph.add_node("texture_sample", [0.0, 0.0]);
+    graph.set_prop(height, "texture", Value::Texture("textures/rock_height.png".into()));
+    graph.link(height, "r", out, "displacement");
+    let normal = graph.add_node("normal_map", [0.0, 0.0]);
+    graph.set_prop(normal, "texture", Value::Texture("textures/rock_normal.png".into()));
+    graph.link(normal, "normal", out, "normal");
+    graph.settings.displacement_magnitude = 0.2;
+    graph.settings.displacement_center = 0.25;
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_wpo && compiled.uses_displacement && !compiled.uses_offset);
+    assert!(compiled.wesl.contains("@vertex"), "the vertex moves");
+    // Vertex: along the normal, the texture at mip 0; fragment: the normal of the displaced surface.
+    let wpo = compiled.body.split("fn oxmat_wpo").nth(1).unwrap();
+    assert!(wpo.contains("in.world_normal * ((saturate(") && wpo.contains("textureSampleLevel(") && !wpo.contains("dpdx"), "{wpo}");
+    assert!(wpo.contains("- f32(0.25))") && wpo.contains("* f32(0.2))"), "{wpo}");
+    let height_fn = compiled.body.split("fn oxmat_height").nth(1).unwrap().split("fn oxmat_displaced").next().unwrap();
+    assert!(height_fn.contains("textureSample(") && !height_fn.contains("oxmat_unpack_normal"), "{height_fn}");
+    assert!(compiled.body.contains("return oxmat_surface_at(oxmat_displaced(in));"));
+    // UV-only heights are read where the pixel is.
+    assert!(!compiled.body.contains("let back = "));
+    naga_check(&compiled.validation_wgsl());
+    assert_eq!(compiled.settings.displacement_reach(), 0.2 * 0.75);
+
+    // A height from the world position: read back where the vertex read it.
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let noise = graph.add_node("noise_gradient", [0.0, 0.0]);
+    graph.link(noise, "out", out, "displacement");
+    let wind = graph.add_node("simple_wind", [0.0, 0.0]);
+    graph.link(wind, "offset", out, "world_position_offset");
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_offset && compiled.uses_displacement);
+    assert!(compiled.body.contains("let back = ") && compiled.body.contains("fn oxmat_local_direction"));
+    let wpo = compiled.body.split("fn oxmat_wpo").nth(1).unwrap();
+    assert!(wpo.contains(" + (in.world_normal * "), "offset and displacement add up: {wpo}");
+    naga_check(&compiled.validation_wgsl());
+
+    // In the editor Magnitude and Center are live values: no recompile.
+    let live = |graph: &MaterialGraph| compile(graph, &NoFunctions, &CompileOptions { live_values: true, ..Default::default() }).expect("compiles");
+    let first = live(&graph);
+    graph.settings.displacement_magnitude = 0.5;
+    graph.settings.displacement_center = 0.0;
+    assert_eq!(first.hash, live(&graph).hash);
+    // Writing a value on the unconnected pin is a constant height.
+    let mut flat = MaterialGraph::new_material();
+    let out = output_id(&flat);
+    assert!(!compile_ok(&flat).uses_displacement);
+    flat.set_input(out, "displacement", Value::Float(1.0));
+    assert!(compile_ok(&flat).uses_displacement);
+
+    // Per-pixel nodes cannot feed it.
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let depth = graph.add_node("pixel_depth", [0.0, 0.0]);
+    graph.link(depth, "out", out, "displacement");
+    assert!(errors(&graph).iter().any(|(n, m)| *n == Some(depth) && m.contains("Displacement")), "{:?}", errors(&graph));
+}
+
 // ----- material functions ---------------------------------------------------
 
 fn tint_function() -> MaterialGraph {

@@ -456,6 +456,7 @@ fn facet_options(project: &Project, settings: &oxide_project::GltfSettings) -> c
             .unwrap_or(oxide_render::facet::core::encode::DEFAULT_POSITION_PRECISION),
         blend_as_mask: settings.alpha_blend_as_mask == Some(true),
         ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
+        tessellation: settings.facet_tessellation.filter(|edge| *edge > 0.0),
     }
 }
 
@@ -478,6 +479,7 @@ fn import_facet(
         facet.precision.to_string(),
         format!("blend_as_mask={}", facet.blend_as_mask),
         format!("ignore_vertex_colors={}", facet.ignore_vertex_colors),
+        format!("tessellation={:?}", facet.tessellation),
         record.hash.clone(),
     ];
     for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {

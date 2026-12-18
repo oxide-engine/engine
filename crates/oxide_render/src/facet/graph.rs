@@ -380,9 +380,12 @@ pub fn own_raster(compiled: &Compiled) -> bool {
     masked(compiled) || compiled.uses_wpo
 }
 
-/// By how much the culling widens the cluster bounds, in meters.
+/// By how much the culling widens the cluster bounds, in meters: Max WPO
+/// Displacement for World Position Offset, plus how far Displacement reaches.
 pub fn wpo_margin(compiled: &Compiled) -> f32 {
-    if compiled.uses_wpo { compiled.settings.max_wpo_displacement.max(0.0) } else { 0.0 }
+    let offset = if compiled.uses_offset { compiled.settings.max_wpo_displacement.max(0.0) } else { 0.0 };
+    let displacement = if compiled.uses_displacement { compiled.settings.displacement_reach() } else { 0.0 };
+    offset + displacement
 }
 
 /// The Opacity Mask threshold that ends up in the module (0 for opaques: no
@@ -450,6 +453,28 @@ mod tests {
         let module = super::module(&compiled);
         assert!(module.contains("const OXMAT_FACET_WPO: bool = true;"));
         assert!(module.contains("fn oxmat_facet_offset") && module.contains("fn oxmat_wpo"));
+    }
+
+    #[test]
+    fn displacement_moves_the_facet_vertices_and_widens_the_bounds() {
+        let mut graph = core::graph::MaterialGraph::new_material();
+        let out = graph.output_node().expect("output").id;
+        let bricks = graph.add_node("brick_texture", [0.0, 0.0]);
+        graph.link(bricks, "value", out, "displacement");
+        graph.settings.displacement_magnitude = 0.08;
+        graph.settings.displacement_center = 0.0;
+        let compiled = compile(graph.clone());
+        assert!(super::compatible(&compiled) && super::own_raster(&compiled));
+        // Only the reach of the height: no World Position Offset.
+        assert!((super::wpo_margin(&compiled) - 0.08).abs() < 1e-6);
+        let module = super::module(&compiled);
+        assert!(module.contains("const OXMAT_FACET_WPO: bool = true;"));
+        assert!(module.contains("fn oxmat_displaced") && module.contains("fn oxmat_surface_at"));
+        // With World Position Offset too, the two margins add up.
+        let wind = graph.add_node("simple_wind", [0.0, 0.0]);
+        graph.link(wind, "offset", out, "world_position_offset");
+        let both = compile(graph);
+        assert!((super::wpo_margin(&both) - (0.08 + both.settings.max_wpo_displacement)).abs() < 1e-6);
     }
 
     #[test]

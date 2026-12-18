@@ -283,6 +283,27 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
                 .tooltip(ui::tooltip(tr("Vertex colors that hold data for another engine (wind, masks) are not used as a tint"))),
             )
     });
+    // Facet meshes are as dense as the file: Displacement needs vertices, so
+    // the clusters can be cut finer at import.
+    let tessellation = vg.then(|| {
+        let current = settings.facet_tessellation;
+        let mut choices = div().flex().flex_wrap().gap_1();
+        for (edge, label) in [(None, "Off"), (Some(0.05), "5 cm"), (Some(0.02), "2 cm"), (Some(0.01), "1 cm"), (Some(0.005), "5 mm")] {
+            let path = path.clone();
+            let active = current.map(|c| (c * 1000.0).round()) == edge.map(|e: f32| (e * 1000.0).round());
+            let id = SharedString::from(format!("facet-tessellation-{}", edge.map_or(0, |e| (e * 1000.0).round() as u32)));
+            choices = choices.child(
+                ui::icon_button(id, "tessellation", Some(tr(label)), active, move |_, _, cx| {
+                    change_meta(path.clone(), move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).facet_tessellation = edge, cx)
+                })
+                .tooltip(ui::tooltip(match edge {
+                    None => tr("The clusters keep the triangles of the file"),
+                    Some(_) => trf("Cut the triangles until no edge is longer than {length}, so the Displacement of a material has vertices to move", &[("length", &tr(label).to_string())]).into(),
+                })),
+            );
+        }
+        choices
+    });
     div()
         .flex()
         .flex_col()
@@ -292,6 +313,7 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         .children(split.map(|split| row(tr("Objects"), split)))
         .child(row(tr("Virtual geometry"), virtual_geometry))
         .children(foliage.map(|foliage| row(tr("Foliage"), foliage)))
+        .children(tessellation.map(|tessellation| row(tr("Tessellation"), tessellation)))
         .child(
             div()
                 .px_3()

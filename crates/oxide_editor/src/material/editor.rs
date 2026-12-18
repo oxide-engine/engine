@@ -70,6 +70,9 @@ pub enum Target {
     RampColor { node: NodeId, index: usize },
     MaskThreshold,
     MaxWpoDisplacement,
+    DisplacementMagnitude,
+    DisplacementCenter,
+    TessellationEdge,
     Description,
     PaletteSearch,
 }
@@ -1523,7 +1526,10 @@ impl MaterialEditor {
             rows = rows.child(Self::row(tr("Mask Threshold"), threshold));
         }
         let graph = &self.doc.graph;
-        if graph.output_node().is_some_and(|output| graph.source_of(output.id, "world_position_offset").is_some()) {
+        let uses_offset = graph.output_node().is_some_and(|output| graph.source_of(output.id, "world_position_offset").is_some());
+        let uses_displacement =
+            graph.output_node().is_some_and(|output| graph.source_of(output.id, "displacement").is_some() || output.inputs.contains_key("displacement"));
+        if uses_offset {
             let options = fields::NumberOptions { min: Some(0.), max: Some(100.), step: Some(0.01), ..Default::default() };
             let distance = fields::number_field(
                 self,
@@ -1536,6 +1542,44 @@ impl MaterialEditor {
                 cx,
             );
             rows = rows.child(Self::row(tr("Max WPO Displacement"), distance));
+        }
+        // Displacement: how far a height of 1 goes, which height stays on the
+        // mesh, how fine the mesh is subdivided (meshes without Facet).
+        if uses_displacement {
+            let magnitude = fields::number_field(
+                self,
+                "displacement-magnitude",
+                f64::from(settings.displacement_magnitude),
+                None,
+                fields::NumberOptions { min: Some(-100.), max: Some(100.), step: Some(0.005), ..Default::default() },
+                Target::DisplacementMagnitude,
+                window,
+                cx,
+            );
+            let center = fields::number_field(
+                self,
+                "displacement-center",
+                f64::from(settings.displacement_center),
+                None,
+                fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.01), ..Default::default() },
+                Target::DisplacementCenter,
+                window,
+                cx,
+            );
+            let edge = fields::number_field(
+                self,
+                "tessellation-edge",
+                f64::from(settings.tessellation_edge),
+                None,
+                fields::NumberOptions { min: Some(0.), max: Some(100.), step: Some(0.005), ..Default::default() },
+                Target::TessellationEdge,
+                window,
+                cx,
+            );
+            rows = rows
+                .child(Self::row(tr("Displacement Magnitude"), magnitude))
+                .child(Self::row(tr("Displacement Center"), center))
+                .child(Self::row(tr("Tessellation Edge"), edge));
         }
         rows.into_any_element()
     }
@@ -1864,6 +1908,21 @@ impl FieldHost for MaterialEditor {
             Target::MaxWpoDisplacement => {
                 if let FieldEdit::Number(x) = edit {
                     change(&mut self.doc, "Max WPO Displacement", &|graph| graph.settings.max_wpo_displacement = (x as f32).clamp(0., 100.));
+                }
+            }
+            Target::DisplacementMagnitude => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Displacement Magnitude", &|graph| graph.settings.displacement_magnitude = (x as f32).clamp(-100., 100.));
+                }
+            }
+            Target::DisplacementCenter => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Displacement Center", &|graph| graph.settings.displacement_center = (x as f32).clamp(0., 1.));
+                }
+            }
+            Target::TessellationEdge => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Tessellation Edge", &|graph| graph.settings.tessellation_edge = (x as f32).clamp(0., 100.));
                 }
             }
             Target::Description => {
