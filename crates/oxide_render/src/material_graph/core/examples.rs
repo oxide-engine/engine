@@ -5,7 +5,7 @@
 use super::graph::{BlendMode, Comment, MaterialGraph, NodeId};
 use super::instance::MaterialInstance;
 use super::nodes;
-use super::types::Value;
+use super::types::{RampStop, Value};
 
 /// Where the examples are in the Content.
 pub const FOLDER: &str = "materials";
@@ -133,30 +133,32 @@ pub fn lava() -> MaterialGraph {
     let noise = b.node("noise_fbm", -760.0, 0.0);
     b.prop(noise, "octaves", Value::Int(5)).link(moving, "out", noise, "position").link(scale, "out", noise, "scale");
 
-    // Where the noise exceeds the threshold the crust opens.
-    let heat = b.node("smoothstep", -480.0, 0.0);
-    b.input(heat, "min", Value::Float(0.42)).input(heat, "max", Value::Float(0.72)).link(noise, "out", heat, "value");
+    // Where the noise exceeds the threshold the crust opens: a ramp from black
+    // at 0.42 to white at 0.72, eased (Smooth Step).
+    let heat = b.node("smooth_ramp", -480.0, 0.0);
+    b.prop(heat, "stops", Value::Ramp(vec![RampStop::new(0.42, [0.0, 0.0, 0.0, 1.0]), RampStop::new(0.72, [1.0, 1.0, 1.0, 1.0])]))
+        .link(noise, "out", heat, "value");
 
     let hot = b.color("Glow Hot", "Glow", [1.0, 0.55, 0.12], -480.0, -400.0);
     let dark = b.color("Glow Dark", "Glow", [0.7, 0.06, 0.0], -480.0, -240.0);
     let glow = b.node("lerp", -200.0, -320.0);
-    b.link(dark, "rgb", glow, "a").link(hot, "rgb", glow, "b").link(heat, "out", glow, "alpha");
+    b.link(dark, "rgb", glow, "a").link(hot, "rgb", glow, "b").link(heat, "gray", glow, "alpha");
     let intensity = b.scalar("Intensity", "Glow", 6.0, 20.0, -480.0, 480.0);
     let pulse = b.node("sine_time", -480.0, 340.0);
     b.input(pulse, "speed", Value::Float(0.2));
     let breathing = b.node("lerp", -200.0, 380.0);
     b.input(breathing, "a", Value::Float(0.75)).input(breathing, "b", Value::Float(1.0)).link(pulse, "out", breathing, "alpha");
     let power = b.node("multiply", -200.0, 180.0);
-    b.link(heat, "out", power, "a").link(intensity, "out", power, "b");
+    b.link(heat, "gray", power, "a").link(intensity, "out", power, "b");
     let pulsed = b.node("multiply", 20.0, 240.0);
     b.link(power, "out", pulsed, "a").link(breathing, "out", pulsed, "b");
     let emissive = b.node("multiply", 240.0, -200.0);
     b.link(glow, "out", emissive, "a").link(pulsed, "out", emissive, "b");
 
     let rock = b.node("lerp", 240.0, -420.0);
-    b.input(rock, "a", Value::Vec3([0.025, 0.02, 0.02])).input(rock, "b", Value::Vec3([0.18, 0.03, 0.01])).link(heat, "out", rock, "alpha");
+    b.input(rock, "a", Value::Vec3([0.025, 0.02, 0.02])).input(rock, "b", Value::Vec3([0.18, 0.03, 0.01])).link(heat, "gray", rock, "alpha");
     let roughness = b.node("lerp", 240.0, 20.0);
-    b.input(roughness, "a", Value::Float(0.95)).input(roughness, "b", Value::Float(0.35)).link(heat, "out", roughness, "alpha");
+    b.input(roughness, "a", Value::Float(0.95)).input(roughness, "b", Value::Float(0.35)).link(heat, "gray", roughness, "alpha");
     let bump = b.node("normal_from_height", 240.0, 420.0);
     b.link(noise, "out", bump, "height").input(bump, "strength", Value::Float(0.12));
 

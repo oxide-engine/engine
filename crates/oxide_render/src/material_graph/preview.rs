@@ -261,7 +261,7 @@ fn update_preview(
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<&mut Transform>,
     mut cameras: Query<&mut Camera, With<PreviewCamera>>,
-    time: Option<Res<Time<Virtual>>>,
+    clock: Option<Res<super::clock::MaterialClock>>,
 ) {
     let preview = preview.as_mut();
     let expired = preview.touched.is_none_or(|at| at.elapsed() > IDLE_TIMEOUT);
@@ -461,8 +461,8 @@ fn update_preview(
         preview.grid_fresh = IDLE_BURST;
     }
     preview.frames = preview.frames.wrapping_add(1);
-    // Outside Play time is stopped, and with it the animated materials too.
-    let animated = !time.is_some_and(|time| time.is_paused()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
+    // Animated materials move while the material clock runs (always, inside the editor).
+    let animated = clock.is_some_and(|clock| clock.running()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
     let studio_now = preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST;
     // The thumbnails not in the same frame as the studio, when still.
     let grid_now = preview.grid_fresh > 0 || (preview.frames + IDLE_FRAMES / 2) % IDLE_FRAMES < IDLE_BURST;

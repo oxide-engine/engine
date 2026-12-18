@@ -163,14 +163,15 @@ fn parameter_for(value: &Value, colour: bool) -> Option<(&'static str, &'static 
         Value::Color(_) => ("color_parameter", "rgba", value.clone()),
         Value::Bool(_) => ("bool_parameter", "out", value.clone()),
         Value::Texture(_) => ("texture_parameter", "texture", value.clone()),
-        Value::Text(_) => return None,
+        Value::Text(_) | Value::Ramp(_) => return None,
     })
 }
 
 /// Creates a parameter node with the value of the unconnected input `pin`
 /// of `node` (its own value or the pin's default), named after the pin and
-/// wired to it. Returns the new node.
-pub fn promote_input(graph: &mut MaterialGraph, node: NodeId, pin: &str) -> Result<NodeId, String> {
+/// wired to it. With `at` (a wire dropped there) the parameter's output sits
+/// on that point, otherwise left of the node. Returns the new node.
+pub fn promote_input(graph: &mut MaterialGraph, node: NodeId, pin: &str, at: Option<[f32; 2]>) -> Result<NodeId, String> {
     if graph.source_of(node, pin).is_some() {
         return Err("The pin is already connected.".to_owned());
     }
@@ -185,7 +186,13 @@ pub fn promote_input(graph: &mut MaterialGraph, node: NodeId, pin: &str) -> Resu
     let colour = pin.contains("color") || pin.contains("colour") || pin == "emissive";
     let (kind, output, value) = parameter_for(&value, colour).ok_or("This kind of value cannot be a parameter.")?;
     let label = pin_def.label.clone();
-    let pos = [target.pos[0] - 240., target.pos[1] + 40. * def.inputs.iter().position(|input| input.name == pin).unwrap_or(0) as f32];
+    let pos = match at {
+        Some(at) => {
+            let row = nodes::find(kind).and_then(|def| def.outputs.iter().position(|out| out.name == output)).unwrap_or(0) as f32;
+            [at[0] - super::layout::NODE_WIDTH, at[1] - super::layout::HEADER - row * super::layout::ROW - super::layout::ROW / 2.]
+        }
+        None => [target.pos[0] - 240., target.pos[1] + 40. * def.inputs.iter().position(|input| input.name == pin).unwrap_or(0) as f32],
+    };
     let name = unique_name(graph, &label);
     let parameter = graph.add_node(kind, pos);
     graph.set_prop(parameter, "name", Value::Text(name));
@@ -259,16 +266,34 @@ mod tests {
         let mut graph = MaterialGraph::new_material();
         let output = graph.output_node().unwrap().id;
         graph.set_input(output, "metallic", Value::Float(0.75));
-        let parameter = promote_input(&mut graph, output, "metallic").unwrap();
+        let parameter = promote_input(&mut graph, output, "metallic", None).unwrap();
         let node = graph.node(parameter).unwrap();
         assert_eq!((node.kind.as_str(), node.props.get("default")), ("scalar_parameter", Some(&Value::Float(0.75))));
         assert_eq!(node.prop_text("name"), Some("Metallic"));
         assert_eq!(graph.source_of(output, "metallic"), Some(&PinRef::new(parameter, "out")));
         // Connected now: it cannot be promoted again.
-        assert!(promote_input(&mut graph, output, "metallic").is_err());
+        assert!(promote_input(&mut graph, output, "metallic", None).is_err());
         // Base Color becomes a colour parameter wired by its RGB output.
-        let colour = promote_input(&mut graph, output, "base_color").unwrap();
+        let colour = promote_input(&mut graph, output, "base_color", None).unwrap();
         assert_eq!(graph.node(colour).unwrap().kind, "color_parameter");
         assert_eq!(graph.source_of(output, "base_color"), Some(&PinRef::new(colour, "rgb")));
+    }
+
+    #[test]
+    fn a_pin_promoted_from_a_dropped_wire_lands_under_the_drop() {
+        let mut graph = MaterialGraph::new_material();
+        let panner = graph.add_node("panner", [0.0, 0.0]);
+        let at = [-300.0, 120.0];
+        let speed = promote_input(&mut graph, panner, "speed", Some(at)).unwrap();
+        let node = graph.node(speed).unwrap();
+        assert_eq!(node.kind, "vector2_parameter");
+        assert_eq!(node.props.get("default"), Some(&Value::Vec2([0.1, 0.0])));
+        assert_eq!(graph.source_of(panner, "speed"), Some(&PinRef::new(speed, "out")));
+        // Its output pin is where the wire was dropped.
+        let pins = oxide_render::material_graph::core::node_pins(node, &oxide_render::material_graph::core::NoFunctions);
+        let pin = super::super::layout::pin_position(node, &pins, "out", true).unwrap();
+        assert!((pin[0] - at[0]).abs() < 0.01 && (pin[1] - at[1]).abs() < 0.01, "{pin:?}");
+        // Time has no value of its own: nothing to promote.
+        assert!(promote_input(&mut graph, panner, "time", Some(at)).is_err());
     }
 }

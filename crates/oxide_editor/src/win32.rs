@@ -109,6 +109,17 @@ pub fn left_button_down() -> bool {
     unsafe { GetAsyncKeyState(i32::from(VK_LBUTTON.0)) as u16 & 0x8000 != 0 }
 }
 
+/// A key of the keyboard is held now: `key` is a letter or a digit
+/// (the virtual-key codes of `A`–`Z` and `0`–`9` are their ASCII codes).
+pub fn key_down(key: char) -> bool {
+    let key = key.to_ascii_uppercase();
+    if !key.is_ascii_alphanumeric() {
+        return false;
+    }
+    // SAFETY: no preconditions.
+    unsafe { GetAsyncKeyState(key as i32) as u16 & 0x8000 != 0 }
+}
+
 /// System scale factor: GPUI expresses the window coordinates in
 /// logical pixels at this scale.
 pub fn system_scale_factor() -> f32 {
