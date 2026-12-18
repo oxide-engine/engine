@@ -21,6 +21,7 @@ pub mod play;
 mod recover;
 pub mod primitives;
 pub mod profiler;
+mod unit_graph;
 #[cfg(feature = "render")]
 mod gltf_lights;
 #[cfg(feature = "render")]
