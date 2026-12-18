@@ -245,11 +245,15 @@ pub struct ShowFlags {
     /// Game View (G), as in Unreal: the scene as the game shows it, without
     /// actor icons and grid.
     pub game_view: bool,
+    /// A faint outline of every zone, not only of the selected ones.
+    pub zones: bool,
+    /// The weight of the zones painted over the ground, one colour per zone.
+    pub zone_weights: bool,
 }
 
 impl Default for ShowFlags {
     fn default() -> Self {
-        Self { grid: true, gizmos: true, skeletons: false, icons: true, game_view: false }
+        Self { grid: true, gizmos: true, skeletons: false, icons: true, game_view: false, zones: false, zone_weights: false }
     }
 }
 
@@ -287,6 +291,12 @@ pub enum EntityKind {
     Terrain,
     /// The sky of the level (`Sky`): time of day, sun and weather.
     Sky,
+    /// A zone shaped as a sphere (`ZoneSphere`): changes values of the level
+    /// around a point, fading with distance.
+    ZoneSphere,
+    /// A zone shaped as a region of the ground (`ZoneRegion`): the inside of
+    /// an outline drawn as a closed spline, fading inwards from it.
+    ZoneRegion,
     /// Live stage: a DMX light (`Fixture`) with its channel profile.
     Fixture,
     /// Live stage: a video projector that projects a texture on the stage.
@@ -305,7 +315,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 28] = [
+    pub const ALL: [EntityKind; 30] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -327,6 +337,8 @@ impl EntityKind {
         Self::UiRoot,
         Self::Terrain,
         Self::Sky,
+        Self::ZoneSphere,
+        Self::ZoneRegion,
         Self::Fixture,
         Self::Projector,
         Self::Screen,
@@ -360,6 +372,8 @@ impl EntityKind {
             Self::UiRoot => "UI Root",
             Self::Terrain => "Terrain",
             Self::Sky => "Sky",
+            Self::ZoneSphere => "Sphere Zone",
+            Self::ZoneRegion => "Region Zone",
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Screen => "Screen",
@@ -394,6 +408,8 @@ impl EntityKind {
             Self::UiRoot => "ui_root",
             Self::Terrain => "terrain",
             Self::Sky => "sky",
+            Self::ZoneSphere => "zone_sphere",
+            Self::ZoneRegion => "zone_region",
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Screen => "screen",

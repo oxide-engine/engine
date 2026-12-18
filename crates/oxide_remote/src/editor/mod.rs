@@ -21,6 +21,8 @@ use serde_json::Value;
 
 mod camera;
 mod gizmo;
+pub mod handles;
+pub mod labels;
 mod icons;
 mod keystrokes;
 mod picking;
@@ -30,7 +32,9 @@ mod vertex_snap;
 mod view;
 
 pub use camera::{EditorCamera, Gesture, Navigation};
-pub use gizmo::{DuplicateHook, EditorGizmos};
+pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo};
+pub use handles::{Handle, HandleId, HandleSystems, Handles, Motion};
+pub use labels::{Label, ViewportLabels};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub use picking::SurfaceRaycasts;
@@ -74,6 +78,13 @@ pub struct EditorState {
     pub quality: ViewQuality,
     /// Changes made with the gizmo that the editor has not read yet.
     pub pending_edits: Vec<TransformEdit>,
+    /// Changes made with the handles of a component ([`handles`]) that the
+    /// editor has not read yet.
+    pub component_edits: Vec<oxide_protocol::ComponentEdit>,
+    /// The gizmo is on this entity instead of the selection (a stand-in for
+    /// the selected point of a spline): who set it reads where it goes, and
+    /// no transform edit is sent to the editor for it.
+    pub gizmo_target: Option<Entity>,
     /// Copies made by dragging the gizmo with Alt, one list of roots per
     /// drag, that the editor has not read yet.
     pub pending_duplicates: Vec<Vec<u64>>,
@@ -149,7 +160,7 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<SurfaceRaycasts>()
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
-            .add_plugins((gizmo::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
+            .add_plugins((gizmo::plugin, handles::plugin, labels::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -294,6 +305,7 @@ fn poll(
         selection_revision: state.selection_revision,
         selected: state.primary().map(Entity::to_bits),
         transform_edits: std::mem::take(&mut state.pending_edits),
+        component_edits: std::mem::take(&mut state.component_edits),
         gizmo_mode: state.gizmo_mode,
         paused: time.is_paused(),
         world_revision: state.world_revision,

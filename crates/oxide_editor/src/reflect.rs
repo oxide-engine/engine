@@ -460,7 +460,7 @@ fn srgb_to_linear(c: f32) -> f32 {
 }
 
 /// Linear to sRGB without clamping: colours brighter than white stay brighter.
-fn linear_to_srgb(c: f32) -> f32 {
+pub fn linear_to_srgb(c: f32) -> f32 {
     if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
 }
 

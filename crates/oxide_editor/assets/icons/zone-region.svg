@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>zone-region</title>
+  <path d="M14 12 C26 4 44 8 52 16 C60 26 56 40 48 50 C38 60 20 56 12 46 C4 36 6 20 14 12 Z" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" opacity="0.55"/>
+  <path d="M22 22 C29 17 39 19 43 24 C47 30 45 37 41 42 C35 47 26 45 22 40 C18 34 18 27 22 22 Z" fill="#ffffff" opacity="0.8"/>
+  <g fill="#ffffff">
+    <circle cx="14" cy="12" r="5"/>
+    <circle cx="52" cy="16" r="5"/>
+    <circle cx="48" cy="50" r="5"/>
+    <circle cx="12" cy="46" r="5"/>
+  </g>
+</svg>

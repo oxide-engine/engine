@@ -612,7 +612,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, colliders, navmesh, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, colliders, navmesh, zones and their weights, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {

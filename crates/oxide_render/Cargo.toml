@@ -10,7 +10,7 @@ default = ["bevy"]
 # Plugin, GPU passes and shaders. Without this feature only the CPU cores
 # remain (`facet::core`, `patina::core`: builder, format, CPU references), used by
 # oxide_import, the CLI and the editor, which do not link Bevy.
-bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar"]
+bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar", "dep:oxide_zones"]
 
 [dependencies]
 # `bevy_solari`: the ray tracing scene (BLAS/TLAS) for Patina's hardware ray tracing.
@@ -18,6 +18,8 @@ bevy = { workspace = true, optional = true, features = ["bevy_solari"] }
 oxide_protocol = { workspace = true, optional = true }
 # The `r.*` console variables of scalability (`scalability.rs`).
 oxide_cvar = { workspace = true, optional = true }
+# Zones change the settings of a camera by place.
+oxide_zones = { workspace = true, optional = true }
 # The axes of the world and the conversions of what comes with Y up.
 oxide_axes = { workspace = true }
 # Same glam version as Bevy 0.20 uses.

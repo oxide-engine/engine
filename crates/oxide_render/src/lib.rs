@@ -45,6 +45,11 @@ pub mod scalability;
 #[cfg(feature = "bevy")]
 pub mod scalability_groups;
 #[cfg(feature = "bevy")]
+pub mod resolved;
+/// Zones: shapes with a weight that change values of the level by place.
+#[cfg(feature = "bevy")]
+pub use oxide_zones as zones;
+#[cfg(feature = "bevy")]
 pub mod settings;
 /// The sky of the level: time of day, sun and weather.
 #[cfg(feature = "bevy")]
