@@ -140,6 +140,11 @@ pub struct Settings {
     /// The last colours chosen in a colour picker, the most recent first
     /// (linear RGBA), shared by every picker.
     pub recent_colors: Vec<[f32; 4]>,
+    /// The viewport snaps (grid, rotation, scale) as they were left, kept
+    /// across restarts like Unreal's: `None` is a snap turned off.
+    pub snap: oxide_protocol::editing::Snap,
+    /// The step of each snap (move, rotate, scale), kept while it is off.
+    pub snap_steps: [f32; 3],
 }
 
 /// How many recent colours the pickers remember.
@@ -203,6 +208,8 @@ impl Default for Settings {
             content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
             scale_locked: false,
             recent_colors: Vec::new(),
+            snap: oxide_protocol::editing::Snap::default(),
+            snap_steps: crate::session::SnapKind::ALL.map(crate::session::SnapKind::default_step),
         }
     }
 }
@@ -225,6 +232,14 @@ impl Settings {
         self.content_thumbnail_size = crate::panels::content_browser::snap_thumbnail_size(self.content_thumbnail_size);
         self.recent_colors.retain(|color| color.iter().all(|c| c.is_finite()));
         self.recent_colors.truncate(MAX_RECENT_COLORS);
+        for kind in crate::session::SnapKind::ALL {
+            let valid = |step: f32| step.is_finite() && step > 0.0;
+            if !valid(self.snap_steps[kind as usize]) {
+                self.snap_steps[kind as usize] = kind.default_step();
+            }
+            let step = kind.get(&self.snap).filter(|step| valid(*step));
+            kind.set(&mut self.snap, step);
+        }
         self
     }
 
@@ -373,6 +388,28 @@ mod tests {
         assert_eq!(settings.font_size, MAX_FONT_SIZE);
         let settings = Settings { font_size: f32::NAN, ..Settings::default() }.sanitized();
         assert_eq!(settings.font_size, DEFAULT_FONT_SIZE);
+    }
+
+    #[test]
+    fn snap_is_kept_and_cleaned() {
+        use oxide_protocol::editing::Snap;
+        let snap = Snap { translate: Some(0.5), rotate: None, scale: Some(0.125) };
+        let settings = Settings { snap, snap_steps: [0.5, 45.0, 0.125], ..Settings::default() };
+        let text = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str::<Settings>(&text).unwrap().sanitized();
+        assert_eq!((back.snap, back.snap_steps), (snap, [0.5, 45.0, 0.125]));
+        // A hand-edited file: a step of 0 or below goes back to the default.
+        let broken = Settings {
+            snap: Snap { translate: Some(0.0), rotate: Some(-5.0), scale: Some(f32::NAN) },
+            snap_steps: [0.0, f32::INFINITY, -1.0],
+            ..Settings::default()
+        }
+        .sanitized();
+        assert_eq!(broken.snap, Snap::default());
+        assert_eq!(broken.snap_steps, Settings::default().snap_steps);
+        // An older file without the snap: the snaps start off with their default steps.
+        let old: Settings = serde_json::from_str(r#"{ "font_size": 12 }"#).unwrap();
+        assert_eq!((old.snap, old.snap_steps), (Snap::default(), [0.1, 15.0, 0.25]));
     }
 
     #[test]

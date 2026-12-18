@@ -244,6 +244,9 @@ pub struct Session {
     /// The step of each snap (move, rotate, scale), kept while it is off:
     /// turning it back on uses the same step, as in Unreal.
     pub snap_steps: [f32; 3],
+    /// The snap the game showed the last time it was sent again: a game that
+    /// keeps showing it (one that cannot take it) is not sent it on every poll.
+    snap_resent: Option<Snap>,
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
@@ -394,8 +397,9 @@ impl Session {
                 hinted: Default::default(),
                 ejected: false,
                 mouse_released: false,
-                snap: Snap::default(),
-                snap_steps: SnapKind::ALL.map(SnapKind::default_step),
+                snap: crate::settings::Settings::global(cx).snap,
+                snap_steps: crate::settings::Settings::global(cx).snap_steps,
+                snap_resent: None,
                 view_mode: ViewMode::default(),
                 camera_speed: crate::settings::Settings::global(cx).camera_speed,
                 camera_speed_save: None,
@@ -695,6 +699,8 @@ impl Session {
                 }
                 this.send_camera_speed(cx);
                 this.send_view_quality(cx);
+                this.snap_resent = None;
+                this.send_snap(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // The editor's flags travel together; the others start off.
@@ -889,7 +895,6 @@ impl Session {
             || self.playing != poll.playing
             || self.ejected != poll.ejected
             || self.mouse_released != poll.mouse_released
-            || self.snap != poll.snap
             || self.view_mode != poll.view_mode
         {
             self.gizmo_mode = poll.gizmo_mode;
@@ -898,10 +903,14 @@ impl Session {
             self.ejected = poll.ejected;
             self.mouse_released = poll.mouse_released;
             self.play_hint(cx);
-            self.snap = poll.snap;
-            self.remember_snap_steps();
             self.view_mode = poll.view_mode;
             changed = true;
+        }
+        // Only the editor sets the snap: a game that shows another one (it has
+        // just restarted, or a change is still on its way) gets it again.
+        if poll.snap != self.snap && self.snap_resent != Some(poll.snap) {
+            self.snap_resent = Some(poll.snap);
+            self.send_snap(cx);
         }
         if changed {
             cx.notify();
@@ -1836,7 +1845,13 @@ impl Session {
     pub fn set_snap(&mut self, snap: Snap, cx: &mut Context<Self>) {
         self.snap = snap;
         self.remember_snap_steps();
-        self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
+        let steps = self.snap_steps;
+        crate::settings::update(cx, |settings| {
+            settings.snap = snap;
+            settings.snap_steps = steps;
+        });
+        self.snap_resent = None;
+        self.send_snap(cx);
         cx.notify();
     }
 
@@ -1858,6 +1873,11 @@ impl Session {
         let mut snap = self.snap;
         kind.set(&mut snap, Some(step));
         self.set_snap(snap, cx);
+    }
+
+    fn send_snap(&mut self, cx: &mut Context<Self>) {
+        let snap = self.snap;
+        self.run_brp("Snap", cx, move |client| client.set_snap(snap), |_, _, _| {});
     }
 
     fn remember_snap_steps(&mut self) {
