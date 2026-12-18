@@ -145,6 +145,8 @@ pub struct Settings {
     pub snap: oxide_protocol::editing::Snap,
     /// The step of each snap (move, rotate, scale), kept while it is off.
     pub snap_steps: [f32; 3],
+    /// Colour and width of the selection outline in the viewport.
+    pub selection_style: oxide_protocol::editing::SelectionStyle,
 }
 
 /// How many recent colours the pickers remember.
@@ -177,6 +179,7 @@ impl Settings {
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
+        self.selection_style = default.selection_style;
     }
 }
 
@@ -210,6 +213,7 @@ impl Default for Settings {
             recent_colors: Vec::new(),
             snap: oxide_protocol::editing::Snap::default(),
             snap_steps: crate::session::SnapKind::ALL.map(crate::session::SnapKind::default_step),
+            selection_style: oxide_protocol::editing::SelectionStyle::default(),
         }
     }
 }

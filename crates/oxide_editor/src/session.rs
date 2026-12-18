@@ -250,6 +250,8 @@ pub struct Session {
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
+    /// Colour and width of the selection outline, from the preferences.
+    pub selection_style: oxide_protocol::editing::SelectionStyle,
     /// Saving the speed, when it stops changing.
     camera_speed_save: Option<gpui::Task<()>>,
     /// The visualizers the connected game knows how to draw ("Visualize" menu).
@@ -305,10 +307,24 @@ pub enum ShowItem {
     Skeletons,
     /// Game View (G), as in Unreal: no actor icons and no grid.
     GameView,
+    /// The outline of the selected meshes and the highlight under the cursor.
+    SelectionOutline,
+    /// The attenuation radii of every sound, not only of the selected ones.
+    AudioRadii,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 7] = [Self::Grid, Self::Gizmos, Self::Icons, Self::Colliders, Self::Navmesh, Self::Skeletons, Self::GameView];
+    pub const ALL: [ShowItem; 9] = [
+        Self::Grid,
+        Self::Gizmos,
+        Self::Icons,
+        Self::SelectionOutline,
+        Self::AudioRadii,
+        Self::Colliders,
+        Self::Navmesh,
+        Self::Skeletons,
+        Self::GameView,
+    ];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -319,6 +335,8 @@ impl ShowItem {
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
             Self::GameView => "game_view",
+            Self::SelectionOutline => "outline",
+            Self::AudioRadii => "audio_radii",
         }
     }
 
@@ -331,6 +349,38 @@ impl ShowItem {
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
             Self::GameView => "Game View",
+            Self::SelectionOutline => "Selection Outline",
+            Self::AudioRadii => "Sound Attenuation",
+        }
+    }
+
+    /// What the entry does, for its tooltip.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Grid => "The grid on the ground",
+            Self::Gizmos => "The transform gizmo and the handles of the selection",
+            Self::Icons => "The icons of lights, cameras, sounds and the other actors without a mesh",
+            Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
+            Self::AudioRadii => "The attenuation radii of every sound emitter; the selected ones always show theirs",
+            Self::Colliders => "The collision shapes of physics",
+            Self::Navmesh => "Where characters can walk",
+            Self::Skeletons => "The bones of animated characters",
+            Self::GameView => "The scene as the game shows it: no icons, grid, outline or radii",
+        }
+    }
+
+    /// The icon of the entry in the Show menu.
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Grid => "snap-grid",
+            Self::Gizmos => "edit-pivot",
+            Self::Icons => "light-point",
+            Self::SelectionOutline => "show-outline",
+            Self::AudioRadii => "show-audio-radii",
+            Self::Colliders => "physics-cube",
+            Self::Navmesh => "player-start",
+            Self::Skeletons => "skeleton",
+            Self::GameView => "game-view",
         }
     }
 }
@@ -402,6 +452,7 @@ impl Session {
                 snap_resent: None,
                 view_mode: ViewMode::default(),
                 camera_speed: crate::settings::Settings::global(cx).camera_speed,
+                selection_style: crate::settings::Settings::global(cx).selection_style.sanitized(),
                 camera_speed_save: None,
                 view_modes: Vec::new(),
                 stats: None,
@@ -415,7 +466,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
-                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons],
+                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons, ShowItem::SelectionOutline],
                 selected_on_screen: None,
                 scene_path: None,
                 saved_changes: 0,
@@ -884,6 +935,23 @@ impl Session {
         }
         for edit in poll.terrain_edits {
             self.undo.record(Command::Terrain(edit));
+            changed = true;
+        }
+        // Handles dragged in the viewport (the radii of a sound): one step each.
+        let field_edits = !poll.field_edits.is_empty();
+        for edit in poll.field_edits {
+            let component = edit.component.rsplit("::").next().unwrap_or(&edit.component).to_owned();
+            self.undo.record(Command::Write(Edit {
+                label: format!("{component} › {}", crate::i18n::tr_dyn(&edit.label)),
+                entity: edit.entity,
+                component: edit.component,
+                path: edit.path,
+                before: edit.before,
+                after: edit.after,
+            }));
+        }
+        if field_edits {
+            self.refresh_details(cx);
             changed = true;
         }
         if self.world_revision != Some(poll.world_revision) {
@@ -1961,7 +2029,22 @@ impl Session {
             skeletons: self.shows(ShowItem::Skeletons),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
+            outline: self.shows(ShowItem::SelectionOutline),
+            audio_radii: self.shows(ShowItem::AudioRadii),
+            selection: self.selection_style,
         }
+    }
+
+    /// The colour and width of the selection outline (editor preferences).
+    pub fn set_selection_style(&mut self, style: oxide_protocol::editing::SelectionStyle, cx: &mut Context<Self>) {
+        let style = style.sanitized();
+        if style == self.selection_style {
+            return;
+        }
+        self.selection_style = style;
+        crate::settings::update(cx, |settings| settings.selection_style = style);
+        self.send_show(ShowItem::Grid, cx);
+        cx.notify();
     }
 
     /// G: Game View on or off.
