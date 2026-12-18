@@ -142,6 +142,7 @@ pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
         let input = world.resource::<super::play_view::EditorInput>();
         let navigation = world.resource::<super::camera::Navigation>();
         let gizmo = world.resource::<GizmoDrag>();
+        let handles = world.resource::<super::handles::RadiusHandles>();
         let pressed = [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.pressed(button));
         !state.viewing_game()
             && !state.brush_active
@@ -151,6 +152,7 @@ pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
             && navigation.gesture.is_none()
             && gizmo.hovered().is_none()
             && !gizmo.is_active()
+            && !handles.is_busy()
     };
     let hovered = match cursor.filter(|_| idle) {
         None => {

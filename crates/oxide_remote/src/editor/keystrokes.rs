@@ -17,11 +17,12 @@ pub fn collect(
     mut pressed: MessageReader<KeyboardInput>,
     input: Res<super::play_view::EditorInput>,
     drag: Res<GizmoDrag>,
+    handles: Res<super::handles::RadiusHandles>,
     mut state: ResMut<EditorState>,
 ) {
-    // In flight WASD move the camera, during a drag Esc cancels.
+    // In flight WASD move the camera, during a drag (gizmo or radius) Esc cancels.
     // In the game the right button is its own: Play shortcuts still apply.
-    if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() {
+    if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() || handles.is_dragging() {
         pressed.clear();
         return;
     }

@@ -36,6 +36,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("player-start", include_bytes!("../assets/icons/player-start.svg")),
     ("game-view", include_bytes!("../assets/icons/game-view.svg")),
     ("show-outline", include_bytes!("../assets/icons/show-outline.svg")),
+    ("show-audio-radii", include_bytes!("../assets/icons/show-audio-radii.svg")),
     ("light-directional", include_bytes!("../assets/icons/light-directional.svg")),
     ("light-point", include_bytes!("../assets/icons/light-point.svg")),
     ("light-spot", include_bytes!("../assets/icons/light-spot.svg")),
