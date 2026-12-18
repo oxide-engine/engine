@@ -96,6 +96,8 @@ pub struct EditorState {
     pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
     /// Shortcuts pressed in the viewport that the editor has not read yet.
     pub keystrokes: Vec<String>,
+    /// What a click would select under the cursor (the outline highlights it).
+    pub hovered: Option<Entity>,
 }
 
 impl EditorState {
@@ -158,7 +160,7 @@ impl Plugin for EditorToolsPlugin {
                     camera::choose_active_camera,
                     note_viewport_press,
                     camera::navigate,
-                    (gizmo::interact, picking::click_to_select).chain().after(camera::navigate),
+                    (gizmo::interact, picking::click_to_select, picking::track_hover).chain().after(camera::navigate),
                     keystrokes::collect.after(gizmo::interact),
                     vertex_snap::snap_drag.after(gizmo::interact).before(picking::click_to_select),
                     drop_dead_selection,
@@ -387,5 +389,6 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(note_viewport_press).initialize(&mut world);
         IntoSystem::into_system(picking::click_to_select).initialize(&mut world);
+        IntoSystem::into_system(picking::track_hover).initialize(&mut world);
     }
 }
