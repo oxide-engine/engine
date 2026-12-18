@@ -8,7 +8,7 @@
 
 use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
-use crate::session::{GameState, Session};
+use crate::session::{GameState, Session, SnapKind};
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
@@ -137,6 +137,7 @@ impl ViewportPanel {
         let connected = state.state.is_connected();
         let mode = state.gizmo_mode;
         let snap = state.snap;
+        let snap_steps = state.snap_steps;
         let view_mode = state.view_mode;
         let game_view = state.shows(crate::session::ShowItem::GameView);
         let view_modes = state.view_modes.clone();
@@ -165,32 +166,6 @@ impl ViewportPanel {
             })
             .tooltip(ui::tooltip(tr(label)))
         };
-        // Snap as in Unreal: a click turns it on or off, the arrow changes the step.
-        let snap_control = |id: &'static str, icon: &'static str, tip: &'static str, value: Option<f32>, steps: &'static [f32], unit: &'static str, set: fn(&mut Snap, Option<f32>)| {
-            let current = value.unwrap_or(steps[steps.len() / 2]);
-            let text: SharedString = format!("{}{unit}", trim_number(current)).into();
-            let toggle_session = session.clone();
-            let cycle_session = session.clone();
-            div()
-                .flex()
-                .flex_none()
-                .child(ui::icon_button(id, icon, (density <= Density::Icons).then_some(text), value.is_some(), move |_, _, cx| {
-                    toggle_session.update(cx, |session, cx| {
-                        let mut snap = session.snap;
-                        set(&mut snap, if value.is_some() { None } else { Some(current) });
-                        session.set_snap(snap, cx);
-                    })
-                }).tooltip(ui::tooltip(tr(tip))))
-                .child(ui::tool_button(SharedString::from(format!("{id}-step")), "▾", false, move |_, _, cx| {
-                    cycle_session.update(cx, |session, cx| {
-                        let next = steps.iter().copied().find(|step| *step > current + 1e-4).unwrap_or(steps[0]);
-                        let mut snap = session.snap;
-                        set(&mut snap, Some(next));
-                        session.set_snap(snap, cx);
-                    })
-                }))
-        };
-
         div()
             .flex()
             .flex_none()
@@ -249,9 +224,7 @@ impl ViewportPanel {
             .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
             .when(density < Density::Overflow, |this| this
             .child(div().w(px(8.)))
-            .child(snap_control("snap-move", "snap-grid", "Grid snap (move)", snap.translate, &TRANSLATE_STEPS, " m", |snap, value| snap.translate = value))
-            .child(snap_control("snap-rotate", "snap-angle", "Angle snap (rotate)", snap.rotate, &ROTATE_STEPS, "°", |snap, value| snap.rotate = value))
-            .child(snap_control("snap-scale", "snap-scale", "Scale snap", snap.scale, &SCALE_STEPS, "", |snap, value| snap.scale = value))
+            .children(SnapKind::ALL.map(|kind| snap_control(session.clone(), kind, snap, snap_steps, density)))
             .child(div().w(px(8.)))
             .child(view_button("view-lit", "lit", "Lit", ViewMode::Lit))
             .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
@@ -418,10 +391,6 @@ fn level_problem(session: gpui::Entity<Session>, cx: &gpui::App) -> gpui::AnyEle
         .into_any_element()
 }
 
-/// Snap steps, like Unreal's menus (metres, degrees, scale).
-const TRANSLATE_STEPS: [f32; 7] = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0];
-const ROTATE_STEPS: [f32; 7] = [1.0, 5.0, 10.0, 15.0, 30.0, 45.0, 90.0];
-const SCALE_STEPS: [f32; 5] = [0.0625, 0.125, 0.25, 0.5, 1.0];
 /// Colour of the viewport border during Play-In-Editor.
 const PLAYING_COLOR: u32 = 0x7fc84a;
 /// And when detached from the game's camera.
@@ -432,12 +401,6 @@ const PLAYING_BORDER: f32 = 3.;
 
 /// The quality button when the resolution is reduced.
 const REDUCED_COLOR: u32 = 0xe8c14a;
-
-
-fn trim_number(value: f32) -> String {
-    let text = format!("{value:.4}");
-    text.trim_end_matches('0').trim_end_matches('.').to_owned()
-}
 
 panel_presentation!(ViewportPanel, PanelKind::Viewport);
 
@@ -734,29 +697,76 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     ui::with_tooltip("view-quality-tip", button, tr("Viewport rendering: anti-aliasing, quality and resolution"))
 }
 
+/// The name of a snap, as its button and its menu say it.
+fn snap_label(kind: SnapKind) -> &'static str {
+    match kind {
+        SnapKind::Translate => "Grid Snap",
+        SnapKind::Rotate => "Rotation Snap",
+        SnapKind::Scale => "Scale Snap",
+    }
+}
+
+/// A snap as in Unreal's bar: the icon turns it on or off, the step next to it
+/// opens the menu with every step (picking one turns the snap on).
+fn snap_control(session: gpui::Entity<Session>, kind: SnapKind, snap: Snap, steps: [f32; 3], density: Density) -> impl IntoElement {
+    use gpui_component::button::Button;
+    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use gpui_component::{Selectable, Sizable};
+
+    let (id, icon, menu_id, tip_id, hint) = match kind {
+        SnapKind::Translate => ("snap-move", "snap-grid", "snap-move-step", "snap-move-step-tip", "Grid snap for moving: turn it on or off"),
+        SnapKind::Rotate => ("snap-rotate", "snap-angle", "snap-rotate-step", "snap-rotate-step-tip", "Rotation snap: turn it on or off"),
+        SnapKind::Scale => ("snap-scale", "snap-scale", "snap-scale-step", "snap-scale-step-tip", "Scale snap: turn it on or off"),
+    };
+    let value = kind.get(&snap);
+    let step = value.unwrap_or(steps[kind as usize]);
+    let toggle_session = session.clone();
+    let toggle = ui::icon_button(id, icon, None, value.is_some(), move |_, _, cx| {
+        toggle_session.update(cx, |session, cx| session.toggle_snap(kind, cx))
+    })
+    .tooltip(ui::tooltip(tr(hint)));
+    // With little room only the arrow is left: the step is in the menu.
+    let label: SharedString = if density < Density::Tight { format!("{} ▾", kind.format(step)).into() } else { "▾".into() };
+    let menu = Button::new(menu_id).label(label).xsmall().selected(value.is_some()).dropdown_menu(move |mut menu, _, cx| {
+        let current = session.read(cx).snap;
+        let on = kind.get(&current).is_some();
+        let chosen = session.read(cx).snap_step(kind);
+        let toggle_session = session.clone();
+        menu = menu
+            .item(PopupMenuItem::new(tr(snap_label(kind))).checked(on).on_click(move |_, _, cx| {
+                toggle_session.update(cx, |session, cx| session.toggle_snap(kind, cx))
+            }))
+            .separator();
+        for &option in kind.steps() {
+            let session = session.clone();
+            menu = menu.item(
+                PopupMenuItem::new(kind.format(option))
+                    .checked((option - chosen).abs() < 1e-4)
+                    .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_snap_step(kind, option, cx))),
+            );
+        }
+        menu
+    });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .child(toggle)
+        .child(ui::with_tooltip(tip_id, menu, tr("Snap step")))
+}
+
 /// The "⋯" menu of a very narrow viewport: what does not fit in the bar.
 fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     use gpui_component::Sizable;
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
-    type SnapField = fn(&mut Snap) -> &mut Option<f32>;
-    const SNAPS: [(&str, f32, SnapField); 3] = [
-        ("Grid snap (move)", 0.5, |snap| &mut snap.translate),
-        ("Angle snap (rotate)", 15.0, |snap| &mut snap.rotate),
-        ("Scale snap", 0.25, |snap| &mut snap.scale),
-    ];
     let button = Button::new("view-more").label("⋯").xsmall().dropdown_menu(move |mut menu, _, cx| {
-        for (label, step, field) in SNAPS {
-            let mut snap = session.read(cx).snap;
-            let on = field(&mut snap).is_some();
+        for kind in SnapKind::ALL {
+            let on = kind.get(&session.read(cx).snap).is_some();
             let session = session.clone();
-            menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
-                session.update(cx, |session, cx| {
-                    let mut snap = session.snap;
-                    *field(&mut snap) = (!on).then_some(step);
-                    session.set_snap(snap, cx);
-                })
+            menu = menu.item(PopupMenuItem::new(tr(snap_label(kind))).checked(on).on_click(move |_, _, cx| {
+                session.update(cx, |session, cx| session.toggle_snap(kind, cx))
             }));
         }
         let session = session.clone();
