@@ -182,7 +182,9 @@ impl Accessors<'_> {
         }
         // Dense enough for Displacement: the long edges are cut in half until
         // they are short (the mesh stays closed).
-        if let Some(edge) = self.options.tessellation.filter(|edge| *edge > 0.0) {
+        // The model's Tessellation, else the one Blender's displacement asks for.
+        let from_material = || primitive["material"].as_u64().and_then(|m| crate::displacement::tessellation_edge(self.doc, m as usize));
+        if let Some(edge) = self.options.tessellation.filter(|edge| *edge > 0.0).or_else(from_material) {
             oxide_render::facet::core::tessellate::tessellate_source(&mut mesh, edge, MAX_TESSELLATED_TRIANGLES);
         }
         Ok(mesh)
