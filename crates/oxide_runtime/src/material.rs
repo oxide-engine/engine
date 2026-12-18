@@ -25,8 +25,11 @@ pub fn build(app: &mut App) {
     app.init_resource::<PreviewSessions>();
     app.register_type::<ModelMaterials>().add_systems(PostUpdate, apply_model_materials);
     // Inside the editor, value changes must not recompile the shaders.
-    app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>| {
-        materials.live_values = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
+    // Animated materials keep moving there while the level is paused outside Play.
+    app.add_systems(Startup, |mut materials: ResMut<GraphMaterials>, mut clock: ResMut<material_graph::clock::MaterialClock>| {
+        let in_editor = oxide_protocol::LaunchArgs::from_env().parent_hwnd.is_some();
+        materials.live_values = in_editor;
+        clock.realtime_when_paused = in_editor;
     });
 }
 

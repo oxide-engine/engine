@@ -22,9 +22,22 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// At most this many numeric parameters (one `vec4` slot each in the uniform).
-pub const MAX_PARAMS: usize = 64;
+pub const MAX_PARAMS: usize = 128;
 /// At most this many textures per material.
 pub const MAX_TEXTURES: usize = 8;
+
+/// The Texture output of a procedural texture is not a texture binding: it names
+/// the node, and whoever samples it computes the pattern at its own UVs.
+const PROCEDURAL_MARKER: &str = "@procedural:";
+
+pub fn procedural_marker(node: NodeId) -> String {
+    format!("{PROCEDURAL_MARKER}{node}")
+}
+
+/// The node a procedural Texture output comes from.
+pub fn procedural_node(expr: &str) -> Option<NodeId> {
+    expr.strip_prefix(PROCEDURAL_MARKER).and_then(|id| id.parse().ok()).map(NodeId)
+}
 
 /// An error already written among the diagnostics: whoever receives it does not repeat it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +150,7 @@ pub const INTERNAL_PREFIX: char = '@';
 pub const CELL_PARAM: &str = "@cell";
 /// How many uniform slots at most the live values can take, together
 /// with the parameters: the others stay for whoever comes after.
-const LIVE_SLOTS: usize = 56;
+const LIVE_SLOTS: usize = 120;
 
 /// A shader generated from a graph.
 #[derive(Clone, Debug)]
@@ -351,6 +364,8 @@ struct Emitter<'a, 'o> {
     calls: Vec<String>,
     types: BTreeMap<(NodeId, String), PinType>,
     temp: usize,
+    /// A procedural texture computed for whoever samples it: its UVs.
+    uv_override: Option<(NodeId, String)>,
 }
 
 /// What the emitter of a node can ask for.
@@ -363,7 +378,18 @@ pub struct NodeCtx<'c, 'a, 'o, 'g> {
 
 impl<'a, 'o> Emitter<'a, 'o> {
     fn new(lib: &'a dyn FunctionLibrary, stage: Stage, shared: &'a mut Shared<'o>) -> Self {
-        Self { lib, stage, shared, lines: Vec::new(), memo: HashMap::new(), visiting: Vec::new(), calls: Vec::new(), types: BTreeMap::new(), temp: 0 }
+        Self {
+            lib,
+            stage,
+            shared,
+            lines: Vec::new(),
+            memo: HashMap::new(),
+            visiting: Vec::new(),
+            calls: Vec::new(),
+            types: BTreeMap::new(),
+            temp: 0,
+            uv_override: None,
+        }
     }
 
     fn diag(&mut self, frame: &Frame<'_>, node: NodeId, pin: Option<&str>, severity: Severity, message: impl Into<String>) {
@@ -507,12 +533,28 @@ impl<'a, 'o> Emitter<'a, 'o> {
             let value = if let Some(source) = frame.graph.source_of(node.id, &pin.name) {
                 let source = source.clone();
                 self.eval_output(frame, &source, (node.id, &pin.name)).and_then(|(expr, from)| self.convert(frame, node.id, &pin.name, &expr, from, ty))
-            } else if let Some(literal) = node.inputs.get(&pin.name).and_then(|v| v.coerce(ty)).and_then(|v| v.wgsl()) {
-                Ok(literal)
+            } else if let Some(value) = node
+                .inputs
+                .get(&pin.name)
+                .and_then(|v| v.coerce(ty))
+                .or_else(|| match &pin.default {
+                    PinDefault::Value(value) => Some(value.clone()),
+                    _ => None,
+                })
+                .filter(|v| v.wgsl().is_some())
+            {
+                // Written or default, the value goes through a live slot in
+                // the editor: writing it does not change the shader.
+                let def = nodes::find(nodes::FUNCTION_CALL).expect("in the library");
+                Ok(NodeCtx { em: self, frame, node, def }.value(&pin.name, &value))
             } else {
                 continue;
             };
             match value {
+                Ok(expr) if procedural_node(&expr).is_some() => {
+                    failed = true;
+                    self.diag(frame, node.id, Some(&pin.name), Severity::Error, "A procedural texture cannot go into a material function: connect its Color or Value instead");
+                }
                 Ok(expr) => {
                     args.insert(pin.name.clone(), (expr, ty));
                 }
@@ -545,6 +587,10 @@ impl<'a, 'o> Emitter<'a, 'o> {
                 None => self.error(&inner, output.id, Some("value"), format!("The output '{pin}' is not connected")),
             };
             match value {
+                Ok((expr, _)) if procedural_node(&expr).is_some() => {
+                    self.diag(&inner, output.id, Some("value"), Severity::Error, "A procedural texture cannot leave a material function: output its Color or Value instead");
+                    result = Err(Reported);
+                }
                 Ok((expr, ty)) => outs.push(Out { pin, expr, ty }),
                 Err(Reported) => result = Err(Reported),
             }
@@ -573,6 +619,33 @@ impl<'a, 'o> Emitter<'a, 'o> {
             }
         };
         Ok(vec![Out { pin: "out".to_owned(), expr, ty }])
+    }
+
+    /// The Color of the procedural texture `marker` computed at `uv` (its own
+    /// point when `None`), for a node in `frame` that samples it.
+    fn procedural_at(&mut self, frame: &Frame<'_>, consumer: NodeId, marker: &str, uv: Option<String>) -> R<String> {
+        let Some(node) = procedural_node(marker).and_then(|id| frame.graph.node(id)) else {
+            return self.error(frame, consumer, Some("texture"), "The procedural texture no longer exists");
+        };
+        let Some((def, emit)) = nodes::find(&node.kind).and_then(|def| def.custom.map(|emit| (def, emit))) else {
+            return self.error(frame, consumer, Some("texture"), "Not a procedural texture");
+        };
+        let Some(uv) = uv else {
+            // At its own point: the outputs already emitted.
+            let outs = self.eval_node(frame, node.id)?;
+            return match outs.iter().find(|out| out.pin == "color") {
+                Some(color) => Ok(color.expr.clone()),
+                None => self.error(frame, consumer, Some("texture"), "The procedural texture has no colour"),
+            };
+        };
+        let saved = std::mem::replace(&mut self.uv_override, Some((node.id, uv)));
+        let result = emit(&mut NodeCtx { em: self, frame, node, def });
+        self.uv_override = saved;
+        let outs = result?;
+        match outs.into_iter().find(|out| out.pin == "color") {
+            Some(color) => Ok(color.expr),
+            None => self.error(frame, consumer, Some("texture"), "The procedural texture has no colour"),
+        }
     }
 
     fn texture_slot(&mut self, frame: &Frame<'_>, node: NodeId, param: Option<&str>, path: &str) -> R<String> {
@@ -656,6 +729,12 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
         self.frame.graph.source_of(self.node.id, pin).is_some()
     }
 
+    /// The Color of a procedural texture plugged into this node's Texture pin,
+    /// computed at `uv` (at its own point when `None`).
+    pub fn procedural_at(&mut self, marker: &str, uv: Option<String>) -> R<String> {
+        self.em.procedural_at(self.frame, self.node.id, marker, uv)
+    }
+
     /// Includes a support function in the generated code.
     pub fn helper(&mut self, name: &'static str) {
         self.em.shared.helpers.insert(name);
@@ -706,6 +785,12 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
 
     /// An input as it is: expression and type of what is connected, or the default.
     pub fn input(&mut self, pin: &str) -> R<(String, PinType)> {
+        if pin == "uv"
+            && let Some((node, uv)) = &self.em.uv_override
+            && *node == self.node.id
+        {
+            return Ok((uv.clone(), PinType::Vec2));
+        }
         if let Some(source) = self.frame.graph.source_of(self.node.id, pin) {
             let source = source.clone();
             return self.em.eval_output(self.frame, &source, (self.node.id, pin));
@@ -720,8 +805,10 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
             return Ok((self.value(pin, &value), ty));
         }
         match &def.default {
+            // Through `value` as the written ones: writing a value over the
+            // default then changes a uniform, not the shader.
             PinDefault::Value(value) => match (value.wgsl(), value.pin_type()) {
-                (Some(expr), Some(ty)) => Ok((expr, ty)),
+                (Some(_), Some(ty)) => Ok((self.value(pin, &value.clone()), ty)),
                 _ => self.em.error(self.frame, self.node.id, Some(pin), format!("Input '{}' has no usable default", def.label)),
             },
             PinDefault::Uv0 => Ok(("in.uv0".to_owned(), PinType::Vec2)),
@@ -913,7 +1000,7 @@ struct OxSurface {
 }
 
 struct OxParams {
-    v: array<vec4<f32>, 64>,
+    v: array<vec4<f32>, 128>,
 }
 
 @group(OXMAT_GROUP) @binding(110) var<uniform> oxmat: OxParams;
@@ -965,7 +1052,17 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         failed = true;
     }
     let output_def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
-    let connected = |pin: &str| output.is_some_and(|o| graph.source_of(o.id, pin).is_some() || o.inputs.contains_key(pin));
+    // In the editor the PBR pins always read their (live) value, so writing
+    // one the first time does not change the shader. Normal and World
+    // Position Offset change the code around them: they stay out until used,
+    // and so does Base Color of an unlit material, which hides Emissive.
+    let live_pin = |pin: &str| {
+        options.live_values
+            && !matches!(pin, "normal" | "world_position_offset")
+            && !(pin == "base_color" && graph.settings.shading == ShadingModel::Unlit)
+    };
+    let connected =
+        |pin: &str| output.is_some_and(|o| live_pin(pin) || graph.source_of(o.id, pin).is_some() || o.inputs.contains_key(pin));
 
     // ----- surface (fragment)
     let mut surface_lines = Vec::new();
@@ -993,6 +1090,13 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
                     PinType::Vec2 => format!("vec3<f32>({expr}, 0.0)"),
                     PinType::Vec3 => expr,
                     PinType::Vec4 | PinType::Color => format!("({expr}).rgb"),
+                    PinType::Texture2d if procedural_node(&expr).is_some() => match em.procedural_at(&frame, pin.node, &expr, None) {
+                        Ok(color) => format!("({color}).rgb"),
+                        Err(Reported) => {
+                            em.shared.diagnostics.truncate(before);
+                            continue;
+                        }
+                    },
                     PinType::Texture2d => format!("textureSample({expr}, oxmat_sampler_repeat, in.uv0).rgb"),
                     PinType::Sampler => "vec3<f32>(0.0)".to_owned(),
                 };
