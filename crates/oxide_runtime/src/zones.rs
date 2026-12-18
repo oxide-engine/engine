@@ -256,6 +256,11 @@ pub fn state_method(
         }
         fields.sort_by(|a, b| a.field.cmp(&b.field));
     }
+    for field in other_targets() {
+        if let Some(value) = oxide_remote::editor::handles::component_json(&registry, &field.value) {
+            catalog.push(TargetField { field: field.field, value, options: field.options });
+        }
+    }
     serde_json::to_value(ZoneState { position: position.to_array(), zones: list, fields, catalog }).map_err(BrpError::internal)
 }
 
@@ -300,11 +305,15 @@ pub fn override_method(
             return Err(oxide_remote::invalid_params(format!("the zone does not override `{}`", request.field)));
         }
     } else {
-        let base = level.as_deref().and_then(|level| level.0.as_ref()).ok_or_else(|| oxide_remote::invalid_params("the level has no Render Settings to override"))?;
-        let known = oxide_render::zones::overridable(ZONE_TARGET, base)
-            .into_iter()
-            .find(|known| known.field == request.field)
-            .ok_or_else(|| oxide_remote::invalid_params(format!("`{}` cannot be overridden: see `catalog` in zone.state", request.field)))?;
+        let base = level.as_deref().and_then(|level| level.0.as_ref());
+        let render = base.map(|base| oxide_render::zones::overridable(ZONE_TARGET, base)).unwrap_or_default();
+        let known = render.into_iter().chain(other_targets()).find(|known| known.field == request.field).ok_or_else(|| {
+            if base.is_none() && path_in(ZONE_TARGET, &request.field).is_some() {
+                oxide_remote::invalid_params("the level has no Render Settings to override")
+            } else {
+                oxide_remote::invalid_params(format!("`{}` cannot be overridden: see `catalog` in zone.state", request.field))
+            }
+        })?;
         let existing = after.overrides.iter().position(|o| o.field == request.field);
         let value = match (&request.value, existing) {
             (Some(given), _) => zone_value(given, &known)?,
@@ -586,6 +595,20 @@ fn shell(gizmos: &mut Gizmos<EditorGizmos>, center: Vec3, rotation: Quat, half: 
     ];
     for (plane, half_size) in planes {
         gizmos.ellipse(Isometry3d::new(center, rotation * plane), half_size, color).resolution(64);
+    }
+}
+
+
+/// Targets other than the Render Settings that zones can change: the water's
+/// wave scale (evaluated where the water is, not at the camera).
+fn other_targets() -> Vec<oxide_render::zones::Overridable> {
+    #[cfg(feature = "water")]
+    {
+        oxide_render::zones::overridable(oxide_water::surface::ZONE_TARGET, &oxide_water::surface::WaterZoneTarget::default())
+    }
+    #[cfg(not(feature = "water"))]
+    {
+        Vec::new()
     }
 }
 

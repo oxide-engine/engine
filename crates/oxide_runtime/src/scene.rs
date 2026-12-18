@@ -251,6 +251,11 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
         return false;
     }
+    // What the water writes on cameras each frame is state, not authoring.
+    #[cfg(feature = "water")]
+    if oxide_water::RUNTIME_TYPES.contains(&type_path) {
+        return false;
+    }
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)
 }
 

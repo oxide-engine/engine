@@ -46,6 +46,8 @@ pub enum ActorIcon {
     Sky,
     Zone,
     ZoneRegion,
+    FlowDomain,
+    FlowModifier,
     RenderSettings,
     LevelSettings,
     Fixture,
@@ -54,7 +56,7 @@ pub enum ActorIcon {
 }
 
 impl ActorIcon {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
@@ -70,6 +72,8 @@ impl ActorIcon {
         Self::Sky,
         Self::Zone,
         Self::ZoneRegion,
+        Self::FlowDomain,
+        Self::FlowModifier,
         Self::RenderSettings,
         Self::LevelSettings,
         Self::Fixture,
@@ -96,6 +100,8 @@ impl ActorIcon {
             Self::Sky => "Sky",
             Self::Zone => "ZoneSphere",
             Self::ZoneRegion => "ZoneRegion",
+            Self::FlowDomain => "FlowDomain",
+            Self::FlowModifier => "FlowModifier",
             Self::RenderSettings => "RenderSettings",
             Self::LevelSettings => "LevelMusic",
             Self::Fixture => "Fixture",
@@ -122,6 +128,8 @@ impl ActorIcon {
             Self::Sky => "sky",
             Self::Zone => "zone-sphere",
             Self::ZoneRegion => "zone-region",
+            Self::FlowDomain => "flow-domain",
+            Self::FlowModifier => "flow-source",
             Self::RenderSettings => "render-settings",
             Self::LevelSettings => "level-settings",
             Self::Fixture => "fixture",
@@ -152,6 +160,8 @@ impl ActorIcon {
             Self::Sky => mask!("sky"),
             Self::Zone => mask!("zone-sphere"),
             Self::ZoneRegion => mask!("zone-region"),
+            Self::FlowDomain => mask!("flow-domain"),
+            Self::FlowModifier => mask!("flow-source"),
             Self::RenderSettings => mask!("render-settings"),
             Self::LevelSettings => mask!("level-settings"),
             Self::Fixture => mask!("fixture"),
@@ -186,6 +196,7 @@ impl ActorIcon {
             Self::Fog => colors::FOG,
             Self::Sky => colors::SKY,
             Self::Zone | Self::ZoneRegion => colors::ZONE,
+            Self::FlowDomain | Self::FlowModifier => colors::WATER,
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Laser => colors::LIVE,

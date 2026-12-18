@@ -622,6 +622,34 @@ pub mod methods {
     /// copy, Ctrl+click on the curve to add a point, Delete to remove the
     /// selected one.
     pub const SPLINE_EDIT: &str = "spline.edit";
+    /// `{ "position"?: [x, y, z] }`: the water at a position, by default
+    /// where the viewport camera is (`{ position, water: { entity, name,
+    /// height, normal, velocity, depth, submersion, deterministic } | null }`).
+    /// Water comes from `entity.create kind=ocean | lake | river |
+    /// flow_domain`; its values change with `entity.set_field` on `WaterBody`
+    /// (`.waves.wind_speed`, `.look.clarity`…), `FlowDomain` (`.size`,
+    /// `.cell`, `.edges.front`…), `FlowModifier` (`.rate`, `.radius`) and
+    /// `Buoyancy` (on a dynamic body, to make it float).
+    pub const WATER_QUERY: &str = "water.query";
+    /// No parameters: every water body and Flow domain of the level, with
+    /// waves (significant height, period), mode, cells, memory, time per
+    /// frame and warnings with their fix.
+    pub const WATER_BODIES: &str = "water.bodies";
+    /// No parameters: as `water.bodies`, with the totals (CPU and GPU ms,
+    /// memory) and the frame budget they compare with.
+    pub const WATER_COST: &str = "water.cost";
+    /// `{ "entity", "seconds"?, "reset"? }`: runs a Flow domain in the
+    /// background until its water settles (or for `seconds` of water time);
+    /// `reset` starts from a dry bed captured again from the colliders.
+    /// `water.bodies` shows it settling.
+    pub const FLOW_SIMULATE: &str = "flow.simulate";
+    /// `{ "entity", "path"? }`: saves the domain's water as `.oxflow` in the
+    /// Content (`water/<name>.oxflow` by default) and points the domain at
+    /// it. With undo.
+    pub const FLOW_BAKE: &str = "flow.bake";
+    /// `{ "entity", "mode": "Baked" | "BakedLocal" | "Live" }`: what the
+    /// domain runs. With undo.
+    pub const FLOW_SET_MODE: &str = "flow.set_mode";
     /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: opens the effect document and reports its fields,
@@ -1092,7 +1120,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1234,6 +1262,12 @@ pub mod methods {
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
         (SPLINE_GET, r#"{ "entity": <id> }"#),
+        (WATER_QUERY, r#"{ "position"?: [x, y, z] }"#),
+        (WATER_BODIES, "{}"),
+        (WATER_COST, "{}"),
+        (FLOW_SIMULATE, r#"{ "entity": <id>, "seconds"?: n, "reset"?: bool }"#),
+        (FLOW_BAKE, r#"{ "entity": <id>, "path"?: <content path .oxflow> }"#),
+        (FLOW_SET_MODE, r#"{ "entity": <id>, "mode": "Baked" | "BakedLocal" | "Live" }"#),
         (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),

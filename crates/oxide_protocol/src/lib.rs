@@ -21,6 +21,7 @@ pub mod shared_image;
 pub mod splat;
 pub mod spline;
 pub mod zones;
+pub mod water;
 pub mod stage;
 pub mod material;
 pub mod render;
