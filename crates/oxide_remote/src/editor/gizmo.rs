@@ -47,6 +47,16 @@ pub struct GizmoFill;
 #[derive(Default, Reflect, GizmoConfigGroup)]
 pub struct GridGizmos;
 
+/// Helpers that live in the scene, such as the radii of a sound: thin lines
+/// hidden by the geometry in front of them. Draw each line also in
+/// [`HiddenHelperGizmos`], fainter, to see where it passes behind.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct HelperGizmos;
+
+/// The helpers seen through the geometry: very thin, over everything.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct HiddenHelperGizmos;
+
 /// How far from the cursor (logical pixels) a handle is hit.
 const HANDLE_TOLERANCE: f32 = 9.0;
 /// Gizmo size relative to the distance from the camera: it stays constant on screen.
@@ -191,6 +201,8 @@ pub fn plugin(app: &mut App) {
         .init_gizmo_group::<GizmoHalo>()
         .init_gizmo_group::<GizmoFill>()
         .init_gizmo_group::<GridGizmos>()
+        .init_gizmo_group::<HelperGizmos>()
+        .init_gizmo_group::<HiddenHelperGizmos>()
         .init_resource::<GizmoDrag>()
         .add_systems(Startup, configure);
 }
@@ -212,6 +224,14 @@ fn configure(mut store: ResMut<GizmoConfigStore>) {
     let (grid, _) = store.config_mut::<GridGizmos>();
     grid.line.width = 1.0;
     grid.render_layers = layer();
+    let (helpers, _) = store.config_mut::<HelperGizmos>();
+    helpers.line.width = 2.0;
+    helpers.line.joints = GizmoLineJoint::Round(4);
+    helpers.render_layers = layer();
+    let (hidden, _) = store.config_mut::<HiddenHelperGizmos>();
+    hidden.line.width = 1.0;
+    hidden.depth_bias = -1.0;
+    hidden.render_layers = layer();
 }
 
 /// X red, Y green, Z blue, as in Unreal.
@@ -370,7 +390,7 @@ fn plane_ratio(origin: Vec3, start_hit: Vec3, hit: Vec3, a: Vec3, b: Vec3) -> Op
 
 /// A rotation that lays text and flat shapes facing the camera, the right of
 /// the picture along their x (the picture is mirrored: `oxide_render::axes`).
-fn facing_camera(camera_transform: &GlobalTransform) -> Quat {
+pub fn facing_camera(camera_transform: &GlobalTransform) -> Quat {
     let (_, rotation, _) = camera_transform.to_scale_rotation_translation();
     let right = oxide_axes::look_right(rotation);
     let up = rotation * Vec3::Y;

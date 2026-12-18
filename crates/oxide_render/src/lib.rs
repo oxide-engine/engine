@@ -36,6 +36,8 @@ pub mod clouds_noise;
 #[cfg(feature = "bevy")]
 pub mod materials;
 #[cfg(feature = "bevy")]
+pub mod outline;
+#[cfg(feature = "bevy")]
 pub mod probes;
 #[cfg(feature = "bevy")]
 pub mod profiler;
@@ -93,6 +95,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
+                crate::outline::OutlinePlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

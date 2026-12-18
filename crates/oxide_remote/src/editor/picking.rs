@@ -119,3 +119,59 @@ pub fn click_to_select(
         }
     });
 }
+
+/// How often the entity under a still cursor is looked for again (the scene moves).
+const HOVER_REFRESH: f32 = 0.25;
+
+/// Where the cursor was when the entity under it was last looked for.
+#[derive(Default)]
+pub(super) struct HoverProbe {
+    at: Option<Vec2>,
+    age: f32,
+}
+
+/// The entity a click would select, under the cursor: the selection outline
+/// highlights it. Only while the cursor is still over the viewport and no
+/// button, gizmo or handle is in use; a ray is cast only when the cursor
+/// moves, or every [`HOVER_REFRESH`] seconds.
+pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
+    let delta = world.resource::<Time<Real>>().delta_secs();
+    let cursor = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().single(world).ok().and_then(Window::cursor_position);
+    let idle = {
+        let state = world.resource::<EditorState>();
+        let input = world.resource::<super::play_view::EditorInput>();
+        let navigation = world.resource::<super::camera::Navigation>();
+        let gizmo = world.resource::<GizmoDrag>();
+        let handles = world.resource::<super::handles::RadiusHandles>();
+        let pressed = [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.pressed(button));
+        !state.viewing_game()
+            && !state.brush_active
+            && state.show.outline
+            && !state.show.game_view
+            && !pressed
+            && navigation.gesture.is_none()
+            && gizmo.hovered().is_none()
+            && !gizmo.is_active()
+            && !handles.is_busy()
+    };
+    let hovered = match cursor.filter(|_| idle) {
+        None => {
+            probe.at = None;
+            None
+        }
+        Some(at) => {
+            probe.age += delta;
+            if probe.at == Some(at) && probe.age < HOVER_REFRESH {
+                return;
+            }
+            probe.at = Some(at);
+            probe.age = 0.0;
+            let icon = world.resource::<super::icons::IconHits>().at(at);
+            icon.or_else(|| pick(world, at))
+        }
+    };
+    let mut state = world.resource_mut::<EditorState>();
+    if state.hovered != hovered {
+        state.hovered = hovered;
+    }
+}

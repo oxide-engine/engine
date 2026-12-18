@@ -173,6 +173,21 @@ pub struct TransformEdit {
     pub after: TransformData,
 }
 
+/// A field of a component changed in the viewport (a handle dragged, such as
+/// the radius of a sound), which the editor records so it can be undone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FieldEdit {
+    pub entity: u64,
+    /// Full name of the component type.
+    pub component: String,
+    /// Reflection path inside the component (`.min_distance`).
+    pub path: String,
+    /// What changed, in English (the editor translates it): `Inner Radius`.
+    pub label: String,
+    pub before: serde_json::Value,
+    pub after: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct EditorPoll {
     /// Grows at every selection change made in the viewport.
@@ -232,6 +247,9 @@ pub struct EditorPoll {
     /// from the top left), when it is in front of the camera.
     #[serde(default)]
     pub selected_on_screen: Option<[f32; 2]>,
+    /// Fields changed with handles in the viewport since the last poll.
+    #[serde(default)]
+    pub field_edits: Vec<FieldEdit>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

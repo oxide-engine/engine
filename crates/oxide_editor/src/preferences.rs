@@ -287,6 +287,18 @@ impl Render for PreferencesView {
                         Some(tr("When a panel has many tabs, they wrap onto new rows instead of getting narrower").to_string()),
                         wrap_tabs.into_any_element(),
                     ))
+                    .child(section("viewport", tr("Viewport")))
+                    .child(row(
+                        tr("Selection outline colour"),
+                        Some(tr("The main selection takes this colour, the other selected meshes a dimmer shade").to_string()),
+                        selection_colors(cx).into_any_element(),
+                    ))
+                    .child(div().h_1())
+                    .child(row(
+                        tr("Selection outline width"),
+                        Some(tr("In pixels, the same at any distance").to_string()),
+                        selection_widths(cx).into_any_element(),
+                    ))
                     .child(section("play", tr("Build")))
                     .child(row(
                         tr("Game build configuration"),
@@ -329,10 +341,75 @@ impl Render for PreferencesView {
                     .border_t_1()
                     .border_color(rgb(ui::BORDER))
                     .child(ui::tool_button("preferences-reset", tr("Reset to Defaults"), false, |_, _, cx| {
-                        settings::update(cx, |settings| settings.reset_preferences())
+                        settings::update(cx, |settings| settings.reset_preferences());
+                        set_selection_style(oxide_protocol::editing::SelectionStyle::default(), cx);
                     })),
             )
     }
+}
+
+/// The colours offered for the selection outline (sRGB): Unreal's orange first.
+pub const SELECTION_COLORS: [(&str, [f32; 3]); 6] = [
+    ("Orange", [1.0, 0.56, 0.12]),
+    ("Yellow", [1.0, 0.86, 0.1]),
+    ("Cyan", [0.2, 0.85, 1.0]),
+    ("Green", [0.35, 0.95, 0.35]),
+    ("Magenta", [1.0, 0.35, 0.85]),
+    ("White", [0.95, 0.95, 0.95]),
+];
+
+/// Changes the selection outline in the preferences and in the viewport.
+pub fn set_selection_style(style: oxide_protocol::editing::SelectionStyle, cx: &mut App) {
+    let style = style.sanitized();
+    match crate::workspace::Workspace::try_global(cx) {
+        Some(_) => crate::session::Session::global(cx).update(cx, |session, cx| session.set_selection_style(style, cx)),
+        None => settings::update(cx, |settings| settings.selection_style = style),
+    }
+}
+
+/// A swatch per colour of [`SELECTION_COLORS`], the current one framed.
+fn selection_colors(cx: &App) -> impl IntoElement {
+    let current = Settings::global(cx).selection_style;
+    let mut swatches = div().flex().gap_1();
+    for (name, color) in SELECTION_COLORS {
+        let chosen = current.color.iter().zip(color).all(|(a, b)| (a - b).abs() < 1e-3);
+        let rgb_value = color.iter().fold(0u32, |value, channel| (value << 8) | (channel * 255.0).round() as u32);
+        swatches = swatches.child(
+            div()
+                .id(SharedString::from(format!("selection-color-{name}")))
+                .size(px(20.))
+                .rounded_sm()
+                .bg(rgb(rgb_value))
+                .border_2()
+                .border_color(if chosen { rgb(0xffffff) } else { rgb(ui::BORDER) })
+                .cursor_pointer()
+                .tooltip(ui::tooltip(tr(name)))
+                .on_click(move |_, _, cx| {
+                    let style = oxide_protocol::editing::SelectionStyle { color, ..Settings::global(cx).selection_style };
+                    set_selection_style(style, cx);
+                }),
+        );
+    }
+    swatches
+}
+
+/// One button per width, 1 to 5 pixels.
+fn selection_widths(cx: &App) -> impl IntoElement {
+    let current = Settings::global(cx).selection_style;
+    let mut buttons = div().flex().gap_1();
+    for width in 1..=5 {
+        let width = width as f32;
+        buttons = buttons.child(ui::tool_button(
+            SharedString::from(format!("selection-width-{width}")),
+            format!("{width}"),
+            current.width == width,
+            move |_, _, cx| {
+                let style = oxide_protocol::editing::SelectionStyle { width, ..Settings::global(cx).selection_style };
+                set_selection_style(style, cx);
+            },
+        ));
+    }
+    buttons
 }
 
 /// Debug / Development / Release: how the editor compiles the game. Changing it
