@@ -85,6 +85,8 @@ const ICONS: &[(&str, &[u8])] = &[
     ("material-function", include_bytes!("../assets/icons/material-function.svg")),
     // Material graph nodes (icons-material.ps1).
     ("smooth-ramp", include_bytes!("../assets/icons/smooth-ramp.svg")),
+    ("parallax-occlusion", include_bytes!("../assets/icons/parallax-occlusion.svg")),
+    ("tessellation", include_bytes!("../assets/icons/tessellation.svg")),
     ("noise-texture", include_bytes!("../assets/icons/noise-texture.svg")),
     ("voronoi-texture", include_bytes!("../assets/icons/voronoi-texture.svg")),
     ("brick-texture", include_bytes!("../assets/icons/brick-texture.svg")),

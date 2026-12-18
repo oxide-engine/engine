@@ -297,6 +297,7 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("opacity", F, f(1.0))
             .i("opacity_mask", F, f(1.0))
             .i("world_position_offset", V3, v3(0.0, 0.0, 0.0))
+            .i("displacement", F, f(0.5))
             .custom(emit_material_output)
             .hidden(),
         node(FUNCTION_INPUT, "Function Input", "Functions", "An input of the material function. Unconnected callers get the default.")
@@ -637,6 +638,31 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .helpers(&["parallax"])
             .frag()
             .kw("bump offset height"),
+        node(
+            "parallax_occlusion",
+            "Parallax Occlusion",
+            "Texture",
+            "Marches the view ray through a height texture and gives the UVs it really hits: deep bricks and stones on a flat surface, \
+             hiding each other as you move (the silhouette stays flat). Height Scale is the depth of the relief in UVs; Reference Plane \
+             is the height that sits on the mesh (1: everything goes in). Occlusion blends the last two steps, Relief refines them.",
+        )
+        .p("texture", "Height Texture", Value::Texture(String::new()))
+        .choice("channel", "Channel", &["R", "G", "B", "A"])
+        .choice("method", "Method", &["Occlusion", "Relief"])
+        .choice("wrap", "Wrap", WRAP_CHOICES)
+        .i("texture", TEX, PinDefault::Optional)
+        .i("uv", V2, PinDefault::Uv0)
+        .i("height_scale", F, f(0.05))
+        .i("reference_plane", F, f(1.0))
+        .i("min_steps", F, f(8.0))
+        .i("max_steps", F, f(32.0))
+        .i("relief_steps", F, f(5.0))
+        .o("uv", V2, "")
+        .o("height", F, "")
+        .o("depth_offset", F, "")
+        .custom(emit_parallax_occlusion)
+        .frag()
+        .kw("pom relief steep parallax mapping bump offset height depth displacement"),
         // ----- Procedural textures ---------------------------------------
         procedural("noise_texture", "Noise Texture", "Fractal noise computed in the shader, no texture asset needed: Perlin, Simplex or Value, with Detail octaves. Plug Texture into a Texture Sample or use Color and Value directly.")
             .choice("noise", "Noise", &["Perlin", "Simplex", "Value"])
@@ -769,15 +795,18 @@ fn out(pin: &str, expr: impl Into<String>, ty: PinType) -> Out {
     Out { pin: pin.to_owned(), expr: expr.into(), ty }
 }
 
+/// The Material Output pins evaluated in the vertex shader: they move the vertices.
+pub const VERTEX_PINS: &[&str] = &["world_position_offset", "displacement"];
+
 /// Material Output has no outputs: here the inputs are evaluated to find
-/// their errors (the vertex evaluates World Position Offset).
+/// their errors (the vertex evaluates World Position Offset and Displacement).
 fn emit_material_output(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let pins: Vec<(String, PinType)> = ctx
         .def()
         .inputs
         .iter()
         .filter_map(|pin| match pin.kind {
-            PinKind::Fixed(ty) if pin.name != "world_position_offset" => Some((pin.name.clone(), ty)),
+            PinKind::Fixed(ty) if !VERTEX_PINS.contains(&pin.name.as_str()) => Some((pin.name.clone(), ty)),
             _ => None,
         })
         .collect();
@@ -1259,4 +1288,126 @@ fn emit_procedural(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     }
     outs.push(out(PROCEDURAL_TEXTURE_PIN, super::codegen::procedural_marker(ctx.node().id), PinType::Texture2d));
     Ok(outs)
+}
+
+/// Parallax Occlusion Mapping, ported from Bevy's `parallax_mapping.wesl`
+/// (steep parallax, then the Occlusion blend or the Relief binary search). The
+/// height comes from a texture (an asset, read at a chosen mip with
+/// `textureSampleLevel`, which is allowed in a loop) or from a procedural
+/// texture computed at each step. The ray enters at the top of the heights and
+/// goes down by `1 / layers` per step; the layers grow from Min to Max Steps
+/// as the view gets flatter.
+fn emit_parallax_occlusion(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let texture = node_texture(ctx)?;
+    let uv = ctx.input_as("uv", PinType::Vec2)?;
+    let scale = ctx.input_as("height_scale", PinType::Float)?;
+    let reference = ctx.input_as("reference_plane", PinType::Float)?;
+    let min_steps = ctx.input_as("min_steps", PinType::Float)?;
+    let max_steps = ctx.input_as("max_steps", PinType::Float)?;
+    let relief = ctx.prop_text("method") == "Relief";
+    let relief_steps = if relief { ctx.input_as("relief_steps", PinType::Float)? } else { String::new() };
+    let channel = match ctx.prop_text("channel").as_str() {
+        "G" => "g",
+        "B" => "b",
+        "A" => "a",
+        _ => "r",
+    };
+    let procedural = super::codegen::procedural_node(&texture).is_some();
+    let p = ctx.unique("pom");
+    let tbn = ctx.tbn();
+    let uv0 = ctx.bind(PinType::Vec2, &uv);
+    // Everything that does not move with the ray is computed outside the loops.
+    let lod = if procedural {
+        // Its inputs are emitted here once: inside the loops only the pattern is computed.
+        ctx.procedural_at(&texture, Some(uv0.clone()))?;
+        String::new()
+    } else {
+        ctx.helper("texture_lod");
+        ctx.bind(PinType::Float, &format!("oxmat_texture_lod({texture}, {uv0})"))
+    };
+    let sampler = if procedural { String::new() } else { node_sampler(ctx)? };
+    // Derivatives only outside the loops (uniform control flow).
+    ctx.helper("metres_per_uv");
+    let metres = ctx.bind(PinType::Float, &format!("oxmat_metres_per_uv(in, {uv0})"));
+    // The depth (1 − height) at `at`: the statements to run first and the expression.
+    let depth_at = |ctx: &mut NodeCtx<'_, '_, '_, '_>, at: &str| -> R<(Vec<String>, String)> {
+        if procedural {
+            let mark = ctx.mark();
+            let color = ctx.procedural_at(&texture, Some(at.to_owned()))?;
+            let lines = ctx.take_lines(mark);
+            Ok((lines, format!("(1.0 - ({color}).{channel})")))
+        } else {
+            Ok((Vec::new(), format!("(1.0 - textureSampleLevel({texture}, {sampler}, {at}, {lod}).{channel})")))
+        }
+    };
+    let indent = |lines: Vec<String>| lines.into_iter().map(|line| format!("    {line}")).collect::<Vec<_>>();
+
+    ctx.line("    // Parallax Occlusion: the view in tangent space (towards the camera), the layers, the step along the UVs.".to_owned());
+    ctx.line(format!("    let {p}_v = in.view_dir * {tbn};"));
+    ctx.line(format!("    let {p}_steep = max(abs({p}_v.z), 0.05);"));
+    ctx.line(format!("    let {p}_count = clamp(mix(max({max_steps}, 1.0), max({min_steps}, 1.0), {p}_steep), 1.0, 256.0);"));
+    ctx.line(format!("    let {p}_layer = 1.0 / {p}_count;"));
+    // B goes against V (as Bevy's tangents): the ray moves away from the camera.
+    ctx.line(format!("    let {p}_span = -{p}_v.xy * vec2<f32>(1.0, -1.0) * ({scale} / {p}_steep);"));
+    ctx.line(format!("    var {p}_delta = {p}_span * {p}_layer;"));
+    ctx.line(format!("    var {p}_uv = {uv0} - {p}_span * (1.0 - {reference});"));
+    ctx.line(format!("    var {p}_depth = 0.0;"));
+    let (first, expr) = depth_at(ctx, &format!("{p}_uv"))?;
+    for line in first {
+        ctx.line(line);
+    }
+    ctx.line(format!("    var {p}_h = {expr};"));
+    // Steep parallax: down one layer at a time until the ray is below the heights.
+    ctx.line(format!("    for (var {p}_i = 0; {p}_i < i32({p}_count) && {p}_h > {p}_depth; {p}_i++) {{"));
+    ctx.line(format!("        {p}_depth += {p}_layer;"));
+    ctx.line(format!("        {p}_uv += {p}_delta;"));
+    let (step, expr) = depth_at(ctx, &format!("{p}_uv"))?;
+    for line in indent(step) {
+        ctx.line(line);
+    }
+    ctx.line(format!("        {p}_h = {expr};"));
+    ctx.line("    }".to_owned());
+    if relief {
+        // Relief: a binary search between the last two layers.
+        ctx.line(format!("    {p}_delta *= 0.5;"));
+        ctx.line(format!("    var {p}_dd = 0.5 * {p}_layer;"));
+        ctx.line(format!("    {p}_uv -= {p}_delta;"));
+        ctx.line(format!("    {p}_depth -= {p}_dd;"));
+        ctx.line(format!("    for (var {p}_j = 0; {p}_j < i32(clamp({relief_steps}, 0.0, 16.0)); {p}_j++) {{"));
+        let (step, expr) = depth_at(ctx, &format!("{p}_uv"))?;
+        for line in indent(step) {
+            ctx.line(line);
+        }
+        ctx.line(format!("        {p}_h = {expr};"));
+        ctx.line(format!("        {p}_delta *= 0.5;"));
+        ctx.line(format!("        {p}_dd *= 0.5;"));
+        ctx.line(format!("        if {p}_h > {p}_depth {{"));
+        ctx.line(format!("            {p}_uv += {p}_delta;"));
+        ctx.line(format!("            {p}_depth += {p}_dd;"));
+        ctx.line("        } else {".to_owned());
+        ctx.line(format!("            {p}_uv -= {p}_delta;"));
+        ctx.line(format!("            {p}_depth -= {p}_dd;"));
+        ctx.line("        }".to_owned());
+        ctx.line("    }".to_owned());
+    } else {
+        // Occlusion: where the ray crosses the heights between the last two layers.
+        ctx.line(format!("    let {p}_prev_uv = {p}_uv - {p}_delta;"));
+        let (step, expr) = depth_at(ctx, &format!("{p}_prev_uv"))?;
+        for line in step {
+            ctx.line(line);
+        }
+        ctx.line(format!("    let {p}_after = {p}_h - {p}_depth;"));
+        ctx.line(format!("    let {p}_before = {expr} - {p}_depth + {p}_layer;"));
+        ctx.line(format!("    let {p}_w = select(0.0, {p}_after / ({p}_after - {p}_before), abs({p}_after - {p}_before) > 1e-6);"));
+        ctx.line(format!("    {p}_uv = mix({p}_uv, {p}_prev_uv, {p}_w);"));
+        ctx.line(format!("    {p}_depth = {p}_depth - {p}_layer * {p}_w;"));
+    }
+    // The hit point below the mesh, in metres along the view: the depth under
+    // the reference plane, from UVs to metres with the size of a UV on screen.
+    let depth_offset = format!("(({p}_depth - (1.0 - {reference})) * {scale} / {p}_steep * {metres})");
+    Ok(vec![
+        out("uv", format!("{p}_uv"), PinType::Vec2),
+        out("height", format!("(1.0 - {p}_depth)"), PinType::Float),
+        out("depth_offset", depth_offset, PinType::Float),
+    ])
 }

@@ -47,6 +47,12 @@ pub struct SourceMesh {
     /// Per-vertex colors (linear RGBA): empty or one per vertex.
     pub colors: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
+    /// Smallest error of a simplified group, as a fraction of the mean edge
+    /// of its triangles (0 = none). Set on tessellated meshes: their density
+    /// is there for a Displacement the builder cannot see, and a flat
+    /// tessellated surface would otherwise simplify for free, so the
+    /// displaced bumps would vanish a few metres away.
+    pub detail_floor: f32,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -378,6 +384,17 @@ struct Reduced {
     simplify_error: f32,
 }
 
+/// Mean length of the edges of `indices` (each edge counted once per triangle).
+fn mean_edge(indices: &[u32], positions: &[[f32; 3]]) -> f32 {
+    let mut total = 0.0;
+    for t in indices.chunks_exact(3) {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            total += Vec3::from(positions[a as usize]).distance(Vec3::from(positions[b as usize]));
+        }
+    }
+    total / indices.len().max(1) as f32
+}
+
 /// Weight of the attributes in the simplification, relative to the position.
 const NORMAL_WEIGHT: f32 = 0.5;
 const UV_WEIGHT: f32 = 0.1;
@@ -488,9 +505,10 @@ fn reduce_group(
         children.iter().map(|&c| dag.clusters[c as usize].lod_sphere).collect();
     let max_child_error =
         children.iter().map(|&c| dag.clusters[c as usize].lod_error).fold(0.0f32, f32::max);
+    let floor = if mesh.detail_floor > 0.0 { mesh.detail_floor * mean_edge(&simplified, &positions) } else { 0.0 };
     Some(Reduced {
         parents,
-        error: simplify_error.max(max_child_error),
+        error: simplify_error.max(floor).max(max_child_error),
         sphere: Sphere::enclosing(&child_spheres),
         simplify_error,
     })

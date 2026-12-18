@@ -70,7 +70,14 @@ fn note(usage: &mut TextureUsage, node: &Node, wanted: TextureUse) {
 }
 
 /// The inputs of Material Output that take numbers, not colors.
-const DATA_PINS: [&str; 6] = ["metallic", "roughness", "specular", "ambient_occlusion", "opacity", "opacity_mask"];
+const DATA_PINS: [&str; 7] = ["metallic", "roughness", "specular", "ambient_occlusion", "opacity", "opacity_mask", "displacement"];
+
+/// Nodes that read a height from their input: what reaches them is data, even
+/// when their result goes to Normal (Normal From Height makes a normal of it).
+const HEIGHT_READERS: [&str; 2] = ["normal_from_height", "parallax"];
+
+/// The pseudo-pin of [`reached_pins`] for a height read by one of [`HEIGHT_READERS`].
+const HEIGHT: &str = "@height";
 
 /// Where the values of `node` end up: the Material Output pins they reach,
 /// following the links through any node in between. `None` when they also go
@@ -86,6 +93,8 @@ fn reached_pins(graph: &MaterialGraph, node: NodeId) -> Option<Vec<String>> {
             let target = graph.node(link.to.node)?;
             if target.kind == nodes::MATERIAL_OUTPUT {
                 pins.push(link.to.pin.clone());
+            } else if HEIGHT_READERS.contains(&target.kind.as_str()) && link.to.pin == "height" {
+                pins.push(HEIGHT.to_owned());
             } else if !seen.contains(&target.id) {
                 seen.push(target.id);
                 queue.push(target.id);
@@ -102,7 +111,7 @@ fn reached_pins(graph: &MaterialGraph, node: NodeId) -> Option<Vec<String>> {
 /// into numeric inputs → data; only into Normal → a normal map; else color.
 fn sample_use(graph: &MaterialGraph, node: NodeId) -> TextureUse {
     match reached_pins(graph, node) {
-        Some(pins) if pins.iter().all(|pin| DATA_PINS.contains(&pin.as_str())) => TextureUse::Data,
+        Some(pins) if pins.iter().all(|pin| DATA_PINS.contains(&pin.as_str()) || pin == HEIGHT) => TextureUse::Data,
         Some(pins) if pins.iter().all(|pin| pin == "normal") => TextureUse::Normal,
         _ => TextureUse::Color,
     }
@@ -112,6 +121,14 @@ pub fn texture_usage(graph: &MaterialGraph) -> TextureUsage {
     let mut usage = TextureUsage::default();
     // Whoever samples decides the use of the texture it reads.
     for node in &graph.nodes {
+        // Parallax Occlusion reads its own texture as a height.
+        if node.kind == "parallax_occlusion" {
+            match texture_source(graph, node.id, "texture") {
+                Some(source) => note(&mut usage, source, TextureUse::Data),
+                None => note(&mut usage, node, TextureUse::Data),
+            }
+            continue;
+        }
         let Some(normal) = samples_normals(&node.kind) else { continue };
         let wanted = if normal { TextureUse::Normal } else { sample_use(graph, node.id) };
         match texture_source(graph, node.id, "texture") {
