@@ -231,12 +231,25 @@ pub fn check(asked: bool, cx: &mut App) {
     .detach();
 }
 
+/// Removes the downloaded setups (and half-done downloads) from `dir`, not
+/// the setup logs.
+fn remove_setups(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| !extension.eq_ignore_ascii_case("log")) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 fn found(release: Release, asked: bool, cx: &mut App) {
     let updates = Updates::global(cx);
     if !release.newer_than(crate::help::build_number()) {
         if let Ok(dir) = downloads_dir() {
-            // The setup of the update that has just been installed.
-            let _ = std::fs::remove_dir_all(dir);
+            // The setup of the update that has just been installed. Its log
+            // stays until the next update, to look at if something went wrong.
+            remove_setups(&dir);
         }
         let state = State::UpToDate(release);
         if asked {
@@ -515,6 +528,19 @@ mod tests {
     fn manifest(file: &str, build: &str) -> String {
         let sha256 = "0".repeat(64);
         json!({ "version": "0.1.0", "build": build, "file": file, "size": 10, "sha256": sha256, "date": "2026-12-12" }).to_string()
+    }
+
+    #[test]
+    fn cleaning_up_keeps_the_setup_log() {
+        let dir = std::env::temp_dir().join(format!("oxide_updates_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for file in ["OxideEngine-setup.exe", "OxideEngine-setup.part", "OxideEngine-setup.log"] {
+            std::fs::write(dir.join(file), b"x").unwrap();
+        }
+        remove_setups(&dir);
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["OxideEngine-setup.log"]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -118,13 +118,74 @@ mod registry {
 }
 
 fn find_cargo(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    candidates(path, cargo_home, profile).into_iter().find(|candidate| candidate.is_file()).unwrap_or_else(|| "cargo".into())
+}
+
+/// `cargo.exe` in every folder of `path`, then where rustup installs it.
+fn candidates(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsString>, profile: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     const EXE: &str = "cargo.exe";
-    let in_path = path.iter().flat_map(std::env::split_paths).map(|dir| dir.join(EXE));
+    let in_path = path.iter().flat_map(std::env::split_paths).filter(|dir| !dir.as_os_str().is_empty()).map(|dir| dir.join(EXE));
     let rustup = cargo_home
-        .map(|home| std::path::PathBuf::from(home).join("bin").join(EXE))
+        .map(|home| PathBuf::from(home).join("bin").join(EXE))
         .into_iter()
-        .chain(profile.map(|profile| std::path::PathBuf::from(profile).join(".cargo").join("bin").join(EXE)));
-    in_path.chain(rustup).find(|candidate| candidate.is_file()).unwrap_or_else(|| "cargo".into())
+        .chain(profile.map(|profile| PathBuf::from(profile).join(".cargo").join("bin").join(EXE)));
+    in_path.chain(rustup).collect()
+}
+
+/// Why cargo could not be started, in words that say what to do: a missing
+/// project folder, a cargo that exists but does not start, or no cargo where
+/// it was looked for (with the places, so the next report says which).
+fn cannot_start_cargo(error: std::io::Error, dir: &Path) -> anyhow::Error {
+    if !dir.is_dir() {
+        return anyhow::anyhow!("The project folder {} does not exist.", dir.display());
+    }
+    let program = cargo_program();
+    if program.is_absolute() && program.is_file() {
+        return anyhow::Error::new(error).context(format!("could not start {}", program.display()));
+    }
+    let folders = |path: Option<std::ffi::OsString>| path.iter().flat_map(std::env::split_paths).filter(|dir| !dir.as_os_str().is_empty()).count();
+    let registry_path = [registry::user("Path"), registry::machine("Path")].into_iter().flatten().reduce(|mut all, more| {
+        all.push(";");
+        all.push(more);
+        all
+    });
+    let mut rustup = candidates(None, std::env::var_os("CARGO_HOME"), std::env::var_os("USERPROFILE"));
+    for candidate in candidates(None, registry::user("CARGO_HOME"), registry::volatile("USERPROFILE")) {
+        if !rustup.contains(&candidate) {
+            rustup.push(candidate);
+        }
+    }
+    let rustup: Vec<String> = rustup.iter().map(|path| path.display().to_string()).collect();
+    anyhow::anyhow!(
+        "Cargo was not found. Install Rust from https://rustup.rs, or run the OxideEngine setup again: it installs it. \
+         Looked for cargo.exe in the {} folders of this program's PATH, the {} of the PATH saved in Windows, and in {} ({error}).",
+        folders(std::env::var_os("PATH")),
+        folders(registry_path),
+        if rustup.is_empty() { "no rustup folder: CARGO_HOME and USERPROFILE are not set".to_owned() } else { rustup.join(", ") }
+    )
+}
+
+/// Adds to this process's `PATH` the folders of the `PATH` that Windows keeps
+/// for the user and the machine and that it lacks. A program started by
+/// another one (the setup at the end of an update, a launcher opened before
+/// Rust was installed) inherits that program's `PATH`, which may be older
+/// than the user's; the games, cargo and the tools then see the user's.
+/// Call it at start, before other threads exist.
+pub fn complete_path_from_windows() {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let mut folders: Vec<PathBuf> = std::env::split_paths(&current).collect();
+    let saved = [registry::user("Path"), registry::machine("Path")];
+    let mut added = false;
+    for folder in saved.iter().flatten().flat_map(std::env::split_paths) {
+        if !folder.as_os_str().is_empty() && !folders.contains(&folder) {
+            folders.push(folder);
+            added = true;
+        }
+    }
+    if added && let Ok(joined) = std::env::join_paths(folders) {
+        // SAFETY: called at start, before the program starts other threads.
+        unsafe { std::env::set_var("PATH", joined) };
+    }
 }
 
 /// Environment variable that forces the shared build folder of the games.
@@ -169,10 +230,7 @@ impl Project {
             .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
             .arg(&manifest)
             .output()
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::NotFound => anyhow::anyhow!("Cargo was not found. Install Rust from https://rustup.rs, or run the OxideEngine setup again: it installs it."),
-                _ => anyhow::Error::new(error).context("could not run cargo metadata"),
-            })?;
+            .map_err(|error| cannot_start_cargo(error, &dir))?;
         if !metadata.status.success() {
             // Without a console (editor) the inherited stderr would be lost: we put it in the error.
             let stderr = String::from_utf8_lossy(&metadata.stderr);
@@ -274,7 +332,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     if let Some(bin) = &options.bin {
         command.arg("--bin").arg(bin);
     }
-    let mut child = command.spawn().context("could not start cargo")?;
+    let mut child = command.spawn().map_err(|error| cannot_start_cargo(error, &project.dir))?;
     // If the editor is closed, the compilation does not keep running on its own.
     let job = crate::process::bind_to_us(&child);
 
@@ -454,5 +512,19 @@ mod cargo_path_tests {
         assert_eq!(found, home.join("bin").join("cargo.exe"));
         assert_eq!(find_cargo(None, None, None), std::path::PathBuf::from("cargo"));
         std::fs::remove_dir_all(&home).ok();
+    }
+    #[test]
+    fn path_folders_come_before_the_rustup_folders() {
+        let found = candidates(Some(r"C:\a;;C:\b".into()), Some(r"D:\cargo".into()), Some(r"E:\user".into()));
+        let expected: Vec<PathBuf> =
+            [r"C:\a\cargo.exe", r"C:\b\cargo.exe", r"D:\cargo\bin\cargo.exe", r"E:\user\.cargo\bin\cargo.exe"].map(PathBuf::from).into();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn a_missing_project_folder_is_not_a_missing_cargo() {
+        let gone = std::env::temp_dir().join(format!("oxide_no_such_project_{}", std::process::id()));
+        let error = cannot_start_cargo(std::io::ErrorKind::NotFound.into(), &gone);
+        assert!(error.to_string().contains("does not exist"), "{error}");
     }
 }
