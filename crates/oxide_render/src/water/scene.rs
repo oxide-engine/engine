@@ -129,7 +129,7 @@ impl Plugin for WaterScenePlugin {
 
 /// Picks the main camera, marks it, keeps the images its size and the
 /// matrices of this frame and the last.
-fn follow_main_view(
+pub fn follow_main_view(
     mut commands: Commands,
     mut scene: ResMut<WaterScene>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<WaterSceneSource>), (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>)>,

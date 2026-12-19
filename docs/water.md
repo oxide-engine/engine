@@ -137,26 +137,24 @@ yet.
 - **Spray from breaking crests on the open sea**, on steep fronts. It needs particles
   emitted on the GPU from the cascades. Today spray comes only from bows and from the
   falls of Flow domains.
-- **Caustics seen from under the water**: the underwater pass does not draw them.
 - **The editor's camera** gets no wet lens and still sees under water.
 
 **Showcase, River level**
 
-The level has a river into one Baked + local domain, with a weir and a boulder. The
-design in *Showcase* also asks for:
+The level has a river into one Baked + local domain, with a weir, a boulder and floating
+props (`Drift Log`, `Floating Crate`). The design in *Showcase* also asks for:
 
 - a real terrain, the river running down it into a lake;
-- floating props in the Baked + local stretch;
 - a dam that breaks into a Live domain: the Baked → Live switch while the game runs.
 
 **Order proposed**
 
 1. *Show › Water Cost* and the non-deterministic water warning: small, and they close
    the editor's side of the cost.
-2. The full River level: terrain, lake, floating props, the dam.
+2. The full River level: terrain, lake, the dam.
 3. Chained domains and the spline proposing its domain.
 4. The Flow solver on the GPU, the longest piece.
-5. Spray from breaking crests, caustics from under the water.
+5. Spray from breaking crests on the open sea.
 
 ## Design
 

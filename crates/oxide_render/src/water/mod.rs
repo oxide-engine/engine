@@ -123,7 +123,8 @@ pub struct WaterUniform {
     /// the eye it was taken from, 1 when there is one.
     pub scene_view: Vec4,
     /// x: strength of the caustics (0 none, 1 as the waves make them); y: 1
-    /// when the water reflects what is on screen.
+    /// when the water reflects what is on screen; z: rain intensity (0–1) for
+    /// raindrop ripple rings in the surface normals.
     pub caustics: Vec4,
     /// The main camera's clip from world of the previous frame, to read
     /// Patina's reflections at the pixels they were traced at.

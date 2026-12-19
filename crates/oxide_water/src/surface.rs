@@ -39,15 +39,43 @@ pub const LEAF: f32 = 16.0;
 pub const LODS: usize = 10;
 pub const LOD_BASE: f32 = 64.0;
 
-/// Samples per side of the shore grid, and its side in metres.
-pub const SHORE_SAMPLES: usize = 128;
-pub const SHORE_SIZE: f32 = 1536.0;
+/// Samples per side of the shore grid, and its side in metres (2 m per texel).
+pub const SHORE_SAMPLES: usize = 160;
+pub const SHORE_SIZE: f32 = 320.0;
+/// Maximum bed depth stored in the shore grid, metres. Deeper water is
+/// treated as open ocean so bilinear filtering across a submerged drop-off
+/// never creates an abrupt wave-scale cliff.
+const MAX_SHORE_DEPTH: f32 = 24.0;
 
 pub(crate) fn build(app: &mut App) {
-    app.init_resource::<Shore>().add_systems(
-        Update,
-        (drop_orphans, update_shapes, update_shore, draw_oceans, draw_meshes).chain().in_set(WaterSystems::Draw),
-    );
+    app.init_resource::<Shore>()
+        .add_systems(
+            Update,
+            (drop_orphans, update_shapes, update_shore, draw_oceans, draw_meshes).chain().in_set(WaterSystems::Draw),
+        )
+        .add_systems(PostUpdate, sync_water_scene.after(oxide_render::water::scene::follow_main_view));
+}
+
+/// Keeps every water material's `scene_view`, `previous_clip`, scene textures
+/// and weather rain intensity in sync with the current frame's main camera
+/// (after `follow_main_view` runs in `PostUpdate`), so moving with WASD or
+/// steering a boat never lags `scene_ready()` behind by a frame.
+fn sync_water_scene(
+    scene: Res<WaterScene>,
+    weather: Option<Res<oxide_render::weather::LevelWeather>>,
+    mut materials: ResMut<Assets<WaterMaterial>>,
+) {
+    let rain = weather.filter(|w| w.active).map_or(0.0, |w| w.values.rain.clamp(0.0, 1.0));
+    let view = scene.view();
+    for (_, material) in materials.iter_mut() {
+        let ext = &mut material.extension;
+        ext.params.scene_view = view;
+        ext.params.previous_clip = scene.previous_clip_from_world;
+        ext.params.caustics.z = rain;
+        ext.scene = scene.image.clone();
+        ext.scene_depth = scene.depth.clone();
+        ext.reflection = scene.reflection.clone();
+    }
 }
 
 /// What draws a body or a domain is not its child (the ocean patches stay in
@@ -284,7 +312,7 @@ fn update_shore(
     let origin = ((camera.truncate() - Vec2::splat(SHORE_SIZE * 0.5)) / cell).floor() * cell;
     let n = SHORE_SAMPLES;
     let mut scale = vec![1.0f32; n * n];
-    let mut depth = vec![1000.0f32; n * n];
+    let mut depth = vec![MAX_SHORE_DEPTH; n * n];
     // The bed and the shore, not what floats on the water.
     let filter = QueryFilter::default().without_sensors().without_dynamic();
     let top = level + 300.0;
@@ -298,10 +326,16 @@ fn update_shore(
                 scale[i] = target.wave_scale.max(0.0);
             }
             if let Some(hit) = physics.raycast(at.extend(top), Dir3::NEG_Z, 600.0, &filter) {
-                depth[i] = (level - hit.point.z).clamp(-50.0, 1000.0);
+                depth[i] = (level - hit.point.z).clamp(-10.0, MAX_SHORE_DEPTH);
             }
         }
     }
+    // Smooth the bed depth slightly (two separable [1, 2, 1] passes, ~4 m
+    // radius) so vertical underwater drop-offs ramp wave amplitude smoothly
+    // instead of creating a razor-sharp seam; a linear beach slope is
+    // unchanged by a symmetric blur.
+    blur_grid(&mut depth, n);
+    blur_grid(&mut depth, n);
     // The texture: r scale, g depth (half floats).
     let mut bytes = Vec::with_capacity(n * n * 8);
     for i in 0..n * n {
@@ -328,6 +362,31 @@ fn update_shore(
     shore.scale = scale;
     shore.depth = depth;
     shore.dirty = false;
+}
+
+/// One separable `[1, 2, 1] / 4` smoothing pass over an `n × n` grid.
+fn blur_grid(values: &mut [f32], n: usize) {
+    if n < 3 {
+        return;
+    }
+    let mut tmp = vec![0.0f32; n * n];
+    for y in 0..n {
+        let row = y * n;
+        for x in 0..n {
+            let l = values[row + x.saturating_sub(1)];
+            let c = values[row + x];
+            let r = values[row + (x + 1).min(n - 1)];
+            tmp[row + x] = 0.25 * l + 0.5 * c + 0.25 * r;
+        }
+    }
+    for y in 0..n {
+        let ym = y.saturating_sub(1) * n;
+        let yc = y * n;
+        let yp = (y + 1).min(n - 1) * n;
+        for x in 0..n {
+            values[yc + x] = 0.25 * tmp[ym + x] + 0.5 * tmp[yc + x] + 0.25 * tmp[yp + x];
+        }
+    }
 }
 
 /// IEEE half from f32 (round to nearest, no NaN handling needed here).
@@ -728,5 +787,6 @@ mod tests {
         IntoSystem::into_system(update_shore).initialize(&mut World::new());
         IntoSystem::into_system(draw_oceans).initialize(&mut World::new());
         IntoSystem::into_system(draw_meshes).initialize(&mut World::new());
+        IntoSystem::into_system(sync_water_scene).initialize(&mut World::new());
     }
 }

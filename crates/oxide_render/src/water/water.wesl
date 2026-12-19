@@ -94,7 +94,9 @@ fn wave_scale(rest: vec2<f32>) -> f32 {
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
         return 1.0;
     }
-    return textureSampleLevel(shore_map, shore_sampler, uv, 0.0).r;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    let blend = smoothstep(0.0, 0.1, edge);
+    return mix(1.0, textureSampleLevel(shore_map, shore_sampler, uv, 0.0).r, blend);
 }
 
 // The wakes of floating bodies at a point: height (m), foam; 0 off their
@@ -121,16 +123,18 @@ fn wake_slope(rest: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(dx, dy) / (2.0 * cell);
 }
 
-// Depth of the bed under the level at a point (large when unknown).
+// Depth of the bed under the level at a point (24 m when unknown / open sea).
 fn bed_depth(rest: vec2<f32>) -> f32 {
     if water.shore_area.w < 0.5 {
-        return 1000.0;
+        return 24.0;
     }
     let uv = (rest - water.shore_area.xy) / water.shore_area.z;
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
-        return 1000.0;
+        return 24.0;
     }
-    return textureSampleLevel(shore_map, shore_sampler, uv, 0.0).g;
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    let blend = smoothstep(0.0, 0.1, edge);
+    return mix(24.0, textureSampleLevel(shore_map, shore_sampler, uv, 0.0).g, blend);
 }
 
 // The flow state at a point (cell centred, bilinear by hand: the texture is
@@ -164,6 +168,24 @@ fn flow_at(at: vec2<f32>) -> vec4<f32> {
     // Depth fades to nothing towards dry cells.
     out.y = out.y * weight;
     return out;
+}
+
+// Surface height gradient of a Flow domain, by central differences over one
+// cell (dry neighbours fall back to the centre height so banks never spike
+// the normal).
+fn flow_slope(at: vec2<f32>, center_h: f32) -> vec2<f32> {
+    let cell = max(water.flow_area.z, 0.05);
+    let px = flow_at(at + vec2<f32>(cell, 0.0));
+    let nx = flow_at(at - vec2<f32>(cell, 0.0));
+    let py = flow_at(at + vec2<f32>(0.0, cell));
+    let ny = flow_at(at - vec2<f32>(0.0, cell));
+    let hx_p = select(center_h, px.x, px.y > DRY);
+    let hx_n = select(center_h, nx.x, nx.y > DRY);
+    let hy_p = select(center_h, py.x, py.y > DRY);
+    let hy_n = select(center_h, ny.x, ny.y > DRY);
+    let dx = (hx_p - hx_n) / (2.0 * cell);
+    let dy = (hy_p - hy_n) / (2.0 * cell);
+    return clamp(vec2<f32>(dx, dy), vec2<f32>(-2.5), vec2<f32>(2.5));
 }
 
 // ---------------------------------------------------------------------------
@@ -235,19 +257,69 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// The foam's lace at a point at rest, 0–1: high along the borders of
-// bubble cells, low in their holes, so cutting it at a rising coverage
-// first draws thin streaks and then fills the holes. The cells are longer
-// along the wind, as the streaks foam leaves behind a crest.
-fn foam_pattern(rest: vec2<f32>, wind: f32, t: f32) -> f32 {
-    let along = vec2<f32>(cos(wind), sin(wind));
-    let q = vec2<f32>(dot(rest, along) * 0.45, dot(rest, vec2<f32>(-along.y, along.x))) / 1.6;
-    let coarse = worley(q, t);
-    let fine = worley(q * 2.7 + vec2<f32>(13.1, 7.7), t * 1.3);
-    let coarse_lace = saturate((coarse.y - coarse.x) * 3.0);
-    let fine_lace = saturate((fine.y - fine.x) * 3.0);
-    let noise = value_noise(rest * 0.9) * 0.6 + value_noise(rest * 2.3) * 0.4;
-    return saturate(1.0 - 0.55 * coarse_lace - 0.3 * fine_lace + 0.3 * (noise - 0.5) + 0.12);
+// Multi-scale organic foam lace, 0–1: fine bubble webs stretched along `dir`
+// (wind on open water, current on rivers/Flow), broken up with multi-octave
+// value noise so it never reads as coarse geometric Voronoi cells.
+fn foam_pattern(rest: vec2<f32>, dir: vec2<f32>, t: f32) -> f32 {
+    let perp = vec2<f32>(-dir.y, dir.x);
+    let q = vec2<f32>(dot(rest, dir) * 0.45, dot(rest, perp)) / 0.65;
+    let medium = worley(q, t);
+    let fine = worley(q * 2.6 + vec2<f32>(13.1, 7.7), t * 1.4);
+    let med_lace = saturate((medium.y - medium.x) * 3.2);
+    let fine_lace = saturate((fine.y - fine.x) * 3.4);
+    let fbm = value_noise(rest * 1.4 + vec2<f32>(t * 0.15, -t * 0.1)) * 0.55
+        + value_noise(rest * 3.8 - vec2<f32>(t * 0.25, t * 0.2)) * 0.30
+        + value_noise(rest * 8.5 + vec2<f32>(4.2, 9.1)) * 0.15;
+    return saturate(1.0 - 0.48 * med_lace - 0.30 * fine_lace + 0.38 * (fbm - 0.5) + 0.08);
+}
+
+// Foam pattern carried along the current in two cross-faded phases when the
+// water is flowing, or stationary along the wind otherwise.
+fn foam_lace(rest: vec2<f32>, wind: f32, flow: vec2<f32>, speed: f32, cycle: f32, phase_a: f32, phase_b: f32, phase_mix: f32, t: f32) -> f32 {
+    if speed > 0.05 {
+        let dir = flow / speed;
+        let a = foam_pattern(rest - flow * phase_a * cycle, dir, t);
+        let b = foam_pattern(rest - flow * phase_b * cycle, dir, t);
+        return mix(a, b, phase_mix);
+    }
+    return foam_pattern(rest, vec2<f32>(cos(wind), sin(wind)), t);
+}
+
+// Analytical slope of one layer of expanding concentric raindrop rings.
+fn rain_layer_slope(p: vec2<f32>, t: f32, rate: f32) -> vec2<f32> {
+    let base = floor(p);
+    let local = p - base;
+    var slope = vec2<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let offset = vec2<f32>(f32(x), f32(y));
+            let cell = vec2<i32>(base + offset);
+            let h = cell_hash(cell);
+            let age = fract(t * rate + h.x * 7.13 + h.y * 3.71);
+            let center = offset + 0.15 + 0.7 * h;
+            let delta = local - center;
+            let r = length(delta);
+            let radius = age * 0.62;
+            let band = r - radius;
+            let env = exp(-band * band * 95.0) * (1.0 - age) * smoothstep(0.0, 0.06, age) * smoothstep(0.0, 0.03, r);
+            if env > 0.002 {
+                let wave = cos(band * 36.0) * env;
+                slope += (delta / max(r, 1e-4)) * wave;
+            }
+        }
+    }
+    return slope;
+}
+
+// Raindrop ripple rings in the surface normals (zero cost when dry or far).
+fn rain_ripples_slope(rest: vec2<f32>, t: f32, intensity: f32, distance: f32) -> vec2<f32> {
+    if intensity <= 0.01 || distance >= 65.0 {
+        return vec2<f32>(0.0);
+    }
+    let fade = (1.0 - smoothstep(25.0, 65.0, distance)) * saturate(intensity);
+    let a = rain_layer_slope(rest * 1.55, t, 0.95);
+    let b = rain_layer_slope(rest * 2.35 + vec2<f32>(17.3, 9.1), t + 0.37, 1.25);
+    return (a * 0.55 + b * 0.45) * 0.22 * fade;
 }
 
 // The cascades and the Gerstner waves at a point at rest. `fade` > 0 lets
@@ -308,16 +380,13 @@ fn wave_slope(rest: vec2<f32>, distance: f32, offset_uv: vec2<f32>) -> vec2<f32>
 }
 
 // Caustics (computed, not a texture): how much of the sun the waves focus on
-// a point `depth` under the surface. The sun, refracted by the flat surface,
-// comes down along `down`; a slope bends it by (1 - 1/1.33) of the slope, so
-// a ray that enters at x lands at x + d·k·∇h, d its path down. Where the
-// surface curves like a lens (a crest) the light of a larger patch falls on
-// a smaller one: the intensity is 1 / |det(I + d·k·H)|, H the curvature
-// (Hessian) of the height, from the slopes around the point the ray entered.
-fn focus(bed: vec2<f32>, depth: f32, down: vec3<f32>, scale: f32, distance: f32, offset_uv: vec2<f32>) -> f32 {
+// a point `depth` under the surface, with subtle chromatic dispersion across
+// R/G/B and depth-adaptive softening (the sun's angular disc blurs the net
+// in deeper water).
+fn focus_rgb(bed: vec2<f32>, depth: f32, down: vec3<f32>, scale: f32, distance: f32, offset_uv: vec2<f32>) -> vec3<f32> {
     let path = depth / max(-down.z, 0.25);
     let above = bed - down.xy * path;
-    let e = 0.08;
+    let e = mix(0.10, 0.22, saturate(depth / 6.0));
     let s0 = wave_slope(above, distance, offset_uv);
     let sx = wave_slope(above + vec2<f32>(e, 0.0), distance, offset_uv);
     let sy = wave_slope(above + vec2<f32>(0.0, e), distance, offset_uv);
@@ -325,10 +394,17 @@ fn focus(bed: vec2<f32>, depth: f32, down: vec3<f32>, scale: f32, distance: f32,
     let hxx = (sx.x - s0.x) * k;
     let hyy = (sy.y - s0.y) * k;
     let hxy = ((sx.y - s0.y) + (sy.x - s0.x)) * 0.5 * k;
-    let det = (1.0 + hxx) * (1.0 + hyy) - hxy * hxy;
-    // At the focus the intensity has no bound: as bright as five times the
-    // light that falls on flat ground, the sun's disc blurs the rest.
-    return 1.0 / max(abs(det), 0.2);
+    // Slight dispersion in refractive index across R, G, B at zero extra
+    // texture fetches; soft-compressed around 1.0 so peaks never clip harshly.
+    let c = vec3<f32>(0.94, 1.0, 1.06);
+    let det_r = (1.0 + hxx * c.r) * (1.0 + hyy * c.r) - (hxy * c.r) * (hxy * c.r);
+    let det_g = (1.0 + hxx * c.g) * (1.0 + hyy * c.g) - (hxy * c.g) * (hxy * c.g);
+    let det_b = (1.0 + hxx * c.b) * (1.0 + hyy * c.b) - (hxy * c.b) * (hxy * c.b);
+    return vec3<f32>(
+        1.35 / (abs(det_r) + 0.35),
+        1.35 / (abs(det_g) + 0.35),
+        1.35 / (abs(det_b) + 0.35),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -467,7 +543,7 @@ fn patina_reflection(world: vec3<f32>) -> vec4<f32> {
 
 // Whether this view is the one whose colour was copied for the water.
 fn scene_ready() -> bool {
-    return water.scene_view.w > 0.5 && distance(view.world_position, water.scene_view.xyz) < 1.0e-3;
+    return water.scene_view.w > 0.5 && distance(view.world_position, water.scene_view.xyz) < 0.05;
 }
 
 // The sky the environment map gives along a direction, as Bevy reads it
@@ -561,13 +637,13 @@ struct Behind {
     point: vec4<f32>,
 }
 
-fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32) -> Behind {
+fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32, strength: f32) -> Behind {
     let behind = scene_point(uv);
     let straight = Behind(scene_color(uv), path, behind);
-    if behind.w == 0.0 {
+    if behind.w == 0.0 || strength <= 0.001 {
         return straight;
     }
-    let shifted = behind.xyz - vec3<f32>(N.x, N.y, 0.0) * 0.4 * min(path, 3.0);
+    let shifted = behind.xyz - vec3<f32>(N.x, N.y, 0.0) * 0.35 * min(path, 3.0) * strength;
     let moved = to_screen(shifted);
     if !moved.inside {
         return straight;
@@ -675,8 +751,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let V = to_camera / max(distance, 1e-4);
 
     var scale = wave_scale(rest);
-    var depth_here = 1000.0;
+    var depth_here = 24.0;
     var flow_foam_here = 0.0;
+    var flow_grad = vec2<f32>(0.0);
     if mode() == OCEAN {
         depth_here = bed_depth(rest);
         scale *= smoothstep(0.0, 6.0, depth_here);
@@ -687,6 +764,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         }
         depth_here = state.y;
         scale *= smoothstep(0.0, 0.5, state.y);
+        flow_grad = flow_slope(rest, state.x);
         let p = (rest - water.flow_area.xy) / (water.flow_area.z * vec2<f32>(water.flow_area.w, water.flow.x));
         flow_foam_here = textureSampleLevel(flow_foam, flow_sampler, p, 0.0).r;
     }
@@ -710,10 +788,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
     // The slope over the displaced surface (gasgiant's FFT-Ocean): where the
     // choppiness squeezes the water the crest is steeper than its height
-    // alone says.
+    // alone says. Flow domains also add the heightfield's own surface slope
+    // (weirs, falls, rapids).
     let squeeze = max(vec2<f32>(1.0) + wave.stretch * scale, vec2<f32>(0.15));
     let wake = wake_at(rest);
-    let slope = wave.slope * scale / squeeze + wake_slope(rest);
+    let rain_slope = rain_ripples_slope(rest, time(), water.caustics.z, distance);
+    let slope = wave.slope * scale / squeeze + wake_slope(rest) + flow_grad + rain_slope;
     var N = normalize(vec3<f32>(-slope.x, -slope.y, 1.0));
     // Seen from the air or from under the water. A camera clearly above (or
     // below) the surface here is in the air (in the water) whatever the
@@ -728,13 +808,42 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         is_front = false;
     }
 
-    // Foam (as web-ocean): how much of the water is white here, from the
-    // turbulence (the water folding over, with the trail it leaves), the
-    // shore and rough flow; then a lace pattern cut at that coverage, so the
-    // foam is crisp white patches and streaks, never a grey film.
+    // How far the eye travels in the water before it meets the scene behind
+    // (the depth of the opaque scene: the water is not in it), plus the exact
+    // vertical depth below the surface for shoreline contact and shore foam.
+    let frag = in.position.xy;
+    let size = view.viewport.zw;
+    let uv = frag / size;
+    let behind_depth = scene_depth(frag);
+    var path = 60.0;
+    var exact_depth = depth_here;
+    var has_behind = false;
+    if behind_depth > 0.0 {
+        let ndc = vec3<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), behind_depth);
+        let behind_world = position_ndc_to_world(ndc);
+        path = length(behind_world - world);
+        exact_depth = max(world.z - behind_world.z, 0.0);
+        has_behind = true;
+    } else if behind_depth == 0.0 {
+        path = 1000.0;
+    }
+    if mode() == FLOW {
+        path = min(path, depth_here * 2.0 + 0.1);
+    }
+    // Use per-pixel vertical depth where available so shoreline contact, shore
+    // foam and lake/river edges are crisp at screen resolution.
+    var shore_depth = depth_here;
+    if has_behind {
+        if mode() == OCEAN {
+            shore_depth = min(depth_here, exact_depth);
+        } else if mode() == MESH {
+            shore_depth = exact_depth;
+        }
+    }
+
+    // Foam: breaking crests (Jacobian + turbulence trail), animated shore surf,
+    // wakes, and aerated whitewater on Flow domains and fast rivers.
     let amount = water.surface.z;
-    // Now: the water folding over this instant (the cross term of the
-    // Jacobian left out). Aged: the turbulence, which remembers it.
     let squeeze_now = vec2<f32>(1.0) + wave.stretch * scale;
     let jacobian_now = squeeze_now.x * squeeze_now.y;
     let jacobian_aged = 1.0 + wave.turbulence * scale;
@@ -742,46 +851,38 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let fresh = saturate((0.48 - jacobian_now) * 2.5);
     var cover = max(aged, fresh) * amount;
     let shore_width = max(water.foam.w, 0.01);
-    if mode() != FLOW {
-        cover = max(cover, (1.0 - smoothstep(0.0, shore_width, depth_here)) * 0.9);
+    if mode() != FLOW && shore_depth < shore_width * 1.5 {
+        // Organic breakup along the shoreline + animated gentle surf bands.
+        let shore_noise = value_noise(rest * 0.45) * 0.6 + value_noise(rest * 1.3) * 0.4;
+        let width_here = shore_width * (0.65 + 0.7 * shore_noise);
+        let contact = (1.0 - smoothstep(0.0, 0.35, shore_depth)) * 0.85;
+        let surf_zone = 1.0 - smoothstep(0.0, width_here, shore_depth);
+        let surf_wave = pow(0.5 + 0.5 * sin(shore_depth * 4.5 - time() * 2.2 + shore_noise * 4.0), 2.5);
+        let surf = surf_zone * (0.28 + 0.62 * surf_wave);
+        cover = max(cover, max(contact, surf) * min(amount, 1.2));
     }
     cover = max(cover, flow_foam_here * amount);
     // The white water a body leaves behind it.
     cover = max(cover, saturate(wake.y * 2.0));
-    cover = max(cover, saturate(speed - 2.5) * 0.3 * amount);
+    cover = max(cover, saturate(speed - 2.5) * 0.25 * amount);
     cover = saturate(cover);
     var foam = 0.0;
     if cover > 0.002 {
-        let pattern = foam_pattern(rest, water.absorption.w, time());
-        let soft = 0.04 + 0.14 * (1.0 - cover);
-        var white = smoothstep(1.0 - cover - soft, 1.0 - cover + soft, pattern);
-        white *= smoothstep(0.0, 0.5, cover) * (0.68 + 0.32 * smoothstep(0.3, 0.9, cover));
-        white = max(white, fresh * amount * 0.95 * step(0.35, pattern));
-        // Far away the lace is smaller than a pixel: its mean, the share of
-        // the lace above the cut (most of the lace is holes: little until
-        // the coverage is high).
-        let mean = smoothstep(0.3, 0.95, cover) * 0.85;
-        foam = mix(white, mean, smoothstep(60.0, 300.0, distance));
+        let pattern = foam_lace(rest, water.absorption.w, flow, speed, cycle, phase_a, phase_b, phase_mix, time());
+        // Smooth organic threshold (no hard step) that fills into dense white
+        // froth at high coverage and delicate bubble streaks at low coverage.
+        let soft = 0.12 + 0.16 * (1.0 - cover);
+        let threshold = 1.0 - cover * 0.92;
+        var white = smoothstep(threshold - soft, threshold + soft, pattern);
+        white *= smoothstep(0.0, 0.35, cover) * (0.65 + 0.35 * smoothstep(0.25, 0.85, cover));
+        // Fresh breaking crests and heavy whitewater fill in denser core foam.
+        let core = max(fresh * amount * 0.85, smoothstep(0.55, 0.95, flow_foam_here * amount) * 0.85);
+        white = max(white, core * smoothstep(0.22, 0.55, pattern));
+        // Far away the lace is smaller than a pixel: blend to its mean.
+        let mean = smoothstep(0.2, 0.9, cover) * 0.82;
+        foam = mix(white, mean, smoothstep(45.0, 220.0, distance));
     }
     foam = saturate(foam);
-
-    // How far the eye travels in the water before it meets the scene behind
-    // (the depth of the opaque scene: the water is not in it).
-    let frag = in.position.xy;
-    let size = view.viewport.zw;
-    let uv = frag / size;
-    let behind_depth = scene_depth(frag);
-    var path = 60.0;
-    if behind_depth > 0.0 {
-        let ndc = vec3<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), behind_depth);
-        let behind_world = position_ndc_to_world(ndc);
-        path = length(behind_world - world);
-    } else if behind_depth == 0.0 {
-        path = 1000.0;
-    }
-    if mode() == FLOW {
-        path = min(path, depth_here * 2.0 + 0.1);
-    }
 
     // Light reaching into the water, for what it scatters back.
     var sun_dir = vec3<f32>(0.0, 0.0, 1.0);
@@ -797,9 +898,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let inscatter = water.scattering.rgb * light_in;
     let transmittance = exp(-water.absorption.rgb * path);
     // What the water adds over the scene, and how much of the scene stays.
-    var water_color = inscatter * (1.0 - transmittance);
-    let seen_through = dot(transmittance, vec3<f32>(0.2126, 0.7152, 0.0722));
-
+    var sss_glow = vec3<f32>(0.0);
     // Light through the crests (web-ocean, GodotOceanWaves): the sun behind
     // a wave shines through its thin top, in the colour of the water made
     // bright: high on the wave, towards the sun, where the surface faces
@@ -811,11 +910,10 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         let to_sun = pow(saturate(dot(-V, sun_dir)), 4.0);
         let thin = pow(saturate(0.5 - 0.5 * dot(sun_dir, N)), 3.0);
         let hue = water.scattering.rgb / max(max(water.scattering.r, max(water.scattering.g, water.scattering.b)), 1e-4);
-        // Scaled as web-ocean: at its strongest about twice a white surface
-        // lit by the same sun (Bevy's diffuse: radiance / π), with the glow
-        // of the look (0.5 by default) as one.
-        water_color += hue * radiance / 3.14159 * 2.0 * (water.scattering.w * 2.0) * crest * crest * to_sun * thin;
+        sss_glow = hue * radiance / 3.14159 * 1.4 * (water.scattering.w * 2.0) * crest * crest * to_sun * thin;
     }
+    let water_color = inscatter * (1.0 - transmittance) + sss_glow;
+    let seen_through = dot(transmittance, vec3<f32>(0.2126, 0.7152, 0.0722));
 
     // Lighting: reflections, the sun's highlight, the foam's diffuse.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -840,7 +938,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // Calm water is a mirror; far away the slopes that are too small to see
     // still roughen it, so it glitters instead of aliasing.
     let far_rough = saturate(distance / 2000.0) * 0.25;
-    pbr_input.material.perceptual_roughness = clamp(mix(water.surface.w + far_rough, 0.85, foam), 0.02, 1.0);
+    pbr_input.material.perceptual_roughness = clamp(mix(water.surface.w + far_rough, 0.80, foam), 0.02, 1.0);
     pbr_input.material.specular_transmission = 0.0;
     pbr_input.material.diffuse_transmission = 0.0;
     var lit = pbr_functions::apply_pbr_lighting(pbr_input);
@@ -849,12 +947,14 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     var color: vec3<f32>;
     var keep: f32;
     if is_front {
-        let fresnel = schlick(0.02, dot(N, V));
+        // Consistent Fresnel from the same horizon-clamped normal PBR shaded.
+        let fresnel = schlick(0.02, dot(N_lit, V));
         let through = (1.0 - fresnel) * (1.0 - foam);
         if scene_ready() {
-            // The scene behind, bent, fading with its own path through the
-            // water; the water is opaque over it.
-            let behind = refracted(uv, world, N, path);
+            // The scene behind, bent (attenuated right at the shoreline so
+            // shallow edges meet the ground without a jump).
+            let refract_fade = smoothstep(0.0, 0.25, shore_depth);
+            let behind = refracted(uv, world, N, path, refract_fade);
             var seen_color = behind.color;
             // Caustics on what lies under the surface, in the sun (its
             // shadow map), fading where they would be finer than a pixel and
@@ -862,16 +962,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
             let strength = water.caustics.x;
             let depth_below = world.z - behind.point.z;
             if strength > 0.0 && behind.point.w > 0.0 && depth_below > 0.02 && lights.n_directional_lights > 0u && sun_dir.z > 0.05 {
-                // The size of this pixel on the bed: the view ray, steeper in
-                // the water than in the air, meets the bed at a grazing angle
-                // far away. The net of light is a few tens of centimetres
-                // across: smaller pixels see it, larger ones its mean.
                 let to_bed = length(view.world_position - behind.point.xyz);
                 let pixel_angle = 2.0 / (abs(view.clip_from_view[1][1]) * view.viewport.w);
                 let sin_air = sqrt(max(1.0 - V.z * V.z, 0.0));
                 let cos_water = sqrt(max(1.0 - sin_air * sin_air / (1.33 * 1.33), 0.0));
                 let footprint = to_bed * pixel_angle / max(cos_water, 0.1);
-                let fade = (1.0 - smoothstep(0.03, 0.1, footprint)) * exp(-depth_below / 12.0) * smoothstep(0.02, 0.3, depth_below);
+                let fade = (1.0 - smoothstep(0.03, 0.12, footprint)) * exp(-depth_below / 10.0) * smoothstep(0.02, 0.35, depth_below);
                 if fade > 0.01 {
                     var shadow = 1.0;
                     let light = &lights.directional_lights[0];
@@ -881,36 +977,34 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                     }
                     if shadow > 0.01 {
                         let down = refract(-sun_dir, vec3<f32>(0.0, 0.0, 1.0), 1.0 / 1.33);
-                        var gain: f32;
+                        // Keep delicate ripple caustics alive in calm shallow
+                        // water so beaches shimmer naturally without a cutoff.
+                        let caustic_scale = max(scale, 0.35 * smoothstep(0.02, 0.5, depth_below));
+                        var gain: vec3<f32>;
                         if speed > 0.01 {
-                            let a = focus(behind.point.xy, depth_below, down, scale, distance, -flow * phase_a * cycle);
-                            let b = focus(behind.point.xy, depth_below, down, scale, distance, -flow * phase_b * cycle);
+                            let a = focus_rgb(behind.point.xy, depth_below, down, caustic_scale, distance, -flow * phase_a * cycle);
+                            let b = focus_rgb(behind.point.xy, depth_below, down, caustic_scale, distance, -flow * phase_b * cycle);
                             gain = mix(a, b, phase_mix);
                         } else {
-                            gain = focus(behind.point.xy, depth_below, down, scale, distance, vec2<f32>(0.0));
+                            gain = focus_rgb(behind.point.xy, depth_below, down, caustic_scale, distance, vec2<f32>(0.0));
                         }
                         // Only the sun's share of the light on the ground is focused.
                         let sun_lum = dot(sun / 3.14159, vec3<f32>(0.2126, 0.7152, 0.0722));
                         let sky_lum = dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722));
                         let share = sun_lum / max(sun_lum + sky_lum, 1e-5);
-                        seen_color *= 1.0 + (gain - 1.0) * strength * share * shadow * fade;
+                        seen_color *= vec3<f32>(1.0) + (gain - vec3<f32>(1.0)) * strength * share * shadow * fade;
                     }
                 }
             }
             let bent = exp(-water.absorption.rgb * behind.path);
-            let body = inscatter * (vec3<f32>(1.0) - bent) + seen_color * bent;
+            let body = inscatter * (vec3<f32>(1.0) - bent) + seen_color * bent + sss_glow;
             color = lit.rgb + body * through;
             keep = 0.0;
             // What is on screen takes the place of the sky it hides in the
             // reflection (Patina's rule), on calm enough water.
             let roughness = pbr_input.material.perceptual_roughness;
             if roughness < 0.35 {
-                // One ray per pixel along the full detail of the small waves
-                // would scatter: half on the sand, half on the sky, a grain of
-                // colour. Traced on a normal halfway to the vertical (as
-                // web-ocean evaluates its Fresnel), the reflection is the
-                // stretched, coherent image water shows.
-                let smooth_normal = normalize(mix(N, vec3<f32>(0.0, 0.0, 1.0), 0.5));
+                let smooth_normal = normalize(mix(N_lit, vec3<f32>(0.0, 0.0, 1.0), 0.5));
                 let R = reflect(-V, smooth_normal);
                 var seen = vec4<f32>(0.0);
                 if water.caustics.y > 0.5 {
@@ -918,16 +1012,26 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                 }
                 let weight = fresnel * (1.0 - foam) * (1.0 - roughness / 0.35);
                 if seen.a > 0.0 {
-                    let sky = sky_radiance(R, roughness);
-                    color += (seen.rgb - sky) * weight * seen.a;
+                    let sky_here = sky_radiance(reflect(-V, N_lit), roughness);
+                    color = max(color + (seen.rgb - sky_here) * weight * seen.a, vec3<f32>(0.0));
                 }
                 // Off screen, Patina's rays: what they hit in place of the
                 // sky (hardware ray tracing or the distance fields).
                 let traced = patina_reflection(world);
                 if traced.a > 0.5 {
-                    color += traced.rgb * weight * (1.0 - seen.a);
+                    color = max(color + traced.rgb * weight * (1.0 - seen.a), vec3<f32>(0.0));
                 }
             }
+            // Soft shoreline contact feathering over the first few centimetres
+            // so water meets beaches, rocks, banks and dry Flow cells cleanly.
+            var edge_fade = 1.0;
+            if has_behind {
+                edge_fade = smoothstep(0.0, 0.06, shore_depth);
+            }
+            if mode() == FLOW {
+                edge_fade = min(edge_fade, smoothstep(DRY, 0.06, depth_here));
+            }
+            color = mix(behind.color, color, edge_fade);
         } else {
             color = water_color * through + lit.rgb;
             keep = through * seen_through;

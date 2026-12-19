@@ -36,11 +36,19 @@ pub struct CameraUnderwater {
     pub absorption: Vec3,
     /// The colour the water scatters back.
     pub scattering: Vec3,
+    /// Strength of underwater caustics and sun shafts (0 none, 1 default).
+    pub caustics: f32,
 }
 
 impl Default for CameraUnderwater {
     fn default() -> Self {
-        Self { surface: f32::NEG_INFINITY, depth: f32::NEG_INFINITY, absorption: Vec3::new(0.45, 0.09, 0.06), scattering: Vec3::new(0.0, 0.09, 0.11) }
+        Self {
+            surface: f32::NEG_INFINITY,
+            depth: f32::NEG_INFINITY,
+            absorption: Vec3::new(0.45, 0.09, 0.06),
+            scattering: Vec3::new(0.0, 0.09, 0.11),
+            caustics: 1.0,
+        }
     }
 }
 
@@ -92,7 +100,7 @@ fn extract_underwater(mut commands: Commands, cameras: Extract<Query<(RenderEnti
             Some(w) => {
                 entity.insert(ViewUnderwater(GpuUnderwater {
                     absorption: [w.absorption.x.max(0.0), w.absorption.y.max(0.0), w.absorption.z.max(0.0), w.surface],
-                    scattering: [w.scattering.x.max(0.0), w.scattering.y.max(0.0), w.scattering.z.max(0.0), 0.0],
+                    scattering: [w.scattering.x.max(0.0), w.scattering.y.max(0.0), w.scattering.z.max(0.0), w.caustics.max(0.0)],
                 }));
             }
             None => {

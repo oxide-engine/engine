@@ -68,7 +68,13 @@ pub(crate) fn update_cameras(
             bodies.get(hit.entity).map(|b| b.look.clone()).ok().or_else(|| domains.get(hit.entity).map(|d| d.look.clone()).ok())
         });
         let pass = match (hit, look) {
-            (Some(hit), Some(look)) => CameraUnderwater { surface: hit.sample.height, depth, absorption: look.absorption(), scattering: look.scattering() },
+            (Some(hit), Some(look)) => CameraUnderwater {
+                surface: hit.sample.height,
+                depth,
+                absorption: look.absorption(),
+                scattering: look.scattering(),
+                caustics: look.caustics.max(0.0),
+            },
             _ => CameraUnderwater::default(),
         };
         // The sheet: full when the camera comes out, running off after. The
