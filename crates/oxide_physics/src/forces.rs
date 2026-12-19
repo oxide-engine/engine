@@ -1,0 +1,181 @@
+//! Forces and impulses on dynamic bodies.
+//!
+//! A body with [`Forces`] takes the forces the game adds during a fixed step
+//! (`FixedUpdate`, `.before(PhysicsSystems)`): they act for that step only
+//! and are cleared after it, so a system that pushes every step (buoyancy,
+//! wind, a thruster) adds them again each time. Impulses change the velocity
+//! at once, in the next step.
+//!
+//! After every step `Forces` also reports what a system needs to push
+//! correctly: the mass, the centre of mass and the velocity of the body, so
+//! the velocity of any point of it is known ([`Forces::velocity_at`]).
+//!
+//! ```ignore
+//! fn thrust(mut boats: Query<(&mut Forces, &GlobalTransform), With<Boat>>) {
+//!     for (mut forces, at) in &mut boats {
+//!         forces.add_force_at(at.forward() * 2000.0, at.translation());
+//!     }
+//! }
+//! app.add_systems(FixedUpdate, thrust.before(PhysicsSystems));
+//! ```
+
+use bevy::prelude::*;
+use bevy_rapier3d::prelude as rp;
+
+/// Forces and impulses for the next step of a dynamic body, and its state
+/// after the last one.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct Forces {
+    /// World forces with the point they act on (`None`: the centre of mass).
+    forces: Vec<(Vec3, Option<Vec3>)>,
+    torque: Vec3,
+    impulses: Vec<(Vec3, Option<Vec3>)>,
+    torque_impulse: Vec3,
+    mass: f32,
+    center_of_mass: Vec3,
+    linear_velocity: Vec3,
+    angular_velocity: Vec3,
+}
+
+impl Forces {
+    /// A force through the centre of mass, newtons.
+    pub fn add_force(&mut self, force: Vec3) {
+        self.forces.push((force, None));
+    }
+
+    /// A force at a world point: it turns the body too.
+    pub fn add_force_at(&mut self, force: Vec3, point: Vec3) {
+        self.forces.push((force, Some(point)));
+    }
+
+    /// A torque, newton metres.
+    pub fn add_torque(&mut self, torque: Vec3) {
+        self.torque += torque;
+    }
+
+    /// An impulse through the centre of mass, newton seconds.
+    pub fn add_impulse(&mut self, impulse: Vec3) {
+        self.impulses.push((impulse, None));
+    }
+
+    /// An impulse at a world point.
+    pub fn add_impulse_at(&mut self, impulse: Vec3, point: Vec3) {
+        self.impulses.push((impulse, Some(point)));
+    }
+
+    pub fn add_torque_impulse(&mut self, torque: Vec3) {
+        self.torque_impulse += torque;
+    }
+
+    /// Mass of the body, kg (0 before its first step).
+    pub fn mass(&self) -> f32 {
+        self.mass
+    }
+
+    /// World centre of mass after the last step.
+    pub fn center_of_mass(&self) -> Vec3 {
+        self.center_of_mass
+    }
+
+    pub fn linear_velocity(&self) -> Vec3 {
+        self.linear_velocity
+    }
+
+    pub fn angular_velocity(&self) -> Vec3 {
+        self.angular_velocity
+    }
+
+    /// Velocity of a world point of the body.
+    pub fn velocity_at(&self, point: Vec3) -> Vec3 {
+        self.linear_velocity + self.angular_velocity.cross(point - self.center_of_mass)
+    }
+
+    /// The force and torque about `center` of everything added.
+    fn total(list: &[(Vec3, Option<Vec3>)], extra_torque: Vec3, center: Vec3) -> (Vec3, Vec3) {
+        let mut force = Vec3::ZERO;
+        let mut torque = extra_torque;
+        for (f, point) in list {
+            force += *f;
+            if let Some(point) = point {
+                torque += (*point - center).cross(*f);
+            }
+        }
+        (force, torque)
+    }
+}
+
+pub(crate) fn plugin(app: &mut App) {
+    app.add_systems(PreUpdate, add_engine_components)
+        // Inside the physics step: after the game's systems (`.before(PhysicsSystems)`)
+        // have added their forces, and before those that read the results.
+        .add_systems(FixedUpdate, push_forces.in_set(crate::PhysicsSystems).before(rp::PhysicsSet::SyncBackend))
+        .add_systems(FixedUpdate, read_state.in_set(crate::PhysicsSystems).after(rp::PhysicsSet::Writeback));
+}
+
+/// A body with `Forces` gets the engine's force, impulse and mass components.
+fn add_engine_components(mut commands: Commands, bodies: Query<(Entity, Has<crate::Velocity>), Added<Forces>>) {
+    for (entity, has_velocity) in &bodies {
+        let mut entity = commands.entity(entity);
+        entity.try_insert((rp::ExternalForce::default(), rp::ExternalImpulse::default(), rp::ReadMassProperties::default()));
+        // With a `Velocity` the engine's one comes from it.
+        if !has_velocity {
+            entity.try_insert(rp::Velocity::default());
+        }
+    }
+}
+
+/// What the game added goes to the engine, about the centre of mass.
+fn push_forces(
+    mut bodies: Query<(&Forces, &GlobalTransform, &rp::ReadMassProperties, &mut rp::ExternalForce, &mut rp::ExternalImpulse)>,
+) {
+    for (forces, at, mass, mut force, mut impulse) in &mut bodies {
+        let center = at.transform_point(mass.get().local_center_of_mass);
+        let (f, t) = Forces::total(&forces.forces, forces.torque, center);
+        let next = rp::ExternalForce { force: f, torque: t };
+        // Only when it changes: the engine wakes a body on every write.
+        if *force != next {
+            *force = next;
+        }
+        let (i, ti) = Forces::total(&forces.impulses, forces.torque_impulse, center);
+        if i != Vec3::ZERO || ti != Vec3::ZERO {
+            *impulse = rp::ExternalImpulse { impulse: i, torque_impulse: ti };
+        }
+    }
+}
+
+/// After the step: clear what was added, report the state.
+fn read_state(mut bodies: Query<(&mut Forces, &GlobalTransform, &rp::ReadMassProperties, &rp::Velocity)>) {
+    for (mut forces, at, mass, velocity) in &mut bodies {
+        let forces = forces.bypass_change_detection();
+        forces.forces.clear();
+        forces.impulses.clear();
+        forces.torque = Vec3::ZERO;
+        forces.torque_impulse = Vec3::ZERO;
+        forces.mass = mass.get().mass;
+        forces.center_of_mass = at.transform_point(mass.get().local_center_of_mass);
+        forces.linear_velocity = velocity.linear;
+        forces.angular_velocity = velocity.angular;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn torque_is_taken_about_the_centre() {
+        let list = [(Vec3::Z, Some(Vec3::new(1.0, 0.0, 0.0))), (Vec3::Z, Some(Vec3::new(-1.0, 0.0, 0.0)))];
+        let (force, torque) = Forces::total(&list, Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(force, Vec3::Z * 2.0);
+        assert!(torque.length() < 1e-6);
+        let (_, torque) = Forces::total(&list[..1], Vec3::ZERO, Vec3::ZERO);
+        assert_eq!(torque, Vec3::new(0.0, -1.0, 0.0));
+    }
+
+    #[test]
+    fn systems_have_compatible_access() {
+        IntoSystem::into_system(add_engine_components).initialize(&mut World::new());
+        IntoSystem::into_system(push_forces).initialize(&mut World::new());
+        IntoSystem::into_system(read_state).initialize(&mut World::new());
+    }
+}

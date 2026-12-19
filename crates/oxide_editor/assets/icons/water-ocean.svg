@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>water-ocean</title>
+  <g fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 20 C11 13 17 13 23 20 S35 27 41 20 S53 13 59 20"/>
+    <path d="M5 34 C11 27 17 27 23 34 S35 41 41 34 S53 27 59 34" opacity="0.8"/>
+    <path d="M5 48 C11 41 17 41 23 48 S35 55 41 48 S53 41 59 48" opacity="0.6"/>
+  </g>
+</svg>

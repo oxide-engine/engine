@@ -232,28 +232,80 @@ pub struct ViewHint {
 }
 
 /// What the editor draws over the scene (Show menu of the viewport).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ShowFlags {
     pub grid: bool,
-    /// The transform gizmo on the selection.
+    /// The transform gizmo on the selection (and the handles of radii).
     pub gizmos: bool,
     /// The skeleton of animated entities.
     pub skeletons: bool,
     /// The icons of the actors that have no mesh (lights, cameras, sounds…).
     pub icons: bool,
     /// Game View (G), as in Unreal: the scene as the game shows it, without
-    /// actor icons and grid.
+    /// actor icons, grid, selection outline and radii.
     pub game_view: bool,
     /// A faint outline of every zone, not only of the selected ones.
     pub zones: bool,
     /// The weight of the zones painted over the ground, one colour per zone.
     pub zone_weights: bool,
+    /// The outline around the selected meshes, and the highlight of the
+    /// mesh under the cursor when `selection.hover` is on.
+    pub outline: bool,
+    /// The attenuation radii of every sound emitter, faint; the selected
+    /// emitters always show theirs.
+    pub audio_radii: bool,
+    /// The style of the selection outline.
+    pub selection: SelectionStyle,
 }
 
 impl Default for ShowFlags {
     fn default() -> Self {
-        Self { grid: true, gizmos: true, skeletons: false, icons: true, game_view: false, zones: false, zone_weights: false }
+        Self {
+            grid: true,
+            gizmos: true,
+            skeletons: false,
+            icons: true,
+            game_view: false,
+            outline: true,
+            audio_radii: false,
+            zones: false,
+            zone_weights: false,
+            selection: SelectionStyle::default(),
+        }
+    }
+}
+
+/// How the selection outline is drawn (editor preferences).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct SelectionStyle {
+    /// sRGB colour of the main selection; the other selected meshes take a
+    /// dimmer shade of it.
+    pub color: [f32; 3],
+    /// Width of the outline in logical pixels.
+    pub width: f32,
+    /// Highlight the mesh under the cursor (a ray every time the mouse
+    /// moves): off by default, it costs on heavy levels.
+    pub hover: bool,
+}
+
+impl SelectionStyle {
+    pub const MIN_WIDTH: f32 = 1.0;
+    pub const MAX_WIDTH: f32 = 5.0;
+
+    /// The width inside its range, the colour inside 0..1.
+    pub fn sanitized(self) -> Self {
+        let width = if self.width.is_finite() { self.width.clamp(Self::MIN_WIDTH, Self::MAX_WIDTH) } else { Self::default().width };
+        let color = self.color.map(|channel| if channel.is_finite() { channel.clamp(0.0, 1.0) } else { 1.0 });
+        Self { color, width, hover: self.hover }
+    }
+}
+
+impl Default for SelectionStyle {
+    fn default() -> Self {
+        // A warm orange, as Unreal's.
+        Self { color: [1.0, 0.56, 0.12], width: 2.0, hover: false }
     }
 }
 
@@ -297,6 +349,18 @@ pub enum EntityKind {
     /// A zone shaped as a region of the ground (`ZoneRegion`): the inside of
     /// an outline drawn as a closed spline, fading inwards from it.
     ZoneRegion,
+    /// An ocean (`WaterBody`): unbounded water with waves, at its height.
+    Ocean,
+    /// A lake (`WaterBody`): water inside a closed spline.
+    Lake,
+    /// A river (`WaterBody`): water along an open spline, flowing.
+    River,
+    /// A Flow domain (`FlowDomain`): real shallow water over the level.
+    FlowDomain,
+    /// A Flow source (`FlowModifier`): adds water to the domains it is in.
+    FlowSource,
+    /// A Flow drain (`FlowModifier`): removes water.
+    FlowDrain,
     /// Live stage: a DMX light (`Fixture`) with its channel profile.
     Fixture,
     /// Live stage: a video projector that projects a texture on the stage.
@@ -315,7 +379,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 30] = [
+    pub const ALL: [EntityKind; 36] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -339,6 +403,12 @@ impl EntityKind {
         Self::Sky,
         Self::ZoneSphere,
         Self::ZoneRegion,
+        Self::Ocean,
+        Self::Lake,
+        Self::River,
+        Self::FlowDomain,
+        Self::FlowSource,
+        Self::FlowDrain,
         Self::Fixture,
         Self::Projector,
         Self::Screen,
@@ -374,6 +444,12 @@ impl EntityKind {
             Self::Sky => "Sky",
             Self::ZoneSphere => "Sphere Zone",
             Self::ZoneRegion => "Region Zone",
+            Self::Ocean => "Ocean",
+            Self::Lake => "Lake",
+            Self::River => "River",
+            Self::FlowDomain => "Flow Domain",
+            Self::FlowSource => "Flow Source",
+            Self::FlowDrain => "Flow Drain",
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Screen => "Screen",
@@ -410,6 +486,12 @@ impl EntityKind {
             Self::Sky => "sky",
             Self::ZoneSphere => "zone_sphere",
             Self::ZoneRegion => "zone_region",
+            Self::Ocean => "ocean",
+            Self::Lake => "lake",
+            Self::River => "river",
+            Self::FlowDomain => "flow_domain",
+            Self::FlowSource => "flow_source",
+            Self::FlowDrain => "flow_drain",
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Screen => "screen",

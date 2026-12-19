@@ -102,6 +102,11 @@ pub(crate) fn extract_bulk(
 }
 
 impl BulkInstances {
+    /// Where the instances of each visible batch sit in the buffer (selection outline).
+    pub(crate) fn batch_ranges(&self) -> Vec<(Entity, Range<u32>)> {
+        self.batches.iter().filter(|(_, batch)| batch.visible).map(|(entity, batch)| (*entity, batch.range.clone())).collect()
+    }
+
     fn release(&mut self, range: Range<u32>) {
         if !range.is_empty() {
             self.mirror[range.start as usize..range.end as usize].fill(EMPTY);

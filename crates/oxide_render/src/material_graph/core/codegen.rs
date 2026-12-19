@@ -164,8 +164,14 @@ pub struct Compiled {
     /// The static switches met and the value used.
     pub static_switches: BTreeMap<String, bool>,
     pub settings: MaterialSettings,
-    /// World Position Offset is connected: the graph's vertex shader is needed.
+    /// The graph moves the vertices (World Position Offset or Displacement):
+    /// the graph's vertex shader is needed.
     pub uses_wpo: bool,
+    /// World Position Offset is connected.
+    pub uses_offset: bool,
+    /// Displacement is connected: the vertices move along the normal and the
+    /// fragment bends the normal to follow the height.
+    pub uses_displacement: bool,
     /// Normal is connected.
     pub uses_normal: bool,
     /// Hash of the WESL: two graphs with the same hash use the same pipeline.
@@ -472,7 +478,7 @@ impl<'a, 'o> Emitter<'a, 'o> {
                         frame,
                         node.id,
                         None,
-                        format!("{} needs per-pixel data and cannot feed World Position Offset", def.title),
+                        format!("{} needs per-pixel data and cannot feed World Position Offset or Displacement", def.title),
                     );
                 }
                 let mut ctx = NodeCtx { em: self, frame, node, def };
@@ -747,6 +753,27 @@ impl<'c, 'a, 'o, 'g> NodeCtx<'c, 'a, 'o, 'g> {
             Stage::Vertex => "tbn_vs",
         });
         "oxmat_tbn(in)"
+    }
+
+    /// A fresh name for the variables of this node (`tag` keeps it readable).
+    pub fn unique(&mut self, tag: &str) -> String {
+        self.em.temp += 1;
+        format!("t{}{}_{}{tag}", self.frame.prefix, self.node.id, self.em.temp)
+    }
+
+    /// Adds a statement to the function being generated (indented by the caller).
+    pub fn line(&mut self, line: impl Into<String>) {
+        self.em.lines.push(line.into());
+    }
+
+    /// How many statements the function has: [`Self::take_lines`] takes those added after.
+    pub fn mark(&self) -> usize {
+        self.em.lines.len()
+    }
+
+    /// Takes back the statements added after `mark`, to put them elsewhere (in a loop).
+    pub fn take_lines(&mut self, mark: usize) -> Vec<String> {
+        self.em.lines.split_off(mark.min(self.em.lines.len()))
     }
 
     /// Puts an expression in a `let` and returns its name.
@@ -1053,12 +1080,12 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     }
     let output_def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
     // In the editor the PBR pins always read their (live) value, so writing
-    // one the first time does not change the shader. Normal and World
-    // Position Offset change the code around them: they stay out until used,
-    // and so does Base Color of an unlit material, which hides Emissive.
+    // one the first time does not change the shader. Normal, World
+    // Position Offset and Displacement change the code around them: they stay
+    // out until used, and so does Base Color of an unlit material, which hides Emissive.
     let live_pin = |pin: &str| {
         options.live_values
-            && !matches!(pin, "normal" | "world_position_offset")
+            && !matches!(pin, "normal" | "world_position_offset" | "displacement")
             && !(pin == "base_color" && graph.settings.shading == ShadingModel::Unlit)
     };
     let connected =
@@ -1108,7 +1135,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };
             for pin in &output_def.inputs {
                 let PinKind::Fixed(ty) = pin.kind else { continue };
-                if pin.name == "world_position_offset" || !connected(&pin.name) {
+                if nodes::VERTEX_PINS.contains(&pin.name.as_str()) || !connected(&pin.name) {
                     continue;
                 }
                 match ctx.input_as(&pin.name, ty) {
@@ -1154,21 +1181,54 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         }
     }
 
-    // ----- World Position Offset (vertex)
+    // ----- World Position Offset and Displacement (vertex)
     let mut wpo_lines = Vec::new();
     let mut wpo_expr = "vec3<f32>(0.0)".to_owned();
-    let uses_wpo = options.previews.is_empty() && connected("world_position_offset");
+    let uses_offset = options.previews.is_empty() && connected("world_position_offset");
+    let uses_displacement = options.previews.is_empty() && connected("displacement");
+    let uses_wpo = uses_offset || uses_displacement;
     if uses_wpo && let Some(output) = output {
         let mut em = Emitter::new(lib, Stage::Vertex, &mut shared);
         let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };
-        match ctx.input_as("world_position_offset", PinType::Vec3) {
-            Ok(expr) => wpo_expr = expr,
-            Err(Reported) => failed = true,
+        let mut parts = Vec::new();
+        if uses_offset {
+            match ctx.input_as("world_position_offset", PinType::Vec3) {
+                Ok(expr) => parts.push(expr),
+                Err(Reported) => failed = true,
+            }
+        }
+        if uses_displacement {
+            match ctx.input_as("displacement", PinType::Float) {
+                Ok(height) => {
+                    let (magnitude, center) = displacement_values(&mut ctx, &settings);
+                    parts.push(format!("(in.world_normal * ((saturate({height}) - {center}) * {magnitude}))"));
+                }
+                Err(Reported) => failed = true,
+            }
+        }
+        if !parts.is_empty() {
+            wpo_expr = parts.join(" + ");
         }
         wpo_lines.append(&mut em.lines);
         for (key, ty) in std::mem::take(&mut em.types) {
             pin_types.entry(key).or_insert(ty);
         }
+    }
+
+    // ----- Displacement in the fragment: the height again, per pixel, to bend the normal
+    let mut height_lines = Vec::new();
+    let mut height_expr = "0.0".to_owned();
+    let mut displacement = ("0.0".to_owned(), "0.0".to_owned());
+    if uses_displacement && let Some(output) = output {
+        let mut em = Emitter::new(lib, Stage::Fragment, &mut shared);
+        let mut ctx = NodeCtx { em: &mut em, frame: &frame, node: output, def: output_def };
+        match ctx.input_as("displacement", PinType::Float) {
+            Ok(height) => height_expr = height,
+            Err(Reported) => failed = true,
+        }
+        displacement = displacement_values(&mut ctx, &settings);
+        ctx.helper("local_direction");
+        height_lines.append(&mut em.lines);
     }
 
     if failed || shared.diagnostics.iter().any(|d| d.severity == Severity::Error) {
@@ -1194,7 +1254,13 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     let mut body = String::from(BODY_HEADER);
     body.push('\n');
     body.push_str(&helpers);
-    body.push_str("fn oxmat_surface(in: OxIn) -> OxSurface {\n");
+    if uses_displacement {
+        body.push_str(&displacement_functions(&height_lines, &height_expr, &displacement.0, &displacement.1));
+        body.push_str("fn oxmat_surface(in: OxIn) -> OxSurface {\n    return oxmat_surface_at(oxmat_displaced(in));\n}\n\n");
+        body.push_str("fn oxmat_surface_at(in: OxIn) -> OxSurface {\n");
+    } else {
+        body.push_str("fn oxmat_surface(in: OxIn) -> OxSurface {\n");
+    }
     for line in &surface_lines {
         body.push_str(line);
         body.push('\n');
@@ -1221,7 +1287,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         body.push('\n');
     }
     body.push_str(&format!("    return {opacity_expr};\n}}\n\n"));
-    body.push_str("// World Position Offset, in the vertex shader.\n");
+    body.push_str("// World Position Offset plus Displacement, in the vertex shader.\n");
     body.push_str("fn oxmat_wpo(in: OxIn) -> vec3<f32> {\n");
     for line in &wpo_lines {
         body.push_str(line);
@@ -1239,11 +1305,79 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         static_switches: shared.static_switches,
         settings,
         uses_wpo,
+        uses_offset,
+        uses_displacement,
         uses_normal,
         hash,
         warnings: shared.diagnostics,
         pin_types,
     })
+}
+
+/// Magnitude and Center of Displacement, as values of the Material Output: in
+/// the editor they live in the uniform, so dragging them does not recompile.
+fn displacement_values(ctx: &mut NodeCtx<'_, '_, '_, '_>, settings: &MaterialSettings) -> (String, String) {
+    let magnitude = ctx.value("displacement_magnitude", &Value::Float(settings.displacement_magnitude));
+    let center = ctx.value("displacement_center", &Value::Float(settings.displacement_center.clamp(0.0, 1.0)));
+    (magnitude, center)
+}
+
+/// The fragment side of Displacement. `oxmat_height` is the Displacement pin
+/// evaluated per pixel; `oxmat_displaced` gives the surface the normal of the
+/// displaced mesh: the height is read at the pixel and one pixel to the right
+/// and below (the 3 taps of Unreal's high-quality bump, so no 2×2 blocks), and
+/// Mikkelsen's surface gradient tilts the mesh normal by its slope. The
+/// position the fragment receives is already displaced: a height that depends
+/// on the position is read where the vertex read it, back along the normal.
+fn displacement_functions(lines: &[String], height: &str, magnitude: &str, center: &str) -> String {
+    let mut out = String::from("// Displacement: the height per pixel.\nfn oxmat_height(in: OxIn) -> f32 {\n");
+    for line in lines {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push_str(&format!("    return saturate({height});\n}}\n\n"));
+    let positional = lines.iter().map(String::as_str).chain([height]).any(|code| code.contains("in.world_position") || code.contains("in.local_position"));
+    out.push_str("// Displacement: the normal of the displaced surface.\nfn oxmat_displaced(in: OxIn) -> OxIn {\n");
+    out.push_str(&format!("    let reach = {magnitude};\n    let center = {center};\n"));
+    out.push_str("    let n = normalize(in.world_normal);\n    var o = in;\n");
+    if positional {
+        out.push_str(
+            "    let back = n * ((oxmat_height(in) - center) * reach);\n\
+             \x20   o.world_position = in.world_position - back;\n\
+             \x20   o.local_position = in.local_position - oxmat_local_direction(in.world_from_local, back);\n",
+        );
+    }
+    out.push_str(
+        "    let dpx = dpdx(o.world_position);\n\
+         \x20   let dpy = dpdy(o.world_position);\n\
+         \x20   var ox = o;\n\
+         \x20   ox.world_position = o.world_position + dpx;\n\
+         \x20   ox.local_position = o.local_position + dpdx(o.local_position);\n\
+         \x20   ox.uv0 = o.uv0 + dpdx(o.uv0);\n\
+         \x20   ox.uv1 = o.uv1 + dpdx(o.uv1);\n\
+         \x20   ox.vertex_color = o.vertex_color + dpdx(o.vertex_color);\n\
+         \x20   ox.screen_uv = o.screen_uv + dpdx(o.screen_uv);\n\
+         \x20   ox.frag_coord = o.frag_coord + vec4<f32>(1.0, 0.0, 0.0, 0.0);\n\
+         \x20   var oy = o;\n\
+         \x20   oy.world_position = o.world_position + dpy;\n\
+         \x20   oy.local_position = o.local_position + dpdy(o.local_position);\n\
+         \x20   oy.uv0 = o.uv0 + dpdy(o.uv0);\n\
+         \x20   oy.uv1 = o.uv1 + dpdy(o.uv1);\n\
+         \x20   oy.vertex_color = o.vertex_color + dpdy(o.vertex_color);\n\
+         \x20   oy.screen_uv = o.screen_uv + dpdy(o.screen_uv);\n\
+         \x20   oy.frag_coord = o.frag_coord + vec4<f32>(0.0, 1.0, 0.0, 0.0);\n\
+         \x20   let h0 = oxmat_height(o) * reach;\n\
+         \x20   let hx = oxmat_height(ox) * reach - h0;\n\
+         \x20   let hy = oxmat_height(oy) * reach - h0;\n\
+         \x20   let r1 = cross(dpy, n);\n\
+         \x20   let r2 = cross(n, dpx);\n\
+         \x20   let det = dot(dpx, r1);\n\
+         \x20   let tilted = abs(det) * n - sign(det) * (hx * r1 + hy * r2);\n\
+         \x20   var shaded = in;\n\
+         \x20   shaded.world_normal = select(n, normalize(tilted), dot(tilted, tilted) > 1e-24);\n\
+         \x20   return shaded;\n}\n\n",
+    );
+    out
 }
 
 /// Checks the whole graph, even the nodes not connected to the output: cycles,
@@ -1344,13 +1478,15 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
         }
         pin_types.append(&mut em.types);
     }
-    // World Position Offset is evaluated in the vertex: there some nodes are not valid.
-    if let Some(output) = graph.output_node()
-        && graph.source_of(output.id, "world_position_offset").is_some()
-    {
+    // World Position Offset and Displacement are evaluated in the vertex: there some nodes are not valid.
+    if let Some(output) = graph.output_node() {
         let def = nodes::find(nodes::MATERIAL_OUTPUT).expect("in the library");
         let mut em = Emitter::new(lib, Stage::Vertex, &mut shared);
-        let _ = NodeCtx { em: &mut em, frame: &frame, node: output, def }.input_as("world_position_offset", PinType::Vec3);
+        for (pin, ty) in [("world_position_offset", PinType::Vec3), ("displacement", PinType::Float)] {
+            if graph.source_of(output.id, pin).is_some() {
+                let _ = NodeCtx { em: &mut em, frame: &frame, node: output, def }.input_as(pin, ty);
+            }
+        }
     }
     let mut diagnostics = shared.diagnostics;
     diagnostics.sort_by(|a, b| b.severity.cmp(&a.severity).then(a.node.cmp(&b.node)));

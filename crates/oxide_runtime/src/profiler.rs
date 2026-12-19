@@ -20,7 +20,7 @@ use bevy::ecs::schedule::{InternedScheduleLabel, ScheduleLabel};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_protocol::profiler::{
-    CaptureRequest, CaptureState, CapturedFrame, Counts, FrameHistory, FrameSample, HistoryRequest, MemoryStats, OverlayMode,
+    CaptureRequest, CaptureState, CapturedFrame, Corner, Counts, FrameHistory, FrameSample, HistoryRequest, MemoryStats, OverlayMode,
     ProfilerSnapshot, SetOverlay, Timing, methods,
 };
 use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, parse_params};
@@ -64,6 +64,7 @@ impl Plugin for ProfilerPlugin {
         let enabled = self.enabled();
         app.insert_resource(Profiler { enabled, ..default() })
             .insert_resource(Overlay { mode: cli_overlay().unwrap_or_default(), ..default() })
+            .init_resource::<crate::unit_graph::UnitGraph>()
             .add_systems(Update, update_overlay);
         if !enabled {
             return;
@@ -173,6 +174,12 @@ impl Profiler {
                 .collect()
         };
         (summarize(&self.schedules, &|row| &row.main), summarize(&Self::render_phase_names(), &|row| &row.render))
+    }
+
+    /// The last `count` frames, oldest first.
+    pub(crate) fn recent(&self, count: usize) -> Vec<FrameSample> {
+        let skip = self.rows.len().saturating_sub(count);
+        self.rows.iter().skip(skip).map(|row| row.sample).collect()
     }
 
     fn average_frame_ms(&self) -> Option<f64> {
@@ -393,18 +400,24 @@ fn overlay_method(In(params): In<Option<Value>>, overlay: Option<ResMut<Overlay>
     }
     let mut overlay = overlay.ok_or_else(|| internal_error("the profiler is not available in this game"))?;
     overlay.mode = request.mode;
+    overlay.corner = request.corner;
+    overlay.graph_corner = request.graph_corner;
     Ok(Value::Null)
 }
 
 /// The modes that read the profiler times (`Fps` needs only the frame time).
 pub fn needs_profiler(mode: OverlayMode) -> bool {
-    matches!(mode, OverlayMode::Unit | OverlayMode::Gpu)
+    matches!(mode, OverlayMode::Unit | OverlayMode::UnitGraph | OverlayMode::Gpu)
 }
 
 /// The statistics overlay in the viewport.
 #[derive(Resource, Default)]
 pub struct Overlay {
     pub mode: OverlayMode,
+    /// Where the values go.
+    pub corner: Corner,
+    /// Where the graph of `unitgraph` goes; `None` under the values.
+    pub graph_corner: Option<Corner>,
     node: Option<Entity>,
     last_update: Option<Instant>,
     /// Average frame duration in seconds, for `stat fps`.
@@ -424,6 +437,20 @@ fn update_overlay(world: &mut World) {
     let node = world.resource::<Overlay>().node;
     // An entity removed from outside (scene change) is recreated.
     let node = node.filter(|entity| world.get_entity(*entity).is_ok());
+    let unit = matches!(mode, OverlayMode::Unit | OverlayMode::UnitGraph);
+    if unit || world.resource::<crate::unit_graph::UnitGraph>().root.is_some() {
+        // Unit and Unit Graph have their own overlay, with coloured rows; leaving them removes it.
+        let (corner, graph_corner) = (world.resource::<Overlay>().corner, world.resource::<Overlay>().graph_corner);
+        let layout = crate::unit_graph::Layout { with_graph: mode == OverlayMode::UnitGraph, corner, graph_corner };
+        crate::unit_graph::update(world, unit.then_some(layout));
+        if unit {
+            if let Some(entity) = node {
+                world.entity_mut(entity).despawn();
+            }
+            world.resource_mut::<Overlay>().node = None;
+            return;
+        }
+    }
     if mode == OverlayMode::Off {
         if let Some(entity) = node {
             world.entity_mut(entity).despawn();
@@ -436,6 +463,7 @@ fn update_overlay(world: &mut World) {
         return;
     }
     let text = overlay_text(world, mode);
+    let px = crate::unit_graph::ui_px(world);
     let entity = match node {
         Some(entity) => entity,
         None => world
@@ -445,18 +473,20 @@ fn update_overlay(world: &mut World) {
                 oxide_remote::editor::ViewportOverlay,
                 Node {
                     position_type: PositionType::Absolute,
-                    top: Val::Px(8.0),
-                    right: Val::Px(8.0),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(6.0)),
+                    padding: UiRect::axes(Val::Px(px(8.0)), Val::Px(px(6.0))),
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
                 GlobalZIndex(i32::MAX - 1),
                 Pickable::IGNORE,
-                children![(Text::new(""), TextFont { font_size: FontSize::Px(16.0), ..default() }, TextColor(Color::srgb(0.85, 0.95, 0.85)), OverlayText, Pickable::IGNORE)],
+                children![(Text::new(""), TextFont { font_size: FontSize::Px(px(16.0)), ..default() }, TextColor(Color::srgb(0.85, 0.95, 0.85)), OverlayText, Pickable::IGNORE)],
             ))
             .id(),
     };
+    let corner = world.resource::<Overlay>().corner;
+    if let Some(mut node) = world.get_mut::<Node>(entity) {
+        crate::unit_graph::place(&mut node, corner, &px);
+    }
     let child = world.entity(entity).get::<Children>().and_then(|children| children.first().copied());
     if let Some(child) = child
         && let Some(mut value) = world.get_mut::<Text>(child)
@@ -475,26 +505,13 @@ fn overlay_text(world: &World, mode: OverlayMode) -> String {
         return format!("{fps:.0} FPS  {:.2} ms", secs * 1000.0);
     }
     let Some(profiler) = world.get_resource::<Profiler>() else { return String::new() };
-    let (main, render) = profiler.timings();
     let frame_ms = profiler.average_frame_ms().unwrap_or(0.0);
-    let fps = if frame_ms > 0.0 { 1000.0 / frame_ms } else { 0.0 };
-    let game: f64 = main.iter().map(|t| t.ms).sum();
-    let render_ms: f64 = render.iter().map(|t| t.ms).sum();
     #[cfg(feature = "render")]
     let gpu = world.get_resource::<oxide_render::profiler::GpuTimings>().cloned().unwrap_or_default();
     let mut out = String::new();
     match mode {
-        OverlayMode::Off | OverlayMode::Fps => {}
-        OverlayMode::Unit => {
-            out.push_str(&format!("Frame  {frame_ms:6.2} ms  ({fps:.0} FPS)\n"));
-            out.push_str(&format!("Game   {game:6.2} ms\n"));
-            out.push_str(&format!("Render {render_ms:6.2} ms"));
-            #[cfg(feature = "render")]
-            match gpu.total_ms {
-                Some(ms) => out.push_str(&format!("\nGPU    {ms:6.2} ms")),
-                None => out.push_str("\nGPU      n/a"),
-            }
-        }
+        // Unit and Unit Graph: `unit_graph`, with coloured rows.
+        OverlayMode::Off | OverlayMode::Fps | OverlayMode::Unit | OverlayMode::UnitGraph => {}
         OverlayMode::Gpu => {
             #[cfg(feature = "render")]
             {

@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["physics", "gameplay", "render", "audio", "ui", "animation", "tarsia", "terrain"]
+default = ["physics", "gameplay", "render", "audio", "ui", "animation", "tarsia", "terrain", "water"]
 # Physics (crate oxide_physics, Rapier engine). See docs/physics.md.
 physics = ["dep:oxide_physics", "oxide_animation?/physics"]
 # Gameplay framework (crate oxide_gameplay): input, states, saves, navmesh,
@@ -33,6 +33,10 @@ tarsia = ["dep:oxide_tarsia"]
 # Terrain and vegetation (crate oxide_terrain). Collisions from physics,
 # drawing from the renderer. See docs/terrain.md.
 terrain = ["physics", "render", "dep:oxide_terrain"]
+# Water (crate oxide_water): oceans, lakes and rivers with waves, Flow
+# domains (shallow water), buoyancy, the camera under water. Needs physics
+# (floating, the bed under a domain) and the renderer. See docs/water.md.
+water = ["physics", "render", "dep:oxide_water"]
 # Live module (docs/live.md): MIDI and OSC input, MIDI learn and the
 # runtime of the Tarsia patches (signals and binds every frame). Audio
 # analysis, clock, music player and `level.open` work without it.
@@ -68,6 +72,7 @@ oxide_ui = { workspace = true, optional = true }
 oxide_animation = { workspace = true, optional = true, default-features = false }
 oxide_tarsia = { workspace = true, optional = true, features = ["bevy"] }
 oxide_terrain = { workspace = true, optional = true }
+oxide_water = { workspace = true, optional = true }
 oxide_live = { workspace = true, optional = true }
 anyhow.workspace = true
 windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
