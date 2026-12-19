@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>water-river</title>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 10 C24 10 18 30 32 32 C46 34 40 54 58 54" stroke-width="13" opacity="0.55"/>
+    <path d="M6 10 C24 10 18 30 32 32 C46 34 40 54 58 54" stroke-width="4"/>
+  </g>
+  <path d="M58 54 L49 47 L49 61 Z" fill="#ffffff"/>
+</svg>

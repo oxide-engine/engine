@@ -24,7 +24,7 @@ use bevy::render::view::ViewTarget;
 use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
 
-use crate::settings::{FilmGrainSettings, RenderInternal, RenderSettings};
+use crate::settings::{FilmGrainSettings, RenderInternal, ResolvedRenderSettings};
 
 pub struct FilmGrainPlugin;
 
@@ -50,7 +50,7 @@ pub(crate) struct ViewFilmGrain(GpuFilmGrain);
 /// `FilmGrain` in `film_grain.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
-struct GpuFilmGrain {
+pub(crate) struct GpuFilmGrain {
     intensity: f32,
     /// Side of a grain, in pixels.
     size: f32,
@@ -73,13 +73,11 @@ impl GpuFilmGrain {
 
 fn extract_film_grain(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>), (With<Camera3d>, Without<RenderInternal>)>>,
-    globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&ResolvedRenderSettings>), (With<Camera3d>, Without<RenderInternal>)>>,
 ) {
-    let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    for (render_entity, camera, own) in &cameras {
+    for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
-        match own.or(global).filter(|s| camera.is_active && s.film_grain.enabled && s.film_grain.intensity > 0.0) {
+        match resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.film_grain.enabled && s.film_grain.intensity > 0.0) {
             Some(settings) => {
                 entity.insert(ViewFilmGrain(GpuFilmGrain::from_settings(&settings.film_grain)));
             }

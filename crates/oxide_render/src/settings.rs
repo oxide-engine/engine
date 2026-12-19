@@ -41,6 +41,8 @@ use bevy::render::view::{ColorGrading, Msaa};
 mod post;
 pub use post::*;
 
+pub use crate::resolved::{LevelRenderSettings, ResolvedRenderSettings};
+
 /// The entities created by the renderer on behalf of the scene (atmosphere
 /// planet): they are not the game's, the runtime hides them from the editor and
 /// does not save them. On cameras it also applies in the renderer: the
@@ -586,13 +588,23 @@ fn one() -> f32 {
     1.0
 }
 
+/// What [`apply`] last put on a camera.
+struct Applied {
+    /// The settings, without the values that are read on every frame elsewhere.
+    key: RenderSettings,
+    /// Which effects are on ([`crate::resolved::structure`]).
+    structure: Vec<u8>,
+    /// Whether the physical sky (when there is one) was ready.
+    sky: bool,
+}
+
 /// The settings already translated on a camera (to avoid redoing it on every frame).
 /// Internal state, in a resource and not in components: the editor would show
 /// components not readable via BRP.
 #[derive(Resource, Default)]
 struct Managed {
-    /// Settings already translated per camera, and whether the physical sky (when there is one) was ready.
-    applied: bevy::platform::collections::HashMap<Entity, (RenderSettings, bool)>,
+    /// What is already translated on each camera.
+    applied: bevy::platform::collections::HashMap<Entity, Applied>,
     /// The cameras that draw the physical sky.
     sky_cameras: Vec<Entity>,
     /// The light that was given the sun disk.
@@ -616,17 +628,21 @@ impl Plugin for RenderSettingsPlugin {
             app.add_plugins(AutoExposurePlugin);
         }
         crate::scalability::build(app);
+        if !app.is_plugin_added::<oxide_zones::ZonesPlugin>() {
+            app.add_plugins(oxide_zones::ZonesPlugin);
+        }
         app.register_type::<RenderSettings>()
             .register_type::<GlobalIlluminationSettings>()
             .register_type::<GlobalIlluminationMode>()
             .init_resource::<Managed>()
+            .init_resource::<LevelRenderSettings>()
             .add_systems(Startup, create_media)
             .add_observer(forget_view_anti_aliasing)
             // First the planet, then the cameras: the atmosphere's environment probe
             // without the atmosphere already extracted makes Bevy panic.
             .add_systems(
                 PostUpdate,
-                (apply_to_scene, apply_to_cameras, apply_to_captures, default_anti_aliasing)
+                (crate::resolved::resolve, apply_to_scene, apply_to_cameras, apply_to_captures, default_anti_aliasing)
                     .chain()
                     .after(crate::sky::update_sky)
                     .before(TransformSystems::Propagate),
@@ -638,12 +654,11 @@ impl Plugin for RenderSettingsPlugin {
 /// depth (for height fog and clouds) from the global settings.
 fn apply_to_captures(
     mut commands: Commands,
-    settings: Query<(Entity, &RenderSettings), Without<Camera>>,
+    level: Res<LevelRenderSettings>,
     planets: Query<(), (With<Atmosphere>, With<RenderInternal>)>,
     captures: Query<Entity, Added<SceneCapture>>,
-    layer: Res<crate::sky::SkyLayer>,
 ) {
-    let Some(s) = crate::sky::layered(global_settings(&settings), &layer) else { return };
+    let Some(s) = level.0.as_ref() else { return };
     for camera in &captures {
         let mut camera = commands.entity(camera);
         if s.height_fog.enabled || s.clouds.enabled {
@@ -719,61 +734,29 @@ fn create_media(mut commands: Commands, mut media: ResMut<Assets<ScatteringMediu
     commands.insert_resource(Media { earth: media.add(ScatteringMedium::default()) });
 }
 
-/// The global settings: the first entity without a camera, in id order.
-fn global_settings<'a>(settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>) -> Option<&'a RenderSettings> {
-    settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s)
-}
-
 /// The internal cameras (probe bake, card capture) stay out:
 /// they want the light without post-processing.
 type CameraQuery<'w, 's> = Query<
     'w,
     's,
-    (
-        Entity,
-        Option<&'static RenderSettings>,
-        Option<&'static Msaa>,
-        &'static Camera,
-        Option<&'static ViewAntiAliasing>,
-        Option<&'static crate::view_style::ViewStyle>,
-    ),
+    (Entity, Option<&'static ResolvedRenderSettings>, Option<&'static Msaa>, &'static Camera),
     (With<Camera3d>, Without<RenderInternal>, Without<crate::patina::surface_cache::PatinaInternal>),
 >;
 
-/// The settings that apply to each 3D camera: its own or the global ones, with
-/// the level's sky layer on top ([`crate::sky::layered`]).
-fn resolved<'a>(
-    settings: &'a Query<(Entity, &RenderSettings), Without<Camera>>,
-    cameras: &'a CameraQuery,
-    layer: &'a crate::sky::SkyLayer,
-) -> impl Iterator<Item = (Entity, Option<RenderSettings>, Option<&'a Msaa>, &'a Camera)> {
-    let global = global_settings(settings);
-    cameras.iter().map(move |(camera, own, msaa, view, anti_aliasing, style)| {
-        let settings = crate::sky::layered(own.or(global), crate::sky::layer_for(layer, style)).map(|s| s.into_owned()).map(|mut settings| {
-            if let Some(view) = anti_aliasing {
-                settings.anti_aliasing = view.0;
-            }
-            settings
-        });
-        (camera, settings, msaa, view)
-    })
-}
-
 fn apply_to_cameras(
     mut commands: Commands,
-    settings: Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: CameraQuery,
     planets: Query<(), (With<Atmosphere>, With<RenderInternal>)>,
     deferred: Query<(), With<DeferredPrepass>>,
     scalability: Option<Res<crate::scalability::RenderScalability>>,
-    layer: Res<crate::sky::SkyLayer>,
     exposures: Query<&Exposure>,
     mut managed: ResMut<Managed>,
 ) {
     let planet_ready = !planets.is_empty();
     let mut seen = Vec::new();
     let mut sky_cameras = Vec::new();
-    for (camera, mut wanted, msaa, view) in resolved(&settings, &cameras, &layer) {
+    for (camera, resolved, msaa, view) in &cameras {
+        let mut wanted = resolved.map(|resolved| resolved.settings.clone());
         seen.push(camera);
         // The `r.*` limits enter the compared state: changing them
         // makes it reapply.
@@ -804,10 +787,16 @@ fn apply_to_cameras(
                 if key.exposure.mode == ExposureMode::Manual {
                     key.exposure.ev100 = 0.0;
                 }
-                let state = (key, sky_ready || wanted.sky.mode != SkyMode::Atmosphere);
-                if managed.applied.get(&camera) != Some(&state) {
-                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera));
-                    managed.applied.insert(camera, state);
+                let sky = sky_ready || wanted.sky.mode != SkyMode::Atmosphere;
+                let applied = managed.applied.get(&camera);
+                if applied.is_none_or(|applied| applied.key != key || applied.sky != sky) {
+                    // Only the numbers changed (a zone or the weather fading a
+                    // value): the effects stay on the camera and take the new
+                    // values. Anything else rebuilds them.
+                    let structure = crate::resolved::structure(&key);
+                    let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky);
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild);
+                    managed.applied.insert(camera, Applied { key, structure, sky });
                 } else if wanted.exposure.mode == ExposureMode::Manual
                     && exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4)
                 {
@@ -818,7 +807,7 @@ fn apply_to_cameras(
                     // If a camera has stopped drawing the physical sky, the others
                     // might still use its tables, now frozen:
                     // putting the component back makes them choose again.
-                    let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &settings, &cameras, &layer));
+                    let lost = managed.sky_cameras.iter().any(|old| !is_sky_camera(*old, &cameras));
                     if lost && wanted.sky.environment_lighting {
                         commands.entity(camera).insert(environment_light(&wanted));
                     }
@@ -831,16 +820,10 @@ fn apply_to_cameras(
 }
 
 /// The camera is on and uses the physical sky.
-fn is_sky_camera(
-    camera: Entity,
-    settings: &Query<(Entity, &RenderSettings), Without<Camera>>,
-    cameras: &CameraQuery,
-    layer: &crate::sky::SkyLayer,
-) -> bool {
-    cameras.get(camera).is_ok_and(|(_, own, _, view, _, style)| {
-        view.is_active
-            && crate::sky::layered(own.or(global_settings(settings)), crate::sky::layer_for(layer, style)).is_some_and(|s| s.sky.mode == SkyMode::Atmosphere)
-    })
+fn is_sky_camera(camera: Entity, cameras: &CameraQuery) -> bool {
+    cameras
+        .get(camera)
+        .is_ok_and(|(_, resolved, _, view)| view.is_active && resolved.is_some_and(|resolved| resolved.settings.sky.mode == SkyMode::Atmosphere))
 }
 
 fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
@@ -855,19 +838,27 @@ fn clear(camera: &mut EntityCommands) {
     post::clear(camera);
 }
 
-fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool, deferred: bool) {
-    clear(camera);
-    post::apply(camera, s, deferred);
+/// Puts the settings on the camera as Bevy's components. With `rebuild` the
+/// effects are taken off first and put back: needed when which effects are on
+/// changed ([`crate::resolved::structure`]). Without it the same components
+/// only take their new values, and the antialiasing, with its history, is not
+/// touched.
+fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool, deferred: bool, rebuild: bool) {
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
-    let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
-    if needs_hdr {
-        camera.insert(Hdr);
+    if rebuild {
+        clear(camera);
+        let needs_hdr = s.bloom.enabled || s.exposure.mode == ExposureMode::Auto || atmosphere;
+        if needs_hdr {
+            camera.insert(Hdr);
+        }
+        // SSAO and TAA want the camera without MSAA (the deferred ones already are).
+        let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing == AntiAliasing::Taa;
+        if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
+            camera.insert(Msaa::Off);
+        }
+        set_anti_aliasing(camera, s.anti_aliasing);
     }
-    // SSAO and TAA want the camera without MSAA (the deferred ones already are).
-    let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing == AntiAliasing::Taa;
-    if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
-        camera.insert(Msaa::Off);
-    }
+    post::apply(camera, s, deferred);
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
     let quality = s.global_illumination.quality;
     match s.global_illumination.mode {
@@ -916,7 +907,6 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
             constant_object_thickness: s.ambient_occlusion.thickness.max(1e-3),
         });
     }
-    set_anti_aliasing(camera, s.anti_aliasing);
     if s.fog.enabled {
         let f = &s.fog;
         camera.insert(DistanceFog {
@@ -944,7 +934,9 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
         });
     }
     if atmosphere && sky_ready {
-        camera.insert(AtmosphereSettings::default());
+        if rebuild {
+            camera.insert(AtmosphereSettings::default());
+        }
         if s.sky.environment_lighting {
             camera.insert(environment_light(s));
         }
@@ -955,16 +947,14 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
 /// uses the physical sky.
 fn apply_to_scene(
     mut commands: Commands,
-    settings: Query<(Entity, &RenderSettings), Without<Camera>>,
     cameras: CameraQuery,
     media: Option<Res<Media>>,
     mut planets: Query<(Entity, &mut Atmosphere), With<RenderInternal>>,
     lights: Query<(Entity, &DirectionalLight, Option<&SunDisk>, Has<VolumetricLight>)>,
-    layer: Res<crate::sky::SkyLayer>,
     mut managed: ResMut<Managed>,
 ) {
     let Some(media) = media else { return };
-    let wanted: Vec<RenderSettings> = resolved(&settings, &cameras, &layer).filter_map(|(_, s, _, _)| s).collect();
+    let wanted: Vec<&RenderSettings> = cameras.iter().filter_map(|(_, resolved, _, _)| resolved.map(|resolved| &resolved.settings)).collect();
     let sky = wanted.iter().find(|s| s.sky.mode == SkyMode::Atmosphere);
     let volumetric = wanted.iter().any(|s| s.volumetric_fog.enabled);
 

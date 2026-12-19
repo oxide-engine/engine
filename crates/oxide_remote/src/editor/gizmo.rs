@@ -538,11 +538,12 @@ pub fn draw(
     if state.viewing_game() || state.brush_active || !state.show.gizmos {
         return;
     }
-    let (Some(entity), Ok((camera, camera_transform))) = (state.primary(), camera.single()) else {
+    let target = state.gizmo_target.filter(|target| targets.get(*target).is_ok());
+    let (Some(entity), Ok((camera, camera_transform))) = (target.or(state.primary()), camera.single()) else {
         return;
     };
     // A box around the other selected entities, to see them.
-    for other in state.selection.iter().filter(|other| **other != entity) {
+    for other in state.selection.iter().filter(|other| **other != entity && Some(**other) != state.primary().filter(|_| target.is_some())) {
         if let Ok(global) = targets.get(*other) {
             let size = (camera_transform.translation() - global.translation()).length().max(0.01) * 0.03;
             strokes.cube(Transform::from_translation(global.translation()).with_scale(Vec3::splat(size)), ACTIVE_COLOR);
@@ -675,8 +676,11 @@ pub fn interact(
     mut transforms: Query<(&mut Transform, &GlobalTransform)>,
     parents: Query<&ChildOf>,
     hook: Option<Res<DuplicateHook>>,
+    handles: Res<super::component_handles::Handles>,
     mut commands: Commands,
 ) {
+    // A stand-in the gizmo was put on, when it is still there.
+    let target = state.gizmo_target.filter(|target| transforms.get(*target).is_ok());
     if state.viewing_game() || state.brush_active || !state.show.gizmos {
         drag.active = None;
         drag.hovered = None;
@@ -736,7 +740,8 @@ pub fn interact(
                 }
                 Some(_) => {}
                 None => {
-                    for held in &active.held {
+                    // A stand-in is not an entity of the level: who put the gizmo on it records the change.
+                    for held in active.held.iter().filter(|held| Some(held.entity) != target) {
                         if let Ok((transform, _)) = transforms.get(held.entity)
                             && *transform != held.start
                         {
@@ -793,11 +798,11 @@ pub fn interact(
 
     // No drag: what is under the cursor?
     drag.hovered = None;
-    let (Some(primary), Some(cursor)) = (state.primary(), cursor) else {
+    let (Some(primary), Some(cursor)) = (target.or(state.primary()), cursor) else {
         return;
     };
-    // The camera is being moved, or the left button is the camera's.
-    if buttons.pressed(MouseButton::Right) || navigation.gesture.is_some() || (navigation.left_is_camera && buttons.pressed(MouseButton::Left)) {
+    // The camera is being moved, the left button is the camera's, or it is on a handle.
+    if handles.busy() || buttons.pressed(MouseButton::Right) || navigation.gesture.is_some() || (navigation.left_is_camera && buttons.pressed(MouseButton::Left)) {
         return;
     }
     let Ok((_, global)) = transforms.get(primary) else {
@@ -831,7 +836,9 @@ pub fn interact(
             (_, axis) => axis_param(&frame, axis, cursor, camera, camera_transform),
         };
         // The main one first, then the other selected ones.
-        let order = std::iter::once(primary).chain(state.selection.iter().copied().filter(|entity| *entity != primary));
+        // A stand-in moves alone.
+        let others = state.selection.iter().copied().filter(|entity| *entity != primary && target.is_none());
+        let order = std::iter::once(primary).chain(others);
         let held: Vec<Held> = order
             .filter_map(|entity| {
                 transforms.get(entity).ok().map(|(transform, global)| Held {
@@ -843,7 +850,7 @@ pub fn interact(
             .collect();
         let Some(start_param) = start_param else { return };
         // Alt: the copies are dragged, the originals stay where they are.
-        let duplicate = (super::camera::alt_down(keys, in_front) && hook.is_some()).then(|| Duplicate { originals: state.selection.clone(), copies: Vec::new() });
+        let duplicate = (super::camera::alt_down(keys, in_front) && hook.is_some() && target.is_none()).then(|| Duplicate { originals: state.selection.clone(), copies: Vec::new() });
         if let (Some(_), Some(hook)) = (&duplicate, hook) {
             let (hook, originals) = (hook.0, held.iter().map(|held| held.entity).collect::<Vec<_>>());
             commands.queue(move |world: &mut World| start_duplicate(world, hook, &originals));

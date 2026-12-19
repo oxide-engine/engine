@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>flow-drain</title>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round">
+    <ellipse cx="32" cy="34" rx="26" ry="13" stroke-width="4" opacity="0.6"/>
+    <path d="M32 34 C40 34 42 28 36 26 C26 23 16 30 20 38 C24 46 44 46 48 36" stroke-width="5"/>
+  </g>
+  <path d="M26 8 L38 8 L38 14 L26 14 Z" fill="#ffffff" opacity="0.8"/>
+</svg>

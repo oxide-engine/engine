@@ -19,6 +19,9 @@ pub mod outputs;
 pub mod profiler;
 pub mod shared_image;
 pub mod splat;
+pub mod spline;
+pub mod zones;
+pub mod water;
 pub mod stage;
 pub mod material;
 pub mod render;
@@ -29,6 +32,7 @@ pub mod ui;
 pub mod vfx;
 pub mod visualization;
 pub mod wave;
+pub mod weather;
 
 /// The editor ⇄ game protocol version: the fingerprint of this crate's
 /// sources, computed at build time ([`fingerprint`]). Never bumped by hand.
@@ -188,12 +192,30 @@ pub struct FieldEdit {
     pub after: serde_json::Value,
 }
 
+/// A change to a component made in the viewport by a handle (a point of a
+/// spline, the radius of a zone), already applied by the game: the editor
+/// records it in its command log so it can be undone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComponentEdit {
+    pub entity: u64,
+    /// Type path of the component.
+    pub component: String,
+    /// What the user did, for the Edit menu ("Move Spline Point").
+    pub label: String,
+    /// The whole component before and after, as the reflection writes it.
+    pub before: serde_json::Value,
+    pub after: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct EditorPoll {
     /// Grows at every selection change made in the viewport.
     pub selection_revision: u64,
     pub selected: Option<u64>,
     pub transform_edits: Vec<TransformEdit>,
+    /// Changes made with the handles of a component since the last time.
+    #[serde(default)]
+    pub component_edits: Vec<ComponentEdit>,
     pub gizmo_mode: GizmoMode,
     pub paused: bool,
     /// Grows when the set of entities changes (spawn, despawn, hierarchy,

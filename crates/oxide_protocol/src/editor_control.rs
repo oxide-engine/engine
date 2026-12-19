@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" }` → PNG of the window.
+    /// "import_dialog" | "preferences" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -230,11 +230,14 @@ pub mod methods {
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "game_view"?, "outline"?, "audio_radii"? }` (bool): what is shown over
-    /// the scene (`icons`: the actor icons; `game_view`: Game View, G;
-    /// `outline`: the selection outline and the highlight under the cursor;
-    /// `audio_radii`: the attenuation radii of every sound, not only of the
-    /// selected ones). Answers with the state; without parameters it only reads it.
+    /// "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
+    /// (bool): what is shown over the scene (`icons`: the actor icons;
+    /// `zones`: a faint outline of every zone; `zone_weights`: the weight of
+    /// the zones painted over the ground, one colour per zone; `game_view`:
+    /// Game View, G; `outline`: the selection outline and the highlight under
+    /// the cursor; `audio_radii`: the attenuation radii of every sound, not
+    /// only of the selected ones). Answers with the state; without parameters
+    /// it only reads it.
     pub const VIEWPORT_SHOW: &str = "viewport.show";
     /// `{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }`: the colour and
     /// width of the selection outline (editor preferences, 1 to 5 logical
@@ -584,8 +587,10 @@ pub mod methods {
     /// CSV (without `path`, in the project's `Saved/Profiling`). Answers with the
     /// path, the frames and the averages.
     pub const PROFILER_CAPTURE: &str = "profiler.capture";
-    /// `{ "mode": "off" | "fps" | "unit" | "gpu" }`: the statistics overlay in the
-    /// viewport (like `stat unit` / `stat gpu`).
+    /// `{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu", "corner"?, "graph_corner"? }`: the
+    /// statistics overlay in the viewport (like `stat unit` / `stat unitgraph` / `stat gpu`). The
+    /// corners are the Editor Preferences `viewport.stats_position` and
+    /// `viewport.stats_graph_position` (`with_values` puts the graph under the values).
     pub const PROFILER_OVERLAY: &str = "profiler.overlay";
     /// `{ "path": <content path> }` opens the editor of an asset (a scene goes into the
     /// level, `force` if there are changes) or `{ "panel": <name> }` makes a
@@ -619,6 +624,105 @@ pub mod methods {
     /// `.deform.noise`); a new one comes from `entity.create kind=gaussian_splat`
     /// or `content.spawn` of a `.ply`/`.spz`.
     pub const SPLAT_LIST: &str = "splat.list";
+    /// `{ "position"?: [x, y, z] }`: what the zones do at a position, by
+    /// default where the viewport camera is (`{ position, zones: [{ entity,
+    /// name, weight, strength, overrides }], fields: [{ field, level, value }] }`).
+    /// A zone comes from `entity.create kind=zone_sphere` or
+    /// `kind=zone_region`; its values change with `entity.set_field` on
+    /// `ZoneSphere` (`path=.radius`, `.falloff.edge`), `ZoneRegion` (`.fade`),
+    /// `Spline` (`.points`, the outline of a region) and `Zone` (`.strength`,
+    /// `.overrides`).
+    pub const ZONE_STATE: &str = "zone.state";
+    /// `{ "entity", "field", "value"? }`: makes a zone override a field of
+    /// the level (one of `catalog` in `zone.state`, as
+    /// `RenderSettings.height_fog.density`), or changes the value it wants: a
+    /// number, `true`/`false`, the name of a choice, `[x, y, z]`, or
+    /// `[r, g, b, a]` linear for a colour. Without `value` the override starts
+    /// from the level's value. With undo; answers `{ edit, overrides }`.
+    pub const ZONE_ADD_OVERRIDE: &str = "zone.add_override";
+    /// `{ "entity", "field" }`: the zone stops overriding the field. With undo.
+    pub const ZONE_REMOVE_OVERRIDE: &str = "zone.remove_override";
+    /// No parameters: the weather of the level now (`docs/weather.md`): preset, values,
+    /// surface state (wetness, puddles, snow and dust cover), the wind with its gust,
+    /// which values the Sky and gameplay pin, season and temperature, recent strikes.
+    pub const WEATHER_STATE: &str = "weather.state";
+    /// `{ "preset"?, "transition"?, "wind_direction"?, "forecast"?, "seed"?,
+    /// "days_per_year"?, "surface"?: "Simulated" | "Manual", "wetness"?, "puddles"?,
+    /// "snow_cover"?, "dust_cover"?, "wet_time"?, … }`: changes the Sky of the level,
+    /// with undo. `preset` takes `rain`, `Light Snow`, `engine://weather/rain` or a
+    /// `.oxweather` of the Content; `forecast` a climate (`temperate`, …) or `""`.
+    pub const WEATHER_SET: &str = "weather.set";
+    /// `{ "field", "value", "direction"?, "gameplay"? }`: pins a weather value
+    /// (`rain`, `wind` in m/s with its direction in degrees, …) whatever the preset
+    /// says. On the Sky with undo, or for gameplay (`"gameplay": true`, not saved).
+    pub const WEATHER_SET_VALUE: &str = "weather.set_value";
+    /// `{ "field", "gameplay"? }`: the preset decides the value again.
+    pub const WEATHER_RELEASE_VALUE: &str = "weather.release_value";
+    /// `{ "preset"?, "transition"? }`: gameplay changes the weather (as a game would:
+    /// not saved in the level); without `preset` the Sky decides again.
+    pub const WEATHER_CHANGE: &str = "weather.change";
+    /// `{ "position"?: [x, y, z] }`: lightning strikes now (near the camera without a position).
+    pub const WEATHER_STRIKE: &str = "weather.strike";
+    /// `{ "hours"? }`: what the Sky's climate has in store (`[{ preset, from, to, season }]`).
+    pub const WEATHER_FORECAST: &str = "weather.forecast";
+    /// `{ "preset"? }`: Preview Weather: shows a preset in the viewport without
+    /// changing the level; without `preset` it turns off.
+    pub const WEATHER_PREVIEW: &str = "weather.preview";
+    /// No parameters: the presets, the engine's first (`[{ path, name, icon, engine }]`).
+    pub const WEATHER_PRESETS: &str = "weather.presets";
+    /// `{ "path" }`: a preset with its values.
+    pub const WEATHER_PRESET_GET: &str = "weather.preset.get";
+    /// `{ "path", "name"?, "icon"?, "cloud_coverage"?, "fog"?, "rain"?, "snow"?,
+    /// "dust"?, "thunder"?, "gusts"?, "wind"?: speed | [x, y], "wind_from_sky"? }`:
+    /// changes a project preset (`.oxweather`).
+    pub const WEATHER_PRESET_SET: &str = "weather.preset.set";
+    /// `{ "path", "from"?, "overwrite"?, …values }`: a new project preset, empty or a
+    /// copy of another (*Copy to Project* of an engine preset).
+    pub const WEATHER_PRESET_NEW: &str = "weather.preset.new";
+    /// `{ "entity" }`: the points of a spline (`{ entity, closed, length,
+    /// points: [{ position, world, mode, tangent, width, roll }], selected }`).
+    /// A spline is the outline of a region zone (`entity.create kind=zone_region`).
+    pub const SPLINE_GET: &str = "spline.get";
+    /// `{ "entity", "change", … }`: one change to a spline, with undo; answers
+    /// `{ edit, state }` (`state` as `spline.get`). The changes:
+    /// `set_point` (`index`, and any of `position`, `world` = the position is
+    /// in the world, `mode` = `Auto` | `Linear` | `Free`, `tangent`, `width`,
+    /// `roll`), `insert_point` (`t` on the curve, `1.5` = halfway between the
+    /// second and the third point, or `position` to add at the end),
+    /// `remove_point` (`index`), `set_closed` (`closed`), `select_point`
+    /// (`index` or nothing: the point the viewport gizmo is on). In the
+    /// viewport: drag a point, Shift+drag up and down, Alt+drag to pull out a
+    /// copy, Ctrl+click on the curve to add a point, Delete to remove the
+    /// selected one.
+    pub const SPLINE_EDIT: &str = "spline.edit";
+    /// `{ "position"?: [x, y, z] }`: the water at a position, by default
+    /// where the viewport camera is (`{ position, water: { entity, name,
+    /// height, normal, velocity, depth, submersion, deterministic } | null }`).
+    /// Water comes from `entity.create kind=ocean | lake | river |
+    /// flow_domain`; its values change with `entity.set_field` on `WaterBody`
+    /// (`.waves.wind_speed`, `.look.clarity`…), `FlowDomain` (`.size`,
+    /// `.cell`, `.edges.front`…), `FlowModifier` (`.rate`, `.radius`) and
+    /// `Buoyancy` (on a dynamic body, to make it float).
+    pub const WATER_QUERY: &str = "water.query";
+    /// No parameters: every water body and Flow domain of the level, with
+    /// waves (significant height, period), mode, cells, memory, time per
+    /// frame and warnings with their fix.
+    pub const WATER_BODIES: &str = "water.bodies";
+    /// No parameters: as `water.bodies`, with the totals (CPU and GPU ms,
+    /// memory) and the frame budget they compare with.
+    pub const WATER_COST: &str = "water.cost";
+    /// `{ "entity", "seconds"?, "reset"? }`: runs a Flow domain in the
+    /// background until its water settles (or for `seconds` of water time);
+    /// `reset` starts from a dry bed captured again from the colliders.
+    /// `water.bodies` shows it settling.
+    pub const FLOW_SIMULATE: &str = "flow.simulate";
+    /// `{ "entity", "path"? }`: saves the domain's water as `.oxflow` in the
+    /// Content (`water/<name>.oxflow` by default) and points the domain at
+    /// it. With undo.
+    pub const FLOW_BAKE: &str = "flow.bake";
+    /// `{ "entity", "mode": "Baked" | "BakedLocal" | "Live" }`: what the
+    /// domain runs. With undo.
+    pub const FLOW_SET_MODE: &str = "flow.set_mode";
     /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: opens the effect document and reports its fields,
@@ -858,6 +962,7 @@ pub mod methods {
     pub const CONTENT_REVEAL: &str = "content.reveal";
     /// `{ "kind", "name", "folder"?, "parent"? }`: creates an asset and opens it.
     /// `parent`: the material of an instance, the character of an animation.
+    /// `kind: "patch"` makes a Live Patch (a `.ox` script with a `patch`).
     pub const CONTENT_CREATE: &str = "content.create";
     /// `{ "path" }`: a copy next to the original.
     pub const CONTENT_DUPLICATE: &str = "content.duplicate";
@@ -987,7 +1092,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1093,7 +1198,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1125,7 +1230,7 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
         (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
@@ -1227,7 +1332,7 @@ pub mod methods {
         (PROFILER_SNAPSHOT, "{}"),
         (PROFILER_HISTORY, r#"{ "since"?: <frame> }"#),
         (PROFILER_CAPTURE, r#"{ "frames": N, "path"?: <file .csv> }"#),
-        (PROFILER_OVERLAY, r#"{ "mode": "off" | "fps" | "unit" | "gpu" }"#),
+        (PROFILER_OVERLAY, r#"{ "mode": "off" | "fps" | "unit" | "unitgraph" | "gpu", "corner"?: "top_left" | "top_right" | "bottom_left" | "bottom_right", "graph_corner"?: <corner> | "with_values" }"#),
         (DOCUMENT_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "panel": <panel name> }"#),
         (DOCUMENT_CLOSE, r#"{ "id": <document id> } | { "path": <content path> } | { "panel": <panel name> }, "save"?: bool, "discard"?: bool"#),
         (DOCUMENT_FOCUS, r#"{ "id": <document id, 0 = scene> } | { "path" } | { "panel" }"#),
@@ -1238,6 +1343,29 @@ pub mod methods {
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
         (SPLAT_LIST, "{}"),
+        (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
+        (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
+        (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
+        (WEATHER_STATE, "{}"),
+        (WEATHER_SET, r#"{ "preset"?: "rain" | "engine://weather/rain" | <content path .oxweather>, "transition"?: s, "wind_direction"?: deg, "forecast"?: "temperate" | <content path .oxclimate> | "", "seed"?: n, "days_per_year"?: n, "surface"?: "Simulated" | "Manual", "wetness"?: 0-1, "puddles"?: 0-1, "snow_cover"?: 0-1, "dust_cover"?: 0-1, "wet_time"?: s, "dry_time"?: s, "snow_time"?: s, "melt_time"?: s }"#),
+        (WEATHER_SET_VALUE, r#"{ "field": "cloud_coverage" | "fog" | "rain" | "snow" | "dust" | "thunder" | "wind" | "gusts", "value": number, "direction"?: deg, "gameplay"?: bool }"#),
+        (WEATHER_RELEASE_VALUE, r#"{ "field": "rain", "gameplay"?: bool }"#),
+        (WEATHER_CHANGE, r#"{ "preset"?: "thunderstorm" | <path>, "transition"?: s }"#),
+        (WEATHER_STRIKE, r#"{ "position"?: [x, y, z] }"#),
+        (WEATHER_FORECAST, r#"{ "hours"?: n }"#),
+        (WEATHER_PREVIEW, r#"{ "preset"?: "blizzard" | <path> }"#),
+        (WEATHER_PRESETS, "{}"),
+        (WEATHER_PRESET_GET, r#"{ "path": "rain" | <content path .oxweather> }"#),
+        (WEATHER_PRESET_SET, r#"{ "path": <content path .oxweather>, "name"?: s, "icon"?: "Rain", "cloud_coverage"?: 0-1, "fog"?: 0-1, "rain"?: 0-1, "snow"?: 0-1, "dust"?: 0-1, "thunder"?: 0-1, "gusts"?: 0-1, "wind"?: m/s | [x, y], "wind_from_sky"?: bool }"#),
+        (WEATHER_PRESET_NEW, r#"{ "path": <content path .oxweather>, "from"?: "rain" | <path>, "overwrite"?: bool, ...values }"#),
+        (SPLINE_GET, r#"{ "entity": <id> }"#),
+        (WATER_QUERY, r#"{ "position"?: [x, y, z] }"#),
+        (WATER_BODIES, "{}"),
+        (WATER_COST, "{}"),
+        (FLOW_SIMULATE, r#"{ "entity": <id>, "seconds"?: n, "reset"?: bool }"#),
+        (FLOW_BAKE, r#"{ "entity": <id>, "path"?: <content path .oxflow> }"#),
+        (FLOW_SET_MODE, r#"{ "entity": <id>, "mode": "Baked" | "BakedLocal" | "Live" }"#),
+        (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),
         (COMMAND_PALETTE, r#"{ "open"?: bool }"#),
@@ -1259,7 +1387,7 @@ pub mod methods {
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
-        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "patch" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <asset or folder>, "name": string }"#),
         (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),

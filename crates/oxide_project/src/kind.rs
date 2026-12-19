@@ -59,6 +59,11 @@ pub enum AssetKind {
     Terrain,
     /// Tarsia gameplay script (`.ox`).
     Script,
+    /// Weather preset (`.oxweather`, RON): one number per weather value
+    /// (`docs/weather.md`). Copied as it is, hot-reloaded by the game.
+    WeatherPreset,
+    /// Climate (`.oxclimate`, RON): the presets of each season, for the forecast.
+    Climate,
 }
 
 /// The files that go with an asset, if its kind has any: the data of a
@@ -91,7 +96,7 @@ impl AssetKind {
         use AssetKind::*;
         matches!(
             self,
-            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate
         )
     }
 
@@ -122,6 +127,8 @@ impl AssetKind {
             "oxanim" => Self::AnimGraph,
             "ox" => Self::Script,
             "oxterrain" => Self::Terrain,
+            "oxweather" => Self::WeatherPreset,
+            "oxclimate" => Self::Climate,
             _ => return None,
         })
     }

@@ -117,8 +117,13 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({ "path": path })))
         })(),
         methods::CONTENT_CREATE => (|| {
-            let kind = kind_param(params)?;
-            let what = NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?;
+            // A Live Patch is a script too (`.ox`), with a `patch` inside: `kind=patch`.
+            let what = if params.get("kind").and_then(Value::as_str) == Some("patch") {
+                NewAsset::Patch
+            } else {
+                let kind = kind_param(params)?;
+                NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?
+            };
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
             if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
                 anyhow::bail!("the folder `{folder}` does not exist");
@@ -794,11 +799,13 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// The capture: an editor window, the Project Browser, the Import dialog or the Editor Preferences.
+/// The capture: an editor window, the Project Browser, the Import dialog, the Editor Preferences or the splash.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
         crate::import_dialog::hwnd(cx).context("no Import dialog is open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("splash") {
+        crate::splash::hwnd(cx).context("the splash screen is not showing (it shows while a project opens)")?
     } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
         crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {

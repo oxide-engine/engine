@@ -246,6 +246,17 @@ choice!(
 );
 
 choice!(
+    /// What the Collision module bounces particles off.
+    CollisionSource {
+        /// The depth the camera sees: only what is on screen.
+        Camera => "What the Camera Sees",
+        /// The depth seen from where the rain comes (the weather's precipitation
+        /// map around the camera): roofs and the ground, also behind the camera.
+        Above => "From Above",
+    } default Camera
+);
+
+choice!(
     /// Which way the Velocity module throws a new particle.
     VelocityMode {
         /// Around `direction`, opened by `spread`.
@@ -455,6 +466,34 @@ module!(
         radius: f32 = 0.02; "Radius", "m", number((0., 1.), 2.), Some(0.), None, "How far from the surface a particle stops";
         thickness: f32 = 0.5; "Thickness", "m", number((0.01, 5.), 2.), Some(0.01), None, "How thick surfaces are: particles farther behind them pass";
         kill: bool = false; "Die on Hit", "", Widget::Toggle, None, None, "Particles disappear when they hit something";
+        source: CollisionSource = CollisionSource::Camera; "Collide With", "", Widget::Choice(CollisionSource::CHOICES), None, None, "What the camera sees, or what is seen from above (roofs and ground around the camera, also behind it: rain and snow)";
+    }
+);
+
+module!(
+    /// Particles live in a box that follows the camera and wraps: one that leaves a
+    /// side comes back in from the opposite one, so moving never empties the box.
+    CameraBox {
+        size: [f32; 3] = [40.0, 40.0, 25.0]; "Box Size", "m", Widget::Vector, Some(0.1), None, "Length, width and height of the box around the camera (X, Y and Z)";
+        offset: [f32; 3] = [0.0, 0.0, 6.0]; "Offset", "m", Widget::Vector, None, None, "Where the centre of the box is, from the camera. Up is Z";
+        wrap: bool = true; "Wrap", "", Widget::Toggle, None, None, "A particle that leaves the box comes back in from the opposite side";
+    }
+);
+
+module!(
+    /// Particles are born on the ground and on the roofs around the camera, where
+    /// rain and snow land (the weather's precipitation map).
+    GroundSurface {
+        radius: f32 = 15.0; "Radius", "m", number((0., 60.), 2.), Some(0.), None, "How far from the camera particles are born";
+        offset: f32 = 0.02; "Offset", "m", number((0., 1.), 2.), None, None, "Height above the surface";
+    }
+);
+
+module!(
+    /// The wind of the weather pushes particles (with its gusts).
+    Wind {
+        strength: f32 = 1.0; "Strength", "×", number((0., 4.), 1.), Some(0.), None, "1: the particles take the weather's wind. 0: no wind";
+        response: f32 = 2.0; "Response", "1/s", number((0., 10.), 2.), Some(0.), None, "How fast particles take the speed of the wind: heavy drops fast, snow and dust slower";
     }
 );
 
@@ -600,7 +639,10 @@ modules! {
     Attractor => ("attractor", Update, "Attractor", "fx-attractor", "Pulls particles towards a point, or pushes them away"),
     Vortex => ("vortex", Update, "Vortex", "fx-vortex", "Makes particles turn around an axis"),
     VectorField => ("vector_field", Update, "Vector Field", "fx-vector-field", "Moves particles with a 3D grid of vectors (.fga)"),
-    Collision => ("collision", Update, "Collision", "fx-collision", "Particles bounce off what the camera sees"),
+    Collision => ("collision", Update, "Collision", "fx-collision", "Particles bounce off what the camera sees, or off the ground and the roofs seen from above"),
+    CameraBox => ("camera_box", Spawn, "Camera Box", "fx-camera-box", "Particles live in a box around the camera and wrap at its sides: rain, snow, dust"),
+    GroundSurface => ("ground_surface", Spawn, "Ground Surface", "fx-ground-surface", "Particles are born where rain and snow land: splashes"),
+    Wind => ("wind", Update, "Wind", "fx-wind", "The weather's wind pushes particles"),
     ColorOverLife => ("color", Render, "Color over Life", "fx-color", "Color and opacity along the life of a particle"),
     SizeOverLife => ("size", Render, "Size over Life", "fx-size", "Size along the life of a particle"),
     Sprite => ("sprite", Render, "Sprite", "fx-sprite", "Draws each particle as a picture facing the camera"),

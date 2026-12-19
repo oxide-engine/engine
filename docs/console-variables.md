@@ -313,13 +313,14 @@ line. The game runs the whole line with `run_console_line`: a command,
 | `help <name>` | the help of a command or a variable |
 | `stat fps` | FPS and frame time at the top right in the game |
 | `stat unit` | frame, game CPU, render CPU and GPU (if the GPU has timestamp queries) |
+| `stat unitgraph` | the same times as `stat unit` with a graph of the last seconds, in real time |
 | `stat gpu` | the most expensive GPU passes |
 | `stat none` | removes the statistics |
 | `screenshot [file]` | saves an image of the game in the project's `Saved/Screenshots` (without a name: `screenshot-YYYY-MM-DD-hhmmss.png`, UTC time) |
 | `cvars [prefix]` | text list of the variables |
 | `quit` | closes a game started on its own; in the editor it answers that you must stop Play or close the editor |
 
-`stat unit` and `stat gpu` read the profiler: in the editor it is always on, a
+`stat unit`, `stat unitgraph` and `stat gpu` read the profiler: in the editor it is always on, a
 game started on its own turns it on with `--oxide-profiler`. `stat fps` does not
 need it. A packaged game saves screenshots in its user data
 folder (`%LOCALAPPDATA%\<title>\Saved\Screenshots`).

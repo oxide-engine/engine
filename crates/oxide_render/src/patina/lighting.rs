@@ -122,12 +122,11 @@ fn gather_lights(
     mut out: ResMut<PatinaLights>,
     ambient: Res<GlobalAmbientLight>,
     cameras: Query<(&Camera, Option<&Exposure>), With<Patina>>,
-    settings: Query<(Entity, &crate::settings::RenderSettings), Without<Camera>>,
     directional: Query<(&DirectionalLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     point: Query<(&PointLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     spot: Query<(&SpotLight, &GlobalTransform, &InheritedVisibility, Option<&RenderLayers>)>,
     scalability: Option<Res<crate::scalability::RenderScalability>>,
-    layer: Option<Res<crate::sky::SkyLayer>>,
+    level: Option<Res<crate::resolved::LevelRenderSettings>>,
 ) {
     if cameras.is_empty() {
         return;
@@ -135,13 +134,9 @@ fn gather_lights(
     // The lights of the asset previews are on their own layer: they are not scene.
     let outside = |layers: Option<&RenderLayers>| layers.is_some_and(|layers| !layers.intersects(&RenderLayers::default()));
     let mut lights = Vec::new();
-    let global = settings.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    // With the level sky the clouds are those of its weather.
-    let global = match layer.as_deref() {
-        Some(layer) => crate::sky::layered(global, layer),
-        None => global.map(std::borrow::Cow::Borrowed),
-    };
-    let clouds = sun_cloud_factor(global.as_deref(), scalability.as_deref());
+    // The level's settings: with the level sky the clouds are those of its weather.
+    let level = level.as_deref().and_then(|level| level.0.as_ref());
+    let clouds = sun_cloud_factor(level, scalability.as_deref());
     for (light, transform, visible, layers) in &directional {
         if !visible.get() || outside(layers) {
             continue;

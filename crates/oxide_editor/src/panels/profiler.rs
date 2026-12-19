@@ -374,7 +374,7 @@ impl Render for ProfilerPanel {
         }
         toolbar = toolbar.child(div().w(px(8.))).child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Viewport stats")));
         let overlay = snapshot.as_ref().map(|s| s.overlay).unwrap_or_default();
-        for (mode, label) in [(OverlayMode::Off, tr("Off")), (OverlayMode::Unit, tr("Unit")), (OverlayMode::Gpu, tr("GPU"))] {
+        for (mode, label) in [(OverlayMode::Off, tr("Off")), (OverlayMode::Unit, tr("Unit")), (OverlayMode::UnitGraph, tr("Unit Graph")), (OverlayMode::Gpu, tr("GPU"))] {
             toolbar = toolbar.child(ui::tool_button(
                 SharedString::from(format!("profiler-overlay-{}", mode.key())),
                 label,
