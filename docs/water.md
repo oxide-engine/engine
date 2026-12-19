@@ -102,10 +102,63 @@ Differences from the design below, to close in later phases:
 - The query's `deterministic` flag is false where the wakes of floating bodies touch the
   water (they come from physics).
 - The editor's camera does not get a wet lens (it still sees under water).
-- Not done yet: spray on steep fronts of the open sea (breaking crests), chained domains, the river spline proposing its domain, *Show ›
-  Water Cost*, the editor warning when gameplay
-  reads water that is not deterministic, the Flow solver on the GPU, caustics seen from
-  under the water (the underwater pass does not draw them yet).
+- What the design asks for and is not done yet is listed in *What is left*, below.
+
+## What is left
+
+Checked against this document and the Showcase levels on 2026-12-19. The design
+sections below describe the finished system; these are the parts of it that do not run
+yet.
+
+**Flow**
+
+- **The solver on the GPU.** It runs on the CPU, on every thread. Until it moves, a
+  large Live domain costs CPU time, and its cost read-outs are CPU time.
+- **Chained domains.** A border *joined to the next domain* does not exist: today a
+  domain joins only the Surface water around it.
+- **The river spline proposing its domain.** The domain is still placed and sized by
+  hand; the spline should offer a domain along its path.
+- **Live domains turning into Baked + local beyond a distance** (see *Scalability*).
+
+**The editor and the cost**
+
+- ***Show › Water Cost***: the viewport mode that colours every domain of the level by
+  its cost. The Water panel and the cost in Details exist.
+- **The warning when gameplay reads water that is not deterministic** (a trigger, a
+  Tarsia script). The query's `deterministic` flag is there; nothing reads it to warn.
+
+**Multiplayer** (phase 6)
+
+- The rules are written (see *Multiplayer*), but the authority does not send its coarse
+  state of Live domains (level per region) to correct the clients.
+
+**Looks**
+
+- **Spray from breaking crests on the open sea**, on steep fronts. It needs particles
+  emitted on the GPU from the cascades. Today spray comes only from bows and from the
+  falls of Flow domains.
+- **Caustics seen from under the water**: the underwater pass does not draw them.
+- **The editor's camera** gets no wet lens and still sees under water.
+
+**Showcase, River level**
+
+The level has a river into one Baked + local domain, with a weir and a boulder. The
+design in *Showcase* also asks for:
+
+- a real terrain, the river running down it into a lake;
+- floating props in the Baked + local stretch;
+- a dam that breaks into a Live domain: the Baked → Live switch while the game runs.
+
+**Order proposed**
+
+1. *Show › Water Cost* and the non-deterministic water warning: small, and they close
+   the editor's side of the cost.
+2. The full River level: terrain, lake, floating props, the dam.
+3. Chained domains and the spline proposing its domain.
+4. The Flow solver on the GPU, the longest piece.
+5. Spray from breaking crests, caustics from under the water.
+
+## Design
 
 Water in OxideEngine is **two systems that work together**, not one system with a
 checkbox:
