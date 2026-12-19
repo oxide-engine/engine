@@ -315,15 +315,18 @@ pub enum ShowItem {
     SelectionOutline,
     /// The attenuation radii of every sound, not only of the selected ones.
     AudioRadii,
+    /// Every Flow domain coloured by its simulation cost.
+    WaterCost,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 11] = [
+    pub const ALL: [ShowItem; 12] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
         Self::SelectionOutline,
         Self::AudioRadii,
+        Self::WaterCost,
         Self::Colliders,
         Self::Navmesh,
         Self::Skeletons,
@@ -345,6 +348,7 @@ impl ShowItem {
             Self::GameView => "game_view",
             Self::SelectionOutline => "outline",
             Self::AudioRadii => "audio_radii",
+            Self::WaterCost => "water_cost",
         }
     }
 
@@ -361,6 +365,7 @@ impl ShowItem {
             Self::GameView => "Game View",
             Self::SelectionOutline => "Selection Outline",
             Self::AudioRadii => "Sound Attenuation",
+            Self::WaterCost => "Water Cost",
         }
     }
 
@@ -372,6 +377,7 @@ impl ShowItem {
             Self::Icons => "The icons of lights, cameras, sounds and the other actors without a mesh",
             Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
             Self::AudioRadii => "The attenuation radii of every sound emitter; the selected ones always show theirs",
+            Self::WaterCost => "Colours every Flow water domain by its cost (green cheap, yellow moderate, red heavy)",
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
@@ -389,6 +395,7 @@ impl ShowItem {
             Self::Icons => "light-point",
             Self::SelectionOutline => "show-outline",
             Self::AudioRadii => "show-audio-radii",
+            Self::WaterCost => "water-ocean",
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
@@ -2057,6 +2064,7 @@ impl Session {
             zone_weights: self.shows(ShowItem::ZoneWeights),
             outline: self.shows(ShowItem::SelectionOutline),
             audio_radii: self.shows(ShowItem::AudioRadii),
+            water_cost: self.shows(ShowItem::WaterCost),
             selection: self.selection_style,
         }
     }

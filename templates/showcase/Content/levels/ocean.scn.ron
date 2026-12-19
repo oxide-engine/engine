@@ -1,6 +1,54 @@
 (
   resources: {},
   entities: {
+    4294965144: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shore Rock A",
+        "bevy_transform::components::transform::Transform": (
+          translation: (67.5, -6.0, -0.35),
+          rotation: (0.08, -0.12, 0.42, 0.896),
+          scale: (2.6, 1.9, 1.3),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 1.0,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.34,
+          green: 0.33,
+          blue: 0.31,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
+    4294965143: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Shore Rock B",
+        "bevy_transform::components::transform::Transform": (
+          translation: (64.0, 14.0, -0.55),
+          rotation: (-0.1, 0.05, 0.25, 0.962),
+          scale: (3.2, 2.4, 1.6),
+        ),
+        "oxide_physics::components::Collider": Sphere(
+          radius: 1.0,
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.32,
+          green: 0.31,
+          blue: 0.29,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 1.0,
+        ),
+      },
+    ),
     4294965145: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
@@ -133,6 +181,9 @@
           angular_drag: 1.0,
           mode: Hull,
           hull_drag: 0.6,
+        ),
+        "oxide_water::body::WaterExclusion": (
+          size: (4.1, 1.4, 0.65),
         ),
         "{{name}}::boat::Boat": (
           thrust: 6000.0,

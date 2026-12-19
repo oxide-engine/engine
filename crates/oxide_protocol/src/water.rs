@@ -21,6 +21,8 @@ pub mod methods {
     pub const BAKE: &str = "oxide.flow.bake";
     /// [`super::SetModeParams`]. Answers with [`super::ModeResult`].
     pub const SET_MODE: &str = "oxide.flow.set_mode";
+    /// [`super::ProposeDomainParams`]. Spawns a Flow domain covering a river spline.
+    pub const PROPOSE_DOMAIN: &str = "oxide.flow.propose_domain";
 }
 
 /// Type paths of the components (BRP and scenes).
@@ -178,6 +180,20 @@ pub struct ModeResult {
     pub domain: FlowDomainRow,
     /// The change of the domain's mode, for the editor's history.
     pub edit: Option<crate::ComponentEdit>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposeDomainParams {
+    /// Entity id of a river `WaterBody` (with a `Spline`).
+    pub entity: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposeDomainResult {
+    pub entity: u64,
+    pub name: String,
+    pub size: [f32; 2],
+    pub cell: f32,
 }
 
 /// The names of the modes of a domain, in the order the editor shows them.

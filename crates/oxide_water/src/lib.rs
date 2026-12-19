@@ -24,7 +24,7 @@ pub mod wakes;
 
 use bevy::prelude::*;
 
-pub use body::{GerstnerWave, LevelWind, WaterBody, WaterLook, WaterShape, Waves, WaveQuality, WindSource};
+pub use body::{GerstnerWave, LevelWind, WaterBody, WaterExclusion, WaterLook, WaterShape, Waves, WaveQuality, WindSource};
 pub use buoyancy::{Buoyancy, BuoyancyHull, BuoyancyMode, Pontoon};
 pub use camera::CameraWater;
 pub use flow::{FlowDomain, FlowEdge, FlowMode, FlowModifier, FlowModifierKind};
@@ -78,6 +78,7 @@ pub struct OxideWaterPlugin;
 impl Plugin for OxideWaterPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<WaterBody>()
+            .register_type::<WaterExclusion>()
             .register_type::<Buoyancy>()
             .register_type::<FlowDomain>()
             .register_type::<FlowModifier>()
@@ -91,7 +92,15 @@ impl Plugin for OxideWaterPlugin {
             .add_systems(First, tick_clock)
             .add_systems(
                 Update,
-                (body::update_waves, flow::run_domains, buoyancy::build_hulls, (wakes::step_wakes, wakes::gather_wakes, spray::spray).chain(), spray::fall_spray.after(flow::run_domains)).in_set(WaterSystems::Simulate),
+                (
+                    body::update_waves,
+                    flow::run_domains,
+                    buoyancy::build_hulls,
+                    (wakes::step_wakes, wakes::gather_wakes, spray::spray).chain(),
+                    spray::fall_spray.after(flow::run_domains),
+                    spray::crest_spray.after(body::update_waves),
+                )
+                    .in_set(WaterSystems::Simulate),
             )
             .add_systems(PostUpdate, camera::update_cameras.after(bevy::transform::TransformSystems::Propagate))
             .add_systems(

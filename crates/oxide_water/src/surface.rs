@@ -56,25 +56,73 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(PostUpdate, sync_water_scene.after(oxide_render::water::scene::follow_main_view));
 }
 
-/// Keeps every water material's `scene_view`, `previous_clip`, scene textures
-/// and weather rain intensity in sync with the current frame's main camera
-/// (after `follow_main_view` runs in `PostUpdate`), so moving with WASD or
-/// steering a boat never lags `scene_ready()` behind by a frame.
+/// Keeps every water material's `scene_view`, `previous_clip`, scene textures,
+/// weather rain intensity, and the deferred shoreline wetness band in sync
+/// with the current frame's main camera (after `follow_main_view` runs in
+/// `PostUpdate`), so moving with WASD or steering a boat never lags
+/// `scene_ready()` behind by a frame.
 fn sync_water_scene(
     scene: Res<WaterScene>,
     weather: Option<Res<oxide_render::weather::LevelWeather>>,
+    mut wetness: Option<ResMut<oxide_render::weather::WaterWetness>>,
+    bodies: Query<(&WaterBody, &GlobalTransform, Option<&BodyShape>)>,
+    exclusions: Query<(&crate::body::WaterExclusion, &GlobalTransform, &InheritedVisibility)>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
     let rain = weather.filter(|w| w.active).map_or(0.0, |w| w.values.rain.clamp(0.0, 1.0));
     let view = scene.view();
+    // Gather the up to MAX_EXCLUSIONS nearest active exclusion boxes.
+    let mut boxes: Vec<(f32, Vec4, Vec4)> = exclusions
+        .iter()
+        .filter(|(ex, _, vis)| vis.get() && ex.size.min_element() > 0.0)
+        .map(|(ex, at, _)| {
+            let (scale, rot, pos) = at.to_scale_rotation_translation();
+            let half = (ex.size * scale.abs()) * 0.5;
+            let ahead = oxide_axes::front(rot);
+            let yaw = ahead.y.atan2(ahead.x);
+            let (sin_y, cos_y) = yaw.sin_cos();
+            let dist = pos.distance_squared(scene.eye);
+            (dist, Vec4::new(pos.x, pos.y, pos.z, half.x), Vec4::new(cos_y, sin_y, half.y, half.z))
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut ex_pos = [Vec4::ZERO; water::MAX_EXCLUSIONS];
+    let mut ex_rot = [Vec4::ZERO; water::MAX_EXCLUSIONS];
+    for (i, (_, p, r)) in boxes.into_iter().take(water::MAX_EXCLUSIONS).enumerate() {
+        ex_pos[i] = p;
+        ex_rot[i] = r;
+    }
     for (_, material) in materials.iter_mut() {
         let ext = &mut material.extension;
         ext.params.scene_view = view;
         ext.params.previous_clip = scene.previous_clip_from_world;
         ext.params.caustics.z = rain;
+        ext.params.exclusion_pos = ex_pos;
+        ext.params.exclusion_rot = ex_rot;
         ext.scene = scene.image.clone();
         ext.scene_depth = scene.depth.clone();
         ext.reflection = scene.reflection.clone();
+    }
+    if let Some(wetness) = wetness.as_deref_mut() {
+        let mut next = oxide_render::weather::WaterWetness::default();
+        if let Some((_, at, _)) = bodies.iter().find(|(b, ..)| b.shape == WaterShape::Ocean) {
+            next = oxide_render::weather::WaterWetness { slope: Vec2::ZERO, level: at.translation().z, band: 0.45 };
+        } else if let Some((_, at, _)) = bodies.iter().find(|(b, ..)| b.shape == WaterShape::Lake) {
+            next = oxide_render::weather::WaterWetness { slope: Vec2::ZERO, level: at.translation().z, band: 0.30 };
+        } else if let Some((_, _, Some(BodyShape::River(river)))) = bodies.iter().find(|(b, ..)| b.shape == WaterShape::River)
+            && river.samples.len() >= 2
+        {
+            let first = river.samples.first().unwrap();
+            let last = river.samples.last().unwrap();
+            let delta = last.at - first.at;
+            let len_sq = delta.length_squared();
+            let slope = if len_sq > 1.0 { delta * ((last.level - first.level) / len_sq) } else { Vec2::ZERO };
+            let level = first.level - first.at.dot(slope);
+            next = oxide_render::weather::WaterWetness { slope, level, band: 0.32 };
+        }
+        if *wetness != next {
+            *wetness = next;
+        }
     }
 }
 

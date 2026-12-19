@@ -59,6 +59,8 @@ struct WaterUniform {
     scene_view: vec4<f32>,
     caustics: vec4<f32>,
     previous_clip: mat4x4<f32>,
+    exclusion_pos: array<vec4<f32>, 4>,
+    exclusion_rot: array<vec4<f32>, 4>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterUniform;
@@ -257,20 +259,26 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// Multi-scale organic foam lace, 0–1: fine bubble webs stretched along `dir`
-// (wind on open water, current on rivers/Flow), broken up with multi-octave
-// value noise so it never reads as coarse geometric Voronoi cells.
+// Multi-scale domain-warped organic foam lace, 0–1: fine swirling bubble webs
+// stretched along `dir` (wind on open water, current on rivers/Flow), warped
+// and broken up with multi-octave value noise so it never reads as geometric
+// Worley cells even up close.
 fn foam_pattern(rest: vec2<f32>, dir: vec2<f32>, t: f32) -> f32 {
     let perp = vec2<f32>(-dir.y, dir.x);
-    let q = vec2<f32>(dot(rest, dir) * 0.45, dot(rest, perp)) / 0.65;
+    let warp = vec2<f32>(
+        value_noise(rest * 1.15 + vec2<f32>(t * 0.12, -t * 0.08)) - 0.5,
+        value_noise(rest * 1.15 + vec2<f32>(5.2 - t * 0.09, 1.3 + t * 0.11)) - 0.5,
+    );
+    let warped = rest + warp * 0.65;
+    let q = vec2<f32>(dot(warped, dir) * 0.45, dot(warped, perp)) / 0.58;
     let medium = worley(q, t);
-    let fine = worley(q * 2.6 + vec2<f32>(13.1, 7.7), t * 1.4);
-    let med_lace = saturate((medium.y - medium.x) * 3.2);
-    let fine_lace = saturate((fine.y - fine.x) * 3.4);
-    let fbm = value_noise(rest * 1.4 + vec2<f32>(t * 0.15, -t * 0.1)) * 0.55
-        + value_noise(rest * 3.8 - vec2<f32>(t * 0.25, t * 0.2)) * 0.30
-        + value_noise(rest * 8.5 + vec2<f32>(4.2, 9.1)) * 0.15;
-    return saturate(1.0 - 0.48 * med_lace - 0.30 * fine_lace + 0.38 * (fbm - 0.5) + 0.08);
+    let fine = worley(q * 2.5 + vec2<f32>(13.1, 7.7), t * 1.4);
+    let med_lace = saturate((medium.y - medium.x) * 3.0);
+    let fine_lace = saturate((fine.y - fine.x) * 3.2);
+    let fbm = value_noise(warped * 1.6 + vec2<f32>(t * 0.15, -t * 0.1)) * 0.50
+        + value_noise(warped * 4.2 - vec2<f32>(t * 0.25, t * 0.2)) * 0.32
+        + value_noise(warped * 9.5 + vec2<f32>(4.2, 9.1)) * 0.18;
+    return saturate(1.0 - 0.44 * med_lace - 0.28 * fine_lace + 0.42 * (fbm - 0.5) + 0.08);
 }
 
 // Foam pattern carried along the current in two cross-faded phases when the
@@ -738,6 +746,28 @@ fn screen_reflection(world: vec3<f32>, R: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(0.0);
 }
 
+// Whether `world` lies inside an oriented water-exclusion box (open boat hull,
+// dry underwater room).
+fn is_excluded(world: vec3<f32>) -> bool {
+    for (var i = 0u; i < 4u; i++) {
+        let pos = water.exclusion_pos[i];
+        if pos.w <= 0.0 {
+            break;
+        }
+        let rot = water.exclusion_rot[i];
+        let d = world - pos.xyz;
+        if abs(d.z) > rot.w {
+            continue;
+        }
+        let lx = d.x * rot.x + d.y * rot.y;
+        let ly = -d.x * rot.y + d.y * rot.x;
+        if abs(lx) < pos.w && abs(ly) < rot.z {
+            return true;
+        }
+    }
+    return false;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     let world = in.world_position.xyz;
@@ -746,6 +776,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // `front_facing`: the cameras mirror the picture (docs/axes.md).
     let geometric = cross(dpdx(world), dpdy(world));
     let up = select(-geometric, geometric, geometric.z >= 0.0);
+    if is_excluded(world) {
+        discard;
+    }
 @if(VERTEX_UVS_A)
     let rest = in.uv;
 @if(!VERTEX_UVS_A)

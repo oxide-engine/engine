@@ -98,6 +98,7 @@ impl Plugin for OxidePhysicsPlugin {
                 (rp::PhysicsSet::SyncBackend, rp::PhysicsSet::StepSimulation, rp::PhysicsSet::Writeback)
                     .in_set(PhysicsSystems),
             )
+            .add_systems(FixedUpdate, prune_stale_mass_events.before(rp::PhysicsSet::Writeback).in_set(PhysicsSystems))
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
             .add_plugins((components::plugin, character::plugin, forces::plugin))
@@ -110,6 +111,7 @@ impl Plugin for OxidePhysicsPlugin {
                     collision_only,
                     rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::SyncBackend),
                     rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::StepSimulation),
+                    prune_stale_mass_events,
                     full_simulation,
                 )
                     .chain()
@@ -179,6 +181,19 @@ fn virtual_time_paused(time: Res<Time<Virtual>>) -> bool {
 fn collision_only(mut configs: Query<&mut rp::RapierConfiguration>) {
     for mut config in &mut configs {
         config.simulation_mode = rp::SimulationMode::CollisionOnly;
+    }
+}
+
+/// Drops `MassModifiedEvent`s for entities that were despawned (e.g. during a
+/// level switch while paused) so `bevy_rapier3d`'s `writeback_mass_properties`
+/// never panics looking up a missing `RapierContextEntityLink`.
+fn prune_stale_mass_events(
+    links: Query<&rp::RapierContextEntityLink>,
+    mut events: ResMut<Messages<rp::MassModifiedEvent>>,
+) {
+    let alive: Vec<rp::MassModifiedEvent> = events.drain().filter(|e| links.contains(e.0)).collect();
+    for event in alive {
+        events.write(event);
     }
 }
 

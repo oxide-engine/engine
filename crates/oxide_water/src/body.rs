@@ -24,6 +24,23 @@ use std::f32::consts::TAU;
 
 use crate::WaterClock;
 
+/// A volume that keeps water out: open boat hulls, submarines, dry underwater
+/// rooms (`docs/water.md`, *Shared data* paint inputs).
+#[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Component, Default)]
+#[require(Transform, Visibility)]
+pub struct WaterExclusion {
+    /// Full width, length and height of the dry box in local metres (X forward,
+    /// Y right, Z up).
+    pub size: Vec3,
+}
+
+impl Default for WaterExclusion {
+    fn default() -> Self {
+        Self { size: Vec3::new(4.0, 1.6, 1.0) }
+    }
+}
+
 /// A body of water.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]

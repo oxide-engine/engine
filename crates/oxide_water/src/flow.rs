@@ -21,7 +21,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_physics::{PhysicsQuery, QueryFilter};
 use oxide_remote::EditorOnly;
@@ -102,9 +102,19 @@ impl FlowDomain {
         let b = |e: FlowEdge| match e {
             FlowEdge::Closed => Border::Closed,
             FlowEdge::Open => Border::Open,
-            FlowEdge::Surface => Border::Joined,
+            FlowEdge::Surface | FlowEdge::Domain => Border::Joined,
         };
         [b(self.edges.back), b(self.edges.front), b(self.edges.left), b(self.edges.right)]
+    }
+
+    /// Packed 2-bit border flags for [`oxide_render::water::GpuFlow`].
+    pub fn packed_borders(&self) -> u32 {
+        let code = |e: FlowEdge| match e {
+            FlowEdge::Closed => 0u32,
+            FlowEdge::Open => 1u32,
+            FlowEdge::Surface | FlowEdge::Domain => 2u32,
+        };
+        code(self.edges.back) | (code(self.edges.front) << 2) | (code(self.edges.left) << 4) | (code(self.edges.right) << 6)
     }
 
     /// The world position of cell (0, 0)'s centre.
@@ -179,6 +189,45 @@ pub enum FlowEdge {
     /// that water sets the level and the current along the edge, water
     /// crosses both ways, and waves leaving fade instead of bouncing back.
     Surface,
+    /// Chained to an adjacent [`FlowDomain`]: level and velocity cross both
+    /// ways seamlessly between neighbouring domains (falls back to Surface
+    /// water where no neighbour domain covers the cell).
+    Domain,
+}
+
+/// Minimum cell count at which a Live domain automatically switches from the
+/// CPU solver to the GPU compute solver ([`oxide_render::water::GpuFlow`]).
+pub const GPU_FLOW_CELLS: usize = 32_768;
+
+/// Proposes a [`FlowDomain`] and world centre covering a river spline path
+/// (`docs/water.md`, *Rivers from a path*).
+pub fn propose_domain_for_river(river: &crate::surface::RiverPath, look: &WaterLook, waves: &Waves) -> Option<(Vec3, FlowDomain)> {
+    if river.samples.len() < 2 {
+        return None;
+    }
+    let mut min = Vec2::splat(f32::MAX);
+    let mut max = Vec2::splat(f32::MIN);
+    let mut z_sum = 0.0f32;
+    for s in &river.samples {
+        let pad = Vec2::splat(s.half_width + 2.0);
+        min = min.min(s.at - pad);
+        max = max.max(s.at + pad);
+        z_sum += s.level;
+    }
+    let center_xy = (min + max) * 0.5;
+    let size = (max - min).max(Vec2::splat(4.0));
+    let cell = if size.x * size.y > 4000.0 { 0.5 } else { 0.25 };
+    let z = z_sum / river.samples.len() as f32;
+    let domain = FlowDomain {
+        size,
+        cell,
+        mode: FlowMode::Live,
+        edges: FlowEdges { back: FlowEdge::Surface, front: FlowEdge::Open, left: FlowEdge::Closed, right: FlowEdge::Closed },
+        look: look.clone(),
+        ripples: waves.clone(),
+        ..default()
+    };
+    Some((center_xy.extend(z), domain))
 }
 
 /// The Surface water beyond each joined edge of a domain, measured each
@@ -186,54 +235,81 @@ pub enum FlowEdge {
 #[derive(Component, Clone, Debug, Default, PartialEq)]
 pub struct FlowEdgeWater(pub EdgeWater);
 
-/// Measures the Surface water just beyond the joined edges of each domain,
-/// one sample per edge cell.
+/// Measures the Surface water or chained neighbour FlowDomain just beyond
+/// each joined edge of a domain, one sample per edge cell.
 pub(crate) fn gather_edges(
     mut commands: Commands,
     mut domains: Query<(Entity, &FlowDomain, &GlobalTransform, &FlowRuntime, Option<&mut FlowEdgeWater>)>,
     water: crate::query::WaterQuery,
 ) {
-    for (entity, domain, at, runtime, edges) in &mut domains {
-        let borders = domain.borders();
+    // Snapshot needed domain info first so chained domains can sample each other.
+    let snapshots: Vec<(Entity, [FlowEdge; 4], Vec2, f32, usize, usize, f32)> = domains
+        .iter()
+        .map(|(e, d, at, r, _)| {
+            (
+                e,
+                [d.edges.back, d.edges.front, d.edges.left, d.edges.right],
+                r.state.origin,
+                r.state.cell,
+                r.state.width,
+                r.state.height,
+                at.translation().z,
+            )
+        })
+        .collect();
+
+    let mut computed: Vec<(Entity, EdgeWater)> = Vec::with_capacity(snapshots.len());
+    for &(entity, raw_edges, origin, cell, w, h, z) in &snapshots {
         let mut next: EdgeWater = Default::default();
-        if borders.contains(&Border::Joined) {
-            let state = &runtime.state;
-            let (w, h, cell) = (state.width, state.height, state.cell);
-            let z = at.translation().z;
+        if raw_edges.iter().any(|e| matches!(e, FlowEdge::Surface | FlowEdge::Domain)) {
             for side in 0..4 {
-                if borders[side] != Border::Joined {
+                let edge_kind = raw_edges[side];
+                if !matches!(edge_kind, FlowEdge::Surface | FlowEdge::Domain) {
                     continue;
                 }
                 let count = if side < 2 { h } else { w };
                 next[side] = (0..count)
                     .map(|j| {
-                        // Half a cell beyond the edge cell.
                         let cell_at = match side {
                             0 => Vec2::new(-1.0, j as f32),
                             1 => Vec2::new(w as f32, j as f32),
                             2 => Vec2::new(j as f32, -1.0),
                             _ => Vec2::new(j as f32, h as f32),
                         };
-                        let point = state.origin + cell_at * cell;
+                        let point = origin + cell_at * cell;
+                        if edge_kind == FlowEdge::Domain {
+                            for (other_e, _, _, other_rt, _) in &domains {
+                                if other_e != entity
+                                    && let Some(sample) = other_rt.sample(point)
+                                {
+                                    return EdgeSample { level: sample.height, velocity: sample.velocity.truncate() };
+                                }
+                            }
+                        }
                         match water.surface_at(point.extend(z)) {
                             Some(hit) => EdgeSample { level: hit.sample.height, velocity: hit.sample.velocity.truncate() },
-                            // No water beyond: a wall there.
                             None => EdgeSample { level: f32::NAN, velocity: Vec2::ZERO },
                         }
                     })
                     .collect();
             }
         }
-        match edges {
-            Some(mut edges) => {
-                if edges.0 != next {
-                    edges.0 = next;
+        computed.push((entity, next));
+    }
+
+    for (entity, next) in computed {
+        if let Ok((_, _, _, _, edges)) = domains.get_mut(entity) {
+            match edges {
+                Some(mut edges) => {
+                    if edges.0 != next {
+                        edges.0 = next;
+                    }
                 }
+                None if next.iter().any(|s| !s.is_empty()) => {
+                    commands.entity(entity).try_insert(FlowEdgeWater(next));
+                }
+                None => {}
             }
-            None if next.iter().any(|s| !s.is_empty()) => {
-                commands.entity(entity).try_insert(FlowEdgeWater(next));
-            }
-            None => {}
         }
     }
 }
@@ -306,6 +382,8 @@ pub struct FlowRuntime {
     job: Option<Job>,
     /// The state changed since it was last given to the GPU.
     pub(crate) gpu_dirty: bool,
+    /// True when the GPU compute solver is stepping this domain directly.
+    pub gpu_simulated: bool,
     /// Something went wrong (loading the baked state).
     pub problem: Option<String>,
 }
@@ -346,7 +424,68 @@ impl FlowRuntime {
 
 pub(crate) fn build(app: &mut App) {
     app.add_systems(Update, (prepare_domains, gather_edges).before(run_domains).in_set(WaterSystems::Simulate))
-        .add_systems(Update, draw_domains.in_set(WaterSystems::Draw));
+        .add_systems(Update, (draw_domains, draw_water_cost_gizmos).in_set(WaterSystems::Draw));
+}
+
+/// *Show › Water Cost* viewport overlay (`docs/water.md`, *The editor says
+/// what it costs*): colours every Flow domain footprint and grid density
+/// green (cheap/baked) → yellow (moderate) → red (heavy).
+fn draw_water_cost_gizmos(
+    editor: Option<Res<oxide_remote::editor::EditorState>>,
+    domains: Query<(Entity, &FlowDomain, &GlobalTransform, Option<&FlowRuntime>)>,
+    mut gizmos: Gizmos,
+) {
+    let Some(editor) = editor else { return };
+    if editor.show.game_view {
+        return;
+    }
+    let show_all = editor.show.water_cost;
+    for (entity, domain, at, runtime) in &domains {
+        let selected = editor.selection.contains(&entity);
+        if !show_all && !selected {
+            continue;
+        }
+        let (w, h) = domain.cells();
+        let cells = w * h;
+        let window = ((domain.local_window / domain.cell.max(0.05)).powi(2)) as usize;
+        let ms = runtime.filter(|r| r.measured).map_or_else(|| estimate_ms(cells, domain.mode, window), |r| r.ms);
+        let color = if show_all {
+            if domain.mode == FlowMode::Baked || ms < 0.5 {
+                Color::srgba(0.18, 0.85, 0.35, 0.9)
+            } else if ms < 2.0 {
+                Color::srgba(0.95, 0.78, 0.15, 0.9)
+            } else {
+                Color::srgba(0.95, 0.22, 0.18, 0.95)
+            }
+        } else {
+            Color::srgba(0.35, 0.78, 0.98, 0.55)
+        };
+        let center = at.translation();
+        let half = domain.size * 0.5;
+        let z = center.z + 0.12;
+        let c00 = Vec3::new(center.x - half.x, center.y - half.y, z);
+        let c10 = Vec3::new(center.x + half.x, center.y - half.y, z);
+        let c11 = Vec3::new(center.x + half.x, center.y + half.y, z);
+        let c01 = Vec3::new(center.x - half.x, center.y + half.y, z);
+        gizmos.line(c00, c10, color);
+        gizmos.line(c10, c11, color);
+        gizmos.line(c11, c01, color);
+        gizmos.line(c01, c00, color);
+        // Subtle grid density lines (capped so huge domains stay readable).
+        let step_x = (domain.size.x / (w.min(24) as f32)).max(domain.cell);
+        let step_y = (domain.size.y / (h.min(24) as f32)).max(domain.cell);
+        let faint = color.with_alpha(color.alpha() * 0.35);
+        let mut x = center.x - half.x + step_x;
+        while x < center.x + half.x - 1e-3 {
+            gizmos.line(Vec3::new(x, center.y - half.y, z), Vec3::new(x, center.y + half.y, z), faint);
+            x += step_x;
+        }
+        let mut y = center.y - half.y + step_y;
+        while y < center.y + half.y - 1e-3 {
+            gizmos.line(Vec3::new(center.x - half.x, y, z), Vec3::new(center.x + half.x, y, z), faint);
+            y += step_y;
+        }
+    }
 }
 
 fn key(domain: &FlowDomain, origin: Vec2) -> (usize, usize, u32, [u32; 2]) {
@@ -431,6 +570,7 @@ fn prepare_domains(
             settling: false,
             job: None,
             gpu_dirty: true,
+            gpu_simulated: false,
             problem,
         };
         commands.entity(entity).try_insert(runtime);
@@ -482,27 +622,47 @@ pub(crate) fn run_domains(
             continue;
         }
         let center = at.translation();
-        let near = camera.is_none_or(|c| c.truncate().distance(center.truncate()) - domain.size.max_element() * 0.5 < domain.active_distance);
+        let dist = camera.map_or(0.0, |c| c.truncate().distance(center.truncate()) - domain.size.max_element() * 0.5);
+        let near = dist < domain.active_distance;
         if !near || dt <= 0.0 {
             runtime.local = None;
+            runtime.gpu_simulated = false;
             continue;
         }
+        // Scalability LOD (`docs/water.md`): a Live domain with a baked state
+        // drops to Baked + local beyond half its activation distance.
+        let effective_mode = if domain.mode == FlowMode::Live && runtime.baked.is_some() && dist > domain.active_distance * 0.5 {
+            FlowMode::BakedLocal
+        } else {
+            domain.mode
+        };
         let inside: Vec<Modifier> = all.clone();
-        match domain.mode {
+        match effective_mode {
             FlowMode::Baked => {
                 runtime.local = None;
+                runtime.gpu_simulated = false;
             }
             FlowMode::Live => {
                 runtime.local = None;
-                let start = Instant::now();
-                let report = runtime.state.step_joined(dt, &runtime.settings, &inside, domain.borders(), edges, domain.max_steps.max(1));
-                let ms = start.elapsed().as_secs_f32() * 1000.0;
-                runtime.ms = if runtime.measured { runtime.ms * 0.9 + ms * 0.1 } else { ms };
-                runtime.measured = true;
-                runtime.settling = report.change > 1e-3;
-                runtime.gpu_dirty = true;
+                if runtime.state.cells() > GPU_FLOW_CELLS {
+                    // Large Live domains step directly on the GPU compute queue.
+                    runtime.gpu_simulated = true;
+                    runtime.ms = 0.25;
+                    runtime.measured = false;
+                    runtime.settling = true;
+                } else {
+                    runtime.gpu_simulated = false;
+                    let start = Instant::now();
+                    let report = runtime.state.step_joined(dt, &runtime.settings, &inside, domain.borders(), edges, domain.max_steps.max(1));
+                    let ms = start.elapsed().as_secs_f32() * 1000.0;
+                    runtime.ms = if runtime.measured { runtime.ms * 0.9 + ms * 0.1 } else { ms };
+                    runtime.measured = true;
+                    runtime.settling = report.change > 1e-3;
+                    runtime.gpu_dirty = true;
+                }
             }
             FlowMode::BakedLocal => {
+                runtime.gpu_simulated = false;
                 let Some(camera) = camera else { continue };
                 let settings = runtime.settings;
                 let Some((at, w, h)) = local_window(runtime, domain, camera.truncate()).map(|window| (window.at, window.state.width, window.state.height)) else {
@@ -661,9 +821,35 @@ pub fn warnings(domain: &FlowDomain, runtime: Option<&FlowRuntime>, budget_ms: f
 pub struct DomainDrawing {
     material: Handle<WaterMaterial>,
     entity: Entity,
+    bed: Handle<Image>,
     state: Handle<Image>,
     foam: Handle<Image>,
     size: (usize, usize),
+}
+
+fn pack_gpu_modifier(m: &Modifier) -> water::GpuFlowModifier {
+    match *m {
+        Modifier::Source { center, radius, rate, velocity } => water::GpuFlowModifier {
+            a: [center.x, center.y, radius.max(0.1), 0.0],
+            b: [velocity.x, velocity.y, rate, 0.0],
+        },
+        Modifier::Drain { center, radius, rate } => water::GpuFlowModifier {
+            a: [center.x, center.y, radius.max(0.1), 1.0],
+            b: [0.0, 0.0, rate, 0.0],
+        },
+        Modifier::Level { center, radius, level, seconds } => water::GpuFlowModifier {
+            a: [center.x, center.y, radius.max(0.1), 2.0],
+            b: [0.0, level, seconds, 0.0],
+        },
+        Modifier::Force { center, radius, acceleration } => water::GpuFlowModifier {
+            a: [center.x, center.y, radius.max(0.1), 3.0],
+            b: [acceleration.x, acceleration.y, 0.0, 0.0],
+        },
+        Modifier::Obstacle { center, half, angle, head, velocity } => water::GpuFlowModifier {
+            a: [center.x, center.y, half.length().max(0.2), 4.0],
+            b: [velocity.x, velocity.y, head, angle],
+        },
+    }
 }
 
 /// The mesh entity of a domain.
@@ -673,16 +859,33 @@ pub struct DomainMesh;
 #[allow(clippy::too_many_arguments)]
 fn draw_domains(
     mut commands: Commands,
-    mut domains: Query<(Entity, &FlowDomain, &GlobalTransform, &InheritedVisibility, Option<&mut FlowRuntime>, Option<&BodyWaves>, Option<&DomainDrawing>)>,
+    mut domains: Query<(
+        Entity,
+        &FlowDomain,
+        &GlobalTransform,
+        &InheritedVisibility,
+        Option<&mut FlowRuntime>,
+        Option<&BodyWaves>,
+        Option<&DomainDrawing>,
+        Option<&mut water::GpuFlow>,
+    )>,
+    modifiers: Query<(&FlowModifier, &GlobalTransform)>,
     mut meshes_q: Query<(&mut Transform, &mut Visibility, &mut Aabb), With<DomainMesh>>,
     clock: Res<WaterClock>,
+    time: Res<Time<Real>>,
     wakes: Res<crate::wakes::Wakes>,
     scene: Res<oxide_render::water::WaterScene>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
-    for (entity, domain, at, visible, runtime, waves, drawing) in &mut domains {
+    let dt = time.delta_secs().min(1.0 / 20.0);
+    let gpu_mods: Vec<water::GpuFlowModifier> = modifiers
+        .iter()
+        .take(water::flow_gpu::MAX_GPU_MODIFIERS)
+        .map(|(m, at)| pack_gpu_modifier(&m.to_core(at)))
+        .collect();
+    for (entity, domain, at, visible, runtime, waves, drawing, gpu_flow) in &mut domains {
         let Some(mut runtime) = runtime else { continue };
         // What the shader reads: the local window drawn into the state.
         let shown = match &runtime.local {
@@ -722,6 +925,7 @@ fn draw_domains(
             if let Some(old) = drawing {
                 commands.entity(old.entity).try_despawn();
             }
+            let bed = images.add(water::GpuFlow::bed_image(w as u32, h as u32, &shown.bed));
             let state = images.add(state_image(&shown));
             let foam = images.add(foam_image(&shown));
             let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone() };
@@ -743,7 +947,7 @@ fn draw_domains(
                     NotShadowCaster,
                 ))
                 .id();
-            commands.entity(entity).try_insert(DomainDrawing { material, entity: mesh_entity, state, foam, size: (w, h) });
+            commands.entity(entity).try_insert(DomainDrawing { material, entity: mesh_entity, bed, state, foam, size: (w, h) });
             runtime.gpu_dirty = false;
             continue;
         }
@@ -757,7 +961,7 @@ fn draw_domains(
             material.extension.displacement = displacement;
             material.extension.normals = normals;
         }
-        if runtime.gpu_dirty {
+        if runtime.gpu_dirty && !runtime.gpu_simulated {
             if let Some(mut image) = images.get_mut(&drawing.state) {
                 image.data = state_image(&shown).data;
             }
@@ -765,6 +969,34 @@ fn draw_domains(
                 image.data = foam_image(&shown).data;
             }
             runtime.gpu_dirty = false;
+        }
+        if runtime.gpu_simulated {
+            let next = water::GpuFlow {
+                bed: drawing.bed.clone(),
+                state: drawing.state.clone(),
+                foam: drawing.foam.clone(),
+                width: w as u32,
+                height: h as u32,
+                origin: shown.origin,
+                cell: shown.cell,
+                borders: domain.packed_borders(),
+                roughness: domain.roughness,
+                max_speed: domain.max_speed,
+                foam_rate: domain.foam,
+                foam_decay: runtime.settings.foam_decay,
+                dt,
+                substeps: domain.max_steps.clamp(1, 8),
+                reset_version: 0,
+                modifiers: gpu_mods.clone(),
+            };
+            match gpu_flow {
+                Some(mut current) => *current = next,
+                None => {
+                    commands.entity(entity).try_insert(next);
+                }
+            }
+        } else if gpu_flow.is_some() {
+            commands.entity(entity).try_remove::<water::GpuFlow>();
         }
         if let Ok((mut transform, mut visibility, mut aabb)) = meshes_q.get_mut(drawing.entity) {
             transform.set_if_neq(domain_place(&shown));
@@ -824,6 +1056,7 @@ fn state_image(state: &FlowState) -> Image {
     }
     let extent = Extent3d { width: state.width as u32, height: state.height as u32, depth_or_array_layers: 1 };
     let mut image = Image::new(extent, TextureDimension::D2, bytes, TextureFormat::Rgba32Float, RenderAssetUsages::default());
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING | TextureUsages::COPY_DST;
     image.sampler = bevy::image::ImageSampler::nearest();
     image
 }
@@ -836,6 +1069,7 @@ fn foam_image(state: &FlowState) -> Image {
     }
     let extent = Extent3d { width: state.width as u32, height: state.height as u32, depth_or_array_layers: 1 };
     let mut image = Image::new(extent, TextureDimension::D2, bytes, TextureFormat::R16Float, RenderAssetUsages::default());
+    image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING | TextureUsages::COPY_DST;
     image.sampler = bevy::image::ImageSampler::linear();
     image
 }

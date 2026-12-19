@@ -112,20 +112,11 @@ yet.
 
 **Flow**
 
-- **The solver on the GPU.** It runs on the CPU, on every thread. Until it moves, a
-  large Live domain costs CPU time, and its cost read-outs are CPU time.
-- **Chained domains.** A border *joined to the next domain* does not exist: today a
-  domain joins only the Surface water around it.
-- **The river spline proposing its domain.** The domain is still placed and sized by
-  hand; the spline should offer a domain along its path.
-- **Live domains turning into Baked + local beyond a distance** (see *Scalability*).
+- **Full GPU readback for buoyancy on GPU-simulated domains.** Large Live domains (`> 32,768` cells) now run on the GPU compute solver (`oxide_render::water::flow_gpu`, `flow.wesl`); smaller domains stay on CPU for zero-latency buoyancy and `.oxflow` baking. Chained domains (`FlowEdge::Domain`), river spline domain proposal (`oxide.flow.propose_domain`), and automatic `Live → BakedLocal` distance LOD are implemented.
 
 **The editor and the cost**
 
-- ***Show › Water Cost***: the viewport mode that colours every domain of the level by
-  its cost. The Water panel and the cost in Details exist.
-- **The warning when gameplay reads water that is not deterministic** (a trigger, a
-  Tarsia script). The query's `deterministic` flag is there; nothing reads it to warn.
+- *Show › Water Cost* (`ShowFlags::water_cost`) and the non-deterministic gameplay query warning (`WaterQuery::at_for_gameplay`) are implemented.
 
 **Multiplayer** (phase 6)
 
@@ -134,27 +125,27 @@ yet.
 
 **Looks**
 
-- **Spray from breaking crests on the open sea**, on steep fronts. It needs particles
-  emitted on the GPU from the cascades. Today spray comes only from bows and from the
-  falls of Flow domains.
+- Underwater caustics, volumetric sun shafts (god rays), wave-tilted waterline meniscus,
+  suspended underwater motes, shoreline wetness (`WaterWetness` in `weather/surface.wesl`),
+  raindrop ripple rings, open-sea breaking-crest spray (`crest_spray`), and oriented
+  hull cutout exclusion boxes (`WaterExclusion`) are implemented.
 - **The editor's camera** gets no wet lens and still sees under water.
 
 **Showcase, River level**
 
-The level has a river into one Baked + local domain, with a weir, a boulder and floating
-props (`Drift Log`, `Floating Crate`). The design in *Showcase* also asks for:
+The level has a river into a Baked + local domain (with a weir, boulder, and floating
+props `Drift Log` and `Floating Crate`) emptying into an `Outlet Lake`. Remaining from
+the design in *Showcase*:
 
-- a real terrain, the river running down it into a lake;
-- a dam that breaks into a Live domain: the Baked → Live switch while the game runs.
+- replacing the primitive banks/bed with a sculpted terrain;
+- a breakable dam demonstrating the `Baked → Live` switch while the game runs.
 
 **Order proposed**
 
-1. *Show › Water Cost* and the non-deterministic water warning: small, and they close
-   the editor's side of the cost.
-2. The full River level: terrain, lake, the dam.
-3. Chained domains and the spline proposing its domain.
-4. The Flow solver on the GPU, the longest piece.
-5. Spray from breaking crests on the open sea.
+1. Asynchronous GPU readback for buoyancy on large GPU-simulated Live domains.
+2. Sculpted terrain and breakable dam in the River showcase.
+3. Material graph water output node (*Scene Color*, *Refraction*, *Water Depth*, *Foam*, *Flow*).
+4. Multiplayer coarse state replication for Live domains.
 
 ## Design
 

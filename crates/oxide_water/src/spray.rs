@@ -336,6 +336,150 @@ pub(crate) fn fall_spray(
     }
 }
 
+/// Most breaking-crest spray emitters around the camera.
+pub const MAX_CRESTS: usize = 6;
+/// Minimum wind speed (m/s) before open-sea breaking crests emit mist/spray.
+pub const CREST_MIN_WIND: f32 = 8.0;
+/// Seconds between scans for steep breaking wave crests around the camera.
+pub const CREST_INTERVAL: f32 = 0.25;
+
+/// An emitter of wind-blown mist and droplets on a steep breaking ocean crest.
+#[derive(Component, Debug)]
+pub struct CrestSpray {
+    pub slot: usize,
+    idle: f32,
+}
+
+/// Sea spray and spindrift blown off a steep breaking crest by the wind.
+pub fn crest_effect() -> EffectDef {
+    EffectDef {
+        capacity: 2048,
+        modules: vec![
+            Module::SpawnRate(SpawnRate { rate: 0.0, ..Default::default() }),
+            Module::Lifetime(Lifetime { seconds: [0.6, 1.6], ..Default::default() }),
+            Module::Shape(Shape { shape: ShapeKind::Box, size: [1.8, 1.8, 0.25], ..Default::default() }),
+            Module::Velocity(Velocity { direction: [0.5, 0.0, 0.85], spread: 50.0, ..Default::default() }),
+            Module::Gravity(Gravity { acceleration: [0.0, 0.0, -3.5], ..Default::default() }),
+            Module::Drag(Drag { amount: 1.6, ..Default::default() }),
+            Module::Wind(Wind { strength: 1.6, response: 2.5, ..Default::default() }),
+            Module::Collision(Collision { kill: true, radius: 0.02, thickness: 0.5, ..Default::default() }),
+            Module::ColorOverLife(ColorOverLife {
+                start: LinearColor([0.94, 0.97, 1.0, 0.55]),
+                middle: LinearColor([0.94, 0.97, 1.0, 0.28]),
+                end: LinearColor([0.94, 0.97, 1.0, 0.0]),
+                middle_time: 0.35,
+                ..Default::default()
+            }),
+            Module::SizeOverLife(SizeOverLife { start: 0.14, end: 0.85, random: 0.5, ..Default::default() }),
+            Module::Sprite(Sprite {
+                blend: ParticleBlend::Alpha,
+                lighting: ParticleLighting::Lit,
+                wrap: 1.0,
+                soft_distance: 0.35,
+                ..Default::default()
+            }),
+        ],
+    }
+}
+
+/// Scans steep breaking crests near the camera on windy oceans and places
+/// wind-blown sea-spray mist emitters on the strongest [`MAX_CRESTS`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn crest_spray(
+    mut commands: Commands,
+    oceans: Query<(&crate::body::WaterBody, &crate::body::BodyWaves, &GlobalTransform)>,
+    cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
+    shore: Option<Res<crate::surface::Shore>>,
+    clock: Res<crate::WaterClock>,
+    time: Res<Time<Real>>,
+    scalability: Option<Res<RenderScalability>>,
+    mut since: Local<f32>,
+    mut emitters: Query<(Entity, &mut CrestSpray, &mut Transform, &mut ParticleOverrides)>,
+) {
+    let dt = time.delta_secs();
+    let density = density(scalability.as_deref());
+    *since += dt;
+    let look = *since >= CREST_INTERVAL;
+    if look {
+        *since = 0.0;
+    }
+    let mut crests: Vec<(f32, Vec3, f32)> = Vec::new();
+    if look && density > 0.0
+        && let Some(cam) = crate::surface::main_camera(cameras.iter())
+    {
+        let t = clock.seconds();
+        for (body, waves, at) in &oceans {
+            if body.shape != crate::body::WaterShape::Ocean || body.waves.foam <= 0.01 {
+                continue;
+            }
+            let Some(settings) = waves.built.as_ref() else { continue };
+            if settings.wind_speed < CREST_MIN_WIND || waves.height < 0.35 {
+                continue;
+            }
+            let level = at.translation().z;
+            let wind_factor = ((settings.wind_speed - CREST_MIN_WIND) / 10.0).clamp(0.15, 1.5);
+            // Sample an 8x8 grid around the camera (every 9 m, ±36 m).
+            let origin = (cam.truncate() / 9.0).floor() * 9.0 - Vec2::splat(31.5);
+            for gy in 0..8 {
+                for gx in 0..8 {
+                    let p = origin + Vec2::new(gx as f32, gy as f32) * 9.0;
+                    let (z_scale, bed) = shore.as_deref().map_or((1.0, None), |s| s.at(p));
+                    if bed.is_some_and(|d| d < 2.0) {
+                        continue;
+                    }
+                    let sample = waves.field.sample_scaled(p, level, t, z_scale);
+                    let h = sample.height - level;
+                    let steep = (1.0 - sample.normal.z.clamp(0.0, 1.0)).sqrt();
+                    if h > waves.height * 0.28 && steep > 0.26 {
+                        let score = (h / waves.height) * steep * wind_factor * body.waves.foam;
+                        crests.push((score, Vec3::new(p.x, p.y, sample.height + 0.05), settings.wind_speed));
+                    }
+                }
+            }
+        }
+        crests.sort_by(|a, b| b.0.total_cmp(&a.0));
+        crests.truncate(MAX_CRESTS);
+    }
+
+    let mut taken = Vec::new();
+    for (entity, mut spray, mut transform, mut overrides) in &mut emitters {
+        taken.push(spray.slot);
+        if look {
+            match crests.get(spray.slot) {
+                Some(&(score, pos, wind_speed)) => {
+                    transform.translation = pos;
+                    let rate = (score * 260.0 * density).min(320.0);
+                    set(&mut overrides, "spawn_rate.rate", [rate, 0.0]);
+                    set(&mut overrides, "velocity.speed", [1.0 + wind_speed * 0.12, 2.0 + wind_speed * 0.25]);
+                }
+                None => set(&mut overrides, "spawn_rate.rate", [0.0, 0.0]),
+            }
+        }
+        let rate = overrides.values.get("spawn_rate.rate").map(|(v, _)| v[0]).unwrap_or(0.0);
+        spray.idle = if rate > 0.0 { 0.0 } else { spray.idle + dt };
+        if spray.idle > IDLE_SECONDS {
+            commands.entity(entity).despawn();
+        }
+    }
+    for (slot, &(score, pos, wind_speed)) in crests.iter().enumerate() {
+        if taken.contains(&slot) {
+            continue;
+        }
+        let mut overrides = ParticleOverrides::default();
+        let rate = (score * 260.0 * density).min(320.0);
+        set(&mut overrides, "spawn_rate.rate", [rate, 0.0]);
+        set(&mut overrides, "velocity.speed", [1.0 + wind_speed * 0.12, 2.0 + wind_speed * 0.25]);
+        commands.spawn((
+            Name::new("Crest Spray"),
+            CrestSpray { slot, idle: 0.0 },
+            ParticleEffect { effect: String::new(), playing: true, definition: crest_effect() },
+            overrides,
+            Transform::from_translation(pos),
+            EditorOnly,
+        ));
+    }
+}
+
 /// `r.water.spray_density`, 0–1.
 fn density(scalability: Option<&RenderScalability>) -> f32 {
     scalability.map_or(1.0, |s| s.water.spray_density.clamp(0.0, 1.0))
@@ -400,6 +544,7 @@ mod tests {
     fn spray_has_compatible_access() {
         IntoSystem::into_system(spray).initialize(&mut World::new());
         IntoSystem::into_system(fall_spray).initialize(&mut World::new());
+        IntoSystem::into_system(crest_spray).initialize(&mut World::new());
     }
 
     #[test]

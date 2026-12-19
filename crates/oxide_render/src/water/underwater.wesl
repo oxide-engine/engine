@@ -20,6 +20,8 @@ struct Underwater {
     absorption: vec4<f32>,
     // rgb scattering colour, w caustics / shafts strength.
     scattering: vec4<f32>,
+    // xy local wave slope (dz/dx, dz/dy), zw free.
+    tilt: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> water: Underwater;
@@ -88,16 +90,53 @@ fn hg_phase(cos_theta: f32, g: f32) -> f32 {
     return (1.0 - g2) / (4.0 * 3.14159 * pow(denom, 1.5));
 }
 
+// Lightweight 3D hash for suspended underwater plankton / light motes.
+fn hash3(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx);
+}
+
+// Drifting suspended underwater particles illuminated near the camera.
+fn underwater_motes(camera: vec3<f32>, ray: vec3<f32>, max_dist: f32, surface: f32, t: f32) -> f32 {
+    var acc = 0.0;
+    let limit = min(max_dist, 9.0);
+    for (var layer = 0; layer < 3; layer++) {
+        let d = (1.6 + f32(layer) * 2.4);
+        if d >= limit {
+            break;
+        }
+        let p = camera + ray * d + vec3<f32>(sin(t * 0.25 + f32(layer)) * 0.2, cos(t * 0.2 + f32(layer)) * 0.2, t * 0.08);
+        if p.z > surface - 0.1 {
+            continue;
+        }
+        let scale = 2.6 + f32(layer) * 0.7;
+        let q = p * scale;
+        let cell = floor(q);
+        let f = fract(q);
+        let h = hash3(cell + f32(layer) * 19.3);
+        let center = 0.2 + 0.6 * h;
+        let dist = length(f - center);
+        let speck = smoothstep(0.11, 0.015, dist) * step(0.55, h.x);
+        let depth_fade = exp(-max(surface - p.z, 0.0) * 0.14);
+        acc += speck * depth_fade * (1.0 - d / 10.0);
+    }
+    return acc;
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let surface = water.absorption.w;
     let t = globals.time;
-    // Multi-frequency animated surface waterline across the lens.
+    // True 3D wave waterline across the lens using the wave's local slope at
+    // the camera plus fine surface ripples.
     let near = position_ndc_to_world(ndc(in.uv, 1.0));
-    let ripple = 0.022 * sin(near.x * 2.4 + t * 1.9)
-        + 0.015 * sin(near.y * 3.7 - t * 2.4)
-        + 0.008 * sin((near.x - near.y) * 5.8 + t * 3.1);
-    let below = surface + ripple - near.z;
+    let camera = view.world_position;
+    let wave_tilt = dot(near.xy - camera.xy, water.tilt.xy);
+    let ripple = 0.018 * sin(near.x * 2.8 + t * 1.9)
+        + 0.012 * sin(near.y * 4.1 - t * 2.4)
+        + 0.006 * sin((near.x - near.y) * 6.2 + t * 3.1);
+    let below = surface + wave_tilt + ripple - near.z;
     if below <= 0.0 {
         // The meniscus: water clinging to the lens just above the waterline,
         // slightly bending and darkening the band with a crisp bright rim.
@@ -117,7 +156,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let frag_f = in.position.xy;
     let frag = vec2<i32>(frag_f);
     let depth = textureLoad(depth_texture, frag, 0);
-    let camera = view.world_position;
     let ray = normalize(position_ndc_to_world(ndc(in.uv, 0.5)) - camera);
     var distance = 400.0;
     var deepest = surface - camera.z;
@@ -174,7 +212,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let march_max = min(distance, 28.0);
         if march_max > 0.5 {
             let down = refract(-sun_dir, vec3<f32>(0.0, 0.0, 1.0), 1.0 / 1.33);
-            let phase = mix(0.25, hg_phase(dot(ray, -down), 0.62) * 2.2, 0.75);
+            let phase = mix(0.45, hg_phase(dot(ray, -down), 0.62) * 2.6, 0.70);
             const STEPS: i32 = 12;
             let step_len = march_max / f32(STEPS);
             let jitter = ign(frag_f + fract(t * 17.0) * 64.0);
@@ -191,20 +229,24 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
                     continue;
                 }
                 let above = p.xy - down.xy * (under / max(-down.z, 0.25));
-                let wave_beam = 0.45 + 0.85 * caustic_net(above * 0.55, t * 0.85);
+                let wave_beam = 0.35 + 1.15 * caustic_net(above * 0.55, t * 0.85);
                 let atten = exp(-water.absorption.rgb * (under + d_step));
                 scatter += atten * shadow * wave_beam * step_len;
             }
-            let shaft_tint = mix(water.scattering.rgb * 6.0, vec3<f32>(0.45, 0.85, 0.95), 0.35);
-            shafts = shaft_tint * sun * view.exposure * scatter * phase * 0.055 * caustic_strength;
+            let shaft_tint = mix(water.scattering.rgb * 6.0, vec3<f32>(0.45, 0.85, 0.95), 0.4);
+            shafts = shaft_tint * sun * view.exposure * scatter * phase * 0.085 * caustic_strength;
         }
     }
+
+    // Subtle suspended underwater plankton/light motes illuminated by light in the water.
+    let motes = underwater_motes(camera, ray, distance, surface, t);
+    let mote_color = (vec3<f32>(0.45, 0.75, 0.85) * light_in + shafts * 2.5) * motes * 0.35;
 
     // `scattering` is the colour of deep water seen from above, light sent
     // back up. In the water the light scattered sideways and forward is
     // several times that, the most looking up towards the surface.
     let around = mix(4.0, 12.0, saturate(ray.z * 0.5 + 0.5));
     let transmittance = exp(-water.absorption.rgb * distance);
-    let color = behind * transmittance + water.scattering.rgb * around * light_in * (1.0 - transmittance) + shafts;
+    let color = behind * transmittance + water.scattering.rgb * around * light_in * (1.0 - transmittance) + shafts + mote_color;
     return vec4<f32>(color, 1.0);
 }
