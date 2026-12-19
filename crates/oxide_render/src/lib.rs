@@ -8,6 +8,8 @@
 //! - [`view_style`]: how a camera shows the scene (Lit, Unlit, Wireframe).
 //! - [`visualize`]: the viewport visualizers (intermediate buffers), shared by
 //!   all the renderer's subsystems.
+//! - [`shader_cost`], [`shader_complexity`]: the estimated cost of the materials'
+//!   pixel shaders and the Shader Complexity view.
 //!
 //! With `default-features = false` the crate does not depend on Bevy and offers only the
 //! CPU cores (`facet::core`, `patina::core`, `material_graph::core`, `effect_model`): used by the asset importer,
@@ -20,6 +22,8 @@ pub mod effect_model;
 pub mod facet;
 pub mod material_graph;
 pub mod patina;
+/// The estimated cost of the pixel shader of a material (Shader Complexity).
+pub mod shader_cost;
 /// Gaussian splatting (`.ply`, `.spz`).
 pub mod splat;
 #[cfg(feature = "bevy")]
@@ -48,6 +52,9 @@ pub mod scalability;
 pub mod scalability_groups;
 #[cfg(feature = "bevy")]
 pub mod settings;
+/// The Shader Complexity view: pixels coloured by the cost of their shaders.
+#[cfg(feature = "bevy")]
+pub mod shader_complexity;
 /// The sky of the level: time of day, sun and weather.
 #[cfg(feature = "bevy")]
 pub mod sky;
@@ -95,6 +102,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
+                crate::shader_complexity::ShaderComplexityPlugin,
                 crate::outline::OutlinePlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));

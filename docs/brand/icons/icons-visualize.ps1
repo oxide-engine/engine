@@ -10,4 +10,9 @@ function Icon-overview-final {
     Unite ($tiles + $final) | Out-Null
 }
 
-$script:VisualizeIcons = 'overview-final'
+# Shader Complexity: three bars rising, cheap to expensive.
+function Icon-shader-complexity {
+    Unite (Shapes @((Box 6 38 14 20 3), (Box 25 24 14 34 3), (Box 44 6 14 52 3))) | Out-Null
+}
+
+$script:VisualizeIcons = 'overview-final', 'shader-complexity'

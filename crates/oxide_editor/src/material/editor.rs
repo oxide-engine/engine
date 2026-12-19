@@ -1628,6 +1628,7 @@ impl MaterialEditor {
                     })),
             )
             .child(div().px_2().py_1().child(controls))
+            .children(preview::cost_line(status.as_ref()))
             .children(state_line.map(|(text, color)| div().px_2().pb_1().text_xs().text_color(rgb(color)).child(text)))
             .into_any_element()
     }

@@ -145,6 +145,7 @@ pub(super) fn build(app: &mut App) {
                 recapture_edited_materials::<CustomMaterial>.run_if(resource_exists::<Messages<AssetEvent<CustomMaterial>>>),
                 recapture_edited_materials::<GraphMaterialAsset>
                     .run_if(resource_exists::<Messages<AssetEvent<GraphMaterialAsset>>>),
+                recapture_after_shader_complexity,
                 update_surface_cache,
             )
                 .chain()
@@ -207,6 +208,28 @@ fn world_axes(card: &Card, world_from_local: &Mat4) -> ([Vec3; 3], Vec3) {
     (out, extent)
 }
 
+/// Whether the Shader Complexity view is on: the meshes are drawn with the
+/// colours of their cost, so the cards are not captured meanwhile.
+fn shader_complexity_on(active: Option<&crate::visualize::ActiveVisualization>) -> bool {
+    active.is_some_and(|active| active.0 == Some(oxide_protocol::visualization::Visualization::ShaderComplexity))
+}
+
+/// When the Shader Complexity view is left, the cards captured while it was
+/// coming on (the captures already in flight) are recaptured first.
+fn recapture_after_shader_complexity(
+    active: Option<Res<crate::visualize::ActiveVisualization>>,
+    mut was_on: Local<bool>,
+    mut cache: ResMut<SurfaceCache>,
+) {
+    let on = shader_complexity_on(active.as_deref());
+    if *was_on && !on {
+        for (_, state) in cache.cards.values_mut().flatten() {
+            state.captured_at = 0;
+        }
+    }
+    *was_on = on;
+}
+
 /// A material that was modified or changed: the cards of its entities are recaptured right away.
 fn recapture_edited_materials<M: Material>(
     mut events: MessageReader<AssetEvent<M>>,
@@ -234,6 +257,7 @@ fn update_surface_cache(
     mut capture_cameras: Query<(&mut CardCaptureCamera, &mut Camera, &mut Transform, &mut Projection)>,
     mut layers: Query<Option<&mut RenderLayers>, Without<CardCaptureCamera>>,
     mut commands: Commands,
+    active: Option<Res<crate::visualize::ActiveVisualization>>,
 ) {
     let cache = cache.as_mut();
     // 1. The captures copied in the previous frame are valid; the ones just prepared
@@ -276,7 +300,10 @@ fn update_surface_cache(
         }
         camera.is_active = false;
     }
-    let Some(camera) = patina_cameras.iter().next().map(GlobalTransform::translation) else {
+    // No Patina camera, or the Shader Complexity view (the meshes would be
+    // captured with its colours): no new captures.
+    let camera = patina_cameras.iter().next().map(GlobalTransform::translation).filter(|_| !shader_complexity_on(active.as_deref()));
+    let Some(camera) = camera else {
         apply_capture_layers(cache, &capture_cameras, &mut layers, &mut commands);
         return;
     };
@@ -499,5 +526,16 @@ fn apply_capture_layers(
             wanted = wanted.with(layer);
         }
         commands.entity(entity).insert(wanted);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        IntoSystem::into_system(recapture_after_shader_complexity).initialize(&mut World::new());
+        IntoSystem::into_system(update_surface_cache).initialize(&mut World::new());
     }
 }

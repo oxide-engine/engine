@@ -63,6 +63,12 @@ fn status_of(state: &GraphMaterials, path: &str) -> protocol::MaterialStatus {
         uses_world_position_offset: status.uses_wpo,
         users: Vec::new(),
         live,
+        cost: status.cost.map(|cost| protocol::ShaderCost {
+            total: cost.total(),
+            instructions: cost.instructions,
+            texture_samples: cost.texture_samples,
+            fraction: cost.normalized(),
+        }),
     }
 }
 

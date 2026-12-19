@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
+use oxide_render::shader_complexity::ShaderComplexityAppExt;
 use bevy::transform::helper::TransformHelper;
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 use oxide_remote::AssetPart;
@@ -225,6 +226,8 @@ impl Plugin for StagePlugin {
             .init_resource::<LaserSafety>()
             .init_resource::<projector::Sources>()
             .add_plugins(MaterialPlugin::<projector::ProjectorMaterial>::default())
+            // The projectors' light volumes: the Shader Complexity view leaves them as they are.
+            .skip_shader_complexity::<projector::ProjectorMaterial>()
             .add_systems(Startup, projector::load_shader)
             .add_systems(PreUpdate, dmx::pump_dmx)
             .add_systems(

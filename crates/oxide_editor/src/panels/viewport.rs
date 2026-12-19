@@ -904,8 +904,14 @@ impl VisualizeNode {
         for (label, mode) in &self.items {
             let session = session.clone();
             let mode = *mode;
+            // The modes with an icon of their own show it, except the active one (the check mark).
+            let icon = match mode {
+                ViewMode::Visualize(oxide_protocol::visualization::Visualization::ShaderComplexity) => Some("shader-complexity"),
+                _ => None,
+            };
             menu = menu.item(
                 PopupMenuItem::new(label.clone())
+                    .when_some(icon.filter(|_| current != mode), |item, icon| item.icon(crate::icons::component(icon)))
                     .checked(current == mode)
                     .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
             );
@@ -925,6 +931,7 @@ impl VisualizeNode {
                 "Final Gather" | "Radiance Cache" => Some("light-point"),
                 "Reflections" => Some("probe"),
                 "Hardware RT" => Some("visualize"),
+                "Optimization" => Some("shader-complexity"),
                 _ => None,
             }
             .map(crate::icons::component);

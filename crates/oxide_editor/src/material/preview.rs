@@ -187,6 +187,48 @@ pub fn picture(preview: &Preview, side: f32) -> AnyElement {
     div().p_4().text_xs().text_color(rgb(ui::TEXT_DIM)).child(text).into_any_element()
 }
 
+/// The estimated cost of the material's pixel shader, under the preview: the
+/// number of the viewport's Shader Complexity view, with its colour.
+pub fn cost_line(status: Option<&MaterialStatus>) -> Option<AnyElement> {
+    let cost = status?.cost?;
+    let [r, g, b] = oxide_render::shader_cost::cost_color(cost.fraction).map(|linear| {
+        let srgb = if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+        (srgb.clamp(0.0, 1.0) * 255.0).round() as u32
+    });
+    let title = crate::i18n::trf("Shader cost: {cost}", &[("cost", &format!("{:.0}", cost.total))]);
+    let detail = crate::i18n::trf(
+        "{instructions} instructions, {samples} texture samples",
+        &[
+            ("instructions", &format!("{:.0}", cost.instructions)),
+            ("samples", &format!("{:.0}", cost.texture_samples)),
+        ],
+    );
+    Some(
+        div()
+            .id("mat-shader-cost")
+            .px_2()
+            .pb_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(rgb(ui::TEXT_DIM))
+            .child(div().flex_none().size(px(10.)).rounded(px(2.)).bg(rgb((r << 16) | (g << 8) | b)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(div().text_color(rgb(ui::TEXT)).child(title))
+                    .child(div().truncate().child(detail)),
+            )
+            .tooltip(ui::tooltip(tr(
+                "An estimate counted on the compiled shader: texture samples weigh more than arithmetic, loops count their steps, and lit materials pay the lighting. Use it to compare materials; Visualize > Shader Complexity shows it in the viewport.",
+            )))
+            .into_any_element(),
+    )
+}
+
 /// The controls under the image: shape, light and starting view.
 pub fn controls<H: PreviewHost + Render>(host: &mut H, cx: &mut Context<H>) -> impl IntoElement + use<H> {
     let (mesh, unlit) = (host.preview().mesh, host.preview().unlit);
