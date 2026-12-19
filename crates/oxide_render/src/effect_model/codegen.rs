@@ -1020,7 +1020,8 @@ import bevy_pbr::render::pbr_lighting::getDistanceAttenuation;
 
 /// The light reaching a particle, per fragment: the directional lights with
 /// their cascaded shadows, the point and spot lights of the cluster (no
-/// shadows), the ambient of the view and the sky. Diffuse with a wrap, so
+/// shadows), the ambient of the view and the sky (at least a fifth of the
+/// sun, for levels lit by an environment map). Diffuse with a wrap, so
 /// smoke lit from one side is soft and not a hard ball.
 pub const LIT_LIBRARY: &str = r#"
 // ---------------------------------------------------------------------------
@@ -1056,13 +1057,19 @@ fn sun_visibility(index: u32, world: vec3<f32>, view_z: f32) -> f32 {
 fn particle_light(world: vec3<f32>, normal: vec3<f32>, wrap: f32) -> vec3<f32> {
     let view_z = (view.view_from_world * vec4(world, 1.0)).z;
     var total = lights.ambient_color.rgb + immediates.sky.rgb;
+    // A level lit by an environment map (the weather's sky) has little or no
+    // ambient light, and particles in the shade went black: there the sky is
+    // taken as a fifth of the sun above the horizon, as the water does.
+    var sky_floor = vec3(0.0);
     for (var i = 0u; i < lights.n_directional_lights; i++) {
         let light = &lights.directional_lights[i];
+        sky_floor += (*light).color.rgb * (saturate((*light).direction_to_light.z) * 0.2 * PARTICLE_INV_PI);
         let amount = wrapped(normal, (*light).direction_to_light.xyz, wrap);
         if amount > 0.0 {
             total += (*light).color.rgb * (amount * sun_visibility(i, world, view_z) * PARTICLE_INV_PI);
         }
     }
+    total += max(sky_floor - lights.ambient_color.rgb - immediates.sky.rgb, vec3(0.0));
     // Point and spot lights: those of the cluster the vertex falls in.
     let clip = view.clip_from_world * vec4(world, 1.0);
     if clip.w > 0.0 {

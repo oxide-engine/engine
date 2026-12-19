@@ -18,16 +18,17 @@ renderer and the water do.
   wind waves and swell, a beach and a headland that break the waves into
   foam, a **Calm Bay** zone that brings the waves down to a fifth inside it,
   and a boat that floats on its own `Buoyancy` and rocks with the waves.
-  During Play the arrow keys steer it (`src/boat.rs`). Fly under the surface
-  to see the water from inside. The shallows show the caustics of the
-  waves. With Patina on (the Render Settings entity, Global Illumination ›
+  During Play the arrow keys steer it (`src/boat.rs`); at speed its bow
+  throws spray. Fly under the surface to see the water from inside. The
+  shallows show the caustics of the waves. With Patina on (the Render Settings entity, Global Illumination ›
   Mode: Patina), off screen the water reflects what Patina's rays hit: its
   distance fields, or its hardware ray tracing on Ultra where the GPU has it.
 - `Content/levels/river.scn.ron`: **Surface** and **Flow** together. A river
   runs down a channel into a **Flow Domain**, where the water is simulated:
   it comes in through the domain's upstream edge, joined to the river (Edges
-  › Back: Surface), piles up behind a weir, spills over it in a fast sheet,
-  goes round a boulder and leaves at the **Flow Drain**. The domain is
+  › Back: Surface), piles up behind a weir, spills over it in a fast sheet
+  (white water and mist at its foot), goes round a boulder and leaves at the
+  **Flow Drain**. The domain is
   baked (`Content/water/flow_domain.oxflow`) and set to Baked + local, so
   near the camera it still reacts. Open Window > Water to see what each
   body and domain costs, to simulate, bake and switch between Baked, Baked +

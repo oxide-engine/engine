@@ -1,7 +1,7 @@
 # Water
 
 **Status: phases 1–5 implemented; phase 6 in progress (hull buoyancy, wakes, bodies in
-the flow, domains joined to Surface water done; particles to do); phase 7 done (Patina's
+the flow, domains joined to Surface water, spray done); phase 7 done (Patina's
 reflection rays on the water, computed caustics).** Decisions taken with the user on
 2026-12-18. Zones, used here for the underwater look and for local sea states, are in
 [zones.md](zones.md).
@@ -102,7 +102,7 @@ Differences from the design below, to close in later phases:
 - The query's `deterministic` flag is false where the wakes of floating bodies touch the
   water (they come from physics).
 - The editor's camera does not get a wet lens (it still sees under water).
-- Not done yet: particles, chained domains, the river spline proposing its domain, *Show ›
+- Not done yet: spray on steep fronts of the open sea (breaking crests), chained domains, the river spline proposing its domain, *Show ›
   Water Cost*, the `r.water.*` / `sg.water` variables, the editor warning when gameplay
   reads water that is not deterministic, the Flow solver on the GPU, caustics seen from
   under the water (the underwater pass does not draw them yet).
@@ -328,9 +328,25 @@ Optimising is the developer's job; the engine's job is to make the cost visible.
 
 ### Particles
 
-Waterfalls (where the bed drops), spray on steep fronts, splashes from bodies: emitted
-into the existing VFX system, which gains a "collide with water" module based on the
-water query. One way at first: particles do not feed the solver.
+Spray goes through the VFX system (`oxide_water::spray`); particles do not feed the
+solver. Done:
+
+- **Bows**: every floating body, measured by the wakes against the water it moves
+  through, leaves its bow (the leading end at the waterline, the stern when it backs up).
+  Two emitters per body, one per side of the bow, throw droplets up and outwards as the
+  bow parts the water: `130/s` per metre of width per m/s above `1.5 m/s` (forwards, or
+  down into the water: a body dropped in splashes), at most `900/s`.
+- **Falls**: `FlowState::falls` finds every face the water crosses towards a cell more
+  than `0.25 m` lower, with its power (flow over the face × drop). They are gathered in
+  2 m squares, the strongest eight of a domain get an emitter at the foot of the fall:
+  white water and mist thrown up at a part of the impact speed (`√(2 g·drop)`), carried
+  by the weather's wind.
+- The droplets die where they meet what the camera sees (the water writes depth), lit by
+  the sun and the sky; a level lit by an environment map has no ambient light, and the
+  particles take a fifth of the sun as their sky there, as the water does.
+
+Not done: spray from the breaking crests of the open sea (it needs emission on the GPU
+from the foam).
 
 ### Bodies in the flow
 
