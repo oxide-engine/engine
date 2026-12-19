@@ -352,6 +352,25 @@ impl ShowItem {
         }
     }
 
+    pub fn from_key(key: &str) -> Option<ShowItem> {
+        Self::ALL.into_iter().find(|item| item.key() == key)
+    }
+
+    /// Kept in the editor settings across restarts, as Unreal keeps its show
+    /// flags. Game View (G) is a moment's look at the game, so it starts off.
+    fn remembered(self) -> bool {
+        self != Self::GameView
+    }
+
+    /// What the Show menu had on when the editor was last closed, or the
+    /// defaults.
+    fn restored(saved: Option<&[String]>) -> Vec<ShowItem> {
+        match saved {
+            Some(keys) => keys.iter().filter_map(|key| Self::from_key(key)).filter(|item| item.remembered()).collect(),
+            None => vec![Self::Grid, Self::Gizmos, Self::Icons, Self::SelectionOutline],
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Grid => "Grid",
@@ -487,7 +506,7 @@ impl Session {
                 build_config: None,
                 build_tracy: false,
                 stats_overlay: Default::default(),
-                show: vec![ShowItem::Grid, ShowItem::Gizmos, ShowItem::Icons, ShowItem::SelectionOutline],
+                show: ShowItem::restored(crate::settings::Settings::global(cx).viewport_show.as_deref()),
                 selected_on_screen: None,
                 scene_path: None,
                 saved_changes: 0,
@@ -2038,6 +2057,10 @@ impl Session {
         if visible {
             self.show.push(item);
         }
+        if item.remembered() {
+            let keys: Vec<String> = self.show.iter().filter(|shown| shown.remembered()).map(|shown| shown.key().to_string()).collect();
+            crate::settings::update(cx, |settings| settings.viewport_show = Some(keys));
+        }
         self.send_show(item, cx);
         cx.notify();
     }
@@ -2512,5 +2535,25 @@ pub fn refresh_stats_overlay(cx: &mut App) {
     let mode = session.read(cx).stats_overlay;
     if mode != oxide_protocol::profiler::OverlayMode::Off {
         session.update(cx, |session, cx| session.set_stats_overlay(mode, cx));
+    }
+}
+
+#[cfg(test)]
+mod show_tests {
+    use super::ShowItem;
+
+    #[test]
+    fn every_show_item_comes_back_from_its_key() {
+        for item in ShowItem::ALL {
+            assert_eq!(ShowItem::from_key(item.key()), Some(item));
+        }
+    }
+
+    #[test]
+    fn the_show_menu_comes_back_as_it_was_left() {
+        assert!(ShowItem::restored(None).contains(&ShowItem::Grid));
+        let saved = vec!["gizmos".to_string(), "game_view".to_string(), "gone".to_string()];
+        assert_eq!(ShowItem::restored(Some(&saved)), vec![ShowItem::Gizmos]);
+        assert!(ShowItem::restored(Some(&[])).is_empty());
     }
 }
