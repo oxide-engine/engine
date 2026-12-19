@@ -32,12 +32,14 @@ pub mod profiler;
 pub mod reference_viewer;
 pub mod render_settings;
 pub mod track_timeline;
+pub mod water;
 pub mod level_settings;
 pub mod viewport;
 
 pub use animation::AnimationPanel;
 pub use audio_mixer::AudioMixerPanel;
 pub use console_variables::ConsoleVariablesPanel;
+pub use water::WaterPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
 pub use find_in_project::FindInProjectPanel;
@@ -78,10 +80,11 @@ pub enum PanelKind {
     FindInProject,
     TrackTimeline,
     LevelSettings,
+    Water,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 20] = [
+    pub const ALL: [PanelKind; 21] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -102,6 +105,7 @@ impl PanelKind {
         Self::FindInProject,
         Self::TrackTimeline,
         Self::LevelSettings,
+        Self::Water,
     ];
 
     /// Name in the saved layout. Once chosen it never changes.
@@ -127,6 +131,7 @@ impl PanelKind {
             Self::FindInProject => "oxide.find_in_project",
             Self::TrackTimeline => "oxide.track_timeline",
             Self::LevelSettings => "oxide.level_settings",
+            Self::Water => "oxide.water",
         }
     }
 
@@ -152,6 +157,7 @@ impl PanelKind {
             Self::FindInProject => "Find in Project",
             Self::TrackTimeline => "Track Timeline",
             Self::LevelSettings => "Level Settings",
+            Self::Water => "Water",
         }
     }
 
@@ -178,6 +184,7 @@ impl PanelKind {
             Self::FindInProject => "find-in-project",
             Self::TrackTimeline => "track-timeline",
             Self::LevelSettings => "level-settings",
+            Self::Water => "water-ocean",
         }
     }
 
@@ -208,6 +215,7 @@ pub struct Panels {
     pub find_in_project: Entity<FindInProjectPanel>,
     pub track_timeline: Entity<TrackTimelinePanel>,
     pub level_settings: Entity<LevelSettingsPanel>,
+    pub water: Entity<WaterPanel>,
 }
 
 impl Global for Panels {}
@@ -235,6 +243,7 @@ impl Panels {
             find_in_project: cx.new(FindInProjectPanel::new),
             track_timeline: cx.new(TrackTimelinePanel::new),
             level_settings: cx.new(LevelSettingsPanel::new),
+            water: cx.new(WaterPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -270,6 +279,7 @@ impl Panels {
             PanelKind::FindInProject => panel_handle(panels.find_in_project.clone()),
             PanelKind::TrackTimeline => panel_handle(panels.track_timeline.clone()),
             PanelKind::LevelSettings => panel_handle(panels.level_settings.clone()),
+            PanelKind::Water => panel_handle(panels.water.clone()),
         }
     }
 
@@ -296,6 +306,7 @@ impl Panels {
             PanelKind::FindInProject => panels.find_in_project.entity_id(),
             PanelKind::TrackTimeline => panels.track_timeline.entity_id(),
             PanelKind::LevelSettings => panels.level_settings.entity_id(),
+            PanelKind::Water => panels.water.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -386,6 +397,10 @@ impl Panels {
             }
             PanelKind::LevelSettings => {
                 let panel = panels.level_settings.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Water => {
+                let panel = panels.water.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

@@ -1,7 +1,7 @@
 # {{title}}
 
-Made from the **Showcase** template of OxideEngine: two levels that show what
-the renderer does.
+Made from the **Showcase** template of OxideEngine: levels that show what the
+renderer and the water do.
 
 - `Content/levels/patina.scn.ron` (the start level): global illumination with
   **Patina**. A Cornell box, a corridor lit only by bounce light, an emissive
@@ -14,6 +14,20 @@ the renderer does.
   boulders and cliffs, all copies of one model of 330,000 triangles
   (`Content/models/rock.glb`, with Virtual Geometry on in its Import
   Settings): more than 20 million triangles in all.
+- `Content/levels/ocean.scn.ron`: the **Surface** water. An open sea with
+  wind waves and swell, a beach and a headland that break the waves into
+  foam, a **Calm Bay** zone that brings the waves down to a fifth inside it,
+  and a boat that floats on its own `Buoyancy` and rocks with the waves.
+  During Play the arrow keys steer it (`src/boat.rs`). Fly under the surface
+  to see the water from inside.
+- `Content/levels/river.scn.ron`: **Surface** and **Flow** together. A river
+  runs down a channel to a **Flow Domain**, where the water is simulated: it
+  comes in at the **Flow Source**, piles up behind a weir, spills over it,
+  goes round a boulder and leaves at the **Flow Drain**. The domain is
+  baked (`Content/water/flow_domain.oxflow`) and set to Baked + local, so
+  near the camera it still reacts. Open Window > Water to see what each
+  body and domain costs, to simulate, bake and switch between Baked, Baked +
+  local and Live.
 
 Open a level from the Content Browser and look at it with the viewport's
 Visualize menu (Patina Overview, Facet Clusters, Shader Complexity, …). During Play the camera

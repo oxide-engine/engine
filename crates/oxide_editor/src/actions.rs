@@ -49,6 +49,7 @@ actions!(
         CommandPalette,
         ShowLandscape,
         ShowConsoleVariables,
+        ShowWater,
         ShowReferenceViewer,
         ShowLive,
         ShowFindInProject,
@@ -71,6 +72,14 @@ actions!(
         AddCamera,
         AddRenderSettings,
         AddSky,
+        AddZoneSphere,
+        AddZoneRegion,
+        AddOcean,
+        AddLake,
+        AddRiver,
+        AddFlowDomain,
+        AddFlowSource,
+        AddFlowDrain,
         AddFogVolume,
         AddReflectionProbe,
         AddDecal,
@@ -93,6 +102,7 @@ actions!(
         GizmoScale,
         FrameSelected,
         ToggleGameView,
+        PreviewWeatherOff,
         ViewLit,
         ViewUnlit,
         ViewWireframe,
@@ -169,6 +179,14 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.camera", "Add Camera", "Add", None, AddCamera),
     command!("add.render_settings", "Add Render Settings", "Add", None, AddRenderSettings),
     command!("add.sky", "Add Sky", "Add", None, AddSky),
+    command!("add.zone_sphere", "Add Sphere Zone", "Add", None, AddZoneSphere),
+    command!("add.zone_region", "Add Region Zone", "Add", None, AddZoneRegion),
+    command!("add.ocean", "Add Ocean", "Add", None, AddOcean),
+    command!("add.lake", "Add Lake", "Add", None, AddLake),
+    command!("add.river", "Add River", "Add", None, AddRiver),
+    command!("add.flow_domain", "Add Flow Domain", "Add", None, AddFlowDomain),
+    command!("add.flow_source", "Add Flow Source", "Add", None, AddFlowSource),
+    command!("add.flow_drain", "Add Flow Drain", "Add", None, AddFlowDrain),
     command!("add.fog_volume", "Add Fog Volume", "Add", None, AddFogVolume),
     command!("add.reflection_probe", "Add Reflection Probe", "Add", None, AddReflectionProbe),
     command!("add.decal", "Add Decal", "Add", None, AddDecal),
@@ -199,6 +217,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     // As in Unreal: the scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
+    command!("viewport.preview_weather_off", "Preview Weather: Back to the Level's Weather", "Viewport", Some("alt-shift-w"), PreviewWeatherOff),
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
@@ -207,6 +226,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
+    command!("window.water", "Water", "Window", Some("shift-7"), ShowWater),
     command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.live", "Live", "Window", Some("shift-5"), ShowLive),
     command!("window.outputs", "Outputs", "Window", Some("shift-6"), ShowOutputs),
@@ -364,6 +384,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowConsoleVariables, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
     });
+    cx.on_action(|_: &ShowWater, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Water, cx)));
     cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
     cx.on_action(move |_: &ToggleShow, cx| {
         session(cx).update(cx, |session, cx| {
@@ -410,6 +431,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
     cx.on_action(move |_: &ToggleGameView, cx| session(cx).update(cx, |session, cx| session.toggle_game_view(cx)));
+    cx.on_action(move |_: &PreviewWeatherOff, cx| crate::panels::viewport::send_weather_preview(None, cx));
     cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {
@@ -570,6 +592,14 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::GaussianSplat => cx.on_action(move |_: &AddGaussianSplat, cx| create(cx)),
         EntityKind::Terrain => cx.on_action(move |_: &AddTerrain, cx| create(cx)),
         EntityKind::Sky => cx.on_action(move |_: &AddSky, cx| create(cx)),
+        EntityKind::ZoneSphere => cx.on_action(move |_: &AddZoneSphere, cx| create(cx)),
+        EntityKind::ZoneRegion => cx.on_action(move |_: &AddZoneRegion, cx| create(cx)),
+        EntityKind::Ocean => cx.on_action(move |_: &AddOcean, cx| create(cx)),
+        EntityKind::Lake => cx.on_action(move |_: &AddLake, cx| create(cx)),
+        EntityKind::River => cx.on_action(move |_: &AddRiver, cx| create(cx)),
+        EntityKind::FlowDomain => cx.on_action(move |_: &AddFlowDomain, cx| create(cx)),
+        EntityKind::FlowSource => cx.on_action(move |_: &AddFlowSource, cx| create(cx)),
+        EntityKind::FlowDrain => cx.on_action(move |_: &AddFlowDrain, cx| create(cx)),
         EntityKind::UiRoot => cx.on_action(move |_: &AddUiRoot, cx| create(cx)),
         EntityKind::Fixture => cx.on_action(move |_: &AddFixture, cx| create(cx)),
         EntityKind::Projector => cx.on_action(move |_: &AddProjector, cx| create(cx)),

@@ -35,6 +35,8 @@ mod control_material;
 mod control_terrain;
 mod control_ui;
 mod control_wave;
+mod control_weather;
+mod weather_editor;
 mod create_asset;
 mod cvars;
 mod game_process;

@@ -24,6 +24,8 @@ blake3 = "1"
 oxide_build.workspace = true
 # The graph-based materials core (no Bevy): model, validation, node library.
 oxide_render.workspace = true
+# Weather presets and climates (no Bevy): the Preview Weather menu, `weather.preset.*`.
+oxide_weather_core.workspace = true
 oxide_devloop.workspace = true
 oxide_tarsia.workspace = true
 lsp-types = "0.97"

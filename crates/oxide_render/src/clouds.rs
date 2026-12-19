@@ -53,7 +53,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use bytemuck::{Pod, Zeroable};
 
 use crate::clouds_noise;
-use crate::settings::{CloudsSettings, RenderInternal, RenderSettings, SceneCapture};
+use crate::settings::{CloudsSettings, ResolvedRenderSettings};
 
 pub struct CloudsPlugin;
 
@@ -107,17 +107,15 @@ fn generate_noise(
     mut noise: ResMut<CloudNoise>,
     mut task: Local<NoiseTask>,
     mut images: ResMut<Assets<Image>>,
-    settings: Query<&RenderSettings>,
-    layer: Option<Res<crate::sky::SkyLayer>>,
+    cameras: Query<&ResolvedRenderSettings>,
 ) {
     if noise.image.is_some() {
         return;
     }
     match task.0.as_mut() {
         None => {
-            // The weather of a level sky can turn them on too.
-            let from_sky = layer.and_then(|layer| layer.0).is_some_and(|state| state.weather.cloud_coverage > 0.01);
-            if from_sky || settings.iter().any(|s| s.clouds.enabled) {
+            // The weather of a level sky, or a zone, can turn them on too.
+            if cameras.iter().any(|resolved| resolved.settings.clouds.enabled) {
                 let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1));
                 task.0 = Some(AsyncComputeTaskPool::get().spawn(async move { clouds_noise::generate(threads) }));
             }
@@ -203,18 +201,12 @@ impl GpuClouds {
 
 fn extract_clouds(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
-    globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&ResolvedRenderSettings>), With<Camera3d>>>,
     scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
-    layer: Extract<Option<Res<crate::sky::SkyLayer>>>,
 ) {
-    let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    let layer = layer.as_deref().cloned().unwrap_or_default();
-    for (render_entity, camera, own, style) in &cameras {
+    for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
-        let wanted = crate::sky::layered(own.or(global), crate::sky::layer_for(&layer, style)).filter(|s| {
-            camera.is_active && s.clouds.enabled && s.clouds.density > 0.0 && s.clouds.coverage > 0.0
-        });
+        let wanted = resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.clouds.enabled && s.clouds.density > 0.0 && s.clouds.coverage > 0.0);
         match wanted {
             Some(settings) => {
                 // `r.clouds.*`: maximum steps and ground shadows.

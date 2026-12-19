@@ -38,6 +38,8 @@ const TRACK: u32 = 0x2A2522;
 const BAR: (f32, f32, f32, f32) = (90., 489., 780., 2.);
 /// Status text: x and baseline, size.
 const STATUS: (f32, f32, f32) = (90., 478., 13.);
+/// The name of the project being opened, in bold over the status: x and baseline, size.
+const PROJECT: (f32, f32, f32) = (90., 450., 22.);
 /// Version under the wordmark: x and baseline, size.
 const VERSION: (f32, f32, f32) = (228., 310., 20.);
 /// Lato: ascent and descent in em (hhea 1974 and 426 over 2000). With
@@ -71,12 +73,26 @@ pub fn open(cx: &mut App) -> bool {
         ..Default::default()
     };
     match cx.open_window(options, |_, cx| cx.new(|cx| SplashView::new(cx))) {
-        Ok(_) => true,
+        Ok(handle) => {
+            cx.set_global(OpenSplash(handle.into()));
+            true
+        }
         Err(err) => {
             eprintln!("cannot open the splash screen: {err}");
             false
         }
     }
+}
+
+/// The splash window while it is open, for `editor.screenshot window=splash`.
+struct OpenSplash(gpui::AnyWindowHandle);
+
+impl gpui::Global for OpenSplash {}
+
+/// The splash's window, if it is open.
+pub fn hwnd(cx: &mut App) -> Option<isize> {
+    let handle = cx.try_global::<OpenSplash>()?.0;
+    handle.update(cx, |_, window, _| crate::win32::hwnd_of(window)).ok().flatten()
 }
 
 fn png(bytes: &'static [u8]) -> Arc<Image> {
@@ -196,6 +212,7 @@ impl Render for SplashView {
         } else {
             trf("Version {version}", &[("version", &env!("CARGO_PKG_VERSION"))])
         };
+        let project = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.project.name().to_owned());
         let glow = 0.10 + 0.04 * (std::f32::consts::TAU * t / LOOP).sin();
         let (bar_x, bar_y, bar_w, bar_h) = BAR;
 
@@ -211,6 +228,10 @@ impl Render for SplashView {
             .children(self.streaks.iter().map(|streak| streak.render(t)))
             .child(img(self.logo.clone()).absolute().top_0().left_0().size_full())
             .child(text(VERSION, version, TEXT_DIM))
+            .children(project.map(|name| {
+                // A long name ends with an ellipsis at the width of the bar.
+                text(PROJECT, name, PAPER).font_weight(gpui::FontWeight::BOLD).max_w(px(BAR.2)).overflow_hidden().text_ellipsis()
+            }))
             .child(text(STATUS, status.to_string(), TEXT_DIM))
             .child(
                 div()
@@ -227,7 +248,7 @@ impl Render for SplashView {
 }
 
 /// A row of Lato with the baseline at `(x, baseline)`.
-fn text((x, baseline, size): (f32, f32, f32), content: String, color: u32) -> impl IntoElement {
+fn text((x, baseline, size): (f32, f32, f32), content: String, color: u32) -> gpui::Div {
     div()
         .absolute()
         .left(px(x))

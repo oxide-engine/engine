@@ -35,6 +35,8 @@ mod animator;
 mod live;
 mod material_params;
 mod script;
+mod weather;
+mod zone;
 
 /// What a text box of the inspector stands for.
 #[derive(Clone)]
@@ -56,6 +58,10 @@ enum Slot {
     ColorChannel(String),
     /// A numeric parameter of an `Animator`: the list is rewritten.
     AnimParam(String),
+    /// The number of an override of a `Zone` (its place in the list).
+    ZoneNumber(usize),
+    /// One axis of the vector of an override of a `Zone`.
+    ZoneVector(usize, usize, [f64; 3]),
     /// A number setting of a Tarsia script: the override list is rewritten.
     ScriptNumber { name: String, range: Option<(f64, f64)>, unit: Option<String>, integer: bool },
     /// A text setting of a Tarsia script.
@@ -125,6 +131,8 @@ pub struct DetailsPanel {
     defaults: HashMap<String, HashMap<String, Value>>,
     /// The open colour picker.
     picker: Option<ColorEdit>,
+    /// What the zones do where the camera is, for the rows of a `Zone`.
+    zone: zone::ZoneData,
 }
 
 /// A colour of Details being edited in the colour picker.
@@ -148,6 +156,8 @@ pub(super) struct ColorTarget {
     label: String,
     /// A setting of a Tarsia script: the value is the override list.
     script: Option<String>,
+    /// An override of a `Zone` (its place in the list): the value is the list.
+    zone: Option<usize>,
 }
 
 /// From how many groups up a component shows them closed, like the categories of Unreal.
@@ -210,6 +220,7 @@ impl DetailsPanel {
             live: live::LiveBindings::default(),
             defaults: HashMap::new(),
             picker: None,
+            zone: zone::ZoneData::default(),
         }
     }
 
@@ -675,6 +686,7 @@ impl DetailsPanel {
                     path: field.path.clone(),
                     label: format!("{} › {}", short(component), if field.label.is_empty() { "value" } else { &field.label }),
                     script: None,
+                    zone: None,
                 };
                 let (open, raw) = (target.clone(), field.raw.clone());
                 let editable = reflect::color_linear(&field.raw).is_some();
@@ -740,6 +752,17 @@ impl DetailsPanel {
                 for child in children {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
+                        oxide_protocol::zones::ZONE if child.path == ".overrides" => self.zone_overrides(entity, child, window, cx),
+                        // The weather preset: a grid of icons, the engine's and the project's
+                        // (the path itself would read as a missing asset for an engine preset).
+                        oxide_protocol::weather::SKY if child.path == ".weather" => self.weather_presets(entity, child, cx),
+                        // The strip of the gradient, over the fields that set it.
+                        zone::ZONE_SPHERE | zone::ZONE_REGION if child.path == ".falloff" => div()
+                            .flex()
+                            .flex_col()
+                            .child(self.zone_gradient(&child.raw))
+                            .child(self.render_field(entity, component, child, child_depth, window, cx))
+                            .into_any_element(),
                         script::TARSIA_SCRIPT if child.path == ".overrides" => self.script_settings(entity, child, window, cx),
                         script::TARSIA_SCRIPT if child.path == ".script" => self.script_asset(entity, field, child, child_depth, cx),
                         script::TARSIA_SCRIPT if child.path == ".component" => self.script_component(entity, field, child, child_depth, cx),
@@ -779,7 +802,7 @@ impl DetailsPanel {
         // channel fields keep their own clicks).
         let name: AnyElement = match (&field.kind, reflect::color_linear(&field.raw)) {
             (FieldKind::Color { .. }, Some(_)) => {
-                let target = ColorTarget { entity, component: component.to_owned(), path: field.path.clone(), label: format!("{} › {}", short(component), label), script: None };
+                let target = ColorTarget { entity, component: component.to_owned(), path: field.path.clone(), label: format!("{} › {}", short(component), label), script: None, zone: None };
                 let raw = field.raw.clone();
                 div()
                     .id(SharedString::from(key("color-name")))
@@ -795,6 +818,11 @@ impl DetailsPanel {
                     .into_any_element()
             }
             _ => name,
+        };
+        // A zone is changing this value where the camera is: a mark says so.
+        let name = match self.zone_marker(component, &field.path, &key("zone-mark"), cx) {
+            Some(mark) => div().flex().items_center().gap_1().child(div().min_w(px(0.)).overflow_hidden().child(name)).child(mark).into_any_element(),
+            None => name,
         };
         let label = ui::property_label(name, depth);
         match component_info::field_tooltip(component, &field.path) {
@@ -868,7 +896,7 @@ impl DetailsPanel {
         let rgba = reflect::color_linear(&value).ok_or_else(|| anyhow::anyhow!("{path} is not an RGB colour"))?;
         let label = format!("{} › {}", short(&component), path.trim_start_matches('.'));
         let picker = details.update(cx, |details, cx| {
-            details.open_picker(ColorTarget { entity, component, path, label, script: None }, value, rgba, at, None, cx)
+            details.open_picker(ColorTarget { entity, component, path, label, script: None, zone: None }, value, rgba, at, None, cx)
         });
         if eyedropper {
             picker.update(cx, |picker, cx| picker.start_eyedropper(cx));
@@ -880,9 +908,10 @@ impl DetailsPanel {
 
 /// The value to write for the colour `rgba` picked.
 fn written_color(target: &ColorTarget, like: &Value, rgba: [f32; 4]) -> Value {
-    match &target.script {
-        None => reflect::color_with_linear(like, rgba),
-        Some(name) => script::with_override(like, name, Some(script::color_text(rgba.map(f64::from)))),
+    match (&target.script, target.zone) {
+        (Some(name), _) => script::with_override(like, name, Some(script::color_text(rgba.map(f64::from)))),
+        (None, Some(index)) => zone::with_color(like, index, rgba),
+        (None, None) => reflect::color_with_linear(like, rgba),
     }
 }
 
@@ -1043,6 +1072,8 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
         }
         Slot::ColorChannel(channel) => reflect::color_with_channel(&binding.raw, channel, v),
         Slot::AnimParam(name) => Some(animator::with_param(&binding.raw, name, Some(json!({ "Float": v })))),
+        Slot::ZoneNumber(index) => Some(zone::with_number(&binding.raw, *index, v)),
+        Slot::ZoneVector(index, axis, values) => Some(zone::with_axis(&binding.raw, *index, *axis, *values, v)),
     }
 }
 
@@ -1119,7 +1150,10 @@ fn hint(path: &str) -> Hint {
         "time_of_day" => Hint::Range((0., 24.)),
         "latitude" => Hint::Range((-90., 90.)),
         "day_of_year" => Hint::Range((1., 365.)),
-        "north" => Hint::Range((0., 360.)),
+        "north" | "wind_direction" | "direction" => Hint::Range((0., 360.)),
+        // The weather values and the surface state (`Sky.overrides`, `Sky.surface`).
+        "cloud_coverage" | "fog" | "rain" | "snow" | "dust" | "thunder" | "gusts" | "wetness" | "puddles" | "snow_cover" | "dust_cover" => Hint::Range((0., 1.)),
+        "speed" => Hint::Range((0., 30.)),
         _ => Hint::None,
     }
 }
@@ -1188,7 +1222,7 @@ fn expression_vars(slot: &Slot) -> Vec<(&'static str, f64)> {
     match slot {
         Slot::VectorAxis { values, .. } => AXES.into_iter().zip(values.iter().copied()).collect(),
         Slot::Euler(_, euler, _) => AXES.into_iter().zip(euler.iter().copied()).collect(),
-        Slot::ScriptVector(_, _, values) => AXES.into_iter().zip(values.iter().copied()).collect(),
+        Slot::ScriptVector(_, _, values) | Slot::ZoneVector(_, _, values) => AXES.into_iter().zip(values.iter().copied()).collect(),
         Slot::ScriptColor(_, _, values) => ["r", "g", "b", "a"].into_iter().zip(values.iter().copied()).collect(),
         _ => Vec::new(),
     }

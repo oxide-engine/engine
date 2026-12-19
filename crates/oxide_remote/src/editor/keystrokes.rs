@@ -17,12 +17,16 @@ pub fn collect(
     mut pressed: MessageReader<KeyboardInput>,
     input: Res<super::play_view::EditorInput>,
     drag: Res<GizmoDrag>,
-    handles: Res<super::handles::RadiusHandles>,
+    handles: Res<super::component_handles::Handles>,
+    radius: Res<super::handles::RadiusHandles>,
     mut state: ResMut<EditorState>,
 ) {
-    // In flight WASD move the camera, during a drag (gizmo or radius) Esc cancels.
+    // Delete and Esc on a selected handle (a point of a spline) are the
+    // handle's: the editor would delete or deselect the whole entity.
+    let for_handle = handles.took_key();
+    // In flight WASD move the camera, during a drag (gizmo or handle) Esc cancels.
     // In the game the right button is its own: Play shortcuts still apply.
-    if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() || handles.is_dragging() {
+    if (input.buttons.pressed(MouseButton::Right) && !state.viewing_game()) || drag.is_active() || radius.is_dragging() {
         pressed.clear();
         return;
     }
@@ -33,6 +37,7 @@ pub fn collect(
     for event in pressed.read().filter(|event| event.state.is_pressed() && !event.repeat) {
         if state.keystrokes.len() < MAX_PENDING
             && let Some(text) = keystroke(event.key_code, &event.logical_key, ctrl, alt, shift)
+            && !(for_handle && matches!(text.as_str(), "delete" | "escape"))
         {
             state.keystrokes.push(text);
         }

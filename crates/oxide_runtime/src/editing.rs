@@ -137,6 +137,54 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 }
             }
         }
+        // Ten metres around the point, fading to nothing at the edge.
+        EntityKind::ZoneSphere => {
+            #[cfg(feature = "render")]
+            entity.insert(oxide_render::zones::ZoneSphere::default());
+        }
+        // An outline of eight points on a circle, to drag into shape.
+        EntityKind::ZoneRegion => {
+            #[cfg(feature = "render")]
+            entity.insert((oxide_render::zones::ZoneRegion::default(), oxide_render::zones::Spline::circle(10.0, 8)));
+        }
+        // Water at the height of the point, so it shows in front of the camera.
+        EntityKind::Ocean => {
+            #[cfg(feature = "water")]
+            entity.insert(oxide_water::WaterBody::ocean());
+        }
+        // A pond of 30 m to drag into shape.
+        EntityKind::Lake => {
+            #[cfg(feature = "water")]
+            entity.insert((oxide_water::WaterBody::lake(), oxide_render::zones::Spline::circle(15.0, 10)));
+        }
+        // Forty metres of river, 6 wide, going forward and a little down.
+        EntityKind::River => {
+            #[cfg(feature = "water")]
+            {
+                let mut path = oxide_render::zones::Spline::path([
+                    Vec3::new(-20.0, 0.0, 0.5),
+                    Vec3::new(-5.0, 3.0, 0.2),
+                    Vec3::new(10.0, -2.0, -0.2),
+                    Vec3::new(20.0, 0.0, -0.5),
+                ]);
+                for point in &mut path.points {
+                    point.width = 6.0;
+                }
+                entity.insert((oxide_water::WaterBody::river(), path));
+            }
+        }
+        EntityKind::FlowDomain => {
+            #[cfg(feature = "water")]
+            entity.insert(oxide_water::FlowDomain::default());
+        }
+        EntityKind::FlowSource => {
+            #[cfg(feature = "water")]
+            entity.insert(oxide_water::FlowModifier::default());
+        }
+        EntityKind::FlowDrain => {
+            #[cfg(feature = "water")]
+            entity.insert(oxide_water::FlowModifier { kind: oxide_water::FlowModifierKind::Drain, ..default() });
+        }
         EntityKind::FogVolume => {
             entity.insert((bevy::light::FogVolume::default(), transform.with_scale(Vec3::new(20.0, 20.0, 6.0))));
         }

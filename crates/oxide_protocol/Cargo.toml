@@ -10,6 +10,9 @@ serde.workspace = true
 # Only for the free parameters of `gameplay::InputRebind`.
 serde_json.workspace = true
 
+# The weather's values and presets (no Bevy), in `weather`.
+oxide_weather_core.workspace = true
+
 # Format of the in-game UI files (`.oxui`, `.oxtheme`, `.oxloc`): same
 # version as oxide_runtime and the Bevy scenes.
 ron = "0.12"

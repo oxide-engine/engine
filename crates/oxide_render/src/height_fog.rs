@@ -46,7 +46,7 @@ use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bevy::shader::ShaderDefVal;
 use bytemuck::{Pod, Zeroable};
 
-use crate::settings::{HeightFogSettings, RenderInternal, RenderSettings, SceneCapture};
+use crate::settings::{HeightFogSettings, ResolvedRenderSettings};
 
 /// Below the base height the density grows by at most this much.
 pub const MAX_GROWTH: f32 = 8.0;
@@ -101,20 +101,15 @@ impl GpuHeightFog {
     }
 }
 
-/// The game's 3D cameras with the height fog on, in their own settings
-/// or in the global ones (like `settings::resolved`).
+/// The 3D cameras with the height fog on in their resolved settings.
 fn extract_height_fog(
     mut commands: Commands,
-    cameras: Extract<Query<(RenderEntity, &Camera, Option<&RenderSettings>, Option<&crate::view_style::ViewStyle>), (With<Camera3d>, Or<(Without<RenderInternal>, With<SceneCapture>)>)>>,
-    globals: Extract<Query<(Entity, &RenderSettings), Without<Camera>>>,
+    cameras: Extract<Query<(RenderEntity, &Camera, Option<&ResolvedRenderSettings>), With<Camera3d>>>,
     scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
-    layer: Extract<Option<Res<crate::sky::SkyLayer>>>,
 ) {
-    let global = globals.iter().min_by_key(|(entity, _)| *entity).map(|(_, s)| s);
-    let layer = layer.as_deref().cloned().unwrap_or_default();
-    for (render_entity, camera, own, style) in &cameras {
+    for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
-        match crate::sky::layered(own.or(global), crate::sky::layer_for(&layer, style)).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
+        match resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
             Some(settings) => {
                 // `r.height_fog.max_steps`.
                 let fog = match scalability.as_deref() {
