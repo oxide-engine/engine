@@ -453,9 +453,17 @@ fn vertex(in: WaterVertex) -> VertexOutput {
 
     if mode() == OCEAN {
         world.z = level();
-        // Waves shorten and drop in shallow water instead of walking onto
-        // the beach at full height.
-        scale *= smoothstep(0.0, 6.0, bed_depth(rest));
+        let depth = bed_depth(rest);
+        // Waves shoal gently in shallow water instead of flattening to a ruler
+        // 6 m offshore, with a soft organic swash along the shoreline.
+        scale *= mix(0.22, 1.0, smoothstep(0.0, 5.0, depth));
+        if depth < 4.0 {
+            let swash_zone = 1.0 - smoothstep(0.0, 4.0, max(depth, 0.0));
+            let bend = value_noise(rest * 0.08) * 3.5 + value_noise(rest * 0.22) * 1.5;
+            let swash = sin(depth * 2.2 - time() * 1.35 + bend) * 0.085
+                + sin(rest.y * 0.14 + bend * 0.7 - time() * 0.75) * 0.045;
+            world.z += swash * swash_zone;
+        }
     } else if mode() == FLOW {
         let state = flow_at(rest);
         if state.y > DRY {
@@ -756,7 +764,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     var flow_grad = vec2<f32>(0.0);
     if mode() == OCEAN {
         depth_here = bed_depth(rest);
-        scale *= smoothstep(0.0, 6.0, depth_here);
+        scale *= mix(0.25, 1.0, smoothstep(0.0, 5.0, depth_here));
     } else if mode() == FLOW {
         let state = flow_at(rest);
         if state.y <= DRY {
