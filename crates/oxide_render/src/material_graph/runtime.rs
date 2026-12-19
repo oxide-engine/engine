@@ -1145,3 +1145,13 @@ fn sampler_image(address_mode: ImageAddressMode) -> Image {
     });
     image
 }
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+
+    #[test]
+    fn enable_camera_transmission_initializes() {
+        IntoSystem::into_system(super::enable_camera_transmission).initialize(&mut World::new());
+    }
+}
