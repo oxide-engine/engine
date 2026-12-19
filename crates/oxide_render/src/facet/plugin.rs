@@ -73,6 +73,10 @@ pub enum FacetDebugView {
     OcclusionPass,
     /// One tint per page (streaming).
     Pages,
+    /// The estimated cost of the material of each pixel, for the Shader
+    /// Complexity view (`crate::shader_complexity`): not a Facet mode of its
+    /// own, so not in [`Self::ALL`]. 11 is the Wireframe style (`MODE_WIREFRAME`).
+    ShaderComplexity = 12,
 }
 
 impl FacetDebugView {
@@ -108,6 +112,7 @@ impl FacetDebugView {
             Self::Overdraw => "overdraw",
             Self::OcclusionPass => "occlusion_pass",
             Self::Pages => "pages",
+            Self::ShaderComplexity => "shader_complexity",
         }
     }
 
@@ -380,10 +385,10 @@ fn follow_visualization(active: Option<Res<ActiveVisualization>>, mut view: ResM
     if !active.is_changed() || active.is_added() && active.0.is_none() {
         return;
     }
-    let wanted = active
-        .0
-        .and_then(|id| FacetDebugView::ALL.into_iter().find(|v| v.visualization() == Some(id)))
-        .unwrap_or_default();
+    let wanted = match active.0 {
+        Some(Visualization::ShaderComplexity) => FacetDebugView::ShaderComplexity,
+        id => id.and_then(|id| FacetDebugView::ALL.into_iter().find(|v| v.visualization() == Some(id))).unwrap_or_default(),
+    };
     if *view != wanted {
         *view = wanted;
     }

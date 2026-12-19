@@ -532,5 +532,81 @@
         ),
       },
     ),
+    4294966024: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Glass Pane Front",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.6, 3.2, 1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/glass.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.04, 1.6, 2.0),
+        ),
+      },
+    ),
+    4294966025: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Glass Pane Middle",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, 3.4, 1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/glass.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.04, 1.6, 2.0),
+        ),
+      },
+    ),
+    4294966026: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Glass Pane Back",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.4, 3.6, 1.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/glass.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.04, 1.6, 2.0),
+        ),
+      },
+    ),
+    4294966027: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lava Sphere",
+        "bevy_transform::components::transform::Transform": (
+          translation: (5.6, 5.6, 0.9),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/lava.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.9,
+        ),
+      },
+    ),
   },
 )

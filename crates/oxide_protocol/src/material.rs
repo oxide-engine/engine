@@ -125,6 +125,22 @@ pub struct MaterialStatus {
     /// The game is using a live version instead of the file.
     #[serde(default)]
     pub live: bool,
+    /// The estimated cost of the pixel shader, as the Shader Complexity view
+    /// colours it; once compiled.
+    #[serde(default)]
+    pub cost: Option<ShaderCost>,
+}
+
+/// The estimated cost of a pixel shader: weighted operations counted on the
+/// compiled shader, not a measure of the GPU (see `oxide_render::shader_cost`).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct ShaderCost {
+    /// Instructions plus the weighted texture samples: the number of the view.
+    pub total: f32,
+    pub instructions: f32,
+    pub texture_samples: f32,
+    /// `total` as a fraction of the scale of the view (1 = white).
+    pub fraction: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

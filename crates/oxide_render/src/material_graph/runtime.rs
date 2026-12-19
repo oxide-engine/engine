@@ -191,6 +191,10 @@ pub struct GraphShader {
     /// the graph (opaque or Masked, also with World Position Offset).
     #[reflect(ignore)]
     pub facet_shader: Option<Handle<Shader>>,
+    /// The estimated cost of the pixel shader (`crate::shader_cost`), for the
+    /// Shader Complexity view; `None` if naga could not read it.
+    #[reflect(ignore)]
+    pub cost: Option<crate::shader_cost::ShaderCost>,
     /// The graph moves the vertices (World Position Offset or Displacement):
     /// the vertex is also the generated one.
     pub uses_wpo: bool,
@@ -297,6 +301,8 @@ pub struct MaterialStatus {
     pub uses_wpo: bool,
     /// Changes by itself over time.
     pub animated: bool,
+    /// The estimated cost of the pixel shader (Shader Complexity).
+    pub cost: Option<crate::shader_cost::ShaderCost>,
 }
 
 /// A graph being edited in the editor, not (yet) saved: it wins over the file.
@@ -341,6 +347,8 @@ pub struct GraphMaterials {
     /// produces the file and the editor reloads it, the texture comes back.
     failed_handles: Vec<(String, Handle<Image>)>,
     samplers: Option<(Handle<Image>, Handle<Image>)>,
+    /// The estimated cost of each compiled shader, by hash of the WESL.
+    costs: HashMap<u64, Option<crate::shader_cost::ShaderCost>>,
     /// Grows with every change that forces rebuilding the materials.
     generation: u64,
 }
@@ -978,6 +986,13 @@ impl Resolver<'_> {
         let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
         let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
         let generation = self.state.generation;
+        let cost = *self.state.costs.entry(compiled.hash).or_insert_with(|| match crate::shader_cost::graph_cost(&compiled) {
+            Ok(cost) => Some(cost),
+            Err(error) => {
+                warn!("Material graph '{path}': the cost of its shader cannot be estimated: {error}");
+                None
+            }
+        });
         let params = GraphParams { v: values.map(Vec4::from_array) };
         let existing = self.state.materials.get_mut(&material_key).map(|(material, used)| {
             *used = generation;
@@ -1038,6 +1053,7 @@ impl Resolver<'_> {
                         sampler_clamp: clamp,
                         shader: Some(shader),
                         facet_shader,
+                        cost,
                         uses_wpo: compiled.uses_wpo,
                         uses_displacement: compiled.uses_displacement,
                         tessellation_edge: if compiled.uses_displacement { settings.tessellation_edge.max(0.0) } else { 0.0 },
@@ -1063,6 +1079,7 @@ impl Resolver<'_> {
                 textures: compiled.textures.len(),
                 uses_wpo: compiled.uses_wpo,
                 animated: compiled.body.contains("in.time"),
+                cost,
             },
         );
         (Resolved::Ready(material), watched)

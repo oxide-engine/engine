@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>shader-complexity</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M6 41 C6 39.343 7.343 38 9 38 L17 38 C18.657 38 20 39.343 20 41 L20 55 C20 56.657 18.657 58 17 58 L9 58 C7.343 58 6 56.657 6 55 Z M25 27 C25 25.343 26.343 24 28 24 L36 24 C37.657 24 39 25.343 39 27 L39 55 C39 56.657 37.657 58 36 58 L28 58 C26.343 58 25 56.657 25 55 Z M44 9 C44 7.343 45.343 6 47 6 L55 6 C56.657 6 58 7.343 58 9 L58 55 C58 56.657 56.657 58 55 58 L47 58 C45.343 58 44 56.657 44 55 Z" fill="#ffffff"/>
+  </g>
+</svg>

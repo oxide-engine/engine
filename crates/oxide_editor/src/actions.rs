@@ -106,6 +106,7 @@ actions!(
         ViewLit,
         ViewUnlit,
         ViewWireframe,
+        ViewShaderComplexity,
         ToggleOverviewFinal,
         GraphAddNode,
         GraphFrame,
@@ -220,6 +221,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
+    command!("viewport.shader_complexity", "View Mode: Shader Complexity", "Viewport", Some("alt-8"), ViewShaderComplexity),
     command!("viewport.overview_final", "Patina Overview: Show Final Image", "Viewport", None, ToggleOverviewFinal),
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
@@ -509,6 +511,15 @@ pub fn init(cx: &mut App) {
     cx.on_action(move |_: &ViewLit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Lit, cx)));
     cx.on_action(move |_: &ViewUnlit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Unlit, cx)));
     cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
+    cx.on_action(move |_: &ViewShaderComplexity, cx| {
+        let mode = ViewMode::Visualize(oxide_protocol::visualization::Visualization::ShaderComplexity);
+        // Only when the game can draw it (its renderer may be older or reduced).
+        session(cx).update(cx, |session, cx| {
+            if session.view_modes.iter().any(|info| ViewMode::Visualize(info.id) == mode) {
+                session.set_view_mode(mode, cx);
+            }
+        });
+    });
     cx.on_action(move |_: &ToggleOverviewFinal, cx| crate::cvars::toggle_overview_final(cx));
 }
 

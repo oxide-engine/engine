@@ -11,7 +11,9 @@
 //! ```
 //!
 //! `check` validates and compiles: it prints errors and warnings with the node, the
-//! exposed parameters and the textures, and exits with 1 if there are errors. Material
+//! exposed parameters, the textures and the estimated cost of the pixel shader
+//! (`oxide_render::shader_cost`, the number of the Shader Complexity view), and
+//! exits with 1 if there are errors. Material
 //! functions and the parents of instances are looked for in the project's `Content`
 //! (the one that contains the file, or `--project`).
 
@@ -129,6 +131,8 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
         GraphKind::Function => None,
     };
     let errors = validation.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+    // The estimated cost of the pixel shader, as the Shader Complexity view shows it.
+    let cost = compiled.as_ref().map(oxide_render::shader_cost::graph_cost);
     let node_title = |id| {
         loaded.graph.node(id).map(|node| nodes::find(&node.kind).map_or(node.kind.clone(), |def| def.title.to_owned())).unwrap_or_default()
     };
@@ -165,6 +169,16 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 "shading": c.settings.shading.label(),
                 "two_sided": c.settings.two_sided,
             })),
+            "cost": cost.as_ref().map(|cost| match cost {
+                Ok(cost) => json!({
+                    "total": cost.total().round(),
+                    "instructions": cost.instructions.round(),
+                    "texture_samples": cost.texture_samples.round(),
+                    "scale": oxide_render::shader_cost::COST_SCALE,
+                    "fraction": cost.normalized(),
+                }),
+                Err(error) => json!({ "error": error }),
+            }),
             "instance_chain": loaded.chain,
         });
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -198,6 +212,17 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 if compiled.uses_offset { ", world position offset" } else { "" },
                 if compiled.uses_displacement { ", displacement" } else { "" },
             );
+        }
+        match &cost {
+            Some(Ok(cost)) => println!(
+                "cost: {:.0} ({:.0} instructions, {:.0} texture samples; {:.0}% of the Shader Complexity scale, an estimate)",
+                cost.total(),
+                cost.instructions,
+                cost.texture_samples,
+                cost.normalized() * 100.0
+            ),
+            Some(Err(error)) => println!("cost: not measured: {error}"),
+            None => {}
         }
         println!("{}", if errors == 0 { "ok".to_owned() } else { format!("{errors} errors") });
     }

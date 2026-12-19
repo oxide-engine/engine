@@ -67,7 +67,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(ExtractSchedule, extract_emitters)
         .add_systems(Render, prepare_emitters.in_set(RenderSystems::PrepareResources))
         .add_systems(Render, prepare_bind_groups.in_set(RenderSystems::PrepareBindGroups))
-        .add_systems(Core3d, particles_pass.after(main_transparent_pass_3d).in_set(Core3dSystems::MainPass));
+        .add_systems(Core3d, particles_pass.after(main_transparent_pass_3d).after(crate::shader_complexity::CostCopy).in_set(Core3dSystems::MainPass));
 }
 
 /// `RestartEffect` lasts one frame: the render world has seen it.

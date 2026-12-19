@@ -277,7 +277,17 @@ pub(crate) struct TerrainRenderPlugin;
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
         let uploads = TerrainUploads::default();
+        use oxide_render::shader_complexity::{ShaderComplexityAppExt, standard_material_cost};
+        use oxide_render::shader_cost::ShaderCost;
         app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
+            // An estimate for the Shader Complexity view: the lit base, the
+            // height, slope and two weight textures, then each layer (colour,
+            // normal, roughness and the blend).
+            .shader_complexity_cost::<TerrainMaterial>("terrain", |m| {
+                let (base, coverage) = standard_material_cost(&m.base);
+                let layers = m.extension.uniform.layer_count as f32;
+                (base + ShaderCost::new(30.0, 4.0) + ShaderCost::new(14.0, 3.0) * layers, coverage, Some(bevy::render::render_resource::Face::Back))
+            })
             .insert_resource(uploads.clone())
             .init_resource::<TerrainGpus>()
             .init_resource::<Views>()
