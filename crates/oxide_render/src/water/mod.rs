@@ -89,7 +89,8 @@ pub struct WaterUniform {
     /// Distance at which each cascade has faded out, metres (detail goes far
     /// away first, so it does not shimmer).
     pub fades: Vec4,
-    /// Light lost per metre of water, per channel; w unused.
+    /// Light lost per metre of water, per channel; w: where the wind blows
+    /// to (radians, world), which stretches the foam into streaks.
     pub absorption: Vec4,
     /// Colour of the light the water sends back; w: glow through the crests.
     pub scattering: Vec4,
@@ -102,7 +103,8 @@ pub struct WaterUniform {
     /// Flow state: world x, y of cell (0, 0), cell size, cells along x.
     pub flow_area: Vec4,
     /// Flow state: cells along y; how far the flow carries the normals in a
-    /// cycle (m), cycle length (s), free.
+    /// cycle (m), cycle length (s); w: significant height of the waves (m),
+    /// for the light through the crests.
     pub flow: Vec4,
     /// Wave scale and depth of the bed around the camera: world x, y of the
     /// texture's corner, its side in metres, 1 when present.
@@ -110,6 +112,9 @@ pub struct WaterUniform {
     /// Ocean levels of detail: per level, where the morph to the next one
     /// starts and ends (pairs), metres.
     pub lods: [Vec4; MAX_LODS / 2],
+    /// Wakes around the camera: world x, y of the grid's corner, its side,
+    /// 1 when there are waves to draw.
+    pub wakes_area: Vec4,
 }
 
 impl Default for WaterUniform {
@@ -128,6 +133,7 @@ impl Default for WaterUniform {
             flow: Vec4::new(0.0, 0.0, 8.0, 0.0),
             shore_area: Vec4::ZERO,
             lods: [Vec4::ZERO; MAX_LODS / 2],
+            wakes_area: Vec4::ZERO,
         }
     }
 }
@@ -181,6 +187,10 @@ pub struct WaterShader {
     #[texture(107)]
     #[sampler(108)]
     pub shore: Option<Handle<Image>>,
+    /// Wakes around the camera: height (m), foam (`Rg16Float`).
+    #[texture(109)]
+    #[sampler(110)]
+    pub wakes: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for WaterShader {
@@ -381,8 +391,8 @@ mod tests {
 
     #[test]
     fn the_uniform_has_the_shader_layout() {
-        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels: 32 vec4.
-        assert_eq!(WaterUniform::min_size().get(), 32 * 16);
+        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes: 33 vec4.
+        assert_eq!(WaterUniform::min_size().get(), 33 * 16);
     }
 
     #[test]

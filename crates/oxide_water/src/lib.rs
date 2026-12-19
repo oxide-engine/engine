@@ -19,11 +19,12 @@ pub mod flow;
 pub mod methods;
 pub mod query;
 pub mod surface;
+pub mod wakes;
 
 use bevy::prelude::*;
 
 pub use body::{GerstnerWave, LevelWind, WaterBody, WaterLook, WaterShape, Waves, WaveQuality, WindSource};
-pub use buoyancy::{Buoyancy, Pontoon};
+pub use buoyancy::{Buoyancy, BuoyancyHull, BuoyancyMode, Pontoon};
 pub use camera::CameraWater;
 pub use flow::{FlowDomain, FlowEdge, FlowMode, FlowModifier, FlowModifierKind};
 pub use methods::register_methods;
@@ -82,9 +83,14 @@ impl Plugin for OxideWaterPlugin {
             .init_resource::<WaterClock>()
             .init_resource::<LevelWind>()
             .init_resource::<WaterContent>()
+            .init_resource::<wakes::Wakes>()
+            .init_resource::<wakes::WakeInputs>()
             .configure_sets(Update, (WaterSystems::Simulate, WaterSystems::Draw).chain())
             .add_systems(First, tick_clock)
-            .add_systems(Update, (body::update_waves, flow::run_domains).in_set(WaterSystems::Simulate))
+            .add_systems(
+                Update,
+                (body::update_waves, flow::run_domains, buoyancy::build_hulls, (wakes::step_wakes, wakes::gather_wakes).chain()).in_set(WaterSystems::Simulate),
+            )
             .add_systems(PostUpdate, camera::update_cameras.after(bevy::transform::TransformSystems::Propagate))
             .add_systems(
                 FixedUpdate,

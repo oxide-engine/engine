@@ -71,10 +71,35 @@ pub enum Border {
     Closed,
     /// Water leaves freely and nothing comes in.
     Open,
+    /// Joined to Surface water beyond (a river, the sea): its level and
+    /// current, given per edge cell with [`FlowState::step_joined`], drive a
+    /// band of cells along the edge, water crosses both ways, and waves
+    /// leaving are absorbed in the band instead of bouncing back.
+    Joined,
 }
 
 /// Borders in the order -X, +X, -Y, +Y.
 pub type Borders = [Border; 4];
+
+/// The Surface water beyond one cell of a joined edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EdgeSample {
+    /// Height of the surface, world metres; NaN where there is no water
+    /// beyond (the edge is a wall there).
+    pub level: f32,
+    /// Velocity of the water, m/s.
+    pub velocity: Vec2,
+}
+
+/// The water beyond each side (-X, +X, -Y, +Y): one sample per cell along
+/// it (rows for the X sides, columns for the Y sides); empty for a side
+/// that is not joined.
+pub type EdgeWater = [Vec<EdgeSample>; 4];
+
+/// Cells along a joined edge that the water beyond drives, fading inwards.
+pub const JOIN_BAND: usize = 4;
+/// Seconds the band takes to follow the water beyond at the edge itself.
+pub const JOIN_SECONDS: f32 = 0.25;
 
 /// Something that changes the water inside a circle.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,6 +113,13 @@ pub enum Modifier {
     Level { center: Vec2, radius: f32, level: f32, seconds: f32 },
     /// Accelerates the water (wind, a jet), m/s².
     Force { center: Vec2, radius: f32, acceleration: Vec2 },
+    /// A body floating on the water, as a pressure on its surface: over a
+    /// rectangle of half sides `half` turned by `angle` (radians), the
+    /// surface counts `head` metres higher (the body's weight over its
+    /// footprint, `m / (ρ A)`). Moving, it pushes the water aside: the bow
+    /// wave and the wake come from the equations. `velocity` (relative to
+    /// the water) churns foam at its edges.
+    Obstacle { center: Vec2, half: Vec2, angle: f32, head: f32, velocity: Vec2 },
 }
 
 impl Modifier {
@@ -97,8 +129,21 @@ impl Modifier {
             | Modifier::Drain { center, radius, .. }
             | Modifier::Level { center, radius, .. }
             | Modifier::Force { center, radius, .. } => (center, radius.max(0.0)),
+            Modifier::Obstacle { center, half, .. } => (center, half.length()),
         }
     }
+}
+
+/// How much of a cell an obstacle covers, 0–1: a rectangle with edges
+/// softened over a cell, so a body sliding across the grid does not jump.
+fn obstacle_cover(p: Vec2, center: Vec2, half: Vec2, angle: f32, cell: f32) -> f32 {
+    let (sin, cos) = angle.sin_cos();
+    let d = p - center;
+    let local = Vec2::new(d.x * cos + d.y * sin, -d.x * sin + d.y * cos);
+    let outside = local.abs() - half;
+    // Signed distance to the rectangle.
+    let distance = outside.max(Vec2::ZERO).length() + outside.x.max(outside.y).min(0.0);
+    (0.5 - distance / cell).clamp(0.0, 1.0)
 }
 
 /// The water of a domain.
@@ -263,6 +308,11 @@ impl FlowState {
     /// Advances by `dt` seconds in as many sub-steps as stability needs (at
     /// most `max_substeps`).
     pub fn step(&mut self, dt: f32, settings: &FlowSettings, modifiers: &[Modifier], borders: Borders, max_substeps: u32) -> StepReport {
+        self.step_joined(dt, settings, modifiers, borders, None, max_substeps)
+    }
+
+    /// [`FlowState::step`] with the water beyond the joined edges.
+    pub fn step_joined(&mut self, dt: f32, settings: &FlowSettings, modifiers: &[Modifier], borders: Borders, edges: Option<&EdgeWater>, max_substeps: u32) -> StepReport {
         let mut report = StepReport::default();
         if dt <= 0.0 || self.cells() == 0 {
             report.volume = self.volume();
@@ -275,7 +325,7 @@ impl FlowState {
             // The last allowed sub-step takes what is left, as large as it is:
             // the speed limit keeps it stable.
             let h = if report.substeps + 1 == max_substeps.max(1) { left } else { h };
-            self.substep(h, settings, modifiers, borders);
+            self.substep_joined(h, settings, modifiers, borders, edges);
             left -= h;
             report.substeps += 1;
         }
@@ -286,10 +336,18 @@ impl FlowState {
 
     /// One sub-step of `dt` seconds.
     pub fn substep(&mut self, dt: f32, settings: &FlowSettings, modifiers: &[Modifier], borders: Borders) {
+        self.substep_joined(dt, settings, modifiers, borders, None);
+    }
+
+    fn substep_joined(&mut self, dt: f32, settings: &FlowSettings, modifiers: &[Modifier], borders: Borders, edges: Option<&EdgeWater>) {
         self.advect_velocity(dt);
         self.integrate_depth(dt, borders);
-        self.accelerate(dt, settings, borders);
+        let pressure = self.pressure(modifiers);
+        self.accelerate(dt, settings, borders, pressure.as_deref());
         self.apply_modifiers(dt, modifiers);
+        if let Some(edges) = edges {
+            self.join_edges(dt, borders, edges);
+        }
         self.update_foam(dt, settings);
         self.time += f64::from(dt);
     }
@@ -332,24 +390,27 @@ impl FlowState {
         let depth = &self.depth;
         let (u, v) = (&self.u, &self.v);
         let open = |side: usize| borders[side] == Border::Open;
-        // Flux through each face (depth taken upstream), m²/s.
+        let joined = |side: usize| borders[side] == Border::Joined;
+        // Flux through each face (depth taken upstream), m²/s. Through a
+        // joined edge both ways, with the depth of the edge cell, which the
+        // water beyond drives.
         let flux_u = |x: usize, y: usize| -> f32 {
             let s = u[y * (w + 1) + x];
             if x == 0 {
-                return if open(0) && s < 0.0 { s * depth[y * w] } else { 0.0 };
+                return if (open(0) && s < 0.0) || joined(0) { s * depth[y * w] } else { 0.0 };
             }
             if x == w {
-                return if open(1) && s > 0.0 { s * depth[y * w + w - 1] } else { 0.0 };
+                return if (open(1) && s > 0.0) || joined(1) { s * depth[y * w + w - 1] } else { 0.0 };
             }
             s * if s > 0.0 { depth[y * w + x - 1] } else { depth[y * w + x] }
         };
         let flux_v = |x: usize, y: usize| -> f32 {
             let s = v[y * w + x];
             if y == 0 {
-                return if open(2) && s < 0.0 { s * depth[x] } else { 0.0 };
+                return if (open(2) && s < 0.0) || joined(2) { s * depth[x] } else { 0.0 };
             }
             if y == h {
-                return if open(3) && s > 0.0 { s * depth[(h - 1) * w + x] } else { 0.0 };
+                return if (open(3) && s > 0.0) || joined(3) { s * depth[(h - 1) * w + x] } else { 0.0 };
             }
             s * if s > 0.0 { depth[(y - 1) * w + x] } else { depth[y * w + x] }
         };
@@ -384,14 +445,40 @@ impl FlowState {
         self.depth = next;
     }
 
-    fn accelerate(&mut self, dt: f32, settings: &FlowSettings, borders: Borders) {
+    /// The pressure head of the floating bodies on each cell, metres of
+    /// water; `None` without obstacles.
+    fn pressure(&self, modifiers: &[Modifier]) -> Option<Vec<f32>> {
+        let mut out: Option<Vec<f32>> = None;
+        for modifier in modifiers {
+            let Modifier::Obstacle { center, half, angle, head, .. } = *modifier else { continue };
+            let head = head.max(0.0);
+            if head <= 0.0 {
+                continue;
+            }
+            let field = out.get_or_insert_with(|| vec![0.0; self.depth.len()]);
+            for (x, y) in self.cells_in(center, half.length() + self.cell) {
+                let cover = obstacle_cover(self.cell_center(x, y), center, half, angle, self.cell);
+                if cover > 0.0 {
+                    let i = y * self.width + x;
+                    // Only where there is water to press on.
+                    if self.depth[i] > DRY {
+                        field[i] += head * cover;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn accelerate(&mut self, dt: f32, settings: &FlowSettings, borders: Borders, pressure: Option<&[f32]>) {
         let (w, h) = (self.width, self.height);
         let g = GRAVITY * dt / self.cell;
         let max = settings.max_speed.min(0.5 * self.cell / dt.max(1e-6)).max(0.0);
         let n2 = settings.roughness.max(0.0).powi(2);
         let depth = &self.depth;
         let bed = &self.bed;
-        let surface = |i: usize| depth[i] + bed[i];
+        // A floating body presses the surface down as if it stood higher.
+        let surface = |i: usize| depth[i] + bed[i] + pressure.map_or(0.0, |p| p[i]);
         // Speed change of a face between cells `a` and `b` (a on the negative side).
         let face = |speed: f32, a: usize, b: usize| -> f32 {
             let (da, db) = (depth[a], depth[b]);
@@ -410,13 +497,15 @@ impl FlowState {
             s.clamp(-max, max)
         };
         let open = |side: usize| borders[side] == Border::Open;
+        // A joined edge keeps the speed the water beyond gives it.
+        let joined = |side: usize| borders[side] == Border::Joined;
         self.u.par_chunks_mut(w + 1).with_min_len(rows_per_job(w + 1)).enumerate().for_each(|(y, row)| {
             for (x, s) in row.iter_mut().enumerate() {
                 *s = if x == 0 {
                     // Open: the water keeps the speed it had leaving.
-                    if open(0) { s.min(0.0).max(-max) } else { 0.0 }
+                    if joined(0) { s.clamp(-max, max) } else if open(0) { s.min(0.0).max(-max) } else { 0.0 }
                 } else if x == w {
-                    if open(1) { s.max(0.0).min(max) } else { 0.0 }
+                    if joined(1) { s.clamp(-max, max) } else if open(1) { s.max(0.0).min(max) } else { 0.0 }
                 } else {
                     face(*s, y * w + x - 1, y * w + x)
                 };
@@ -425,9 +514,9 @@ impl FlowState {
         self.v.par_chunks_mut(w).with_min_len(rows_per_job(w)).enumerate().for_each(|(y, row)| {
             for (x, s) in row.iter_mut().enumerate() {
                 *s = if y == 0 {
-                    if open(2) { s.min(0.0).max(-max) } else { 0.0 }
+                    if joined(2) { s.clamp(-max, max) } else if open(2) { s.min(0.0).max(-max) } else { 0.0 }
                 } else if y == h {
-                    if open(3) { s.max(0.0).min(max) } else { 0.0 }
+                    if joined(3) { s.clamp(-max, max) } else if open(3) { s.max(0.0).min(max) } else { 0.0 }
                 } else {
                     face(*s, (y - 1) * w + x, y * w + x)
                 };
@@ -505,6 +594,20 @@ impl FlowState {
                         }
                     }
                 }
+                Modifier::Obstacle { center, half, angle, velocity, .. } => {
+                    // White water along the body's sides as it cuts through.
+                    let speed = velocity.length();
+                    if speed > 0.2 {
+                        for (x, y) in self.cells_in(center, half.length() + self.cell) {
+                            let cover = obstacle_cover(self.cell_center(x, y), center, half, angle, self.cell * 2.0);
+                            let edge = 4.0 * cover * (1.0 - cover);
+                            let i = self.idx(x, y);
+                            if edge > 0.0 && self.depth[i] > DRY {
+                                self.foam[i] = (self.foam[i] + dt * 0.4 * speed * edge).min(1.0);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -520,6 +623,67 @@ impl FlowState {
     }
 
     /// The cells whose centre is inside a circle (at least the nearest one).
+    /// Drives the band along each joined edge towards the water beyond:
+    /// depth to its level, the faces to its velocity, strongest at the edge.
+    fn join_edges(&mut self, dt: f32, borders: Borders, edges: &EdgeWater) {
+        let (w, h) = (self.width, self.height);
+        for side in 0..4 {
+            if borders[side] != Border::Joined {
+                continue;
+            }
+            let along = if side < 2 { h } else { w };
+            let across = if side < 2 { w } else { h };
+            if edges[side].len() != along || across == 0 {
+                continue;
+            }
+            let band = JOIN_BAND.min(across);
+            for (j, beyond) in edges[side].iter().enumerate() {
+                if !beyond.level.is_finite() {
+                    // Nothing beyond: a wall here.
+                    let face = match side {
+                        0 => self.u_idx(0, j),
+                        1 => self.u_idx(w, j),
+                        2 => self.v_idx(j, 0),
+                        _ => self.v_idx(j, h),
+                    };
+                    if side < 2 {
+                        self.u[face] = 0.0;
+                    } else {
+                        self.v[face] = 0.0;
+                    }
+                    continue;
+                }
+                for k in 0..band {
+                    let weight = ((band - k) as f32 / band as f32).powi(2) * (dt / JOIN_SECONDS).min(1.0);
+                    let (x, y) = match side {
+                        0 => (k, j),
+                        1 => (w - 1 - k, j),
+                        2 => (j, k),
+                        _ => (j, h - 1 - k),
+                    };
+                    let i = y * w + x;
+                    let target = (beyond.level - self.bed[i]).max(0.0);
+                    self.depth[i] += (target - self.depth[i]) * weight;
+                    let wet = target > DRY;
+                    let (left, right) = (self.u_idx(x, y), self.u_idx(x, y) + 1);
+                    let (down, up) = (self.v_idx(x, y), self.v_idx(x, y) + w);
+                    let (vx, vy) = if wet { (beyond.velocity.x, beyond.velocity.y) } else { (0.0, 0.0) };
+                    for face in [left, right] {
+                        self.u[face] += (vx - self.u[face]) * weight;
+                    }
+                    for face in [down, up] {
+                        self.v[face] += (vy - self.v[face]) * weight;
+                    }
+                }
+            }
+        }
+    }
+
+    /// World ground position of the centre of a cell.
+    fn cell_center(&self, x: usize, y: usize) -> Vec2 {
+        self.origin + Vec2::new(x as f32, y as f32) * self.cell
+    }
+
     fn cells_in(&self, center: Vec2, radius: f32) -> Vec<(usize, usize)> {
         let p = self.local(center);
         let r = radius / self.cell;
@@ -729,6 +893,95 @@ mod tests {
         assert!(report.change < 1e-4, "{}", report.change);
         assert!((state.volume() - volume).abs() < 1e-3 * volume);
         assert!(state.u.iter().chain(&state.v).all(|s| s.abs() < 1e-3));
+    }
+
+    #[test]
+    fn a_floating_body_presses_the_water_down_without_losing_any() {
+        let bed = Grid::new(Vec2::ZERO, 0.5, 60, 30, 0.0);
+        let mut state = FlowState::new(&bed);
+        state.fill_to(2.0);
+        let volume = state.volume();
+        let boat = [Modifier::Obstacle { center: Vec2::new(15.0, 7.25), half: Vec2::new(2.0, 1.0), angle: 0.3, head: 0.3, velocity: Vec2::ZERO }];
+        for _ in 0..80 {
+            state.step(0.1, &FlowSettings::default(), &boat, [Border::Closed; 4], 200);
+        }
+        assert!((state.volume() - volume).abs() < 1e-3 * volume, "{} {volume}", state.volume());
+        // At rest, the surface under the body sits lower by about its head,
+        // and the water it pushed away raised the rest a little.
+        let under = state.sample(Vec2::new(15.0, 7.25)).unwrap().height;
+        let away = state.sample(Vec2::new(3.0, 3.0)).unwrap().height;
+        assert!((away - under - 0.3).abs() < 0.06, "under {under} away {away}");
+    }
+
+    #[test]
+    fn a_moving_body_raises_a_bow_wave_and_leaves_foam() {
+        let bed = Grid::new(Vec2::ZERO, 0.5, 80, 30, 0.0);
+        let mut state = FlowState::new(&bed);
+        state.fill_to(2.0);
+        let settings = FlowSettings::default();
+        let speed = 3.0;
+        let mut x = 6.0;
+        for _ in 0..60 {
+            x += speed * 0.05;
+            let boat = [Modifier::Obstacle { center: Vec2::new(x, 7.25), half: Vec2::new(1.5, 0.6), angle: 0.0, head: 0.25, velocity: Vec2::new(speed, 0.0) }];
+            state.step(0.05, &settings, &boat, [Border::Closed; 4], 50);
+        }
+        // Ahead of the bow the water is piled up above the still level.
+        let bow = state.sample(Vec2::new(x + 2.0, 7.25)).unwrap().height;
+        assert!(bow > 2.0 + 0.01, "bow wave: {bow}");
+        let foam: f32 = state.foam.iter().sum();
+        assert!(foam > 0.5, "foam {foam}");
+        assert!(state.depth.iter().all(|d| d.is_finite() && *d >= 0.0));
+    }
+
+    #[test]
+    fn a_joined_edge_lets_the_river_in() {
+        // A flat channel, dry, joined at -X to a river 1 m deep running at
+        // 1 m/s, open at +X.
+        let bed = Grid::new(Vec2::ZERO, 0.5, 60, 8, 0.0);
+        let mut state = FlowState::new(&bed);
+        let borders = [Border::Joined, Border::Open, Border::Closed, Border::Closed];
+        let river = vec![EdgeSample { level: 1.0, velocity: Vec2::new(1.0, 0.0) }; 8];
+        let edges: EdgeWater = [river, Vec::new(), Vec::new(), Vec::new()];
+        for _ in 0..300 {
+            state.step_joined(0.1, &FlowSettings::default(), &[], borders, Some(&edges), 200);
+        }
+        let middle = state.sample(Vec2::new(15.0, 1.75)).expect("water in the middle");
+        assert!(middle.depth.unwrap_or(0.0) > 0.3, "{middle:?}");
+        assert!(middle.velocity.x > 0.3, "{middle:?}");
+        let edge = state.sample(Vec2::new(0.25, 1.75)).unwrap();
+        assert!((edge.height - 1.0).abs() < 0.15, "level at the joined edge {}", edge.height);
+        assert!(state.depth.iter().all(|d| d.is_finite() && *d >= 0.0));
+    }
+
+    #[test]
+    fn a_joined_edge_absorbs_waves_a_wall_sends_back() {
+        let run = |border: Border| -> f32 {
+            let bed = Grid::new(Vec2::ZERO, 0.5, 80, 4, 0.0);
+            let mut state = FlowState::new(&bed);
+            state.fill_to(1.0);
+            // A hump heading to +X.
+            for y in 0..4 {
+                for x in 50..60 {
+                    let i = state.idx(x, y);
+                    state.depth[i] += 0.2;
+                }
+            }
+            let borders = [Border::Closed, border, Border::Closed, Border::Closed];
+            let sea = vec![EdgeSample { level: 1.0, velocity: Vec2::ZERO }; 4];
+            let edges: EdgeWater = [Vec::new(), sea, Vec::new(), Vec::new()];
+            // The half heading to +X meets the edge after about 4 s (waves
+            // run at √(g·1) ≈ 3.1 m/s); by 6 s a wall has sent it back.
+            for _ in 0..60 {
+                state.step_joined(0.1, &FlowSettings::default(), &[], borders, Some(&edges), 200);
+            }
+            // How far the whole surface is from rest.
+            (0..80).map(|x| (state.depth[state.idx(x, 2)] - 1.0).abs()).sum::<f32>()
+        };
+        let wall = run(Border::Closed);
+        let joined = run(Border::Joined);
+        // The half heading left is in both; the other half is gone.
+        assert!(joined < wall * 0.75, "joined {joined} wall {wall}");
     }
 
     #[test]

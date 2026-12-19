@@ -12,14 +12,20 @@
 //! - [`grid`]: a height field on a regular grid (the bed under the water).
 //! - [`flow`]: the shallow water solver of Flow domains and the `.oxflow`
 //!   format of a baked state.
+//! - [`hull`]: the forces of the water on the triangles of a hull (the
+//!   `Hull` mode of buoyancy).
+//! - [`wakes`]: the waves floating bodies make, on a grid that follows the
+//!   camera.
 //!
 //! Axes as in the engine: X forward, Y right, Z up, metres. The water is a
 //! height `z` over the ground plane `xy`.
 
 pub mod flow;
 pub mod grid;
+pub mod hull;
 pub mod sample;
 pub mod spectrum;
+pub mod wakes;
 pub mod waves;
 
 pub use grid::Grid;

@@ -163,6 +163,25 @@ impl WaterPanel {
             .into_any_element()
     }
 
+    /// The wakes of floating bodies: one grid around the camera, on the CPU.
+    fn wakes_row(&self, ms: f32, budget: f32) -> AnyElement {
+        div()
+            .id("water-wakes")
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .min_h(px(30.))
+            .border_b_1()
+            .border_color(rgb(ui::ROW_LINE))
+            .child(div().w(px(NAME_WIDTH)).flex_none().text_sm().child(tr("Wakes")))
+            .child(div().w(px(KIND_WIDTH)).flex_none().text_xs().child(tr("Around the camera")))
+            .child(div().w(px(SIZE_WIDTH)).flex_none().text_xs().child(tr("64 × 64 m")))
+            .child(div().w(px(COST_WIDTH)).flex_none().child(cost_bar(SharedString::from("water-cost-wakes"), ms, budget, true, tr("CPU"))))
+            .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Floating bodies push waves and white water; boats feel each other's wakes.")))
+            .into_any_element()
+    }
+
     fn domain_row(&self, domain: &FlowDomainRow, budget: f32, cx: &mut Context<Self>) -> AnyElement {
         let entity = domain.entity;
         let key = |suffix: &str| SharedString::from(format!("water-domain-{entity}-{suffix}"));
@@ -383,6 +402,7 @@ impl Render for WaterPanel {
                     for body in &cost.bodies {
                         list = list.child(self.body_row(body, budget, cx));
                     }
+                    list = list.child(self.wakes_row(cost.wakes_ms, budget));
                 }
                 if !cost.domains.is_empty() {
                     list = list.child(section(tr("Flow domains"), tr("Real water, simulated cell by cell: Live costs grow with the area, Baked costs nothing.")));

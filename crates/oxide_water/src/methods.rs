@@ -143,13 +143,15 @@ pub fn bodies_method(In(_): In<Option<Value>>, bodies: BodyRowQuery, domains: Do
 }
 
 /// `oxide.water.cost`: the same, with totals and the frame budget.
-pub fn cost_method(In(_): In<Option<Value>>, bodies: BodyRowQuery, domains: DomainRowQuery) -> BrpResult {
+pub fn cost_method(In(_): In<Option<Value>>, bodies: BodyRowQuery, domains: DomainRowQuery, wakes: Option<Res<crate::wakes::Wakes>>) -> BrpResult {
     let bodies = body_rows(&bodies);
     let domains = domain_rows(&domains);
+    let wakes_ms = wakes.map_or(0.0, |w| w.ms);
     let cost = WaterCost {
         // Folded from 0.0: an empty `sum` of floats is -0.0, which reads
         // "-0.00 ms" in the Water panel.
-        cpu_ms: domains.iter().map(|d| d.ms).fold(0.0, |a, b| a + b),
+        cpu_ms: domains.iter().map(|d| d.ms).fold(wakes_ms, |a, b| a + b),
+        wakes_ms,
         gpu_ms: bodies.iter().map(|b| b.gpu_ms).fold(0.0, |a, b| a + b) + domains.iter().filter(|d| d.cells > 0).count() as f32 * 0.1,
         memory: domains.iter().map(|d| d.memory).sum(),
         budget_ms: BUDGET_MS,
@@ -163,16 +165,16 @@ pub fn cost_method(In(_): In<Option<Value>>, bodies: BodyRowQuery, domains: Doma
 /// settles (or for `seconds`); `reset` starts from a dry bed captured again.
 pub fn simulate_method(
     In(params): In<Option<Value>>,
-    mut domains: Query<(Option<&Name>, &FlowDomain, &GlobalTransform, &mut FlowRuntime)>,
+    mut domains: Query<(Option<&Name>, &FlowDomain, &GlobalTransform, &mut FlowRuntime, Option<&flow::FlowEdgeWater>)>,
     modifiers: Query<(&FlowModifier, &GlobalTransform)>,
     physics: PhysicsQuery,
 ) -> BrpResult {
     let request: SimulateParams = parse_params(params)?;
     let entity = entity_of(request.entity)?;
-    let (name, domain, at, mut runtime) = domains.get_mut(entity).map_err(|_| invalid_params("the entity is not a Flow domain (or it is not ready yet)"))?;
+    let (name, domain, at, mut runtime, edges) = domains.get_mut(entity).map_err(|_| invalid_params("the entity is not a Flow domain (or it is not ready yet)"))?;
     let all = modifiers.iter().map(|(m, at)| m.to_core(at)).collect();
     let bed = request.reset.then(|| flow::capture_bed(&physics, domain, at.translation()));
-    if !flow::start_simulation(&mut runtime, all, domain.borders(), request.seconds, bed) {
+    if !flow::start_simulation(&mut runtime, all, domain.borders(), edges.map(|e| e.0.clone()), request.seconds, bed) {
         return Err(invalid_params("the domain is simulating already"));
     }
     serde_json::to_value(domain_row(entity, name, domain, Some(&runtime))).map_err(|e| internal_error(e.to_string()))

@@ -574,3 +574,45 @@ fn a_force_holds_a_body_up_and_a_force_off_centre_turns_it() {
     let angular = app.world().get::<Forces>(spun).unwrap().angular_velocity();
     assert!(angular.x.abs() > 0.1 && angular.y.abs() < 1e-3, "{angular}");
 }
+
+#[test]
+fn rays_can_skip_dynamic_bodies() {
+    let mut app = app();
+    floor(&mut app);
+    // A crate resting on the floor, right under the ray.
+    let crate_body = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::splat(1.0) }, Transform::from_xyz(0.0, 0.0, 0.5)))
+        .id();
+    steps(&mut app, 3);
+    app.world_mut()
+        .run_system_once(move |query: PhysicsQuery| {
+            let all = query.raycast(Vec3::new(0.0, 0.0, 10.0), Dir3::NEG_Z, 100.0, &QueryFilter::default()).unwrap();
+            assert_eq!(all.entity, crate_body);
+            let world = query.raycast(Vec3::new(0.0, 0.0, 10.0), Dir3::NEG_Z, 100.0, &QueryFilter::default().without_dynamic()).unwrap();
+            assert_ne!(world.entity, crate_body);
+            assert!(world.point.z < 0.1, "the floor under it: {}", world.point);
+        })
+        .unwrap();
+}
+
+#[test]
+fn rays_see_colliders_spawned_while_time_is_paused() {
+    let mut app = app();
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    steps(&mut app, 2);
+    let ground = floor(&mut app);
+    let ball = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(5.0, 0.0, 4.0))).id();
+    steps(&mut app, 3);
+    app.world_mut()
+        .run_system_once(move |query: PhysicsQuery| {
+            let hit = query.raycast(Vec3::new(0.0, 0.0, 10.0), Dir3::NEG_Z, 100.0, &QueryFilter::default()).expect("the floor is there");
+            assert_eq!(hit.entity, ground);
+        })
+        .unwrap();
+    // Nothing moved: the ball hangs where it was put until time runs.
+    assert_eq!(app.world().get::<Transform>(ball).unwrap().translation.z, 4.0);
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    steps(&mut app, 30);
+    assert!(app.world().get::<Transform>(ball).unwrap().translation.z < 4.0, "it falls once time runs");
+}

@@ -10,10 +10,14 @@
 //      layer 2c + 1: (slope y) + i (dDx/dx)     |  (dDy/dy) + i (dDx/dy)
 // 2. `rows` and `columns`: the inverse FFT along x then y, in workgroup
 //    memory, ping-ponging between `work` and `work_b`.
-// 3. `assemble`: the displacement (x, y, z) and the normals texture (slopes,
-//    Jacobian of the sideways motion, foam that builds up where the water
-//    folds over and fades), from the transformed fields.
-// 4. `keep_foam`: the foam goes into `history` for the next frame.
+// 3. `assemble`: the displacement (x, y, z, turbulence) and the normals
+//    texture (slopes and the stretch of the sideways motion), from the
+//    transformed fields. The turbulence is the Jacobian of the sideways
+//    motion with a memory (as gasgiant's FFT-Ocean): it drops at once to the
+//    Jacobian where the water folds over and climbs back slowly, so the foam
+//    of a breaking crest trails behind it. The surface shader sums it over
+//    the cascades into foam.
+// 4. `keep_foam`: the turbulence goes into `history` for the next frame.
 //
 // The sample (x, y) of the spectrum is the wave number 2π (x - size/2,
 // y - size/2) / length: frequencies centred, so the result is multiplied by
@@ -30,8 +34,8 @@ struct FftParams {
     lengths: vec4<f32>,
     // Time (s), depth of the water for the dispersion (m), choppiness, scale.
     wave: vec4<f32>,
-    // Foam: Jacobian below which the water folds (around 0.5–1), strength,
-    // fade per frame (0–1), free.
+    // Turbulence: free, free, how fast it climbs back to the Jacobian (per
+    // second), seconds since the last frame.
     foam: vec4<f32>,
 }
 
@@ -198,16 +202,17 @@ fn assemble(@builtin(global_invocation_id) id: vec3<u32>) {
     let first = textureLoad(fields, at, 2 * cascade, 0) * sign;
     let second = textureLoad(fields, at, 2 * cascade + 1, 0) * sign;
     // first: (height, side x, side y, slope x); second: (slope y, dDx/dx, dDy/dy, dDx/dy)
-    textureStore(displacement, at, cascade, vec4<f32>(first.y, first.z, first.x, 0.0));
     let jacobian = (1.0 + second.y) * (1.0 + second.z) - second.w * second.w;
-    let made = saturate((params.foam.x - jacobian) * params.foam.y);
-    let kept = textureLoad(history, at, cascade, 0).r * params.foam.z;
-    let foam = saturate(max(made, kept));
-    textureStore(normals, at, cascade, vec4<f32>(first.w, second.x, jacobian, foam));
+    // The history holds 10 - turbulence: a fresh (zeroed) texture reads as
+    // 10, above any Jacobian, so the first frame takes the Jacobian itself.
+    let before = 10.0 - textureLoad(history, at, cascade, 0).r;
+    let turbulence = min(jacobian, before + params.foam.w * params.foam.z / max(jacobian, 0.5));
+    textureStore(displacement, at, cascade, vec4<f32>(first.y, first.z, first.x, turbulence));
+    textureStore(normals, at, cascade, vec4<f32>(first.w, second.x, second.y, second.z));
 }
 
 // ---------------------------------------------------------------------------
-// 4. Foam for the next frame
+// 4. Turbulence for the next frame
 
 @if(KEEP_FOAM)
 @group(0) @binding(1) var assembled: texture_2d_array<f32>;
@@ -220,6 +225,6 @@ fn keep_foam(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= size() || id.y >= size() {
         return;
     }
-    let foam = textureLoad(assembled, vec2<i32>(id.xy), i32(id.z), 0).a;
-    textureStore(history_out, vec2<i32>(id.xy), i32(id.z), vec4<f32>(foam, 0.0, 0.0, 0.0));
+    let turbulence = textureLoad(assembled, vec2<i32>(id.xy), i32(id.z), 0).a;
+    textureStore(history_out, vec2<i32>(id.xy), i32(id.z), vec4<f32>(10.0 - turbulence, 0.0, 0.0, 0.0));
 }

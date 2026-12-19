@@ -9,15 +9,21 @@
 //!
 //! Without pontoons written by hand they are made from the collider: a grid
 //! over its footprint, with the collider's volume shared among them.
+//!
+//! In the `Hull` mode the water acts instead on the triangles of the body's
+//! shape (its collider, or the convex hull of its mesh): the pressure of
+//! the water on each wet piece, drag and friction ([`oxide_water_core::hull`]).
+//! Heel and trim come out right, and a boat slows down bow first; it costs a
+//! query per corner of the hull.
 
 use bevy::prelude::*;
 use oxide_physics::{Collider, Forces};
 use oxide_water_core::GRAVITY;
+use oxide_water_core::hull::{CornerWater, HullDrag, box_hull, hull_forces};
 
 use crate::query::WaterQuery;
 
-/// Density of water, kg/m³.
-pub const WATER_DENSITY: f32 = 1000.0;
+pub use oxide_water_core::hull::WATER_DENSITY;
 
 /// Makes a dynamic body float.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
@@ -34,11 +40,129 @@ pub struct Buoyancy {
     pub drag: f32,
     /// How quickly the water stops the body turning, per second.
     pub angular_drag: f32,
+    /// Points that float, or the triangles of the hull.
+    pub mode: BuoyancyMode,
+    /// `Hull`: pressure drag of the faces that push into the water, about 1
+    /// for a blunt face, less for a fine bow.
+    pub hull_drag: f32,
 }
 
 impl Default for Buoyancy {
     fn default() -> Self {
-        Self { pontoons: Vec::new(), strength: 1.0, drag: 1.2, angular_drag: 1.0 }
+        Self { pontoons: Vec::new(), strength: 1.0, drag: 1.2, angular_drag: 1.0, mode: BuoyancyMode::Pontoons, hull_drag: 1.0 }
+    }
+}
+
+/// How the water carries a body.
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum BuoyancyMode {
+    /// Points with a volume: cheap, for crates, barrels, debris.
+    #[default]
+    Pontoons,
+    /// The triangles of the body's shape: heel, trim and drag as a hull has
+    /// them, for boats.
+    Hull,
+}
+
+/// The hull of a body in `Hull` mode, in its own space (made from the
+/// collider or the mesh when either changes).
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct BuoyancyHull {
+    pub corners: Vec<Vec3>,
+    /// Outward normals.
+    pub triangles: Vec<[u32; 3]>,
+    /// Length along the body's forward axis (X), for the friction.
+    pub length: f32,
+    made_from: (Option<Collider>, Option<AssetId<Mesh>>),
+}
+
+/// Most corners a hull made from a mesh keeps: each is a water query per
+/// physics step.
+pub const MAX_HULL_POINTS: usize = 512;
+
+/// The points of a collider's surface, for its convex hull (the box has its
+/// own triangles). Standing shapes stand along Z.
+fn collider_points(collider: &Collider) -> Option<Vec<Vec3>> {
+    use std::f32::consts::TAU;
+    let ring = |radius: f32, z: f32, count: usize| (0..count).map(move |i| Vec3::new((i as f32 / count as f32 * TAU).cos() * radius, (i as f32 / count as f32 * TAU).sin() * radius, z));
+    match *collider {
+        Collider::Sphere { radius } | Collider::Capsule { radius, .. } => {
+            let half = match *collider {
+                Collider::Capsule { radius, height } => (height * 0.5 - radius).max(0.0),
+                _ => 0.0,
+            };
+            let mut points = vec![Vec3::Z * (half + radius), -Vec3::Z * (half + radius)];
+            for k in 1..6 {
+                let angle = k as f32 / 6.0 * std::f32::consts::PI;
+                let (r, z) = (angle.sin() * radius, angle.cos() * radius);
+                let shift = if z >= 0.0 { half } else { -half };
+                points.extend(ring(r, z + shift, 12));
+                if k == 3 && half > 0.0 {
+                    points.extend(ring(r, -half, 12));
+                }
+            }
+            Some(points)
+        }
+        Collider::Cylinder { radius, height } => Some(ring(radius, height * 0.5, 16).chain(ring(radius, -height * 0.5, 16)).collect()),
+        _ => None,
+    }
+}
+
+/// The convex hull of points, its triangles turned outward.
+pub fn convex_hull(points: &[Vec3]) -> Option<(Vec<Vec3>, Vec<[u32; 3]>)> {
+    if points.len() < 4 {
+        return None;
+    }
+    let stride = points.len().div_ceil(MAX_HULL_POINTS).max(1);
+    let input: Vec<parry3d::math::Vector> = points.iter().step_by(stride).map(|p| parry3d::math::Vector::new(p.x, p.y, p.z)).collect();
+    let (vertices, mut triangles) = parry3d::transformation::convex_hull(&input);
+    if triangles.is_empty() {
+        return None;
+    }
+    let corners: Vec<Vec3> = vertices.iter().map(|v| Vec3::new(v.x, v.y, v.z)).collect();
+    let middle = corners.iter().fold(Vec3::ZERO, |sum, p| sum + *p) / corners.len() as f32;
+    for t in &mut triangles {
+        let [a, b, c] = t.map(|i| corners[i as usize]);
+        if (b - a).cross(c - a).dot((a + b + c) / 3.0 - middle) < 0.0 {
+            t.swap(1, 2);
+        }
+    }
+    Some((corners, triangles))
+}
+
+/// Makes the hull of the bodies in `Hull` mode when their shape changes.
+pub(crate) fn build_hulls(
+    mut commands: Commands,
+    bodies: Query<(Entity, &Buoyancy, Option<&Collider>, Option<&Mesh3d>, Option<&BuoyancyHull>)>,
+    meshes: Res<Assets<Mesh>>,
+) {
+    for (entity, buoyancy, collider, mesh, hull) in &bodies {
+        if buoyancy.mode != BuoyancyMode::Hull {
+            if hull.is_some() {
+                commands.entity(entity).try_remove::<BuoyancyHull>();
+            }
+            continue;
+        }
+        let made_from = (collider.cloned(), mesh.map(|m| m.id()));
+        if hull.is_some_and(|h| h.made_from == made_from) {
+            continue;
+        }
+        let shape = match collider {
+            Some(Collider::Cuboid { size }) => Some(box_hull(*size)),
+            Some(c @ (Collider::Sphere { .. } | Collider::Capsule { .. } | Collider::Cylinder { .. })) => collider_points(c).and_then(|p| convex_hull(&p)),
+            // A mesh (or a body without collider): the convex hull of its
+            // mesh, once the mesh is loaded.
+            _ => {
+                let Some(mesh) = mesh.and_then(|m| meshes.get(&m.0)) else { continue };
+                let Some(positions) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|a| a.as_float3()) else { continue };
+                let points: Vec<Vec3> = positions.iter().map(|p| Vec3::from(*p)).collect();
+                convex_hull(&points)
+            }
+        };
+        let Some((corners, triangles)) = shape else { continue };
+        let (min, max) = corners.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        commands.entity(entity).try_insert(BuoyancyHull { corners, triangles, length: (max.x - min.x).max(0.1), made_from });
     }
 }
 
@@ -101,13 +225,22 @@ pub fn submerged(pontoon_z: f32, radius: f32, surface: f32) -> f32 {
 pub const MAX_LIFT: f32 = 3.0;
 
 /// Every fixed step, before physics: the forces of the water.
-pub(crate) fn float(mut bodies: Query<(&Buoyancy, &mut Forces, &GlobalTransform, Option<&Collider>)>, water: WaterQuery) {
+pub(crate) fn float(mut bodies: Query<(&Buoyancy, &mut Forces, &GlobalTransform, Option<&Collider>, Option<&BuoyancyHull>)>, water: WaterQuery, time: Res<Time>) {
     if water.is_empty() {
         return;
     }
-    for (buoyancy, mut forces, transform, collider) in &mut bodies {
+    // The fixed step: the drag must never undo more speed than there is.
+    let step = time.delta_secs().max(1e-4);
+    for (buoyancy, mut forces, transform, collider, hull) in &mut bodies {
         let mass = forces.mass();
         if mass <= 0.0 {
+            continue;
+        }
+        if buoyancy.mode == BuoyancyMode::Hull {
+            // Not made yet (the mesh is loading): nothing this step.
+            if let Some(hull) = hull {
+                float_hull(buoyancy, hull, &mut forces, transform, mass, &water, step);
+            }
             continue;
         }
         let generated;
@@ -147,6 +280,45 @@ pub(crate) fn float(mut bodies: Query<(&Buoyancy, &mut Forces, &GlobalTransform,
             let torque = -turning * mass * buoyancy.angular_drag.max(0.0) * (wet / count);
             forces.add_torque(torque);
         }
+    }
+}
+
+/// `Hull` mode: the water on the triangles of the hull.
+fn float_hull(buoyancy: &Buoyancy, hull: &BuoyancyHull, forces: &mut Forces, transform: &GlobalTransform, mass: f32, water: &WaterQuery, step: f32) {
+    let corners: Vec<Vec3> = hull.corners.iter().map(|p| transform.transform_point(*p)).collect();
+    // Far above the water where there is none.
+    let waters: Vec<CornerWater> = corners
+        .iter()
+        .map(|p| match water.at(*p) {
+            Some(hit) => CornerWater { above: p.z - hit.sample.height, velocity: hit.sample.velocity },
+            None => CornerWater { above: 1.0e3, velocity: Vec3::ZERO },
+        })
+        .collect();
+    let length = hull.length * transform.compute_transform().scale.x.abs();
+    let drag = HullDrag { pressure: buoyancy.hull_drag.max(0.0), length, ..HullDrag::default() };
+    let result = hull_forces(&corners, &hull.triangles, &waters, |p| forces.velocity_at(p), drag);
+    // As the pontoons: a body far lighter than water rides high instead of
+    // being thrown out of it.
+    let lift = result.lift().z;
+    let most = mass * GRAVITY * MAX_LIFT;
+    let scale = if lift > most { most / lift } else { 1.0 } * buoyancy.strength.max(0.0);
+    for piece in &result.hydrostatic {
+        forces.add_force_at(piece.force * scale, piece.at);
+    }
+    // Drag grows with the square of the speed: in one explicit step it could
+    // push back harder than the body moves, and the next step harder still.
+    // It never takes away more than the speed relative to the water.
+    let total = result.drag.iter().fold(Vec3::ZERO, |sum, piece| sum + piece.force);
+    let relative = forces.linear_velocity() - waters.iter().fold(Vec3::ZERO, |sum, w| sum + w.velocity) / waters.len().max(1) as f32;
+    let undo = total.length() * step / mass;
+    let limit = if undo > relative.length() && undo > 0.0 { relative.length() / undo } else { 1.0 };
+    for piece in &result.drag {
+        forces.add_force_at(piece.force * limit, piece.at);
+    }
+    let wet = result.wet_share();
+    if wet > 0.0 {
+        let turning = forces.angular_velocity();
+        forces.add_torque(-turning * mass * buoyancy.angular_drag.max(0.0) * wet);
     }
 }
 
@@ -191,7 +363,32 @@ mod tests {
     }
 
     #[test]
+    fn hulls_of_round_shapes_are_closed_and_face_out() {
+        for collider in [Collider::Sphere { radius: 0.5 }, Collider::Capsule { radius: 0.4, height: 2.0 }, Collider::Cylinder { radius: 0.5, height: 1.0 }] {
+            let points = collider_points(&collider).unwrap();
+            let (corners, triangles) = convex_hull(&points).unwrap();
+            let middle = corners.iter().fold(Vec3::ZERO, |s, p| s + *p) / corners.len() as f32;
+            // Outward, and closed: the signed volume is positive.
+            let mut volume = 0.0;
+            for t in &triangles {
+                let [a, b, c] = t.map(|i| corners[i as usize]);
+                assert!((b - a).cross(c - a).dot((a + b + c) / 3.0 - middle) >= 0.0);
+                volume += a.dot(b.cross(c)) / 6.0;
+            }
+            assert!(volume > 0.0, "{collider:?}");
+        }
+        // A cylinder of radius 0.5 and height 1: about π/4 m³ (16 sides).
+        let (corners, triangles) = convex_hull(&collider_points(&Collider::Cylinder { radius: 0.5, height: 1.0 }).unwrap()).unwrap();
+        let volume: f32 = triangles.iter().map(|t| {
+            let [a, b, c] = t.map(|i| corners[i as usize]);
+            a.dot(b.cross(c)) / 6.0
+        }).sum();
+        assert!((volume - std::f32::consts::FRAC_PI_4).abs() < 0.03, "{volume}");
+    }
+
+    #[test]
     fn systems_have_compatible_access() {
+        IntoSystem::into_system(build_hulls).initialize(&mut World::new());
         IntoSystem::into_system(float).initialize(&mut World::new());
     }
 }

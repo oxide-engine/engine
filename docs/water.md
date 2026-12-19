@@ -1,6 +1,7 @@
 # Water
 
-**Status: phases 1–5 implemented, 6–7 still to do.** Decisions taken with the user on
+**Status: phases 1–5 implemented; phase 6 in progress (hull buoyancy, wakes, bodies in
+the flow, domains joined to Surface water done).** Decisions taken with the user on
 2026-12-18. Zones, used here for the underwater look and for local sea states, are in
 [zones.md](zones.md).
 
@@ -8,9 +9,18 @@ What runs today:
 
 - **Surface**: Ocean, Lake (closed spline) and River (open spline) bodies. JONSWAP + swell
   + TMA spectrum, FFT on the GPU in up to four cascades (`oxide_render::water`), CDLOD
-  ocean patches, a flow-mapped river ribbon, absorption, foam from the Jacobian, shore
-  fade from the bed depth, wave scale from zones (`Water.wave_scale`). Wind from the
-  weather (`LevelWind`) or the body's own.
+  ocean patches, a flow-mapped river ribbon, absorption, shore fade from the bed depth,
+  wave scale from zones (`Water.wave_scale`). Wind from the weather (`LevelWind`) or the
+  body's own.
+- **Surface look** (from gasgiant's FFT-Ocean, web-ocean and Crest, see *Sources*):
+  slopes divided by the sideways stretch of the choppiness, so crests are as steep as the
+  folded surface; a **turbulence** per cascade (the Jacobian with a memory: it drops at
+  once where the water folds and climbs back at 0.5 per second of water time) summed into
+  foam: fresh foam from the Jacobian now (below 0.48), aged foam from the turbulence
+  (below 0.6); a procedural lace (Worley cells stretched along the wind) cut at that
+  coverage, so foam is crisp white patches and streaks, its mean far away; light through
+  the crests (`crest² · toSun⁴ · (½ − ½ L·N)³`, about twice a lit white surface at its
+  strongest).
 - **Showcase**: the template has an Ocean level (sea, beach, Calm Bay zone, a boat to
   steer) and a River level (a river into a baked Flow domain with a weir).
 - **Query**: `WaterQuery::at` on the CPU, the same function as the GPU (Newton steps on the
@@ -19,9 +29,22 @@ What runs today:
   lens (`oxide_render::lens_wetness`, shared with the weather: `sheet` is the water's,
   `drops` the rain's).
 - **Buoyancy**: `Buoyancy` with pontoons generated from the collider, forces through
-  `oxide_physics::Forces`.
-- **Flow**: domains, Source / Drain / Level / Force modifiers, closed and open borders, bed
-  read from the colliders by rays, the three modes, Simulate in the background, Bake to
+  `oxide_physics::Forces`; `mode: Hull` for boats (`oxide_water_core::hull`, after Kerner):
+  every triangle of the hull (the collider's, or the convex hull of the mesh) cut along the
+  surface, hydrostatic pressure on the wet pieces, pressure drag and suction, ITTC 1957
+  skin friction. Heel, trim and the slowing of a boat come out right; it costs a water
+  query per corner of the hull.
+- **Wakes** (Crest's dynamic waves, `oxide_water_core::wakes`): a 64 × 64 m grid at 25 cm
+  around the camera, the wave equation stepped at 60 Hz on the CPU, land reflecting, the
+  edges feathered; every floating body pushes on it as spheres along its length and churns
+  foam. Drawn over every Surface body, and part of the query, so boats rock on each
+  other's wakes. Its CPU time is in the Water panel.
+- **Flow**: domains, Source / Drain / Level / Force modifiers, closed and open borders, edges
+  **joined to the Surface water** beyond them (its level and current drive a band of four
+  cells, water crosses both ways, waves leaving are absorbed), floating bodies as
+  **obstacles** (their weight pressing on the surface over their footprint, so the bow wave
+  and the wake come from the equations), bed read from the colliders by rays (moving
+  bodies left out), the three modes, Simulate in the background, Bake to
   `.oxflow`, cost measured or estimated, warnings with their fix, the Water panel
   (Window › Water, Shift+7), `water.bodies`, `water.cost`, `flow.simulate`, `flow.bake`,
   `flow.set_mode`.
@@ -47,10 +70,13 @@ Differences from the design below, to close in later phases:
 - The Flow solver runs on the **CPU**, on every thread (`oxide_water_core::flow`, the
   scheme of *Solver* below on a staggered grid), not yet on the GPU. Costs are therefore
   CPU time; the domain is drawn from a texture refreshed when the state changes.
-- Not done yet: `Hull` buoyancy, Obstacle modifiers and wakes, particles, Surface borders
-  joined to domains, chained domains, the river spline proposing its domain, *Show ›
-  Water Cost*, the `r.water.*` / `sg.water` variables, multiplayer rules, Patina
-  reflections and caustics (phases 6 and 7).
+- The query's `deterministic` flag is false where the wakes of floating bodies touch the
+  water (they come from physics).
+- The editor's camera does not get a wet lens (it still sees under water).
+- Not done yet: particles, chained domains, the river spline proposing its domain, *Show ›
+  Water Cost*, the `r.water.*` / `sg.water` variables, the editor warning when gameplay
+  reads water that is not deterministic, Patina reflections and caustics (phases 6 and 7),
+  the Flow solver on the GPU.
 
 Water in OxideEngine is **two systems that work together**, not one system with a
 checkbox:

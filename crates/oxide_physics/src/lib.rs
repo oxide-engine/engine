@@ -102,6 +102,20 @@ impl Plugin for OxidePhysicsPlugin {
             .init_resource::<PhysicsSettings>()
             .add_plugins((components::plugin, character::plugin, forces::plugin))
             .add_systems(PreUpdate, apply_settings)
+            // While the game is stopped (the editor between two Plays),
+            // colliders still reach Rapier and the queries see them.
+            .add_systems(
+                PostUpdate,
+                (
+                    collision_only,
+                    rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::SyncBackend),
+                    rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::StepSimulation),
+                    full_simulation,
+                )
+                    .chain()
+                    .run_if(virtual_time_paused)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            )
             // Teleports: see `reset_easing_on_teleport`.
             .add_systems(RunFixedMainLoop, reset_easing_on_teleport.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))
             .add_systems(FixedFirst, follow_fixed_timestep);
@@ -150,6 +164,28 @@ fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut bevy_transform_i
             easing.start = None;
             easing.end = None;
         }
+    }
+}
+
+fn virtual_time_paused(time: Res<Time<Virtual>>) -> bool {
+    time.is_paused()
+}
+
+/// While time is paused the fixed step does not run, so new colliders would
+/// never reach Rapier and every ray would miss them: the editor could not
+/// measure a river bed, the shore or anything else in a level opened
+/// between two Plays. Then a collision-only step runs in `PostUpdate`:
+/// colliders and the scene queries follow the level, bodies do not move.
+fn collision_only(mut configs: Query<&mut rp::RapierConfiguration>) {
+    for mut config in &mut configs {
+        config.simulation_mode = rp::SimulationMode::CollisionOnly;
+    }
+}
+
+/// Back to the full simulation for when time runs again.
+fn full_simulation(mut configs: Query<&mut rp::RapierConfiguration>) {
+    for mut config in &mut configs {
+        config.simulation_mode = rp::SimulationMode::Full;
     }
 }
 

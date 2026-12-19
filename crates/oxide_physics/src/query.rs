@@ -24,6 +24,9 @@ pub struct QueryFilter {
     pub exclude: Vec<Entity>,
     /// Ignores the [`Sensor`](crate::Sensor)s.
     pub exclude_sensors: bool,
+    /// Ignores dynamic bodies: only the world that stays put (the bed under
+    /// the water, the shore).
+    pub exclude_dynamic: bool,
 }
 
 impl QueryFilter {
@@ -41,6 +44,11 @@ impl QueryFilter {
         self
     }
 
+    pub fn without_dynamic(mut self) -> Self {
+        self.exclude_dynamic = true;
+        self
+    }
+
     /// The engine's filter; the predicate for exclusions lives as long as `predicate`.
     fn with_engine<T>(&self, run: impl FnOnce(rp::QueryFilter) -> T) -> T {
         let exclude = |entity: Entity, _: &RapierCollider| !self.exclude.contains(&entity);
@@ -50,6 +58,9 @@ impl QueryFilter {
         }
         if self.exclude_sensors {
             filter = filter.exclude_sensors();
+        }
+        if self.exclude_dynamic {
+            filter.flags |= bevy_rapier3d::pipeline::QueryFilterFlags::EXCLUDE_DYNAMIC;
         }
         if !self.exclude.is_empty() {
             filter = filter.predicate(&exclude);
