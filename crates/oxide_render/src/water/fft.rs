@@ -30,9 +30,12 @@ pub struct GpuWaves {
     /// `h0(k)` and `conj(h0(-k))` per sample: `Rgba32Float`, `size × size`,
     /// one layer per cascade.
     pub h0: Handle<Image>,
-    /// Output: sideways x, sideways y, height (metres), `Rgba16Float` array.
+    /// Output: sideways x, sideways y, height (metres), turbulence (the
+    /// Jacobian of the sideways motion with a memory, for the foam),
+    /// `Rgba16Float` array.
     pub displacement: Handle<Image>,
-    /// Output: slope x, slope y, Jacobian, foam, `Rgba16Float` array.
+    /// Output: slope x, slope y, dDx/dx, dDy/dy (to sharpen the slopes where
+    /// the choppiness squeezes the water), `Rgba16Float` array.
     pub normals: Handle<Image>,
     pub size: u32,
     pub cascades: u32,
@@ -45,9 +48,11 @@ pub struct GpuWaves {
     pub choppiness: f32,
     /// Multiplies the height of every wave.
     pub scale: f32,
-    /// Foam: the Jacobian below which the water breaks, how strongly, and
-    /// the fraction kept each frame.
-    pub foam: [f32; 3],
+    /// How fast the turbulence climbs back to the Jacobian after the water
+    /// folded, per second: lower, longer foam trails.
+    pub foam_recovery: f32,
+    /// Seconds of water time since the last frame (0 while paused).
+    pub delta: f32,
 }
 
 impl GpuWaves {
@@ -89,7 +94,7 @@ impl GpuWaves {
             size: [size, size.trailing_zeros(), self.cascades.clamp(1, MAX_CASCADES), 0],
             lengths: self.lengths,
             wave: [self.time, self.depth.max(0.5), self.choppiness, self.scale],
-            foam: [self.foam[0], self.foam[1], self.foam[2].clamp(0.0, 1.0), 0.0],
+            foam: [0.0, 0.0, self.foam_recovery.max(0.0), self.delta.clamp(0.0, 0.25)],
         }
     }
 }
@@ -314,7 +319,7 @@ fn run_fft(
         let keep_group = device.create_bind_group(
             "water_fft_keep_foam",
             &layout(&pipelines.keep_layout),
-            &BindGroupEntries::sequential((buffer.as_entire_binding(), &normals.texture_view, &work.history_storage)),
+            &BindGroupEntries::sequential((buffer.as_entire_binding(), &displacement.texture_view, &work.history_storage)),
         );
         let groups = size.div_ceil(8);
         // Separate passes: each reads what the previous one wrote.
@@ -350,12 +355,14 @@ mod tests {
             depth: 0.0,
             choppiness: 1.0,
             scale: 1.0,
-            foam: [0.6, 2.0, 1.5],
+            foam_recovery: 0.5,
+            delta: 3.0,
         };
         let params = waves.params();
         assert_eq!(params.size, [256, 8, 4, 0]);
         assert_eq!(params.wave[1], 0.5);
-        assert_eq!(params.foam[2], 1.0);
+        // A long hitch does not erase the foam in one frame.
+        assert_eq!(params.foam[3], 0.25);
         assert_eq!(std::mem::size_of::<GpuFftParams>(), 64);
     }
 

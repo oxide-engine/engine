@@ -8450,6 +8450,7 @@ dependencies = [
  "oxide_render",
  "oxide_spline",
  "oxide_water_core",
+ "parry3d",
  "serde",
  "serde_json",
 ]

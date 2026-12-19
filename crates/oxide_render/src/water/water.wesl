@@ -47,6 +47,7 @@ struct WaterUniform {
     flow: vec4<f32>,
     shore_area: vec4<f32>,
     lods: array<vec4<f32>, 6>,
+    wakes_area: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterUniform;
@@ -58,6 +59,8 @@ struct WaterUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var flow_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(107) var shore_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var shore_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(109) var wakes_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(110) var wakes_sampler: sampler;
 
 fn mode() -> u32 { return water.counts.x; }
 fn cascades() -> u32 { return water.counts.y; }
@@ -77,6 +80,30 @@ fn wave_scale(rest: vec2<f32>) -> f32 {
         return 1.0;
     }
     return textureSampleLevel(shore_map, shore_sampler, uv, 0.0).r;
+}
+
+// The wakes of floating bodies at a point: height (m), foam; 0 off their
+// grid. The grid follows the camera (`oxide_water::wakes`).
+fn wake_at(rest: vec2<f32>) -> vec2<f32> {
+    if water.wakes_area.w < 0.5 {
+        return vec2<f32>(0.0);
+    }
+    let uv = (rest - water.wakes_area.xy) / water.wakes_area.z;
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+        return vec2<f32>(0.0);
+    }
+    return textureSampleLevel(wakes_map, wakes_sampler, uv, 0.0).rg;
+}
+
+// The slope of the wakes, by central differences over one cell.
+fn wake_slope(rest: vec2<f32>) -> vec2<f32> {
+    if water.wakes_area.w < 0.5 {
+        return vec2<f32>(0.0);
+    }
+    let cell = water.wakes_area.z / f32(textureDimensions(wakes_map).x);
+    let dx = wake_at(rest + vec2<f32>(cell, 0.0)).x - wake_at(rest - vec2<f32>(cell, 0.0)).x;
+    let dy = wake_at(rest + vec2<f32>(0.0, cell)).x - wake_at(rest - vec2<f32>(0.0, cell)).x;
+    return vec2<f32>(dx, dy) / (2.0 * cell);
 }
 
 // Depth of the bed under the level at a point (large when unknown).
@@ -129,8 +156,83 @@ fn flow_at(at: vec2<f32>) -> vec4<f32> {
 
 struct Wave {
     offset: vec3<f32>,
+    // Slopes of the height over the water at rest, summed over the cascades.
     slope: vec2<f32>,
-    foam: f32,
+    // dDx/dx, dDy/dy: how the choppiness stretches (> 0) or squeezes (< 0)
+    // the water sideways; the slope over the displaced surface is the slope
+    // over the rest one divided by 1 + this.
+    stretch: vec2<f32>,
+    // Turbulence summed over the cascades, as a departure from 1 (flat).
+    turbulence: f32,
+}
+
+// ---------------------------------------------------------------------------
+// Foam pattern
+
+// Two random numbers per integer cell (pcg2d): stable at any distance from
+// the origin, unlike the sine hash.
+fn cell_hash(cell: vec2<i32>) -> vec2<f32> {
+    var v = vec2<u32>(bitcast<u32>(cell.x), bitcast<u32>(cell.y));
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v = v ^ (v >> vec2<u32>(16u));
+    return vec2<f32>(v) * (1.0 / 4294967296.0);
+}
+
+// Distance to the nearest and the second nearest of the points scattered
+// one per cell (Worley), the points drifting slowly so the lace changes.
+fn worley(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let base = floor(p);
+    let local = p - base;
+    var first = 8.0;
+    var second = 8.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let offset = vec2<f32>(f32(x), f32(y));
+            let h = cell_hash(vec2<i32>(base + offset));
+            let point = offset + 0.5 + 0.4 * sin(t * 0.35 + 6.2831853 * h);
+            let d = length(point - local);
+            if d < first {
+                second = first;
+                first = d;
+            } else if d < second {
+                second = d;
+            }
+        }
+    }
+    return vec2<f32>(first, second);
+}
+
+// Smooth value noise, 0–1.
+fn value_noise(p: vec2<f32>) -> f32 {
+    let base = floor(p);
+    let f = p - base;
+    let u = f * f * (3.0 - 2.0 * f);
+    let i = vec2<i32>(base);
+    let a = cell_hash(i).x;
+    let b = cell_hash(i + vec2<i32>(1, 0)).x;
+    let c = cell_hash(i + vec2<i32>(0, 1)).x;
+    let d = cell_hash(i + vec2<i32>(1, 1)).x;
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// The foam's lace at a point at rest, 0–1: high along the borders of
+// bubble cells, low in their holes, so cutting it at a rising coverage
+// first draws thin streaks and then fills the holes. The cells are longer
+// along the wind, as the streaks foam leaves behind a crest.
+fn foam_pattern(rest: vec2<f32>, wind: f32, t: f32) -> f32 {
+    let along = vec2<f32>(cos(wind), sin(wind));
+    let q = vec2<f32>(dot(rest, along) * 0.45, dot(rest, vec2<f32>(-along.y, along.x))) / 1.6;
+    let coarse = worley(q, t);
+    let fine = worley(q * 2.7 + vec2<f32>(13.1, 7.7), t * 1.3);
+    let coarse_lace = saturate((coarse.y - coarse.x) * 3.0);
+    let fine_lace = saturate((fine.y - fine.x) * 3.0);
+    let noise = value_noise(rest * 0.9) * 0.6 + value_noise(rest * 2.3) * 0.4;
+    return saturate(1.0 - 0.55 * coarse_lace - 0.3 * fine_lace + 0.3 * (noise - 0.5) + 0.12);
 }
 
 // The cascades and the Gerstner waves at a point at rest. `fade` > 0 lets
@@ -139,7 +241,8 @@ fn waves(rest: vec2<f32>, distance: f32, with_normals: bool, offset_uv: vec2<f32
     var out: Wave;
     out.offset = vec3<f32>(0.0);
     out.slope = vec2<f32>(0.0);
-    out.foam = 0.0;
+    out.stretch = vec2<f32>(0.0);
+    out.turbulence = 0.0;
     for (var c = 0u; c < cascades(); c++) {
         let fade = 1.0 - smoothstep(water.fades[c] * 0.5, water.fades[c], distance);
         if fade <= 0.0 {
@@ -150,7 +253,9 @@ fn waves(rest: vec2<f32>, distance: f32, with_normals: bool, offset_uv: vec2<f32
             // The maps have no mips: an explicit level, legal anywhere.
             let n = textureSampleLevel(normal_map, wave_sampler, uv, i32(c), 0.0);
             out.slope += n.xy * fade;
-            out.foam = max(out.foam, n.w * fade);
+            out.stretch += n.zw * fade;
+            let turbulence = textureSampleLevel(displacement_map, wave_sampler, uv, i32(c), 0.0).w;
+            out.turbulence += (turbulence - 1.0) * fade;
         } else {
             out.offset += textureSampleLevel(displacement_map, wave_sampler, uv, i32(c), 0.0).xyz * fade;
         }
@@ -221,8 +326,21 @@ fn vertex(in: WaterVertex) -> VertexOutput {
         if state.y > DRY {
             world.z = state.x;
         } else {
-            // Dry: under the bed, out of sight.
-            world.z = state.x - 0.1;
+            // Dry. Beside water lower than this bed (a bank), the edge of the
+            // water goes into the bank at that water's level: a triangle up
+            // to the top of the bank would show as a sheet climbing it.
+            // Elsewhere (the front of a flood) it goes under the bed.
+            let cell = water.flow_area.z;
+            var beside = -1.0e9;
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let near = flow_at(rest + vec2<f32>(f32(x), f32(y)) * cell);
+                    if near.y > DRY {
+                        beside = max(beside, near.x);
+                    }
+                }
+            }
+            world.z = select(state.x - 0.1, beside - 0.02, beside > -1.0e8 && beside < state.x);
         }
         flow = state.zw;
         scale *= smoothstep(0.0, 0.5, state.y);
@@ -233,6 +351,7 @@ fn vertex(in: WaterVertex) -> VertexOutput {
 
     let wave = waves(rest, 0.0, false, vec2<f32>(0.0));
     world += wave.offset * scale;
+    world.z += wake_at(rest).x;
 
     out.world_position = vec4<f32>(world, 1.0);
     out.position = position_world_to_clip(world);
@@ -309,11 +428,17 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         let b = waves(rest, distance, true, -flow * phase_b * cycle);
         let w = abs(phase_a * 2.0 - 1.0);
         wave.slope = mix(a.slope, b.slope, w);
-        wave.foam = mix(a.foam, b.foam, w);
+        wave.stretch = mix(a.stretch, b.stretch, w);
+        wave.turbulence = mix(a.turbulence, b.turbulence, w);
     } else {
         wave = waves(rest, distance, true, vec2<f32>(0.0));
     }
-    let slope = wave.slope * scale;
+    // The slope over the displaced surface (gasgiant's FFT-Ocean): where the
+    // choppiness squeezes the water the crest is steeper than its height
+    // alone says.
+    let squeeze = max(vec2<f32>(1.0) + wave.stretch * scale, vec2<f32>(0.15));
+    let wake = wake_at(rest);
+    let slope = wave.slope * scale / squeeze + wake_slope(rest);
     var N = normalize(vec3<f32>(-slope.x, -slope.y, 1.0));
     // Seen from the air or from under the water. A camera clearly above (or
     // below) the surface here is in the air (in the water) whatever the
@@ -328,14 +453,41 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         is_front = false;
     }
 
-    // Foam: breaking crests, the shore, rough flow.
+    // Foam (as web-ocean): how much of the water is white here, from the
+    // turbulence (the water folding over, with the trail it leaves), the
+    // shore and rough flow; then a lace pattern cut at that coverage, so the
+    // foam is crisp white patches and streaks, never a grey film.
+    let amount = water.surface.z;
+    // Now: the water folding over this instant (the cross term of the
+    // Jacobian left out). Aged: the turbulence, which remembers it.
+    let squeeze_now = vec2<f32>(1.0) + wave.stretch * scale;
+    let jacobian_now = squeeze_now.x * squeeze_now.y;
+    let jacobian_aged = 1.0 + wave.turbulence * scale;
+    let aged = saturate((0.6 - jacobian_aged) * 2.0);
+    let fresh = saturate((0.48 - jacobian_now) * 2.5);
+    var cover = max(aged, fresh) * amount;
     let shore_width = max(water.foam.w, 0.01);
-    var foam = wave.foam * scale * water.surface.z;
     if mode() != FLOW {
-        foam = max(foam, (1.0 - smoothstep(0.0, shore_width, depth_here)) * 0.8);
+        cover = max(cover, (1.0 - smoothstep(0.0, shore_width, depth_here)) * 0.9);
     }
-    foam = max(foam, flow_foam_here * water.surface.z);
-    foam = max(foam, saturate(speed - 2.5) * 0.3 * water.surface.z);
+    cover = max(cover, flow_foam_here * amount);
+    // The white water a body leaves behind it.
+    cover = max(cover, saturate(wake.y * 2.0));
+    cover = max(cover, saturate(speed - 2.5) * 0.3 * amount);
+    cover = saturate(cover);
+    var foam = 0.0;
+    if cover > 0.002 {
+        let pattern = foam_pattern(rest, water.absorption.w, time());
+        let soft = 0.04 + 0.14 * (1.0 - cover);
+        var white = smoothstep(1.0 - cover - soft, 1.0 - cover + soft, pattern);
+        white *= smoothstep(0.0, 0.5, cover) * (0.68 + 0.32 * smoothstep(0.3, 0.9, cover));
+        white = max(white, fresh * amount * 0.95 * step(0.35, pattern));
+        // Far away the lace is smaller than a pixel: its mean, the share of
+        // the lace above the cut (most of the lace is holes: little until
+        // the coverage is high).
+        let mean = smoothstep(0.3, 0.95, cover) * 0.85;
+        foam = mix(white, mean, smoothstep(60.0, 300.0, distance));
+    }
     foam = saturate(foam);
 
     // How far the eye travels in the water before it meets the scene behind:
@@ -378,10 +530,22 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     var water_color = inscatter * (1.0 - transmittance);
     let seen_through = dot(transmittance, vec3<f32>(0.2126, 0.7152, 0.0722));
 
-    // Glow through thin crests towards the sun.
-    let crest = saturate((world.z - level()) / 2.0);
-    let glow = pow(saturate(dot(V, -sun_dir)), 4.0) * crest * water.scattering.w;
-    water_color += water.scattering.rgb * 4.0 * sun * view.exposure * glow / 3.14159;
+    // Light through the crests (web-ocean, GodotOceanWaves): the sun behind
+    // a wave shines through its thin top, in the colour of the water made
+    // bright: high on the wave, towards the sun, where the surface faces
+    // away from it.
+    if lights.n_directional_lights > 0u {
+        let radiance = lights.directional_lights[0].color.rgb * view.exposure;
+        let height = max(water.flow.w, 0.3);
+        let crest = saturate((world.z - level() - 0.05 * height) / (0.6 * height));
+        let to_sun = pow(saturate(dot(-V, sun_dir)), 4.0);
+        let thin = pow(saturate(0.5 - 0.5 * dot(sun_dir, N)), 3.0);
+        let hue = water.scattering.rgb / max(max(water.scattering.r, max(water.scattering.g, water.scattering.b)), 1e-4);
+        // Scaled as web-ocean: at its strongest about twice a white surface
+        // lit by the same sun (Bevy's diffuse: radiance / π), with the glow
+        // of the look (0.5 by default) as one.
+        water_color += hue * radiance / 3.14159 * 2.0 * (water.scattering.w * 2.0) * crest * crest * to_sun * thin;
+    }
 
     // Lighting: reflections, the sun's highlight, the foam's diffuse.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -394,7 +558,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // Calm water is a mirror; far away the slopes that are too small to see
     // still roughen it, so it glitters instead of aliasing.
     let far_rough = saturate(distance / 2000.0) * 0.25;
-    pbr_input.material.perceptual_roughness = clamp(mix(water.surface.w + far_rough, 0.75, foam), 0.02, 1.0);
+    pbr_input.material.perceptual_roughness = clamp(mix(water.surface.w + far_rough, 0.85, foam), 0.02, 1.0);
     pbr_input.material.specular_transmission = 0.0;
     pbr_input.material.diffuse_transmission = 0.0;
     var lit = pbr_functions::apply_pbr_lighting(pbr_input);

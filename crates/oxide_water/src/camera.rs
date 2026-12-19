@@ -38,7 +38,14 @@ const LENS: f32 = 0.15;
 pub(crate) fn update_cameras(
     mut commands: Commands,
     mut cameras: Query<
-        (Entity, &GlobalTransform, Option<&mut CameraWater>, Option<&mut CameraUnderwater>, Option<&mut LensWetness>),
+        (
+            Entity,
+            &GlobalTransform,
+            Option<&mut CameraWater>,
+            Option<&mut CameraUnderwater>,
+            Option<&mut LensWetness>,
+            Has<oxide_remote::editor::EditorCamera>,
+        ),
         crate::Viewers,
     >,
     water: WaterQuery,
@@ -47,7 +54,7 @@ pub(crate) fn update_cameras(
     time: Res<Time<Real>>,
 ) {
     let dt = time.delta_secs();
-    for (entity, transform, state, underwater, lens) in &mut cameras {
+    for (entity, transform, state, underwater, lens, editor) in &mut cameras {
         let at = transform.translation();
         let hit = if water.is_empty() { None } else { water.at(at) };
         let depth = hit.map_or(f32::NEG_INFINITY, |hit| hit.sample.height - at.z);
@@ -64,8 +71,10 @@ pub(crate) fn update_cameras(
             (Some(hit), Some(look)) => CameraUnderwater { surface: hit.sample.height, depth, absorption: look.absorption(), scattering: look.scattering() },
             _ => CameraUnderwater::default(),
         };
-        // The sheet: full when the camera comes out, running off after.
-        let sheet = if next.submersion < 0.5 && next.since_out < SHEET_SECONDS { 1.0 - next.since_out / SHEET_SECONDS } else { 0.0 };
+        // The sheet: full when the camera comes out, running off after. The
+        // editor's camera is not a lens: it flies through the water without
+        // getting wet (it still sees under water as the game would).
+        let sheet = if !editor && next.submersion < 0.5 && next.since_out < SHEET_SECONDS { 1.0 - next.since_out / SHEET_SECONDS } else { 0.0 };
         match state {
             Some(mut state) => {
                 state.set_if_neq(next);

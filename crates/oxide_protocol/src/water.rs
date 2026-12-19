@@ -123,8 +123,12 @@ pub struct FlowDomainRow {
 pub struct WaterCost {
     pub bodies: Vec<WaterBodyRow>,
     pub domains: Vec<FlowDomainRow>,
-    /// Totals: ms of CPU for the solvers, ms of GPU for the surfaces, bytes.
+    /// Totals: ms of CPU for the solvers and the wakes, ms of GPU for the
+    /// surfaces, bytes.
     pub cpu_ms: f32,
+    /// Of `cpu_ms`, the wakes of floating bodies around the camera.
+    #[serde(default)]
+    pub wakes_ms: f32,
     pub gpu_ms: f32,
     pub memory: u64,
     /// The frame budget of the project, ms (16.7 at 60 frames per second).
