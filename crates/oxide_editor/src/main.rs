@@ -92,6 +92,9 @@ use std::path::{Path, PathBuf};
 use workspace::Workspace;
 
 fn main() {
+    // Started by the setup after an update, the editor would otherwise keep
+    // the setup's PATH: the user's tools (cargo) may be missing from it.
+    oxide_devloop::cargo::complete_path_from_windows();
     let args = cli::get().clone();
     gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
