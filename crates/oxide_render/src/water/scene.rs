@@ -45,6 +45,7 @@ use bevy::render::{RenderApp, RenderStartup};
 use bevy::asset::RenderAssetUsages;
 
 use crate::patina::surface_cache::PatinaInternal;
+use crate::scalability::{RenderScalability, WaterScalability};
 use crate::settings::RenderInternal;
 
 /// Format of the colour copy: the main texture of an HDR view.
@@ -71,12 +72,24 @@ pub struct WaterScene {
     pub clip_from_world: Mat4,
     pub previous_clip_from_world: Mat4,
     pub previous_world_from_clip: Mat4,
+    /// The quality limits of the water (`r.water.*`).
+    pub limits: WaterScalability,
 }
 
 impl WaterScene {
     /// For the material: the eye of the copied view, 1 when there is a copy.
     pub fn view(&self) -> Vec4 {
         self.eye.extend(if self.image.is_some() { 1.0 } else { 0.0 })
+    }
+
+    /// Applies the quality limits to a body's uniform: the cascades drawn,
+    /// the caustics, the screen reflections.
+    pub fn limit(&self, params: &mut super::WaterUniform) {
+        params.counts.y = params.counts.y.min(self.limits.max_cascades.clamp(1, 4));
+        if !self.limits.caustics {
+            params.caustics.x = 0.0;
+        }
+        params.caustics.y = if self.limits.screen_reflections { 1.0 } else { 0.0 };
     }
 }
 
@@ -121,7 +134,9 @@ fn follow_main_view(
     mut scene: ResMut<WaterScene>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<WaterSceneSource>), (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>)>,
     mut images: ResMut<Assets<Image>>,
+    scalability: Option<Res<RenderScalability>>,
 ) {
+    let limits = scalability.map(|s| s.water.clone()).unwrap_or_default();
     let main = cameras.iter().filter(|(_, camera, ..)| camera.is_active).max_by_key(|(_, camera, ..)| camera.order).map(|(entity, ..)| entity);
     for (entity, camera, transform, marked) in &cameras {
         if Some(entity) == main {
@@ -152,6 +167,9 @@ fn follow_main_view(
     }
     if main.is_none() {
         *scene = WaterScene::default();
+    }
+    if scene.limits != limits {
+        scene.limits = limits;
     }
 }
 

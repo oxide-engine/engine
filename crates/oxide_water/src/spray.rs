@@ -33,6 +33,7 @@ use oxide_render::effect_model::{
 use oxide_water_core::flow::FlowState;
 
 use crate::flow::FlowRuntime;
+use oxide_render::scalability::RenderScalability;
 use oxide_render::vfx::{ParticleEffect, ParticleOverrides};
 
 /// Speed through the water (m/s) below which a body throws no spray.
@@ -144,9 +145,11 @@ pub(crate) fn spray(
     mut commands: Commands,
     bows: Res<Bows>,
     time: Res<Time<Real>>,
+    scalability: Option<Res<RenderScalability>>,
     mut emitters: Query<(Entity, &mut WaterSpray, &mut Transform, &mut ParticleOverrides)>,
 ) {
     let dt = time.delta_secs();
+    let density = density(scalability.as_deref());
     let by_body: HashMap<Entity, &Bow> = bows.0.iter().map(|bow| (bow.body, bow)).collect();
     let mut served = Vec::with_capacity(bows.0.len());
     for (entity, mut spray, mut transform, mut overrides) in &mut emitters {
@@ -155,7 +158,7 @@ pub(crate) fn spray(
                 served.push(bow.body);
                 *transform = side_transform(bow, spray.side);
                 set(&mut overrides, "velocity.speed", bow.launch_speed());
-                bow.rate() * 0.5
+                bow.rate() * 0.5 * density
             }
             None => 0.0,
         };
@@ -165,10 +168,10 @@ pub(crate) fn spray(
             commands.entity(entity).despawn();
         }
     }
-    for bow in bows.0.iter().filter(|bow| !served.contains(&bow.body) && bow.rate() > 0.0) {
+    for bow in bows.0.iter().filter(|bow| !served.contains(&bow.body) && bow.rate() * density > 0.0) {
         for side in SIDES {
             let mut overrides = ParticleOverrides::default();
-            set(&mut overrides, "spawn_rate.rate", [bow.rate() * 0.5, 0.0]);
+            set(&mut overrides, "spawn_rate.rate", [bow.rate() * 0.5 * density, 0.0]);
             set(&mut overrides, "velocity.speed", bow.launch_speed());
             commands.spawn((
                 Name::new("Spray"),
@@ -275,17 +278,19 @@ pub(crate) fn fall_spray(
     mut commands: Commands,
     domains: Query<(Entity, &FlowRuntime)>,
     time: Res<Time<Real>>,
+    scalability: Option<Res<RenderScalability>>,
     mut since: Local<f32>,
     mut emitters: Query<(Entity, &mut FallSpray, &mut Transform, &mut ParticleOverrides)>,
 ) {
     let dt = time.delta_secs();
+    let density = density(scalability.as_deref());
     *since += dt;
     let look = *since >= FALL_INTERVAL;
     if look {
         *since = 0.0;
     }
     let mut falls: HashMap<Entity, Vec<GatheredFall>> = HashMap::default();
-    if look {
+    if look && density > 0.0 {
         for (entity, runtime) in &domains {
             falls.insert(entity, gather_falls(&runtime.state));
         }
@@ -299,7 +304,7 @@ pub(crate) fn fall_spray(
             match falls.get(&spray.domain).and_then(|list| list.get(spray.slot)) {
                 Some(fall) => {
                     transform.translation = fall.at;
-                    set(&mut overrides, "spawn_rate.rate", [fall_rate(fall), 0.0]);
+                    set(&mut overrides, "spawn_rate.rate", [fall_rate(fall) * density, 0.0]);
                     set(&mut overrides, "velocity.speed", fall_speed(fall));
                 }
                 None => set(&mut overrides, "spawn_rate.rate", [0.0, 0.0]),
@@ -317,7 +322,7 @@ pub(crate) fn fall_spray(
                 continue;
             }
             let mut overrides = ParticleOverrides::default();
-            set(&mut overrides, "spawn_rate.rate", [fall_rate(fall), 0.0]);
+            set(&mut overrides, "spawn_rate.rate", [fall_rate(fall) * density, 0.0]);
             set(&mut overrides, "velocity.speed", fall_speed(fall));
             commands.spawn((
                 Name::new("Fall Spray"),
@@ -329,6 +334,11 @@ pub(crate) fn fall_spray(
             ));
         }
     }
+}
+
+/// `r.water.spray_density`, 0–1.
+fn density(scalability: Option<&RenderScalability>) -> f32 {
+    scalability.map_or(1.0, |s| s.water.spray_density.clamp(0.0, 1.0))
 }
 
 fn fall_rate(fall: &GatheredFall) -> f32 {

@@ -912,7 +912,10 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                 // stretched, coherent image water shows.
                 let smooth_normal = normalize(mix(N, vec3<f32>(0.0, 0.0, 1.0), 0.5));
                 let R = reflect(-V, smooth_normal);
-                let seen = screen_reflection(world, R);
+                var seen = vec4<f32>(0.0);
+                if water.caustics.y > 0.5 {
+                    seen = screen_reflection(world, R);
+                }
                 let weight = fresnel * (1.0 - foam) * (1.0 - roughness / 0.35);
                 if seen.a > 0.0 {
                     let sky = sky_radiance(R, roughness);

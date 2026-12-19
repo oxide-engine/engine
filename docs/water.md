@@ -103,7 +103,7 @@ Differences from the design below, to close in later phases:
   water (they come from physics).
 - The editor's camera does not get a wet lens (it still sees under water).
 - Not done yet: spray on steep fronts of the open sea (breaking crests), chained domains, the river spline proposing its domain, *Show ›
-  Water Cost*, the `r.water.*` / `sg.water` variables, the editor warning when gameplay
+  Water Cost*, the editor warning when gameplay
   reads water that is not deterministic, the Flow solver on the GPU, caustics seen from
   under the water (the underwater pass does not draw them yet).
 
@@ -307,9 +307,11 @@ breaks: Baked → Live) does not jump.
 ### Scalability
 
 Per domain: cell size, mode, update rate, sub-steps, activation distance (sleeps when far
-or not seen), precision. Globally: `r.water.*` variables and an `sg.water` quality group
-that can lower resolution, turn Live domains into Baked + local beyond a distance, and
-cap particles.
+or not seen), precision. Globally the `r.water.*` variables and the `sg.water` quality
+group ([console-variables.md](console-variables.md)): cascades drawn, screen and traced
+reflections, caustics, spray density, wakes. They change what is drawn, not the waves the
+gameplay reads: the query keeps every cascade. Not yet: turning Live domains into
+Baked + local beyond a distance.
 
 ### The editor says what it costs
 

@@ -50,6 +50,8 @@ pub struct ScalabilityGroups {
     pub volumetrics: ScalabilityLevel,
     #[reflect(@CvarHelp("Global illumination quality: Patina detail and ray distance."))]
     pub gi: ScalabilityLevel,
+    #[reflect(@CvarHelp("Water quality: wave detail, reflections, caustics, spray and wakes."))]
+    pub water: ScalabilityLevel,
 }
 
 /// The groups that write variables (`sg.overall` writes the groups).
@@ -59,10 +61,11 @@ pub enum Group {
     Effects,
     Volumetrics,
     Gi,
+    Water,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi];
+    pub const ALL: [Group; 5] = [Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi, Self::Water];
 
     pub fn cvar(self) -> &'static str {
         match self {
@@ -70,6 +73,7 @@ impl Group {
             Self::Effects => "sg.effects",
             Self::Volumetrics => "sg.volumetrics",
             Self::Gi => "sg.gi",
+            Self::Water => "sg.water",
         }
     }
 
@@ -79,6 +83,7 @@ impl Group {
             Self::Effects => groups.effects,
             Self::Volumetrics => groups.volumetrics,
             Self::Gi => groups.gi,
+            Self::Water => groups.water,
         }
     }
 }
@@ -101,6 +106,12 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Volumetrics, "r.height_fog.max_steps", ["12", "24", "64", "128"]),
     (Group::Gi, "r.patina.max_quality", ["Low", "Medium", "High", "Ultra"]),
     (Group::Gi, "r.patina.trace_distance_scale", ["0.5", "0.75", "1", "1"]),
+    (Group::Water, "r.water.max_cascades", ["3", "4", "4", "4"]),
+    (Group::Water, "r.water.screen_reflections", ["0", "1", "1", "1"]),
+    (Group::Water, "r.water.traced_reflections", ["0", "0", "1", "1"]),
+    (Group::Water, "r.water.caustics", ["0", "1", "1", "1"]),
+    (Group::Water, "r.water.spray_density", ["0.25", "0.5", "1", "1"]),
+    (Group::Water, "r.water.wakes", ["0", "1", "1", "1"]),
 ];
 
 pub(crate) fn build(app: &mut App) {

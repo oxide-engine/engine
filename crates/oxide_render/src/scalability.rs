@@ -11,7 +11,9 @@
 //! - SSR, contact shadows, motion blur, SSAO, Patina quality: on the cameras, before putting the
 //!   Bevy components ([`RenderScalability::limit_camera`]);
 //! - shadow maps: the `DirectionalLightShadowMap` and
-//!   `PointLightShadowMap` resources ([`apply_shadow_maps`]).
+//!   `PointLightShadowMap` resources ([`apply_shadow_maps`]);
+//! - water: read by the water's drawing, wakes and spray, and by Patina for
+//!   the water's reflection rays ([`WaterScalability`]).
 
 use crate::patina::PatinaQuality;
 use crate::settings::{AmbientOcclusionQuality, CloudsSettings, HeightFogSettings, RenderSettings};
@@ -32,6 +34,32 @@ pub struct RenderScalability {
     pub ssao: AmbientOcclusionScalability,
     pub patina: PatinaScalability,
     pub weather: WeatherScalability,
+    pub water: WaterScalability,
+}
+
+/// `r.water.*`: what the water draws and simulates around the camera. The
+/// waves the gameplay reads do not change: the query keeps every cascade.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct WaterScalability {
+    #[reflect(@CvarRange::new(1.0, 4.0), @CvarHelp("Most wave cascades the water draws (1 to 4): fewer drops the finest ripples first. Floating bodies still feel every cascade."))]
+    pub max_cascades: u32,
+    #[reflect(@CvarHelp("The water reflects what is on screen (0: only the sky and Patina's rays)."))]
+    pub screen_reflections: bool,
+    #[reflect(@CvarHelp("Patina's rays reflect what is off screen in the water, when the camera has Patina (0 turns them off)."))]
+    pub traced_reflections: bool,
+    #[reflect(@CvarHelp("Caustics: the sunlight the waves focus on what is under them (0 turns them off)."))]
+    pub caustics: bool,
+    #[reflect(@CvarRange::new(0.0, 1.0), @CvarHelp("Scales the spray of bows and falls (0 to 1)."))]
+    pub spray_density: f32,
+    #[reflect(@CvarHelp("Wakes of floating bodies around the camera (0 turns them off: no waves behind boats)."))]
+    pub wakes: bool,
+}
+
+impl Default for WaterScalability {
+    fn default() -> Self {
+        Self { max_cascades: 4, screen_reflections: true, traced_reflections: true, caustics: true, spray_density: 1.0, wakes: true }
+    }
 }
 
 #[derive(Reflect, Clone, Debug, PartialEq)]
