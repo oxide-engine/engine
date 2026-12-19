@@ -28,6 +28,7 @@ use oxide_spline::Spline;
 
 use crate::body::{BodyWaves, WaterBody, WaterLook, WaterShape, lake_outline, shader_gerstner};
 use crate::wakes::Wakes;
+use oxide_render::water::WaterScene;
 use crate::{WaterClock, WaterSystems};
 
 /// Quads per side of an ocean patch.
@@ -421,6 +422,7 @@ fn draw_oceans(
     clock: Res<WaterClock>,
     shore: Res<Shore>,
     wakes: Res<Wakes>,
+    scene: Res<WaterScene>,
     patch_mesh: Option<Res<PatchMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
@@ -443,12 +445,12 @@ fn draw_oceans(
         let level = transform.translation().z;
         let params = body_uniform(body, waves, &clock, &shore, mode::OCEAN, level);
         let Some(mut drawing) = drawing else {
-            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes) });
+            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes, &scene) });
             commands.entity(entity).try_insert(BodyDrawing { material, ..default() });
             continue;
         };
         if let Some(mut material) = materials.get_mut(&drawing.material) {
-            material.extension = shader(params, waves, &shore, &wakes);
+            material.extension = shader(params, waves, &shore, &wakes, &scene);
         }
         let wanted = match (camera, visible.get()) {
             (Some(camera), true) => ocean_patches(camera - Vec3::Z * level, LEAF, &ranges, 0.0),
@@ -501,13 +503,14 @@ fn draw_oceans(
     }
 }
 
-fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wakes) -> WaterShader {
+fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wakes, scene: &WaterScene) -> WaterShader {
     params.wakes_area = wakes.area();
+    params.scene_view = scene.view();
     let (displacement, normals) = match &waves.images {
         Some((_, displacement, normals)) => (Some(displacement.clone()), Some(normals.clone())),
         None => (None, None),
     };
-    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone() }
+    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone(), scene: scene.image.clone() }
 }
 
 /// An ocean patch entity.
@@ -526,6 +529,7 @@ fn draw_meshes(
     clock: Res<WaterClock>,
     shore: Res<Shore>,
     wakes: Res<Wakes>,
+    scene: Res<WaterScene>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
@@ -536,12 +540,12 @@ fn draw_meshes(
         let level = transform.translation().z;
         let params = body_uniform(body, waves, &clock, &shore, mode::MESH, level);
         let Some(mut drawing) = drawing else {
-            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes) });
+            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes, &scene) });
             commands.entity(entity).try_insert(BodyDrawing { material, ..default() });
             continue;
         };
         if let Some(mut material) = materials.get_mut(&drawing.material) {
-            material.extension = shader(params, waves, &shore, &wakes);
+            material.extension = shader(params, waves, &shore, &wakes, &scene);
         }
         // A changed shape: a new mesh.
         if drawing.built.as_ref() != shape {

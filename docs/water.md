@@ -51,12 +51,20 @@ What runs today:
 
 Differences from the design below, to close in later phases:
 
-- **No refraction yet.** The water blends over the scene with premultiplied alpha: it
-  adds what it scatters and reflects and keeps as much of the scene behind as the
-  absorption and the Fresnel leave, without bending it. Bevy's `ScreenSpaceTransmission`,
-  which would give the scene behind as a texture, broke the editor camera and Patina's
-  card captures (black sky, missing ground), so it is not used. Refraction comes back with
-  a copy of the scene colour of our own.
+- **Refraction and reflections from a copy of the scene** (`oxide_render::water::scene`),
+  not Bevy's `ScreenSpaceTransmission` (its copy and the atmosphere's sky are not ordered
+  against each other; on Oxide's cameras the water showed a black sky and no ground). The
+  main view's colour is copied after the opaque objects and Facet's forward pass, before
+  the transparent pass; the water reads it only in that view (it compares the eye the
+  copy was taken from), other views blend as before. Under the surface the scene is bent
+  by the slope (Crest, Waterways) and fades with its own path through the water.
+  Reflections march the depth as Patina's screen trace (48 steps, a hit within
+  max(0.2 m, 4 % of the depth), on the ray and facing it), along a normal halfway to the
+  vertical so the image is the stretched one water shows, and what they hit takes the
+  place of the sky Bevy's environment map gives in that direction.
+- Off screen the reflection is still the sky: rays continuing on Patina's global SDF
+  (High) and on its hardware ray tracing (Ultra, with the GPU support and the TLAS ready,
+  Patina's own decision per view) are the next step (R08-03).
 - The water writes depth: a crest hides the water behind it, and things under the
   surface are seen through the blend, not through a depth-tested refraction.
 - Light under water is an approximation: the sky's share is taken as a fifth of the sun
