@@ -1,8 +1,56 @@
 # Water
 
-**Status: design, nothing is implemented yet.** Decisions taken with the user on
+**Status: phases 1–5 implemented, 6–7 still to do.** Decisions taken with the user on
 2026-12-18. Zones, used here for the underwater look and for local sea states, are in
 [zones.md](zones.md).
+
+What runs today:
+
+- **Surface**: Ocean, Lake (closed spline) and River (open spline) bodies. JONSWAP + swell
+  + TMA spectrum, FFT on the GPU in up to four cascades (`oxide_render::water`), CDLOD
+  ocean patches, a flow-mapped river ribbon, absorption, foam from the Jacobian, shore
+  fade from the bed depth, wave scale from zones (`Water.wave_scale`). Wind from the
+  weather (`LevelWind`) or the body's own.
+- **Showcase**: the template has an Ocean level (sea, beach, Calm Bay zone, a boat to
+  steer) and a River level (a river into a baked Flow domain with a weir).
+- **Query**: `WaterQuery::at` on the CPU, the same function as the GPU (Newton steps on the
+  sideways motion). `water.query` in the control API.
+- **Under water**: per-camera `CameraWater`, the underwater pass with meniscus, the wet
+  lens (`oxide_render::lens_wetness`, shared with the weather: `sheet` is the water's,
+  `drops` the rain's).
+- **Buoyancy**: `Buoyancy` with pontoons generated from the collider, forces through
+  `oxide_physics::Forces`.
+- **Flow**: domains, Source / Drain / Level / Force modifiers, closed and open borders, bed
+  read from the colliders by rays, the three modes, Simulate in the background, Bake to
+  `.oxflow`, cost measured or estimated, warnings with their fix, the Water panel
+  (Window › Water, Shift+7), `water.bodies`, `water.cost`, `flow.simulate`, `flow.bake`,
+  `flow.set_mode`.
+
+Differences from the design below, to close in later phases:
+
+- **No refraction yet.** The water blends over the scene with premultiplied alpha: it
+  adds what it scatters and reflects and keeps as much of the scene behind as the
+  absorption and the Fresnel leave, without bending it. Bevy's `ScreenSpaceTransmission`,
+  which would give the scene behind as a texture, broke the editor camera and Patina's
+  card captures (black sky, missing ground), so it is not used. Refraction comes back with
+  a copy of the scene colour of our own.
+- The water writes depth: a crest hides the water behind it, and things under the
+  surface are seen through the blend, not through a depth-tested refraction.
+- Light under water is an approximation: the sky's share is taken as a fifth of the sun
+  when the level lights with a map (no ambient colour), and seen from inside the water the
+  scattering colour is 4 to 12 times brighter (sideways and forward scattering), the most
+  looking up.
+- `Buoyancy` caps the lift at three times a pontoon's share of the weight, so a body much
+  lighter than water (a physics cube without `Mass` has the density of air) rides high
+  instead of being thrown out of it. Give floating things a real `Mass`.
+
+- The Flow solver runs on the **CPU**, on every thread (`oxide_water_core::flow`, the
+  scheme of *Solver* below on a staggered grid), not yet on the GPU. Costs are therefore
+  CPU time; the domain is drawn from a texture refreshed when the state changes.
+- Not done yet: `Hull` buoyancy, Obstacle modifiers and wakes, particles, Surface borders
+  joined to domains, chained domains, the river spline proposing its domain, *Show ›
+  Water Cost*, the `r.water.*` / `sg.water` variables, multiplayer rules, Patina
+  reflections and caustics (phases 6 and 7).
 
 Water in OxideEngine is **two systems that work together**, not one system with a
 checkbox:

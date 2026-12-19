@@ -244,7 +244,7 @@ impl ViewportPanel {
             .when(!playing, |this| {
                 let session = session.clone();
                 let on = game_view;
-                let tip = crate::actions::tip(&tr("Game View: hide actor icons and grid"), "viewport.game_view", cx);
+                let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid, selection outline and radii"), "viewport.game_view", cx);
                 this.child(
                     ui::icon_button("game-view", "game-view", (density == Density::Full).then(|| tr("Game View")), on, move |_, _, cx| {
                         session.update(cx, |session, cx| session.toggle_game_view(cx));
@@ -693,19 +693,25 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
         .icon(crate::icons::component("show"))
         .label(menu_label("Show ▾", density))
         .xsmall()
-        .dropdown_menu(move |mut menu, _, cx| {
+        .dropdown_menu(move |menu, _, cx| {
+            // Each entry has its icon on the left and the check on the right.
+            let mut menu = menu.check_side(gpui_component::Side::Right);
             for item in ShowItem::ALL {
                 let shown = session.read(cx).shows(item);
                 let session = session.clone();
+                let label = tr(item.label());
+                let id = SharedString::from(format!("view-show-{}", item.key()));
                 menu = menu.item(
-                    PopupMenuItem::new(tr(item.label()))
+                    PopupMenuItem::element(move |_, _| div().id(id.clone()).child(label.clone()).tooltip(ui::tooltip(tr(item.tooltip()))))
+                        .accessibility_label(tr(item.label()))
+                        .icon(crate::icons::component(item.icon()))
                         .checked(shown)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_show(item, !shown, cx))),
                 );
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, colliders, navmesh, zones and their weights, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, sound radii, colliders, navmesh, zones and their weights, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {
@@ -870,7 +876,7 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
 }
 
 /// The "Stats" menu: the statistics overlay in the viewport, like
-/// Unreal's `stat unit` and `stat gpu`; the detail is in the Profiler panel.
+/// Unreal's `stat unit`, `stat unitgraph` and `stat gpu`; the detail is in the Profiler panel.
 fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
     use gpui_component::menu::{DropdownMenu, PopupMenuItem};
@@ -881,15 +887,38 @@ fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElem
         .icon(crate::icons::component("profiler"))
         .label(menu_label("Stats ▾", density))
         .xsmall()
-        .dropdown_menu(move |mut menu, _, cx| {
+        .dropdown_menu(move |mut menu, window, cx| {
             let current = session.read(cx).stats_overlay;
-            for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("GPU passes", OverlayMode::Gpu)] {
+            for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("Unit Graph (the same over time)", OverlayMode::UnitGraph), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
                 menu = menu.item(
                     PopupMenuItem::new(tr(label))
                         .checked(current == mode)
                         .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_stats_overlay(mode, cx))),
                 );
+            }
+            // Where they go: the Editor Preferences' corners, also from here.
+            let settings = crate::settings::Settings::global(cx);
+            let positions = [
+                ("Values Position", "viewport.stats_position", crate::preferences::catalog::CORNERS, serde_json::json!(settings.stats_corner.key())),
+                (
+                    "Graph Position",
+                    "viewport.stats_graph_position",
+                    crate::preferences::catalog::GRAPH_CORNERS,
+                    serde_json::json!(settings.stats_graph_corner.map_or("with_values", |corner| corner.key())),
+                ),
+            ];
+            menu = menu.separator();
+            for (title, key, options, current) in positions {
+                menu = menu.submenu(tr(title), window, cx, move |mut menu, _, _| {
+                    for (value, label) in options {
+                        menu = menu.item(PopupMenuItem::new(tr(label)).checked(current == serde_json::json!(value)).on_click(move |_, _, cx| {
+                            // The value comes from the preference's own list: it cannot be refused.
+                            crate::preferences::catalog::set(key, &serde_json::json!(value), cx).ok();
+                        }));
+                    }
+                    menu
+                });
             }
             menu.separator().item(PopupMenuItem::new(tr("Open Profiler")).on_click(|_, _, cx| {
                 let workspace = Workspace::global(cx);

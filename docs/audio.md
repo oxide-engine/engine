@@ -205,8 +205,30 @@ the same, you just hear nothing. The tests run this way.
 - Outside Play, emitters with autoplay do not start, as in Unreal. Previews
   and explicit Plays do play.
 - Bus pausing (`pause_with_game`) applies only during Play.
-- Selected spatial emitters show two spheres: the radius of full volume
-  and that of silence.
+- **Attenuation in the viewport** (`crates/oxide_audio/src/radii.rs`), as in
+  Unreal: a selected spatial emitter shows two spheres, the inner radius
+  (`min_distance`, full volume, light violet) and the outer one
+  (`max_distance`, silence, blue). Each sphere is drawn by its outline as the
+  camera sees it, plus its three great circles fainter; where a line passes
+  behind the geometry it stays visible, thinner and fainter. A ramp from the
+  emitter to the outer outline shows how loud the sound is at each distance
+  with the chosen falloff curve (bright where it is loud, fading out towards
+  silence), with the two radii written in metres. A playing emitter is a
+  little brighter. Emitters that are not spatial, or with the `Constant`
+  falloff, have no attenuation to show.
+- **Dragging the radii**: the outline of each sphere of the selected emitter
+  is a handle (the small squares on it show where; the whole outline can be
+  grabbed). It turns yellow under the cursor; dragging it changes the
+  radius live, with the grid snap when it is on, and the inner radius never
+  passes the outer one. The release is one undo step and Details follows;
+  Escape during the drag puts the radius back. Handles hide with Show ›
+  Transform Gizmo off. The mechanism is generic (`oxide_remote`'s
+  `RadiusHandles`): any crate can offer a radius of one of its components.
+- **Show › Sound Attenuation** shows the radii of every spatial emitter,
+  faint, not only of the selected ones (`viewport.show audio_radii=true`):
+  each sphere by its outline and its level ring, which still shows how far
+  it reaches when the camera is close to it or inside it (then the outline
+  goes round the whole picture). Game View and Play hide them.
 
 ## Usage
 
@@ -264,8 +286,9 @@ fn options(mut mixer: ResMut<AudioMixer>) {
 - **Add › Audio Emitter** (menu, palette, `entity.create` with
   `audio_emitter`): a spatial emitter without a clip, to be picked
   in the inspector.
-- **Gizmo**: selected spatial emitters show the radius of full volume
-  and that of silence.
+- **Attenuation**: selected spatial emitters show the radius of full
+  volume and that of silence, which can be dragged in the viewport (see
+  "In the editor" above); Show › Sound Attenuation shows them for every emitter.
 
 ### Control API (version 7)
 

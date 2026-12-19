@@ -18,4 +18,22 @@ function Icon-game-view {
     Minus @($body, $holes) | Out-Null
 }
 
-$script:ViewportIcons = 'player-start', 'game-view'
+# Show › Selection Outline: a cube seen corner-on, hugged by an outline with a gap.
+function Icon-show-outline {
+    $cube = Shapes @((Poly 32 32 13 6 30))
+    $outer = Shapes @((Poly 32 32 27 6 30))
+    $inner = Shapes @((Poly 32 32 20.5 6 30))
+    Minus @($outer[0], $inner[0]) | Out-Null
+    Unite $cube | Out-Null
+}
+
+# Show › Sound Attenuation: a source with its two radii, full volume and silence.
+function Icon-show-audio-radii {
+    Shapes @((Circ 32 32 6)) | Out-Null
+    $near = Shapes @((Circ 32 32 16), (Circ 32 32 11.5))
+    Minus @($near[0], $near[1]) | Out-Null
+    $far = Shapes @((Circ 32 32 27), (Circ 32 32 22.5))
+    Minus @($far[0], $far[1]) | Out-Null
+}
+
+$script:ViewportIcons = 'player-start', 'game-view', 'show-outline', 'show-audio-radii'

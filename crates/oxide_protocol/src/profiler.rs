@@ -31,18 +31,22 @@ pub enum OverlayMode {
     Fps,
     /// Frame, game CPU, render CPU, GPU: like `stat unit`.
     Unit,
+    /// The same four times as `Unit`, with a graph of the last seconds
+    /// that scrolls in real time: like `stat unitgraph`.
+    UnitGraph,
     /// The most expensive GPU passes: like `stat gpu`.
     Gpu,
 }
 
 impl OverlayMode {
-    pub const ALL: [OverlayMode; 4] = [Self::Off, Self::Fps, Self::Unit, Self::Gpu];
+    pub const ALL: [OverlayMode; 5] = [Self::Off, Self::Fps, Self::Unit, Self::UnitGraph, Self::Gpu];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
             Self::Fps => "fps",
             Self::Unit => "unit",
+            Self::UnitGraph => "unitgraph",
             Self::Gpu => "gpu",
         }
     }
@@ -231,9 +235,60 @@ fn csv_field(name: &str) -> String {
     if name.contains([',', '"', '\n']) { format!("\"{}\"", name.replace('"', "\"\"")) } else { name.to_owned() }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
 pub struct SetOverlay {
     pub mode: OverlayMode,
+    /// Where the values go.
+    #[serde(default)]
+    pub corner: Corner,
+    /// Where the graph of `unitgraph` goes; `None` under the values.
+    #[serde(default)]
+    pub graph_corner: Option<Corner>,
+}
+
+/// A corner of the viewport, for the statistics overlay.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [Self::TopLeft, Self::TopRight, Self::BottomLeft, Self::BottomRight];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TopLeft => "top_left",
+            Self::TopRight => "top_right",
+            Self::BottomLeft => "bottom_left",
+            Self::BottomRight => "bottom_right",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Top Left",
+            Self::TopRight => "Top Right",
+            Self::BottomLeft => "Bottom Left",
+            Self::BottomRight => "Bottom Right",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|corner| corner.key().eq_ignore_ascii_case(key))
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::TopLeft | Self::TopRight)
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::TopLeft | Self::BottomLeft)
+    }
 }
 
 #[cfg(test)]

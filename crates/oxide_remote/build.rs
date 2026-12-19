@@ -22,6 +22,8 @@ const ICONS: &[&str] = &[
     "sky",
     "zone-sphere",
     "zone-region",
+    "flow-domain",
+    "flow-source",
     "render-settings",
     "level-settings",
     "fixture",

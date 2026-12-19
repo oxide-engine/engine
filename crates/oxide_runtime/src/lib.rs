@@ -21,6 +21,9 @@ pub mod play;
 mod recover;
 pub mod primitives;
 pub mod profiler;
+mod unit_graph;
+#[cfg(feature = "render")]
+mod gltf_lights;
 #[cfg(feature = "render")]
 pub mod material;
 #[cfg(feature = "render")]
@@ -80,6 +83,8 @@ pub use oxide_animation as animation;
 pub use oxide_tarsia as tarsia_lang;
 #[cfg(feature = "terrain")]
 pub use oxide_terrain as terrain;
+#[cfg(feature = "water")]
+pub use oxide_water as water;
 #[cfg(feature = "live")]
 pub use oxide_live as live;
 
@@ -126,6 +131,8 @@ impl PluginGroup for OxidePlugins {
         let remote = tarsia::register(remote);
         #[cfg(feature = "terrain")]
         let remote = oxide_terrain::register_methods(remote);
+        #[cfg(feature = "water")]
+        let remote = oxide_water::register_methods(remote);
         #[cfg(feature = "live")]
         let remote = oxide_live::register_methods(remote);
         let plugins = DefaultPlugins
@@ -190,6 +197,8 @@ impl PluginGroup for OxidePlugins {
         let plugins = plugins.add(tarsia::TarsiaGluePlugin);
         #[cfg(feature = "terrain")]
         let plugins = plugins.add(oxide_terrain::OxideTerrainPlugin).add(TerrainGluePlugin);
+        #[cfg(feature = "water")]
+        let plugins = plugins.add(oxide_water::OxideWaterPlugin).add(WaterGluePlugin);
         #[cfg(feature = "live")]
         let plugins = plugins.add(oxide_live::OxideLivePlugin).add(LiveGluePlugin);
         // The project's assets, if the project is given (the editor sets
@@ -275,6 +284,22 @@ impl Plugin for TerrainGluePlugin {
             app.insert_resource(oxide_terrain::TerrainContent(content.to_path_buf()));
         }
         app.insert_resource(oxide_terrain::foliage::AssetPaths(std::sync::Arc::new(move |path| assets.versioned(path))));
+    }
+}
+
+/// The project's Content for the water: where baked Flow states are.
+#[cfg(feature = "water")]
+struct WaterGluePlugin;
+
+#[cfg(feature = "water")]
+impl Plugin for WaterGluePlugin {
+    fn build(&self, _app: &mut App) {}
+
+    fn finish(&self, app: &mut App) {
+        let Some(assets) = app.world().get_resource::<assets::ProjectAssets>().cloned() else { return };
+        if let Some(content) = assets.content_dir() {
+            app.insert_resource(oxide_water::WaterContent(content.to_path_buf()));
+        }
     }
 }
 
