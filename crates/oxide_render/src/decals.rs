@@ -71,7 +71,11 @@ pub struct DecalPlugin;
 
 impl Plugin for DecalPlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Decal>().add_systems(PostUpdate, build_decals);
+        use crate::shader_complexity::ShaderComplexityAppExt;
+        app.register_type::<Decal>()
+            .add_systems(PostUpdate, build_decals)
+            // A forward decal is a quad on a surface: the view leaves it as it is.
+            .skip_shader_complexity::<ForwardDecalMaterial<StandardMaterial>>();
     }
 }
 

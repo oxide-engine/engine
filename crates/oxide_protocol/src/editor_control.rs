@@ -215,6 +215,13 @@ pub mod methods {
     /// No parameters: the visualizers that the connected game can draw
     /// (`[{ id, label, group, description }]`).
     pub const VIEWPORT_VIEW_MODES: &str = "viewport.view_modes";
+    /// `{ "limit"?: n }`: the materials of the meshes in view in the viewport,
+    /// the most expensive first, with the estimated cost the Shader Complexity
+    /// view (`optimization.shader_complexity`) colours them by:
+    /// `{ scale, texture_sample_weight, materials: [{ path, name, kind, cost,
+    /// instructions, texture_samples, fraction, coverage, meshes, facet,
+    /// entities }] }`. Works in any view mode.
+    pub const VIEWPORT_SHADER_COMPLEXITY: &str = "viewport.shader_complexity";
     /// `{ "path"?: folder, "configuration"?: "shipping" | "development", "zip"?: bool }`:
     /// starts packaging the open project and answers at once.
     pub const PROJECT_PACKAGE: &str = "project.package";
@@ -1128,6 +1135,7 @@ pub mod methods {
         (VIEWPORT_LIGHT, r#"{ "intensity"?: number }"#),
         (VIEWPORT_STATS, "{}"),
         (VIEWPORT_VIEW_MODES, "{}"),
+        (VIEWPORT_SHADER_COMPLEXITY, r#"{ "limit"?: n }"#),
         (RENDER_STATE, "{}"),
         (RENDER_ENSURE_SETTINGS, r#"{ "camera"?: <id> }"#),
         (RENDER_BAKE_PROBE, r#"{ "entity": <id> }"#),

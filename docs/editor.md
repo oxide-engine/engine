@@ -128,6 +128,7 @@ From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_ed
 | G | Game View: hide actor icons, grid, selection outline and radii |
 | Alt+P, Shift+Esc | Start Play, stop it |
 | Alt+4, Alt+3, Alt+2 | Lit, Unlit, Wireframe |
+| Alt+8 | Shader Complexity (Visualize › Optimization, see [shader-complexity.md](shader-complexity.md)) |
 | Ctrl+Space | Open the Output Log |
 | F1 | Keyboard Shortcuts |
 | F11 | Fullscreen: the editor window fills the screen, again to go back |

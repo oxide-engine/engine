@@ -849,6 +849,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!({ "mode": mode.name() }))
         }
         methods::VIEWPORT_VIEW_MODES => done(serde_json::to_value(&session.read(cx).view_modes)?),
+        methods::VIEWPORT_SHADER_COMPLEXITY => {
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::visualization::methods::SHADER_COMPLEXITY, Some(params))),
+                after: None,
+            })
+        }
         methods::PROJECT_PACKAGE => {
             use crate::packaging::{Configuration, Packaging, default_request};
             let mut request = default_request(cx).context("no project is open")?;

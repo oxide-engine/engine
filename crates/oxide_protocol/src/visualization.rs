@@ -12,6 +12,68 @@ pub mod methods {
     /// No parameters. Replies with `Vec<`[`super::VisualizationInfo`]`>`: the
     /// visualizers the game can draw, in menu order.
     pub const VIEW_MODES: &str = "oxide.view.modes";
+    /// [`super::ShaderComplexityParams`]. Replies with
+    /// [`super::ShaderComplexityReport`]: the materials of the meshes in view,
+    /// the most expensive first, with the cost the Shader Complexity view
+    /// colours them by.
+    pub const SHADER_COMPLEXITY: &str = "oxide.view.shader_complexity";
+}
+
+/// Parameters of [`methods::SHADER_COMPLEXITY`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ShaderComplexityParams {
+    /// At most this many materials (all of them without it).
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// How a material covers what is behind it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MaterialCoverage {
+    Opaque,
+    Masked,
+    /// Its cost adds up with what is behind (overdraw).
+    Translucent,
+}
+
+/// A material of the meshes in view, with its estimated cost.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MaterialCostRow {
+    /// Path in the Content of the graph material or instance, or of the model
+    /// the material comes from; empty for materials made by code.
+    pub path: String,
+    /// The name of the material (the file name, the glTF material, or the kind).
+    pub name: String,
+    /// `graph`, `standard` or `other` (a material type without an estimate:
+    /// it gets the cost of a plain lit material).
+    pub kind: String,
+    /// The estimated cost: instructions plus the weighted texture samples.
+    pub cost: f32,
+    pub instructions: f32,
+    pub texture_samples: f32,
+    /// `cost` as a fraction of [`ShaderComplexityReport::scale`].
+    pub fraction: f32,
+    pub coverage: MaterialCoverage,
+    /// Meshes in view that use it.
+    pub meshes: usize,
+    /// Some of them are drawn by Facet (virtual geometry).
+    #[serde(default)]
+    pub facet: bool,
+    /// Up to a few of those entities, to select them.
+    #[serde(default)]
+    pub entities: Vec<u64>,
+}
+
+/// Reply of [`methods::SHADER_COMPLEXITY`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ShaderComplexityReport {
+    /// The cost at which the view turns white.
+    pub scale: f32,
+    /// What a texture sample weighs in `cost`.
+    pub texture_sample_weight: f32,
+    /// The most expensive first.
+    pub materials: Vec<MaterialCostRow>,
 }
 
 /// Console variable (bool) of the game: whether the Patina Overview shows the
@@ -132,6 +194,11 @@ visualizations! {
     FacetOverdraw = "facet.overdraw",
     FacetOcclusionPass = "facet.occlusion_pass",
     FacetPages = "facet.pages",
+
+    // Optimization: what the pixels cost (Unreal's Optimization Viewmodes).
+    /// Each pixel coloured by the estimated cost of the shaders that draw it,
+    /// green to red to white; translucent layers add up.
+    ShaderComplexity = "optimization.shader_complexity",
 }
 
 #[cfg(test)]

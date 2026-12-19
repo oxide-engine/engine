@@ -587,7 +587,8 @@ impl Render for InstanceEditor {
                                         cx.notify();
                                     })),
                             )
-                            .child(controls),
+                            .child(controls)
+                            .children(preview::cost_line(self.preview.status.as_ref())),
                     )
                     .child(
                         div()
