@@ -106,6 +106,8 @@ struct ExtractedEmitters {
     /// The light of the sky (`GlobalAmbientLight`), for lit particles in the
     /// views of Patina, where Bevy's ambient is off.
     sky: Vec4,
+    /// The weather's wind of this moment (m/s) and the gust factor in `w`.
+    wind: Vec4,
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
@@ -127,9 +129,11 @@ fn extract_emitters(
     surfaces: Extract<Res<MeshSurfaces>>,
     time: Extract<Res<Time<Real>>>,
     ambient: Extract<Option<Res<GlobalAmbientLight>>>,
+    weather: Extract<Option<Res<crate::weather::LevelWeather>>>,
     mut extracted: ResMut<ExtractedEmitters>,
 ) {
     extracted.emitters.clear();
+    extracted.wind = weather.as_deref().map_or(Vec4::ZERO, |w| Vec4::new(w.wind_now[0], w.wind_now[1], 0.0, w.gust));
     extracted.sky = ambient.as_deref().map_or(Vec4::ZERO, |a| {
         let c = a.color.to_linear();
         Vec4::new(c.red, c.green, c.blue, 0.0) * a.brightness
@@ -180,6 +184,7 @@ struct EmitterHeader {
     field_min: [f32; 4],
     field_max: [f32; 4],
     spawn: [u32; 4],
+    wind: [f32; 4],
 }
 
 const _: () = assert!(size_of::<EmitterHeader>() == codegen::HEADER_BYTES);
@@ -400,6 +405,7 @@ fn prepare_emitters(
             field_min: field_min.to_array(),
             field_max: field_max.to_array(),
             spawn: [start, count, capacity, gpu.frame.wrapping_mul(2654435761)],
+            wind: extracted.wind.to_array(),
         };
         let mut bytes = bytemuck::bytes_of(&header).to_vec();
         bytes.extend_from_slice(bytemuck::cast_slice(&codegen::pack(&gpu.stack.def)));
@@ -480,6 +486,8 @@ struct ParticlePipelines {
     /// Depth for views without a prepass: 0, infinitely far (no soft fade,
     /// no collisions).
     dummy_depth: TextureView,
+    /// The precipitation map when the weather has none: empty.
+    dummy_precip: (TextureView, Buffer),
     /// Triangles for effects without a mesh surface.
     dummy_mesh: Buffer,
 }
@@ -502,7 +510,14 @@ fn init_pipelines(
     );
     let depth_layout = BindGroupLayoutDescriptor::new(
         "particle_depth_layout",
-        &BindGroupLayoutEntries::with_indices(ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE, ((0, texture_depth_2d()),)),
+        &BindGroupLayoutEntries::with_indices(
+            ShaderStages::VERTEX_FRAGMENT | ShaderStages::COMPUTE,
+            (
+                (0, texture_depth_2d()),
+                (1, texture_2d(TextureSampleType::Float { filterable: false })),
+                (2, uniform_buffer_sized(false, None)),
+            ),
+        ),
     );
     let sort_layout = BindGroupLayoutDescriptor::new(
         "particle_sort_layout",
@@ -611,6 +626,7 @@ fn init_pipelines(
         simulate: HashMap::default(),
         draw: HashMap::default(),
         dummy_depth: dummy.create_view(&TextureViewDescriptor::default()),
+        dummy_precip: crate::weather::depth_map::empty_map(&device),
         dummy_mesh,
     });
 }
@@ -815,8 +831,10 @@ fn particles_pass(
     view_keys: Res<ViewKeyCache>,
     counters: Res<RenderAssets<GpuShaderBuffer>>,
     device: Res<RenderDevice>,
+    precip: Option<Res<crate::weather::depth_map::PrecipitationMapGpu>>,
     mut ctx: RenderContext,
 ) {
+    let precip = precip.as_deref();
     let view_entity = view.entity();
     let (camera, extracted_view, target, depth, view_offset, prepass, msaa, layers, (mesh_view, patina)) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
@@ -845,7 +863,11 @@ fn particles_pass(
     let depth_group = device.create_bind_group(
         "particle_depth",
         &pipeline_cache.get_bind_group_layout(&pipelines.depth_layout),
-        &BindGroupEntries::with_indices(((0, depth_view),)),
+        &BindGroupEntries::with_indices((
+            (0, depth_view),
+            (1, precip.map_or(&pipelines.dummy_precip.0, |m| &m.view)),
+            (2, precip.map_or(&pipelines.dummy_precip.1, |m| &m.uniform).as_entire_binding()),
+        )),
     );
     // Profiler spans (GPU times of simulation, sorting and drawing).
     let ctx_diagnostics = ctx.diagnostic_recorder();

@@ -8209,6 +8209,7 @@ dependencies = [
  "oxide_render",
  "oxide_tarsia",
  "oxide_wave",
+ "oxide_weather_core",
  "png 0.17.16",
  "raw-window-handle",
  "ron",
@@ -8311,6 +8312,7 @@ dependencies = [
 name = "oxide_protocol"
 version = "0.1.0"
 dependencies = [
+ "oxide_weather_core",
  "ron",
  "serde",
  "serde_json",
@@ -8348,6 +8350,7 @@ dependencies = [
  "oxide_axes",
  "oxide_cvar",
  "oxide_protocol",
+ "oxide_weather_core",
  "oxide_zones",
  "rayon",
  "ron",
@@ -8376,6 +8379,7 @@ dependencies = [
  "oxide_terrain",
  "oxide_ui",
  "oxide_water",
+ "oxide_weather_core",
  "png 0.18.1",
  "ron",
  "serde",
@@ -8473,6 +8477,14 @@ dependencies = [
  "anyhow",
  "kira",
  "oxide_protocol",
+ "serde",
+]
+
+[[package]]
+name = "oxide_weather_core"
+version = "0.1.0"
+dependencies = [
+ "ron",
  "serde",
 ]
 
