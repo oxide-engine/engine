@@ -510,7 +510,7 @@ fn prepare_gather(
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(super) fn patina_gather(
+pub(crate) fn patina_gather(
     view: ViewQuery<(
         &ViewPrepassTextures,
         &ViewUniformOffset,

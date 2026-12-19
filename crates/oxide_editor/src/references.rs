@@ -246,7 +246,7 @@ fn kind_rank(kind: AssetKind) -> u8 {
         Effect | VectorField | Splat => 6,
         Audio | AudioMixer => 7,
         Ui | UiTheme | Font | Locale => 8,
-        Terrain => 9,
+        Terrain | WeatherPreset | Climate => 9,
         Shader => 10,
         Buffer => 11,
     }

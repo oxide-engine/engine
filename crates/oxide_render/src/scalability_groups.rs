@@ -93,6 +93,8 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Effects, "r.ssr.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.motion_blur.max_samples", ["1", "1", "16", "32"]),
     (Group::Effects, "r.ssao.max_quality", ["Low", "Low", "High", "Ultra"]),
+    (Group::Effects, "r.weather.precipitation_density", ["0.35", "0.6", "1", "1"]),
+    (Group::Effects, "r.weather.far_rain", ["0", "1", "1", "1"]),
     (Group::Volumetrics, "r.clouds.max_steps", ["24", "48", "128", "256"]),
     (Group::Volumetrics, "r.clouds.shadows", ["0", "1", "1", "1"]),
     (Group::Volumetrics, "r.clouds.max_distance", ["15000", "25000", "0", "0"]),

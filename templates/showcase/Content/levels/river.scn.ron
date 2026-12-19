@@ -378,7 +378,7 @@
           day_of_year: 172.0,
           north: 0.0,
           sun_illuminance: 100000.0,
-          weather: Clear,
+          weather: "engine://weather/clear",
           weather_transition: 10.0,
           auto_exposure: true,
         ),

@@ -1470,6 +1470,8 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Locale => 0xa0b46a,
         AssetKind::Font => 0xc9c9c9,
         AssetKind::Script => 0x56d4dd,
+        // The Sky family's blue (`oxide_protocol::icon_colors`).
+        AssetKind::WeatherPreset | AssetKind::Climate => oxide_protocol::icon_colors::SKY,
     }
 }
 
@@ -1497,6 +1499,8 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Locale => "language",
         AssetKind::Font => "font",
         AssetKind::Script => "script",
+        AssetKind::WeatherPreset => "weather-preset",
+        AssetKind::Climate => "climate",
     }
 }
 

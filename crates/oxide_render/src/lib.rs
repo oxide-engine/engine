@@ -61,6 +61,8 @@ pub mod settings;
 #[cfg(feature = "bevy")]
 pub mod sky;
 #[cfg(feature = "bevy")]
+pub mod weather;
+#[cfg(feature = "bevy")]
 pub mod vfx;
 #[cfg(feature = "bevy")]
 pub mod view_resolution;
@@ -99,7 +101,7 @@ mod plugin {
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
-                (crate::sky::SkyPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
+                (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 crate::water::WaterRenderPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,

@@ -102,6 +102,7 @@ actions!(
         GizmoScale,
         FrameSelected,
         ToggleGameView,
+        PreviewWeatherOff,
         ViewLit,
         ViewUnlit,
         ViewWireframe,
@@ -215,6 +216,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     // As in Unreal: the scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
+    command!("viewport.preview_weather_off", "Preview Weather: Back to the Level's Weather", "Viewport", Some("alt-shift-w"), PreviewWeatherOff),
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
     command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
     command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
@@ -427,6 +429,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
     cx.on_action(move |_: &ToggleGameView, cx| session(cx).update(cx, |session, cx| session.toggle_game_view(cx)));
+    cx.on_action(move |_: &PreviewWeatherOff, cx| crate::panels::viewport::send_weather_preview(None, cx));
     cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
     cx.on_action(|_: &ImportAssets, cx| {

@@ -242,6 +242,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_live::dispatch(method, &params, cx) {
         return step;
     }
+    // The weather: the level's Sky, gameplay's weather, presets and the preview.
+    if let Some(step) = crate::control_weather::dispatch(method, &params, cx) {
+        return step;
+    }
     if let Some(result) = crate::control_references::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
@@ -1417,7 +1421,7 @@ pub(crate) fn client(cx: &App) -> Result<Arc<BrpClient>> {
     session.client().context("the game is not running")
 }
 
-fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Value> {
+pub(crate) fn read_component(client: &BrpClient, entity: u64, component: &str) -> Result<Value> {
     let result = client.call(
         "world.get_components",
         Some(json!({ "entity": entity, "components": [component], "strict": true })),
