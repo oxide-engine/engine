@@ -279,12 +279,11 @@ impl FlowState {
             return None;
         }
         let p = self.local(at);
-        let depth = self.sample_cells(&self.depth, p);
+        let (height, depth) = self.wet_surface(p)?;
         if depth <= DRY {
             return None;
         }
-        let bed = self.sample_cells(&self.bed, p);
-        let surface = |q: Vec2| self.sample_cells(&self.depth, q) + self.sample_cells(&self.bed, q);
+        let surface = |q: Vec2| self.wet_surface(q).map_or(height, |(h, _)| h);
         let e = 0.5;
         let gradient = Vec2::new(surface(p + Vec2::X * e) - surface(p - Vec2::X * e), surface(p + Vec2::Y * e) - surface(p - Vec2::Y * e))
             / (2.0 * e * self.cell);
@@ -292,7 +291,7 @@ impl FlowState {
         let u = sample_field(&self.u, self.width + 1, self.height, p + Vec2::new(0.5, 0.0));
         let v = sample_field(&self.v, self.width, self.height + 1, p + Vec2::new(0.0, 0.5));
         Some(WaterSample {
-            height: bed + depth,
+            height,
             normal: Vec3::new(-gradient.x, -gradient.y, 1.0).normalize(),
             velocity: Vec3::new(u, v, 0.0),
             depth: Some(depth),
@@ -343,10 +342,72 @@ impl FlowState {
         out
     }
 
+    /// The borders of a window of `w × h` cells cut from this state at
+    /// `(x0, y0)` and run on its own (the local window of a baked domain).
+    /// Its sides inside the domain are joined to the water around it here
+    /// (level and current of the cells just outside), so the window blends
+    /// into the state instead of draining through open sides; its sides on the
+    /// domain's edge keep `domain`'s border (a joined one is driven by this
+    /// state's own edge cells).
+    pub fn window_borders(&self, x0: usize, y0: usize, w: usize, h: usize, domain: Borders) -> (Borders, EdgeWater) {
+        let sample = |x: usize, y: usize| {
+            let i = self.idx(x, y);
+            if self.depth[i] > DRY {
+                EdgeSample { level: self.bed[i] + self.depth[i], velocity: self.cell_velocity(x, y) }
+            } else {
+                EdgeSample { level: f32::NAN, velocity: Vec2::ZERO }
+            }
+        };
+        let column = |x: usize| (y0..y0 + h).map(|y| sample(x, y)).collect::<Vec<_>>();
+        let row = |y: usize| (x0..x0 + w).map(|x| sample(x, y)).collect::<Vec<_>>();
+        // Per side: on the domain's edge, and the column or row beyond it
+        // (or on it, for the domain's edge).
+        let sides = [
+            (x0 == 0, if x0 == 0 { column(0) } else { column(x0 - 1) }),
+            (x0 + w >= self.width, if x0 + w >= self.width { column(self.width - 1) } else { column(x0 + w) }),
+            (y0 == 0, if y0 == 0 { row(0) } else { row(y0 - 1) }),
+            (y0 + h >= self.height, if y0 + h >= self.height { row(self.height - 1) } else { row(y0 + h) }),
+        ];
+        let mut borders = [Border::Joined; 4];
+        let mut edges: EdgeWater = Default::default();
+        for (side, (on_edge, samples)) in sides.into_iter().enumerate() {
+            if on_edge && domain[side] != Border::Joined {
+                borders[side] = domain[side];
+            } else {
+                edges[side] = samples;
+            }
+        }
+        (borders, edges)
+    }
+
     /// World centre of a cell, at the water's surface (or the bed when dry).
     pub fn cell_surface(&self, index: usize) -> Vec3 {
         let (x, y) = (index % self.width, index / self.width);
         (self.origin + Vec2::new(x as f32, y as f32) * self.cell).extend(self.bed[index] + self.depth[index])
+    }
+
+    /// Height of the surface and depth at cell coordinates `p`, bilinear
+    /// over the wet cells only (as the water's shader): a dry neighbour has no
+    /// surface, and blending its bed in would raise the water up a bank. The
+    /// depth fades to nothing towards dry cells. `None` where all four are dry.
+    fn wet_surface(&self, p: Vec2) -> Option<(f32, f32)> {
+        let max = Vec2::new((self.width - 1) as f32, (self.height - 1) as f32);
+        let p = p.clamp(Vec2::ZERO, max);
+        let (x0, y0) = (p.x.floor() as usize, p.y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(self.width - 1), (y0 + 1).min(self.height - 1));
+        let (fx, fy) = (p.x - x0 as f32, p.y - y0 as f32);
+        let mut surface = 0.0;
+        let mut depth = 0.0;
+        let mut weight = 0.0;
+        for (x, y, w) in [(x0, y0, (1.0 - fx) * (1.0 - fy)), (x1, y0, fx * (1.0 - fy)), (x0, y1, (1.0 - fx) * fy), (x1, y1, fx * fy)] {
+            let i = self.idx(x, y);
+            if self.depth[i] > DRY {
+                surface += (self.bed[i] + self.depth[i]) * w;
+                depth += self.depth[i] * w;
+                weight += w;
+            }
+        }
+        (weight > 0.0).then(|| (surface / weight, depth))
     }
 
     /// Foam at a world point.
@@ -935,6 +996,63 @@ mod tests {
             }
         }
         bed
+    }
+
+    #[test]
+    fn a_window_joined_to_still_water_keeps_its_level() {
+        // A still pool 1 m deep; a window cut from its middle and run on its
+        // own keeps the level, where open sides would drain it.
+        let bed = Grid::new(Vec2::ZERO, 0.5, 40, 30, 0.0);
+        let mut pool = FlowState::new(&bed);
+        pool.fill_to(1.0);
+        let (x0, y0, w, h) = (10, 8, 16, 12);
+        let (borders, edges) = pool.window_borders(x0, y0, w, h, [Border::Closed; 4]);
+        assert_eq!(borders, [Border::Joined; 4]);
+        assert!(edges[0].len() == h && edges[2].len() == w);
+        let cut = |state: &FlowState| {
+            let mut out = FlowState::new(&Grid::new(state.origin + Vec2::new(x0 as f32, y0 as f32) * state.cell, state.cell, w, h, 0.0));
+            for y in 0..h {
+                for x in 0..w {
+                    out.depth[y * w + x] = state.depth[(y0 + y) * state.width + x0 + x];
+                }
+            }
+            out
+        };
+        let mut joined = cut(&pool);
+        let mut open = cut(&pool);
+        for _ in 0..20 {
+            joined.step_joined(0.25, &FlowSettings::default(), &[], borders, Some(&edges), 1000);
+            open.step(0.25, &FlowSettings::default(), &[], [Border::Open; 4], 1000);
+        }
+        let level = |s: &FlowState| s.depth.iter().sum::<f32>() / s.depth.len() as f32;
+        assert!((level(&joined) - 1.0).abs() < 0.01, "{}", level(&joined));
+        assert!(level(&open) < 0.9, "{}", level(&open));
+        // On the domain's edge a window keeps the domain's border there.
+        let (borders, edges) = pool.window_borders(0, 0, w, h, [Border::Closed, Border::Open, Border::Closed, Border::Joined]);
+        assert_eq!(borders, [Border::Closed, Border::Joined, Border::Closed, Border::Joined]);
+        assert!(edges[0].is_empty() && !edges[1].is_empty());
+    }
+
+    #[test]
+    fn the_surface_does_not_climb_a_dry_bank() {
+        // Water 1 m deep beside a bank 3 m high: between the last wet cell
+        // and the bank the surface stays at the water's level.
+        let mut bed = Grid::new(Vec2::ZERO, 1.0, 10, 10, 0.0);
+        for y in 0..10 {
+            for x in 5..10 {
+                bed.set(x, y, 3.0);
+            }
+        }
+        let mut state = FlowState::new(&bed);
+        for y in 0..10 {
+            for x in 0..5 {
+                state.depth[y * 10 + x] = 1.0;
+            }
+        }
+        let at_edge = state.sample(Vec2::new(4.6, 5.0)).expect("wet near the edge");
+        assert!((at_edge.height - 1.0).abs() < 1e-4, "{}", at_edge.height);
+        assert!(at_edge.depth.unwrap() < 1.0, "the depth fades towards the bank");
+        assert!(state.sample(Vec2::new(6.0, 5.0)).is_none(), "the bank is dry");
     }
 
     #[test]
