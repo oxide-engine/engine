@@ -143,6 +143,9 @@ pub struct Settings {
     pub stats_corner: oxide_protocol::profiler::Corner,
     /// The corner of the Unit Graph's graph; `None` under the values.
     pub stats_graph_corner: Option<oxide_protocol::profiler::Corner>,
+    /// The viewport's Show menu items turned on (`grid`, `gizmos`…), kept
+    /// across restarts like the snaps; `None`: the defaults.
+    pub viewport_show: Option<Vec<String>>,
 }
 
 /// How many recent colours the pickers remember.
@@ -214,6 +217,7 @@ impl Default for Settings {
             selection_style: oxide_protocol::editing::SelectionStyle::default(),
             stats_corner: Default::default(),
             stats_graph_corner: None,
+            viewport_show: None,
         }
     }
 }
