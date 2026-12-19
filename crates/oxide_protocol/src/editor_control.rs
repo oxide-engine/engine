@@ -918,6 +918,7 @@ pub mod methods {
     pub const CONTENT_REVEAL: &str = "content.reveal";
     /// `{ "kind", "name", "folder"?, "parent"? }`: creates an asset and opens it.
     /// `parent`: the material of an instance, the character of an animation.
+    /// `kind: "patch"` makes a Live Patch (a `.ox` script with a `patch`).
     pub const CONTENT_CREATE: &str = "content.create";
     /// `{ "path" }`: a copy next to the original.
     pub const CONTENT_DUPLICATE: &str = "content.duplicate";
@@ -1329,7 +1330,7 @@ pub mod methods {
         (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
-        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
+        (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "patch" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),
         (CONTENT_DUPLICATE, r#"{ "path": <content path> }"#),
         (CONTENT_RENAME, r#"{ "path": <asset or folder>, "name": string }"#),
         (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),
