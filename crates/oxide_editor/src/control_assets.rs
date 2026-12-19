@@ -117,8 +117,13 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({ "path": path })))
         })(),
         methods::CONTENT_CREATE => (|| {
-            let kind = kind_param(params)?;
-            let what = NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?;
+            // A Live Patch is a script too (`.ox`), with a `patch` inside: `kind=patch`.
+            let what = if params.get("kind").and_then(Value::as_str) == Some("patch") {
+                NewAsset::Patch
+            } else {
+                let kind = kind_param(params)?;
+                NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?
+            };
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
             if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
                 anyhow::bail!("the folder `{folder}` does not exist");
