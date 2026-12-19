@@ -6,6 +6,7 @@
 //!
 //! - components: [`RigidBody`], [`Collider`], [`PhysicsMaterial`], [`Mass`],
 //!   [`Damping`], [`Sensor`], [`CollisionLayers`], [`Velocity`];
+//! - forces and impulses: [`Forces`];
 //! - sensor messages: [`TriggerEntered`], [`TriggerExited`];
 //! - queries: the `SystemParam` [`PhysicsQuery`];
 //! - kinematic character controller: [`CharacterController`];
@@ -18,6 +19,7 @@
 
 pub mod character;
 pub mod components;
+pub mod forces;
 pub mod heightfield;
 pub mod query;
 #[cfg(test)]
@@ -38,6 +40,7 @@ pub use components::{
     Collider, CollisionLayers, Damping, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,
 };
+pub use forces::Forces;
 pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
 
@@ -97,7 +100,7 @@ impl Plugin for OxidePhysicsPlugin {
             )
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
-            .add_plugins((components::plugin, character::plugin))
+            .add_plugins((components::plugin, character::plugin, forces::plugin))
             .add_systems(PreUpdate, apply_settings)
             // Teleports: see `reset_easing_on_teleport`.
             .add_systems(RunFixedMainLoop, reset_easing_on_teleport.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop))

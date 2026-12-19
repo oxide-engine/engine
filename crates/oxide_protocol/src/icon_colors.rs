@@ -30,6 +30,10 @@ pub const SKY: u32 = 0x6fb8f2;
 pub const FOG: u32 = 0xa3c6e6;
 pub const REFLECTION_PROBE: u32 = 0x5fcff0;
 pub const RENDER_SETTINGS: u32 = 0x8ea6f7;
+/// Zones, which change those values by place.
+pub const ZONE: u32 = 0x7fdccf;
+/// Water: oceans, lakes, rivers, Flow domains and their sources.
+pub const WATER: u32 = 0x3d97e8;
 /// The landscape: green.
 pub const TERRAIN: u32 = 0x8cc86a;
 

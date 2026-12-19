@@ -537,3 +537,40 @@ fn a_standing_character_falls_when_the_floor_goes() {
     let z = app.world().get::<Transform>(character).unwrap().translation.z;
     assert!(z < 0.0, "still at {z}");
 }
+
+#[test]
+fn a_force_holds_a_body_up_and_a_force_off_centre_turns_it() {
+    let mut app = app();
+    let body = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Forces::default(), Transform::from_xyz(0.0, 0.0, 10.0)))
+        .id();
+    // Holds against gravity: m g up, every step.
+    fn hold(mut bodies: Query<&mut Forces>) {
+        for mut forces in &mut bodies {
+            let m = forces.mass();
+            forces.add_force(UP * m * 9.81);
+        }
+    }
+    app.add_systems(FixedUpdate, hold.before(PhysicsSystems));
+    // The mass is known after the first step: from then on the body does
+    // not speed up any more.
+    steps(&mut app, 30);
+    let before = app.world().get::<Forces>(body).unwrap().linear_velocity();
+    steps(&mut app, 30);
+    let forces = app.world().get::<Forces>(body).unwrap();
+    assert!(forces.mass() > 0.0);
+    assert!((forces.linear_velocity() - before).length() < 1e-3, "{before} {}", forces.linear_velocity());
+
+    // An upward push on one side spins the body about the axis across the
+    // push and the arm.
+    let spun = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Forces::default(), Transform::from_xyz(5.0, 0.0, 10.0)))
+        .id();
+    steps(&mut app, 2);
+    app.world_mut().get_mut::<Forces>(spun).unwrap().add_impulse_at(UP * 100.0, Vec3::new(5.0, 0.5, 10.0));
+    steps(&mut app, 2);
+    let angular = app.world().get::<Forces>(spun).unwrap().angular_velocity();
+    assert!(angular.x.abs() > 0.1 && angular.y.abs() < 1e-3, "{angular}");
+}

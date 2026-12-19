@@ -1,0 +1,13 @@
+[package]
+name = "oxide_zones"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Zones of OxideEngine: shapes with a weight that change values of the level by place"
+
+[dependencies]
+# ECS, reflection, math and transforms only: no rendering or windows.
+bevy = { workspace = true, default-features = false, features = ["bevy_log", "bevy_color"] }
+# The outline of a region zone.
+oxide_spline.workspace = true

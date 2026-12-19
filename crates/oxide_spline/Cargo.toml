@@ -1,0 +1,11 @@
+[package]
+name = "oxide_spline"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Splines of OxideEngine: paths and outlines drawn in the level, for zones, rivers and anything that follows a line"
+
+[dependencies]
+# ECS, reflection and math only: no rendering or windows.
+bevy = { workspace = true, default-features = false, features = ["bevy_log"] }

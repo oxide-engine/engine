@@ -8209,6 +8209,7 @@ dependencies = [
  "oxide_render",
  "oxide_tarsia",
  "oxide_wave",
+ "oxide_weather_core",
  "png 0.17.16",
  "raw-window-handle",
  "ron",
@@ -8311,6 +8312,7 @@ dependencies = [
 name = "oxide_protocol"
 version = "0.1.0"
 dependencies = [
+ "oxide_weather_core",
  "ron",
  "serde",
  "serde_json",
@@ -8348,6 +8350,8 @@ dependencies = [
  "oxide_axes",
  "oxide_cvar",
  "oxide_protocol",
+ "oxide_weather_core",
+ "oxide_zones",
  "rayon",
  "ron",
  "serde",
@@ -8374,12 +8378,21 @@ dependencies = [
  "oxide_tarsia",
  "oxide_terrain",
  "oxide_ui",
+ "oxide_water",
+ "oxide_weather_core",
  "png 0.18.1",
  "ron",
  "serde",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_spline"
+version = "0.1.0"
+dependencies = [
+ "bevy",
 ]
 
 [[package]]
@@ -8430,6 +8443,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_water"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_axes",
+ "oxide_physics",
+ "oxide_protocol",
+ "oxide_remote",
+ "oxide_render",
+ "oxide_spline",
+ "oxide_water_core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "oxide_water_core"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "glam 0.33.12",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oxide_wave"
 version = "0.1.0"
 dependencies = [
@@ -8437,6 +8477,22 @@ dependencies = [
  "kira",
  "oxide_protocol",
  "serde",
+]
+
+[[package]]
+name = "oxide_weather_core"
+version = "0.1.0"
+dependencies = [
+ "ron",
+ "serde",
+]
+
+[[package]]
+name = "oxide_zones"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "oxide_spline",
 ]
 
 [[package]]

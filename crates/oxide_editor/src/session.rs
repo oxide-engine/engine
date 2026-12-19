@@ -305,6 +305,10 @@ pub enum ShowItem {
     Colliders,
     Navmesh,
     Skeletons,
+    /// A faint outline of every zone of the level, not only of the selected ones.
+    Zones,
+    /// The weight of the zones painted over the ground, one colour per zone.
+    ZoneWeights,
     /// Game View (G), as in Unreal: no actor icons and no grid.
     GameView,
     /// The outline of the selected meshes and the highlight under the cursor.
@@ -314,7 +318,7 @@ pub enum ShowItem {
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 9] = [
+    pub const ALL: [ShowItem; 11] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
@@ -323,6 +327,8 @@ impl ShowItem {
         Self::Colliders,
         Self::Navmesh,
         Self::Skeletons,
+        Self::Zones,
+        Self::ZoneWeights,
         Self::GameView,
     ];
 
@@ -334,6 +340,8 @@ impl ShowItem {
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
+            Self::Zones => "zones",
+            Self::ZoneWeights => "zone_weights",
             Self::GameView => "game_view",
             Self::SelectionOutline => "outline",
             Self::AudioRadii => "audio_radii",
@@ -348,6 +356,8 @@ impl ShowItem {
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
+            Self::Zones => "Zones",
+            Self::ZoneWeights => "Zone Weights",
             Self::GameView => "Game View",
             Self::SelectionOutline => "Selection Outline",
             Self::AudioRadii => "Sound Attenuation",
@@ -365,6 +375,8 @@ impl ShowItem {
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
+            Self::Zones => "A faint outline of every zone of the level, not only of the selected ones",
+            Self::ZoneWeights => "The weight of the zones painted over the ground, one colour per zone",
             Self::GameView => "The scene as the game shows it: no icons, grid, outline or radii",
         }
     }
@@ -380,6 +392,8 @@ impl ShowItem {
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
+            Self::Zones => "zone-sphere",
+            Self::ZoneWeights => "zone-region",
             Self::GameView => "game-view",
         }
     }
@@ -488,6 +502,11 @@ impl Session {
 
     pub fn global(cx: &App) -> Entity<Session> {
         cx.global::<GlobalSession>().0.clone()
+    }
+
+    /// The session, if a project is open.
+    pub fn try_global(cx: &App) -> Option<Entity<Session>> {
+        cx.try_global::<GlobalSession>().map(|global| global.0.clone())
     }
 
     fn start_ticking(&mut self, cx: &mut Context<Self>) {
@@ -932,6 +951,11 @@ impl Session {
                 label: tr("Gizmo transform").to_string(),
                 commands: edits,
             }),
+        }
+        // A handle dragged in the viewport (a point of a spline, the radius of a zone).
+        for edit in poll.component_edits {
+            self.record_component_edit(edit);
+            changed = true;
         }
         for edit in poll.terrain_edits {
             self.undo.record(Command::Terrain(edit));
@@ -2029,6 +2053,8 @@ impl Session {
             skeletons: self.shows(ShowItem::Skeletons),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
+            zones: self.shows(ShowItem::Zones),
+            zone_weights: self.shows(ShowItem::ZoneWeights),
             outline: self.shows(ShowItem::SelectionOutline),
             audio_radii: self.shows(ShowItem::AudioRadii),
             selection: self.selection_style,
@@ -2070,10 +2096,11 @@ impl Session {
     /// Shows or hides the statistics overlay in the viewport.
     pub fn set_stats_overlay(&mut self, mode: oxide_protocol::profiler::OverlayMode, cx: &mut Context<Self>) {
         self.stats_overlay = mode;
+        let request = stats_request(mode, cx);
         self.run_brp(
             "Stats Overlay",
             cx,
-            move |client| client.call(oxide_protocol::profiler::methods::OVERLAY, Some(serde_json::json!({ "mode": mode }))).map(|_| ()),
+            move |client| client.call(oxide_protocol::profiler::methods::OVERLAY, Some(serde_json::json!(request))).map(|_| ()),
             |_, _, _| {},
         );
         cx.notify();
@@ -2127,6 +2154,19 @@ impl Session {
                 }
             },
         );
+    }
+
+    /// A change of a component already made by the game (a handle in the
+    /// viewport, `spline.edit`) enters the history.
+    pub fn record_component_edit(&mut self, edit: oxide_protocol::ComponentEdit) {
+        self.undo.record(Command::Write(Edit {
+            label: edit.label,
+            entity: edit.entity,
+            component: edit.component,
+            path: String::new(),
+            before: edit.before,
+            after: edit.after,
+        }));
     }
 
     /// A terrain change already made by the game enters the history.
@@ -2448,5 +2488,21 @@ mod slot_tests {
         let replaced = slots_with(Some(&json!({ "slots": two })), "Bark", "materials/oak.oxmat");
         assert_eq!(replaced, json!([{ "slot": "Bark", "material": "materials/oak.oxmat" }, { "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
         assert_eq!(slots_with(Some(&json!({ "slots": replaced })), "Bark", ""), json!([{ "slot": "Leaf", "material": "materials/leaf.oxmat" }]));
+    }
+}
+
+/// What the game needs to draw the statistics overlay: the mode and the
+/// corners chosen in the Editor Preferences.
+pub fn stats_request(mode: oxide_protocol::profiler::OverlayMode, cx: &App) -> oxide_protocol::profiler::SetOverlay {
+    let settings = crate::settings::Settings::global(cx);
+    oxide_protocol::profiler::SetOverlay { mode, corner: settings.stats_corner, graph_corner: settings.stats_graph_corner }
+}
+
+/// Sends the corners to the game again after they change, if the overlay is shown.
+pub fn refresh_stats_overlay(cx: &mut App) {
+    let Some(session) = Session::try_global(cx) else { return };
+    let mode = session.read(cx).stats_overlay;
+    if mode != oxide_protocol::profiler::OverlayMode::Off {
+        session.update(cx, |session, cx| session.set_stats_overlay(mode, cx));
     }
 }

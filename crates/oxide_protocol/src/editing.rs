@@ -245,6 +245,10 @@ pub struct ShowFlags {
     /// Game View (G), as in Unreal: the scene as the game shows it, without
     /// actor icons, grid, selection outline and radii.
     pub game_view: bool,
+    /// A faint outline of every zone, not only of the selected ones.
+    pub zones: bool,
+    /// The weight of the zones painted over the ground, one colour per zone.
+    pub zone_weights: bool,
     /// The outline around the selected meshes, and the highlight of the
     /// mesh under the cursor when `selection.hover` is on.
     pub outline: bool,
@@ -265,6 +269,8 @@ impl Default for ShowFlags {
             game_view: false,
             outline: true,
             audio_radii: false,
+            zones: false,
+            zone_weights: false,
             selection: SelectionStyle::default(),
         }
     }
@@ -337,6 +343,24 @@ pub enum EntityKind {
     Terrain,
     /// The sky of the level (`Sky`): time of day, sun and weather.
     Sky,
+    /// A zone shaped as a sphere (`ZoneSphere`): changes values of the level
+    /// around a point, fading with distance.
+    ZoneSphere,
+    /// A zone shaped as a region of the ground (`ZoneRegion`): the inside of
+    /// an outline drawn as a closed spline, fading inwards from it.
+    ZoneRegion,
+    /// An ocean (`WaterBody`): unbounded water with waves, at its height.
+    Ocean,
+    /// A lake (`WaterBody`): water inside a closed spline.
+    Lake,
+    /// A river (`WaterBody`): water along an open spline, flowing.
+    River,
+    /// A Flow domain (`FlowDomain`): real shallow water over the level.
+    FlowDomain,
+    /// A Flow source (`FlowModifier`): adds water to the domains it is in.
+    FlowSource,
+    /// A Flow drain (`FlowModifier`): removes water.
+    FlowDrain,
     /// Live stage: a DMX light (`Fixture`) with its channel profile.
     Fixture,
     /// Live stage: a video projector that projects a texture on the stage.
@@ -355,7 +379,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 28] = [
+    pub const ALL: [EntityKind; 36] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -377,6 +401,14 @@ impl EntityKind {
         Self::UiRoot,
         Self::Terrain,
         Self::Sky,
+        Self::ZoneSphere,
+        Self::ZoneRegion,
+        Self::Ocean,
+        Self::Lake,
+        Self::River,
+        Self::FlowDomain,
+        Self::FlowSource,
+        Self::FlowDrain,
         Self::Fixture,
         Self::Projector,
         Self::Screen,
@@ -410,6 +442,14 @@ impl EntityKind {
             Self::UiRoot => "UI Root",
             Self::Terrain => "Terrain",
             Self::Sky => "Sky",
+            Self::ZoneSphere => "Sphere Zone",
+            Self::ZoneRegion => "Region Zone",
+            Self::Ocean => "Ocean",
+            Self::Lake => "Lake",
+            Self::River => "River",
+            Self::FlowDomain => "Flow Domain",
+            Self::FlowSource => "Flow Source",
+            Self::FlowDrain => "Flow Drain",
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Screen => "Screen",
@@ -444,6 +484,14 @@ impl EntityKind {
             Self::UiRoot => "ui_root",
             Self::Terrain => "terrain",
             Self::Sky => "sky",
+            Self::ZoneSphere => "zone_sphere",
+            Self::ZoneRegion => "zone_region",
+            Self::Ocean => "ocean",
+            Self::Lake => "lake",
+            Self::River => "river",
+            Self::FlowDomain => "flow_domain",
+            Self::FlowSource => "flow_source",
+            Self::FlowDrain => "flow_drain",
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Screen => "screen",

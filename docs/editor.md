@@ -14,7 +14,7 @@ The editor opens on the **Project Browser** (recent projects, Open Project, New 
 .\target\debug\oxide_editor.exe --project C:\OxideProjects\MyGame
 ```
 
-With `--game <exe>` (or the executable as the first argument) the editor starts that game without compiling; together with `--project` it uses that executable for the project. The splash is turned off in **Edit › Editor Preferences › Startup** or, for one start, with `--nosplash` (also `oxide editor launch --nosplash`).
+With `--game <exe>` (or the executable as the first argument) the editor starts that game without compiling; together with `--project` it uses that executable for the project. While a project opens, the splash shows its name in bold over the loading status (`editor.screenshot window=splash` captures it). The splash is turned off in **Edit › Editor Preferences › Startup** or, for one start, with `--nosplash` (also `oxide editor launch --nosplash`).
 
 ## Layout
 

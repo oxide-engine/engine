@@ -11,6 +11,10 @@ A component with all the settings of a view:
 
 The editor camera follows the settings of the game camera (or the global ones): the viewport shows what the game will show.
 
+**Resolved settings.** What applies to a camera is worked out once per frame, in one place (`crates/oxide_render/src/resolved.rs`): its own settings or the global ones, then the level's sky on top. The result is the `ResolvedRenderSettings` component on the camera, computed and never saved; the Bevy components, height fog, clouds, film grain and lens flare all read it. What is not seen from one camera (the lights Patina gathers, probe captures) reads the `LevelRenderSettings` resource: the global settings with the sky. Zones ([zones.md](zones.md)) add their overrides at this point.
+
+When the resolved settings of a camera change only in their numbers (an intensity, a colour, a distance), the effects stay on the camera and take the new values; they are taken off and put back only when a switch, a choice or a count changes. So a value can fade on every frame, from the weather or a zone, at no cost and without resetting the antialiasing history.
+
 | Group | Fields | Becomes in Bevy |
 |---|---|---|
 | `tonemapping` | `TonyMcMapface` (default), `AgX`, `AcesFitted`, `BlenderFilmic`, … | `Tonemapping` |
@@ -77,7 +81,7 @@ Volumetric fog lives inside entities with `FogVolume` (a Bevy component, saved i
   - the tail, six segments growing in geometric progression from there to the end of the ray, without point and spot lights.
 
   The optical thickness of each segment is the exact integral of the density, in closed form (also below the base, where growth is limited), so even segments kilometers long are right. The light of a segment is taken at the height where the density equals its mean, that is where the segment's fog sits: looking down from above, the layer on the ground gets the sunlight that arrives there.
-- **Other**: designed for the deferred path, Facet and Patina, with or without MSAA (tried live with Facet, deferred and Patina on FacetTest and PatinaTest; with MSAA not yet). The camera gets Bevy's `VolumetricFog`, which makes depth readable; the `FogVolume` boxes show only with `volumetric_fog.enabled`. Settings are resolved per camera (own or global) at extraction: no extra component on the game's cameras.
+- **Other**: designed for the deferred path, Facet and Patina, with or without MSAA (tried live with Facet, deferred and Patina on FacetTest and PatinaTest; with MSAA not yet). The camera gets Bevy's `VolumetricFog`, which makes depth readable; the `FogVolume` boxes show only with `volumetric_fog.enabled`. Settings are resolved per camera once per frame (below).
 - **Cost**: about 0.3 ms with 32 segments in a 1330×610 viewport (RTX 4080, FacetTest: 147 → 142 FPS). The tail to the surface costs no more: in `terrain_demo --bench` with the fog on (2000×1125, 32 segments, RTX 4080, three runs per version) the pass is worth 1.6–1.8 ms with the old fog that ended at 800 m and 1.3–2.0 ms with the new one, within the noise of GPU frequencies; the frame stays between 11.6 and 13.9 ms in both cases. The profiler's `height_fog` span measures the pass.
 - **Limits**: only the first sun; the light of point and spot lights does not attenuate in the fog between the light and the point (fine as long as the fog is light around the light); sky light does not account for occlusion.
 
