@@ -307,17 +307,46 @@ fn drop_point(
     (ray.get_point(FALLBACK_DISTANCE), Some((ray, f32::INFINITY)))
 }
 
+/// The paths to reload with the models behind them: `rock.glb.facet` and
+/// `rock.glb.facet_pages` stand for `rock.glb`, and every model in `toggled`
+/// (Facet turned on or off) is reloaded too.
+fn with_facet_models(mut paths: Vec<String>, toggled: &[String]) -> Vec<String> {
+    let models: Vec<String> = paths
+        .iter()
+        .filter_map(|path| path.strip_suffix(".facet").or_else(|| path.strip_suffix(".facet_pages")))
+        .map(str::to_owned)
+        .chain(toggled.iter().cloned())
+        .collect();
+    for model in models {
+        if !paths.contains(&model) {
+            paths.push(model);
+        }
+    }
+    paths
+}
+
 fn file_stem(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_owned()
 }
 
 fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let request: ReloadAssets = parse_params(params)?;
+    #[allow(unused_mut, reason = "changed only with the render feature")]
+    let mut request: ReloadAssets = parse_params(params)?;
     let manifest = match world.get_resource::<ProjectAssets>() {
         Some(assets) => assets.reload_manifest().map_err(|err| internal_error(format!("{err:#}")))?,
         None => false,
     };
+    // A model whose Facet switch changed: its instances are spawned again, so
+    // their meshes go to Facet or come back from it.
+    #[cfg(feature = "render")]
+    if manifest && let Some(assets) = world.get_resource::<ProjectAssets>() {
+        let fresh = assets.facet_sources();
+        let old = world.get_resource::<oxide_render::facet::FacetSources>().map(|s| s.0.clone()).unwrap_or_default();
+        let toggled: Vec<String> = fresh.0.symmetric_difference(&old).cloned().collect();
+        request.paths = with_facet_models(std::mem::take(&mut request.paths), &toggled);
+        world.insert_resource(fresh);
+    }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();
     #[cfg(feature = "tarsia")]
@@ -385,6 +414,18 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn facet_files_reload_their_model() {
+        let paths = with_facet_models(
+            vec!["rocks/boulder.glb.facet".into(), "rocks/boulder.glb.facet_pages".into(), "props/chair.gltf".into()],
+            &["trees/oak.gltf".into(), "props/chair.gltf".into()],
+        );
+        assert_eq!(
+            paths,
+            ["rocks/boulder.glb.facet", "rocks/boulder.glb.facet_pages", "props/chair.gltf", "rocks/boulder.glb", "trees/oak.gltf"]
+        );
+    }
 
     #[test]
     fn stems_and_kinds() {

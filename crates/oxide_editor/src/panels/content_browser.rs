@@ -557,6 +557,8 @@ impl ContentBrowserPanel {
                 crate::asset_actions::report(split, tr("Cannot split the model"), cx);
             })
         });
+        const FACET_ON: (&str, &str, MenuAction) = ("facet", "Enable Virtual Geometry (Facet)", |_, path, _, _, cx| set_facet(path, true, cx));
+        const FACET_OFF: (&str, &str, MenuAction) = ("facet", "Disable Virtual Geometry (Facet)", |_, path, _, _, cx| set_facet(path, false, cx));
         let (path, in_tree) = match &target {
             MenuTarget::Background => (ProjectState::global(cx).read(cx).folder.clone(), false),
             MenuTarget::Asset(path) => (path.clone(), false),
@@ -585,6 +587,15 @@ impl ContentBrowserPanel {
                 }
                 if asset.to_ascii_lowercase().ends_with(".glb") {
                     tools.insert(1, SPLIT);
+                }
+                if kind == Some(AssetKind::Gltf) {
+                    let facet = ProjectState::global(cx)
+                        .read(cx)
+                        .current
+                        .as_ref()
+                        .and_then(|open| open.record(asset))
+                        .is_some_and(|record| record.gltf.as_ref().is_some_and(|gltf| gltf.virtual_geometry == Some(true)));
+                    tools.insert(0, if facet { FACET_OFF } else { FACET_ON });
                 }
                 vec![first, vec![REFERENCES], vec![RENAME, DUPLICATE], tools, vec![DELETE]]
             }
@@ -1632,4 +1643,27 @@ mod tests {
             [("".into(), 0, true), ("a".into(), 1, true), ("a/x".into(), 2, false), ("a-b".into(), 1, false), ("b".into(), 1, false)]
         );
     }
+}
+
+/// Turns Facet on or off for a model, as the switch in Import Settings does:
+/// the model is imported again and the level shows it at once.
+fn set_facet(path: String, on: bool, cx: &mut App) {
+    cx.defer(move |cx| {
+        let changed = ProjectState::global(cx).update(cx, |state, cx| {
+            state.update_settings(
+                &path,
+                move |meta| {
+                    let gltf = meta.gltf.get_or_insert_with(oxide_project::GltfSettings::default);
+                    gltf.virtual_geometry = on.then_some(true);
+                    // The foliage switches only work with virtual geometry.
+                    if !on {
+                        gltf.alpha_blend_as_mask = None;
+                        gltf.ignore_vertex_colors = None;
+                    }
+                },
+                cx,
+            )
+        });
+        crate::asset_actions::report(changed, tr("Cannot change the import settings"), cx);
+    });
 }

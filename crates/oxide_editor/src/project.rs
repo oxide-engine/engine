@@ -898,6 +898,15 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
             }
         }
     }
+    // Facet turned off: its files left the manifest, and the model must be
+    // spawned again with its normal meshes.
+    for logical in before.entries.keys().filter(|logical| !after.entries.contains_key(*logical)) {
+        if let Some(model) = logical.strip_suffix(".facet")
+            && !changed.iter().any(|path| path == model)
+        {
+            changed.push(model.to_owned());
+        }
+    }
     changed.sort();
     let mut reload = changed.clone();
     for logical in &changed {

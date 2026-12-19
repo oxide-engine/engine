@@ -280,8 +280,11 @@ pub fn import(
         if settings.virtual_geometry == Some(true) {
             // The converted glTF has one buffer, the one written next to it.
             let buffer = |_: Option<&str>| std::fs::read(&bin_blob).with_context(|| format!("buffer {}", bin_blob.display()));
-            import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
-                .with_context(|| format!("Facet: {}", record.path))?;
+            if let Err(error) =
+                import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
+            {
+                report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path));
+            }
         }
     }
 
@@ -300,14 +303,18 @@ pub fn import(
                 let settings = record.gltf.clone().unwrap_or_default();
                 if settings.virtual_geometry == Some(true) {
                     // Facet reads the converted GLB: the same axes and nodes the game loads.
-                    let bytes = std::fs::read(imported.join(&entry.blob))?;
-                    let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
-                    let buffer = |uri: Option<&str>| match uri {
-                        None => crate::axes::glb_bin(&bytes).map(<[u8]>::to_vec).context("the GLB has no binary chunk"),
-                        Some(uri) => bail!("a GLB with the external buffer {uri}"),
-                    };
-                    import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
-                        .with_context(|| format!("Facet: {}", record.path))?;
+                    let facet = (|| -> anyhow::Result<()> {
+                        let bytes = std::fs::read(imported.join(&entry.blob))?;
+                        let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+                        let buffer = |uri: Option<&str>| match uri {
+                            None => crate::axes::glb_bin(&bytes).map(<[u8]>::to_vec).context("the GLB has no binary chunk"),
+                            Some(uri) => bail!("a GLB with the external buffer {uri}"),
+                        };
+                        import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
+                    })();
+                    if let Err(error) = facet {
+                        report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path));
+                    }
                 }
                 manifest.entries.insert(record.path.clone(), entry);
                 report.gltf_processed += 1;

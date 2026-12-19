@@ -248,6 +248,12 @@ impl ProjectAssets {
         self.content.as_deref()
     }
 
+    /// The glTFs that have Facet data in the manifest as it is now.
+    #[cfg(feature = "render")]
+    pub fn facet_sources(&self) -> oxide_render::facet::FacetSources {
+        facet_sources(&self.backend)
+    }
+
     /// Reads `manifest.json` again after a reimport. `false` for an `.oxpak`
     /// archive, which does not change.
     pub fn reload_manifest(&self) -> anyhow::Result<bool> {
