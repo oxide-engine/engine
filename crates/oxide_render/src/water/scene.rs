@@ -111,7 +111,12 @@ impl Plugin for WaterScenePlugin {
         embedded_asset!(app, "scene.wesl");
         app.init_resource::<WaterScene>()
             .add_plugins((ExtractResourcePlugin::<WaterScene>::default(), ExtractComponentPlugin::<WaterSceneSource>::default()))
-            .add_systems(PostUpdate, follow_main_view.after(bevy::camera::CameraUpdateSystems));
+            .add_systems(
+                PostUpdate,
+                follow_main_view
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .after(bevy::transform::TransformSystems::Propagate),
+            );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app.init_resource::<WaterReflectionsTraced>().add_systems(RenderStartup, init_copy).add_systems(
             Core3d,
