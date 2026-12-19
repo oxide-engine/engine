@@ -174,6 +174,8 @@ pub struct Compiled {
     pub uses_displacement: bool,
     /// Normal is connected.
     pub uses_normal: bool,
+    /// Transmission is connected or non-zero (enables glass/lens refraction).
+    pub uses_transmission: bool,
     /// Hash of the WESL: two graphs with the same hash use the same pipeline.
     pub hash: u64,
     pub warnings: Vec<Diagnostic>,
@@ -1024,6 +1026,8 @@ struct OxSurface {
     ambient_occlusion: f32,
     opacity: f32,
     opacity_mask: f32,
+    transmission: f32,
+    ior: f32,
 }
 
 struct OxParams {
@@ -1266,6 +1270,12 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         body.push('\n');
     }
     body.push_str("    var surface: OxSurface;\n");
+    let uses_transmission = options.previews.is_empty()
+        && output.is_some_and(|out| {
+            graph.source_of(out.id, "transmission").is_some()
+                || out.inputs.get("transmission").and_then(Value::as_f32).is_some_and(|v| v > 0.001)
+        });
+    let default_ior = format!("{:.4}", settings.ior.clamp(1.0, 3.0));
     for (name, default) in [
         ("base_color", "vec3<f32>(0.8)"),
         ("metallic", "0.0"),
@@ -1276,6 +1286,8 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         ("ambient_occlusion", "1.0"),
         ("opacity", "1.0"),
         ("opacity_mask", "1.0"),
+        ("transmission", "0.0"),
+        ("ior", default_ior.as_str()),
     ] {
         body.push_str(&format!("    surface.{name} = {};\n", field(name, default)));
     }
@@ -1308,6 +1320,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         uses_offset,
         uses_displacement,
         uses_normal,
+        uses_transmission,
         hash,
         warnings: shared.diagnostics,
         pin_types,

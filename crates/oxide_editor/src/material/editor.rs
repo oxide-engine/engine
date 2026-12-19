@@ -73,6 +73,8 @@ pub enum Target {
     DisplacementMagnitude,
     DisplacementCenter,
     TessellationEdge,
+    Ior,
+    Thickness,
     Description,
     PaletteSearch,
 }
@@ -1520,6 +1522,29 @@ impl MaterialEditor {
             .child(Self::row(tr("Blend Mode"), blend.into_any_element()))
             .child(Self::row(tr("Shading"), shading.into_any_element()))
             .child(Self::row(tr("Faces"), two_sided.into_any_element()));
+        let ior_field = fields::number_field(
+            self,
+            "material-ior",
+            f64::from(settings.ior),
+            None,
+            fields::NumberOptions { min: Some(1.0), max: Some(3.0), step: Some(0.01), ..Default::default() },
+            Target::Ior,
+            window,
+            cx,
+        );
+        let thickness_field = fields::number_field(
+            self,
+            "material-thickness",
+            f64::from(settings.thickness),
+            None,
+            fields::NumberOptions { min: Some(0.0), max: Some(10.0), step: Some(0.01), ..Default::default() },
+            Target::Thickness,
+            window,
+            cx,
+        );
+        rows = rows
+            .child(Self::row(tr("IOR"), ior_field))
+            .child(Self::row(tr("Thickness"), thickness_field));
         if settings.blend == BlendMode::Masked {
             let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004), ..Default::default() };
             let threshold = fields::number_field(self, "mask-threshold", f64::from(settings.opacity_mask_threshold), None, options, Target::MaskThreshold, window, cx);
@@ -1924,6 +1949,16 @@ impl FieldHost for MaterialEditor {
             Target::TessellationEdge => {
                 if let FieldEdit::Number(x) = edit {
                     change(&mut self.doc, "Tessellation Edge", &|graph| graph.settings.tessellation_edge = (x as f32).clamp(0., 100.));
+                }
+            }
+            Target::Ior => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "IOR", &|graph| graph.settings.ior = (x as f32).clamp(1.0, 3.0));
+                }
+            }
+            Target::Thickness => {
+                if let FieldEdit::Number(x) = edit {
+                    change(&mut self.doc, "Thickness", &|graph| graph.settings.thickness = (x as f32).clamp(0.0, 10.0));
                 }
             }
             Target::Description => {

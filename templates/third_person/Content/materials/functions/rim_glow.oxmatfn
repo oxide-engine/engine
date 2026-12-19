@@ -10,6 +10,8 @@
         displacement_magnitude: 0.1,
         displacement_center: 0.5,
         tessellation_edge: 0.05,
+        ior: 1.5,
+        thickness: 0.15,
     ),
     nodes: [(
         id: 3,

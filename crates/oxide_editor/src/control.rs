@@ -1137,6 +1137,19 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 })),
             })
         }
+        methods::FLOW_PROPOSE_DOMAIN => {
+            let client = client(cx)?;
+            let request: oxide_protocol::water::ProposeDomainParams = serde_json::from_value(params.clone()).context("entity required")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::water::methods::PROPOSE_DOMAIN, Some(serde_json::to_value(request)?))),
+                after: Some(Box::new(|_, cx| {
+                    Session::global(cx).update(cx, |session, cx| {
+                        session.refresh_details(cx);
+                        cx.notify();
+                    });
+                })),
+            })
+        }
         methods::SPLINE_GET => {
             let client = client(cx)?;
             let request: oxide_protocol::spline::SplineParams = serde_json::from_value(params.clone()).context("entity required")?;

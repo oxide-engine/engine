@@ -253,12 +253,43 @@ fn step_depth(@builtin(global_invocation_id) id: vec3<u32>) {
         vel = vec2<f32>(0.0);
     }
 
-    // Foam: advect, decay, and churn where flow is fast or turbulent.
-    let back = vec2<f32>(f32(id.x), f32(id.y)) - vel * (dt / cell);
-    var foam = sample_foam_linear(back) * exp(-dt / max(params.settings.w, 0.2));
+    // Breaking surf, advancing swash tip, and rock/wall slam detection
+    // (ported from Zicore/swash `surf.wgsl`, MIT).
+    let flux_div = ((f_r - f_l) + (f_u - f_d)) / cell;
+    let rise = max(-flux_div, 0.0);
+    let celerity = sqrt(GRAVITY * max(depth, 0.03));
+    let h_here = bed + depth;
+    let hx_p = select(h_here, sx_p.x, sx_p.y > DRY);
+    let hx_n = select(h_here, sx_n.x, sx_n.y > DRY);
+    let hy_p = select(h_here, sy_p.x, sy_p.y > DRY);
+    let hy_n = select(h_here, sy_n.x, sy_n.y > DRY);
+    let steep = length(vec2<f32>(hx_p - hx_n, hy_p - hy_n) / (2.0 * cell));
+    let breaking = smoothstep(0.10, 0.36, rise / celerity) * smoothstep(0.10, 0.34, steep);
+
     let speed = length(vel);
+    let dry_adj = (sx_p.y <= DRY) || (sx_n.y <= DRY) || (sy_p.y <= DRY) || (sy_n.y <= DRY);
+    let swash_tip = select(0.0, smoothstep(0.35, 1.4, speed), dry_adj && depth > DRY);
+
+    // Rock / wall slam: fast flow impacting a higher solid obstacle.
+    var slam = 0.0;
+    if sx_p.y <= DRY && sx_p.x > h_here && vel.x > 0.3 { slam = max(slam, smoothstep(0.3, 1.8, vel.x)); }
+    if sx_n.y <= DRY && sx_n.x > h_here && vel.x < -0.3 { slam = max(slam, smoothstep(0.3, 1.8, -vel.x)); }
+    if sy_p.y <= DRY && sy_p.x > h_here && vel.y > 0.3 { slam = max(slam, smoothstep(0.3, 1.8, vel.y)); }
+    if sy_n.y <= DRY && sy_n.x > h_here && vel.y < -0.3 { slam = max(slam, smoothstep(0.3, 1.8, -vel.y)); }
+
+    // Foam: upstream advection, faster drainage on dry/thin sand than floating
+    // water, plus shedding from breaking rollers, swash tips, and rock slams.
+    let back = vec2<f32>(f32(id.x), f32(id.y)) - vel * (dt / cell);
+    let decay_s = select(params.settings.w, min(params.settings.w, 2.2), depth < 0.02);
+    var foam = sample_foam_linear(back) * exp(-dt / max(decay_s, 0.2));
     let div = abs((u_r - u_l) + (v_u - v_d)) / cell;
-    let churn = (saturate((speed - 1.8) * 0.25) + saturate(div * 0.15)) * params.settings.z * dt;
+    let churn = (
+        saturate((speed - 1.8) * 0.22)
+        + saturate(div * 0.14)
+        + breaking * 2.2
+        + swash_tip * 1.4
+        + slam * 1.8
+    ) * params.settings.z * dt;
     foam = saturate(foam + churn);
 
     textureStore(state_out, p, vec4<f32>(bed + depth, depth, vel.x, vel.y));

@@ -723,6 +723,9 @@ pub mod methods {
     /// `{ "entity", "mode": "Baked" | "BakedLocal" | "Live" }`: what the
     /// domain runs. With undo.
     pub const FLOW_SET_MODE: &str = "flow.set_mode";
+    /// `{ "entity" }`: spawns a Flow domain sized along a River water body's
+    /// spline path.
+    pub const FLOW_PROPOSE_DOMAIN: &str = "flow.propose_domain";
     /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: opens the effect document and reports its fields,
@@ -1365,6 +1368,7 @@ pub mod methods {
         (FLOW_SIMULATE, r#"{ "entity": <id>, "seconds"?: n, "reset"?: bool }"#),
         (FLOW_BAKE, r#"{ "entity": <id>, "path"?: <content path .oxflow> }"#),
         (FLOW_SET_MODE, r#"{ "entity": <id>, "mode": "Baked" | "BakedLocal" | "Live" }"#),
+        (FLOW_PROPOSE_DOMAIN, r#"{ "entity": <id> }"#),
         (SPLINE_EDIT, r#"{ "entity": <id>, "change": "set_point" | "insert_point" | "remove_point" | "set_closed" | "select_point", "index"?: n, "position"?: [x, y, z], "world"?: bool, "mode"?: "Auto" | "Linear" | "Free", "tangent"?: [x, y, z], "width"?: n, "roll"?: n, "t"?: n, "closed"?: bool }"#),
         (COMMANDS, "{}"),
         (COMMAND_RUN, r#"{ "command": <id from command.list> }"#),

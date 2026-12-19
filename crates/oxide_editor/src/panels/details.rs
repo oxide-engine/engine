@@ -1146,6 +1146,8 @@ fn hint(path: &str) -> Hint {
         "fov" => Hint::Radians(Some((1., 179.))),
         "metallic" | "perceptual_roughness" | "roughness" | "reflectance" | "opacity" | "alpha" | "specular_transmission" | "diffuse_transmission" | "clearcoat"
         | "clearcoat_perceptual_roughness" | "anisotropy_strength" => Hint::Range((0., 1.)),
+        "ior" => Hint::Range((1., 3.)),
+        "thickness" => Hint::Range((0., 10.)),
         // The level's sky (Sky).
         "time_of_day" => Hint::Range((0., 24.)),
         "latitude" => Hint::Range((-90., 90.)),

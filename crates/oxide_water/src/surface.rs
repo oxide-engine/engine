@@ -63,6 +63,7 @@ pub(crate) fn build(app: &mut App) {
 /// `scene_ready()` behind by a frame.
 fn sync_water_scene(
     scene: Res<WaterScene>,
+    foam_atlas: Option<Res<water::WaterFoamAtlas>>,
     weather: Option<Res<oxide_render::weather::LevelWeather>>,
     mut wetness: Option<ResMut<oxide_render::weather::WaterWetness>>,
     bodies: Query<(&WaterBody, &GlobalTransform, Option<&BodyShape>)>,
@@ -71,6 +72,7 @@ fn sync_water_scene(
 ) {
     let rain = weather.filter(|w| w.active).map_or(0.0, |w| w.values.rain.clamp(0.0, 1.0));
     let view = scene.view();
+    let atlas_handle = foam_atlas.as_ref().map(|a| a.image.clone());
     // Gather the up to MAX_EXCLUSIONS nearest active exclusion boxes.
     let mut boxes: Vec<(f32, Vec4, Vec4)> = exclusions
         .iter()
@@ -102,6 +104,8 @@ fn sync_water_scene(
         ext.scene = scene.image.clone();
         ext.scene_depth = scene.depth.clone();
         ext.reflection = scene.reflection.clone();
+        ext.foam_atlas = atlas_handle.clone();
+        ext.params.caustics.w = if atlas_handle.is_some() { 1.0 } else { 0.0 };
     }
     if let Some(wetness) = wetness.as_deref_mut() {
         let mut next = oxide_render::weather::WaterWetness::default();
@@ -620,7 +624,7 @@ fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wa
         Some((_, displacement, normals)) => (Some(displacement.clone()), Some(normals.clone())),
         None => (None, None),
     };
-    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone() }
+    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone(), foam_atlas: None }
 }
 
 /// An ocean patch entity.

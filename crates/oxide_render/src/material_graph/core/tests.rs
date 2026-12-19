@@ -1308,3 +1308,19 @@ fn the_uniform_has_room_for_every_slot() {
     let header = super::codegen::layer_types();
     assert!(header.contains(&format!("array<vec4<f32>, {}>", super::codegen::MAX_PARAMS)), "{header}");
 }
+
+#[test]
+fn glass_material_uses_ior_and_transmission() {
+    let mut graph = MaterialGraph::new_material();
+    graph.settings.ior = 1.52;
+    graph.settings.thickness = 0.25;
+    let out = output_id(&graph);
+    graph.set_input(out, "transmission", Value::Float(0.95));
+    graph.set_input(out, "roughness", Value::Float(0.05));
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_transmission);
+    assert!(compiled.body.contains("surface.ior = 1.5200;"));
+    assert!(compiled.wesl.contains("pbr_input.material.ior"));
+    assert!(compiled.wesl.contains("pbr_input.material.specular_transmission"));
+    naga_check(&compiled.validation_wgsl());
+}

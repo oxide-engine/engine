@@ -22,6 +22,7 @@
 
 pub mod fft;
 pub mod flow_gpu;
+pub mod foam_bake;
 pub mod scene;
 pub mod underwater;
 
@@ -35,6 +36,7 @@ use bevy::shader::ShaderRef;
 
 pub use fft::GpuWaves;
 pub use flow_gpu::{GpuFlow, GpuFlowModifier};
+pub use foam_bake::WaterFoamAtlas;
 pub use scene::WaterScene;
 pub use underwater::{CameraUnderwater, UnderwaterPlugin};
 
@@ -67,6 +69,7 @@ impl Plugin for WaterRenderPlugin {
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default()).add_plugins((UnderwaterPlugin, scene::WaterScenePlugin));
         fft::build(app);
         flow_gpu::build(app);
+        foam_bake::build(app);
     }
 }
 
@@ -232,6 +235,10 @@ pub struct WaterShader {
     /// (`Rgba16Float`, [`scene::WaterScene::reflection`]).
     #[texture(114, sample_type = "float", filterable = false)]
     pub reflection: Option<Handle<Image>>,
+    /// Startup-baked tileable foam atlas (`Rgba8Unorm`: raft, lace, domes, relief).
+    #[texture(115)]
+    #[sampler(116)]
+    pub foam_atlas: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for WaterShader {
