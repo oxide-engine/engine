@@ -57,7 +57,7 @@ pub(super) fn build(app: &mut App) {
         .add_systems(RenderStartup, init_pipelines.after(crate::patina::radiance_cache::init_radiance_cache))
         .add_systems(ExtractSchedule, extract_clouds)
         .add_systems(Render, prepare_views.in_set(RenderSystems::PrepareBindGroups))
-        .add_systems(Core3d, splat_pass.after(main_transparent_pass_3d).in_set(Core3dSystems::MainPass));
+        .add_systems(Core3d, splat_pass.after(main_transparent_pass_3d).after(crate::shader_complexity::CostCopy).in_set(Core3dSystems::MainPass));
 }
 
 // ---------------------------------------------------------------------------

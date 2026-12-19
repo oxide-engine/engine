@@ -166,6 +166,8 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
 - Unlit shows base color plus emission, read from the G-buffer: transparent materials stay lit.
 - Wireframe shows the triangles of everything, Facet included.
 - The visualizers (`ActiveVisualization`) skip cameras with `RenderInternal`, so the previews.
+- **Shader Complexity** (Visualize › Optimization, Alt+8) colours every pixel by the estimated cost of its shaders, with
+  translucent layers added up: see [shader-complexity.md](shader-complexity.md).
 
 `view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
 `settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them.

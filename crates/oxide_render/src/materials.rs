@@ -191,9 +191,15 @@ pub struct CustomMaterialPlugin;
 impl Plugin for CustomMaterialPlugin {
     fn build(&self, app: &mut App) {
         load_shader_library!(app, "shaders/material.wesl");
+        use crate::shader_complexity::{ShaderComplexityAppExt, standard_material_cost};
         app.add_plugins(MaterialPlugin::<CustomMaterial>::default())
             .register_type::<ShaderMaterial>()
-            .add_systems(PostUpdate, build_materials);
+            .add_systems(PostUpdate, build_materials)
+            // The Content shader is not measured: the cost of its base material.
+            .shader_complexity_cost::<CustomMaterial>("custom", |m| {
+                let (cost, coverage) = standard_material_cost(&m.base);
+                (cost, coverage, if m.base.double_sided { None } else { m.base.cull_mode })
+            });
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, watch_pipelines.in_set(RenderSystems::Cleanup));
         }
