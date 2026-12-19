@@ -124,6 +124,7 @@ impl Plugin for WaterScenePlugin {
                 copy_scene
                     .after(main_opaque_pass_3d)
                     .after(crate::facet::render::main_pass::<false>)
+                    .after(bevy::pbr::main_transmissive_pass_3d)
                     .before(main_transparent_pass_3d)
                     .in_set(Core3dSystems::MainPass),
                 copy_water_depth.after(Core3dSystems::MainPass).before(Core3dSystems::EarlyPostProcess),

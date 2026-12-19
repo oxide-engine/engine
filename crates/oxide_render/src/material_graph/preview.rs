@@ -28,6 +28,7 @@ use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
 use bevy::pbr::wireframe::NoWireframe;
+use bevy::pbr::{ScreenSpaceTransmission, ScreenSpaceTransmissionQuality};
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
@@ -313,6 +314,7 @@ fn update_preview(
                 RenderInternal,
                 PreviewCamera,
                 Camera3d::default(),
+                ScreenSpaceTransmission { steps: 2, quality: ScreenSpaceTransmissionQuality::Medium },
                 Camera { order: -90, clear_color: ClearColorConfig::Custom(Color::srgb(0.07, 0.07, 0.08)), ..default() },
                 RenderTarget::Image(ImageRenderTarget::from(image.clone())),
                 Msaa::Off,

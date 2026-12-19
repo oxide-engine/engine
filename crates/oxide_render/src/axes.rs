@@ -218,6 +218,23 @@ const PATCHES: &[Patch] = &[
             ("local_position.xy * vec2(-0.5, 0.5) + 0.5", "local_position.xy * vec2(-0.5, -0.5) + 0.5"),
         ],
     },
+    // Screen-space transmission: Bevy's `render_sky` is not ordered before
+    // `main_transmissive_pass_3d`, so sky pixels (`depth == 0.0`) can still hold
+    // black `clear_color` when copied into `view_transmission_texture`. Fall back
+    // to the transmitted environment map (the atmosphere sky) on unrendered sky pixels.
+    Patch {
+        file: "bevy_pbr/transmission.wesl",
+        edits: &[
+            (
+                "if prepass_utils::prepass_depth(vec4<f32>(offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u) > frag_coord.z {",
+                "let sample_depth = prepass_utils::prepass_depth(vec4<f32>(offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u);\n    if sample_depth > frag_coord.z || (sample_depth == 0.0 && max(background_color.r, max(background_color.g, background_color.b)) < 1e-4) {",
+            ),
+            (
+                "if prepass_utils::prepass_depth(vec4<f32>(modified_offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u) > frag_coord.z {",
+                "let sample_depth = prepass_utils::prepass_depth(vec4<f32>(modified_offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u);\n        if sample_depth > frag_coord.z || (sample_depth == 0.0 && max(sample.r, max(sample.g, sample.b)) < 1e-4) {",
+            ),
+        ],
+    },
 ];
 
 /// Applies the edits of a patch, or says which text is missing.
