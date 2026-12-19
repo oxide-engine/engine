@@ -217,6 +217,9 @@ pub struct WaterLook {
     pub color: Color,
     /// Light through thin crests towards the sun.
     pub glow: f32,
+    /// The sunlight the waves focus on what lies under them (the bright net
+    /// on a sunny sea floor): 0 none, 1 as the waves make it.
+    pub caustics: f32,
     /// Roughness of calm water: 0.02 a mirror.
     pub roughness: f32,
     pub foam_color: Color,
@@ -231,6 +234,7 @@ impl Default for WaterLook {
             clarity: 12.0,
             color: Color::srgb(0.0, 0.05, 0.08),
             glow: 0.5,
+            caustics: 1.0,
             roughness: 0.03,
             foam_color: Color::srgb(0.92, 0.94, 0.96),
             shore_foam: 1.5,

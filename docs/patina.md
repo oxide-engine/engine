@@ -936,7 +936,16 @@ Differences from the specification:
 - the spatial filter is separable and weighs only geometry and roughness:
   no BRDF weights or bilateral on the hit distance (R08-20…22); the clamp is
   on RGB, not in YCoCg;
-- no reflections of water or translucents (R08-03);
+- reflections of translucents other than water (R08-03): the water has its own
+  rays, from the depth it leaves after the transparent pass (`water_reflections.wesl`,
+  see [water.md](water.md), *Look*), from Medium up and in hardware where the view
+  traces in hardware; other translucents still reflect the environment map;
+- large primitives fill the distance field atlas (131 072 bricks): the beach
+  of the showcase Ocean level, a 70 × 90 × 8 m box, takes about 109 000 bricks
+  at 10 cm, the headland (40 × 24 × 14 m) 27 000, and one of them is left
+  without indirect light. The density does not drop for meshes that size. The
+  atlas keeps only the meshes the scene uses (a level left behind frees its
+  bricks);
 - no hit lighting (R08-13).
 
 Separate problems, not Patina's:

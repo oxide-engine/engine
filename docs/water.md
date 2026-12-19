@@ -1,7 +1,8 @@
 # Water
 
 **Status: phases 1–5 implemented; phase 6 in progress (hull buoyancy, wakes, bodies in
-the flow, domains joined to Surface water done).** Decisions taken with the user on
+the flow, domains joined to Surface water done; particles to do); phase 7 done (Patina's
+reflection rays on the water, computed caustics).** Decisions taken with the user on
 2026-12-18. Zones, used here for the underwater look and for local sea states, are in
 [zones.md](zones.md).
 
@@ -21,6 +22,14 @@ What runs today:
   coverage, so foam is crisp white patches and streaks, its mean far away; light through
   the crests (`crest² · toSun⁴ · (½ − ½ L·N)³`, about twice a lit white surface at its
   strongest).
+- **Caustics**, computed from the waves themselves, no texture: the sun refracted by the
+  surface lands where the slope sends it (`x + d·k·∇h`, `k = 1 − 1/1.33`), so the light
+  on the bed under the point it entered is `1 / |det(I + d·k·H)|`, `H` the curvature of
+  the height from the slopes around that point (three samples of the cascades, two
+  phases on flowing water). Only the sun's share of the light on the ground is
+  focused, in the sun's shadow map; they fade where a pixel on the bed is larger than
+  the net of light (the view ray meeting the bed at a grazing angle far away) and with
+  depth. `look.caustics` scales them (1: as the waves make them).
 - **Showcase**: the template has an Ocean level (sea, beach, Calm Bay zone, a boat to
   steer) and a River level (a river into a baked Flow domain with a weir).
 - **Query**: `WaterQuery::at` on the CPU, the same function as the GPU (Newton steps on the
@@ -62,9 +71,21 @@ Differences from the design below, to close in later phases:
   max(0.2 m, 4 % of the depth), on the ray and facing it), along a normal halfway to the
   vertical so the image is the stretched one water shows, and what they hit takes the
   place of the sky Bevy's environment map gives in that direction.
-- Off screen the reflection is still the sky: rays continuing on Patina's global SDF
-  (High) and on its hardware ray tracing (Ultra, with the GPU support and the TLAS ready,
-  Patina's own decision per view) are the next step (R08-03).
+- Off screen, and where the screen march finds nothing, Patina's rays take over
+  (R08-03). The water is not in Patina's G-buffer, so its depth is kept instead: after the
+  transparent pass, where the depth differs from the one after the opaque objects, the
+  water drew. On the next frame Patina rebuilds each of those pixels with that frame's
+  camera, takes the normal from its neighbours and sends a mirror ray along the chain of
+  its own reflections, one scalability path per level:
+  - **Low**: no rays, the sky of the environment map;
+  - **Medium**: the global SDF, lit by the surface cache;
+  - **High**: the SDF meshes first, then the global SDF;
+  - **Ultra with hardware ray tracing** (GPU support and the TLAS ready, Patina's own
+    decision per view, also its split-screen comparison): ray queries against the TLAS.
+  What a ray hits replaces the sky in that direction, as on screen; the water reads it at
+  the pixel its point had on the previous frame. The rays cost one dispatch at full
+  resolution over the water's pixels only; the frame Patina does not trace (turned off,
+  another view), the image is cleared so a stale one is never read.
 - The water writes depth: a crest hides the water behind it, and things under the
   surface are seen through the blend, not through a depth-tested refraction.
 - Light under water is an approximation: the sky's share is taken as a fifth of the sun
@@ -83,8 +104,8 @@ Differences from the design below, to close in later phases:
 - The editor's camera does not get a wet lens (it still sees under water).
 - Not done yet: particles, chained domains, the river spline proposing its domain, *Show ›
   Water Cost*, the `r.water.*` / `sg.water` variables, the editor warning when gameplay
-  reads water that is not deterministic, Patina reflections and caustics (phases 6 and 7),
-  the Flow solver on the GPU.
+  reads water that is not deterministic, the Flow solver on the GPU, caustics seen from
+  under the water (the underwater pass does not draw them yet).
 
 Water in OxideEngine is **two systems that work together**, not one system with a
 checkbox:
@@ -191,14 +212,13 @@ A dedicated **water material**, not a general translucent one:
   the surface.
 - Reflections: screen-space first, then the sky and reflection probes; planar reflection
   as an option for calm lakes. Reflections of water inside Patina are requirement R08-03
-  of [patina.md](patina.md) and are designed with this work.
+  of [patina.md](patina.md): done, see *Look* above.
 - Foam from the crests (Jacobian of the displacement, accumulated and decaying), at the
   shore (depth) and along rivers (flow); one foam texture set per body.
 - Subsurface glow through wave crests towards the sun.
 - Roughness that grows with distance from the wave slopes, so far water glitters without
   aliasing.
-- Caustics on what is under water: a projected animated texture scaled by depth at
-  first; computed caustics later.
+- Caustics on what is under water, computed from the waves (see *Status*).
 - Rivers: flow-mapped normals and foam along the flow.
 
 The water material is editable in the material graph through its own output node, with

@@ -25,6 +25,8 @@ use bevy::render::render_resource::binding_types::{
 };
 use bevy::render::render_resource::*;
 use bevy::render::diagnostic::RecordDiagnostics;
+use bevy::render::render_asset::RenderAssets;
+use bevy::render::texture::GpuImage;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -55,6 +57,19 @@ struct GpuReflectionParams {
     temporal: [f32; 4],
     /// Rotation of the view's environment map, world to cubemap (quaternion).
     environment_rotation: [f32; 4],
+}
+
+/// `WaterReflectionParams` in `water_reflections.wesl`: the reflection
+/// parameters and the camera the water's depth was drawn with.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuWaterReflectionParams {
+    counts: [u32; 4],
+    values: [f32; 4],
+    sky: [f32; 4],
+    temporal: [f32; 4],
+    environment_rotation: [f32; 4],
+    previous_world_from_clip: [f32; 16],
 }
 
 #[repr(C)]
@@ -145,6 +160,10 @@ pub(crate) struct GatherPipelines {
     /// Spatial denoise of the accumulated irradiance, one axis per pass.
     denoise: [CachedComputePipelineId; 2],
     reflect_layouts: [BindGroupLayoutDescriptor; 3],
+    /// Reflections of the water (R08-03, `water_reflections.wesl`).
+    water_layout: BindGroupLayoutDescriptor,
+    water_trace: CachedComputePipelineId,
+    water_trace_hw: Option<CachedComputePipelineId>,
     reflect_trace: CachedComputePipelineId,
     reflect_resolve: CachedComputePipelineId,
     /// Spatial filter of the rough reflections, one axis per pass.
@@ -167,6 +186,7 @@ pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/gather.wesl");
     embedded_asset!(app, "shaders/composite.wesl");
     embedded_asset!(app, "shaders/reflections.wesl");
+    embedded_asset!(app, "shaders/water_reflections.wesl");
     app.add_systems(PostUpdate, no_ambient_on_patina_cameras);
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
@@ -357,6 +377,41 @@ fn init_gather(
         reflect_pipeline(&reflect_denoise_layout, "denoise_horizontal", "PASS_DENOISE", false, None),
         reflect_pipeline(&reflect_denoise_layout, "denoise_vertical", "PASS_DENOISE", false, None),
     ];
+    // The water's reflections: its depth in, what its rays add out.
+    let water_layout = BindGroupLayoutDescriptor::new(
+        "patina_water_reflections",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::COMPUTE,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                uniform_buffer_sized(false, None),
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                texture_cube(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+                texture_cube(TextureSampleType::Float { filterable: true }),
+            ),
+        ),
+    );
+    let water_shader = load_embedded_asset!(asset_server.as_ref(), "shaders/water_reflections.wesl");
+    let water_pipeline = |rt: Option<&BindGroupLayoutDescriptor>| {
+        let mut layouts = vec![water_layout.clone(), sdf.scene_layout.clone(), sdf.global_layout.clone(), sdf.cull_layout.clone()];
+        let mut shader_defs = Vec::new();
+        if let Some(rt) = rt {
+            layouts.extend([radiance_cache.lookup_layout.clone(), rt.clone()]);
+            shader_defs.push("HARDWARE_RT".into());
+        }
+        pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some(format!("patina_water_reflections{}", if rt.is_some() { "_hw" } else { "" }).into()),
+            layout: layouts,
+            shader: water_shader.clone(),
+            shader_defs,
+            entry_point: Some("water_trace".into()),
+            ..default()
+        })
+    };
+    let water_trace = water_pipeline(None);
+    let water_trace_hw = rt_layout.as_ref().map(|rt| water_pipeline(Some(rt)));
     let composite_layout = BindGroupLayoutDescriptor::new(
         "patina_composite",
         &BindGroupLayoutEntries::sequential(
@@ -400,6 +455,9 @@ fn init_gather(
         no_environment,
         no_history,
         reflect_layouts: [reflect_trace_layout, reflect_resolve_layout, reflect_denoise_layout],
+        water_layout,
+        water_trace,
+        water_trace_hw,
         reflect_denoise,
         reflect_trace,
         reflect_trace_hw,
@@ -520,6 +578,7 @@ pub(crate) fn patina_gather(
         &Patina,
         Option<&RenderEnvironmentMap>,
         Option<&SceneColorHistory>,
+        Has<crate::water::scene::WaterSceneSource>,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
@@ -531,9 +590,10 @@ pub(crate) fn patina_gather(
     hardware: Option<Res<HardwareRtStatus>>,
     raytracing: Option<Res<RaytracingSceneBindings>>,
     active: Res<ActiveVisualization>,
+    water: (Option<Res<crate::water::WaterScene>>, Option<Res<crate::water::scene::WaterReflectionsTraced>>, Res<RenderAssets<GpuImage>>),
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull, cache, patina, environment, history) = view.into_inner();
+    let (prepass, view_offset, gather, cull, cache, patina, environment, history, water_view) = view.into_inner();
     let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
@@ -704,6 +764,78 @@ pub(crate) fn patina_gather(
     pass.dispatch_workgroups(size.x.div_ceil(8), size.y.div_ceil(8), 1);
     span.end(&mut pass);
     drop(pass);
+
+    // The water's reflections (R08-03): from Medium (the global SDF), with
+    // the SDF meshes from High, in hardware where the view traces in hardware.
+    if water_view && quality >= PatinaQuality::Medium {
+        let (water_scene, water_traced, images) = &water;
+        let get = |handle: &Option<Handle<Image>>| handle.as_ref().and_then(|h| images.get(h));
+        if let (Some(water_scene), Some(traced)) = (water_scene, water_traced)
+            && let (Some(depth_image), Some(out)) = (get(&water_scene.water_depth), get(&water_scene.reflection))
+            && depth_image.texture_descriptor.size == out.texture_descriptor.size
+        {
+            let water_hw = pipelines.water_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
+            let water_rt_mode = if water_hw.is_some() { rt_mode } else { 0 };
+            let pipeline = match (water_rt_mode, water_hw, rt_group) {
+                (1 | 2, Some(pipeline), Some(_)) => Some(pipeline),
+                _ => pipeline_cache.get_compute_pipeline(pipelines.water_trace),
+            };
+            if let Some(pipeline) = pipeline {
+                let (environment_view, irradiance_view, environment_intensity, environment_rotation) = match environment {
+                    Some(env) => (&env.environment_map.texture_view, &env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
+                    None => (&pipelines.no_environment, &pipelines.no_environment, 0.0, Quat::IDENTITY),
+                };
+                let water_params = GpuWaterReflectionParams {
+                    counts: [frame, water_rt_mode, environment.is_some() as u32, 0],
+                    values: [
+                        pre_exposure,
+                        if quality >= PatinaQuality::High { units::MESH_SDF_TRACE_DISTANCE } else { 0.0 },
+                        100.0 * trace_scale,
+                        0.0,
+                    ],
+                    sky: params.sky,
+                    temporal: [0.0, 0.0, environment_intensity, 0.0],
+                    environment_rotation: environment_rotation.into(),
+                    previous_world_from_clip: water_scene.previous_world_from_clip.to_cols_array(),
+                };
+                let water_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+                    label: Some("patina_water_reflection_params"),
+                    contents: bytemuck::bytes_of(&water_params),
+                    usage: BufferUsages::UNIFORM,
+                });
+                let water_group = device.create_bind_group(
+                    "patina_water_reflections",
+                    &pipeline_cache.get_bind_group_layout(&pipelines.water_layout),
+                    &BindGroupEntries::sequential((
+                        view_binding.clone(),
+                        water_buffer.as_entire_binding(),
+                        &depth_image.texture_view,
+                        &out.texture_view,
+                        environment_view,
+                        &pipelines.environment_sampler,
+                        irradiance_view,
+                    )),
+                );
+                let mut pass = ctx
+                    .command_encoder()
+                    .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_water_reflections"), timestamp_writes: None });
+                let span = diagnostics.pass_span(&mut pass, "patina_water_reflections");
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &water_group, &[view_offset.offset]);
+                pass.set_bind_group(1, scene, &[]);
+                pass.set_bind_group(2, global, &[]);
+                pass.set_bind_group(3, &cull.bind_group, &[]);
+                if let (1 | 2, Some(rt)) = (water_rt_mode, rt_group) {
+                    pass.set_bind_group(4, &lookup, &[]);
+                    pass.set_bind_group(5, rt, &[]);
+                }
+                let size = out.texture_descriptor.size;
+                pass.dispatch_workgroups(size.width.div_ceil(8), size.height.div_ceil(8), 1);
+                span.end(&mut pass);
+                traced.0.store(true, Ordering::Relaxed);
+            }
+        }
+    }
 
     // Reflections: half-resolution rays, then reconstruction and accumulation.
     // From Medium down no rays: the composite uses the rough specular.

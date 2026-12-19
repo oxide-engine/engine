@@ -409,6 +409,7 @@ pub fn look_uniform(u: &mut WaterUniform, look: &WaterLook) {
     let a = look.absorption();
     u.absorption = a.extend(0.0);
     u.scattering = look.scattering().extend(look.glow.max(0.0));
+    u.caustics = Vec4::new(look.caustics.max(0.0), 0.0, 0.0, 0.0);
     let foam = look.foam_color.to_linear();
     u.foam = Vec4::new(foam.red, foam.green, foam.blue, look.shore_foam.max(0.0));
 }
@@ -506,11 +507,12 @@ fn draw_oceans(
 fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wakes, scene: &WaterScene) -> WaterShader {
     params.wakes_area = wakes.area();
     params.scene_view = scene.view();
+    params.previous_clip = scene.previous_clip_from_world;
     let (displacement, normals) = match &waves.images {
         Some((_, displacement, normals)) => (Some(displacement.clone()), Some(normals.clone())),
         None => (None, None),
     };
-    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone(), scene: scene.image.clone() }
+    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone() }
 }
 
 /// An ocean patch entity.

@@ -9,11 +9,16 @@
 // Surface, drawn in the transparent pass with premultiplied alpha:
 // - normals from the cascades (rivers and Flow domains carry them along the
 //   flow, in two phases that cross-fade so the stretching never shows);
-// - the scene behind shows through, fading with the length of the path
-//   through the water (absorption) towards the colour the water scatters;
+// - the scene behind, bent by the slope, fading with the length of its path
+//   through the water (absorption) towards the colour the water scatters: in
+//   the main view from the copy of the scene (`water/scene.rs`), elsewhere
+//   shown through by blending;
 // - reflections and the sun from the PBR lighting, with water's Fresnel;
+//   in the main view what is on screen and Patina's rays replace the sky;
 // - foam where the waves fold over, along the shore and where the flow is
-//   rough; glow through the crests towards the sun.
+//   rough; glow through the crests towards the sun;
+// - caustics on what is under the surface: the sunlight the waves focus,
+//   computed from their curvature.
 // From below: the sky through Snell's window, the water's colour beyond it.
 
 import bevy_render::maths::quat_rotate;
@@ -24,6 +29,8 @@ import bevy_pbr::render::{
     mesh_view_bindings,
     mesh_view_bindings::{view, lights},
     view_transformations::{position_world_to_clip, position_ndc_to_world, frag_coord_to_ndc},
+    shadows::fetch_directional_shadow,
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
     pbr_fragment::pbr_input_from_standard_material,
     forward_io::{VertexOutput, FragmentOutput},
 };
@@ -50,6 +57,8 @@ struct WaterUniform {
     lods: array<vec4<f32>, 6>,
     wakes_area: vec4<f32>,
     scene_view: vec4<f32>,
+    caustics: vec4<f32>,
+    previous_clip: mat4x4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterUniform;
@@ -65,6 +74,8 @@ struct WaterUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var wakes_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(111) var scene_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var scene_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(113) var scene_depth_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(114) var reflection_map: texture_2d<f32>;
 
 fn mode() -> u32 { return water.counts.x; }
 fn cascades() -> u32 { return water.counts.y; }
@@ -276,6 +287,50 @@ fn waves(rest: vec2<f32>, distance: f32, with_normals: bool, offset_uv: vec2<f32
     return out;
 }
 
+// The slope of the waves alone (cascades and Gerstner), for the caustics.
+fn wave_slope(rest: vec2<f32>, distance: f32, offset_uv: vec2<f32>) -> vec2<f32> {
+    var slope = vec2<f32>(0.0);
+    for (var c = 0u; c < cascades(); c++) {
+        let fade = 1.0 - smoothstep(water.fades[c] * 0.5, water.fades[c], distance);
+        if fade <= 0.0 {
+            continue;
+        }
+        let uv = (rest + offset_uv) / water.lengths[c];
+        slope += textureSampleLevel(normal_map, wave_sampler, uv, i32(c), 0.0).xy * fade;
+    }
+    for (var i = 0u; i < water.counts.z; i++) {
+        let a = water.gerstner_a[i];
+        let b = water.gerstner_b[i];
+        let theta = a.z * dot(a.xy, rest) - b.y * time() + b.z;
+        slope += -a.xy * a.z * a.w * sin(theta);
+    }
+    return slope;
+}
+
+// Caustics (computed, not a texture): how much of the sun the waves focus on
+// a point `depth` under the surface. The sun, refracted by the flat surface,
+// comes down along `down`; a slope bends it by (1 - 1/1.33) of the slope, so
+// a ray that enters at x lands at x + d·k·∇h, d its path down. Where the
+// surface curves like a lens (a crest) the light of a larger patch falls on
+// a smaller one: the intensity is 1 / |det(I + d·k·H)|, H the curvature
+// (Hessian) of the height, from the slopes around the point the ray entered.
+fn focus(bed: vec2<f32>, depth: f32, down: vec3<f32>, scale: f32, distance: f32, offset_uv: vec2<f32>) -> f32 {
+    let path = depth / max(-down.z, 0.25);
+    let above = bed - down.xy * path;
+    let e = 0.08;
+    let s0 = wave_slope(above, distance, offset_uv);
+    let sx = wave_slope(above + vec2<f32>(e, 0.0), distance, offset_uv);
+    let sy = wave_slope(above + vec2<f32>(0.0, e), distance, offset_uv);
+    let k = (1.0 - 1.0 / 1.33) * path * scale / e;
+    let hxx = (sx.x - s0.x) * k;
+    let hyy = (sy.y - s0.y) * k;
+    let hxy = ((sx.y - s0.y) + (sy.x - s0.x)) * 0.5 * k;
+    let det = (1.0 + hxx) * (1.0 + hyy) - hxy * hxy;
+    // At the focus the intensity has no bound: as bright as five times the
+    // light that falls on flat ground, the sun's disc blurs the rest.
+    return 1.0 / max(abs(det), 0.2);
+}
+
 // ---------------------------------------------------------------------------
 // Vertices
 
@@ -376,16 +431,39 @@ fn schlick(f0: f32, cos_theta: f32) -> f32 {
     return f0 + (1.0 - f0) * pow(1.0 - saturate(cos_theta), 5.0);
 }
 
-// The depth of the opaque scene at a pixel, NDC (0 = far with reversed Z).
+// The depth of the opaque scene at a pixel, NDC (0 = far with reversed Z),
+// -1 when this view does not know it: in the main view the copy taken after
+// the opaque objects (Facet's forward pass included), elsewhere the depth
+// prepass when the view has one.
 fn scene_depth(frag: vec2<f32>) -> f32 {
+    if scene_ready() {
+        let size = vec2<i32>(textureDimensions(scene_depth_map));
+        return textureLoad(scene_depth_map, clamp(vec2<i32>(frag), vec2<i32>(0), size - 1), 0).r;
+    }
 @if(DEPTH_PREPASS)
     return textureLoad(mesh_view_bindings::depth_prepass_texture, vec2<i32>(frag), 0);
 @if(!DEPTH_PREPASS)
-    return 0.0;
+    return -1.0;
 }
 
 // ---------------------------------------------------------------------------
 // The scene around the water (`water/scene.rs`)
+
+// What Patina's reflection rays add here (traced on the previous frame from
+// the water's depth, `patina::gather`): looked up where this point was on
+// the previous frame's picture. a is 1 where a ray was traced.
+fn patina_reflection(world: vec3<f32>) -> vec4<f32> {
+    let clip = water.previous_clip * vec4<f32>(world, 1.0);
+    if clip.w <= 1.0e-4 {
+        return vec4<f32>(0.0);
+    }
+    let uv = (clip.xy / clip.w) * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) {
+        return vec4<f32>(0.0);
+    }
+    let size = textureDimensions(reflection_map);
+    return textureLoad(reflection_map, vec2<i32>(uv * vec2<f32>(size)), 0);
+}
 
 // Whether this view is the one whose colour was copied for the water.
 fn scene_ready() -> bool {
@@ -450,10 +528,13 @@ fn to_screen(p: vec3<f32>) -> ScreenPoint {
     return out;
 }
 
-// The opaque scene's point at a uv, from the depth prepass; none (w = 0)
-// where nothing was drawn.
+// The opaque scene's point at a uv, from the copy of the depth after the
+// opaque objects (Facet's forward pass included); none (w = 0) where nothing
+// was drawn.
 fn scene_point(uv: vec2<f32>) -> vec4<f32> {
-    let depth = scene_depth(uv * view.viewport.zw);
+    let pixel = vec2<i32>(view.viewport.xy + uv * view.viewport.zw);
+    let size = vec2<i32>(textureDimensions(scene_depth_map));
+    let depth = textureLoad(scene_depth_map, clamp(pixel, vec2<i32>(0), size - 1), 0).r;
     if depth <= 0.0 {
         return vec4<f32>(0.0);
     }
@@ -472,9 +553,17 @@ fn scene_color(uv: vec2<f32>) -> vec3<f32> {
 // path, and is looked up where it lands. If it would land on something in
 // front of the water, the straight view is kept. rgb, and the length of
 // the path through the water to it in w.
-fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32) -> vec4<f32> {
-    let straight = vec4<f32>(scene_color(uv), path);
+// What is seen through the water: its colour, the length of its path in
+// the water, and the point itself (w 0 when there is none: the sky).
+struct Behind {
+    color: vec3<f32>,
+    path: f32,
+    point: vec4<f32>,
+}
+
+fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32) -> Behind {
     let behind = scene_point(uv);
+    let straight = Behind(scene_color(uv), path, behind);
     if behind.w == 0.0 {
         return straight;
     }
@@ -491,7 +580,7 @@ fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32) -> vec4<f
     if distance(view.world_position, landed.xyz) <= to_water {
         return straight;
     }
-    return vec4<f32>(scene_color(moved.uv), distance(world, landed.xyz));
+    return Behind(scene_color(moved.uv), distance(world, landed.xyz), landed);
 }
 
 // A reflection of what is on screen along R (as Patina's screen trace):
@@ -605,13 +694,14 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // Normals: still water, or carried along the flow in two phases.
     var wave: Wave;
     let speed = length(flow);
+    let cycle = max(water.flow.z, 0.5);
+    let phase_a = fract(time() / cycle);
+    let phase_b = fract(time() / cycle + 0.5);
+    let phase_mix = abs(phase_a * 2.0 - 1.0);
     if speed > 0.01 {
-        let cycle = max(water.flow.z, 0.5);
-        let phase_a = fract(time() / cycle);
-        let phase_b = fract(time() / cycle + 0.5);
         let a = waves(rest, distance, true, -flow * phase_a * cycle);
         let b = waves(rest, distance, true, -flow * phase_b * cycle);
-        let w = abs(phase_a * 2.0 - 1.0);
+        let w = phase_mix;
         wave.slope = mix(a.slope, b.slope, w);
         wave.stretch = mix(a.stretch, b.stretch, w);
         wave.turbulence = mix(a.turbulence, b.turbulence, w);
@@ -675,24 +765,19 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     }
     foam = saturate(foam);
 
-    // How far the eye travels in the water before it meets the scene behind:
-    // the opaque depth is there, since the water is not in the prepass.
-    // The scene itself shows through by blending (premultiplied alpha), so
-    // the picture is not copied for the water.
+    // How far the eye travels in the water before it meets the scene behind
+    // (the depth of the opaque scene: the water is not in it).
     let frag = in.position.xy;
     let size = view.viewport.zw;
     let uv = frag / size;
     let behind_depth = scene_depth(frag);
     var path = 60.0;
-@if(DEPTH_PREPASS)
-    {
-        if behind_depth > 0.0 {
-            let ndc = vec3<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), behind_depth);
-            let behind_world = position_ndc_to_world(ndc);
-            path = length(behind_world - world);
-        } else {
-            path = 1000.0;
-        }
+    if behind_depth > 0.0 {
+        let ndc = vec3<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), behind_depth);
+        let behind_world = position_ndc_to_world(ndc);
+        path = length(behind_world - world);
+    } else if behind_depth == 0.0 {
+        path = 1000.0;
     }
     if mode() == FLOW {
         path = min(path, depth_here * 2.0 + 0.1);
@@ -754,17 +839,54 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     if is_front {
         let fresnel = schlick(0.02, dot(N, V));
         let through = (1.0 - fresnel) * (1.0 - foam);
-        let has_scene = scene_ready();
-@if(!DEPTH_PREPASS)
-        let use_scene = false;
-@if(DEPTH_PREPASS)
-        let use_scene = has_scene;
-        if use_scene {
+        if scene_ready() {
             // The scene behind, bent, fading with its own path through the
             // water; the water is opaque over it.
             let behind = refracted(uv, world, N, path);
-            let bent = exp(-water.absorption.rgb * behind.w);
-            let body = inscatter * (vec3<f32>(1.0) - bent) + behind.rgb * bent;
+            var seen_color = behind.color;
+            // Caustics on what lies under the surface, in the sun (its
+            // shadow map), fading where they would be finer than a pixel and
+            // in deep water, where the sun's disc and the scattering blur them.
+            let strength = water.caustics.x;
+            let depth_below = world.z - behind.point.z;
+            if strength > 0.0 && behind.point.w > 0.0 && depth_below > 0.02 && lights.n_directional_lights > 0u && sun_dir.z > 0.05 {
+                // The size of this pixel on the bed: the view ray, steeper in
+                // the water than in the air, meets the bed at a grazing angle
+                // far away. The net of light is a few tens of centimetres
+                // across: smaller pixels see it, larger ones its mean.
+                let to_bed = length(view.world_position - behind.point.xyz);
+                let pixel_angle = 2.0 / (abs(view.clip_from_view[1][1]) * view.viewport.w);
+                let sin_air = sqrt(max(1.0 - V.z * V.z, 0.0));
+                let cos_water = sqrt(max(1.0 - sin_air * sin_air / (1.33 * 1.33), 0.0));
+                let footprint = to_bed * pixel_angle / max(cos_water, 0.1);
+                let fade = (1.0 - smoothstep(0.03, 0.1, footprint)) * exp(-depth_below / 12.0) * smoothstep(0.02, 0.3, depth_below);
+                if fade > 0.01 {
+                    var shadow = 1.0;
+                    let light = &lights.directional_lights[0];
+                    if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
+                        let view_z = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), vec4<f32>(behind.point.xyz, 1.0));
+                        shadow = fetch_directional_shadow(0u, vec4<f32>(behind.point.xyz, 1.0), vec3<f32>(0.0, 0.0, 1.0), view_z, frag);
+                    }
+                    if shadow > 0.01 {
+                        let down = refract(-sun_dir, vec3<f32>(0.0, 0.0, 1.0), 1.0 / 1.33);
+                        var gain: f32;
+                        if speed > 0.01 {
+                            let a = focus(behind.point.xy, depth_below, down, scale, distance, -flow * phase_a * cycle);
+                            let b = focus(behind.point.xy, depth_below, down, scale, distance, -flow * phase_b * cycle);
+                            gain = mix(a, b, phase_mix);
+                        } else {
+                            gain = focus(behind.point.xy, depth_below, down, scale, distance, vec2<f32>(0.0));
+                        }
+                        // Only the sun's share of the light on the ground is focused.
+                        let sun_lum = dot(sun / 3.14159, vec3<f32>(0.2126, 0.7152, 0.0722));
+                        let sky_lum = dot(sky, vec3<f32>(0.2126, 0.7152, 0.0722));
+                        let share = sun_lum / max(sun_lum + sky_lum, 1e-5);
+                        seen_color *= 1.0 + (gain - 1.0) * strength * share * shadow * fade;
+                    }
+                }
+            }
+            let bent = exp(-water.absorption.rgb * behind.path);
+            let body = inscatter * (vec3<f32>(1.0) - bent) + seen_color * bent;
             color = lit.rgb + body * through;
             keep = 0.0;
             // What is on screen takes the place of the sky it hides in the
@@ -779,9 +901,16 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                 let smooth_normal = normalize(mix(N, vec3<f32>(0.0, 0.0, 1.0), 0.5));
                 let R = reflect(-V, smooth_normal);
                 let seen = screen_reflection(world, R);
+                let weight = fresnel * (1.0 - foam) * (1.0 - roughness / 0.35);
                 if seen.a > 0.0 {
                     let sky = sky_radiance(R, roughness);
-                    color += (seen.rgb - sky) * fresnel * (1.0 - foam) * seen.a * (1.0 - roughness / 0.35);
+                    color += (seen.rgb - sky) * weight * seen.a;
+                }
+                // Off screen, Patina's rays: what they hit in place of the
+                // sky (hardware ray tracing or the distance fields).
+                let traced = patina_reflection(world);
+                if traced.a > 0.5 {
+                    color += traced.rgb * weight * (1.0 - seen.a);
                 }
             }
         } else {
