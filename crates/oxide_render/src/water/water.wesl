@@ -141,6 +141,52 @@ fn bed_depth(rest: vec2<f32>) -> f32 {
     return mix(24.0, textureSampleLevel(shore_map, shore_sampler, uv, 0.0).g, blend);
 }
 
+// Horizontal distance (metres) to the nearest emerging shore, cliff, rock, or
+// static mesh (stored in shore_map.b, 24 m in open sea).
+fn obstacle_dist(rest: vec2<f32>) -> f32 {
+    if water.shore_area.w < 0.5 {
+        return 24.0;
+    }
+    let uv = (rest - water.shore_area.xy) / water.shore_area.z;
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) {
+        return 24.0;
+    }
+    let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+    let blend = smoothstep(0.0, 0.1, edge);
+    return mix(24.0, textureSampleLevel(shore_map, shore_sampler, uv, 0.0).b, blend);
+}
+
+// Pixel-exact 3D distance to any opaque geometry (static meshes with or without
+// physics colliders, Facet cliffs, hulls) intersecting the water near `world`.
+// Probes 8 nearby screen pixels in `scene_depth_map` so vertical walls and
+// side/back silhouettes get crisp contact foam even over deep water.
+fn screen_contact_dist(uv: vec2<f32>, world: vec3<f32>, distance: f32) -> f32 {
+    let px_per_m = (abs(view.clip_from_view[1][1]) * view.viewport.w * 0.5) / max(distance, 1.0);
+    let r_px = clamp(px_per_m * 0.85, 2.0, 32.0);
+    let step_uv = vec2<f32>(r_px) / max(view.viewport.zw, vec2<f32>(1.0));
+    let inner = step_uv * 0.45;
+    let diag = step_uv * 0.7071;
+    let offsets = array<vec2<f32>, 8>(
+        vec2<f32>(inner.x, 0.0),
+        vec2<f32>(-inner.x, 0.0),
+        vec2<f32>(0.0, inner.y),
+        vec2<f32>(0.0, -inner.y),
+        vec2<f32>(diag.x, diag.y),
+        vec2<f32>(-diag.x, diag.y),
+        vec2<f32>(diag.x, -diag.y),
+        vec2<f32>(-diag.x, -diag.y),
+    );
+    var best = 24.0;
+    for (var i = 0; i < 8; i++) {
+        let tap = clamp(uv + offsets[i], vec2<f32>(0.001), vec2<f32>(0.999));
+        let q = scene_point(tap);
+        if q.w > 0.0 && abs(q.z - world.z) < 1.35 {
+            best = min(best, length(q.xyz - world));
+        }
+    }
+    return best;
+}
+
 // The flow state at a point (cell centred, bilinear by hand: the texture is
 // 32-bit float): surface height, depth, velocity.
 fn flow_at(at: vec2<f32>) -> vec4<f32> {
@@ -930,8 +976,23 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         }
     }
 
+    // Combine vertical shore depth, 3D ray path to submerged walls, screen-space
+    // neighbor contact (handles any static mesh with or without a collider on
+    // all sides), and the shore obstacle distance field (handles deep-water
+    // vertical cliffs/piers on occluded sides too).
+    var contact_dist = shore_depth;
+    if has_behind {
+        contact_dist = min(contact_dist, path);
+    }
+    if scene_ready() && distance < 90.0 {
+        contact_dist = min(contact_dist, screen_contact_dist(uv, world, distance));
+    }
+    if mode() == OCEAN {
+        contact_dist = min(contact_dist, obstacle_dist(rest));
+    }
+
     // Foam: breaking crests (Jacobian + turbulence trail), animated shore surf,
-    // wakes, and aerated whitewater on Flow domains and fast rivers.
+    // static/dynamic object contact collars, wakes, and Flow whitewater.
     let amount = water.surface.z;
     let squeeze_now = vec2<f32>(1.0) + wave.stretch * scale;
     let jacobian_now = squeeze_now.x * squeeze_now.y;
@@ -940,13 +1001,13 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     let fresh = saturate((0.48 - jacobian_now) * 2.5);
     var cover = max(aged, fresh) * amount;
     let shore_width = max(water.foam.w, 0.01);
-    if mode() != FLOW && shore_depth < shore_width * 1.5 {
-        // Organic breakup along the shoreline + animated gentle surf bands.
+    if mode() != FLOW && contact_dist < shore_width * 1.5 {
+        // Organic breakup along shorelines and objects + animated gentle surf bands.
         let shore_noise = value_noise(rest * 0.45) * 0.6 + value_noise(rest * 1.3) * 0.4;
         let width_here = shore_width * (0.65 + 0.7 * shore_noise);
-        let contact = (1.0 - smoothstep(0.0, 0.35, shore_depth)) * 0.85;
-        let surf_zone = 1.0 - smoothstep(0.0, width_here, shore_depth);
-        let surf_wave = pow(0.5 + 0.5 * sin(shore_depth * 4.5 - time() * 2.2 + shore_noise * 4.0), 2.5);
+        let contact = (1.0 - smoothstep(0.0, 0.45, contact_dist)) * 0.92;
+        let surf_zone = 1.0 - smoothstep(0.0, width_here, contact_dist);
+        let surf_wave = pow(0.5 + 0.5 * sin(contact_dist * 4.5 - time() * 2.2 + shore_noise * 4.0), 2.5);
         let surf = surf_zone * (0.28 + 0.62 * surf_wave);
         cover = max(cover, max(contact, surf) * min(amount, 1.2));
     }
@@ -1125,10 +1186,12 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                 }
             }
             // Soft shoreline contact feathering over the first few centimetres
-            // so water meets beaches, rocks, banks and dry Flow cells cleanly.
+            // so water meets beaches, rocks, banks and dry Flow cells cleanly,
+            // while keeping crisp contact foam visible right at object waterlines.
             var edge_fade = 1.0;
             if has_behind {
                 edge_fade = smoothstep(0.0, 0.06, shore_depth);
+                edge_fade = max(edge_fade, foam * smoothstep(0.0, 0.015, shore_depth));
             }
             if mode() == FLOW {
                 edge_fade = min(edge_fade, smoothstep(DRY, 0.06, depth_here));

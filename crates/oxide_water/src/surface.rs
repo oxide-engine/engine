@@ -316,19 +316,50 @@ pub(crate) fn main_camera<'a>(cameras: impl Iterator<Item = (&'a Camera, &'a Glo
     best.map(|(_, at)| at)
 }
 
-/// Something that changes what lies under the water: a body or a collider
-/// came, went or changed (a level opened, a rock moved in the editor).
+/// Static meshes without physics colliders that can still emerge through the
+/// water (props, rocks, piers, Facet cliffs) and deserve shoreline foam.
+type StaticMeshFilter = (
+    With<Mesh3d>,
+    Without<oxide_physics::Collider>,
+    Without<oxide_physics::Forces>,
+    Without<crate::buoyancy::Buoyancy>,
+    Without<WaterBody>,
+    Without<OceanPatch>,
+    Without<BodyMesh>,
+    Without<crate::flow::DomainMesh>,
+    Without<oxide_render::settings::RenderInternal>,
+    Without<oxide_render::patina::surface_cache::PatinaInternal>,
+);
+
+/// Something that changes what lies under the water: a body, a static collider,
+/// or a static mesh came, went, or moved (a level opened, a rock moved in the editor).
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct WorldChanged<'w, 's> {
     bodies: Query<'w, 's, (), Added<WaterBody>>,
     gone_bodies: RemovedComponents<'w, 's, WaterBody>,
-    colliders: Query<'w, 's, (), (With<oxide_physics::Collider>, Or<(Added<oxide_physics::Collider>, Changed<oxide_physics::Collider>)>)>,
+    colliders: Query<
+        'w,
+        's,
+        (),
+        (
+            With<oxide_physics::Collider>,
+            Without<oxide_physics::Forces>,
+            Or<(Added<oxide_physics::Collider>, Changed<oxide_physics::Collider>, Changed<GlobalTransform>)>,
+        ),
+    >,
     gone_colliders: RemovedComponents<'w, 's, oxide_physics::Collider>,
+    static_meshes: Query<'w, 's, (), (StaticMeshFilter, Or<(Added<Mesh3d>, Changed<GlobalTransform>, Changed<Aabb>)>)>,
+    gone_meshes: RemovedComponents<'w, 's, Mesh3d>,
 }
 
 impl WorldChanged<'_, '_> {
     pub(crate) fn any(mut self) -> bool {
-        !self.bodies.is_empty() || !self.colliders.is_empty() || self.gone_bodies.read().count() > 0 || self.gone_colliders.read().count() > 0
+        !self.bodies.is_empty()
+            || !self.colliders.is_empty()
+            || !self.static_meshes.is_empty()
+            || self.gone_bodies.read().count() > 0
+            || self.gone_colliders.read().count() > 0
+            || self.gone_meshes.read().count() > 0
     }
 }
 
@@ -339,6 +370,7 @@ fn update_shore(
     oceans: Query<(&WaterBody, &GlobalTransform)>,
     changed: Query<(), Or<(Changed<oxide_render::zones::Zone>, Changed<oxide_render::zones::ZoneSphere>, Changed<oxide_render::zones::ZoneRegion>)>>,
     world_changed: WorldChanged,
+    static_meshes: Query<(&Aabb, &GlobalTransform, Option<&InheritedVisibility>), StaticMeshFilter>,
     mut stale: Local<bool>,
     zones: Zones,
     physics: PhysicsQuery,
@@ -382,16 +414,36 @@ fn update_shore(
             }
         }
     }
+    // Static meshes without physics colliders: rasterize their oriented world
+    // bounds where they intersect the waterline so they also produce shoreline
+    // wave damping and contact foam.
+    let mut obstacle = vec![false; n * n];
+    for (aabb, transform, vis) in &static_meshes {
+        if vis.is_some_and(|v| !v.get()) {
+            continue;
+        }
+        rasterize_static_aabb(aabb, transform, origin, cell, n, level, &mut depth, &mut obstacle);
+    }
+    // Horizontal distance (metres) to the nearest emerging shore, cliff, rock,
+    // or static mesh (channel B): works around vertical walls in deep water
+    // where vertical bed depth drops off too steeply to stay below `shore_foam`.
+    let mut obstacle_dist = vec![MAX_SHORE_DEPTH; n * n];
+    for i in 0..n * n {
+        if obstacle[i] || depth[i] <= 0.35 {
+            obstacle_dist[i] = 0.0;
+        }
+    }
+    compute_distance_field(&mut obstacle_dist, n, cell);
     // Smooth the bed depth slightly (two separable [1, 2, 1] passes, ~4 m
     // radius) so vertical underwater drop-offs ramp wave amplitude smoothly
     // instead of creating a razor-sharp seam; a linear beach slope is
     // unchanged by a symmetric blur.
     blur_grid(&mut depth, n);
     blur_grid(&mut depth, n);
-    // The texture: r scale, g depth (half floats).
+    // The texture: r scale, g depth, b obstacle distance (half floats).
     let mut bytes = Vec::with_capacity(n * n * 8);
     for i in 0..n * n {
-        for v in [scale[i], depth[i], 0.0, 0.0] {
+        for v in [scale[i], depth[i], obstacle_dist[i], 0.0] {
             bytes.extend_from_slice(&half_bits(v).to_le_bytes());
         }
     }
@@ -414,6 +466,149 @@ fn update_shore(
     shore.scale = scale;
     shore.depth = depth;
     shore.dirty = false;
+}
+
+/// Rasterizes a static mesh's oriented bounding box where it intersects the
+/// waterline slab `[level - 1.5, level + 0.6]` into `depth` and `obstacle`.
+fn rasterize_static_aabb(
+    aabb: &Aabb,
+    transform: &GlobalTransform,
+    origin: Vec2,
+    cell: f32,
+    n: usize,
+    level: f32,
+    depth: &mut [f32],
+    obstacle: &mut [bool],
+) {
+    let center = Vec3::from(aabb.center);
+    let half = Vec3::from(aabb.half_extents);
+    if !half.is_finite() || half.max_element() <= 1e-4 {
+        return;
+    }
+    let affine = transform.affine();
+    let mut world_min = Vec3::splat(f32::INFINITY);
+    let mut world_max = Vec3::splat(f32::NEG_INFINITY);
+    for sx in [-1.0, 1.0] {
+        for sy in [-1.0, 1.0] {
+            for sz in [-1.0, 1.0] {
+                let p = affine.transform_point3(center + Vec3::new(sx * half.x, sy * half.y, sz * half.z));
+                world_min = world_min.min(p);
+                world_max = world_max.max(p);
+            }
+        }
+    }
+    let slab_lo = level - 1.5;
+    let slab_hi = level + 0.6;
+    if world_max.z < slab_lo || world_min.z > slab_hi {
+        return;
+    }
+    let max_xy = origin + Vec2::splat(n as f32 * cell);
+    if world_max.x < origin.x || world_min.x > max_xy.x || world_max.y < origin.y || world_min.y > max_xy.y {
+        return;
+    }
+    let inv = affine.inverse();
+    if !inv.matrix3.x_axis.is_finite() || !inv.matrix3.y_axis.is_finite() || !inv.matrix3.z_axis.is_finite() {
+        return;
+    }
+    let min_l = center - half;
+    let max_l = center + half;
+    let x0 = ((world_min.x - origin.x) / cell).floor().clamp(0.0, (n - 1) as f32) as usize;
+    let x1 = ((world_max.x - origin.x) / cell).floor().clamp(0.0, (n - 1) as f32) as usize;
+    let y0 = ((world_min.y - origin.y) / cell).floor().clamp(0.0, (n - 1) as f32) as usize;
+    let y1 = ((world_max.y - origin.y) / cell).floor().clamp(0.0, (n - 1) as f32) as usize;
+    let ray_len = slab_hi - slab_lo;
+    for y in y0..=y1 {
+        let wy = origin.y + (y as f32 + 0.5) * cell;
+        for x in x0..=x1 {
+            let wx = origin.x + (x as f32 + 0.5) * cell;
+            // Test the vertical segment from `slab_hi` down to `slab_lo` against the local AABB.
+            let p0 = inv.transform_point3(Vec3::new(wx, wy, slab_hi));
+            let p1 = inv.transform_point3(Vec3::new(wx, wy, slab_lo));
+            let dir = p1 - p0;
+            let mut t_min = 0.0f32;
+            let mut t_max = 1.0f32;
+            let mut hit = true;
+            for axis in 0..3 {
+                let d = dir[axis];
+                if d.abs() < 1e-6 {
+                    if p0[axis] < min_l[axis] || p0[axis] > max_l[axis] {
+                        hit = false;
+                        break;
+                    }
+                } else {
+                    let inv_d = 1.0 / d;
+                    let mut t0 = (min_l[axis] - p0[axis]) * inv_d;
+                    let mut t1 = (max_l[axis] - p0[axis]) * inv_d;
+                    if t0 > t1 {
+                        std::mem::swap(&mut t0, &mut t1);
+                    }
+                    t_min = t_min.max(t0);
+                    t_max = t_max.min(t1);
+                    if t_min > t_max {
+                        hit = false;
+                        break;
+                    }
+                }
+            }
+            if hit {
+                let i = y * n + x;
+                obstacle[i] = true;
+                let hit_z = slab_hi - t_min * ray_len;
+                depth[i] = depth[i].min((level - hit_z).clamp(-10.0, MAX_SHORE_DEPTH));
+            }
+        }
+    }
+}
+
+/// Two-pass 8-connected Chamfer distance transform over an `n × n` grid (metres).
+/// Seeds are cells with value `0.0`; distances are offset by half a cell so the
+/// outer edge of an obstacle smoothly reads `0.0`.
+fn compute_distance_field(dist: &mut [f32], n: usize, cell: f32) {
+    let diag = cell * std::f32::consts::SQRT_2;
+    for y in 0..n {
+        let row = y * n;
+        for x in 0..n {
+            let mut v = dist[row + x];
+            if x > 0 {
+                v = v.min(dist[row + x - 1] + cell);
+            }
+            if y > 0 {
+                let prev = (y - 1) * n;
+                v = v.min(dist[prev + x] + cell);
+                if x > 0 {
+                    v = v.min(dist[prev + x - 1] + diag);
+                }
+                if x + 1 < n {
+                    v = v.min(dist[prev + x + 1] + diag);
+                }
+            }
+            dist[row + x] = v;
+        }
+    }
+    for y in (0..n).rev() {
+        let row = y * n;
+        for x in (0..n).rev() {
+            let mut v = dist[row + x];
+            if x + 1 < n {
+                v = v.min(dist[row + x + 1] + cell);
+            }
+            if y + 1 < n {
+                let next = (y + 1) * n;
+                v = v.min(dist[next + x] + cell);
+                if x > 0 {
+                    v = v.min(dist[next + x - 1] + diag);
+                }
+                if x + 1 < n {
+                    v = v.min(dist[next + x + 1] + diag);
+                }
+            }
+            dist[row + x] = v;
+        }
+    }
+    let half = cell * 0.5;
+    for v in dist.iter_mut() {
+        *v = (*v - half).clamp(0.0, MAX_SHORE_DEPTH);
+    }
 }
 
 /// One separable `[1, 2, 1] / 4` smoothing pass over an `n × n` grid.
@@ -831,6 +1026,35 @@ mod tests {
         let shore = Shore { origin: Vec2::ZERO, scale: vec![0.5; n * n], depth: vec![12.0; n * n], image: None, ..default() };
         assert_eq!(shore.at(Vec2::splat(100.0)), (0.5, Some(12.0)));
         assert_eq!(shore.at(Vec2::splat(-100.0)), (1.0, None));
+    }
+
+    #[test]
+    fn static_mesh_without_collider_populates_obstacle_distance_field() {
+        let n = 32;
+        let cell = 2.0;
+        let origin = Vec2::splat(-32.0);
+        let mut depth = vec![MAX_SHORE_DEPTH; n * n];
+        let mut obstacle = vec![false; n * n];
+        // A vertical static cube piercing the water at the origin (no physics collider).
+        let aabb = Aabb::from_min_max(Vec3::splat(-2.0), Vec3::splat(2.0));
+        let transform = GlobalTransform::from_translation(Vec3::new(0.0, 0.0, 0.5));
+        rasterize_static_aabb(&aabb, &transform, origin, cell, n, 0.0, &mut depth, &mut obstacle);
+        let mut dist = vec![MAX_SHORE_DEPTH; n * n];
+        for i in 0..n * n {
+            if obstacle[i] || depth[i] <= 0.35 {
+                dist[i] = 0.0;
+            }
+        }
+        compute_distance_field(&mut dist, n, cell);
+        // Inside the cube: obstacle marked and distance = 0.
+        let center = 16 * n + 16;
+        assert!(obstacle[center]);
+        assert_eq!(dist[center], 0.0);
+        // Immediately outside the vertical cube: distance is small (~1 m), far away it grows.
+        let beside = 16 * n + 17;
+        let far = 16 * n + 26;
+        assert!(dist[beside] <= 1.5, "beside distance {}", dist[beside]);
+        assert!(dist[far] > 10.0, "far distance {}", dist[far]);
     }
 
     #[test]
