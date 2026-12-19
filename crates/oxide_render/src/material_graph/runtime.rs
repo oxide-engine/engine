@@ -1037,6 +1037,9 @@ impl Resolver<'_> {
                         unlit,
                         double_sided: settings.two_sided,
                         cull_mode: if settings.two_sided { None } else { Some(Face::Back) },
+                        ior: settings.ior.clamp(1.0, 3.0),
+                        thickness: settings.thickness.max(0.0),
+                        specular_transmission: if compiled.uses_transmission { 1.0 } else { 0.0 },
                         ..default()
                     },
                     extension: GraphShader {

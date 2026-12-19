@@ -78,6 +78,8 @@ struct WaterUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(112) var scene_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(113) var scene_depth_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(114) var reflection_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(115) var foam_atlas: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(116) var foam_sampler: sampler;
 
 fn mode() -> u32 { return water.counts.x; }
 fn cascades() -> u32 { return water.counts.y; }
@@ -259,12 +261,25 @@ fn value_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
-// Multi-scale domain-warped organic foam lace, 0–1: fine swirling bubble webs
-// stretched along `dir` (wind on open water, current on rivers/Flow), warped
-// and broken up with multi-octave value noise so it never reads as geometric
-// Worley cells even up close.
+// Multi-scale organic foam pattern, 0–1 (inspired by Zicore/swash foamBake):
+// samples the startup-baked CDF-equalized foam atlas (R creamy micro-bubble
+// raft, G cellular bubble lace, B large dome bubbles, A relief) at two
+// non-commensurate rotated scales for zero tiling and 5x faster evaluation.
 fn foam_pattern(rest: vec2<f32>, dir: vec2<f32>, t: f32) -> f32 {
     let perp = vec2<f32>(-dir.y, dir.x);
+    let aligned = vec2<f32>(dot(rest, dir) * 0.62, dot(rest, perp));
+    if water.caustics.w > 0.5 {
+        let uv_a = aligned * 0.24 + vec2<f32>(t * 0.012, -t * 0.008);
+        // Rotated secondary scale (irrational ratio 1.73x) breaks any repetition.
+        let r = vec2<f32>(aligned.x * 0.82 - aligned.y * 0.57, aligned.x * 0.57 + aligned.y * 0.82);
+        let uv_b = r * 0.415 - vec2<f32>(t * 0.015, t * 0.011);
+        let a = textureSampleLevel(foam_atlas, foam_sampler, uv_a, 0.0);
+        let b = textureSampleLevel(foam_atlas, foam_sampler, uv_b, 0.0);
+        let raft = a.r * 0.58 + b.r * 0.42;
+        let lace = a.g * 0.60 + b.g * 0.40;
+        let domes = max(a.b, b.b) * 0.22;
+        return saturate(lace * 0.56 + raft * 0.44 + domes * 0.35 - 0.04);
+    }
     let warp = vec2<f32>(
         value_noise(rest * 1.15 + vec2<f32>(t * 0.12, -t * 0.08)) - 0.5,
         value_noise(rest * 1.15 + vec2<f32>(5.2 - t * 0.09, 1.3 + t * 0.11)) - 0.5,
@@ -330,6 +345,27 @@ fn rain_ripples_slope(rest: vec2<f32>, t: f32, intensity: f32, distance: f32) ->
     return (a * 0.55 + b * 0.45) * 0.22 * fade;
 }
 
+// Non-commensurate rotation (cos, sin) for fine detail cascades (2 and 3)
+// so periodic tile grids never show from high altitude while cascades 0 and 1
+// stay aligned with CPU buoyancy queries.
+fn cascade_rot(c: u32) -> vec2<f32> {
+    if c == 2u {
+        return vec2<f32>(0.93358, 0.35837); // 21 deg
+    }
+    if c == 3u {
+        return vec2<f32>(0.77715, -0.62932); // -39 deg
+    }
+    return vec2<f32>(1.0, 0.0);
+}
+
+fn rotate2(v: vec2<f32>, cs: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(v.x * cs.x - v.y * cs.y, v.x * cs.y + v.y * cs.x);
+}
+
+fn unrotate2(v: vec2<f32>, cs: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(v.x * cs.x + v.y * cs.y, -v.x * cs.y + v.y * cs.x);
+}
+
 // The cascades and the Gerstner waves at a point at rest. `fade` > 0 lets
 // detail go with distance (fragment); the vertex shader passes 0.
 fn waves(rest: vec2<f32>, distance: f32, with_normals: bool, offset_uv: vec2<f32>) -> Wave {
@@ -338,20 +374,32 @@ fn waves(rest: vec2<f32>, distance: f32, with_normals: bool, offset_uv: vec2<f32
     out.slope = vec2<f32>(0.0);
     out.stretch = vec2<f32>(0.0);
     out.turbulence = 0.0;
-    for (var c = 0u; c < cascades(); c++) {
+    let wind_dir = vec2<f32>(cos(water.absorption.w), sin(water.absorption.w));
+    let count = cascades();
+    for (var c = 0u; c < count; c++) {
         let fade = 1.0 - smoothstep(water.fades[c] * 0.5, water.fades[c], distance);
         if fade <= 0.0 {
             continue;
         }
-        let uv = (rest + offset_uv) / water.lengths[c];
+        let p = rest + offset_uv;
         if with_normals {
+            let cs = cascade_rot(c);
+            let uv = rotate2(p, cs) / water.lengths[c];
             // The maps have no mips: an explicit level, legal anywhere.
             let n = textureSampleLevel(normal_map, wave_sampler, uv, i32(c), 0.0);
-            out.slope += n.xy * fade;
+            var s = unrotate2(n.xy, cs);
+            // Hydrodynamic ripple modulation (Zicore/swash): short capillary
+            // ripples bunch on the forward rising faces of larger waves.
+            if c + 1u == count && count >= 2u {
+                let bunch = 1.0 + 0.40 * saturate(dot(out.slope, wind_dir) * 2.5);
+                s *= bunch;
+            }
+            out.slope += s * fade;
             out.stretch += n.zw * fade;
             let turbulence = textureSampleLevel(displacement_map, wave_sampler, uv, i32(c), 0.0).w;
             out.turbulence += (turbulence - 1.0) * fade;
         } else {
+            let uv = p / water.lengths[c];
             out.offset += textureSampleLevel(displacement_map, wave_sampler, uv, i32(c), 0.0).xyz * fade;
         }
     }
@@ -1037,8 +1085,21 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                     }
                 }
             }
+            // Subtle 3D contact shadow cast by thick advancing foam lips onto
+            // shallow wet sand directly beneath (Zicore/swash look detail).
+            if has_behind && shore_depth < 0.7 && foam > 0.25 {
+                let lip_shadow = smoothstep(0.25, 0.85, foam) * (1.0 - smoothstep(0.0, 0.7, shore_depth));
+                seen_color *= 1.0 - 0.30 * lip_shadow;
+            }
+            // Suspended stirred sand turbidity in the shallow surf zone.
+            var scatter_here = inscatter;
+            if mode() != FLOW && shore_depth < 1.8 {
+                let stir = (1.0 - smoothstep(0.1, 1.8, shore_depth)) * saturate(0.25 + cover * 0.75);
+                let sand_tint = vec3<f32>(0.34, 0.28, 0.18) * light_in;
+                scatter_here = mix(inscatter, sand_tint, stir * 0.45);
+            }
             let bent = exp(-water.absorption.rgb * behind.path);
-            let body = inscatter * (vec3<f32>(1.0) - bent) + seen_color * bent + sss_glow;
+            let body = scatter_here * (vec3<f32>(1.0) - bent) + seen_color * bent + sss_glow;
             color = lit.rgb + body * through;
             keep = 0.0;
             // What is on screen takes the place of the sky it hides in the

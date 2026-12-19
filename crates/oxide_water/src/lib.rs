@@ -26,7 +26,7 @@ use bevy::prelude::*;
 
 pub use body::{GerstnerWave, LevelWind, WaterBody, WaterExclusion, WaterLook, WaterShape, Waves, WaveQuality, WindSource};
 pub use buoyancy::{Buoyancy, BuoyancyHull, BuoyancyMode, Pontoon};
-pub use camera::CameraWater;
+pub use camera::{CameraWater, SurfAudio};
 pub use flow::{FlowDomain, FlowEdge, FlowMode, FlowModifier, FlowModifierKind};
 pub use methods::register_methods;
 pub use query::{WaterHit, WaterQuery};
@@ -82,9 +82,11 @@ impl Plugin for OxideWaterPlugin {
             .register_type::<Buoyancy>()
             .register_type::<FlowDomain>()
             .register_type::<FlowModifier>()
+            .register_type::<SurfAudio>()
             .init_resource::<WaterClock>()
             .init_resource::<LevelWind>()
             .init_resource::<WaterContent>()
+            .init_resource::<SurfAudio>()
             .init_resource::<wakes::Wakes>()
             .init_resource::<wakes::WakeInputs>()
             .init_resource::<spray::Bows>()

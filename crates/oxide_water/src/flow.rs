@@ -928,7 +928,7 @@ fn draw_domains(
             let bed = images.add(water::GpuFlow::bed_image(w as u32, h as u32, &shown.bed));
             let state = images.add(state_image(&shown));
             let foam = images.add(foam_image(&shown));
-            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone() };
+            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone(), scene: scene.image.clone(), scene_depth: scene.depth.clone(), reflection: scene.reflection.clone(), foam_atlas: None };
             let material = materials.add(WaterMaterial { base: base_material(), extension });
             let quads = (w.max(h) as u32).clamp(8, 256);
             let mesh = meshes.add(water::grid_mesh(quads));

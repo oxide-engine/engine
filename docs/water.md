@@ -462,6 +462,7 @@ with a paid one (Crest 5, Crest for URP/HDRP, Fluid Flux, KWS).
 | Celeris (WGSL) | MIT, origin to confirm | Wet and dry fronts, well-balanced fluxes |
 | [Arnklit/Waterways](https://github.com/Arnklit/Waterways) | MIT | River authoring from a spline |
 | [sayhisam1/bevy-aqua](https://github.com/sayhisam1/bevy-aqua) | Apache-2.0 | A Bevy 0.19 reference to read, not a dependency |
+| [Zicore/swash](https://github.com/Zicore/swash) | MIT | Startup-baked CDF foam atlas, breaking surf / swash tip / rock slam detection, foam lip contact shadow, hydrodynamic ripple modulation, surf audio sensing |
 
 Papers: Tessendorf 2001 (FFT waves); Horvath 2015 (spectra); Chentanez and Müller 2010
 (heightfield water with details); Kerner, "Water interaction model for boats in video

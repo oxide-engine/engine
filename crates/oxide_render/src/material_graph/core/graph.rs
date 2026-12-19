@@ -100,6 +100,11 @@ pub struct MaterialSettings {
     /// longer than this, in metres of the mesh, so the height has vertices to
     /// move. 0 keeps the mesh as it is.
     pub tessellation_edge: f32,
+    /// Index of refraction (1.0 air, 1.33 water, 1.5 glass, 2.42 diamond), used
+    /// by specular transmission (glass, lenses) and dielectric Fresnel.
+    pub ior: f32,
+    /// Optical thickness (metres) for refracting glass and lenses.
+    pub thickness: f32,
 }
 
 impl MaterialSettings {
@@ -121,6 +126,8 @@ impl Default for MaterialSettings {
             displacement_magnitude: 0.1,
             displacement_center: 0.5,
             tessellation_edge: 0.05,
+            ior: 1.5,
+            thickness: 0.15,
         }
     }
 }

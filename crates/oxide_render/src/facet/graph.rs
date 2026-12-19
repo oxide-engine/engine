@@ -367,7 +367,7 @@ fn graph_fragment(in: MaterialVertexOutput) -> GBuffer {
 /// The graph can be drawn in Facet: opaque or Masked, with or without World
 /// Position Offset.
 pub fn compatible(compiled: &Compiled) -> bool {
-    matches!(compiled.settings.blend, BlendMode::Opaque | BlendMode::Masked)
+    matches!(compiled.settings.blend, BlendMode::Opaque | BlendMode::Masked) && !compiled.uses_transmission
 }
 
 /// The graph is Masked (the mask is evaluated in the raster).

@@ -137,6 +137,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.metallic = saturate(surface.metallic);
     pbr_input.material.perceptual_roughness = clamp(surface.roughness, 0.045, 1.0);
     pbr_input.material.reflectance = vec3<f32>(saturate(surface.specular));
+    pbr_input.material.ior = clamp(surface.ior, 1.0, 3.0);
+    pbr_input.material.specular_transmission = saturate(surface.transmission);
     pbr_input.material.emissive = vec4<f32>(surface.emissive, pbr_input.material.emissive.a);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * saturate(surface.ambient_occlusion);
     pbr_input.N = surface.normal;

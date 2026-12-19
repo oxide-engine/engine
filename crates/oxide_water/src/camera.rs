@@ -12,6 +12,22 @@ use crate::query::WaterQuery;
 /// Seconds the sheet of water takes to run off the lens.
 pub const SHEET_SECONDS: f32 = 3.5;
 
+/// Live surf and water acoustic energy around the active camera (inspired by
+/// `Zicore/swash` `surfsense`), published every frame for procedural or
+/// layered audio in `oxide_audio` and Tarsia scripts.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Reflect)]
+#[reflect(Resource, Default)]
+pub struct SurfAudio {
+    /// 0–1 intensity of nearshore breaking surf / swash near the listener.
+    pub surf: f32,
+    /// 0–1 intensity of flowing rapids / river current near the listener.
+    pub flow: f32,
+    /// 0–1 listener submersion (muffles above-water audio, raises underwater bed).
+    pub submersion: f32,
+    /// Horizontal distance to the nearest shoreline/shallow water (m), 0 if on shore.
+    pub shore_distance: f32,
+}
+
 /// The water around a camera, written every frame. Gameplay and zones read
 /// it (muffle the audio, change the grading).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Reflect)]
@@ -51,14 +67,31 @@ pub(crate) fn update_cameras(
     water: WaterQuery,
     bodies: Query<&WaterBody>,
     domains: Query<&FlowDomain>,
+    mut surf_audio: Option<ResMut<SurfAudio>>,
     time: Res<Time<Real>>,
 ) {
     let dt = time.delta_secs();
+    let mut best_surf = SurfAudio::default();
+    let mut have_audio = false;
     for (entity, transform, state, underwater, lens, editor) in &mut cameras {
         let at = transform.translation();
         let hit = if water.is_empty() { None } else { water.at(at) };
         let depth = hit.map_or(f32::NEG_INFINITY, |hit| hit.sample.height - at.z);
         let submersion = ((depth + LENS) / (2.0 * LENS)).clamp(0.0, 1.0);
+        if !have_audio && let Some(hit) = hit {
+            let speed = hit.sample.velocity.length();
+            let water_depth = hit.sample.depth.unwrap_or(24.0);
+            let near_shore = (1.0 - (water_depth / 4.0).clamp(0.0, 1.0)).max(0.0);
+            let steep = (1.0 - hit.sample.normal.z.clamp(0.0, 1.0)).sqrt();
+            let height_atten = (1.0 - (at.z - hit.sample.height).abs() / 35.0).clamp(0.0, 1.0);
+            best_surf = SurfAudio {
+                surf: ((near_shore * 0.65 + steep * 0.85) * height_atten).clamp(0.0, 1.0),
+                flow: ((speed / 4.0) * height_atten).clamp(0.0, 1.0),
+                submersion: if depth.is_finite() { submersion } else { 0.0 },
+                shore_distance: water_depth.max(0.0),
+            };
+            have_audio = true;
+        }
         let mut next = state.as_deref().copied().unwrap_or_default();
         next.submersion = if depth.is_finite() { submersion } else { 0.0 };
         next.depth = if depth.is_finite() { depth } else { 0.0 };
@@ -113,6 +146,13 @@ pub(crate) fn update_cameras(
             }
             None => {}
         }
+    }
+    if let Some(audio) = surf_audio.as_deref_mut() {
+        let alpha = (dt * 6.0).clamp(0.0, 1.0);
+        audio.surf += (best_surf.surf - audio.surf) * alpha;
+        audio.flow += (best_surf.flow - audio.flow) * alpha;
+        audio.submersion = best_surf.submersion;
+        audio.shore_distance = best_surf.shore_distance;
     }
 }
 
