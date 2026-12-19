@@ -413,6 +413,7 @@ C and F keep their own use (comment, frame); Node Preview moved from P to Shift+
 - **Pins**: colored by type (green scalar, light blue `Vector 2`, yellow `Vector 3`, orange `Vector 4`, pink color, red bool, purple texture, gray sampler). They are filled when connected. Next to an unconnected input you can read the value it has.
 - **Errors**: nodes with an error have a red border and a ✕. The message is in the node's Details and in the Problems list, where a click takes you to the node.
 - **Material preview**: sphere, cube, plane or cylinder. Drag to orbit, the wheel moves closer, Reset View goes back to the starting view. Lit and Unlit belong to the preview and are independent of the viewport view. In Unlit the pixels are exactly the colors of the material. The game renders it in a separate studio (two lights, a gradient sky, a checkerboard backdrop for transparency), so it shows the real shader. Without a connected game there is no preview.
+- **Shader cost**: under the preview, the estimated cost of the pixel shader the game compiled (instructions plus texture samples × 8, with the colour of the Shader Complexity scale): an estimate to compare materials, see [shader-complexity.md](shader-complexity.md).
 - **Colors**: Color, Constant 3, Constant 4 and Color Parameter show the color in a large swatch on the node. A click (on the node, in the details or in an instance) opens the color picker. While you drag, the node, the preview and the scene follow in real time without recompiling the shader, with a single undo step per gesture.
   - Graph values are **linear**, 0–1. The swatch is the same color on screen (sRGB), that is, what you see on the object without light.
   - Above 1 a color is a light: this is needed for Emissive. The swatch shows it as it is on screen, with how much brighter than white it is next to it (×4). The picker has Intensity. Base Color stops at 1.
@@ -475,7 +476,7 @@ oxide material check Content/materials/metal.oxmat --json
 | Command | What it does |
 |---|---|
 | `oxide material new <file>` | an empty `.oxmat` or `.oxmatfn`; an `.oxmatinst` with `--parent <path>` |
-| `oxide material check <file> [--json]` | validates and compiles: errors per node, parameters, textures, shader hash; exits with 1 if there are errors |
+| `oxide material check <file> [--json]` | validates and compiles: errors per node, parameters, textures, shader hash, estimated cost of the pixel shader ([shader-complexity.md](shader-complexity.md)); exits with 1 if there are errors |
 | `oxide material wesl <file> [--body]` | prints the generated shader |
 | `oxide material nodes [--json\|--markdown]` | the node library |
 | `oxide material examples <Content> [--force]` | writes the examples |

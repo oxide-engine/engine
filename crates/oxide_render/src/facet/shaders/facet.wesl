@@ -79,7 +79,9 @@ struct AlphaMaterial {
     /// Raster group of the Masked graph materials (`bins.wesl`), 0 = none:
     /// the clusters of the group are drawn by the pipeline of their graph.
     raster_bin: u32,
-    _pad1: u32,
+    /// The estimated cost of the material (fraction of the Shader Complexity
+    /// scale), for `MODE_SHADER_COMPLEXITY`.
+    complexity: f32,
     _pad2: u32,
 }
 
@@ -482,6 +484,7 @@ const MODE_OVERDRAW: u32 = 8u;
 const MODE_OCCLUSION_PASS: u32 = 9u;
 const MODE_PAGES: u32 = 10u;
 const MODE_WIREFRAME: u32 = 11u;
+const MODE_SHADER_COMPLEXITY: u32 = 12u;
 
 struct ResolveOutput {
     @location(0) color: vec4<f32>,
@@ -605,6 +608,19 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         color = ramp(f32(writes) / 12.0);
     } else if mode == MODE_WIREFRAME {
         color = wireframe_color(in.position.xy, item, packed);
+    } else if mode == MODE_SHADER_COMPLEXITY {
+        // The cost of the material in red, as the Shader Complexity view's
+        // materials write it into the target (`shader_complexity.wesl`).
+        // Green: how much the triangle faces the camera, the hint of shape the
+        // view's other materials also write.
+        let instance = instances[item.x];
+        let grid = meshes[instance.mesh].grid;
+        let tri = triangle_indices(page, c, triangle);
+        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_time());
+        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_time());
+        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_time());
+        let facing = abs(dot(normalize(cross(p1 - p0, p2 - p0)), normalize(view.world_position - p0)));
+        color = vec3(alpha_materials[instance._pad0].complexity, 0.45 + 0.55 * facing, 0.0);
     } else {
         // Provisional shading until there is the material: normal
         // interpolated with the barycentrics of the pixel's point on the triangle.

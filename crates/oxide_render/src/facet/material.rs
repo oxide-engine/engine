@@ -89,7 +89,10 @@ pub(crate) struct GpuAlphaMaterial {
     /// Raster group of the Masked graphs (1 + index in
     /// [`FacetMaterials::bins`]), 0 = common raster.
     raster_bin: u32,
-    _pad: [u32; 2],
+    /// The estimated cost of the material, as a fraction of the Shader
+    /// Complexity scale (`crate::shader_complexity`).
+    complexity: f32,
+    _pad: u32,
 }
 
 /// Raster groups per frame (`MAX_BINS` in `bins.wesl`), the first is not used.
@@ -103,6 +106,8 @@ pub(crate) struct ExtractedMaterial {
     textures: [Option<AssetId<Image>>; 5],
     /// Alpha mask threshold (`AlphaMode::Mask`).
     alpha_cutoff: Option<f32>,
+    /// The estimated cost (fraction of the Shader Complexity scale).
+    complexity: f32,
 }
 
 impl ExtractedMaterial {
@@ -146,6 +151,7 @@ impl ExtractedMaterial {
                 AlphaMode::Mask(cutoff) => Some(cutoff),
                 _ => Some(0.5),
             },
+            complexity: crate::shader_complexity::standard_material_cost(m).0.normalized(),
         }
     }
 
@@ -182,6 +188,8 @@ pub(crate) struct ExtractedGraphMaterial {
     displaced: bool,
     /// By how much the culling widens the cluster bounds, in meters.
     margin: f32,
+    /// The estimated cost (fraction of the Shader Complexity scale).
+    complexity: f32,
 }
 
 impl ExtractedGraphMaterial {
@@ -205,6 +213,7 @@ impl ExtractedGraphMaterial {
             own_raster: matches!(m.base.alpha_mode, AlphaMode::Mask(_)) || g.uses_wpo,
             displaced: g.uses_wpo,
             margin: if g.uses_wpo { g.facet_wpo_margin } else { 0.0 },
+            complexity: crate::shader_complexity::graph_material_cost(m).0.normalized(),
         })
     }
 }
@@ -560,6 +569,12 @@ pub(crate) fn prepare_material_bind_groups(
                 InstanceMaterial::Standard(id) => extracted.standard.get(id),
                 InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
             };
+            let complexity = match slot {
+                InstanceMaterial::Standard(id) => extracted.standard.get(id).map(|m| m.complexity),
+                InstanceMaterial::Graph(id) => extracted.graph.get(id).map(|m| m.complexity),
+                InstanceMaterial::Fallback => None,
+            }
+            .unwrap_or_else(|| crate::shader_complexity::standard_material_cost(&StandardMaterial::default()).0.normalized());
             let opaque = GpuAlphaMaterial {
                 uv_x: [1.0, 0.0],
                 uv_y: [0.0, 1.0],
@@ -568,7 +583,8 @@ pub(crate) fn prepare_material_bind_groups(
                 base_alpha: 1.0,
                 texture: NO_TEXTURE,
                 raster_bin,
-                _pad: [0; 2],
+                complexity,
+                _pad: 0,
             };
             let Some((m, cutoff)) = material.and_then(|m| Some((m, m.alpha_cutoff?))) else { return opaque };
             let texture = match m.textures[0].and_then(|id| Some((id, images.get(id)?))) {
@@ -594,7 +610,8 @@ pub(crate) fn prepare_material_bind_groups(
                 base_alpha: m.params.base_color[3],
                 texture,
                 raster_bin,
-                _pad: [0; 2],
+                complexity,
+                _pad: 0,
             }
         })
         .collect();
