@@ -6,7 +6,7 @@
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Calm Bay",
         "bevy_transform::components::transform::Transform": (
-          translation: (48.0, -10.0, 0.0),
+          translation: (52.0, -28.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
@@ -20,7 +20,7 @@
           ],
         ),
         "oxide_zones::ZoneSphere": (
-          radius: 35.0,
+          radius: 16.0,
           falloff: (
             center: 1.0,
             edge: 0.0,
@@ -131,6 +131,8 @@
           strength: 1.0,
           drag: 1.2,
           angular_drag: 1.0,
+          mode: Hull,
+          hull_drag: 0.6,
         ),
         "{{name}}::boat::Boat": (
           thrust: 6000.0,
@@ -482,14 +484,14 @@
           shape: Ocean,
           waves: (
             wind: FromWeather,
-            wind_speed: 9.0,
+            wind_speed: 11.0,
             wind_direction: 0.0,
             fetch: 300.0,
             spread: 0.3,
             swell_height: 0.6,
             swell_direction: 20.0,
             swell_length: 80.0,
-            choppiness: 0.8,
+            choppiness: 1.0,
             depth: 1000.0,
             scale: 1.0,
             response_time: 60.0,

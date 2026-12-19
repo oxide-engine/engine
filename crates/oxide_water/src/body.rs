@@ -287,6 +287,10 @@ struct Built {
     period: f32,
 }
 
+/// How fast the foam of a breaking crest goes, per second (the turbulence
+/// climbing back to the Jacobian): about two seconds of trail.
+pub const FOAM_RECOVERY: f32 = 0.5;
+
 /// How many modes the CPU query sums: the waves a boat feels.
 pub const CPU_MODES: usize = 192;
 
@@ -431,6 +435,9 @@ pub(crate) fn update_waves(
         for (i, cascade) in waves.cascades.iter().take(4).enumerate() {
             lengths[i] = cascade.length;
         }
+        // Water time since the last frame: nothing while the clock stands,
+        // and nothing when it wraps.
+        let delta = gpu.as_ref().map_or(0.0, |gpu| (clock.seconds() - gpu.time).clamp(0.0, 0.25));
         let next = GpuWaves {
             h0,
             displacement,
@@ -442,7 +449,8 @@ pub(crate) fn update_waves(
             depth: settings.depth,
             choppiness: waves.field.choppiness,
             scale: 1.0,
-            foam: [0.65, 2.5 * wave_numbers.foam.max(0.0), 0.97],
+            foam_recovery: FOAM_RECOVERY,
+            delta,
         };
         match gpu {
             Some(mut gpu) => *gpu = next,

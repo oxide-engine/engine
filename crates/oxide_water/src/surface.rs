@@ -27,6 +27,7 @@ use oxide_render::zones::Zones;
 use oxide_spline::Spline;
 
 use crate::body::{BodyWaves, WaterBody, WaterLook, WaterShape, lake_outline, shader_gerstner};
+use crate::wakes::Wakes;
 use crate::{WaterClock, WaterSystems};
 
 /// Quads per side of an ocean patch.
@@ -234,16 +235,37 @@ pub(crate) fn main_camera<'a>(cameras: impl Iterator<Item = (&'a Camera, &'a Glo
     best.map(|(_, at)| at)
 }
 
+/// Something that changes what lies under the water: a body or a collider
+/// came, went or changed (a level opened, a rock moved in the editor).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct WorldChanged<'w, 's> {
+    bodies: Query<'w, 's, (), Added<WaterBody>>,
+    gone_bodies: RemovedComponents<'w, 's, WaterBody>,
+    colliders: Query<'w, 's, (), (With<oxide_physics::Collider>, Or<(Added<oxide_physics::Collider>, Changed<oxide_physics::Collider>)>)>,
+    gone_colliders: RemovedComponents<'w, 's, oxide_physics::Collider>,
+}
+
+impl WorldChanged<'_, '_> {
+    pub(crate) fn any(mut self) -> bool {
+        !self.bodies.is_empty() || !self.colliders.is_empty() || self.gone_bodies.read().count() > 0 || self.gone_colliders.read().count() > 0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_shore(
     mut shore: ResMut<Shore>,
     cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
     oceans: Query<(&WaterBody, &GlobalTransform)>,
     changed: Query<(), Or<(Changed<oxide_render::zones::Zone>, Changed<oxide_render::zones::ZoneSphere>, Changed<oxide_render::zones::ZoneRegion>)>>,
+    world_changed: WorldChanged,
+    mut stale: Local<bool>,
     zones: Zones,
     physics: PhysicsQuery,
     mut images: ResMut<Assets<Image>>,
 ) {
+    // Colliders reach the physics at the end of the frame they appear in:
+    // the bed is measured again on the next one.
+    let measure_again = std::mem::replace(&mut *stale, world_changed.any());
     let Some(camera) = main_camera(cameras.iter()) else { return };
     let level = oceans.iter().find(|(body, _)| body.shape == WaterShape::Ocean).map(|(_, at)| at.translation().z);
     let has_water = !oceans.is_empty();
@@ -254,7 +276,7 @@ fn update_shore(
     let cell = Shore::cell();
     let center = shore.origin + Vec2::splat(SHORE_SIZE * 0.5);
     let moved = shore.scale.is_empty() || camera.truncate().distance(center) > SHORE_SIZE * 0.2 || (shore.level - level).abs() > 0.01;
-    if !moved && !shore.dirty && changed.is_empty() {
+    if !moved && !shore.dirty && changed.is_empty() && !measure_again {
         return;
     }
     // Snapped to the cells, so samples do not swim as the camera moves.
@@ -262,7 +284,8 @@ fn update_shore(
     let n = SHORE_SAMPLES;
     let mut scale = vec![1.0f32; n * n];
     let mut depth = vec![1000.0f32; n * n];
-    let filter = QueryFilter::default().without_sensors();
+    // The bed and the shore, not what floats on the water.
+    let filter = QueryFilter::default().without_sensors().without_dynamic();
     let top = level + 300.0;
     for y in 0..n {
         for x in 0..n {
@@ -366,10 +389,19 @@ pub fn body_uniform(body: &WaterBody, waves: &BodyWaves, clock: &WaterClock, sho
         u.fades[i] = water::cascade_fade(cascade.length, cascade.size as u32);
     }
     look_uniform(&mut u, &body.look);
+    waves_uniform(&mut u, waves);
     u.set_gerstner(&shader_gerstner(&body.waves.gerstner));
     u.shore_area = shore.area();
     u.set_lods(&ocean_ranges(LOD_BASE, LODS));
     u
+}
+
+/// The wind and the height of a body's waves, for the foam streaks and the
+/// light through the crests.
+pub fn waves_uniform(u: &mut WaterUniform, waves: &BodyWaves) {
+    let wind = waves.built.as_ref().map_or(0.0, |settings| settings.wind_direction.to_radians());
+    u.absorption.w = wind;
+    u.flow.w = waves.height.max(0.0);
 }
 
 pub fn look_uniform(u: &mut WaterUniform, look: &WaterLook) {
@@ -388,6 +420,7 @@ fn draw_oceans(
     cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
     clock: Res<WaterClock>,
     shore: Res<Shore>,
+    wakes: Res<Wakes>,
     patch_mesh: Option<Res<PatchMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
@@ -410,12 +443,12 @@ fn draw_oceans(
         let level = transform.translation().z;
         let params = body_uniform(body, waves, &clock, &shore, mode::OCEAN, level);
         let Some(mut drawing) = drawing else {
-            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore) });
+            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes) });
             commands.entity(entity).try_insert(BodyDrawing { material, ..default() });
             continue;
         };
         if let Some(mut material) = materials.get_mut(&drawing.material) {
-            material.extension = shader(params, waves, &shore);
+            material.extension = shader(params, waves, &shore, &wakes);
         }
         let wanted = match (camera, visible.get()) {
             (Some(camera), true) => ocean_patches(camera - Vec3::Z * level, LEAF, &ranges, 0.0),
@@ -468,12 +501,13 @@ fn draw_oceans(
     }
 }
 
-fn shader(params: WaterUniform, waves: &BodyWaves, shore: &Shore) -> WaterShader {
+fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wakes) -> WaterShader {
+    params.wakes_area = wakes.area();
     let (displacement, normals) = match &waves.images {
         Some((_, displacement, normals)) => (Some(displacement.clone()), Some(normals.clone())),
         None => (None, None),
     };
-    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone() }
+    WaterShader { params, displacement, normals, flow: None, flow_foam: None, shore: shore.image.clone(), wakes: wakes.image.clone() }
 }
 
 /// An ocean patch entity.
@@ -491,6 +525,7 @@ fn draw_meshes(
     mut shown: Query<&mut Visibility, With<BodyMesh>>,
     clock: Res<WaterClock>,
     shore: Res<Shore>,
+    wakes: Res<Wakes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
 ) {
@@ -501,12 +536,12 @@ fn draw_meshes(
         let level = transform.translation().z;
         let params = body_uniform(body, waves, &clock, &shore, mode::MESH, level);
         let Some(mut drawing) = drawing else {
-            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore) });
+            let material = materials.add(WaterMaterial { base: base_material(), extension: shader(params, waves, &shore, &wakes) });
             commands.entity(entity).try_insert(BodyDrawing { material, ..default() });
             continue;
         };
         if let Some(mut material) = materials.get_mut(&drawing.material) {
-            material.extension = shader(params, waves, &shore);
+            material.extension = shader(params, waves, &shore, &wakes);
         }
         // A changed shape: a new mesh.
         if drawing.built.as_ref() != shape {

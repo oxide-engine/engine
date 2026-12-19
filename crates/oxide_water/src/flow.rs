@@ -26,7 +26,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_physics::{PhysicsQuery, QueryFilter};
 use oxide_remote::EditorOnly;
 use oxide_render::water::{self, WaterMaterial, WaterShader, WaterUniform, base_material, mode};
-use oxide_water_core::flow::{Border, Borders, FlowSettings, FlowState, Modifier, DRY};
+use oxide_water_core::flow::{Border, Borders, DRY, EdgeSample, EdgeWater, FlowSettings, FlowState, Modifier};
 use oxide_water_core::{Grid, WaterSample};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -99,7 +99,11 @@ impl FlowDomain {
     }
 
     pub fn borders(&self) -> Borders {
-        let b = |e: FlowEdge| if e == FlowEdge::Open { Border::Open } else { Border::Closed };
+        let b = |e: FlowEdge| match e {
+            FlowEdge::Closed => Border::Closed,
+            FlowEdge::Open => Border::Open,
+            FlowEdge::Surface => Border::Joined,
+        };
         [b(self.edges.back), b(self.edges.front), b(self.edges.left), b(self.edges.right)]
     }
 
@@ -171,6 +175,67 @@ pub enum FlowEdge {
     Closed,
     /// Water leaves freely.
     Open,
+    /// Joined to the Surface water beyond it (a river, a lake, the sea):
+    /// that water sets the level and the current along the edge, water
+    /// crosses both ways, and waves leaving fade instead of bouncing back.
+    Surface,
+}
+
+/// The Surface water beyond each joined edge of a domain, measured each
+/// frame for its solver ([`gather_edges`]).
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct FlowEdgeWater(pub EdgeWater);
+
+/// Measures the Surface water just beyond the joined edges of each domain,
+/// one sample per edge cell.
+pub(crate) fn gather_edges(
+    mut commands: Commands,
+    mut domains: Query<(Entity, &FlowDomain, &GlobalTransform, &FlowRuntime, Option<&mut FlowEdgeWater>)>,
+    water: crate::query::WaterQuery,
+) {
+    for (entity, domain, at, runtime, edges) in &mut domains {
+        let borders = domain.borders();
+        let mut next: EdgeWater = Default::default();
+        if borders.contains(&Border::Joined) {
+            let state = &runtime.state;
+            let (w, h, cell) = (state.width, state.height, state.cell);
+            let z = at.translation().z;
+            for side in 0..4 {
+                if borders[side] != Border::Joined {
+                    continue;
+                }
+                let count = if side < 2 { h } else { w };
+                next[side] = (0..count)
+                    .map(|j| {
+                        // Half a cell beyond the edge cell.
+                        let cell_at = match side {
+                            0 => Vec2::new(-1.0, j as f32),
+                            1 => Vec2::new(w as f32, j as f32),
+                            2 => Vec2::new(j as f32, -1.0),
+                            _ => Vec2::new(j as f32, h as f32),
+                        };
+                        let point = state.origin + cell_at * cell;
+                        match water.surface_at(point.extend(z)) {
+                            Some(hit) => EdgeSample { level: hit.sample.height, velocity: hit.sample.velocity.truncate() },
+                            // No water beyond: a wall there.
+                            None => EdgeSample { level: f32::NAN, velocity: Vec2::ZERO },
+                        }
+                    })
+                    .collect();
+            }
+        }
+        match edges {
+            Some(mut edges) => {
+                if edges.0 != next {
+                    edges.0 = next;
+                }
+            }
+            None if next.iter().any(|s| !s.is_empty()) => {
+                commands.entity(entity).try_insert(FlowEdgeWater(next));
+            }
+            None => {}
+        }
+    }
 }
 
 /// Something that changes the water of the domains it is in.
@@ -280,7 +345,7 @@ impl FlowRuntime {
 }
 
 pub(crate) fn build(app: &mut App) {
-    app.add_systems(Update, prepare_domains.before(run_domains).in_set(WaterSystems::Simulate))
+    app.add_systems(Update, (prepare_domains, gather_edges).before(run_domains).in_set(WaterSystems::Simulate))
         .add_systems(Update, draw_domains.in_set(WaterSystems::Draw));
 }
 
@@ -294,7 +359,7 @@ pub fn capture_bed(physics: &PhysicsQuery, domain: &FlowDomain, center: Vec3) ->
     let (w, h) = domain.cells();
     let origin = domain.origin(center);
     let mut grid = Grid::new(origin, domain.cell.max(0.05), w, h, center.z - 50.0);
-    let filter = QueryFilter::default().without_sensors();
+    let filter = QueryFilter::default().without_sensors().without_dynamic();
     let top = center.z + 500.0;
     for y in 0..h {
         for x in 0..w {
@@ -374,17 +439,36 @@ fn prepare_domains(
 
 /// Runs the Live domains and the local windows; picks up background
 /// simulations that finished.
+/// A floating body as an obstacle of the flow: its weight pressing on its
+/// footprint.
+pub(crate) fn floating_obstacle(transform: &GlobalTransform, forces: &oxide_physics::Forces, collider: Option<&oxide_physics::Collider>, hull: Option<&crate::BuoyancyHull>) -> Option<Modifier> {
+    let (scale, rotation, center) = transform.to_scale_rotation_translation();
+    let size = crate::wakes::body_size(collider, hull, scale);
+    let half = Vec2::new(size.x, size.y) * 0.5;
+    if half.x <= 0.0 || half.y <= 0.0 || forces.mass() <= 0.0 {
+        return None;
+    }
+    let ahead = oxide_axes::front(rotation);
+    let head = (forces.mass() / (crate::buoyancy::WATER_DENSITY * 4.0 * half.x * half.y)).min(size.z.max(0.05));
+    Some(Modifier::Obstacle { center: center.truncate(), half, angle: ahead.y.atan2(ahead.x), head, velocity: forces.linear_velocity().truncate() })
+}
+
 pub(crate) fn run_domains(
-    mut domains: Query<(&FlowDomain, &GlobalTransform, &mut FlowRuntime)>,
+    mut domains: Query<(&FlowDomain, &GlobalTransform, &mut FlowRuntime, Option<&FlowEdgeWater>)>,
     modifiers: Query<(&FlowModifier, &GlobalTransform)>,
+    floating: Query<(&GlobalTransform, &oxide_physics::Forces, Option<&oxide_physics::Collider>, Option<&crate::BuoyancyHull>), With<crate::Buoyancy>>,
     cameras: Query<(&Camera, &GlobalTransform), crate::Viewers>,
     time: Res<Time<Real>>,
 ) {
     let camera = main_camera(cameras.iter());
     let dt = time.delta_secs().min(1.0 / 20.0);
-    let all: Vec<Modifier> = modifiers.iter().map(|(m, at)| m.to_core(at)).collect();
-    for (domain, at, mut runtime) in &mut domains {
+    let mut all: Vec<Modifier> = modifiers.iter().map(|(m, at)| m.to_core(at)).collect();
+    // Floating bodies push the water aside (`docs/water.md`, *Bodies in
+    // the flow*).
+    all.extend(floating.iter().filter_map(|(at, forces, collider, hull)| floating_obstacle(at, forces, collider, hull)));
+    for (domain, at, mut runtime, edges) in &mut domains {
         let runtime = &mut *runtime;
+        let edges = edges.map(|e| &e.0);
         // A finished simulation.
         if let Some(job) = runtime.job.as_mut()
             && let Some(state) = block_on(future::poll_once(&mut job.task))
@@ -411,7 +495,7 @@ pub(crate) fn run_domains(
             FlowMode::Live => {
                 runtime.local = None;
                 let start = Instant::now();
-                let report = runtime.state.step(dt, &runtime.settings, &inside, domain.borders(), domain.max_steps.max(1));
+                let report = runtime.state.step_joined(dt, &runtime.settings, &inside, domain.borders(), edges, domain.max_steps.max(1));
                 let ms = start.elapsed().as_secs_f32() * 1000.0;
                 runtime.ms = if runtime.measured { runtime.ms * 0.9 + ms * 0.1 } else { ms };
                 runtime.measured = true;
@@ -482,7 +566,7 @@ pub fn crop(state: &FlowState, x0: usize, y0: usize, w: usize, h: usize) -> Flow
 
 /// Starts a background simulation of a domain: `seconds` of water time, or
 /// until it settles (at most ten minutes). Returns false if one runs already.
-pub fn start_simulation(runtime: &mut FlowRuntime, modifiers: Vec<Modifier>, borders: Borders, seconds: Option<f32>, reset_to: Option<Grid>) -> bool {
+pub fn start_simulation(runtime: &mut FlowRuntime, modifiers: Vec<Modifier>, borders: Borders, edges: Option<EdgeWater>, seconds: Option<f32>, reset_to: Option<Grid>) -> bool {
     if runtime.job.is_some() {
         return false;
     }
@@ -498,7 +582,7 @@ pub fn start_simulation(runtime: &mut FlowRuntime, modifiers: Vec<Modifier>, bor
         let mut simulated: f32 = 0.0;
         let frame: f32 = 0.25;
         while simulated < limit {
-            let report = state.step(frame.min(limit - simulated).max(1e-3), &settings, &modifiers, borders, 256);
+            let report = state.step_joined(frame.min(limit - simulated).max(1e-3), &settings, &modifiers, borders, edges.as_ref(), 256);
             simulated += frame;
             shared.store((simulated * 100.0) as u32, Ordering::Relaxed);
             if seconds.is_none() && simulated > 5.0 && report.change < 1e-3 {
@@ -576,6 +660,7 @@ fn draw_domains(
     mut domains: Query<(Entity, &FlowDomain, &GlobalTransform, &InheritedVisibility, Option<&mut FlowRuntime>, Option<&BodyWaves>, Option<&DomainDrawing>)>,
     mut meshes_q: Query<(&mut Transform, &mut Visibility, &mut Aabb), With<DomainMesh>>,
     clock: Res<WaterClock>,
+    wakes: Res<crate::wakes::Wakes>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
@@ -605,7 +690,11 @@ fn draw_domains(
         look_uniform(&mut params, &domain.look);
         params.flow_area = Vec4::new(shown.origin.x, shown.origin.y, shown.cell, w as f32);
         params.flow = Vec4::new(h as f32, 0.0, 4.0, 0.0);
+        if let Some(waves) = waves {
+            crate::surface::waves_uniform(&mut params, waves);
+        }
         params.shore_area = Vec4::ZERO;
+        params.wakes_area = wakes.area();
         let (displacement, normals) = waves.and_then(|w| w.images.clone()).map_or((None, None), |(_, d, n)| (Some(d), Some(n)));
 
         let needs_new = drawing.is_none_or(|d| d.size != (w, h));
@@ -615,7 +704,7 @@ fn draw_domains(
             }
             let state = images.add(state_image(&shown));
             let foam = images.add(foam_image(&shown));
-            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None };
+            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone() };
             let material = materials.add(WaterMaterial { base: base_material(), extension });
             let quads = (w.max(h) as u32).clamp(8, 256);
             let mesh = meshes.add(water::grid_mesh(quads));
@@ -641,6 +730,7 @@ fn draw_domains(
         let Some(drawing) = drawing else { continue };
         if let Some(mut material) = materials.get_mut(&drawing.material) {
             material.extension.params = params;
+            material.extension.wakes = wakes.image.clone();
             material.extension.displacement = displacement;
             material.extension.normals = normals;
         }
@@ -768,6 +858,7 @@ mod tests {
     #[test]
     fn systems_have_compatible_access() {
         IntoSystem::into_system(prepare_domains).initialize(&mut World::new());
+        IntoSystem::into_system(gather_edges).initialize(&mut World::new());
         IntoSystem::into_system(run_domains).initialize(&mut World::new());
         IntoSystem::into_system(draw_domains).initialize(&mut World::new());
     }

@@ -38,6 +38,7 @@ pub struct WaterQuery<'w, 's> {
     domains: Query<'w, 's, (Entity, &'static FlowDomain, &'static FlowRuntime)>,
     clock: Res<'w, WaterClock>,
     shore: Option<Res<'w, Shore>>,
+    wakes: Option<Res<'w, crate::wakes::Wakes>>,
 }
 
 impl WaterQuery<'_, '_> {
@@ -59,6 +60,13 @@ impl WaterQuery<'_, '_> {
                 return Some(WaterHit { entity, sample });
             }
         }
+        self.surface_at(position)
+    }
+
+    /// The Surface water at a point (oceans, lakes, rivers), leaving the
+    /// Flow domains out: what lies beyond a domain's joined edge.
+    pub fn surface_at(&self, position: Vec3) -> Option<WaterHit> {
+        let ground = position.truncate();
         let time = self.clock.seconds();
         let mut best: Option<(u8, WaterHit)> = None;
         for (entity, body, waves, transform, shape) in &self.bodies {
@@ -88,6 +96,13 @@ impl WaterQuery<'_, '_> {
             };
             let mut sample = waves.field.sample_scaled(ground, level, time, scale * shallow);
             sample.velocity += current.extend(0.0);
+            // The wakes of floating bodies: physics made them, so the water
+            // there is no longer the same on every machine.
+            let wake = self.wakes.as_deref().map_or(0.0, |wakes| wakes.height_at(ground));
+            if wake != 0.0 {
+                sample.height += wake;
+                sample.deterministic = false;
+            }
             sample.depth = bed.map(|depth| depth + (sample.height - level));
             best = Some((rank, WaterHit { entity, sample }));
         }

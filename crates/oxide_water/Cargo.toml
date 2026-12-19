@@ -15,5 +15,8 @@ oxide_physics.workspace = true
 oxide_render = { workspace = true, features = ["bevy"] }
 oxide_spline.workspace = true
 oxide_water_core.workspace = true
+# The convex hull of a mesh, for the hull of a floating body (the same parry
+# Rapier already builds).
+parry3d = "0.31"
 serde.workspace = true
 serde_json.workspace = true
