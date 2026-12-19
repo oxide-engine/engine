@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>show-outline</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <polygon points="19,32 25.5,20.742 38.5,20.742 45,32 38.5,43.258 25.5,43.258" fill="#ffffff"/>
+    <path d="M5 32 L18.5 8.617 L45.5 8.617 L59 32 L45.5 55.383 L18.5 55.383 Z M21.75 14.246 L11.5 32 L21.75 49.754 L42.25 49.754 L52.5 32 L42.25 14.246 Z" fill="#ffffff"/>
+  </g>
+</svg>

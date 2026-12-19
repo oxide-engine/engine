@@ -59,7 +59,31 @@ impl Default for BaseColor {
 }
 
 pub(crate) fn plugin(app: &mut App) {
-    app.add_systems(PostUpdate, (build_meshes, build_materials));
+    app.add_systems(PostUpdate, (build_meshes, build_materials, outliner_follows_shape));
+}
+
+/// The Outliner shows each shape with its own icon: when Details turns a cube
+/// into a sphere, the editor has to read the entities again. Only a change of
+/// shape counts, not a change of size (a slider drag would reload the list on
+/// every frame).
+fn outliner_follows_shape(
+    shapes: Query<(Entity, &Shape), Changed<Shape>>,
+    mut removed: RemovedComponents<Shape>,
+    mut known: Local<bevy::platform::collections::HashMap<Entity, std::mem::Discriminant<Shape>>>,
+    state: Option<ResMut<oxide_remote::editor::EditorState>>,
+) {
+    for entity in removed.read() {
+        known.remove(&entity);
+    }
+    let mut changed = false;
+    for (entity, shape) in &shapes {
+        let kind = std::mem::discriminant(shape);
+        // A new entity is already counted by the editor (`Added<Transform>`).
+        changed |= known.insert(entity, kind).is_some_and(|before| before != kind);
+    }
+    if changed && let Some(mut state) = state {
+        state.world_revision += 1;
+    }
 }
 
 /// Bevy builds its shapes with Y up. Without the renderer nobody looks at them.
@@ -100,5 +124,38 @@ fn build_materials(
         }
         let handle = materials.add(StandardMaterial::from(color.0));
         commands.entity(entity).insert(MeshMaterial3d(handle));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_remote::editor::EditorState;
+
+    #[test]
+    fn outliner_follows_shape_initializes() {
+        let mut world = World::new();
+        IntoSystem::into_system(outliner_follows_shape).initialize(&mut world);
+    }
+
+    #[test]
+    fn a_new_shape_reloads_the_outliner_a_new_size_does_not() {
+        let mut world = World::new();
+        world.init_resource::<EditorState>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(outliner_follows_shape);
+        let revision = |world: &World| world.resource::<EditorState>().world_revision;
+
+        let entity = world.spawn(Shape::Cuboid { size: Vec3::ONE }).id();
+        schedule.run(&mut world);
+        assert_eq!(revision(&world), 0, "a new entity is counted by the editor already");
+
+        *world.get_mut::<Shape>(entity).unwrap() = Shape::Cuboid { size: Vec3::splat(2.0) };
+        schedule.run(&mut world);
+        assert_eq!(revision(&world), 0, "same shape, new size");
+
+        *world.get_mut::<Shape>(entity).unwrap() = Shape::Sphere { radius: 0.5 };
+        schedule.run(&mut world);
+        assert_eq!(revision(&world), 1, "cube to sphere");
     }
 }

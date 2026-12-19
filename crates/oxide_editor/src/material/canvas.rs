@@ -44,6 +44,7 @@ pub fn node_icon(kind: &str) -> Option<&'static str> {
         "checker_texture" => "checker-texture",
         "stripes_texture" => "stripes-texture",
         "grunge_texture" => "grunge-texture",
+        "parallax_occlusion" => "parallax-occlusion",
         _ => return None,
     })
 }

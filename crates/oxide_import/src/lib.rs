@@ -5,6 +5,7 @@
 //! (glTF and KTX2), so the runtime needs no loaders of its own.
 
 pub mod axes;
+pub mod displacement;
 pub mod facet;
 pub mod fbx;
 pub mod import;

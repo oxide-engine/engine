@@ -153,7 +153,7 @@ pub fn serialize_entities(
         .iter()
         .filter_map(|&entity| {
             let entity = world.get_entity(entity).ok()?;
-            let mesh = entity.get::<Mesh3d>()?;
+            let mesh = saved_mesh(&entity)?;
             (mesh.0.path().is_none() && !entity.contains::<crate::primitives::Shape>()).then(|| {
                 entity.get::<Name>().map_or_else(|| entity.id().to_string(), |name| name.as_str().to_owned())
             })
@@ -168,6 +168,15 @@ pub fn serialize_entities(
 
     let mut skipped = Vec::new();
     for entity in &mut scene.entities {
+        // A mesh subdivided for Displacement saves its original.
+        #[cfg(feature = "render")]
+        if let Some(source) = world.get::<oxide_render::material_graph::tessellation::TessellatedMesh>(entity.entity) {
+            for component in &mut entity.components {
+                if component.try_downcast_ref::<Mesh3d>().is_some() {
+                    *component = Box::new(Mesh3d(source.source.clone()));
+                }
+            }
+        }
         let root = detach.contains(&entity.entity);
         // The children of an asset instance are the pieces of the glTF, which are not
         // saved: their list would point to entities that do not exist.
@@ -215,6 +224,16 @@ pub fn serialize_entities(
     ))
 }
 
+/// The mesh a level saves for an entity: the original of a mesh subdivided
+/// for Displacement, otherwise its `Mesh3d`.
+fn saved_mesh(entity: &EntityRef<'_>) -> Option<Mesh3d> {
+    #[cfg(feature = "render")]
+    if let Some(tessellated) = entity.get::<oxide_render::material_graph::tessellation::TessellatedMesh>() {
+        return Some(Mesh3d(tessellated.source.clone()));
+    }
+    entity.get::<Mesh3d>().cloned()
+}
+
 /// Of Bevy's components only those that describe the scene are saved.
 /// The others are computed state (frustum, cascades, visible entities,
 /// camera rendering parameters) or arrive by themselves as required
@@ -249,6 +268,11 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
     // The internal components of the physics engine are rebuilt from ours.
     #[cfg(feature = "physics")]
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
+        return false;
+    }
+    // What the water writes on cameras each frame is state, not authoring.
+    #[cfg(feature = "water")]
+    if oxide_water::RUNTIME_TYPES.contains(&type_path) {
         return false;
     }
     !type_path.starts_with("bevy_") || BEVY_AUTHORING_COMPONENTS.contains(&type_path)

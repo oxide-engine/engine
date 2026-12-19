@@ -117,8 +117,13 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({ "path": path })))
         })(),
         methods::CONTENT_CREATE => (|| {
-            let kind = kind_param(params)?;
-            let what = NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?;
+            // A Live Patch is a script too (`.ox`), with a `patch` inside: `kind=patch`.
+            let what = if params.get("kind").and_then(Value::as_str) == Some("patch") {
+                NewAsset::Patch
+            } else {
+                let kind = kind_param(params)?;
+                NewAsset::ALL.into_iter().find(|what| Some(what.kind()) == kind).context("`kind`: this type cannot be created")?
+            };
             let folder = params.get("folder").and_then(Value::as_str).unwrap_or("").trim_matches('/').to_owned();
             if !open_project(ProjectState::global(cx).read(cx).current.as_ref())?.folders().contains(&folder) {
                 anyhow::bail!("the folder `{folder}` does not exist");
@@ -623,6 +628,18 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     let virtual_geometry = optional_bool(params, "virtual_geometry")?;
     let alpha_blend_as_mask = optional_bool(params, "alpha_blend_as_mask")?;
     let ignore_vertex_colors = optional_bool(params, "ignore_vertex_colors")?;
+    // Subdivision of the Facet clusters for Displacement: the longest edge in metres, null = off.
+    let facet_tessellation = match params.get("facet_tessellation") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => {
+            let edge = value.as_f64().context("facet_tessellation: the longest edge in metres, or null")? as f32;
+            if !(0.0..=100.0).contains(&edge) {
+                bail!("facet_tessellation goes from 0 (off) to 100 metres");
+            }
+            Some((edge > 0.0).then_some(edge))
+        }
+    };
     let axes = match params.get("axes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -661,13 +678,14 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         || pivot_offset.is_some()
         || virtual_geometry.is_some()
         || alpha_blend_as_mask.is_some()
-        || ignore_vertex_colors.is_some();
+        || ignore_vertex_colors.is_some()
+        || facet_tessellation.is_some();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
         bail!(
-            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask and ignore_vertex_colors apply to models (glTF, GLB) only"
+            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask, ignore_vertex_colors and facet_tessellation apply to models (glTF, GLB) only"
         );
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
@@ -709,6 +727,9 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(value) = ignore_vertex_colors {
                         gltf.ignore_vertex_colors = value.filter(|on| *on);
+                    }
+                    if let Some(value) = facet_tessellation {
+                        gltf.facet_tessellation = value;
                     }
                 }
                 if splat_change {
@@ -778,11 +799,15 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// The capture: an editor window, the Project Browser or the Import dialog.
+/// The capture: an editor window, the Project Browser, the Import dialog, the Editor Preferences or the splash.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
         crate::import_dialog::hwnd(cx).context("no Import dialog is open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("splash") {
+        crate::splash::hwnd(cx).context("the splash screen is not showing (it shows while a project opens)")?
+    } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
+        crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle

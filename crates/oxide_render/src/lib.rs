@@ -6,6 +6,7 @@
 //! - [`effect_model`]: particle effects (`.oxfx`) as the editor sees them.
 //! - [`splat`]: Gaussian splats, from `.ply`/`.spz` to the GPU sort and draw.
 //! - [`view_style`]: how a camera shows the scene (Lit, Unlit, Wireframe).
+//! - [`water`]: the water material, the waves on the GPU, under water.
 //! - [`visualize`]: the viewport visualizers (intermediate buffers), shared by
 //!   all the renderer's subsystems.
 //!
@@ -32,9 +33,14 @@ pub mod film_grain;
 pub mod clouds;
 #[cfg(feature = "bevy")]
 pub mod lens_flare;
+/// Water on the lens: drops and the sheet after coming out of the water.
+#[cfg(feature = "bevy")]
+pub mod lens_wetness;
 pub mod clouds_noise;
 #[cfg(feature = "bevy")]
 pub mod materials;
+#[cfg(feature = "bevy")]
+pub mod outline;
 #[cfg(feature = "bevy")]
 pub mod probes;
 #[cfg(feature = "bevy")]
@@ -64,6 +70,9 @@ pub mod view_resolution;
 pub mod view_style;
 #[cfg(feature = "bevy")]
 pub mod visualize;
+/// Drawing water: the material, the waves on the GPU, under water.
+#[cfg(feature = "bevy")]
+pub mod water;
 
 #[cfg(feature = "bevy")]
 pub use plugin::OxideRenderPlugin;
@@ -92,7 +101,8 @@ mod plugin {
                 crate::visualize::VisualizePlugin,
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
-                (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin),
+                (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
+                crate::water::WaterRenderPlugin,
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
@@ -100,6 +110,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 crate::facet::FacetPlugin,
+                crate::outline::OutlinePlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

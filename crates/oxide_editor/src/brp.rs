@@ -189,11 +189,14 @@ impl BrpClient {
         let has: Vec<&str> = detect.iter().map(|(_, path)| path.as_str()).collect();
         // The script is read (knowing it exists is not enough): the Outliner shows its name.
         let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
+        // So is the shape: the Outliner shows a sphere as a sphere.
+        let shape = detect.iter().find(|(kind, _)| kind.is_shape()).map(|(_, path)| path.clone());
         let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
         if folders {
             option.push(EDITOR_FOLDER.to_owned());
         }
         option.extend(script.clone());
+        option.extend(shape.clone());
         let result = self.call(
             "world.query",
             Some(json!({
@@ -212,6 +215,12 @@ impl BrpClient {
                         .filter(|(_, path)| flags.get(path).and_then(Value::as_bool) == Some(true))
                         .map(|(kind, _)| *kind)
                         .collect();
+                }
+                if let Some(path) = &shape {
+                    let value = row.get("components").and_then(|components| components.get(path));
+                    for kind in entity.kinds.iter_mut().filter(|kind| kind.is_shape()) {
+                        *kind = crate::icons::shape_from_value(value);
+                    }
                 }
                 if let Some(path) = &script {
                     entity.script = row
