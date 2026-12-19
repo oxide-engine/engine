@@ -491,7 +491,8 @@ impl FacetPipelines {
         *self.resolve.entry(format).or_insert_with(|| {
             cache.queue_render_pipeline(RenderPipelineDescriptor {
                 label: Some("facet_resolve".into()),
-                layout: vec![self.resolve_layout.clone()],
+                // Group 1: the materials, for the cost of each one (Shader Complexity).
+                layout: vec![self.resolve_layout.clone(), self.alpha_layout.clone()],
                 immediate_size: 8,
                 vertex: self.fullscreen.clone(),
                 depth_stencil: Some(DepthStencilState {
@@ -1540,7 +1541,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         // Deferred view, system after the opaque pass: only the debug views,
         // drawn over the light with the depth already written by Facet.
         if !DEFERRED && *debug != FacetDebugView::Shaded {
-            resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode());
+            resolve_color(&mut ctx, &p, camera, target, depth, groups, alpha, offset, debug.mode());
         }
         return;
     }
@@ -1615,7 +1616,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     }
 
     match gbuffer {
-        None => resolve_color(&mut ctx, &p, camera, target, depth, groups, offset, debug.mode()),
+        None => resolve_color(&mut ctx, &p, camera, target, depth, groups, alpha, offset, debug.mode()),
         Some((deferred, lighting_pass_id, prepass)) => {
             resolve_gbuffer(
                 &mut ctx,
@@ -1684,14 +1685,16 @@ pub(crate) fn wireframe_pass(
     )>,
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
+    materials: Res<super::material::FacetMaterials>,
     mut ctx: RenderContext,
 ) {
     let (camera, target, depth, view_offset, res, groups, style) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     if *style == ViewStyle::Wireframe
         && let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, Some(res.format))
+        && let Some(alpha) = materials.alpha.as_ref()
     {
-        resolve_color(&mut ctx, &p, camera, target, depth, groups, view_offset.offset, MODE_WIREFRAME);
+        resolve_color(&mut ctx, &p, camera, target, depth, groups, alpha, view_offset.offset, MODE_WIREFRAME);
     }
 }
 
@@ -2144,6 +2147,7 @@ fn resolve_color(
     target: &ViewTarget,
     depth: &ViewDepthStencilTexture,
     groups: &FacetViewBindGroups,
+    alpha: &BindGroup,
     view_offset: u32,
     mode: u32,
 ) {
@@ -2162,6 +2166,7 @@ fn resolve_color(
     pass.set_render_pipeline(resolve);
     pass.set_immediates(0, bytemuck::bytes_of(&[mode, 0u32]));
     pass.set_bind_group(0, &groups.resolve, &[view_offset]);
+    pass.set_bind_group(1, alpha, &[]);
     pass.draw(0..3, 0..1);
 }
 

@@ -27,6 +27,7 @@ use serde_json::Value;
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
     crate::material::register(remote)
         .with_method(methods::VIEW_MODES, view_modes_method)
+        .with_method(methods::SHADER_COMPLEXITY, shader_complexity_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
         .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
         .with_method(oxide_protocol::vfx::methods::STATE, vfx_state_method)
@@ -388,6 +389,16 @@ fn outline_selection(
 /// `oxide.view.modes`: the visualizers that this game knows how to draw.
 fn view_modes_method(In(_): In<Option<Value>>, registry: Res<VisualizationRegistry>) -> BrpResult {
     serde_json::to_value(registry.modes()).map_err(|err| BrpError::internal(err))
+}
+
+/// `oxide.view.shader_complexity`: the materials in view, the most expensive first.
+fn shader_complexity_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: oxide_protocol::visualization::ShaderComplexityParams = match params {
+        Some(Value::Null) | None => Default::default(),
+        params => parse_params(params)?,
+    };
+    let report = oxide_render::shader_complexity::report(world, params.limit, |world, entity| world.get::<EditorOnly>(entity).is_some());
+    serde_json::to_value(report).map_err(BrpError::internal)
 }
 
 /// The view mode chosen in the editor becomes the active visualizer. During

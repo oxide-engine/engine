@@ -147,6 +147,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("view-quality", include_bytes!("../assets/icons/view-quality.svg")),
     ("visualize", include_bytes!("../assets/icons/visualize.svg")),
     ("overview-final", include_bytes!("../assets/icons/overview-final.svg")),
+    ("shader-complexity", include_bytes!("../assets/icons/shader-complexity.svg")),
     ("eject", include_bytes!("../assets/icons/eject.svg")),
     ("possess", include_bytes!("../assets/icons/possess.svg")),
     ("layers", include_bytes!("../assets/icons/layers.svg")),
