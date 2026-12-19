@@ -80,7 +80,14 @@ pub(crate) fn step_wakes(
     mut stale: Local<bool>,
     time: Res<Time<Real>>,
     mut images: ResMut<Assets<Image>>,
+    scalability: Option<Res<oxide_render::scalability::RenderScalability>>,
 ) {
+    // Turned off (`r.water.wakes`): nothing to draw or to feel.
+    if scalability.is_some_and(|s| !s.water.wakes) {
+        wakes.shown = false;
+        inputs.sources.clear();
+        return;
+    }
     // The bed changed: measured again from the next frame, when the
     // physics has the new colliders.
     if std::mem::replace(&mut *stale, world_changed.any()) {

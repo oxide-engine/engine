@@ -773,6 +773,7 @@ pub(crate) fn patina_gather(
         if let (Some(water_scene), Some(traced)) = (water_scene, water_traced)
             && let (Some(depth_image), Some(out)) = (get(&water_scene.water_depth), get(&water_scene.reflection))
             && depth_image.texture_descriptor.size == out.texture_descriptor.size
+            && water_scene.limits.traced_reflections
         {
             let water_hw = pipelines.water_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
             let water_rt_mode = if water_hw.is_some() { rt_mode } else { 0 };

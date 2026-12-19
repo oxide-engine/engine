@@ -508,6 +508,7 @@ fn shader(mut params: WaterUniform, waves: &BodyWaves, shore: &Shore, wakes: &Wa
     params.wakes_area = wakes.area();
     params.scene_view = scene.view();
     params.previous_clip = scene.previous_clip_from_world;
+    scene.limit(&mut params);
     let (displacement, normals) = match &waves.images {
         Some((_, displacement, normals)) => (Some(displacement.clone()), Some(normals.clone())),
         None => (None, None),

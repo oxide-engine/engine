@@ -698,6 +698,7 @@ fn draw_domains(
         params.wakes_area = wakes.area();
         params.scene_view = scene.view();
         params.previous_clip = scene.previous_clip_from_world;
+        scene.limit(&mut params);
         let (displacement, normals) = waves.and_then(|w| w.images.clone()).map_or((None, None), |(_, d, n)| (Some(d), Some(n)));
 
         let needs_new = drawing.is_none_or(|d| d.size != (w, h));

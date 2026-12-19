@@ -33,6 +33,12 @@ quality limits, the lowest always applies.
 | `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
 | `r.shadows.point_map_size` | 1024 | side of the shadow map of point lights and spot lights, power of two |
 | `r.patina.max_quality` | `Ultra` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
+| `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
+| `r.water.screen_reflections` | 1 | 0: the water does not reflect what is on screen |
+| `r.water.traced_reflections` | 1 | 0: no Patina rays for the water's reflections (they run only on cameras with Patina, from Medium) |
+| `r.water.caustics` | 1 | 0 turns off the caustics under the water |
+| `r.water.spray_density` | 1 | scales the spray of bows and falls (0–1) |
+| `r.water.wakes` | 1 | 0 turns off the wakes of floating bodies |
 
 Shadow map sizes are given with these variables, not by inserting
 `DirectionalLightShadowMap` or `PointLightShadowMap` in the game: the variable
@@ -60,6 +66,7 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
+| `sg.water` | `r.water.*` |
 
 The values of each level (the `TABLE` in the code). Low and Medium come
 from the editor viewport's quality; Ultra is the defaults, so at Ultra nothing
@@ -79,6 +86,12 @@ changes (a test checks it, variable by variable).
 | `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
 | `r.patina.max_quality` | Low | Medium | High | Ultra |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
+| `r.water.max_cascades` | 3 | 4 | 4 | 4 |
+| `r.water.screen_reflections` | 0 | 1 | 1 | 1 |
+| `r.water.traced_reflections` | 0 | 0 | 1 | 1 |
+| `r.water.caustics` | 0 | 1 | 1 | 1 |
+| `r.water.spray_density` | 0.25 | 0.5 | 1 | 1 |
+| `r.water.wakes` | 0 | 1 | 1 | 1 |
 
 How they combine:
 
