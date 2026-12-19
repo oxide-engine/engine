@@ -6,8 +6,8 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_physics::PhysicsQuery;
 use oxide_protocol::water::{
-    BakeParams, BakeResult, FlowDomainRow, ModeResult, QueryParams, QueryResult, SetModeParams, SimulateParams, WaterAt, WaterBodies, WaterBodyRow, WaterCost,
-    methods,
+    BakeParams, BakeResult, FlowDomainRow, ModeResult, ProposeDomainParams, ProposeDomainResult, QueryParams, QueryResult, SetModeParams, SimulateParams,
+    WaterAt, WaterBodies, WaterBodyRow, WaterCost, methods,
 };
 use oxide_remote::{EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
@@ -30,6 +30,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::SIMULATE, simulate_method)
         .with_method(methods::BAKE, bake_method)
         .with_method(methods::SET_MODE, set_mode_method)
+        .with_method(methods::PROPOSE_DOMAIN, propose_domain_method)
 }
 
 fn entity_of(bits: u64) -> Result<Entity, bevy::remote::BrpError> {
@@ -237,6 +238,29 @@ pub fn set_mode_method(
     serde_json::to_value(result).map_err(|e| internal_error(e.to_string()))
 }
 
+/// `oxide.flow.propose_domain`: spawns a `FlowDomain` sized along a river's
+/// spline path (`docs/water.md`, *Rivers from a path*).
+pub fn propose_domain_method(
+    In(params): In<Option<Value>>,
+    mut commands: Commands,
+    rivers: Query<(Option<&Name>, &WaterBody, &BodyShape)>,
+) -> BrpResult {
+    let request: ProposeDomainParams = parse_params(params)?;
+    let entity = entity_of(request.entity)?;
+    let (name, body, shape) = rivers.get(entity).map_err(|_| invalid_params("the entity is not a River water body"))?;
+    let BodyShape::River(river) = shape else {
+        return Err(invalid_params("the entity is not a River water body"));
+    };
+    let Some((center, domain)) = flow::propose_domain_for_river(river, &body.look, &body.waves) else {
+        return Err(invalid_params("the river spline has fewer than two points"));
+    };
+    let domain_name = format!("{} Flow Domain", name_of(entity, name));
+    let size = domain.size.to_array();
+    let cell = domain.cell;
+    let spawned = commands.spawn((Name::new(domain_name.clone()), Transform::from_translation(center), domain)).id();
+    serde_json::to_value(ProposeDomainResult { entity: spawned.to_bits(), name: domain_name, size, cell }).map_err(|e| internal_error(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +273,7 @@ mod tests {
         IntoSystem::into_system(simulate_method).initialize(&mut World::new());
         IntoSystem::into_system(bake_method).initialize(&mut World::new());
         IntoSystem::into_system(set_mode_method).initialize(&mut World::new());
+        IntoSystem::into_system(propose_domain_method).initialize(&mut World::new());
     }
 
     #[test]

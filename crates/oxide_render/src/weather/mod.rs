@@ -22,6 +22,8 @@ pub mod gpu;
 pub mod lightning;
 pub mod surface;
 
+pub use gpu::WaterWetness;
+
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::camera::Camera3d;
 use bevy::platform::collections::HashMap;

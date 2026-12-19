@@ -1230,7 +1230,7 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
         (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),

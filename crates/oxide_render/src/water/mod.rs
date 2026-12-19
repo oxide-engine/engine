@@ -21,6 +21,7 @@
 //! the state of the solver).
 
 pub mod fft;
+pub mod flow_gpu;
 pub mod scene;
 pub mod underwater;
 
@@ -33,6 +34,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::shader::ShaderRef;
 
 pub use fft::GpuWaves;
+pub use flow_gpu::{GpuFlow, GpuFlowModifier};
 pub use scene::WaterScene;
 pub use underwater::{CameraUnderwater, UnderwaterPlugin};
 
@@ -46,6 +48,9 @@ pub const SHADER_PATH: &str = "embedded://oxide_render/water/water.wesl";
 pub const MAX_GERSTNER: usize = 8;
 /// Levels of detail of the ocean patches.
 pub const MAX_LODS: usize = 12;
+/// How many oriented water-exclusion boxes (open boat hulls, dry rooms) a
+/// material masks out at once.
+pub const MAX_EXCLUSIONS: usize = 4;
 
 /// What a surface is, for the shader.
 pub mod mode {
@@ -61,6 +66,7 @@ impl Plugin for WaterRenderPlugin {
         embedded_asset!(app, "water.wesl");
         app.add_plugins(MaterialPlugin::<WaterMaterial>::default()).add_plugins((UnderwaterPlugin, scene::WaterScenePlugin));
         fft::build(app);
+        flow_gpu::build(app);
     }
 }
 
@@ -129,6 +135,10 @@ pub struct WaterUniform {
     /// The main camera's clip from world of the previous frame, to read
     /// Patina's reflections at the pixels they were traced at.
     pub previous_clip: Mat4,
+    /// Oriented water-exclusion boxes: center xyz, half-extent x (`<= 0` unused).
+    pub exclusion_pos: [Vec4; MAX_EXCLUSIONS],
+    /// Oriented water-exclusion boxes: cos(yaw), sin(yaw), half-extent y, half-extent z.
+    pub exclusion_rot: [Vec4; MAX_EXCLUSIONS],
 }
 
 impl Default for WaterUniform {
@@ -151,6 +161,8 @@ impl Default for WaterUniform {
             scene_view: Vec4::ZERO,
             caustics: Vec4::ZERO,
             previous_clip: Mat4::IDENTITY,
+            exclusion_pos: [Vec4::ZERO; MAX_EXCLUSIONS],
+            exclusion_rot: [Vec4::ZERO; MAX_EXCLUSIONS],
         }
     }
 }
@@ -421,8 +433,8 @@ mod tests {
     #[test]
     fn the_uniform_has_the_shader_layout() {
         // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes, the scene,
-        // the caustics, the previous clip from world: 39 vec4.
-        assert_eq!(WaterUniform::min_size().get(), 39 * 16);
+        // the caustics, the previous clip from world, 4 + 4 exclusions: 47 vec4.
+        assert_eq!(WaterUniform::min_size().get(), 47 * 16);
     }
 
     #[test]

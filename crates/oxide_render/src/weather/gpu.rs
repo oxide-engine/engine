@@ -12,6 +12,18 @@ use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, R
 
 use super::LevelWeather;
 
+/// Shoreline wetness written by the water system (`oxide_water`) for the
+/// deferred surface pass (`weather/surface.wesl`), darkening and smoothing
+/// beaches, rocks, banks and boat hulls in a band above the waterline.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct WaterWetness {
+    /// Surface height plane: `z_water(x, y) = level + slope.x * x + slope.y * y`.
+    pub slope: Vec2,
+    pub level: f32,
+    /// Height of the wet band above the waterline, metres (0 disables).
+    pub band: f32,
+}
+
 /// `WeatherData` in the shaders (`weather/surface.wesl`, `weather/far_rain.wesl`).
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -25,23 +37,32 @@ pub struct GpuWeatherData {
     /// The wind of this moment (m/s, x and y), the gust factor, the level's time in
     /// seconds (wrapped every hour, for precision).
     pub wind: [f32; 4],
+    /// Shoreline wetness: slope x, slope y, level at origin, wet band height (m).
+    pub shore_wet: [f32; 4],
 }
 
 impl GpuWeatherData {
     pub fn from_level(weather: &LevelWeather) -> Self {
+        Self::from_level_and_water(weather, None)
+    }
+
+    pub fn from_level_and_water(weather: &LevelWeather, water: Option<&WaterWetness>) -> Self {
         let v = &weather.values;
         let s = &weather.surface;
+        let shore_wet = water.map_or([0.0; 4], |w| [w.slope.x, w.slope.y, w.level, w.band.max(0.0)]);
         Self {
             precipitation: [v.rain, v.snow, v.dust, v.thunder],
             sky: [v.cloud_coverage, v.fog, v.gusts, f32::from(u8::from(weather.active))],
             surface: [s.wetness, s.puddles, s.snow_cover, s.dust_cover],
             wind: [weather.wind_now[0], weather.wind_now[1], weather.gust, (weather.time % 3600.0) as f32],
+            shore_wet,
         }
     }
 
     /// Whether the surfaces look any different from dry and clean.
     pub fn touches_surfaces(&self) -> bool {
-        self.sky[3] > 0.5 && (self.surface.iter().any(|v| *v > 0.002) || self.precipitation[0] > 0.002)
+        self.shore_wet[3] > 0.002
+            || (self.sky[3] > 0.5 && (self.surface.iter().any(|v| *v > 0.002) || self.precipitation[0] > 0.002))
     }
 }
 
@@ -56,6 +77,7 @@ pub struct WeatherDataGpu {
 struct ExtractedWeather(GpuWeatherData);
 
 pub(crate) fn build(app: &mut App) {
+    app.init_resource::<WaterWetness>();
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<ExtractedWeather>()
@@ -74,8 +96,21 @@ fn init_buffer(mut commands: Commands, device: Res<RenderDevice>) {
     commands.insert_resource(WeatherDataGpu { buffer, data: GpuWeatherData::default() });
 }
 
-fn extract_weather(weather: Extract<Option<Res<LevelWeather>>>, mut extracted: ResMut<ExtractedWeather>) {
-    extracted.0 = weather.as_deref().map(GpuWeatherData::from_level).unwrap_or_default();
+fn extract_weather(
+    weather: Extract<Option<Res<LevelWeather>>>,
+    water: Extract<Option<Res<WaterWetness>>>,
+    mut extracted: ResMut<ExtractedWeather>,
+) {
+    extracted.0 = match weather.as_deref() {
+        Some(w) => GpuWeatherData::from_level_and_water(w, water.as_deref()),
+        None => {
+            let mut data = GpuWeatherData::default();
+            if let Some(w) = water.as_deref() {
+                data.shore_wet = [w.slope.x, w.slope.y, w.level, w.band.max(0.0)];
+            }
+            data
+        }
+    };
 }
 
 fn write_buffer(extracted: Res<ExtractedWeather>, gpu: Option<ResMut<WeatherDataGpu>>, queue: Res<RenderQueue>) {
@@ -105,6 +140,8 @@ mod tests {
         assert!(GpuWeatherData::from_level(&level).touches_surfaces());
         level.active = false;
         assert!(!GpuWeatherData::from_level(&level).touches_surfaces());
-        assert_eq!(size_of::<GpuWeatherData>(), 64);
+        let wet = WaterWetness { slope: Vec2::ZERO, level: 0.0, band: 0.45 };
+        assert!(GpuWeatherData::from_level_and_water(&level, Some(&wet)).touches_surfaces());
+        assert_eq!(size_of::<GpuWeatherData>(), 80);
     }
 }

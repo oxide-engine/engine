@@ -38,6 +38,9 @@ pub struct CameraUnderwater {
     pub scattering: Vec3,
     /// Strength of underwater caustics and sun shafts (0 none, 1 default).
     pub caustics: f32,
+    /// Local slope of the wave surface over the camera `(dz/dx, dz/dy)` so
+    /// the waterline across the lens tilts with real 3D waves.
+    pub surface_slope: Vec2,
 }
 
 impl Default for CameraUnderwater {
@@ -48,6 +51,7 @@ impl Default for CameraUnderwater {
             absorption: Vec3::new(0.45, 0.09, 0.06),
             scattering: Vec3::new(0.0, 0.09, 0.11),
             caustics: 1.0,
+            surface_slope: Vec2::ZERO,
         }
     }
 }
@@ -89,8 +93,10 @@ struct ViewUnderwater(GpuUnderwater);
 struct GpuUnderwater {
     /// rgb absorption, w surface height.
     absorption: [f32; 4],
-    /// rgb scattering, w free.
+    /// rgb scattering, w caustics / shafts strength.
     scattering: [f32; 4],
+    /// xy local wave slope (dz/dx, dz/dy), zw free.
+    tilt: [f32; 4],
 }
 
 fn extract_underwater(mut commands: Commands, cameras: Extract<Query<(RenderEntity, &Camera, Option<&CameraUnderwater>), With<Camera3d>>>) {
@@ -101,6 +107,7 @@ fn extract_underwater(mut commands: Commands, cameras: Extract<Query<(RenderEnti
                 entity.insert(ViewUnderwater(GpuUnderwater {
                     absorption: [w.absorption.x.max(0.0), w.absorption.y.max(0.0), w.absorption.z.max(0.0), w.surface],
                     scattering: [w.scattering.x.max(0.0), w.scattering.y.max(0.0), w.scattering.z.max(0.0), w.caustics.max(0.0)],
+                    tilt: [w.surface_slope.x.clamp(-2.0, 2.0), w.surface_slope.y.clamp(-2.0, 2.0), 0.0, 0.0],
                 }));
             }
             None => {
@@ -236,7 +243,7 @@ mod tests {
         assert!(!CameraUnderwater { depth: -5.0, ..default() }.active());
         assert!(CameraUnderwater { depth: -0.5, ..default() }.active());
         assert!(CameraUnderwater { depth: 3.0, ..default() }.active());
-        assert_eq!(std::mem::size_of::<GpuUnderwater>(), 32);
+        assert_eq!(std::mem::size_of::<GpuUnderwater>(), 48);
     }
 
     #[test]

@@ -145,7 +145,9 @@ impl WaterPanel {
         } else {
             tr("Calm").to_string()
         };
-        div()
+        let entity = body.entity;
+        let is_river = body.shape == "River";
+        let mut row = div()
             .id(SharedString::from(format!("water-body-{}", body.entity)))
             .flex()
             .items_center()
@@ -159,8 +161,21 @@ impl WaterPanel {
             .child(div().w(px(KIND_WIDTH)).flex_none().text_xs().child(tr(kind_label(&body.shape))))
             .child(div().w(px(SIZE_WIDTH)).flex_none().text_xs().child(size))
             .child(div().w(px(COST_WIDTH)).flex_none().child(cost_bar(SharedString::from(format!("water-cost-{}", body.entity)), body.gpu_ms, budget, false, tr("GPU"))))
-            .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(waves))
-            .into_any_element()
+            .child(div().flex_1().text_xs().text_color(rgb(ui::TEXT_DIM)).child(waves));
+        if is_river {
+            row = row.child(
+                ui::tool_button(
+                    SharedString::from(format!("water-propose-domain-{entity}")),
+                    tr("Propose Domain"),
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.act(methods::PROPOSE_DOMAIN, json!({ "entity": entity }), cx);
+                    }),
+                )
+                .tooltip(ui::tooltip(tr("Create a Flow domain sized along this river spline."))),
+            );
+        }
+        row.into_any_element()
     }
 
     /// The wakes of floating bodies: one grid around the camera, on the CPU.

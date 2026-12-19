@@ -255,6 +255,9 @@ pub struct ShowFlags {
     /// The attenuation radii of every sound emitter, faint; the selected
     /// emitters always show theirs.
     pub audio_radii: bool,
+    /// Colours every Flow water domain by its simulation cost (green cheap,
+    /// yellow moderate, red heavy).
+    pub water_cost: bool,
     /// The style of the selection outline.
     pub selection: SelectionStyle,
 }
@@ -269,6 +272,7 @@ impl Default for ShowFlags {
             game_view: false,
             outline: true,
             audio_radii: false,
+            water_cost: false,
             zones: false,
             zone_weights: false,
             selection: SelectionStyle::default(),

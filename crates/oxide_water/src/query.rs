@@ -47,6 +47,20 @@ impl WaterQuery<'_, '_> {
         self.bodies.is_empty() && self.domains.is_empty()
     }
 
+    /// Like [`Self::at`], for deterministic gameplay logic (triggers, Tarsia
+    /// scripts): logs a warning when the answering water is not deterministic
+    /// across machines (`docs/water.md`, *Multiplayer*).
+    pub fn at_for_gameplay(&self, position: Vec3, caller: &str) -> Option<WaterHit> {
+        let hit = self.at(position)?;
+        if !hit.sample.deterministic {
+            warn_once!(
+                "Gameplay ({caller}) queried non-deterministic water on entity {:?} at {position}: use Surface or Baked Flow for synchronized multiplayer logic.",
+                hit.entity
+            );
+        }
+        Some(hit)
+    }
+
     /// The water over or under `position` (only its ground position counts),
     /// `None` where there is none.
     pub fn at(&self, position: Vec3) -> Option<WaterHit> {

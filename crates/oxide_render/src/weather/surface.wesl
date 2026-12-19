@@ -21,6 +21,8 @@ struct WeatherData {
     surface: vec4<f32>,
     /// wind x, wind y, gust, time
     wind: vec4<f32>,
+    /// Shoreline wetness: slope x, slope y, level at origin, wet band height (m)
+    shore_wet: vec4<f32>,
 }
 
 struct PrecipitationMap {
@@ -236,16 +238,28 @@ fn apply(in: FullscreenVertexOutput) -> @location(0) vec4<u32> {
     s.metallic = props.g;
     s.normal = octahedral_decode(unpack_24bit_normal(g.a));
 
-    let rain = weather.precipitation.x;
+    let weather_active = weather.sky.w > 0.5;
+    let rain = select(0.0, weather.precipitation.x, weather_active);
     let time = weather.wind.w;
-    let open = open_sky(world, s.normal);
+    let open = select(1.0, open_sky(world, s.normal), weather_active);
     // Walls get less rain than the ground.
     let exposure = open * mix(0.55, 1.0, saturate(s.normal.z * 2.0 + 0.5));
 
+    // Shoreline wetness: dark, smooth wet band on beaches, rocks, banks and
+    // hulls near and below the waterline (works even in clear weather).
+    var shore_w = 0.0;
+    if weather.shore_wet.w > 0.002 {
+        let water_z = weather.shore_wet.z + dot(world.xy, weather.shore_wet.xy);
+        let wave_band = weather.shore_wet.w * (0.65 + 0.55 * fbm(world.xy * 0.35 + vec2(0.0, time * 0.04)));
+        let above = world.z - water_z;
+        shore_w = (1.0 - smoothstep(-0.08, wave_band, above)) * mix(0.75, 1.0, saturate(s.normal.z * 0.5 + 0.5));
+    }
+
     // Wet, puddles and ripples.
-    let wet = weather.surface.x * exposure;
+    let weather_wet = select(0.0, weather.surface.x * exposure, weather_active);
+    let wet = max(weather_wet, shore_w);
     s = wet_surface(s, wet);
-    let puddle = puddle_mask(world, s.normal, weather.surface.y * open);
+    let puddle = select(0.0, puddle_mask(world, s.normal, weather.surface.y * open), weather_active);
     if puddle > 0.0 {
         s.normal = normalize(mix(s.normal, vec3(0.0, 0.0, 1.0), puddle));
         s.roughness = mix(s.roughness, 0.02, puddle);
@@ -267,8 +281,10 @@ fn apply(in: FullscreenVertexOutput) -> @location(0) vec4<u32> {
     }
 
     // Snow and dust lie on what faces up, in the open.
-    s = snow_surface(s, world, weather.surface.z * open);
-    s = dust_surface(s, world, weather.surface.w * open);
+    if weather_active {
+        s = snow_surface(s, world, weather.surface.z * open);
+        s = dust_surface(s, world, weather.surface.w * open);
+    }
 
     g.r = pack_unorm4x8_(vec4(pow(max(s.albedo, vec3(0.0)), vec3(1.0 / 2.2)), saturate(s.roughness)));
     props.g = saturate(s.metallic);
