@@ -8,7 +8,8 @@
 //! 1. [`step_wakes`] follows the camera, takes the depths and the pushes
 //!    gathered last frame, steps the grid and fills its texture;
 //! 2. [`gather_wakes`] asks the water under every floating body and the bed
-//!    under the blocks the grid has not measured yet, for the next step.
+//!    under the blocks the grid has not measured yet, for the next step; it
+//!    also leaves the bow of each body for the spray ([`crate::spray`]).
 //!
 //! Wakes come from physics, so the water they touch is not deterministic
 //! across machines (`docs/water.md`, *Multiplayer*).
@@ -169,6 +170,7 @@ pub(crate) fn body_size(collider: Option<&Collider>, hull: Option<&BuoyancyHull>
 pub(crate) fn gather_wakes(
     wakes: Res<Wakes>,
     mut inputs: ResMut<WakeInputs>,
+    mut bows: ResMut<crate::spray::Bows>,
     floating: Query<(Entity, &GlobalTransform, Option<&Collider>, Option<&BuoyancyHull>), (With<Buoyancy>, With<Forces>)>,
     water: WaterQuery,
     physics: PhysicsQuery,
@@ -176,6 +178,7 @@ pub(crate) fn gather_wakes(
     mut last: Local<HashMap<Entity, GlobalTransform>>,
 ) {
     inputs.sources.clear();
+    bows.0.clear();
     if water.is_empty() {
         last.clear();
         return;
@@ -207,6 +210,25 @@ pub(crate) fn gather_wakes(
             let Some(hit) = water.at(at) else { continue };
             let velocity = moved - hit.sample.velocity;
             inputs.sources.push(WakeSource { center: at, radius, velocity, surface: hit.sample.height, weight: 1.0 / count as f32 });
+        }
+        // The bow: the end of the body that leads (the stern when it backs
+        // up), where it meets the water.
+        let was_center = before.translation();
+        let heading = if (center - was_center).dot(ahead) < 0.0 { -ahead } else { ahead };
+        let front = center + heading * size.x * 0.5;
+        let was = before.transform_point(transform.affine().inverse().transform_point3(front));
+        let moved = (front - was) / dt;
+        if moved.length() <= TELEPORT_SPEED
+            && let Some(hit) = water.at(front)
+            && (front.z - hit.sample.height).abs() < (size.z * 0.5).max(0.3)
+        {
+            bows.0.push(crate::spray::Bow {
+                body: entity,
+                point: front.with_z(hit.sample.height),
+                ahead: heading,
+                width: size.y,
+                velocity: moved - hit.sample.velocity,
+            });
         }
     }
     *last = seen;

@@ -171,6 +171,17 @@ pub struct FlowState {
     pub time: f64,
 }
 
+/// A place where the water falls ([`FlowState::falls`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fall {
+    /// The cell it lands in.
+    pub at: usize,
+    /// Flow over the lip times the drop, m⁴/s.
+    pub power: f32,
+    /// How far the surface drops, metres.
+    pub drop: f32,
+}
+
 /// What a step did: for the cost read-outs and the "settled" test.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StepReport {
@@ -287,6 +298,55 @@ impl FlowState {
             depth: Some(depth),
             deterministic: true,
         })
+    }
+
+    /// Where the water falls: every face the water crosses towards a cell
+    /// whose surface is more than `min_drop` lower (a weir, a step, the lip of
+    /// a waterfall). The point is where it lands (the centre of the lower
+    /// cell at its surface), the power is the flow over the face times the
+    /// drop (m⁴/s, proportional to the energy the fall turns into spray).
+    pub fn falls(&self, min_drop: f32) -> Vec<Fall> {
+        let mut out = Vec::new();
+        let surface = |i: usize| self.bed[i] + self.depth[i];
+        let mut face = |from: usize, to: usize, speed: f32| {
+            if self.depth[from] <= DRY {
+                return;
+            }
+            let drop = surface(from) - surface(to);
+            if drop > min_drop {
+                let flow = speed.abs() * self.depth[from] * self.cell;
+                out.push(Fall { at: to, power: flow * drop, drop });
+            }
+        };
+        for y in 0..self.height {
+            for x in 1..self.width {
+                let speed = self.u[self.u_idx(x, y)];
+                let (left, right) = (self.idx(x - 1, y), self.idx(x, y));
+                if speed > 0.0 {
+                    face(left, right, speed);
+                } else if speed < 0.0 {
+                    face(right, left, speed);
+                }
+            }
+        }
+        for y in 1..self.height {
+            for x in 0..self.width {
+                let speed = self.v[self.v_idx(x, y)];
+                let (below, above) = (self.idx(x, y - 1), self.idx(x, y));
+                if speed > 0.0 {
+                    face(below, above, speed);
+                } else if speed < 0.0 {
+                    face(above, below, speed);
+                }
+            }
+        }
+        out
+    }
+
+    /// World centre of a cell, at the water's surface (or the bed when dry).
+    pub fn cell_surface(&self, index: usize) -> Vec3 {
+        let (x, y) = (index % self.width, index / self.width);
+        (self.origin + Vec2::new(x as f32, y as f32) * self.cell).extend(self.bed[index] + self.depth[index])
     }
 
     /// Foam at a world point.
@@ -875,6 +935,38 @@ mod tests {
             }
         }
         bed
+    }
+
+    #[test]
+    fn water_falls_where_it_drops_over_a_step() {
+        // A channel with a 1 m step halfway: after the water runs, the falls
+        // are at the foot of the step, and nowhere else.
+        let mut bed = Grid::new(Vec2::ZERO, 0.5, 40, 6, 0.0);
+        for y in 0..6 {
+            for x in 0..40 {
+                let bank = if y == 0 || y == 5 { 3.0 } else { 0.0 };
+                bed.set(x, y, if x < 20 { 2.0 } else { 1.0 } - 0.01 * x as f32 + bank);
+            }
+        }
+        let mut state = FlowState::new(&bed);
+        let source = [Modifier::Source { center: Vec2::new(1.0, 1.25), radius: 0.6, rate: 0.3, velocity: Vec2::ZERO }];
+        let mut borders = [Border::Closed; 4];
+        borders[1] = Border::Open;
+        for _ in 0..40 {
+            state.step(0.25, &FlowSettings::default(), &source, borders, 1000);
+        }
+        let falls = state.falls(0.25);
+        assert!(!falls.is_empty());
+        for fall in &falls {
+            let x = fall.at % state.width;
+            assert!((20..=22).contains(&x), "fall at x {x}");
+            assert!(fall.power > 0.0);
+        }
+        let at = state.cell_surface(falls[0].at);
+        assert!(at.x >= 10.0 && at.x <= 11.0);
+        // Still water does not fall.
+        let flat = FlowState::new(&Grid::new(Vec2::ZERO, 1.0, 5, 5, 0.0));
+        assert!(flat.falls(0.0).is_empty());
     }
 
     #[test]

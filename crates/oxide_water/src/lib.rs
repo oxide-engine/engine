@@ -19,6 +19,7 @@ pub mod flow;
 pub mod methods;
 pub mod query;
 pub mod surface;
+pub mod spray;
 pub mod wakes;
 
 use bevy::prelude::*;
@@ -85,11 +86,12 @@ impl Plugin for OxideWaterPlugin {
             .init_resource::<WaterContent>()
             .init_resource::<wakes::Wakes>()
             .init_resource::<wakes::WakeInputs>()
+            .init_resource::<spray::Bows>()
             .configure_sets(Update, (WaterSystems::Simulate, WaterSystems::Draw).chain())
             .add_systems(First, tick_clock)
             .add_systems(
                 Update,
-                (body::update_waves, flow::run_domains, buoyancy::build_hulls, (wakes::step_wakes, wakes::gather_wakes).chain()).in_set(WaterSystems::Simulate),
+                (body::update_waves, flow::run_domains, buoyancy::build_hulls, (wakes::step_wakes, wakes::gather_wakes, spray::spray).chain(), spray::fall_spray.after(flow::run_domains)).in_set(WaterSystems::Simulate),
             )
             .add_systems(PostUpdate, camera::update_cameras.after(bevy::transform::TransformSystems::Propagate))
             .add_systems(

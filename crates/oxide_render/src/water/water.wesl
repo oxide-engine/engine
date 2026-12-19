@@ -819,7 +819,19 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
 
     // Lighting: reflections, the sun's highlight, the foam's diffuse.
     var pbr_input = pbr_input_from_standard_material(in, is_front);
-    let N_lit = select(-N, N, is_front);
+    var N_lit = select(-N, N, is_front);
+    // Seen from the air, a slope facing away sends the reflection below the
+    // horizon, into the ground of the sky's map (brown stripes in the
+    // troughs). Water never shows that: below its horizon is more water. The
+    // reflection stops at the horizon instead (the normal halfway between
+    // the eye and that direction).
+    if is_front {
+        let R_lit = reflect(-V, N_lit);
+        if R_lit.z < 0.02 {
+            let level_R = normalize(vec3<f32>(R_lit.xy, 0.0) + vec3<f32>(0.0, 0.0, 0.02 * length(R_lit.xy)));
+            N_lit = normalize(V + level_R);
+        }
+    }
     pbr_input.N = N_lit;
     pbr_input.world_normal = N_lit;
     pbr_input.V = V;
