@@ -16,6 +16,7 @@
 //   rough; glow through the crests towards the sun.
 // From below: the sky through Snell's window, the water's colour beyond it.
 
+import bevy_render::maths::quat_rotate;
 import bevy_pbr::render::{
     pbr_functions,
     pbr_types,
@@ -48,6 +49,7 @@ struct WaterUniform {
     shore_area: vec4<f32>,
     lods: array<vec4<f32>, 6>,
     wakes_area: vec4<f32>,
+    scene_view: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> water: WaterUniform;
@@ -61,6 +63,8 @@ struct WaterUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(108) var shore_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(109) var wakes_map: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(110) var wakes_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(111) var scene_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(112) var scene_sampler: sampler;
 
 fn mode() -> u32 { return water.counts.x; }
 fn cascades() -> u32 { return water.counts.y; }
@@ -380,6 +384,187 @@ fn scene_depth(frag: vec2<f32>) -> f32 {
     return 0.0;
 }
 
+// ---------------------------------------------------------------------------
+// The scene around the water (`water/scene.rs`)
+
+// Whether this view is the one whose colour was copied for the water.
+fn scene_ready() -> bool {
+    return water.scene_view.w > 0.5 && distance(view.world_position, water.scene_view.xyz) < 1.0e-3;
+}
+
+// The sky the environment map gives along a direction, as Bevy reads it
+// for the specular light (exposed, like the copy of the scene).
+@if(ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
+    let index = lights_probes_index();
+    if index < 0 {
+        return vec3<f32>(0.0);
+    }
+    var dir = quat_rotate(mesh_view_bindings::light_probes.view_rotation, direction);
+    dir.z = -dir.z;
+    let levels = f32(textureNumLevels(mesh_view_bindings::specular_environment_maps[index]) - 1u);
+    return textureSampleLevel(mesh_view_bindings::specular_environment_maps[index], mesh_view_bindings::environment_map_sampler, dir, perceptual_roughness * levels).rgb
+        * mesh_view_bindings::light_probes.intensity_for_view * view.exposure;
+}
+
+@if(ENVIRONMENT_MAP && !MULTIPLE_LIGHT_PROBES_IN_ARRAY)
+fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
+    if lights_probes_index() < 0 {
+        return vec3<f32>(0.0);
+    }
+    var dir = quat_rotate(mesh_view_bindings::light_probes.view_rotation, direction);
+    dir.z = -dir.z;
+    let level = perceptual_roughness * f32(mesh_view_bindings::light_probes.smallest_specular_mip_level_for_view);
+    return textureSampleLevel(mesh_view_bindings::specular_environment_map, mesh_view_bindings::environment_map_sampler, dir, level).rgb
+        * mesh_view_bindings::light_probes.intensity_for_view * view.exposure;
+}
+
+@if(!ENVIRONMENT_MAP)
+fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
+    return vec3<f32>(0.0);
+}
+
+fn lights_probes_index() -> i32 {
+    return mesh_view_bindings::light_probes.view_cubemap_index;
+}
+
+// A world point on the screen: uv (0–1 over the viewport), NDC depth, and
+// whether it is in front of the camera and inside the picture.
+struct ScreenPoint {
+    uv: vec2<f32>,
+    depth: f32,
+    inside: bool,
+}
+
+fn to_screen(p: vec3<f32>) -> ScreenPoint {
+    var out: ScreenPoint;
+    let clip = view.clip_from_world * vec4<f32>(p, 1.0);
+    if clip.w <= 1.0e-4 {
+        out.inside = false;
+        return out;
+    }
+    let ndc = clip.xyz / clip.w;
+    out.uv = ndc.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+    out.depth = ndc.z;
+    out.inside = all(out.uv >= vec2<f32>(0.0)) && all(out.uv <= vec2<f32>(1.0));
+    return out;
+}
+
+// The opaque scene's point at a uv, from the depth prepass; none (w = 0)
+// where nothing was drawn.
+fn scene_point(uv: vec2<f32>) -> vec4<f32> {
+    let depth = scene_depth(uv * view.viewport.zw);
+    if depth <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let ndc = vec3<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), depth);
+    return vec4<f32>(position_ndc_to_world(ndc), 1.0);
+}
+
+fn scene_color(uv: vec2<f32>) -> vec3<f32> {
+    // The copy is the size of the target: the viewport's corner moves it.
+    let pixel = view.viewport.xy + uv * view.viewport.zw;
+    return textureSampleLevel(scene_map, scene_sampler, pixel / vec2<f32>(textureDimensions(scene_map)), 0.0).rgb;
+}
+
+// What is seen through the surface, bent by its slope (Crest, Waterways):
+// the point under the water moves against the slope, more for a longer
+// path, and is looked up where it lands. If it would land on something in
+// front of the water, the straight view is kept. rgb, and the length of
+// the path through the water to it in w.
+fn refracted(uv: vec2<f32>, world: vec3<f32>, N: vec3<f32>, path: f32) -> vec4<f32> {
+    let straight = vec4<f32>(scene_color(uv), path);
+    let behind = scene_point(uv);
+    if behind.w == 0.0 {
+        return straight;
+    }
+    let shifted = behind.xyz - vec3<f32>(N.x, N.y, 0.0) * 0.4 * min(path, 3.0);
+    let moved = to_screen(shifted);
+    if !moved.inside {
+        return straight;
+    }
+    let landed = scene_point(moved.uv);
+    if landed.w == 0.0 {
+        return straight;
+    }
+    let to_water = distance(view.world_position, world);
+    if distance(view.world_position, landed.xyz) <= to_water {
+        return straight;
+    }
+    return vec4<f32>(scene_color(moved.uv), distance(world, landed.xyz));
+}
+
+// A reflection of what is on screen along R (as Patina's screen trace):
+// 48 steps over the depth of the opaque scene, a hit where the ray goes
+// behind it by less than max(0.2 m, 4 % of the depth), refined by halving.
+// The surface found must lie on the ray and face it (its normal from the
+// depth around it), or it is the edge of something the ray passes behind.
+// rgb, and how far it can be trusted in a (0 for a miss, less near the
+// edges of the picture and far along the ray).
+fn screen_reflection(world: vec3<f32>, R: vec3<f32>) -> vec4<f32> {
+    let eye = view.world_position;
+    var near = 0.0;
+    var far = 0.2;
+    for (var i = 0; i < 48; i++) {
+        let p = world + R * far;
+        let s = to_screen(p);
+        if !s.inside {
+            return vec4<f32>(0.0);
+        }
+        let hit = scene_point(s.uv);
+        if hit.w > 0.0 {
+            let ray = distance(eye, p);
+            let scene = distance(eye, hit.xyz);
+            if ray > scene {
+                if ray - scene > max(0.2, 0.04 * scene) {
+                    // Passing behind something: what it reaches is hidden.
+                    return vec4<f32>(0.0);
+                }
+                for (var k = 0; k < 5; k++) {
+                    let mid = 0.5 * (near + far);
+                    let q = to_screen(world + R * mid);
+                    let h = scene_point(q.uv);
+                    if h.w > 0.0 && distance(eye, world + R * mid) > distance(eye, h.xyz) {
+                        far = mid;
+                    } else {
+                        near = mid;
+                    }
+                }
+                let found = to_screen(world + R * far);
+                let surface = scene_point(found.uv);
+                if surface.w == 0.0 {
+                    return vec4<f32>(0.0);
+                }
+                let along = dot(surface.xyz - world, R);
+                let off_ray = length(surface.xyz - (world + R * along));
+                if along < 0.3 || off_ray > max(0.05, 0.02 * along) {
+                    return vec4<f32>(0.0);
+                }
+                // The normal of the surface from its neighbours on screen.
+                let texel = 1.0 / view.viewport.zw;
+                let right = scene_point(found.uv + vec2<f32>(texel.x, 0.0));
+                let down = scene_point(found.uv + vec2<f32>(0.0, texel.y));
+                if right.w > 0.0 && down.w > 0.0 {
+                    let normal = cross(right.xyz - surface.xyz, down.xyz - surface.xyz);
+                    let facing = select(normal, -normal, dot(normal, eye - surface.xyz) < 0.0);
+                    if dot(facing, R) >= 0.0 {
+                        return vec4<f32>(0.0);
+                    }
+                }
+                let edge = min(found.uv, vec2<f32>(1.0) - found.uv);
+                let trust = smoothstep(0.0, 0.08, min(edge.x, edge.y)) * (1.0 - smoothstep(25.0, 50.0, far));
+                return vec4<f32>(scene_color(found.uv), trust);
+            }
+        }
+        near = far;
+        far = far * 1.12 + 0.08;
+        if far > 50.0 {
+            break;
+        }
+    }
+    return vec4<f32>(0.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> FragmentOutput {
     let world = in.world_position.xyz;
@@ -569,8 +754,40 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     if is_front {
         let fresnel = schlick(0.02, dot(N, V));
         let through = (1.0 - fresnel) * (1.0 - foam);
-        color = water_color * through + lit.rgb;
-        keep = through * seen_through;
+        let has_scene = scene_ready();
+@if(!DEPTH_PREPASS)
+        let use_scene = false;
+@if(DEPTH_PREPASS)
+        let use_scene = has_scene;
+        if use_scene {
+            // The scene behind, bent, fading with its own path through the
+            // water; the water is opaque over it.
+            let behind = refracted(uv, world, N, path);
+            let bent = exp(-water.absorption.rgb * behind.w);
+            let body = inscatter * (vec3<f32>(1.0) - bent) + behind.rgb * bent;
+            color = lit.rgb + body * through;
+            keep = 0.0;
+            // What is on screen takes the place of the sky it hides in the
+            // reflection (Patina's rule), on calm enough water.
+            let roughness = pbr_input.material.perceptual_roughness;
+            if roughness < 0.35 {
+                // One ray per pixel along the full detail of the small waves
+                // would scatter: half on the sand, half on the sky, a grain of
+                // colour. Traced on a normal halfway to the vertical (as
+                // web-ocean evaluates its Fresnel), the reflection is the
+                // stretched, coherent image water shows.
+                let smooth_normal = normalize(mix(N, vec3<f32>(0.0, 0.0, 1.0), 0.5));
+                let R = reflect(-V, smooth_normal);
+                let seen = screen_reflection(world, R);
+                if seen.a > 0.0 {
+                    let sky = sky_radiance(R, roughness);
+                    color += (seen.rgb - sky) * fresnel * (1.0 - foam) * seen.a * (1.0 - roughness / 0.35);
+                }
+            }
+        } else {
+            color = water_color * through + lit.rgb;
+            keep = through * seen_through;
+        }
     } else {
         // From below: Snell's window. Beyond the critical angle the surface
         // mirrors the water itself.

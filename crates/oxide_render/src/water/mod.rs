@@ -7,9 +7,11 @@
 //!   It is drawn in the transparent pass with premultiplied alpha and reads
 //!   the depth of what is under it: the scene behind fades with the length of
 //!   the path through the water, by the body's absorption and scattering
-//!   colours. (Bevy's screen-space transmission, which would refract, breaks
-//!   the views Patina draws, so the picture is not copied.) Reflections and the sun come from the PBR lighting, foam from
-//!   the folding of the waves, the shore and the flow.
+//!   colours. In the main view it reads a copy of the scene ([`scene`]): what
+//!   is under the surface is bent by its slope, and what is on screen is
+//!   reflected in place of the sky. Reflections of the sky and the sun come
+//!   from the PBR lighting, foam from the folding of the waves, the shore and
+//!   the flow.
 //! - [`underwater`]: the camera under the surface (absorption and scattering
 //!   with distance, darker with depth, the waterline across the lens).
 //!
@@ -19,6 +21,7 @@
 //! the state of the solver).
 
 pub mod fft;
+pub mod scene;
 pub mod underwater;
 
 use bevy::asset::embedded_asset;
@@ -30,6 +33,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::shader::ShaderRef;
 
 pub use fft::GpuWaves;
+pub use scene::WaterScene;
 pub use underwater::{CameraUnderwater, UnderwaterPlugin};
 
 /// The water material: Bevy's standard material for the lighting, with the
@@ -55,7 +59,7 @@ pub struct WaterRenderPlugin;
 impl Plugin for WaterRenderPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "water.wesl");
-        app.add_plugins(MaterialPlugin::<WaterMaterial>::default()).add_plugins(UnderwaterPlugin);
+        app.add_plugins(MaterialPlugin::<WaterMaterial>::default()).add_plugins((UnderwaterPlugin, scene::WaterScenePlugin));
         fft::build(app);
     }
 }
@@ -115,6 +119,9 @@ pub struct WaterUniform {
     /// Wakes around the camera: world x, y of the grid's corner, its side,
     /// 1 when there are waves to draw.
     pub wakes_area: Vec4,
+    /// The copy of the scene behind the water ([`scene::WaterScene::view`]):
+    /// the eye it was taken from, 1 when there is one.
+    pub scene_view: Vec4,
 }
 
 impl Default for WaterUniform {
@@ -134,6 +141,7 @@ impl Default for WaterUniform {
             shore_area: Vec4::ZERO,
             lods: [Vec4::ZERO; MAX_LODS / 2],
             wakes_area: Vec4::ZERO,
+            scene_view: Vec4::ZERO,
         }
     }
 }
@@ -191,6 +199,11 @@ pub struct WaterShader {
     #[texture(109)]
     #[sampler(110)]
     pub wakes: Option<Handle<Image>>,
+    /// The scene behind the water, for refraction and screen reflections
+    /// ([`scene::WaterScene`]).
+    #[texture(111)]
+    #[sampler(112)]
+    pub scene: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for WaterShader {
@@ -391,8 +404,8 @@ mod tests {
 
     #[test]
     fn the_uniform_has_the_shader_layout() {
-        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes: 33 vec4.
-        assert_eq!(WaterUniform::min_size().get(), 33 * 16);
+        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes, the scene: 34 vec4.
+        assert_eq!(WaterUniform::min_size().get(), 34 * 16);
     }
 
     #[test]

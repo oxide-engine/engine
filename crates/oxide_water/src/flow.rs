@@ -661,6 +661,7 @@ fn draw_domains(
     mut meshes_q: Query<(&mut Transform, &mut Visibility, &mut Aabb), With<DomainMesh>>,
     clock: Res<WaterClock>,
     wakes: Res<crate::wakes::Wakes>,
+    scene: Res<oxide_render::water::WaterScene>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<WaterMaterial>>,
@@ -695,6 +696,7 @@ fn draw_domains(
         }
         params.shore_area = Vec4::ZERO;
         params.wakes_area = wakes.area();
+        params.scene_view = scene.view();
         let (displacement, normals) = waves.and_then(|w| w.images.clone()).map_or((None, None), |(_, d, n)| (Some(d), Some(n)));
 
         let needs_new = drawing.is_none_or(|d| d.size != (w, h));
@@ -704,7 +706,7 @@ fn draw_domains(
             }
             let state = images.add(state_image(&shown));
             let foam = images.add(foam_image(&shown));
-            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone() };
+            let extension = WaterShader { params, displacement, normals, flow: Some(state.clone()), flow_foam: Some(foam.clone()), shore: None, wakes: wakes.image.clone(), scene: scene.image.clone() };
             let material = materials.add(WaterMaterial { base: base_material(), extension });
             let quads = (w.max(h) as u32).clamp(8, 256);
             let mesh = meshes.add(water::grid_mesh(quads));
@@ -731,6 +733,7 @@ fn draw_domains(
         if let Some(mut material) = materials.get_mut(&drawing.material) {
             material.extension.params = params;
             material.extension.wakes = wakes.image.clone();
+            material.extension.scene = scene.image.clone();
             material.extension.displacement = displacement;
             material.extension.normals = normals;
         }
