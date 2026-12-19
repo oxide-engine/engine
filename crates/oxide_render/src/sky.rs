@@ -9,8 +9,10 @@
 //!   towards +Y.
 //! - **Time**: with `day_length_minutes` > 0 the hour advances with the game time
 //!   (still when the game is paused, so also in the editor outside Play).
-//! - **Weather**: a preset ([`Weather`]) decides cloud coverage and extra
-//!   fog; changing preset fades over `weather_transition` seconds.
+//! - **Weather**: the path of a preset (`engine://weather/rain` or a project
+//!   `.oxweather`), overrides by value and the surface state; [`crate::weather`]
+//!   turns them into the continuous values of the level ([`LevelWeather`]), which
+//!   decide clouds, fog and wind here ([docs/weather.md](../../../docs/weather.md)).
 //! - **Layer**: the sky does not write into the scene's [`RenderSettings`]. It
 //!   computes a layer ([`SkyLayer`]) that is put over the resolved
 //!   settings of each camera ([`layered`]): physical sky on, clouds and
@@ -26,8 +28,11 @@ use std::borrow::Cow;
 use bevy::light::DirectionalLight;
 use bevy::prelude::*;
 
+use oxide_weather_core::{SurfaceRates, SurfaceState, WeatherField, WeatherIcon, WeatherOverrides, WeatherValues, engine_preset_path};
+
 use crate::axes::{FORWARD, RIGHT, UP, look};
 use crate::settings::{ExposureMode, RenderInternal, RenderSettings, SkyMode};
+use crate::weather::LevelWeather;
 
 /// The sky of the level: time of day, sun position and weather. One per
 /// level; if there are more, the first one applies.
@@ -48,10 +53,36 @@ pub struct Sky {
     pub north: f32,
     /// Light of the sun high in the sky, in lux.
     pub sun_illuminance: f32,
-    /// The weather.
-    pub weather: Weather,
+    /// The weather preset: `engine://weather/rain` or a `.oxweather` of the Content.
+    pub weather: String,
     /// How many seconds it takes to go from one weather to another.
     pub weather_transition: f32,
+    /// Where the wind of the engine's presets blows towards, in degrees around the
+    /// vertical axis: 0 = +X (forward), 90 = +Y (right).
+    #[reflect(default)]
+    pub wind_direction: f32,
+    /// Values pinned by hand whatever the preset says.
+    #[reflect(default)]
+    pub overrides: WeatherPins,
+    /// What the weather leaves on the ground and how fast.
+    #[reflect(default)]
+    pub surface: SkySurface,
+    /// A climate (`engine://climate/temperate` or a `.oxclimate`) that changes the
+    /// preset by itself with the seasons; empty = off.
+    #[reflect(default)]
+    pub forecast: String,
+    /// Days in a year of the level: fewer for games where a day lasts minutes.
+    #[reflect(default = "default_days_per_year")]
+    pub days_per_year: f32,
+    /// The seed of gusts, lightning and forecast: the same seed gives the same weather.
+    #[reflect(default)]
+    pub weather_seed: u32,
+    /// The particle effects of the weather; empty = the engine's.
+    #[reflect(default)]
+    pub effects: WeatherEffects,
+    /// The sounds of the weather; empty = the engine's.
+    #[reflect(default)]
+    pub sounds: WeatherSounds,
     /// The exposure follows the sun (day, sunset, night) instead of
     /// that of the Render Settings.
     #[reflect(default = "default_true")]
@@ -60,6 +91,157 @@ pub struct Sky {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_days_per_year() -> f32 {
+    365.0
+}
+
+/// One value pinned by hand.
+#[derive(Reflect, Clone, Copy, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct WeatherPin {
+    pub pinned: bool,
+    pub value: f32,
+}
+
+/// The wind pinned by hand: speed (m/s) and where it blows towards (degrees).
+#[derive(Reflect, Clone, Copy, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct WindPin {
+    pub pinned: bool,
+    pub speed: f32,
+    pub direction: f32,
+}
+
+/// The overrides by value of the Sky: "this preset, but no wind".
+#[derive(Reflect, Clone, Copy, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct WeatherPins {
+    pub cloud_coverage: WeatherPin,
+    pub fog: WeatherPin,
+    pub rain: WeatherPin,
+    pub snow: WeatherPin,
+    pub dust: WeatherPin,
+    pub thunder: WeatherPin,
+    pub wind: WindPin,
+    pub gusts: WeatherPin,
+}
+
+impl WeatherPins {
+    /// As the core's overrides.
+    pub fn to_overrides(&self) -> WeatherOverrides {
+        let pin = |p: &WeatherPin| p.pinned.then_some(p.value);
+        WeatherOverrides {
+            cloud_coverage: pin(&self.cloud_coverage),
+            fog: pin(&self.fog),
+            rain: pin(&self.rain),
+            snow: pin(&self.snow),
+            dust: pin(&self.dust),
+            thunder: pin(&self.thunder),
+            gusts: pin(&self.gusts),
+            wind: self.wind.pinned.then(|| {
+                let (sin, cos) = self.wind.direction.to_radians().sin_cos();
+                [cos * self.wind.speed, sin * self.wind.speed]
+            }),
+        }
+    }
+
+    /// One pin by field.
+    pub fn pin_mut(&mut self, field: WeatherField) -> Option<&mut WeatherPin> {
+        match field {
+            WeatherField::CloudCoverage => Some(&mut self.cloud_coverage),
+            WeatherField::Fog => Some(&mut self.fog),
+            WeatherField::Rain => Some(&mut self.rain),
+            WeatherField::Snow => Some(&mut self.snow),
+            WeatherField::Dust => Some(&mut self.dust),
+            WeatherField::Thunder => Some(&mut self.thunder),
+            WeatherField::Gusts => Some(&mut self.gusts),
+            WeatherField::Wind => None,
+        }
+    }
+}
+
+/// Simulated: the ground gets wet and dries with the weather. Manual: the values below.
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub enum SurfaceMode {
+    #[default]
+    Simulated,
+    Manual,
+}
+
+/// The surface state of the Sky: how it is simulated, or the values pinned by hand.
+#[derive(Reflect, Clone, Copy, PartialEq, Debug)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct SkySurface {
+    pub mode: SurfaceMode,
+    /// Manual values (0–1): how wet, how many puddles, how much snow and dust.
+    pub wetness: f32,
+    pub puddles: f32,
+    pub snow_cover: f32,
+    pub dust_cover: f32,
+    /// Seconds for a downpour to wet a dry ground.
+    pub wet_time: f32,
+    /// Seconds for a soaked ground to dry.
+    pub dry_time: f32,
+    /// Seconds for a heavy snowfall to whiten the ground.
+    pub snow_time: f32,
+    /// Seconds for the snow to melt under rain or sun.
+    pub melt_time: f32,
+}
+
+impl Default for SkySurface {
+    fn default() -> Self {
+        let rates = SurfaceRates::default();
+        Self {
+            mode: SurfaceMode::Simulated,
+            wetness: 0.0,
+            puddles: 0.0,
+            snow_cover: 0.0,
+            dust_cover: 0.0,
+            wet_time: rates.wet_time,
+            dry_time: rates.dry_time,
+            snow_time: rates.snow_time,
+            melt_time: rates.melt_time,
+        }
+    }
+}
+
+impl SkySurface {
+    pub fn rates(&self) -> SurfaceRates {
+        SurfaceRates { wet_time: self.wet_time, dry_time: self.dry_time, snow_time: self.snow_time, melt_time: self.melt_time }
+    }
+
+    pub fn manual(&self) -> SurfaceState {
+        SurfaceState { wetness: self.wetness, puddles: self.puddles, snow_cover: self.snow_cover, dust_cover: self.dust_cover }
+    }
+}
+
+/// The particle effects of the weather (`.oxfx` of the Content); empty = the engine's.
+#[derive(Reflect, Clone, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct WeatherEffects {
+    pub rain_effect: String,
+    pub splash_effect: String,
+    pub snow_effect: String,
+    pub dust_effect: String,
+}
+
+/// The sounds of the weather (clips of the Content); empty = the engine's.
+#[derive(Reflect, Clone, PartialEq, Debug, Default)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct WeatherSounds {
+    pub light_rain: String,
+    pub rain: String,
+    pub heavy_rain: String,
+    pub rain_under_cover: String,
+    pub wind: String,
+    pub strong_wind: String,
+    pub blizzard: String,
+    pub dust: String,
+    pub thunder_near: String,
+    pub thunder_far: String,
 }
 
 impl Default for Sky {
@@ -72,58 +254,17 @@ impl Default for Sky {
             day_of_year: 172.0,
             north: 0.0,
             sun_illuminance: 100_000.0,
-            weather: Weather::PartlyCloudy,
+            weather: engine_preset_path(WeatherIcon::PartlyCloudy),
             weather_transition: 10.0,
+            wind_direction: 0.0,
+            overrides: WeatherPins::default(),
+            surface: SkySurface::default(),
+            forecast: String::new(),
+            days_per_year: 365.0,
+            weather_seed: 0,
+            effects: WeatherEffects::default(),
+            sounds: WeatherSounds::default(),
             auto_exposure: true,
-        }
-    }
-}
-
-/// The weather presets.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[reflect(Default, Clone, PartialEq)]
-pub enum Weather {
-    /// Clear: no clouds.
-    Clear,
-    /// A few cumulus.
-    #[default]
-    PartlyCloudy,
-    /// Cloudy: half the sky covered.
-    Cloudy,
-    /// Overcast: almost all the sky, flat light.
-    Overcast,
-    /// Low fog under a cloudy sky.
-    Foggy,
-}
-
-/// The values the weather decides, those that fade from one preset to another.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct WeatherValues {
-    /// Cloud coverage (0 = clear).
-    pub cloud_coverage: f32,
-    /// Extra height fog density compared with the scene.
-    pub fog_density: f32,
-}
-
-impl Weather {
-    pub fn values(self) -> WeatherValues {
-        let (cloud_coverage, fog_density) = match self {
-            Self::Clear => (0.0, 0.0),
-            Self::PartlyCloudy => (0.3, 0.0),
-            Self::Cloudy => (0.55, 0.0),
-            Self::Overcast => (0.92, 0.004),
-            Self::Foggy => (0.6, 0.06),
-        };
-        WeatherValues { cloud_coverage, fog_density }
-    }
-}
-
-impl WeatherValues {
-    fn lerp(self, to: Self, t: f32) -> Self {
-        let t = t.clamp(0.0, 1.0);
-        Self {
-            cloud_coverage: self.cloud_coverage + (to.cloud_coverage - self.cloud_coverage) * t,
-            fog_density: self.fog_density + (to.fog_density - self.fog_density) * t,
         }
     }
 }
@@ -137,23 +278,16 @@ pub struct SkyLayer(pub Option<SkyState>);
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SkyState {
     pub weather: WeatherValues,
+    /// The wind of this moment with its gust, m/s: what moves the clouds.
+    pub wind_now: [f32; 2],
     /// The manual exposure that follows the sun (`None` = the scene's).
     pub exposure_ev100: Option<f32>,
 }
 
 impl From<WeatherValues> for SkyState {
     fn from(weather: WeatherValues) -> Self {
-        Self { weather, exposure_ev100: None }
+        Self { weather, wind_now: weather.wind, exposure_ev100: None }
     }
-}
-
-/// The weather transition in progress.
-#[derive(Default)]
-pub(crate) struct Transition {
-    from: Option<WeatherValues>,
-    to: Option<Weather>,
-    elapsed: f32,
-    current: Option<WeatherValues>,
 }
 
 /// The layer that applies to a camera: none for the editor's Unlit and Wireframe
@@ -179,20 +313,44 @@ pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option
     s.sky.mode = SkyMode::Atmosphere;
     s.clouds.enabled = weather.cloud_coverage > 0.01;
     s.clouds.coverage = weather.cloud_coverage;
-    if weather.fog_density > 0.0001 {
+    // The clouds move with the weather's wind, faster at altitude.
+    let wind = Vec2::from(state.wind_now);
+    let speed = wind.length();
+    if speed > 0.01 {
+        s.clouds.wind_direction = wind / speed;
+        s.clouds.wind_speed = speed * CLOUD_WIND_SCALE;
+    }
+    let fog_density = weather.fog * FOG_DENSITY + weather.dust * DUST_FOG_DENSITY;
+    if fog_density > 0.0001 {
         let base_density = if s.height_fog.enabled { s.height_fog.density } else { 0.0 };
         s.height_fog.enabled = true;
-        s.height_fog.density = base_density + weather.fog_density;
+        s.height_fog.density = base_density + fog_density;
+        // The fog takes the colour of the dust.
+        let dust = (weather.dust / (weather.dust + weather.fog + 1e-4)).clamp(0.0, 1.0);
+        if dust > 0.0 {
+            let base = s.height_fog.color.to_linear();
+            let sand = Color::srgb(0.78, 0.62, 0.42).to_linear();
+            s.height_fog.color = Color::LinearRgba(base.mix(&sand, dust));
+        }
     }
     Some(Cow::Owned(s))
 }
+
+/// The extra height fog density of `fog` = 1 (a thick fog).
+pub const FOG_DENSITY: f32 = 0.06;
+/// The extra density of a full dust storm.
+pub const DUST_FOG_DENSITY: f32 = 0.04;
+/// How much faster than on the ground the wind moves the clouds.
+pub const CLOUD_WIND_SCALE: f32 = 2.5;
 
 /// Towards the sun, in the world: +Z up, north along +X turned by `north`
 /// degrees, east on its right (+Y).
 pub fn sun_direction(sky: &Sky) -> Vec3 {
     let latitude = sky.latitude.clamp(-90.0, 90.0).to_radians();
-    // Declination of the sun: −23.44° at the winter solstice (21 December).
-    let declination = (-23.44f32).to_radians() * (std::f32::consts::TAU * (sky.day_of_year + 10.0) / 365.0).cos();
+    // Declination of the sun: −23.44° at the winter solstice (21 December). A short
+    // year of the level is stretched over a real one.
+    let day = (sky.day_of_year - 1.0) * 365.0 / sky.days_per_year.max(1.0) + 1.0;
+    let declination = (-23.44f32).to_radians() * (std::f32::consts::TAU * (day + 10.0) / 365.0).cos();
     // Hour angle: 15° per hour, zero at noon.
     let hour_angle = ((sky.time_of_day.rem_euclid(24.0) - 12.0) * 15.0).to_radians();
     let sin_elevation = latitude.sin() * declination.sin() + latitude.cos() * declination.cos() * hour_angle.cos();
@@ -234,7 +392,11 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.register_type::<Sky>()
             .init_resource::<SkyLayer>()
-            .add_systems(PostUpdate, (advance_time, update_sky).chain().before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (advance_time.before(crate::weather::WeatherSystems::Resolve), update_sky.after(crate::weather::WeatherSystems::Resolve))
+                    .before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -247,7 +409,14 @@ fn advance_time(time: Res<Time<Virtual>>, mut skies: Query<&mut Sky>) {
     for mut sky in &mut skies {
         if sky.day_length_minutes > 0.0 {
             let hours = dt / (sky.day_length_minutes * 60.0) * 24.0;
-            sky.time_of_day = (sky.time_of_day + hours).rem_euclid(24.0);
+            let next = sky.time_of_day + hours;
+            // Past midnight a new day starts, and the year turns with the days.
+            let days = (next / 24.0).floor();
+            if days >= 1.0 {
+                let year = sky.days_per_year.max(1.0);
+                sky.day_of_year = (sky.day_of_year - 1.0 + days).rem_euclid(year) + 1.0;
+            }
+            sky.time_of_day = next.rem_euclid(24.0);
         }
     }
 }
@@ -255,40 +424,26 @@ fn advance_time(time: Res<Time<Virtual>>, mut skies: Query<&mut Sky>) {
 /// The sun and the weather layer from the level's sky.
 #[allow(clippy::type_complexity)]
 pub(crate) fn update_sky(
-    time: Res<Time<Virtual>>,
     skies: Query<(Entity, &Sky)>,
+    weather: Res<LevelWeather>,
     mut lights: Query<(Entity, &mut DirectionalLight, &mut Transform), Without<RenderInternal>>,
     mut layer: ResMut<SkyLayer>,
-    mut transition: Local<Transition>,
     mut sun: Local<Option<Entity>>,
 ) {
     let Some((_, sky)) = skies.iter().min_by_key(|(entity, _)| *entity) else {
         if layer.0.is_some() {
             layer.0 = None;
         }
-        *transition = Transition::default();
         *sun = None;
         return;
     };
 
-    // The weather: from the current value to the new preset. With the game stopped (editor
-    // outside Play) the change is immediate.
-    if transition.to != Some(sky.weather) {
-        transition.from = transition.current;
-        transition.to = Some(sky.weather);
-        transition.elapsed = 0.0;
-    }
-    transition.elapsed += time.delta_secs();
-    let target = sky.weather.values();
-    let instant = time.is_paused() || sky.weather_transition <= 0.0;
-    let current = match transition.from {
-        Some(from) if !instant => from.lerp(target, transition.elapsed / sky.weather_transition),
-        _ => target,
-    };
-    transition.current = Some(current);
+    // The weather of the level, already resolved by `crate::weather`.
+    let current = weather.values;
     let direction = sun_direction(sky);
     let state = SkyState {
         weather: current,
+        wind_now: weather.wind_now,
         exposure_ev100: sky.auto_exposure.then(|| daylight_ev100(direction, sky.sun_illuminance, current.cloud_coverage)),
     };
     if layer.0 != Some(state) {
@@ -353,20 +508,21 @@ mod tests {
         let mut base = RenderSettings::default();
         base.clouds.bottom_altitude = 2222.0;
         base.bloom.enabled = true;
-        let layer = SkyLayer(Some(Weather::Foggy.values().into()));
+        let foggy = |icon| oxide_weather_core::engine_preset(&engine_preset_path(icon)).unwrap().values(0.0);
+        let layer = SkyLayer(Some(foggy(WeatherIcon::Foggy).into()));
         let s = layered(Some(&base), &layer).unwrap();
         assert_eq!(s.sky.mode, SkyMode::Atmosphere);
         assert!(s.clouds.enabled && s.height_fog.enabled);
         assert_eq!(s.clouds.bottom_altitude, 2222.0);
         assert!(s.bloom.enabled);
         // Clear: no clouds; without a sky the settings pass as they are.
-        let clear = layered(Some(&base), &SkyLayer(Some(Weather::Clear.values().into()))).unwrap();
+        let clear = layered(Some(&base), &SkyLayer(Some(foggy(WeatherIcon::Clear).into()))).unwrap();
         assert!(!clear.clouds.enabled && !clear.height_fog.enabled);
         assert!(matches!(layered(Some(&base), &SkyLayer(None)), Some(Cow::Borrowed(_))));
         assert!(layered(None, &SkyLayer(None)).is_none());
         assert!(layered(None, &layer).is_some(), "the sky alone is enough");
         assert_eq!(s.exposure, base.exposure, "without automatic exposure the scene's exposure stays");
-        let auto = SkyLayer(Some(SkyState { weather: Weather::Clear.values(), exposure_ev100: Some(14.0) }));
+        let auto = SkyLayer(Some(SkyState { exposure_ev100: Some(14.0), ..foggy(WeatherIcon::Clear).into() }));
         let s = layered(Some(&base), &auto).unwrap();
         assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Manual, 14.0));
     }

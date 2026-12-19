@@ -25,7 +25,7 @@ use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
-    crate::material::register(remote)
+    crate::weather::register(crate::material::register(remote))
         .with_method(methods::VIEW_MODES, view_modes_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
         .with_method(render_protocol::methods::BAKE_PROBE, bake_probe_method)
@@ -317,6 +317,7 @@ impl Plugin for RenderGluePlugin {
                 crate::gltf_lights::plugin,
                 crate::zones::plugin,
                 crate::spline_edit::plugin,
+                crate::weather::plugin,
             ))
             .add_systems(
                 PostUpdate,

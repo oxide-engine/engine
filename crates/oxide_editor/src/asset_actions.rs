@@ -28,10 +28,14 @@ pub enum NewAsset {
     Script,
     /// A Live patch: a `.ox` file with a `patch` (`docs/live.md`).
     Patch,
+    /// A weather preset (`.oxweather`, `docs/weather.md`).
+    WeatherPreset,
+    /// A climate for the forecast (`.oxclimate`).
+    Climate,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Level,
         Self::Script,
         Self::Patch,
@@ -43,6 +47,8 @@ impl NewAsset {
         Self::Ui,
         Self::Theme,
         Self::Locale,
+        Self::WeatherPreset,
+        Self::Climate,
     ];
 
     pub fn kind(self) -> AssetKind {
@@ -57,6 +63,8 @@ impl NewAsset {
             Self::Theme => AssetKind::UiTheme,
             Self::Locale => AssetKind::Locale,
             Self::Script | Self::Patch => AssetKind::Script,
+            Self::WeatherPreset => AssetKind::WeatherPreset,
+            Self::Climate => AssetKind::Climate,
         }
     }
 
@@ -74,6 +82,8 @@ impl NewAsset {
             Self::Ui => ("User Interface", "Menus, health bars and everything drawn on the screen."),
             Self::Theme => ("UI Theme", "Colors, fonts and styles shared by the interfaces of the game."),
             Self::Locale => ("Language", "The texts of the game in one language."),
+            Self::WeatherPreset => ("Weather Preset", "Clouds, rain, snow, dust, wind and storms: a weather the Sky can show."),
+            Self::Climate => ("Climate", "Which weather each season brings, for a weather that changes by itself."),
         }
     }
 
@@ -89,6 +99,8 @@ impl NewAsset {
             Self::Theme => "oxtheme",
             Self::Locale => "oxloc",
             Self::Script | Self::Patch => "ox",
+            Self::WeatherPreset => "oxweather",
+            Self::Climate => "oxclimate",
         }
     }
 
@@ -105,6 +117,8 @@ impl NewAsset {
             Self::Locale => "NewLanguage",
             Self::Script => "NewScript",
             Self::Patch => "NewPatch",
+            Self::WeatherPreset => "NewWeather",
+            Self::Climate => "NewClimate",
         }
     }
 
@@ -134,6 +148,12 @@ impl NewAsset {
             Self::Ui => crate::ui_editor::new_document().to_ron() + "\n",
             Self::Theme => include_str!("../../oxide_ui/builtin/ui/theme.oxtheme").to_owned(),
             Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
+            Self::WeatherPreset => oxide_weather_core::WeatherPreset { name: name.to_string(), ..Default::default() }.to_ron() + "\n",
+            Self::Climate => {
+                let mut climate = oxide_weather_core::engine_climate("temperate").context("no climate")?;
+                climate.name = name.to_string();
+                climate.to_ron() + "\n"
+            }
         })
     }
 }
