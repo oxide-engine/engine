@@ -116,8 +116,7 @@ mod plugin {
                 crate::vfx::VfxPlugin,
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
-                crate::facet::FacetPlugin,
-                crate::shader_complexity::ShaderComplexityPlugin,
+                (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin),
                 crate::outline::OutlinePlugin,
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
