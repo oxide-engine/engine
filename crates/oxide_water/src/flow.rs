@@ -505,10 +505,17 @@ pub(crate) fn run_domains(
             FlowMode::BakedLocal => {
                 let Some(camera) = camera else { continue };
                 let settings = runtime.settings;
-                let window = local_window(runtime, domain, camera.truncate());
+                let Some((at, w, h)) = local_window(runtime, domain, camera.truncate()).map(|window| (window.at, window.state.width, window.state.height)) else {
+                    continue;
+                };
+                // The window's sides inside the domain are joined to the baked
+                // water around it: open sides drained it, and its level stood
+                // as a wall against the baked water at its edges.
+                let base = runtime.baked.as_ref().unwrap_or(&runtime.state);
+                let (borders, window_edges) = base.window_borders(at.0, at.1, w, h, domain.borders());
                 let start = Instant::now();
-                if let Some(window) = window {
-                    window.state.step(dt, &settings, &inside, [Border::Open; 4], domain.max_steps.max(1));
+                if let Some(window) = runtime.local.as_mut() {
+                    window.state.step_joined(dt, &settings, &inside, borders, Some(&window_edges), domain.max_steps.max(1));
                 }
                 let ms = start.elapsed().as_secs_f32() * 1000.0;
                 runtime.ms = if runtime.measured { runtime.ms * 0.9 + ms * 0.1 } else { ms };
@@ -520,25 +527,34 @@ pub(crate) fn run_domains(
 }
 
 /// The local window around the camera, cut again from the baked state when
-/// the camera has moved a quarter of it.
+/// the camera has moved a quarter of it: `local_window` metres a side, less
+/// along a side where the domain is narrower.
 fn local_window<'a>(runtime: &'a mut FlowRuntime, domain: &FlowDomain, camera: Vec2) -> Option<&'a mut LocalWindow> {
     let base = runtime.baked.as_ref().unwrap_or(&runtime.state);
-    let cell = base.cell;
-    let side = ((domain.local_window / cell).round() as usize).clamp(8, base.width.min(base.height));
-    let local = ((camera - base.origin) / cell).round();
-    let x0 = (local.x as isize - side as isize / 2).clamp(0, (base.width - side) as isize) as usize;
-    let y0 = (local.y as isize - side as isize / 2).clamp(0, (base.height - side) as isize) as usize;
+    let (x0, y0, w, h) = window_cells(base, domain.local_window, camera);
     let recut = match &runtime.local {
         None => true,
         Some(window) => {
             let (ax, ay) = window.at;
-            (ax as isize - x0 as isize).unsigned_abs() > side / 4 || (ay as isize - y0 as isize).unsigned_abs() > side / 4
+            (ax as isize - x0 as isize).unsigned_abs() > w / 4
+                || (ay as isize - y0 as isize).unsigned_abs() > h / 4
+                || (window.state.width, window.state.height) != (w, h)
         }
     };
     if recut {
-        runtime.local = Some(LocalWindow { state: crop(base, x0, y0, side, side), at: (x0, y0) });
+        runtime.local = Some(LocalWindow { state: crop(base, x0, y0, w, h), at: (x0, y0) });
     }
     runtime.local.as_mut()
+}
+
+/// Where the window around `camera` falls: first cell and size, in cells.
+fn window_cells(base: &FlowState, metres: f32, camera: Vec2) -> (usize, usize, usize, usize) {
+    let wanted = ((metres / base.cell).round() as usize).max(8);
+    let (w, h) = (wanted.min(base.width), wanted.min(base.height));
+    let local = ((camera - base.origin) / base.cell).round();
+    let x0 = (local.x as isize - w as isize / 2).clamp(0, (base.width - w) as isize) as usize;
+    let y0 = (local.y as isize - h as isize / 2).clamp(0, (base.height - h) as isize) as usize;
+    (x0, y0, w, h)
 }
 
 /// A piece of a state.
@@ -827,6 +843,20 @@ fn foam_image(state: &FlowState) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_local_window_is_as_long_as_asked_where_the_domain_is_narrow() {
+        // A long, narrow domain (168 × 28 cells of 25 cm): a 48 m window is
+        // the whole width and 48 m along it, not a 7 m square.
+        let base = FlowState::new(&Grid::new(Vec2::new(10.125, -3.375), 0.25, 168, 28, 0.0));
+        let (x0, y0, w, h) = window_cells(&base, 48.0, Vec2::new(20.0, 0.0));
+        assert_eq!((y0, h), (0, 28));
+        assert_eq!(w, 168.min(192));
+        assert_eq!(x0, 0);
+        let (x0, _, w, _) = window_cells(&base, 10.0, Vec2::new(30.0, 0.0));
+        assert_eq!(w, 40);
+        assert!((base.origin.x + (x0 as f32 + w as f32 / 2.0) * 0.25 - 30.0).abs() < 0.3);
+    }
 
     #[test]
     fn a_domain_counts_its_cells_and_centres_them() {
