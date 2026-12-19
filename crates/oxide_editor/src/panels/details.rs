@@ -753,13 +753,9 @@ impl DetailsPanel {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
                         oxide_protocol::zones::ZONE if child.path == ".overrides" => self.zone_overrides(entity, child, window, cx),
-                        // The weather preset: a grid of icons, then the field itself.
-                        oxide_protocol::weather::SKY if child.path == ".weather" => div()
-                            .flex()
-                            .flex_col()
-                            .child(self.weather_presets(entity, child, cx))
-                            .child(self.render_field(entity, component, child, child_depth, window, cx))
-                            .into_any_element(),
+                        // The weather preset: a grid of icons, the engine's and the project's
+                        // (the path itself would read as a missing asset for an engine preset).
+                        oxide_protocol::weather::SKY if child.path == ".weather" => self.weather_presets(entity, child, cx),
                         // The strip of the gradient, over the fields that set it.
                         zone::ZONE_SPHERE | zone::ZONE_REGION if child.path == ".falloff" => div()
                             .flex()

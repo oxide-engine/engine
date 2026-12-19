@@ -390,6 +390,16 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_shader_passes_naga() {
+        // No imports: the WESL is plain WGSL (a reserved word such as `target` fails here).
+        let source = include_str!("depth_map.wesl");
+        let module = naga::front::wgsl::parse_str(source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
+
+    #[test]
     fn snapping_keeps_the_map_on_its_texel_grid() {
         let fall = fall_direction([3.0, 1.0], 8.0);
         let texel = MAP_EXTENT / MAP_SIZE as f32;
