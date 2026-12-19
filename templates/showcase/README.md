@@ -19,7 +19,10 @@ renderer and the water do.
   foam, a **Calm Bay** zone that brings the waves down to a fifth inside it,
   and a boat that floats on its own `Buoyancy` and rocks with the waves.
   During Play the arrow keys steer it (`src/boat.rs`). Fly under the surface
-  to see the water from inside.
+  to see the water from inside. The shallows show the caustics of the
+  waves. With Patina on (the Render Settings entity, Global Illumination ›
+  Mode: Patina), off screen the water reflects what Patina's rays hit: its
+  distance fields, or its hardware ray tracing on Ultra where the GPU has it.
 - `Content/levels/river.scn.ron`: **Surface** and **Flow** together. A river
   runs down a channel into a **Flow Domain**, where the water is simulated:
   it comes in through the domain's upstream edge, joined to the river (Edges

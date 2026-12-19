@@ -59,6 +59,7 @@
               alpha: 1.0,
             )),
             glow: 0.5,
+            caustics: 1.0,
             roughness: 0.03,
             foam_color: Srgba((
               red: 0.92,
@@ -166,6 +167,7 @@
               alpha: 1.0,
             )),
             glow: 0.5,
+            caustics: 1.0,
             roughness: 0.03,
             foam_color: Srgba((
               red: 0.92,

@@ -122,6 +122,11 @@ pub struct WaterUniform {
     /// The copy of the scene behind the water ([`scene::WaterScene::view`]):
     /// the eye it was taken from, 1 when there is one.
     pub scene_view: Vec4,
+    /// x: strength of the caustics (0 none, 1 as the waves make them).
+    pub caustics: Vec4,
+    /// The main camera's clip from world of the previous frame, to read
+    /// Patina's reflections at the pixels they were traced at.
+    pub previous_clip: Mat4,
 }
 
 impl Default for WaterUniform {
@@ -142,6 +147,8 @@ impl Default for WaterUniform {
             lods: [Vec4::ZERO; MAX_LODS / 2],
             wakes_area: Vec4::ZERO,
             scene_view: Vec4::ZERO,
+            caustics: Vec4::ZERO,
+            previous_clip: Mat4::IDENTITY,
         }
     }
 }
@@ -204,6 +211,13 @@ pub struct WaterShader {
     #[texture(111)]
     #[sampler(112)]
     pub scene: Option<Handle<Image>>,
+    /// Its depth after the opaque objects, `R32Float`.
+    #[texture(113, sample_type = "float", filterable = false)]
+    pub scene_depth: Option<Handle<Image>>,
+    /// What Patina's reflection rays add, at the previous frame's pixels
+    /// (`Rgba16Float`, [`scene::WaterScene::reflection`]).
+    #[texture(114, sample_type = "float", filterable = false)]
+    pub reflection: Option<Handle<Image>>,
 }
 
 impl MaterialExtension for WaterShader {
@@ -404,8 +418,9 @@ mod tests {
 
     #[test]
     fn the_uniform_has_the_shader_layout() {
-        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes, the scene: 34 vec4.
-        assert_eq!(WaterUniform::min_size().get(), 34 * 16);
+        // 7 rows, 8 + 8 Gerstner, 3 rows, 6 of levels, the wakes, the scene,
+        // the caustics, the previous clip from world: 39 vec4.
+        assert_eq!(WaterUniform::min_size().get(), 39 * 16);
     }
 
     #[test]

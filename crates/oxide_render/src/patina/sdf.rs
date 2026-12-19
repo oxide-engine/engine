@@ -16,7 +16,7 @@ use std::sync::Arc;
 use bevy::asset::AssetId;
 use bevy::camera::visibility::InheritedVisibility;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::extract_resource::ExtractResource;
 use bevy::render::RenderApp;
@@ -101,9 +101,14 @@ impl MeshSdfLibrary {
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SdfSceneSnapshot {
-    /// The ready meshes (shared, no copy of the data).
+    /// The ready meshes the scene uses (shared, no copy of the data): the
+    /// atlas keeps these and lets the others go, so the meshes of a level left
+    /// behind do not fill it.
     pub meshes: Vec<(AssetId<Mesh>, Arc<MeshData>)>,
+    /// Changes when [`Self::meshes`] changes.
     pub library_revision: u64,
+    /// The library's revision and the meshes in use the list was made from.
+    source: (u64, HashSet<AssetId<Mesh>>),
     pub instances: Vec<SdfInstance>,
     /// Changes when the instances or their transforms change.
     pub instances_revision: u64,
@@ -129,7 +134,8 @@ pub(super) fn build(app: &mut App) {
 /// Translucent surfaces (glass, dirt decals) are not in the GI scene:
 /// they do not write the G-buffer, so their cards stay empty, and the rays
 /// that hit them come back black. On Sponza the dirt decals cover almost
-/// all the walls and made them black.
+/// all the walls and made them black. The water is always translucent: its
+/// flat mesh at rest would otherwise stop the rays at the level of the sea.
 #[derive(SystemParam)]
 pub(super) struct SceneMaterials<'w, 's> {
     standard: Res<'w, Assets<StandardMaterial>>,
@@ -142,6 +148,7 @@ pub(super) struct SceneMaterials<'w, 's> {
             Option<&'static MeshMaterial3d<StandardMaterial>>,
             Option<&'static MeshMaterial3d<CustomMaterial>>,
             Option<&'static MeshMaterial3d<GraphMaterialAsset>>,
+            Has<MeshMaterial3d<crate::water::WaterMaterial>>,
         ),
     >,
 }
@@ -149,7 +156,10 @@ pub(super) struct SceneMaterials<'w, 's> {
 impl SceneMaterials<'_, '_> {
     /// `false` also for materials not yet loaded.
     pub(super) fn is_translucent(&self, entity: Entity) -> bool {
-        let Ok((standard, custom, graph)) = self.handles.get(entity) else { return false };
+        let Ok((standard, custom, graph, water)) = self.handles.get(entity) else { return false };
+        if water {
+            return true;
+        }
         let mode = standard
             .and_then(|m| self.standard.get(m.id()).map(|m| m.alpha_mode))
             .or_else(|| custom.and_then(|m| self.custom.as_ref()?.get(m.id()).map(Material::alpha_mode)))
@@ -347,9 +357,17 @@ fn snapshot(
     scene_materials: SceneMaterials,
 ) {
     snapshot.active = !cameras.is_empty();
-    if snapshot.library_revision != library.revision {
-        snapshot.meshes = library.ready().map(|(id, sdf)| (id, sdf.clone())).collect();
-        snapshot.library_revision = library.revision;
+    // The meshes in use, hidden instances included: one shown again does not
+    // load its mesh again.
+    let used: HashSet<AssetId<Mesh>> = instances
+        .iter()
+        .filter(|(entity, mesh, ..)| library.get(mesh.id()).is_some() && !scene_materials.is_translucent(*entity))
+        .map(|(_, mesh, ..)| mesh.id())
+        .collect();
+    if snapshot.source.0 != library.revision || snapshot.source.1 != used {
+        snapshot.meshes = meshes_in_use(&library, &used);
+        snapshot.library_revision += 1;
+        snapshot.source = (library.revision, used);
     }
     let mut current: Vec<SdfInstance> = instances
         .iter()
@@ -368,9 +386,33 @@ fn snapshot(
     }
 }
 
+/// The ready meshes of the library that the scene uses.
+fn meshes_in_use(library: &MeshSdfLibrary, used: &HashSet<AssetId<Mesh>>) -> Vec<(AssetId<Mesh>, Arc<MeshData>)> {
+    library.ready().filter(|(id, _)| used.contains(id)).map(|(id, sdf)| (id, sdf.clone())).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_atlas_keeps_only_the_meshes_in_use() {
+        let mut library = MeshSdfLibrary::default();
+        let data = || Arc::new(MeshData { chunks: Vec::new() });
+        let (a, b) = (AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(1)), AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(2)));
+        library.entries.insert(a, Entry::Ready(data()));
+        library.entries.insert(b, Entry::Ready(data()));
+        let used: HashSet<AssetId<Mesh>> = [a].into_iter().collect();
+        let meshes = meshes_in_use(&library, &used);
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(meshes[0].0, a);
+        assert!(meshes_in_use(&library, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn snapshot_has_compatible_access() {
+        IntoSystem::into_system(snapshot).initialize(&mut World::new());
+    }
 
     #[test]
     fn only_shrunk_meshes_are_measured_in_the_scene() {
