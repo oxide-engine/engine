@@ -37,7 +37,11 @@ use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{MeshAttributeCompressionFlags, MeshVertexBufferLayoutRef};
-use bevy::pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin};
+use bevy::material::OpaqueRendererMethod;
+use bevy::pbr::{
+    ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin, ScreenSpaceTransmission,
+    ScreenSpaceTransmissionQuality,
+};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::shader::ShaderDefVal;
@@ -449,10 +453,36 @@ impl Plugin for MaterialGraphPlugin {
             .register_type::<GraphMaterial>()
             .register_type::<MaterialParameter>()
             .register_type::<MaterialTexture>()
-            .add_systems(PostUpdate, (watch_files, build_graph_materials).chain().in_set(MaterialGraphSystems));
+            .add_systems(
+                PostUpdate,
+                (enable_camera_transmission, (watch_files, build_graph_materials).chain().in_set(MaterialGraphSystems)),
+            );
         super::preview::build(app);
         super::clock::build(app);
         super::tessellation::build(app);
+    }
+}
+
+/// Enables screen-space specular transmission on scene cameras so transmissive
+/// materials (glass, lenses) render in Bevy's `Transmissive3d` pass instead of
+/// being skipped when deferred rendering is active. Costs nothing when no
+/// transmissive meshes are visible in the view.
+fn enable_camera_transmission(
+    mut commands: Commands,
+    cameras: Query<
+        Entity,
+        (
+            With<Camera3d>,
+            Without<ScreenSpaceTransmission>,
+            Without<crate::settings::RenderInternal>,
+            Without<crate::patina::surface_cache::PatinaInternal>,
+        ),
+    >,
+) {
+    for camera in &cameras {
+        commands
+            .entity(camera)
+            .insert(ScreenSpaceTransmission { steps: 2, quality: ScreenSpaceTransmissionQuality::Medium });
     }
 }
 
@@ -1040,6 +1070,11 @@ impl Resolver<'_> {
                         ior: settings.ior.clamp(1.0, 3.0),
                         thickness: settings.thickness.max(0.0),
                         specular_transmission: if compiled.uses_transmission { 1.0 } else { 0.0 },
+                        opaque_render_method: if compiled.uses_transmission {
+                            OpaqueRendererMethod::Forward
+                        } else {
+                            OpaqueRendererMethod::Auto
+                        },
                         ..default()
                     },
                     extension: GraphShader {

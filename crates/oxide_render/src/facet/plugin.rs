@@ -234,9 +234,10 @@ impl Plugin for FacetPlugin {
                         .before(Core3dSystems::MainPass),
                     // Deferred views: G-buffer in the prepass, before the light.
                     render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
-                    // Forward views and debug views: after the opaque pass.
+                    // Forward views and debug views: after the opaque pass, before transmissive glass.
                     render::main_pass::<false>
                         .after(main_opaque_pass_3d)
+                        .before(bevy::pbr::main_transmissive_pass_3d)
                         .before(main_transparent_pass_3d)
                         .in_set(Core3dSystems::MainPass),
                     // Above the dark silhouette of the Wireframe views.
