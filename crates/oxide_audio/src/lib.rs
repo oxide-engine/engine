@@ -34,6 +34,7 @@ pub mod mixer;
 pub mod music;
 mod radii;
 pub mod structure;
+pub mod weather_clips;
 #[cfg(test)]
 mod tests;
 
@@ -93,6 +94,7 @@ impl Plugin for OxideAudioPlugin {
         if !app.is_plugin_added::<AssetPlugin>() {
             app.add_plugins(AssetPlugin::default());
         }
+        weather_clips::build(app);
         app.init_asset::<AudioClip>()
             .init_asset_loader::<AudioClipLoader>()
             .init_asset::<MixerAsset>()
