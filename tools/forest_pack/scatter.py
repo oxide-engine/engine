@@ -55,9 +55,13 @@ def compose_tile(parts, cfg, rng):
             m = np.array([[c * sc, -s_ * sc, 0], [s_ * sc, c * sc, 0], [0, 0, tall]])
             at = np.array([rng.uniform(-size / 2, size / 2), rng.uniform(-size / 2, size / 2), 0.0])
             keep = spec.get("keep", 1.0)
+            # Every tuft has its own tone: fresh, olive, or dry and straw-coloured.
+            tones = spec.get("tones", cfg.get("tones", [((1, 1, 1), 1.0)]))
+            w = np.array([t[1] for t in tones], float); tone = np.array(tones[rng.choice(len(tones), p=w / w.sum())][0], np.float32)
+            tone = np.clip(tone * (1 + (rng.random(3) - 0.5) * 0.12), 0, 1)
             for co, uv, tr in kinds[k]:
                 if keep < 1.0 and rng.random() > keep: continue
-                out.append(dict(name=k, co=(co @ m.T + at).astype(np.float32), n=None, uv=uv, tris=tr, material=parts[0]["material"]))
+                out.append(dict(name=k, co=(co @ m.T + at).astype(np.float32), n=None, uv=uv, tris=tr, material=parts[0]["material"], tint=tone))
     return out
 
 def convert(pack, out, cfg):
@@ -67,6 +71,7 @@ def convert(pack, out, cfg):
     if "tile" in cfg: parts = compose_tile(parts, cfg, rng)
     by_mat = collections.defaultdict(list)
     for p in parts: by_mat[p["material"]].append((p["co"], p["uv"], p["tris"]))
+    tints = {m: np.vstack([np.tile(np.asarray(p.get("tint", (1, 1, 1)), np.float32), (len(p["co"]), 1)) for p in parts if p["material"] == m]) for m in by_mat}
     glb = F.Glb(); stats = {}; built = []
     lo = np.min([p["co"].min(0) for p in parts], axis=0); hi = np.max([p["co"].max(0) for p in parts], axis=0)
     centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + cfg.get("sink", 0.0)]); scale = cfg.get("scale", 1.0)
@@ -128,7 +133,8 @@ def convert(pack, out, cfg):
             fn = np.cross(co[tr[:, 1]] - co[tr[:, 0]], co[tr[:, 2]] - co[tr[:, 0]]); wrong = np.sum(fn * n[tr].mean(1), axis=1) < 0
             tr = tr.copy(); tr[wrong] = tr[wrong][:, ::-1]
         else: ao = np.ones(len(co), np.float32)
-        color = np.column_stack([shade, shade, shade, ao]).astype(np.float32)
+        tint = tints[mat] if len(tints[mat]) == len(co) else np.ones((len(co), 3), np.float32)
+        color = np.column_stack([tint * shade[:, None], ao]).astype(np.float32)
         size = cfg.get("tex", 1024)
         alb = glb.image(alb_file, F.tex(os.path.join(folder, alb_file), size, gain=cfg.get("gain", 1.0), saturation=cfg.get("saturation", 1.0), tint=cfg.get("tint")))
         nrm = glb.image(nrm_file, F.tex(os.path.join(folder, nrm_file), size), quality=92) if nrm_file else None
@@ -140,12 +146,18 @@ def convert(pack, out, cfg):
 
 CONFIGS = {
     "grass": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08),
-    "lawn": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", roughness=0.68, gain=1.12, saturation=1.1, voxel=0.03, extinction=0.22, foot=0.5, foot_height=0.6, variation=0.16, up_normals=0.45,
-                 tile=dict(Tuft_A05=dict(count=150, scale=(1.6, 2.6), tall=(1.0, 1.7)), Tuft_A07=dict(count=70, scale=(1.5, 2.4), tall=(1.0, 1.8)), Tuft_A06=dict(count=60, scale=(1.6, 2.6), tall=(1.0, 1.6)),
-                           Tuft_C07=dict(count=9, scale=(0.9, 1.4), tall=(1.0, 1.5)))),
-    "lawn_tall": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", roughness=0.68, gain=1.08, saturation=1.05, voxel=0.03, extinction=0.2, foot=0.5, foot_height=0.6, variation=0.18, up_normals=0.4, seed=5,
-                 tile=dict(Tuft_A05=dict(count=120, scale=(2.2, 3.4), tall=(1.3, 2.4)), Tuft_A07=dict(count=50, scale=(2.0, 3.0), tall=(1.3, 2.2)), Tuft_C07=dict(count=10, scale=(1.2, 1.8), tall=(1.2, 1.8)),
-                           Tuft_D05=dict(count=2, scale=(0.5, 0.8), rings=3), Tuft_D06=dict(count=2, scale=(0.5, 0.8), rings=3))),
+    # The texture gives the veins and the shading of a blade, almost without colour
+    # (saturation 0.25, about 0.59 sRGB = 0.31 linear); the tone of each tuft gives
+    # the colour, in linear values so that the albedo comes out real: fresh green
+    # (0.06, 0.11, 0.025), olive, straw (0.26, 0.21, 0.07), dry.
+    "lawn": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", roughness=0.7, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.22, foot=0.5, foot_height=0.6, variation=0.12, up_normals=0.45,
+                 tones=[((0.19, 0.35, 0.08), 4.5), ((0.29, 0.33, 0.09), 2.5), ((0.85, 0.69, 0.24), 2.0), ((0.48, 0.35, 0.15), 1.0)],
+                 tile=dict(Tuft_A05=dict(count=240, scale=(1.6, 2.6), tall=(1.0, 1.8)),
+                           Tuft_E05=dict(count=5, scale=(1.0, 1.4), tall=(1.4, 2.0), keep=0.5, tones=[((1.0, 0.95, 0.7), 1), ((1.0, 0.8, 0.25), 1)]))),
+    "lawn_tall": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", roughness=0.72, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.2, foot=0.5, foot_height=0.6, variation=0.14, up_normals=0.4, seed=5,
+                 tones=[((0.85, 0.69, 0.24), 5), ((0.48, 0.35, 0.15), 2.5), ((0.29, 0.33, 0.09), 2.5)],
+                 tile=dict(Tuft_A05=dict(count=160, scale=(2.2, 3.4), tall=(1.4, 2.6)),
+                           Tuft_E05=dict(count=10, scale=(1.0, 1.5), tall=(1.8, 2.8), keep=0.6, tones=[((1.0, 0.95, 0.7), 2), ((1.0, 0.8, 0.25), 1)]))),
     "grass_b": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08, seed=5),
     "fern": dict(name="fern", src="Fern_B/SM_Fern_BPatch01_1.gltf", ratio=0.12, min_tris=8, roughness=0.5, gain=1.15, voxel=0.04, extinction=0.4, up_normals=0.25),
     "nettles": dict(name="nettles", src="Nettles_A/SM_Nettles_APatch01_1.gltf", ratio=0.015, min_tris=6, roughness=0.55, gain=1.15, voxel=0.05, extinction=0.4, up_normals=0.2),
