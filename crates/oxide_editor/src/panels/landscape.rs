@@ -83,13 +83,32 @@ fn tool_tip(tool: Tool) -> &'static str {
     }
 }
 
+/// Which texture slot on a terrain layer an asset picker writes to.
+#[derive(Clone, Copy)]
+pub enum LayerTextureSlot {
+    Albedo,
+    Normal,
+    Surface,
+    Height,
+}
+
+impl LayerTextureSlot {
+    fn role(self) -> TextureRole {
+        match self {
+            Self::Albedo => TextureRole::Color,
+            Self::Normal => TextureRole::Normal,
+            Self::Surface | Self::Height => TextureRole::Linear,
+        }
+    }
+}
+
 /// Where what is typed into a field ends up.
 #[derive(Clone)]
 pub enum Target {
     Brush(fn(&mut ToolBrush, f32)),
     Def(Rc<dyn Fn(&mut TerrainDef, &FieldEdit)>),
     Color { layer: usize, component: usize },
-    Texture { layer: usize, role: TextureRole },
+    Texture { layer: usize, slot: LayerTextureSlot },
 }
 
 /// A brush value: name, explanation, limits, and how it is read and written.
@@ -563,12 +582,13 @@ impl LandscapePanel {
         out = out.child(row("l-material", "Material", "The material of this layer. Without one, the textures and the color below are used.", material));
         let range = |max: f64| NumberOptions { min: Some(0.), max: Some(max), ..Default::default() };
         if layer.material.is_empty() {
-            for (key, label, tip, path, role) in [
-                ("l-albedo", "Color Texture", "The colors of the surface", &layer.albedo, TextureRole::Color),
-                ("l-normal", "Normal Map", "The small bumps of the surface", &layer.normal, TextureRole::Normal),
-                ("l-surface", "Surface Map", "Shadows in the cracks, roughness and metal (red, green and blue)", &layer.surface, TextureRole::Linear),
+            for (key, label, tip, path, slot) in [
+                ("l-albedo", "Color Texture", "The colors of the surface", &layer.albedo, LayerTextureSlot::Albedo),
+                ("l-normal", "Normal Map", "The small bumps of the surface", &layer.normal, LayerTextureSlot::Normal),
+                ("l-surface", "Surface Map", "Shadows in the cracks, roughness and metal (red, green and blue)", &layer.surface, LayerTextureSlot::Surface),
+                ("l-height", "Height Map", "Grayscale relief used for height-based layer blending at borders", &layer.height, LayerTextureSlot::Height),
             ] {
-                let field = fields::asset_field(&format!("layer{i}|{key}"), path, vec![AssetKind::Texture], Target::Texture { layer: i, role }, cx);
+                let field = fields::asset_field(&format!("layer{i}|{key}"), path, vec![AssetKind::Texture], Target::Texture { layer: i, slot }, cx);
                 out = out.child(row(key, label, tip, field));
             }
             let options = NumberOptions { color: true, ..Default::default() };
@@ -587,8 +607,10 @@ impl LandscapePanel {
         let options = NumberOptions::range(0.1, 1000.).slider(0.1, 50., 2.);
         let tiling = self.number("l-tiling", layer.tiling, options, move |def, v| def.layers[i].tiling = v, window, cx);
         let triplanar = self.toggle("l-triplanar", layer.triplanar, move |def, on| def.layers[i].triplanar = on, cx);
+        let anti_tiling = self.toggle("l-anti-tiling", layer.anti_tiling, move |def, on| def.layers[i].anti_tiling = on, cx);
         out.child(row("l-tiling-row", "Tile Size", "Meters covered by one repetition of the textures", tiling))
             .child(row("l-triplanar-row", "Cliffs", "Keeps the textures from stretching on steep slopes", triplanar))
+            .child(row("l-anti-tiling-row", "Anti-Tiling", "Rotates a distant macro copy and adds world-space breakup so flat ground does not tile", anti_tiling))
             .into_any_element()
     }
 
@@ -775,6 +797,8 @@ impl LandscapePanel {
         let detail = self.number("t-spacing", spacing, options, |def, v| def.spacing = v, window, cx);
         let low = self.number("t-low", def.min_height, NumberOptions::default(), |def, v| def.min_height = v, window, cx);
         let high = self.number("t-high", def.max_height, NumberOptions::default(), |def, v| def.max_height = v, window, cx);
+        let blend = self.number("t-blend", def.height_blend, NumberOptions::range(0., 1.), |def, v| def.height_blend = v, window, cx);
+        let horizon = self.toggle("t-horizon", def.horizon, |def, on| def.horizon = on, cx);
         div()
             .flex()
             .flex_col()
@@ -782,6 +806,8 @@ impl LandscapePanel {
             .child(row("t-size", "Size", "Length along X (forward) and Y (right), in meters", pair(x, y)))
             .child(row("t-detail", "Point Distance", "Meters between two points of the ground: more makes the whole terrain wider and less detailed", detail))
             .child(row("t-heights", "Height Range", "Lowest and highest point the ground can reach, in meters: changing them stretches the hills", pair(low, high)))
+            .child(row("t-blend", "Height Blend", "0 blends layers linearly, higher values make raised rocks and roots poke through borders", blend))
+            .child(row("t-horizon", "Distant Horizon", "Extends rolling distant foothills smoothly around the terrain border", horizon))
             .child(div().flex().p_2().child(heightmap_button("t-import", tr("Import Heightmap…"), cx)))
             .into_any_element()
     }
@@ -942,14 +968,15 @@ impl FieldHost for LandscapePanel {
             (Target::Brush(set), FieldEdit::Number(value)) => self.change_tool(self.active, |brush| set(brush, value as f32), cx),
             (Target::Def(set), edit) => self.change_def(live, |def| set(def, &edit), cx),
             (Target::Color { layer, component }, FieldEdit::Number(value)) => self.change_def(live, |def| def.layers[layer].color[component] = value as f32, cx),
-            (Target::Texture { layer, role }, FieldEdit::Text(path)) => {
-                prepare_texture(&path, role, cx);
+            (Target::Texture { layer, slot }, FieldEdit::Text(path)) => {
+                prepare_texture(&path, slot.role(), cx);
                 let change = |def: &mut TerrainDef| {
                     let layer = &mut def.layers[layer];
-                    match role {
-                        TextureRole::Normal => layer.normal = path,
-                        TextureRole::Linear => layer.surface = path,
-                        _ => {
+                    match slot {
+                        LayerTextureSlot::Normal => layer.normal = path,
+                        LayerTextureSlot::Surface => layer.surface = path,
+                        LayerTextureSlot::Height => layer.height = path,
+                        LayerTextureSlot::Albedo => {
                             // The color of a new layer would tint the texture.
                             if layer.albedo.is_empty() && !path.is_empty() {
                                 layer.color = [1.0; 3];

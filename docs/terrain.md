@@ -41,12 +41,13 @@ Tried live, in the editor with the game in the `dev` profile:
 - `cargo test --workspace`: 450 tests, all green.
 
 Measurements in Development, demo valley, 1600×900, RTX 4080, `terrain_demo --bench`
-(flight from above, about 61,000 visible plants):
+(flight from above, about 61,000 visible plants, with height-based layer blending,
+anti-tiling and the distant horizon skirt enabled):
 
 | | average frame | p99 |
 |---|---|---|
-| without Patina (`--no-patina`) | 6.94 ms (the 144 Hz limit: vsync did not turn off) | 8.37 ms |
-| with Patina | 8.87 ms | 12.91 ms |
+| without Patina (`--no-patina`) | 6.94 ms (the 144 Hz limit: vsync did not turn off) | 7.50 ms |
+| with Patina | 8.01 ms | 17.28 ms |
 
 GPU of the timed passes, with Patina: Facet 0.43 ms, Facet shadows 0.27 ms,
 Patina 0.68 ms in total (final gather 0.32, radiance cache 0.18, surface
@@ -94,9 +95,11 @@ Images in [`terrain/`](terrain/): [the valley meadow](terrain/valle_prato.jpg),
    fades toward the edge.
 3. **Paint**: the material layers, up to 8. Each layer has a material picked
    with the asset picker (also graph, `.oxmat` and `.oxmatinst`) or its own
-   textures.
+   textures (Albedo, Normal, Roughness/ORM, and an optional linear grayscale
+   Height Map), plus an **Anti-Tiling** toggle.
 4. **Foliage**: the plant types, the brush that places and removes them.
-5. **Manage**: size, heights, importing a heightmap.
+5. **Manage**: size, heights, importing a heightmap, **Height Blend** contrast
+   (`0..1`), and the **Distant Horizon** toggle.
 
 | key | what it does |
 |---|---|
@@ -131,8 +134,26 @@ terrain grid.
   in pixels (`Terrain::lod_error`); edges follow the coarser neighbor, so there
   are no cracks. The material is an `ExtendedMaterial` of `StandardMaterial`:
   deferred, shadows and motion vectors are Bevy's.
-- **Layers**: two weight textures. At most 32 different textures per terrain. Graph
-  materials become functions inside the terrain shader.
+- **Layers**: two weight textures. At most 32 different textures per terrain
+  (albedo, normal, roughness/ORM, and optional height map imported as linear).
+  Graph materials become functions inside the terrain shader.
+- **Height-based blending and anti-tiling** (`terrain.wesl`): painted layer
+  weights are modulated by per-layer micro-height (`TerrainDef::height_blend`,
+  default `0.45`; uses the layer's `height` map when assigned, otherwise ORM
+  ambient occlusion + albedo luminance) so transitions hug stones, tufts and
+  crevices instead of fading linearly, with subtle cavity darkening. Layers
+  with `anti_tiling: true` (default) blend into a 37°-rotated 0.31× macro
+  projection past ~6 m (with analytical tangent counter-rotation for normal
+  maps) plus world-space value-noise brightness, earth-tint and roughness
+  variation so large flat plains never tile into a grid.
+- **Distant horizon skirt** (`horizon.rs`): when `TerrainDef::horizon` is true
+  (default), a procedural 12-ring mesh extends from the terrain border out to
+  ~5.2 km into rolling foothills and distant mountain ridges, with an
+  underground inner tuck ring so coarse terrain LOD edges never open a gap and
+  a smooth 140 m weight fade into meadow and slope-driven rock so border paths
+  do not streak to the horizon. Spawned with `RenderInternal`, `EditorOnly`,
+  `NotShadowCaster`, `NoFrustumCulling` and `Pickable::IGNORE` (zero physics,
+  shadow, Patina SDF/RT or Outliner cost).
 - **Collisions**: one heightfield per chunk. At load they are prepared on all
   threads; during an edit they are redone on a worker thread. The navmesh
   follows them like any other collider.

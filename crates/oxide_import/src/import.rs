@@ -182,7 +182,12 @@ pub fn import(
         match oxide_protocol::terrain::TerrainDef::from_ron(&text) {
             Ok(def) => {
                 for layer in &def.layers {
-                    for (path, role) in [(&layer.albedo, TextureRole::Color), (&layer.normal, TextureRole::Normal), (&layer.surface, TextureRole::Linear)] {
+                    for (path, role) in [
+                        (&layer.albedo, TextureRole::Color),
+                        (&layer.normal, TextureRole::Normal),
+                        (&layer.surface, TextureRole::Linear),
+                        (&layer.height, TextureRole::Linear),
+                    ] {
                         if let Some(texture) = db.by_path(path) {
                             roles.entry(texture.guid).or_insert(role);
                         }

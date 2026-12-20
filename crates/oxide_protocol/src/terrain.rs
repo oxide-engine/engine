@@ -42,6 +42,10 @@ pub struct TerrainDef {
     /// Height of sample 0 and of sample 65535, in metres.
     pub min_height: f32,
     pub max_height: f32,
+    /// Strength of height-based layer blending at borders (0 = linear, 1 = sharp crevices).
+    pub height_blend: f32,
+    /// Procedural distant horizon skirt stitched around the terrain border.
+    pub horizon: bool,
     /// Material layers. The first one is what covers a new terrain.
     pub layers: Vec<TerrainLayer>,
     pub foliage: Vec<FoliageType>,
@@ -54,6 +58,8 @@ impl Default for TerrainDef {
             spacing: 1.0,
             min_height: -256.0,
             max_height: 256.0,
+            height_blend: 0.45,
+            horizon: true,
             layers: vec![
                 TerrainLayer { name: "Grass".into(), color: [0.13, 0.2, 0.06], roughness: 0.95, ..Default::default() },
                 TerrainLayer { name: "Dirt".into(), color: [0.22, 0.15, 0.09], roughness: 0.95, ..Default::default() },
@@ -105,6 +111,8 @@ impl TerrainDef {
         if self.max_height < self.min_height + 1.0 {
             self.max_height = self.min_height + 1.0;
         }
+        finite(&mut self.height_blend, 0.45);
+        self.height_blend = self.height_blend.clamp(0.0, 1.0);
         self.layers.truncate(MAX_LAYERS);
         if self.layers.is_empty() {
             self.layers.push(TerrainLayer { name: "Base".into(), ..Default::default() });
@@ -151,7 +159,7 @@ impl TerrainDef {
     /// The files in the Content that the terrain uses (layer textures, plant meshes and materials).
     pub fn dependencies(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        let layers = self.layers.iter().flat_map(|l| [&l.material, &l.albedo, &l.normal, &l.surface]);
+        let layers = self.layers.iter().flat_map(|l| [&l.material, &l.albedo, &l.normal, &l.surface, &l.height]);
         let foliage = self.foliage.iter().flat_map(|f| [&f.mesh, &f.material]);
         for path in layers.chain(foliage) {
             let path = path.split('#').next().unwrap_or(path).trim().replace('\\', "/");
@@ -178,6 +186,8 @@ pub struct TerrainLayer {
     /// Roughness in the green channel. With `packed` it is an ORM: occlusion in
     /// red, roughness in green, metal in blue.
     pub surface: String,
+    /// Optional grayscale height texture used for height-based layer blending.
+    pub height: String,
     pub packed: bool,
     /// Linear colour that multiplies the albedo.
     pub color: [f32; 3],
@@ -188,6 +198,8 @@ pub struct TerrainLayer {
     pub normal_strength: f32,
     /// Projection from three sides on slopes: textures do not stretch.
     pub triplanar: bool,
+    /// Multi-scale rotated sampling and world-space macro breakup to hide distant tiling.
+    pub anti_tiling: bool,
 }
 
 impl Default for TerrainLayer {
@@ -198,6 +210,7 @@ impl Default for TerrainLayer {
             albedo: String::new(),
             normal: String::new(),
             surface: String::new(),
+            height: String::new(),
             packed: true,
             color: [1.0, 1.0, 1.0],
             roughness: 1.0,
@@ -205,6 +218,7 @@ impl Default for TerrainLayer {
             tiling: 4.0,
             normal_strength: 1.0,
             triplanar: false,
+            anti_tiling: true,
         }
     }
 }
