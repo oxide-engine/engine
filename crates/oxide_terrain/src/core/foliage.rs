@@ -89,7 +89,9 @@ pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, c
     // A crooked grid: one spot per plant, randomly shifted inside its square.
     let side = (CELL / (100.0 / kind.density).sqrt()).round().clamp(1.0, 320.0) as u32;
     let step = CELL / side as f32;
-    let seed = hash(index as u32 + 1, 77);
+    // The plant's own id, not its place in the list: a plant added or removed
+    // elsewhere leaves these where they are.
+    let seed = hash(kind.id, 77);
     let corner = cell.as_vec2() * CELL;
     let home = hash(cell.x as u32, cell.y as u32) ^ seed;
     let mut out = Vec::new();
@@ -258,7 +260,7 @@ mod tests {
 
     fn flat() -> (TerrainDef, TerrainData) {
         let mut def = TerrainDef { chunks: [2, 2], ..Default::default() };
-        def.foliage = vec![FoliageType { name: "Bush".into(), layer: "Grass".into(), density: 20.0, ..Default::default() }];
+        def.add_foliage(FoliageType { name: "Bush".into(), layer: "Grass".into(), density: 20.0, ..Default::default() });
         let data = TerrainData::flat(&def);
         (def, data)
     }
@@ -274,6 +276,32 @@ mod tests {
         assert_ne!(plants, grow(&data, &scale, &def, 0, IVec2::new(1, 0)));
         // Nothing outside the terrain.
         assert!(grow(&data, &scale, &def, 0, IVec2::splat(40)).is_empty());
+    }
+
+    /// Adding or removing a plant leaves the others where they stand: where a
+    /// plant grows depends on its own id, not on its place in the list.
+    #[test]
+    fn a_new_plant_does_not_move_the_others() {
+        let (mut def, data) = flat();
+        let scale = Scale::new(&def);
+        let tree = def.add_foliage(FoliageType { name: "Tree".into(), layer: "Grass".into(), density: 5.0, ..Default::default() });
+        let bushes = grow(&data, &scale, &def, 0, IVec2::ZERO);
+        let trees = grow(&data, &scale, &def, tree, IVec2::ZERO);
+        // Same density would mean the same grid: the two must still differ.
+        def.foliage[tree].density = 20.0;
+        assert_ne!(grow(&data, &scale, &def, tree, IVec2::ZERO), bushes, "two plants do not stand on the same spots");
+        def.foliage[tree].density = 5.0;
+        // A flower in the middle of the list, then the bush gone.
+        let flower = FoliageType { name: "Flower".into(), layer: "Grass".into(), ..Default::default() };
+        let at = def.add_foliage(flower);
+        let flower = def.foliage.remove(at);
+        def.foliage.insert(1, flower);
+        assert_eq!(grow(&data, &scale, &def, 0, IVec2::ZERO), bushes);
+        assert_eq!(grow(&data, &scale, &def, 2, IVec2::ZERO), trees);
+        def.foliage.remove(0);
+        assert_eq!(grow(&data, &scale, &def, 1, IVec2::ZERO), trees);
+        let ids: Vec<u32> = def.foliage.iter().map(|k| k.id).collect();
+        assert!(ids.iter().all(|id| *id != 0) && ids[0] != ids[1], "{ids:?}");
     }
 
     /// A plant with patches leaves part of the ground to others: fewer plants,

@@ -228,6 +228,11 @@ impl Default for TerrainLayer {
 #[serde(default)]
 pub struct FoliageType {
     pub name: String,
+    /// What tells this plant from the others of the terrain for good, given when
+    /// it is added ([`TerrainDef::add_foliage`]) and saved with it. Where the
+    /// plant grows by itself depends on it, not on its place in the list: adding,
+    /// removing or reordering plants leaves the others where they stand.
+    pub id: u32,
     /// glTF of the Content.
     pub mesh: String,
     /// Optional graph material (`.oxmat`) or instance (`.oxmatinst`) overriding
@@ -271,10 +276,21 @@ pub struct FoliageType {
     pub patch_gaps: bool,
 }
 
+impl TerrainDef {
+    /// Adds a plant with an id of its own (one more than the highest in use),
+    /// whatever `kind.id` says. Returns its place in the list.
+    pub fn add_foliage(&mut self, mut kind: FoliageType) -> usize {
+        kind.id = self.foliage.iter().map(|k| k.id).max().unwrap_or(0) + 1;
+        self.foliage.push(kind);
+        self.foliage.len() - 1
+    }
+}
+
 impl Default for FoliageType {
     fn default() -> Self {
         Self {
             name: "Foliage".into(),
+            id: 0,
             mesh: String::new(),
             material: String::new(),
             density: 20.0,

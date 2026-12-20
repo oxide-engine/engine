@@ -64,6 +64,7 @@
     foliage: [
         (
             name: "Grass",
+            id: 1,
             mesh: "foliage/grass.glb",
             density: 260.0,
             scale: (0.7, 1.3),
@@ -81,6 +82,7 @@
         ),
         (
             name: "Pine",
+            id: 2,
             mesh: "foliage/pine.glb",
             density: 1.4,
             scale: (0.7, 1.6),
