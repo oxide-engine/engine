@@ -74,6 +74,7 @@
     foliage: [
         (
             name: "Meadow Grass",
+            id: 1,
             mesh: "foliage/grass.glb",
             material: "",
             density: 175.0,
@@ -96,6 +97,7 @@
         ),
         (
             name: "Tall Grass",
+            id: 2,
             mesh: "foliage/grass_b.glb",
             material: "",
             density: 70.0,
@@ -118,6 +120,7 @@
         ),
         (
             name: "Meadow Fern",
+            id: 3,
             mesh: "foliage/fern.glb",
             material: "",
             density: 1.2,
@@ -140,6 +143,7 @@
         ),
         (
             name: "Meadow Nettles",
+            id: 4,
             mesh: "foliage/nettles.glb",
             material: "",
             density: 0.6,
@@ -162,6 +166,7 @@
         ),
         (
             name: "Lone Sapling",
+            id: 5,
             mesh: "foliage/shrub.glb",
             material: "",
             density: 0.35,
@@ -184,6 +189,7 @@
         ),
         (
             name: "Lone Pine",
+            id: 6,
             mesh: "foliage/pine.glb",
             material: "",
             density: 0.03,
@@ -206,6 +212,7 @@
         ),
         (
             name: "Lone Maple",
+            id: 7,
             mesh: "foliage/maple.glb",
             material: "",
             density: 0.025,
@@ -228,6 +235,7 @@
         ),
         (
             name: "Lone Young Tree",
+            id: 8,
             mesh: "foliage/young_tree.glb",
             material: "",
             density: 0.08,
@@ -250,6 +258,7 @@
         ),
         (
             name: "Mossy Rock",
+            id: 9,
             mesh: "foliage/moss_rock_a.glb",
             material: "",
             density: 0.25,
@@ -272,6 +281,7 @@
         ),
         (
             name: "Pine",
+            id: 10,
             mesh: "foliage/pine.glb",
             material: "",
             density: 0.8,
@@ -294,6 +304,7 @@
         ),
         (
             name: "Maple",
+            id: 11,
             mesh: "foliage/maple.glb",
             material: "",
             density: 0.4,
@@ -316,6 +327,7 @@
         ),
         (
             name: "Young Tree",
+            id: 12,
             mesh: "foliage/young_tree.glb",
             material: "",
             density: 0.8,
@@ -338,6 +350,7 @@
         ),
         (
             name: "Sapling",
+            id: 13,
             mesh: "foliage/shrub.glb",
             material: "",
             density: 1.5,
@@ -360,6 +373,7 @@
         ),
         (
             name: "Fern",
+            id: 14,
             mesh: "foliage/fern.glb",
             material: "",
             density: 8.0,
@@ -382,6 +396,7 @@
         ),
         (
             name: "Nettles",
+            id: 15,
             mesh: "foliage/nettles.glb",
             material: "",
             density: 2.0,
@@ -404,6 +419,7 @@
         ),
         (
             name: "Woodland Grass",
+            id: 16,
             mesh: "foliage/grass.glb",
             material: "",
             density: 60.0,
@@ -426,6 +442,7 @@
         ),
         (
             name: "Fallen Branch",
+            id: 17,
             mesh: "foliage/fallen_branch.glb",
             material: "",
             density: 2.5,
@@ -448,6 +465,7 @@
         ),
         (
             name: "Fallen Log",
+            id: 18,
             mesh: "foliage/fallen_log.glb",
             material: "",
             density: 0.35,
@@ -470,6 +488,7 @@
         ),
         (
             name: "Woodland Rock",
+            id: 19,
             mesh: "foliage/moss_rock_a.glb",
             material: "",
             density: 0.6,
@@ -492,6 +511,7 @@
         ),
         (
             name: "Mossy Slab",
+            id: 20,
             mesh: "foliage/moss_rock_b.glb",
             material: "",
             density: 0.45,
@@ -514,6 +534,7 @@
         ),
         (
             name: "Boulder",
+            id: 21,
             mesh: "foliage/cliff_boulder.glb",
             material: "",
             density: 0.25,
@@ -536,6 +557,7 @@
         ),
         (
             name: "Meadow Flowers",
+            id: 22,
             mesh: "foliage/flowers_a.glb",
             material: "",
             density: 150.0,
@@ -558,6 +580,7 @@
         ),
         (
             name: "Violet Flowers",
+            id: 23,
             mesh: "foliage/flowers_b.glb",
             material: "",
             density: 100.0,

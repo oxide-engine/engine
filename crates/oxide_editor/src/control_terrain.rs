@@ -83,10 +83,9 @@ fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                     def.foliage.remove(found.context("there is no such plant")?);
                     return Ok(());
                 }
-                let i = found.unwrap_or_else(|| {
-                    def.foliage.push(FoliageType::default());
-                    def.foliage.len() - 1
-                });
+                let i = found.unwrap_or_else(|| def.add_foliage(FoliageType::default()));
+                // The id is the plant's own: a patch does not change it.
+                patch.remove("id");
                 merge(&mut def.foliage[i], patch)
             })
         }

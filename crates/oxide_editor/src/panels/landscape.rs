@@ -618,7 +618,13 @@ impl LandscapePanel {
         let Some(def) = self.def.as_ref().filter(|_| !path.is_empty()) else { return };
         let name = unique(crate::asset_picker::display_name(&path), &def.foliage.iter().map(|kind| kind.name.as_str()).collect::<Vec<_>>());
         self.plant = def.foliage.len();
-        self.change_def(false, |def| def.foliage.push(FoliageType { name: name.clone(), mesh: path, ..Default::default() }), cx);
+        self.change_def(
+            false,
+            |def| {
+                def.add_foliage(FoliageType { name: name.clone(), mesh: path, ..Default::default() });
+            },
+            cx,
+        );
         self.change_tool(true, |brush| (brush.tool, brush.foliage) = (Tool::Foliage, vec![name]), cx);
     }
 

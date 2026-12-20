@@ -160,6 +160,11 @@ terrain grid.
 - **Foliage**: painted plants are saved; those that grow on their own on a
   layer are computed near the camera, always the same. Facet draws them as
   bulk instances (`facet/bulk.rs`): no entity per plant.
+- **Every plant type has an id** (`FoliageType::id`, saved in the `.oxterrain`,
+  given when the plant is added: `TerrainDef::add_foliage`). Where a plant grows
+  by itself depends on its id and on the terrain, not on its place in the list:
+  adding a flower, removing a shrub or reordering the list leaves every other
+  plant where it stands. `foliage.set` never changes it.
 - **Patches**: a plant that grows on its own can gather in patches instead of
   spreading evenly (`FoliageType::patches`, 0..1; **Patches** in the Landscape
   panel, `foliage.set patches=…`). A smooth noise over the ground, one bump
