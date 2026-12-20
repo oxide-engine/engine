@@ -740,6 +740,9 @@ impl LandscapePanel {
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
         let variation = self.number("p-variation", kind.color_variation, range(0.5), move |def, v| def.foliage[i].color_variation = v, window, cx);
         let subsurface = self.number("p-subsurface", kind.subsurface, range(1.), move |def, v| def.foliage[i].subsurface = v, window, cx);
+        let patches = self.number("p-patches", kind.patches, range(1.), move |def, v| def.foliage[i].patches = v, window, cx);
+        let patch_size = self.number("p-patch-size", kind.patch_size, range(1000.).slider(1., 200., 2.), move |def, v| def.foliage[i].patch_size = v, window, cx);
+        let patch_gaps = self.toggle("p-patch-gaps", kind.patch_gaps, move |def, on| def.foliage[i].patch_gaps = on, cx);
         let yaw = self.toggle("p-yaw", kind.random_yaw, move |def, on| def.foliage[i].random_yaw = on, cx);
         let shadows = self.toggle("p-shadows", kind.cast_shadows, move |def, on| def.foliage[i].cast_shadows = on, cx);
         // Where it grows by itself.
@@ -765,6 +768,9 @@ impl LandscapePanel {
             .child(row("p-material", "Material", "Optional graph material overriding the model's material", material))
             .child(row("p-density-row", "Density", "Plants every 10 × 10 meters", density))
             .child(row("p-layer-row", "Grows On", "Fills every place painted with this layer by itself", grows.into_any_element()))
+            .child(row("p-patches-row", "Patches", "0 spreads it evenly, 1 gathers it in patches with bare ground between them", patches))
+            .child(row("p-patch-size-row", "Patch Size", "Width of a patch, in meters. Plants with the same size share their patches", patch_size))
+            .child(row("p-patch-gaps-row", "In The Gaps", "Grows between the patches instead, so two plants take turns over the ground", patch_gaps))
             .child(row("p-scale-row", "Scale", "Smallest and largest size", pair(low, high)))
             .child(row("p-yaw-row", "Random Rotation", "", yaw))
             .child(row("p-align-row", "Follow Slope", "0 grows straight up, 1 follows the ground", align))

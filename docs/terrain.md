@@ -160,6 +160,19 @@ terrain grid.
 - **Foliage**: painted plants are saved; those that grow on their own on a
   layer are computed near the camera, always the same. Facet draws them as
   bulk instances (`facet/bulk.rs`): no entity per plant.
+- **Patches**: a plant that grows on its own can gather in patches instead of
+  spreading evenly (`FoliageType::patches`, 0..1; **Patches** in the Landscape
+  panel, `foliage.set patches=…`). A smooth noise over the ground, one bump
+  every `patch_size` metres (**Patch Size**), says where it is thick and where
+  it thins out; at 1 the ground between two patches is bare of it. The noise
+  depends only on the place and on the size, so two plants with the same size
+  share their patches, and one with `patch_gaps` (**In The Gaps**) grows where
+  the other does not: green grass and dry grass take turns over a meadow, flowers
+  stand in groups. A wood of one density and a meadow of one grass look sown.
+
+  ```powershell
+  oxide editor foliage.set name="Tall Grass" patches=0.9 patch_size=35
+  ```
 - **Indirect light** (`gi.rs`): Patina derives the scene from normal meshes,
   so every block of 4 × 4 chunks has a sparse mesh with the same material, on a layer
   that the cameras do not draw. It is redone 3 seconds after the last edit. The mesh is

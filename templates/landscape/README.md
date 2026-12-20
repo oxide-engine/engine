@@ -16,7 +16,8 @@ horizon, ready to explore on foot.
 - `Content/terrains/valley.oxterrain`: the terrain, with four PBR ground layers
   (`Meadow`, `Path`, `Rock`, `Forest Floor` in `Content/ground/`, each with
   albedo, normal, packed ORM and height maps) and its plants and rocks, in
-  `Content/foliage/`: a meadow of grass tiles with ferns, nettles and lone
+  `Content/foliage/`: a meadow of fine grass, green and dry in patches, with
+  groups of flowers, ferns, nettles and lone
   trees on `Meadow`; woods of pines, maples and young trees with saplings,
   ferns and dead wood wherever `Forest Floor` is painted; mossy slabs and
   boulders on `Rock`. Paint `Forest Floor` with the Landscape panel and a wood
