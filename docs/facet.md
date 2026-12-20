@@ -184,7 +184,7 @@ A tree, a tuft of grass or a twig of needles is thousands of pieces that share n
 1. edges collapse only while a piece keeps its shape: the error allowed is a quarter of the typical width of the pieces, and nothing is pruned;
 2. when that stalls, `thin_islands` drops one piece in two (along a space-filling order, keeping the larger of each pair, so what stays is spread like what was there) and enlarges the others around their centres until the area is what it was (at most 1.6 times per level). This is what Unreal calls Preserve Area.
 
-The enlarged pieces are new vertices, added to the `SourceMesh` (which is why `build` takes it mutable); the error of the level is half the width of its thinnest piece, so a level comes in while its pieces are still a couple of pixels wide. A piece that crosses the border of a group stays as it is. Test: `loose_pieces_keep_their_area`.
+The enlarged pieces are new vertices, added to the `SourceMesh` (which is why `build` takes it mutable); the error of the level is half the width of its pieces (three quarters of them are at most that wide: the thinnest one would bring the level in too early where blades and leaves are mixed, and a sliver of no width at all would show every level from two steps away), so a level comes in while its pieces are still a couple of pixels wide. A piece that crosses the border of a group stays as it is. Test: `loose_pieces_keep_their_area`.
 
 ## Transparency
 

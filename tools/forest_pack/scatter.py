@@ -4,10 +4,67 @@ import sys, os, numpy as np, collections
 from PIL import Image
 import gltfin, meshutil as mu, forest as F
 
+def blade(co, uv, tris, rings=2):
+    """A leaf or blade of grass as a strip: `rings` pairs of its own vertices (left
+    and right edge) and its tip. The width and the bend stay, the hundred
+    triangles of the source do not. Returns (co, uv, tris) or None."""
+    v = np.unique(tris); p = co[v]; q = p - p.mean(0)
+    _, s, vt = np.linalg.svd(q, full_matrices=False)
+    along = q @ vt[0]
+    # The foot is the end nearer to the ground.
+    if p[np.argmin(along), 2] > p[np.argmax(along), 2]: along = -along
+    lo, hi = along.min(), along.max(); length = hi - lo
+    if length < 1e-5 or len(v) < 4: return None
+    side = q @ vt[1]; out_i = []
+    for k in range(rings):
+        t = lo + length * (0.04 + 0.62 * k / max(rings - 1, 1)) if rings > 1 else lo + length * 0.04
+        near = np.abs(along - t) < length * 0.14
+        if near.sum() < 2: near = np.argsort(np.abs(along - t))[:4]
+        idx = np.flatnonzero(near) if near.dtype == bool else near
+        out_i += [idx[np.argmin(side[idx])], idx[np.argmax(side[idx])]]
+    out_i.append(int(np.argmax(along)))
+    vi = v[np.array(out_i)]; t = []
+    if np.linalg.norm(co[vi[0]] - co[vi[1]]) < 0.02 * length: return None  # no width: a stalk seen edge on
+    for k in range(rings - 1):
+        a0, b0, a1, b1 = 2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3
+        t += [[a0, b0, b1], [a0, b1, a1]]
+    last = 2 * (rings - 1); t.append([last, last + 1, 2 * rings])
+    return co[vi], uv[vi], np.array(t)
+
+def compose_tile(parts, cfg, rng):
+    """A square metre of meadow from the tufts of a patch: every tuft type once,
+    its blades reduced to strips, then many copies at random places, sizes and turns."""
+    kinds = {}
+    for p in parts:
+        k = p["name"].rsplit("_", 1)[0]
+        if k in kinds or k not in cfg["tile"]: continue
+        co, uv, tr = p["co"], p["uv"], p["tris"]
+        low = co[:, 2] <= np.percentile(co[:, 2], 8)
+        origin = np.array([co[low, 0].mean(), co[low, 1].mean(), co[:, 2].min()])
+        comp, n = mu.islands(len(co), tr, co, weld=1e-6); order = np.argsort(comp, kind="stable"); st = np.concatenate([[0], np.cumsum(np.bincount(comp, minlength=n))])
+        pieces = []
+        for c in range(n):
+            b = blade(co - origin, uv, tr[order[st[c]:st[c + 1]]], rings=cfg["tile"][k].get("rings", 2))
+            if b is not None: pieces.append(b)
+        kinds[k] = pieces
+    out = []; size = cfg.get("tile_size", 1.0)
+    for k, spec in cfg["tile"].items():
+        for _ in range(spec["count"]):
+            sc = rng.uniform(*spec["scale"]); tall = sc * rng.uniform(*spec.get("tall", (1.0, 1.0)))
+            a = rng.uniform(0, 2 * np.pi); c, s_ = np.cos(a), np.sin(a)
+            m = np.array([[c * sc, -s_ * sc, 0], [s_ * sc, c * sc, 0], [0, 0, tall]])
+            at = np.array([rng.uniform(-size / 2, size / 2), rng.uniform(-size / 2, size / 2), 0.0])
+            keep = spec.get("keep", 1.0)
+            for co, uv, tr in kinds[k]:
+                if keep < 1.0 and rng.random() > keep: continue
+                out.append(dict(name=k, co=(co @ m.T + at).astype(np.float32), n=None, uv=uv, tris=tr, material=parts[0]["material"]))
+    return out
+
 def convert(pack, out, cfg):
     name = cfg["name"]; path = os.path.join(pack, "scatter", cfg["src"]); folder = os.path.dirname(path)
     parts, g = gltfin.load(path); rng = np.random.default_rng(cfg.get("seed", 3))
     if "filter" in cfg: parts = [p for p in parts if cfg["filter"](p["name"])]
+    if "tile" in cfg: parts = compose_tile(parts, cfg, rng)
     by_mat = collections.defaultdict(list)
     for p in parts: by_mat[p["material"]].append((p["co"], p["uv"], p["tris"]))
     glb = F.Glb(); stats = {}; built = []
@@ -83,6 +140,12 @@ def convert(pack, out, cfg):
 
 CONFIGS = {
     "grass": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08),
+    "lawn": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", roughness=0.68, gain=1.12, saturation=1.1, voxel=0.03, extinction=0.22, foot=0.5, foot_height=0.6, variation=0.16, up_normals=0.45,
+                 tile=dict(Tuft_A05=dict(count=150, scale=(1.6, 2.6), tall=(1.0, 1.7)), Tuft_A07=dict(count=70, scale=(1.5, 2.4), tall=(1.0, 1.8)), Tuft_A06=dict(count=60, scale=(1.6, 2.6), tall=(1.0, 1.6)),
+                           Tuft_C07=dict(count=9, scale=(0.9, 1.4), tall=(1.0, 1.5)))),
+    "lawn_tall": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", roughness=0.68, gain=1.08, saturation=1.05, voxel=0.03, extinction=0.2, foot=0.5, foot_height=0.6, variation=0.18, up_normals=0.4, seed=5,
+                 tile=dict(Tuft_A05=dict(count=120, scale=(2.2, 3.4), tall=(1.3, 2.4)), Tuft_A07=dict(count=50, scale=(2.0, 3.0), tall=(1.3, 2.2)), Tuft_C07=dict(count=10, scale=(1.2, 1.8), tall=(1.2, 1.8)),
+                           Tuft_D05=dict(count=2, scale=(0.5, 0.8), rings=3), Tuft_D06=dict(count=2, scale=(0.5, 0.8), rings=3))),
     "grass_b": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08, seed=5),
     "fern": dict(name="fern", src="Fern_B/SM_Fern_BPatch01_1.gltf", ratio=0.12, min_tris=8, roughness=0.5, gain=1.15, voxel=0.04, extinction=0.4, up_normals=0.25),
     "nettles": dict(name="nettles", src="Nettles_A/SM_Nettles_APatch01_1.gltf", ratio=0.015, min_tris=6, roughness=0.55, gain=1.15, voxel=0.05, extinction=0.4, up_normals=0.2),

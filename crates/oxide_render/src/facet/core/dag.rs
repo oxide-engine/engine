@@ -502,8 +502,8 @@ fn loose_width(indices: &[u32], positions: &[[f32; 3]]) -> Option<f32> {
 /// thinner than a pixel, or nothing. Pieces with a locked vertex (shared with
 /// another group) stay as they are. Returns the new list of triangles, the new
 /// vertices (numbered from `positions.len()`) and the error: the width of the
-/// thinnest piece that stays, because the level may be drawn when that is about a
-/// pixel wide. `None` if the group is not loose.
+/// pieces that stay (most of them are at most that wide), because the level may be
+/// drawn when that is about a pixel wide. `None` if the group is not loose.
 fn thin_islands(
     indices: &[u32],
     positions: &[[f32; 3]],
@@ -571,7 +571,7 @@ fn thin_islands(
     let mut out = Vec::with_capacity(indices.len() / 2 + 3);
     let mut added: Vec<(u32, [f32; 3])> = Vec::new();
     let mut moved: HashMap<u32, u32> = HashMap::new();
-    let mut thinnest = f32::MAX;
+    let mut widths: Vec<f32> = Vec::new();
     for (i, island) in all.iter().enumerate() {
         if island.locked || island.area <= 0.0 {
             // As it is: its border belongs to another group too.
@@ -597,12 +597,18 @@ fn thin_islands(
             }
         }
         // Area over length: the width of a blade, the side of a round leaf.
-        thinnest = thinnest.min(island.area * growth * growth / longest.max(1e-12));
+        widths.push(island.area * growth * growth / longest.max(1e-12));
     }
     if added.is_empty() {
         return None;
     }
-    Some((out, added, thinnest))
+    // The width of the pieces of this level: three quarters of them are at most
+    // this wide. The thinnest one would bring the level in too early in a meadow
+    // of blades and leaves together (the leaves, enlarged with the rest, showed as
+    // chips a hand wide three metres away); the widest one too late for the blades.
+    widths.sort_by(f32::total_cmp);
+    let width = widths[(widths.len() * 3 / 4).min(widths.len() - 1)];
+    Some((out, added, width))
 }
 
 /// Mean length of the edges of `indices` (each edge counted once per triangle).

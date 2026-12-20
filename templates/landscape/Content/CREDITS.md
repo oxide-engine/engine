@@ -21,7 +21,7 @@ Full license texts are placed directly next to the assets in
 | `shrub.glb` | Forest Content Pack `scatter/Tree_A_Sprout/SM_Tree_A_SproutPatch01_1.gltf` | MIT |
 | `fern.glb` | Forest Content Pack `scatter/Fern_B/SM_Fern_BPatch01_1.gltf` | MIT |
 | `nettles.glb` | Forest Content Pack `scatter/Nettles_A/SM_Nettles_APatch01_1.gltf` | MIT |
-| `grass.glb`, `grass_b.glb` | Forest Content Pack `scatter/WildGrass/SM_WildGrass_Patch01_01.gltf` and `Patch03_01.gltf` (every blade simplified on its own) | MIT |
+| `grass.glb`, `grass_b.glb` | Forest Content Pack `scatter/WildGrass/SM_WildGrass_Patch01_01.gltf` and `Patch03_01.gltf` (the fine tufts of the patch, every blade reduced to a strip, many copies per square metre) | MIT |
 | `fallen_branch.glb` | Forest Content Pack `scatter/Dead_Branch_A/SM_Dead_Branch_A7_01.gltf` | MIT |
 | `cliff_boulder.glb` | Forest Content Pack `scatter/cliff_boulders/cliff_boulder_b.gltf`, its shape derived there from Poly Haven's Rock Moss Set 01 / 02 (Kless Gyzen), its textures from the pack's `natural_rock_dry` | CC0 1.0 (shape), MIT (textures) |
 | `moss_rock_a.glb`, `moss_rock_b.glb` | Poly Haven `rock_moss_set_01` (`sm_rock_moss_set_01_a.gltf`, `_d.gltf`; Kless Gyzen, <https://polyhaven.com/a/rock_moss_set_01>) | CC0 1.0 |

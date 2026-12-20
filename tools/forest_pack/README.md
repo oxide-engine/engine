@@ -27,8 +27,10 @@ What they do, and why:
   tapered triangle each: a share of them, wider and a little longer, because a
   model with all 1.7 million would not fit the template.
 - **Ground cover and rocks** (`scatter.py`) come from the pack's glTF files; the
-  meadow is one of its square-metre patches of a hundred tufts, every blade
-  simplified on its own.
+  meadow is a square metre composed from the fine tufts of one of its patches
+  (`compose_tile`): every blade becomes a strip of its own vertices, and each
+  tuft is copied many times at random places, sizes and turns. The broad-leaved
+  tufts of the patch are left out: with them a meadow reads as weeds.
 - **Occlusion per vertex**: the leaf area of a plant is poured into a grid and
   every vertex looks at the sky through it (`forest.sky_visibility`). The result
   is the alpha of the vertex colors, which Facet reads as ambient occlusion
