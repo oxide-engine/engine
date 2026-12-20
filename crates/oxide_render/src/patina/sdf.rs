@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use bevy::asset::AssetId;
+use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::camera::visibility::InheritedVisibility;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::{HashMap, HashSet};
@@ -24,12 +24,15 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::core::cards::{self, Card, CardSettings};
 use super::core::chunks;
-use rayon::prelude::*;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
+use super::facet_fallback::FacetFallbackMeshes;
 use super::settings::Patina;
+use super::surface_cache::PatinaCardProxy;
+use crate::facet::FacetMesh3d;
 use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 use bevy::ecs::system::SystemParam;
+use rayon::prelude::*;
 
 /// State of the distance field of every mesh seen so far.
 #[derive(Resource, Default)]
@@ -166,6 +169,22 @@ impl SceneMaterials<'_, '_> {
             .or_else(|| graph.and_then(|m| self.graph.as_ref()?.get(m.id()).map(Material::alpha_mode)));
         mode.is_some_and(translucent_mode)
     }
+
+    /// `true` when the entity's material is double-sided (foliage, thin sheets):
+    /// only exterior surface-cache cards are generated.
+    pub(super) fn is_two_sided(&self, entity: Entity) -> bool {
+        let Ok((standard, custom, graph, _)) = self.handles.get(entity) else { return false };
+        let standard_two_sided = standard
+            .and_then(|m| self.standard.get(m.id()))
+            .is_some_and(|m| m.double_sided || m.cull_mode.is_none());
+        let custom_two_sided = custom
+            .and_then(|m| self.custom.as_ref()?.get(m.id()))
+            .is_some_and(|m| m.base.double_sided || m.base.cull_mode.is_none());
+        let graph_two_sided = graph
+            .and_then(|m| self.graph.as_ref()?.get(m.id()))
+            .is_some_and(|m| m.base.double_sided || m.base.cull_mode.is_none());
+        standard_two_sided || custom_two_sided || graph_two_sided
+    }
 }
 
 /// The modes Bevy draws in the translucent pass, without a G-buffer.
@@ -178,7 +197,9 @@ fn cache_dir() -> Option<PathBuf> {
 }
 
 fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
-    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+    if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+        || mesh.primitive_topology() != PrimitiveTopology::TriangleList
+    {
         return None;
     }
     let positions = match mesh.attribute(Mesh::ATTRIBUTE_POSITION)? {
@@ -201,21 +222,55 @@ fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
     if largest > 1e-6 && largest < 0.5 { largest } else { 1.0 }
 }
 
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
+    mut mesh_events: MessageReader<AssetEvent<Mesh>>,
     meshes: Res<Assets<Mesh>>,
-    materials: Res<Assets<StandardMaterial>>,
-    instances: Query<(Entity, &Mesh3d, Option<&MeshMaterial3d<StandardMaterial>>)>,
-    transforms: Query<(&Mesh3d, &GlobalTransform)>,
+    fallbacks: Res<FacetFallbackMeshes>,
+    facet_sources: Option<Res<crate::facet::FacetSources>>,
+    instances: Query<
+        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>),
+        (
+            Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            Without<crate::settings::RenderInternal>,
+            Without<PatinaCardProxy>,
+        ),
+    >,
+    transforms: Query<
+        (Option<&Mesh3d>, Option<&FacetMesh3d>, &GlobalTransform),
+        (
+            Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            Without<crate::settings::RenderInternal>,
+            Without<PatinaCardProxy>,
+        ),
+    >,
     scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
 ) {
+    let mut removed = false;
+    for event in mesh_events.read() {
+        if let AssetEvent::Removed { id } = event
+            && library.entries.remove(id).is_some()
+        {
+            removed = true;
+        }
+    }
+    if removed {
+        library.revision += 1;
+    }
     if cameras.is_empty() {
         return;
     }
+    let resolve = |mesh3d: Option<&Mesh3d>, facet: Option<&FacetMesh3d>| {
+        mesh3d
+            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(&m.0)))
+            .map(|m| m.id())
+            .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
+    };
     let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
-    for (entity, mesh3d, material) in &instances {
-        let id = mesh3d.id();
+    for (entity, mesh3d, facet) in &instances {
+        let Some(id) = resolve(mesh3d, facet) else { continue };
         if library.entries.contains_key(&id)
             || pending.iter().any(|(p, ..)| *p == id)
             || scene_materials.is_translucent(entity)
@@ -228,15 +283,18 @@ fn request_bakes(
             continue;
         };
         // Two-sided (vegetation): only the outer cards, as in the specification.
-        let two_sided = material
-            .and_then(|m| materials.get(m.id()))
-            .is_some_and(|m| m.double_sided || m.cull_mode.is_none());
+        let two_sided = scene_materials.is_two_sided(entity);
         pending.push((id, positions, indices, two_sided));
     }
     // Small meshes first: the large ones must not make the whole scene wait.
     pending.sort_by_key(|(_, _, indices, _)| indices.len());
     for (id, positions, indices, two_sided) in pending {
-        let unit = meters_per_unit(transforms.iter().filter(|(mesh, _)| mesh.id() == id).map(|(_, t)| t.scale()));
+        let unit = meters_per_unit(
+            transforms
+                .iter()
+                .filter(|(mesh3d, facet, _)| resolve(*mesh3d, *facet) == Some(id))
+                .map(|(_, _, t)| t.scale()),
+        );
         let (sender, receiver) = std::sync::mpsc::channel();
         bake_pool().spawn(move || {
             let started = std::time::Instant::now();
@@ -348,21 +406,35 @@ fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
     }
 }
 
+#[allow(clippy::type_complexity)]
 fn snapshot(
     library: Res<MeshSdfLibrary>,
+    fallbacks: Res<FacetFallbackMeshes>,
     mut snapshot: ResMut<SdfSceneSnapshot>,
     cameras: Query<(), With<Patina>>,
-    // The internal meshes of the renderer (material preview) are not scene.
-    instances: Query<(Entity, &Mesh3d, &GlobalTransform, &InheritedVisibility), Without<crate::settings::RenderInternal>>,
+    // The internal meshes of the renderer (material preview, card proxies) are not scene.
+    instances: Query<
+        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>, &GlobalTransform, &InheritedVisibility),
+        (
+            Or<(With<Mesh3d>, With<FacetMesh3d>)>,
+            Without<crate::settings::RenderInternal>,
+            Without<PatinaCardProxy>,
+        ),
+    >,
     scene_materials: SceneMaterials,
 ) {
     snapshot.active = !cameras.is_empty();
+    let resolve = |mesh3d: Option<&Mesh3d>, facet: Option<&FacetMesh3d>| {
+        mesh3d.map(|m| m.id()).or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
+    };
     // The meshes in use, hidden instances included: one shown again does not
     // load its mesh again.
     let used: HashSet<AssetId<Mesh>> = instances
         .iter()
-        .filter(|(entity, mesh, ..)| library.get(mesh.id()).is_some() && !scene_materials.is_translucent(*entity))
-        .map(|(_, mesh, ..)| mesh.id())
+        .filter_map(|(entity, mesh3d, facet, ..)| {
+            let id = resolve(mesh3d, facet)?;
+            (library.get(id).is_some() && !scene_materials.is_translucent(entity)).then_some(id)
+        })
         .collect();
     if snapshot.source.0 != library.revision || snapshot.source.1 != used {
         snapshot.meshes = meshes_in_use(&library, &used);
@@ -371,10 +443,12 @@ fn snapshot(
     }
     let mut current: Vec<SdfInstance> = instances
         .iter()
-        .filter(|(entity, mesh, _, visibility)| {
-            visibility.get() && library.get(mesh.id()).is_some() && !scene_materials.is_translucent(*entity)
+        .filter_map(|(entity, mesh3d, facet, transform, visibility)| {
+            let id = resolve(mesh3d, facet)?;
+            (visibility.get() && library.get(id).is_some() && !scene_materials.is_translucent(entity)).then_some(
+                SdfInstance { entity, mesh: id, world_from_local: transform.to_matrix() },
+            )
         })
-        .map(|(entity, mesh, transform, _)| SdfInstance { entity, mesh: mesh.id(), world_from_local: transform.to_matrix() })
         .collect();
     // Stable order: the order of the query changes when an entity changes
     // archetype (for example because of the RenderLayers of the captures), and it must not
@@ -411,7 +485,16 @@ mod tests {
 
     #[test]
     fn snapshot_has_compatible_access() {
+        IntoSystem::into_system(request_bakes).initialize(&mut World::new());
+        IntoSystem::into_system(collect_bakes).initialize(&mut World::new());
         IntoSystem::into_system(snapshot).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn render_world_only_mesh_is_skipped_safely() {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0f32, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        assert!(mesh_triangles(&mesh).is_none());
     }
 
     #[test]

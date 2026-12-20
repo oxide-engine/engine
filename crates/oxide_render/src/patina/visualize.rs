@@ -531,7 +531,7 @@ fn update_labels(
     // `rt_compare` says whether hardware ray tracing is missing or is preparing the meshes.
     let note = match current {
         Some(Visualization::RtCompare) if !hardware.supported => " (hardware RT not supported by this GPU)",
-        Some(Visualization::RtCompare) if hardware.pending > 0 || hardware.meshes == 0 => " (preparing ray tracing meshes)",
+        Some(Visualization::RtCompare) if hardware.meshes == 0 => " (preparing ray tracing meshes)",
         _ => "",
     };
     let off = current.is_some_and(needs_patina) && patina_cameras.is_empty();

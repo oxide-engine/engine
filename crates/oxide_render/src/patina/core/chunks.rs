@@ -21,6 +21,15 @@ pub const SPLIT_THRESHOLD: f32 = 1.5 * CHUNK_SIZE;
 /// Longest edge of a triangle in a split mesh: with triangles assigned by
 /// their barycentre, a chunk reaches at most this far beyond its cell.
 pub const MAX_EDGE: f32 = 0.5 * CHUNK_SIZE;
+/// Longest mesh extent (metres) up to which [`CHUNK_SIZE`] is kept untouched.
+/// Regular 64 m terrain chunks and 80 m ground planes stay at 4 m / 10 cm voxels;
+/// giant primitives (such as a 400 m ground plane) scale their chunk size so they
+/// fit inside the SDF brick atlas and do not flood the surface cache with thousands
+/// of cards.
+const GIANT_EXTENT_THRESHOLD: f32 = 96.0;
+/// Target cell count when scaling up giant meshes: each chunk caps at 128 voxels per
+/// axis, so ≤ 64 chunks keeps a single giant plane well under half of the brick atlas.
+const GIANT_MAX_CELLS: usize = 64;
 
 /// A chunk: triangles with only the vertices they use.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,9 +65,27 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
     if max_dim <= SPLIT_THRESHOLD {
         return vec![Chunk { positions: positions.to_vec(), indices: triangles.into_iter().flatten().collect() }];
     }
+    let grid_cells = |size: f32| {
+        let d = extent.map(|e| ((e / size).ceil() as usize).max(1));
+        (d, d[0].saturating_mul(d[1]).saturating_mul(d[2]))
+    };
+    let mut chunk_size = CHUNK_SIZE;
+    let (mut dims, cells) = grid_cells(chunk_size);
+    if max_dim > GIANT_EXTENT_THRESHOLD && cells > GIANT_MAX_CELLS {
+        let active_axes = dims.iter().filter(|&&d| d > 1).count().max(1) as f32;
+        chunk_size *= (cells as f32 / GIANT_MAX_CELLS as f32).powf(1.0 / active_axes);
+        loop {
+            let (d, c) = grid_cells(chunk_size);
+            if c <= GIANT_MAX_CELLS {
+                dims = d;
+                break;
+            }
+            chunk_size *= 1.1;
+        }
+    }
+    let max_edge = 0.5 * chunk_size;
     let mut positions = positions.to_vec();
-    let triangles = bisect_long_edges(&mut positions, triangles);
-    let dims = extent.map(|e| ((e / CHUNK_SIZE).ceil() as usize).max(1));
+    let triangles = bisect_long_edges(&mut positions, triangles, max_edge);
     let cell = [0, 1, 2].map(|k| (extent[k] / dims[k] as f32).max(1e-6));
     let mut buckets: Vec<Vec<[u32; 3]>> = vec![Vec::new(); dims[0] * dims[1] * dims[2]];
     for t in triangles {
@@ -88,17 +115,18 @@ pub fn split(positions: &[Vec3], indices: &[u32]) -> Vec<Chunk> {
         .collect()
 }
 
-/// Splits every triangle longer than [`MAX_EDGE`] at the middle of its longest
+/// Splits every triangle longer than `max_edge` at the middle of its longest
 /// edge, until none is. The two halves keep the winding of the triangle; the
 /// midpoints are shared between the triangles of the same edge.
-fn bisect_long_edges(positions: &mut Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Vec<[u32; 3]> {
+fn bisect_long_edges(positions: &mut Vec<Vec3>, triangles: Vec<[u32; 3]>, max_edge: f32) -> Vec<[u32; 3]> {
     let mut midpoints = std::collections::HashMap::new();
     let mut done = Vec::with_capacity(triangles.len());
     let mut pending = triangles;
+    let max_edge_sq = max_edge * max_edge;
     while let Some(t) = pending.pop() {
         let edge_length = |k: usize| length_sq(sub(positions[t[k] as usize], positions[t[(k + 1) % 3] as usize]));
         let k = (0..3).max_by(|&a, &b| edge_length(a).total_cmp(&edge_length(b))).unwrap_or(0);
-        if edge_length(k) <= MAX_EDGE * MAX_EDGE {
+        if edge_length(k) <= max_edge_sq {
             done.push(t);
             continue;
         }
@@ -181,5 +209,25 @@ mod tests {
             }
         }
         assert!((area - 6400.0f32).abs() < 1.0, "{area}");
+    }
+
+    #[test]
+    fn giant_plane_scales_chunk_size_to_stay_within_atlas_budget() {
+        // A 400 m ground plane (as in Showcase `facet`): would produce 10,000 chunks
+        // at 4 m and overflow the SDF brick atlas without adaptive scaling.
+        let p = vec![[-200.0, -200.0, 0.0], [200.0, -200.0, 0.0], [200.0, 200.0, 0.0], [-200.0, 200.0, 0.0]];
+        let i = vec![0, 1, 2, 0, 2, 3];
+        let chunks = split(&p, &i);
+        assert!(chunks.len() <= GIANT_MAX_CELLS && chunks.len() >= 16, "{} chunks", chunks.len());
+        let mut area = 0.0;
+        for chunk in &chunks {
+            for t in chunk.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| chunk.positions[t[k] as usize]);
+                let n = super::super::bvh::cross(sub(b, a), sub(c, a));
+                assert!(n[2] > 0.0);
+                area += 0.5 * n[2];
+            }
+        }
+        assert!((area - 160_000.0f32).abs() < 10.0, "{area}");
     }
 }

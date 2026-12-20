@@ -951,3 +951,30 @@ Differences from the specification:
 Separate problems, not Patina's:
 - In the Megascans the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
+
+## Facet models and foliage (issue #25)
+
+Facet replaces `Mesh3d` with `FacetMesh3d` for virtualized models and packs terrain foliage into `FacetInstances`. Patina now feeds those geometries into its distance fields, surface cache and hardware ray tracing using the coarse fallback mesh that Facet already builds (`FacetAsset::fallback_mesh`, Phase 0 of [mega-geometry.md](mega-geometry.md)):
+
+- **Fallback cache (`patina/facet_fallback.rs`)**: `FacetFallbackMeshes` builds and caches one shared Bevy `Mesh` per `(AssetId<FacetAsset>, mesh_index)` and evicts entries when the `FacetAsset` is modified or removed.
+- **Transient source skip (`facet/asset.rs`)**: `FacetSources::will_replace` lets Patina's SDF baker and hardware RT sync skip the transient full-resolution glTF `Mesh3d` during the frames before `replace_gltf_meshes` swaps in `FacetMesh3d`, avoiding a temporary full-mesh SDF bake and BLAS allocation.
+- **Surface cache without Facet view buffers (`patina/surface_cache.rs`)**: for `FacetMesh3d` entities, `apply_capture_layers` spawns a temporary `PatinaCardProxy` child (`RenderInternal`, `NotShadowCaster`) carrying the fallback `Mesh3d` and the entity's material (`StandardMaterial`, `GraphMaterialAsset` or `CustomMaterial`) on the capture camera's layers only, instead of drawing Facet on all 16 capture cameras (saving ~96 MiB of Facet view buffers per capture camera). Switching a model between `Mesh3d` and `FacetMesh3d` while a level is open frees and re-allocates its cards and updates `HasRtProxy` automatically.
+- **Hardware ray tracing (`patina/hardware_rt.rs`)**: accepts `FacetMesh3d` and Opaque/Masked `GraphMaterialAsset` (translucent materials remain excluded via `SceneMaterials::is_translucent`), drops the `pending == 0` blocker so one streaming mesh no longer kicks the entire view back to SDF, guards `raytracing_copy` and `mesh_triangles` against `RENDER_WORLD`-only meshes, and logs unique RT copy VRAM.
+- **Foliage proxies (`patina/facet_fallback.rs`)**: nearby `FacetInstances` batches spawn hidden `PatinaFoliageProxy` entities (`RenderLayers::none()`, `NotShadowCaster`) capped by `PatinaSettings::foliage_rt_distance` (default 120 m) and `PatinaSettings::foliage_rt_max_instances` (default 256). Small unshadowed ground cover (`cast_shadows = false`, radius < 1.5 m) is skipped; shadow-casting trees win priority by solid angle. Camera movement uses 20 m hysteresis, 1.0 s cooldown, 1.2× keep margin, and incremental spawning (at most 8 proxies per move) so camera motion does not flood the surface-cache capture queue.
+- **Giant primitives (`patina/core/chunks.rs`)**: primitives wider than 96 m (such as Showcase `facet`'s 400 × 400 m ground plane) scale their chunk size to stay at ≤ 64 chunks instead of generating 10,000 chunks and overflowing the 131,072-brick SDF atlas. Regular 64 m terrain blocks and 80 m ground planes keep 4 m chunks.
+- **Per-model fallback triangle budget**: `GltfSettings::facet_fallback_triangles` (Import Settings -> Virtual Geometry -> "RT fallback", or `content.settings facet_fallback_triangles=<n>`, `128..=500000`, `0`/unset = auto).
+
+Verification (20 December 2026, RTX 4080, 1600×900, `dev` profile with `oxide_render` and `oxide_terrain` at `opt-level = 3`):
+
+| Showcase `facet` (83 × 330k-tri Facet rocks + 400 m ground) | Result |
+|---|---|
+| Unique RT copies VRAM (`--oxide-patina-hardware-rt`) | 0.70 MiB (2 copies, 84 active instances, 0 pending; down from 11.25 MiB if full mesh were copied) |
+| Rock fallback SDF bake (`20,316` tris) | 1 chunk, 62 bricks, 6 cards (45 ms cold, 1 ms cached) |
+| 400 m ground SDF bake | 64 chunks, 46,144 bricks, 64 cards (0 `"distance field atlas full"` warnings; previously 10,000 chunks / 1,167,392 bricks overflow) |
+| Surface cache total cards | 562 (previously 10,498) |
+| Patina GPU passes (HW RT) | `final_gather` 1.55–1.86 ms, `radiance_cache` 0.70–1.05 ms, `surface_cache_lighting` 0.58–0.91 ms, `reflections` 0.17–0.23 ms, `composite` 0.06 ms, `tlas_build` 0.19 ms |
+| Patina GPU passes (SDF) | `final_gather` 1.38 ms, `radiance_cache` 0.72 ms, `surface_cache_lighting` 0.68 ms, `reflections` 0.18 ms, `composite` 0.06 ms |
+
+Landscape template (`terrain_demo --bench`, pine + grass converted to Facet, 1600×900, `dev` profile):
+- Pine trees enter Patina SDF, surface cache and hardware RT (0.01 MiB for 2 unique pine RT copies; grass skipped).
+- `--bench` valley lap (63 m/s camera orbit): 79.25 ms mean (p99 120.55 ms) with HW RT and 84.67 ms (p99 123.06 ms) with SDF, compared to 651.44 ms (p99 1296.58 ms) with `--facet-off` plain foliage meshes and 18.22 ms with `--no-patina`.

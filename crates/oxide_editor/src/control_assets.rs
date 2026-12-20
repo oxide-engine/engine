@@ -640,6 +640,23 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
             Some((edge > 0.0).then_some(edge))
         }
     };
+    // Triangle budget of the Facet fallback mesh (ray tracing, SDF, GI cards): null or 0 = automatic.
+    let facet_fallback_triangles = match params.get("facet_fallback_triangles") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => {
+            let count = value
+                .as_u64()
+                .context("facet_fallback_triangles: triangle count (128..500000), 0 or null for automatic")?;
+            if count == 0 {
+                Some(None)
+            } else if !(128..=500_000).contains(&count) {
+                bail!("facet_fallback_triangles goes from 128 to 500000 (or 0 / null for automatic)");
+            } else {
+                Some(Some(count as u32))
+            }
+        }
+    };
     let axes = match params.get("axes") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -679,13 +696,14 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         || virtual_geometry.is_some()
         || alpha_blend_as_mask.is_some()
         || ignore_vertex_colors.is_some()
-        || facet_tessellation.is_some();
+        || facet_tessellation.is_some()
+        || facet_fallback_triangles.is_some();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
         bail!(
-            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask, ignore_vertex_colors and facet_tessellation apply to models (glTF, GLB) only"
+            "merge_point_lights, max_point_lights, pivot, pivot_offset, virtual_geometry, alpha_blend_as_mask, ignore_vertex_colors, facet_tessellation and facet_fallback_triangles apply to models (glTF, GLB) only"
         );
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
@@ -730,6 +748,9 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(value) = facet_tessellation {
                         gltf.facet_tessellation = value;
+                    }
+                    if let Some(value) = facet_fallback_triangles {
+                        gltf.facet_fallback_triangles = value;
                     }
                 }
                 if splat_change {

@@ -266,6 +266,11 @@ pub struct GltfSettings {
     /// Tessellation does, but once, at import).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facet_tessellation: Option<f32>,
+    /// With `virtual_geometry`: triangle budget of the fallback mesh built for
+    /// ray tracing, distance fields and GI cards (`None`: automatic, 1/16 of
+    /// the source triangles clamped to 128..65,536).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facet_fallback_triangles: Option<u32>,
     /// Where the origin of the model goes; `file` (the default) leaves it
     /// where the file has it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -284,6 +289,7 @@ impl GltfSettings {
             && self.alpha_blend_as_mask.is_none()
             && self.ignore_vertex_colors.is_none()
             && self.facet_tessellation.is_none()
+            && self.facet_fallback_triangles.is_none()
             && self.pivot.is_none()
             && self.pivot_offset.is_none()
     }

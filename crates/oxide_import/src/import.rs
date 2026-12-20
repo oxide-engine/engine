@@ -480,6 +480,7 @@ fn facet_options(project: &Project, settings: &oxide_project::GltfSettings) -> c
         blend_as_mask: settings.alpha_blend_as_mask == Some(true),
         ignore_vertex_colors: settings.ignore_vertex_colors == Some(true),
         tessellation: settings.facet_tessellation.filter(|edge| *edge > 0.0),
+        fallback_triangles: settings.facet_fallback_triangles.filter(|&n| n > 0).map(|n| n as usize),
     }
 }
 
@@ -503,6 +504,7 @@ fn import_facet(
         format!("blend_as_mask={}", facet.blend_as_mask),
         format!("ignore_vertex_colors={}", facet.ignore_vertex_colors),
         format!("tessellation={:?}", facet.tessellation),
+        format!("fallback_triangles={:?}", facet.fallback_triangles),
         record.hash.clone(),
     ];
     for dep in record.dependencies.iter().filter_map(|guid| db.get(*guid)) {

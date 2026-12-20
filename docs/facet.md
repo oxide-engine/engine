@@ -46,6 +46,7 @@ Materials:
 - per-vertex colors (`COLOR_0`) multiply the base color, as in Bevy; if they are all white they are not saved; `ignore_vertex_colors = true` discards them (it applies to Facet primitives, not to normal meshes with `--facet-off`);
 - opaque and Masked graph materials, also with World Position Offset or Displacement, are Facet's; transparent ones stay normal meshes (details in `docs/material-graph.md`, "Facet");
 - **Tessellation** (Import Settings, with Virtual Geometry on; `facet_tessellation` in the asset registry, `content.settings facet_tessellation=0.02`): the primitives are subdivided before the clusters are built, until no edge is longer than that many metres (at most 8 million triangles per primitive, `core::tessellate`: long edges cut in half, the mesh stays closed). It is for the Displacement of graph materials, which moves the vertices Facet has: a plane exported with two triangles would not move. The LOD then simplifies the subdivided mesh, so far away the displacement is read at fewer vertices; since a flat subdivided surface has no geometric error, each simplified level of a tessellated mesh counts as off by at least half its mean edge (`SourceMesh::detail_floor`), or its coarsest level would be drawn up close (`docs/material-graph.md`, "Displacement");
+- **RT fallback budget** (Import Settings, with Virtual Geometry on -> "RT fallback"; `facet_fallback_triangles` in the asset registry, `content.settings facet_fallback_triangles=8000`, range `128..=500000`, `0`/unset = auto ~1/16 of source triangles capped at 64,000): overrides the target triangle budget of the coarse fallback mesh stored inside the `.facet` file for Patina's SDF, surface cache and hardware ray tracing;
 - without `NORMAL` the import computes smooth area-weighted normals. Bevy would make them flat by duplicating vertices, but for Facet every edge would become a seam and simplification would stall.
 
 ## How it works
@@ -172,7 +173,7 @@ If it were really needed (a dense transparent asset, for example a scanned glass
 
 ## Status
 
-Done: core of the spec (§3–9), materials in the deferred G-buffer (also opaque and Masked graph ones), shadows, fallback meshes, motion vector and normal prepass, alpha mask, per-vertex colors, asynchronous streaming with prefetch, debug views in the visualizer framework.
+Done: core of the spec (§3–9), materials in the deferred G-buffer (also opaque and Masked graph ones), shadows, fallback meshes, Patina GI/SDF/surface-cache/hardware-RT integration (including distance-capped foliage proxies for `FacetInstances`, see [patina.md](patina.md)), motion vector and normal prepass, alpha mask, per-vertex colors, asynchronous streaming with prefetch, debug views in the visualizer framework.
 
 ## Limits and next steps
 

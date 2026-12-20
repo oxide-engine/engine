@@ -304,6 +304,41 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         }
         choices
     });
+    // Triangle budget of the fallback mesh built for ray tracing, distance fields and GI cards.
+    let fallback_triangles = vg.then(|| {
+        let current = settings.facet_fallback_triangles;
+        let mut choices = div().flex().flex_wrap().gap_1();
+        for (budget, label) in [
+            (None, "Auto"),
+            (Some(2_000), "2K"),
+            (Some(8_000), "8K"),
+            (Some(32_000), "32K"),
+            (Some(65_536), "64K"),
+            (Some(131_072), "128K"),
+        ] {
+            let path = path.clone();
+            let active = current == budget;
+            let id = SharedString::from(format!("facet-fallback-{}", budget.unwrap_or(0)));
+            choices = choices.child(
+                ui::tool_button(id, tr(label), active, move |_, _, cx| {
+                    change_meta(
+                        path.clone(),
+                        move |meta| meta.gltf.get_or_insert_with(GltfSettings::default).facet_fallback_triangles = budget,
+                        cx,
+                    )
+                })
+                .tooltip(ui::tooltip(match budget {
+                    None => tr("Automatic fallback budget: 1/16 of the source triangles (128 to 65,536)"),
+                    Some(_) => trf(
+                        "Build the ray tracing and GI fallback mesh with up to {budget} triangles",
+                        &[("budget", &tr(label).to_string())],
+                    )
+                    .into(),
+                })),
+            );
+        }
+        choices
+    });
     div()
         .flex()
         .flex_col()
@@ -314,6 +349,7 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         .child(row(tr("Virtual geometry"), virtual_geometry))
         .children(foliage.map(|foliage| row(tr("Foliage"), foliage)))
         .children(tessellation.map(|tessellation| row(tr("Tessellation"), tessellation)))
+        .children(fallback_triangles.map(|fallback| row(tr("RT fallback"), fallback)))
         .child(
             div()
                 .px_3()
