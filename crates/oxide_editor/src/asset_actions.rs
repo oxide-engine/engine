@@ -328,6 +328,19 @@ pub(crate) fn rewrite_path(text: &str, from: &str, to: &str) -> String {
     text.replace(&format!("\"{from}\""), &format!("\"{to}\"")).replace(&format!("\"{from}#"), &format!("\"{to}#"))
 }
 
+/// `text` with every mention of the moved assets, (from, to), pointing to
+/// where they are now.
+pub(crate) fn follow_moves(text: &str, moved: &[(String, String)]) -> String {
+    moved.iter().fold(text.to_owned(), |text, (from, to)| if mentions(&text, from) { rewrite_path(&text, from, to) } else { text })
+}
+
+/// A terrain keeps in the game what was sculpted and not saved: its level is
+/// saved before the terrain changes path, and loaded again. Every other asset
+/// changes path under an open level without touching the rest of it.
+pub(crate) fn needs_level_reload(path: &str) -> bool {
+    AssetKind::from_path(path) == Some(AssetKind::Terrain)
+}
+
 /// After assets were moved outside the editor (Explorer, git), the text
 /// assets that named the old paths name the new ones. Returns the files
 /// rewritten. Runs on the scan thread.
@@ -456,7 +469,8 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     let session = Session::global(cx);
     let level = session.read(cx).scene_path.clone();
     let in_level = level.as_ref().is_some_and(|level| users.iter().any(|user| content.join(user) == *level));
-    if in_level && session.read(cx).has_unsaved_changes() {
+    let reload = in_level && needs_level_reload(path);
+    if reload && session.read(cx).has_unsaved_changes() {
         bail!("{}", tr("The open level uses this asset: save the level first"));
     }
     if let Some(open) = users.iter().find(|user| crate::panels::asset_document::is_dirty(user)) {
@@ -486,12 +500,12 @@ pub fn rename(path: &str, name: &str, cx: &mut App) -> Result<String> {
     ProjectState::global(cx).update(cx, |state, cx| {
         state.selected = Some(new_path.clone());
         state.start_level_moved(path, Some(new_path.clone()), cx);
-        state.import_all(trf("{path} renamed", &[("path", &path)]), cx);
+        state.import_moved(trf("{path} renamed", &[("path", &path)]), vec![(path.to_owned(), new_path.clone())], cx);
     });
     session.update(cx, |session, cx| {
         if level.as_ref() == Some(&from) {
             session.scene_is_file(to, cx);
-        } else if let Some(level) = level.filter(|_| in_level) {
+        } else if let Some(level) = level.filter(|_| reload) {
             session.load_scene(level, cx);
         }
     });

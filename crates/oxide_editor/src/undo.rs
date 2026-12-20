@@ -11,6 +11,7 @@
 //! game recreates entities the session passes the old → new mapping to
 //! [`UndoLog::remap`], which updates all the commands in memory.
 
+use crate::asset_actions::follow_moves;
 use oxide_protocol::editing::RootInfo;
 use oxide_protocol::terrain::TerrainEdit;
 use serde_json::Value;
@@ -138,6 +139,37 @@ impl Command {
     }
 }
 
+impl Command {
+    /// Undoing or redoing after a rename must not bring back the old path.
+    fn follow_moves(&mut self, moved: &[(String, String)]) {
+        match self {
+            Self::Write(edit) => {
+                rename_in(&mut edit.before, moved);
+                rename_in(&mut edit.after, moved);
+            }
+            Self::Batch { commands, .. } => commands.iter_mut().for_each(|command| command.follow_moves(moved)),
+            Self::Spawned { group, .. } | Self::Despawned { group, .. } => group.data = follow_moves(&group.data, moved),
+            Self::AddComponent { value, .. } | Self::RemoveComponent { value, .. } => rename_in(value, moved),
+            Self::Reparent { .. } | Self::Folder { .. } | Self::Terrain(_) => {}
+        }
+    }
+}
+
+/// The asset paths (`a.glb`, `a.glb#Scene0`) in the texts of a value.
+fn rename_in(value: &mut Value, moved: &[(String, String)]) {
+    match value {
+        Value::String(text) => {
+            let (file, label) = text.split_once('#').map_or((text.as_str(), None), |(file, label)| (file, Some(label)));
+            if let Some((_, to)) = moved.iter().find(|(from, _)| from == file) {
+                *text = label.map_or_else(|| to.clone(), |label| format!("{to}#{label}"));
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| rename_in(item, moved)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| rename_in(field, moved)),
+        _ => {}
+    }
+}
+
 /// An entity that changes folder (`None` = outside the folders).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FolderMove {
@@ -245,6 +277,18 @@ impl UndoLog {
         }
     }
 
+    /// Assets have a new path, as (from, to): the whole history names it. The
+    /// level did not change, so this is not a change to save.
+    pub fn follow_moves(&mut self, moved: &[(String, String)]) {
+        if moved.is_empty() {
+            return;
+        }
+        let parked = self.parked.iter_mut().flat_map(|(done, undone, _)| done.iter_mut().chain(undone.iter_mut()));
+        for command in self.done.iter_mut().chain(self.undone.iter_mut()).chain(parked) {
+            command.follow_moves(moved);
+        }
+    }
+
     pub fn changes(&self) -> u64 {
         self.changes
     }
@@ -341,6 +385,26 @@ mod tests {
         assert_eq!(log.changes(), changes);
         assert_eq!(log.begin_undo().unwrap(), edit(10, json!(0), json!(1)));
         assert!(!log.can_undo());
+    }
+
+    #[test]
+    fn undo_after_a_rename_names_the_new_path() {
+        let moved = [("materials/old.oxmat".to_owned(), "materials/new.oxmat".to_owned())];
+        let mut log = UndoLog::default();
+        log.record(edit(1, json!("materials/chrome.oxmat"), json!({ "material": "materials/old.oxmat", "n": [1, "materials/older.oxmat"] })));
+        let group = Group { data: r#"(material: "materials/old.oxmat")"#.into(), roots: vec![] };
+        log.record(Command::Despawned { label: "Delete".into(), group, alive: vec![] });
+        log.park();
+        let changes = log.changes();
+        log.follow_moves(&moved);
+        log.unpark(&HashMap::new());
+        assert_eq!(log.changes(), changes, "the level has nothing new to save");
+        let Some(Command::Despawned { group, .. }) = log.begin_undo() else { panic!() };
+        assert_eq!(group.data, r#"(material: "materials/new.oxmat")"#);
+        log.unlock();
+        let Some(Command::Write(edit)) = log.begin_undo() else { panic!() };
+        assert_eq!(edit.before, json!("materials/chrome.oxmat"));
+        assert_eq!(edit.after, json!({ "material": "materials/new.oxmat", "n": [1, "materials/older.oxmat"] }));
     }
 
     #[test]

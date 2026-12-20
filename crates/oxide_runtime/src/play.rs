@@ -104,6 +104,19 @@ fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     serde_json::to_value(recovered).map_err(|err| internal_error(err.to_string()))
 }
 
+/// Assets renamed while playing: the level that Stop puts back names the new
+/// paths too.
+pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
+    let Some(mut snapshot) = world.remove_resource::<PlaySnapshot>() else { return };
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let server = world.get_resource::<AssetServer>().cloned();
+    for component in snapshot.0.entities.iter_mut().flat_map(|entity| &mut entity.components) {
+        crate::used_assets::rename(&mut **component, &registry, server.as_ref(), 0, moved);
+    }
+    world.insert_resource(snapshot);
+}
+
 /// All the entities of the scene with all their reflected components.
 fn snapshot(world: &mut World) -> DynamicWorld {
     let entities = scene::scene_entities(world);
