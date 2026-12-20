@@ -44,6 +44,40 @@ fn seedling(kind: &FoliageType, position: Vec2, seed: u32) -> PaintedPlant {
     PaintedPlant { position, scale: kind.scale[0] + (kind.scale[1] - kind.scale[0]) * t, yaw }
 }
 
+/// Smooth noise in 0..1 over the ground, one bump every `size` metres: where a
+/// plant with `patches` grows thick and where it thins out. It depends only on
+/// the place and on `size`, so plants with the same size share their patches.
+fn patch_noise(local: Vec2, size: f32) -> f32 {
+    let seed = size.max(0.1).to_bits();
+    let octave = |p: Vec2, salt: u32| -> f32 {
+        let cell = p.floor();
+        let f = p - cell;
+        let f = f * f * (Vec2::splat(3.0) - 2.0 * f);
+        let corner = |dx: i32, dy: i32| unit(hash((cell.x as i32 + dx) as u32, (cell.y as i32 + dy) as u32), seed ^ salt);
+        let low = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * f.x;
+        let high = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * f.x;
+        low + (high - low) * f.y
+    };
+    let p = local / size.max(0.1);
+    // A second, finer layer breaks the round shapes of the first.
+    (octave(p, 0x51) * 0.7 + octave(p * 2.7 + Vec2::new(13.1, 7.7), 0xa3) * 0.3).clamp(0.0, 1.0)
+}
+
+/// The share of the plants of `kind` that grow at `local`, for its patches: 1
+/// everywhere when it has none.
+pub fn patch_share(kind: &FoliageType, local: Vec2) -> f32 {
+    let patches = kind.patches.clamp(0.0, 1.0);
+    if patches <= 0.0 {
+        return 1.0;
+    }
+    let noise = patch_noise(local, kind.patch_size);
+    let noise = if kind.patch_gaps { 1.0 - noise } else { noise };
+    // Thick above the middle of the noise, thin below, with a soft edge.
+    let inside = ((noise - 0.4) / 0.2).clamp(0.0, 1.0);
+    let inside = inside * inside * (3.0 - 2.0 * inside);
+    1.0 - patches * (1.0 - inside)
+}
+
 /// The plants that grow on their own in a block. It depends only on the terrain: every
 /// time the camera comes back here they are the same.
 pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, cell: IVec2) -> Vec<PaintedPlant> {
@@ -65,6 +99,10 @@ pub fn grow(data: &TerrainData, scale: &Scale, def: &TerrainDef, index: usize, c
         let Some(weight) = data.weight_at(scale.to_grid(local), layer) else { continue };
         // Where the layer fades, the plants thin out.
         if weight < kind.layer_threshold || unit(home, i * 3 + 2) > weight || !allowed(data, scale, kind, local) {
+            continue;
+        }
+        // In patches: thick in some places, thin or absent in others.
+        if kind.patches > 0.0 && unit(home ^ 0x9e37_79b9, i) > patch_share(kind, local) {
             continue;
         }
         out.push(seedling(kind, local, seed));
@@ -236,6 +274,34 @@ mod tests {
         assert_ne!(plants, grow(&data, &scale, &def, 0, IVec2::new(1, 0)));
         // Nothing outside the terrain.
         assert!(grow(&data, &scale, &def, 0, IVec2::splat(40)).is_empty());
+    }
+
+    /// A plant with patches leaves part of the ground to others: fewer plants,
+    /// gathered where the noise is high; one that grows in the gaps takes the
+    /// rest, and the two hardly meet.
+    #[test]
+    fn patches_gather_the_plants_and_gaps_take_the_rest() {
+        let (mut def, data) = flat();
+        def.foliage[0].density = 200.0;
+        def.foliage[0].patch_size = 12.0;
+        let scale = Scale::new(&def);
+        let even = grow(&data, &scale, &def, 0, IVec2::ZERO).len();
+        def.foliage[0].patches = 1.0;
+        let patched = grow(&data, &scale, &def, 0, IVec2::ZERO);
+        def.foliage[0].patch_gaps = true;
+        let gaps = grow(&data, &scale, &def, 0, IVec2::ZERO);
+        assert!(patched.len() * 10 > even && patched.len() * 10 < even * 9, "{} of {even}", patched.len());
+        assert!(gaps.len() * 10 > even && gaps.len() * 10 < even * 9, "{} of {even}", gaps.len());
+        // Together they are about the even cover: they take turns.
+        let both = patched.len() + gaps.len();
+        assert!((both as f32 - even as f32).abs() < even as f32 * 0.25, "{both} of {even}");
+        let share = |plants: &[PaintedPlant], kind: &FoliageType| plants.iter().map(|p| patch_share(kind, p.position)).sum::<f32>() / plants.len() as f32;
+        assert!(share(&gaps, &def.foliage[0]) > 0.8, "plants stand where their share is high");
+        // Half way, the thin places keep half of their plants.
+        def.foliage[0].patches = 0.5;
+        def.foliage[0].patch_gaps = false;
+        let half = grow(&data, &scale, &def, 0, IVec2::ZERO).len();
+        assert!(half > patched.len() && half < even, "{} < {half} < {even}", patched.len());
     }
 
     /// A plant stands on the ground with its top towards +Z; a positive yaw

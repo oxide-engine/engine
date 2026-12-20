@@ -260,6 +260,15 @@ pub struct FoliageType {
     pub color_variation: f32,
     /// Two-sided light transmission through thin foliage (0 = off, up to 1.0).
     pub subsurface: f32,
+    /// How much the plant gathers in patches where it grows by itself: 0 is
+    /// even, 1 leaves the ground between one patch and the next bare of it.
+    pub patches: f32,
+    /// Width of a patch and of the gap to the next, in metres. Plants with the
+    /// same width share the same patches.
+    pub patch_size: f32,
+    /// Grows in the gaps between the patches instead: two plants with the same
+    /// `patch_size`, one with this on, take turns over the ground.
+    pub patch_gaps: bool,
 }
 
 impl Default for FoliageType {
@@ -282,6 +291,9 @@ impl Default for FoliageType {
             wind: 0.3,
             color_variation: 0.15,
             subsurface: 0.0,
+            patches: 0.0,
+            patch_size: 30.0,
+            patch_gaps: false,
         }
     }
 }

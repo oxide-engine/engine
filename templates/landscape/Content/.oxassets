@@ -2,6 +2,8 @@
 {"path":"foliage/fallen_branch.glb","guid":"a11b2c3d-4e5f-4a6b-8c7d-000000000002","gltf":{"virtual_geometry":true,"facet_fallback_triangles":256}}
 {"path":"foliage/fallen_log.glb","guid":"1ee3ee43-1e49-5c9f-98ad-5cbec6918769","gltf":{"virtual_geometry":true,"facet_fallback_triangles":400}}
 {"path":"foliage/fern.glb","guid":"a11b2c3d-4e5f-4a6b-8c7d-000000000003","gltf":{"virtual_geometry":true,"facet_fallback_triangles":256}}
+{"path":"foliage/flowers_a.glb","guid":"cdfc599a-cac4-5d24-8933-cd515b11e838","gltf":{"virtual_geometry":true,"facet_fallback_triangles":128}}
+{"path":"foliage/flowers_b.glb","guid":"f1a07da4-ba05-5553-a301-e67673cde92c","gltf":{"virtual_geometry":true,"facet_fallback_triangles":128}}
 {"path":"foliage/grass.glb","guid":"a11b2c3d-4e5f-4a6b-8c7d-000000000004","gltf":{"virtual_geometry":true,"facet_fallback_triangles":384}}
 {"path":"foliage/grass_b.glb","guid":"d8674840-b772-5874-a06b-1516489c7e15","gltf":{"virtual_geometry":true,"facet_fallback_triangles":384}}
 {"path":"foliage/maple.glb","guid":"a11b2c3d-4e5f-4a6b-8c7d-000000000005","gltf":{"virtual_geometry":true,"facet_fallback_triangles":2400}}

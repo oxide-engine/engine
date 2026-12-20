@@ -45,5 +45,8 @@ What they do, and why:
 - Embedded pictures are PNG at 1024 px: the engine reads the pictures inside a
   model with Bevy's glTF loader, which is built without JPEG.
 
+The pack has no flowers: `flowers.py` generates two small ones (`python flowers.py
+<output folder>`), a handful of stems with a head of petals, coloured by vertex.
+
 Coarser levels are not made here: Facet builds them at import, and keeps the
 area of loose pieces while it does (`docs/facet.md`, "Loose pieces").
