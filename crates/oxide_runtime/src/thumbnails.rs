@@ -424,6 +424,14 @@ fn drive(
                     }
                 }
             }
+            // The material is being read again (its file changed a moment ago):
+            // the sphere still has the previous one.
+            Stage::Warming(_)
+                if slot.job.kind == ThumbnailKind::Material
+                    && graph.as_ref().and_then(|graph| graph.status(&slot.job.path)).is_none_or(|status| status.state == MaterialState::Pending) =>
+            {
+                slot.stage = Stage::Loading { since: 0 };
+            }
             Stage::Warming(frames) => {
                 *frames = frames.saturating_sub(1);
                 if *frames == 0 {

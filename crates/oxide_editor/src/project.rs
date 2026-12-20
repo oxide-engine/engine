@@ -776,6 +776,11 @@ impl ProjectState {
         self.thumbnails.request(record, &open.content_dir(), &open.db)
     }
 
+    /// The thumbnail of this asset is being made: there will be one in a moment.
+    pub fn thumbnail_is_coming(&self, path: &str) -> bool {
+        self.current.as_ref().and_then(|open| open.record(path)).is_some_and(|record| self.thumbnails.is_coming(record))
+    }
+
     /// The frames of the thumbnail animation (the effects), if ready.
     pub fn thumbnail_frames(&mut self, path: &str) -> Option<Vec<PathBuf>> {
         let thumbnail = self.thumbnail(path)?;
@@ -796,12 +801,17 @@ impl ProjectState {
                         state.asking_thumbnails = false;
                         return None;
                     }
-                    let client = Session::global(cx).read(cx).client();
-                    Some((client, state.thumbnails.remote_jobs(), state.generation))
+                    // Not before the game has read what the last import
+                    // changed: it would draw the previous file, or the error
+                    // material for a new asset, and the picture would stay.
+                    let session = Session::global(cx).read(cx);
+                    let reloading = session.is_reloading();
+                    let client = session.client().filter(|_| !reloading);
+                    Some((client, reloading, state.thumbnails.remote_jobs(), state.generation))
                 }) else {
                     return;
                 };
-                let Some((client, jobs, generation)) = ask else { return };
+                let Some((client, reloading, jobs, generation)) = ask else { return };
                 let wait = match client {
                     Some(client) => {
                         let params = oxide_protocol::thumbnail::RenderParams { jobs };
@@ -827,6 +837,7 @@ impl ProjectState {
                         };
                         wait
                     }
+                    None if reloading => THUMBNAIL_POLL,
                     None => THUMBNAIL_RETRY,
                 };
                 cx.background_executor().timer(wait).await;

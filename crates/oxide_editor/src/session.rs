@@ -281,6 +281,9 @@ pub struct Session {
     /// of the editor command line plus those set from the control
     /// API without saving them. So they stay after `game.restart`.
     pub cvar_overrides: std::collections::BTreeMap<String, String>,
+    /// Every hot reload on its way to the game holds a copy
+    /// (see [`Session::is_reloading`]).
+    reloads: Arc<()>,
     /// `undo.changes()` at the last save or load of the scene.
     saved_changes: u64,
     /// Revisions read since the last runtime poll.
@@ -461,6 +464,7 @@ impl Session {
             let mut session = Self {
                 game_override: None,
                 cvar_overrides: crate::cli::get().cvars.iter().cloned().collect(),
+                reloads: Arc::default(),
                 build: None,
                 level: Default::default(),
                 pending_launch: None,
@@ -1501,10 +1505,15 @@ impl Session {
             return;
         }
         let count = paths.len();
+        let reload = self.reloads.clone();
         self.run_brp(
             "Hot reload",
             cx,
-            move |client| client.reload_assets(&paths, &moved),
+            move |client| {
+                // Let go when the call ends, well or badly.
+                let _reload = reload;
+                client.reload_assets(&paths, &moved)
+            },
             move |this, reloaded, cx| {
                 if reloaded.reloaded.is_empty() {
                     this.log.editor(
@@ -1526,6 +1535,12 @@ impl Session {
                 cx.notify();
             },
         );
+    }
+
+    /// The game is about to read what the last import changed: until then it
+    /// still has the old files, or none for a new asset.
+    pub fn is_reloading(&self) -> bool {
+        Arc::strong_count(&self.reloads) > 1
     }
 
     /// Puts a project asset in the scene (dragged from the Content

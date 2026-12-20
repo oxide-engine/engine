@@ -29,7 +29,7 @@ pub const SIZE: u32 = 256;
 pub const EFFECT_FRAMES: u32 = 24;
 pub const EFFECT_FPS: f32 = 12.0;
 /// Changes when the game's studio changes look: the thumbnails are redone.
-const STUDIO_VERSION: u32 = 2;
+const STUDIO_VERSION: u32 = 3;
 /// Jobs sent to the game together, at most.
 const IN_FLIGHT: usize = 12;
 
@@ -155,6 +155,11 @@ impl Thumbnails {
             }
         }
         None
+    }
+
+    /// Requested and not finished yet.
+    pub fn is_coming(&self, record: &AssetRecord) -> bool {
+        self.keys.get(&record.guid).is_some_and(|key| self.pending.contains(key))
     }
 
     /// The frames of the animation of a ready thumbnail (the effects).
@@ -360,11 +365,13 @@ mod tests {
         // Asked again, it is not queued twice; deferred until it finishes.
         thumbnails.request(&effect, &dir, &db);
         assert_eq!(thumbnails.remote_jobs().len(), 1);
+        assert!(thumbnails.is_coming(&effect));
         // The game says "done" but the file is not there: failed, it is not requested again.
         assert!(thumbnails.remote_done(vec![ThumbnailDone { key: jobs[0].key.clone(), error: None }]));
         assert!(!thumbnails.has_remote_work());
         assert_eq!(thumbnails.request(&effect, &dir, &db), None);
         assert!(!thumbnails.has_remote_work());
+        assert!(!thumbnails.is_coming(&effect), "it shows its icon, not a loading picture for ever");
     }
 
     #[test]
