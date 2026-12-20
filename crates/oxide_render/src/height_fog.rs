@@ -133,7 +133,7 @@ fn extract_height_fog(
     let sun = suns.iter().max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance)).map(|(light, at)| (light.illuminance, at.back().z));
     for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
-        let sky = resolved.is_some_and(|resolved| resolved.sky.is_some());
+        let sky = resolved.and_then(|resolved| resolved.sky);
         match resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
             Some(settings) => {
                 // `r.height_fog.max_steps`.
@@ -141,10 +141,11 @@ fn extract_height_fog(
                     Some(scalability) => scalability.height_fog(&settings.height_fog),
                     None => settings.height_fog.clone(),
                 };
-                let fog = match sun.filter(|_| sky) {
-                    Some((illuminance, height)) => {
-                        let coverage = if settings.clouds.enabled { settings.clouds.coverage } else { 0.0 };
-                        under_sky(fog, illuminance, height, coverage)
+                let fog = match sun.zip(sky) {
+                    Some(((illuminance, height), sky)) => {
+                        let clouds = if settings.clouds.enabled { settings.clouds.coverage } else { 0.0 };
+                        // Dust in the air hides the blue of the sky as clouds do.
+                        under_sky(fog, illuminance, height, clouds.max(sky.weather.dust))
                     }
                     None => fog,
                 };

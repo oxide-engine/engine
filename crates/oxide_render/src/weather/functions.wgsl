@@ -144,7 +144,9 @@ fn oxw_puddle(world: vec3<f32>, normal: vec3<f32>, level: f32, height: f32) -> f
         return 0.0;
     }
     let n = select(height, oxw_fbm(world.xy * 0.35), height < 0.0);
-    let threshold = level * 0.8;
+    // Without a height the water never covers more than about half of the ground: more
+    // would be a lake. A material that gives its height knows what stays out of it.
+    let threshold = level * select(0.8, 0.5, height < 0.0);
     return up * (1.0 - smoothstep(threshold - 0.05, threshold + 0.02, n));
 }
 
