@@ -136,7 +136,7 @@ fn setup(
     commands.spawn((Name::new("Cloud"), options.splat.clone(), Transform::default()));
     let mut sphere = testmesh::cube_sphere(64, Vec3::ZERO, 1.0, 0.0);
     sphere.validate().unwrap();
-    let d = dag::build(&sphere);
+    let d = dag::build(&mut sphere);
     let h = hierarchy::build(&d);
     let e = encode::encode("sphere", &sphere, &d, &h, encode::effective_precision(&sphere, encode::DEFAULT_POSITION_PRECISION));
     let facet = facets.add(FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming));

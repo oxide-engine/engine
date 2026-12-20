@@ -470,12 +470,12 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     var b = textureSample(weights_b, data_sampler, sample_uv);
 @if(TERRAIN_HORIZON) {
     // Distance in metres past the terrain rectangle, derived from unclamped skirt UVs.
-    // Smoothly dissolve border-clamped weights (e.g. painted roads or cliff edges) into
-    // natural meadow + slope-driven mountain rock so nothing extrudes radially to the horizon.
+    // Quickly dissolve border-clamped weights (e.g. painted roads or border cliffs) with
+    // organic noise breakup so nothing forms long radial fingers even from directly above.
     let span = vec2<f32>(terrain.size) * terrain.spacing;
     let over_uv = max(max(-uv, uv - vec2<f32>(1.0)), vec2<f32>(0.0));
     let border_dist = length(over_uv * span);
-    let border_fade = smoothstep(0.0, 140.0, border_dist);
+    let border_fade = smoothstep(0.0, 52.0, border_dist + (macro_v.y - 0.5) * 22.0);
     if border_fade > 0.001 {
         var rock_layer = 255u;
         for (var l = 0u; l < terrain.layer_count; l++) {
@@ -487,7 +487,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
         var far_a = vec4<f32>(1.0, 0.0, 0.0, 0.0);
         var far_b = vec4<f32>(0.0, 0.0, 0.0, 0.0);
         if rock_layer < 8u && rock_layer != 0u {
-            let rock_t = smoothstep(0.035, 0.16, (1.0 - saturate(normal.z)) + (macro_v.x - 0.5) * 0.06);
+            let rock_t = smoothstep(0.14, 0.34, (1.0 - saturate(normal.z)) + (macro_v.x - 0.5) * 0.08) * smoothstep(140.0, 480.0, border_dist);
             far_a.x = 1.0 - rock_t;
             if rock_layer < 4u {
                 far_a[rock_layer] = rock_t;
@@ -565,6 +565,26 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     out.occlusion = sum.occlusion * scale;
     out.emissive = sum.emissive * scale;
     out.height = sum.height * scale;
+@if(TERRAIN_HORIZON) {
+    // Distant hills: break up uniform green with forest-belt canopy tones and soften
+    // grazing normals / colour saturation into subtle atmospheric aerial perspective.
+    let far_env = smoothstep(140.0, 700.0, dist);
+    if far_env > 0.001 {
+        let belt = value_noise_2d(position.xy * 0.0038 + vec2<f32>(7.3, 19.1));
+        let canopy = value_noise_2d(position.xy * 0.022 + vec2<f32>(31.4, 5.2));
+        let forest = smoothstep(0.28, 0.72, belt * 0.68 + canopy * 0.32) * smoothstep(0.26, 0.06, 1.0 - saturate(normal.z));
+        let forest_tint = mix(vec3<f32>(1.06, 1.03, 0.94), vec3<f32>(0.54, 0.68, 0.52), forest);
+        out.albedo *= mix(vec3<f32>(1.0), forest_tint, far_env * 0.85);
+
+        let haze = smoothstep(420.0, 3400.0, dist);
+        let luma = dot(out.albedo, vec3<f32>(0.299, 0.587, 0.114));
+        // Gentle desaturation and slight value lift so backlit distant ranges stay misty rather than black-blue.
+        let airy = mix(out.albedo, vec3<f32>(luma * 1.18 + 0.035), 0.52);
+        out.albedo = mix(out.albedo, airy, haze * 0.72);
+        out.roughness = mix(out.roughness, 0.96, far_env);
+        out.normal = normalize(mix(out.normal, vec3<f32>(0.0, 0.0, 1.0), haze * 0.45));
+    }
+}
     return out;
 }
 

@@ -285,6 +285,9 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     var radiance = params.sky.rgb * params.values.x;
     var distance = 1e30;
     var hardware = false;
+    // 1 while the ray reaches the sky: who reads the probe knows how much of the
+    // sky is open in that direction.
+    var sky = 1.0;
     // info.z bit 2: probes traced with the TLAS (F7).
     @if(HARDWARE_RT)
     {
@@ -295,6 +298,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
                 let shaded = hw_shade(hit);
                 radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
                 distance = hit.t;
+                sky = 0.0;
             }
         }
     }
@@ -304,13 +308,14 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
             let shaded = shade_global_hit(hit.clipmap, center + dir * hit.t, hit.normal);
             radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
             distance = hit.t;
+            sky = 0.0;
         }
     }
     // The same intensity limit as the gather rays.
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     let texel = vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy);
-    textureStore(radiance_out, texel, vec4(radiance, 1.0));
+    textureStore(radiance_out, texel, vec4(radiance, sky));
     textureStore(depth_out, texel, vec4(distance, 0.0, 0.0, 0.0));
 }
 
@@ -359,7 +364,8 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
     let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
     let texel = vec2<i32>(rc_atlas_origin(probe, RC_RES) + local.xy);
     let own_depth = textureLoad(traced_depth, texel, 0).r;
-    var sum = textureLoad(traced_radiance, texel, 0).rgb;
+    // Radiance and, in alpha, the open sky: filtered together.
+    var sum = textureLoad(traced_radiance, texel, 0);
     var total = 1.0;
     // Start of the rays for the visibility test between probes: 2 · TMin.
     let start = 2.0 * rc_probe_t_min(clipmap.w);
@@ -390,18 +396,18 @@ fn filter_probe(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocati
             || !probe_sees(neighbor, neighbor_center, center + dir * start) {
             weight = 0.0;
         }
-        sum += textureLoad(traced_radiance, neighbor_texel, 0).rgb * weight;
+        sum += textureLoad(traced_radiance, neighbor_texel, 0) * weight;
         total += weight;
     }
     let filtered = sum / total;
     // Accumulation: a new probe restarts from the traced value.
     let first = (entry >> 31u) != 0u || (params.info.z & RC_FLAG_RESET) != 0u;
     let history_texel = vec2<i32>(rc_atlas_origin(probe, RC_FINAL_RES) + 1u + local.xy);
-    let history = textureLoad(final_history, history_texel, 0).rgb;
+    let history = textureLoad(final_history, history_texel, 0);
     let result = select(mix(history, filtered, params.values.z), filtered, first);
     let slot = group.x;
     let out = vec2(slot % RC_TEMP_PROBES_X, slot / RC_TEMP_PROBES_X) * RC_RES + local.xy;
-    textureStore(filtered_out, vec2<i32>(out), vec4(result, 1.0));
+    textureStore(filtered_out, vec2<i32>(out), result);
 }
 
 // ---- Octahedral border and copy into the final atlas (§2.3.12) --------------

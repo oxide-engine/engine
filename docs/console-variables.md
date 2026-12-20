@@ -46,7 +46,8 @@ system rewrites them when they change.
 
 Patina GI (`PatinaSettings`): `r.patina.cached_lighting_pre_exposure_ev`,
 `r.patina.hardware_ray_tracing`, `r.patina.lighting_data_format`,
-`r.patina.radiance_cache`, `r.patina.trace_distance_scale`.
+`r.patina.radiance_cache`, `r.patina.trace_distance_scale`, `r.patina.sky_occlusion`
+(how much trees, hills and walls shade the light of the sky, 0 = off).
 
 Tarsia: `tarsia.instruction_budget`, `tarsia.time_travel`,
 `tarsia.time_travel_ticks` (see [tarsia.md](tarsia.md)).

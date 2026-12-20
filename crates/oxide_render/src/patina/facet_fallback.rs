@@ -454,8 +454,8 @@ mod tests {
     use std::sync::Arc;
 
     fn sample_facet_asset() -> FacetAsset {
-        let source = testmesh::cube_sphere(8, glam::Vec3::ZERO, 1.0, 0.0);
-        let d = dag::build(&source);
+        let mut source = testmesh::cube_sphere(8, glam::Vec3::ZERO, 1.0, 0.0);
+        let d = dag::build(&mut source);
         let h = hierarchy::build(&d);
         let enc = encode::encode("Mesh0/Primitive0", &source, &d, &h, encode::DEFAULT_POSITION_PRECISION);
         FacetAsset::in_memory(vec![Arc::new(enc.mesh)], enc.streaming)

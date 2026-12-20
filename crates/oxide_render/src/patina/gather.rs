@@ -86,7 +86,11 @@ struct GpuGatherParams {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCompositeParams {
     flags: [u32; 4],
+    /// x: pre-exposure; y: maximum roughness with traced reflections; z: intensity
+    /// of the view's environment map (0: none); w: `PatinaSettings::sky_occlusion`.
     values: [f32; 4],
+    /// Rotation of the view's environment map, world to cubemap (quaternion).
+    environment_rotation: [f32; 4],
 }
 
 /// Resources of the final gather of a view.
@@ -101,7 +105,8 @@ pub struct GatherTextures {
     sh_filtered: Buffer,
     pub probe_radiance: (Texture, TextureView),
     history: [(Texture, TextureView); 2],
-    /// Frames accumulated in `history`, per pixel (R32Float).
+    /// Per pixel, frames accumulated in `history` and how much of the sky the
+    /// surface sees (Rg32Float).
     history_frames: [(Texture, TextureView); 2],
     /// Spatial denoise of the history: after the horizontal pass, and the result.
     denoise_temp: (Texture, TextureView),
@@ -244,7 +249,7 @@ fn init_gather(
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 storage_buffer_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
-                texture_storage_2d(TextureFormat::R32Float, StorageTextureAccess::WriteOnly),
+                texture_storage_2d(TextureFormat::Rg32Float, StorageTextureAccess::WriteOnly),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
             ),
@@ -423,6 +428,12 @@ fn init_gather(
                 texture_depth_2d(),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                // Frames and open sky of the gather; the view's environment
+                // map as Bevy lights with it (irradiance, radiance).
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_cube(TextureSampleType::Float { filterable: true }),
+                texture_cube(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
             ),
         ),
     );
@@ -538,16 +549,17 @@ fn prepare_gather(
             size,
             probes,
             probe_buffer: buffer("patina_screen_probes", count * 32),
-            sh_buffer: buffer("patina_screen_probe_sh", count * 48),
-            sh_filtered: buffer("patina_screen_probe_sh_filtered", count * 48),
+            // Four vec4 per probe: SH L1 of r, g, b and of the open sky.
+            sh_buffer: buffer("patina_screen_probe_sh", count * 64),
+            sh_filtered: buffer("patina_screen_probe_sh_filtered", count * 64),
             probe_radiance: storage_texture(&device, "patina_screen_probe_radiance", probes * 8),
             history: [
                 storage_texture(&device, "patina_gather_history_a", size),
                 storage_texture(&device, "patina_gather_history_b", size),
             ],
             history_frames: [
-                storage_texture_with(&device, "patina_gather_frames_a", size, TextureFormat::R32Float),
-                storage_texture_with(&device, "patina_gather_frames_b", size, TextureFormat::R32Float),
+                storage_texture_with(&device, "patina_gather_frames_a", size, TextureFormat::Rg32Float),
+                storage_texture_with(&device, "patina_gather_frames_b", size, TextureFormat::Rg32Float),
             ],
             denoise_temp: storage_texture(&device, "patina_gather_denoise_temp", size),
             denoised: storage_texture(&device, "patina_gather_denoised", size),
@@ -960,7 +972,7 @@ pub(crate) fn patina_gather(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn patina_composite(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &Patina)>,
+    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &Patina, Option<&RenderEnvironmentMap>)>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -969,7 +981,7 @@ pub(crate) fn patina_composite(
     settings: Option<Res<PatinaSettings>>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather, patina) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina, environment) = view.into_inner();
     // Without reflection rays (Medium, Low) the specular is all rough.
     let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
@@ -1001,10 +1013,16 @@ pub(crate) fn patina_composite(
     else {
         return;
     };
-    let pre_exposure = settings.map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
+    let sky_occlusion = settings.as_ref().map(|s| s.sky_occlusion).unwrap_or(0.0).clamp(0.0, 1.0);
     let compare = active.0 == Some(Visualization::PatinaCompare);
-    let params =
-        GpuCompositeParams { flags: [compare as u32, 0, 0, 0], values: [pre_exposure, max_roughness, 0.0, 0.0] };
+    let params = GpuCompositeParams {
+        flags: [compare as u32, 0, 0, 0],
+        values: [pre_exposure, max_roughness, environment.map(|env| env.intensity).unwrap_or(0.0), sky_occlusion],
+        environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
+    };
+    // The gather of this frame wrote the history at this index (see `patina_gather`).
+    let written = (gather.frame.load(Ordering::Relaxed) as usize + 1) % 2;
     let device = ctx.render_device().clone();
     let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_composite_params"),
@@ -1021,6 +1039,10 @@ pub(crate) fn patina_composite(
             depth,
             gather.irradiance_view(),
             gather.reflections_view(),
+            &gather.history_frames[written].1,
+            environment.map(|env| &env.diffuse_map.texture_view).unwrap_or(&pipelines.no_environment),
+            environment.map(|env| &env.environment_map.texture_view).unwrap_or(&pipelines.no_environment),
+            &pipelines.environment_sampler,
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();

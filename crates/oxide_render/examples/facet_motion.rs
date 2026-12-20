@@ -60,7 +60,7 @@ fn main() {
 fn build(mesh: dag::SourceMesh, name: &str) -> FacetAsset {
     let mut mesh = mesh;
     mesh.validate().unwrap();
-    let dag = dag::build(&mesh);
+    let dag = dag::build(&mut mesh);
     let h = hierarchy::build(&dag);
     let precision = encode::effective_precision(&mesh, encode::DEFAULT_POSITION_PRECISION);
     let e = encode::encode(name, &mesh, &dag, &h, precision);

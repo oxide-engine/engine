@@ -21,7 +21,7 @@ fn views(target: Vec3, scale: f32) -> Vec<LodView> {
 fn built(mesh: &SourceMesh) -> Dag {
     let mut mesh = mesh.clone();
     mesh.validate().unwrap();
-    dag::build(&mesh)
+    dag::build(&mut mesh)
 }
 
 #[test]
@@ -98,6 +98,62 @@ fn isole_separate() {
     let far = LodView::perspective(Vec3::new(9.0, 0.0, 2000.0), 1.0, 900.0, 1.0, 0.01);
     let far_triangles = cut::triangles(&dag, &cut::select_flat(&dag, &far));
     assert!(far_triangles * 20 < mesh.triangle_count(), "{far_triangles} triangles from far away");
+}
+
+/// A meadow of loose blades, two triangles each: `count` × `count` of them.
+fn loose_blades(count: usize) -> SourceMesh {
+    let mut mesh = SourceMesh::default();
+    for i in 0..count * count {
+        let (x, y) = ((i % count) as f32 * 0.05, (i / count) as f32 * 0.05);
+        // A different lean for every blade, so no two share a position.
+        let lean = (i as f32 * 0.37).sin() * 0.02;
+        let base = mesh.positions.len() as u32;
+        for (dx, z) in [(-0.004f32, 0.0f32), (0.004, 0.0), (0.004, 0.3), (-0.004, 0.3)] {
+            mesh.positions.push([x + dx + lean * z, y + lean * z * 0.5, z]);
+            mesh.normals.push([0.0, 1.0, 0.0]);
+            mesh.uvs.push([dx * 100.0 + 0.5, z / 0.3]);
+        }
+        mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    mesh
+}
+
+fn area_of(mesh: &SourceMesh, indices: &[u32]) -> f32 {
+    indices.chunks_exact(3).map(|t| {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| mesh.position(i));
+        0.5 * (b - a).cross(c - a).length()
+    }).sum()
+}
+
+/// Coarse levels of foliage keep the area it covers: fewer blades, larger ones.
+/// Collapsing edges (or pruning) would leave slivers or nothing, and a meadow
+/// seen from ten metres would fall apart into specks.
+#[test]
+fn loose_pieces_keep_their_area() {
+    let mut mesh = loose_blades(96);
+    mesh.validate().unwrap();
+    let source_vertices = mesh.positions.len();
+    let dag = dag::build(&mut mesh);
+    validate::check_invariants(&dag).unwrap();
+    assert!(mesh.positions.len() > source_vertices, "enlarged blades are new vertices");
+    assert_eq!((mesh.normals.len(), mesh.uvs.len()), (mesh.positions.len(), mesh.positions.len()));
+    let level_area = |level: u32| -> f32 { dag.clusters.iter().filter(|c| c.level == level).map(|c| area_of(&mesh, &c.indices)).sum() };
+    let level_triangles = |level: u32| -> usize { dag.clusters.iter().filter(|c| c.level == level).map(|c| c.triangle_count()).sum() };
+    let full = level_area(0);
+    let levels = dag.clusters.iter().map(|c| c.level).max().unwrap();
+    assert!(levels >= 5, "levels: {levels}");
+    for level in 1..=5 {
+        let ratio = level_area(level) / full;
+        assert!((0.8..=1.2).contains(&ratio), "level {level}: area ratio {ratio}");
+        assert!(level_triangles(level) * 10 < level_triangles(level - 1) * 7, "level {level} did not shrink");
+    }
+    // Wider blades come in later: the error grows with the level.
+    let error_of = |level: u32| dag.clusters.iter().filter(|c| c.level == level).map(|c| c.lod_error).fold(0.0f32, f32::max);
+    assert!(error_of(1) > 0.0 && error_of(4) > error_of(1) * 2.0, "{} {}", error_of(1), error_of(4));
+    // And every cut is still drawn once and only once.
+    for view in views(Vec3::new(2.4, 2.4, 0.15), 3.0) {
+        validate::check_single_cut(&dag, &view).unwrap();
+    }
 }
 
 #[test]
@@ -200,7 +256,7 @@ struct Built {
 fn encoded(mesh: SourceMesh) -> Built {
     let mut mesh = mesh;
     mesh.validate().unwrap();
-    let dag = dag::build(&mesh);
+    let dag = dag::build(&mut mesh);
     let h = hierarchy::build(&dag);
     let precision = encode::effective_precision(&mesh, encode::DEFAULT_POSITION_PRECISION);
     let encoded = encode::encode("Mesh0/Primitive0", &mesh, &dag, &h, precision);

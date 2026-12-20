@@ -1,0 +1,98 @@
+"""Ground cover, shrubs, rocks and dead wood of the forest pack -> one GLB each.
+python scatter.py <pack folder> <out folder> [name ...]"""
+import sys, os, numpy as np, collections
+from PIL import Image
+import gltfin, meshutil as mu, forest as F
+
+def convert(pack, out, cfg):
+    name = cfg["name"]; path = os.path.join(pack, "scatter", cfg["src"]); folder = os.path.dirname(path)
+    parts, g = gltfin.load(path); rng = np.random.default_rng(cfg.get("seed", 3))
+    if "filter" in cfg: parts = [p for p in parts if cfg["filter"](p["name"])]
+    by_mat = collections.defaultdict(list)
+    for p in parts: by_mat[p["material"]].append((p["co"], p["uv"], p["tris"]))
+    glb = F.Glb(); stats = {}; built = []
+    lo = np.min([p["co"].min(0) for p in parts], axis=0); hi = np.max([p["co"].max(0) for p in parts], axis=0)
+    centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + cfg.get("sink", 0.0)]); scale = cfg.get("scale", 1.0)
+    if "height" in cfg: scale = cfg["height"] / (hi[2] - lo[2])
+    for mat, plist in by_mat.items():
+        co, uv, tr = [], [], []; off = 0
+        for c, u, t in plist: co.append(c); uv.append(u); tr.append(t + off); off += len(c)
+        co = (np.vstack(co) - centre) * scale; uv = np.vstack(uv); tr = np.vstack(tr)
+        m = g["materials"][mat]; pbr = m["pbrMetallicRoughness"]
+        uri = lambda t: g["images"][g["textures"][t["index"]]["source"]]["uri"] if t else None
+        alb_file = uri(pbr.get("baseColorTexture")); nrm_file = uri(m.get("normalTexture")); orm_file = uri(pbr.get("metallicRoughnessTexture"))
+        # Triangles that the texture's alpha cuts away are not drawn: the models are
+        # real geometry, the mask only trims a few leftovers.
+        im = Image.open(os.path.join(folder, alb_file))
+        if im.mode == "RGBA" and m.get("alphaMode") == "MASK":
+            a = np.asarray(im)[..., 3]; c = uv[tr].mean(1) % 1.0
+            keep = a[np.clip(((1 - c[:, 1]) * im.size[1]).astype(int), 0, im.size[1] - 1), np.clip((c[:, 0] * im.size[0]).astype(int), 0, im.size[0] - 1)] >= 100
+            tr = tr[keep]
+        foliage = cfg.get("foliage", True)
+        if cfg.get("ratio", 1.0) < 1.0:
+            if foliage:
+                comp, n = mu.islands(len(co), tr, co, weld=1e-6); count = np.bincount(comp, minlength=n)
+                order = np.argsort(comp, kind="stable"); starts = np.concatenate([[0], np.cumsum(count)])
+                jobs, kept = [], []
+                for c in range(n):
+                    t = tr[order[starts[c]:starts[c + 1]]]; v, inv = np.unique(t, return_inverse=True)
+                    target = max(cfg.get("min_tris", 6), int(round(len(t) * cfg["ratio"])))
+                    if len(t) <= target: kept.append((co[v], uv[v], inv.reshape(-1, 3)))
+                    else: jobs.append((co[v], uv[v], inv.reshape(-1, 3), target / len(t)))
+                print(name, "decimating", len(jobs), "pieces"); sys.stdout.flush()
+                kept += [F.unweld(*r) for r in F.decimate(jobs, weld=1e-6) if len(r[1])]
+                co, uv, tr = [], [], []; off = 0
+                for c, u, t in kept: co.append(c); uv.append(u); tr.append(t + off); off += len(c)
+                co = np.vstack(co).astype(np.float32); uv = np.vstack(uv).astype(np.float32); tr = np.vstack(tr)
+            else:
+                co, uv, tr = F.unweld(*F.decimate([(co, uv, tr, cfg["ratio"])])[0])
+        built.append((mat, co, uv, tr, alb_file, nrm_file, orm_file, m))
+    occ_p = np.vstack([b[1][b[3]].mean(1) for b in built]); occ_a = np.concatenate([mu.tri_area(b[1], b[3]) for b in built])
+    top = max(b[1][:, 2].max() for b in built)
+    for mat, co, uv, tr, alb_file, nrm_file, orm_file, m in built:
+        n = F.smooth_normals(co, tr, weld=1e-6)
+        foliage = cfg.get("foliage", True)
+        shade = np.ones(len(co), np.float32)
+        if foliage:
+            vis = F.sky_visibility(co + n * 0.005, occ_p, occ_a, voxel=cfg.get("voxel", 0.03), extinction=cfg.get("extinction", 0.5))
+            # The foot of a plant stands among its neighbours: darker than its own
+            # leaves alone would make it.
+            foot = np.clip(co[:, 2] / (top * cfg.get("foot_height", 0.5)), 0, 1)
+            ao = np.clip((cfg.get("ao_floor", 0.15) + (1 - cfg.get("ao_floor", 0.15)) * vis) * (cfg.get("foot", 0.45) + (1 - cfg.get("foot", 0.45)) * foot), 0, 1)
+            # One shade per leaf, and a little darker towards the ground.
+            comp, k = mu.islands(len(co), tr, co, weld=1e-6); per = 1 + (rng.random(k) - 0.5) * 2 * cfg.get("variation", 0.12)
+            vshade = np.ones(len(co)); vshade[tr.ravel()] = np.repeat(per[comp], 3)
+            shade = (vshade * (0.8 + 0.2 * foot)).astype(np.float32)
+            # Leaves show both faces: the normal follows the face that looks up, so a
+            # meadow takes the light of the sky and not of the ground.
+            n = np.where((n[:, 2] < 0)[:, None], -n, n)
+            up = np.array([0, 0, 1.0]); n = n + up * cfg.get("up_normals", 0.35); n = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
+            # ...and the triangle agrees with it, or the renderer would turn it back.
+            fn = np.cross(co[tr[:, 1]] - co[tr[:, 0]], co[tr[:, 2]] - co[tr[:, 0]]); wrong = np.sum(fn * n[tr].mean(1), axis=1) < 0
+            tr = tr.copy(); tr[wrong] = tr[wrong][:, ::-1]
+        else: ao = np.ones(len(co), np.float32)
+        color = np.column_stack([shade, shade, shade, ao]).astype(np.float32)
+        size = cfg.get("tex", 1024)
+        alb = glb.image(alb_file, F.tex(os.path.join(folder, alb_file), size, gain=cfg.get("gain", 1.0), saturation=cfg.get("saturation", 1.0), tint=cfg.get("tint")))
+        nrm = glb.image(nrm_file, F.tex(os.path.join(folder, nrm_file), size), quality=92) if nrm_file else None
+        orm = glb.image(orm_file + "#orm", F.tex(os.path.join(folder, orm_file), size, zero_blue=True)) if orm_file else None
+        mi = glb.material(name, alb, nrm, orm, roughness=cfg.get("roughness", 1.0), double_sided=foliage, occlusion=not foliage)
+        glb.primitive(co, n, uv, tr, mi, color); stats[mat] = len(tr)
+    size = glb.save(os.path.join(out, name + ".glb"), name)
+    print(name, stats, f"{size/1e6:.1f} MB", "height", round(float(top), 2)); sys.stdout.flush()
+
+CONFIGS = {
+    "grass": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08),
+    "grass_b": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08, seed=5),
+    "fern": dict(name="fern", src="Fern_B/SM_Fern_BPatch01_1.gltf", ratio=0.12, min_tris=8, roughness=0.5, gain=1.15, voxel=0.04, extinction=0.4, up_normals=0.25),
+    "nettles": dict(name="nettles", src="Nettles_A/SM_Nettles_APatch01_1.gltf", ratio=0.015, min_tris=6, roughness=0.55, gain=1.15, voxel=0.05, extinction=0.4, up_normals=0.2),
+    "shrub": dict(name="shrub", src="Tree_A_Sprout/SM_Tree_A_SproutPatch01_1.gltf", ratio=0.3, min_tris=6, roughness=0.55, gain=1.1, voxel=0.05, extinction=0.4, up_normals=0.2, scale=1.5),
+    "moss_rock_a": dict(name="moss_rock_a", src="rock_moss_set_01/sm_rock_moss_set_01_a.gltf", foliage=False, sink=0.5, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
+    "moss_rock_b": dict(name="moss_rock_b", src="rock_moss_set_01/sm_rock_moss_set_01_d.gltf", foliage=False, sink=0.3, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
+    "cliff_boulder": dict(name="cliff_boulder", src="cliff_boulders/cliff_boulder_b.gltf", foliage=False, ratio=0.3, sink=0.3),
+    "fallen_log": dict(name="fallen_log", src="dead_tree_trunk_02/sm_dead_tree_trunk_02.gltf", foliage=False, ratio=0.3, sink=0.1),
+    "fallen_branch": dict(name="fallen_branch", src="Dead_Branch_A/SM_Dead_Branch_A7_01.gltf", foliage=False, sink=0.0),
+}
+if __name__ == "__main__":
+    pack, out = sys.argv[1:3]
+    for n in sys.argv[3:] or CONFIGS: convert(pack, out, CONFIGS[n])

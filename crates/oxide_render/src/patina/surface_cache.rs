@@ -40,9 +40,12 @@ pub const ATLAS_SIZE: u32 = 2048;
 pub const CAPTURE_CAMERAS: usize = 16;
 /// Cameras used when the cards to capture are few: spread over the frames, they go unnoticed.
 const CAPTURE_CAMERAS_STEADY: usize = 4;
-/// Pending cards beyond which all the cameras are used: when a scene
-/// opens the indirect light is missing until the cards are captured.
+/// Pending cards beyond which all the cameras are used, while fewer than
+/// `OPENING_CARDS` are captured: when a scene opens the indirect light is
+/// missing until the cards are captured.
 const CAPTURE_BACKLOG: usize = 64;
+/// Captured cards below which a level counts as still opening.
+const OPENING_CARDS: usize = 512;
 /// Frames between two periodic recaptures, when no card needs one right away.
 const REFRESH_INTERVAL: u64 = 8;
 /// A capture with a material never drawn before comes out empty while its shader
@@ -438,7 +441,14 @@ fn update_surface_cache(
     requests.sort_by(|a, b| a.0.total_cmp(&b.0));
     let in_flight: Vec<(Entity, u32)> =
         capture_cameras.iter().filter_map(|(c, ..)| c.job.map(|job| (job.entity, job.card))).collect();
-    let cameras = if requests.len() > CAPTURE_BACKLOG { CAPTURE_CAMERAS } else { CAPTURE_CAMERAS_STEADY };
+    // All the cameras only while the scene has next to nothing captured (a level
+    // that opens). Walking through a wood keeps more than `CAPTURE_BACKLOG` cards
+    // waiting all the time (every tree that comes near wants larger ones): with
+    // sixteen more views each frame the game ran at half its speed for as long as
+    // one walked, for a light that is already there at a coarser size.
+    let captured: usize = cache.cards.values().map(|(_, states)| states.iter().filter(|(_, state)| state.captured).count()).sum();
+    let opening = requests.len() > CAPTURE_BACKLOG && captured < OPENING_CARDS;
+    let cameras = if opening { CAPTURE_CAMERAS } else { CAPTURE_CAMERAS_STEADY };
     let mut free_cameras: Vec<usize> = (0..cameras).filter(|i| !busy.contains(i)).collect();
     let mut jobs: Vec<CaptureJob> = Vec::new();
     for (_, entity, card, wanted) in requests {

@@ -92,7 +92,7 @@ mod tests {
     fn ripiego_nel_budget_e_senza_crepe() {
         let mut mesh = testmesh::cube_sphere(64, glam::Vec3::ZERO, 1.0, 0.05);
         mesh.validate().unwrap();
-        let d = dag::build(&mesh);
+        let d = dag::build(&mut mesh);
         for budget in [200, 2_000, 20_000] {
             let fallback = build(&mesh, &d, budget);
             assert!(fallback.triangle_count() <= budget, "{} > {budget}", fallback.triangle_count());

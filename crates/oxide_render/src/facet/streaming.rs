@@ -32,8 +32,10 @@ use super::core::residency;
 pub(crate) const PAGE_WORDS: u32 = (PAGE_BYTES / 4) as u32;
 /// Requests read per frame (like `REQUEST_CAPACITY` in `cull.wesl`).
 pub(crate) const REQUEST_CAPACITY: u32 = 16384;
-/// At most this many pages installed per frame (16 MiB of upload).
-const INSTALLS_PER_FRAME: usize = 128;
+/// At most this many pages installed per frame (4 MiB of upload). More than that
+/// and walking through a wood of heavy models costs ten milliseconds a frame for
+/// as long as new pages keep coming.
+const INSTALLS_PER_FRAME: usize = 32;
 /// At most this many pages being read at once (64 MiB).
 const MAX_IN_FLIGHT: usize = 512;
 /// I/O threads: the reads are ranges of one file, a few at a time are enough.
@@ -516,7 +518,7 @@ mod tests {
     fn asset() -> (FacetAsset, dag::Dag, dag::SourceMesh) {
         let mut mesh = testmesh::cube_sphere(64, glam::Vec3::ZERO, 1.0, 0.05);
         mesh.validate().unwrap();
-        let d = dag::build(&mesh);
+        let d = dag::build(&mut mesh);
         let h = hierarchy::build(&d);
         let e = encode::encode("m", &mesh, &d, &h, encode::DEFAULT_POSITION_PRECISION);
         (FacetAsset::in_memory(vec![Arc::new(e.mesh)], e.streaming), d, mesh)

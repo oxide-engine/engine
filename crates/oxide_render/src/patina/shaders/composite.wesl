@@ -7,8 +7,12 @@ import bevy_render::view::View;
 struct CompositeParams {
     // x: 1 = split screen (left half without Patina).
     flags: vec4<u32>,
-    // x: pre-exposure of the cache.
+    // x: pre-exposure of the cache; y: maximum roughness with traced
+    // reflections; z: intensity of the view's environment map (0: none);
+    // w: how much the scene hides the sky (0..1).
     values: vec4<f32>,
+    // Rotation of the environment map (quaternion, world to cubemap).
+    environment_rotation: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -17,6 +21,20 @@ struct CompositeParams {
 @group(0) @binding(3) var depth_buffer: texture_depth_2d;
 @group(0) @binding(4) var irradiance: texture_2d<f32>;
 @group(0) @binding(5) var reflections: texture_2d<f32>;
+// r: frames of the gather's history; g: how much of the sky the surface sees.
+@group(0) @binding(6) var gather_frames: texture_2d<f32>;
+// The view's environment map, as Bevy lights with it.
+@group(0) @binding(7) var sky_irradiance: texture_cube<f32>;
+@group(0) @binding(8) var sky_radiance: texture_cube<f32>;
+@group(0) @binding(9) var sky_sampler: sampler;
+
+// A direction as Bevy reads its environment map (rotation, then the axes of its
+// cubemaps: see `axes.rs`).
+fn environment_direction(dir: vec3<f32>) -> vec3<f32> {
+    let q = params.environment_rotation;
+    let t = 2.0 * cross(q.xyz, dir);
+    return (dir + q.w * t + cross(q.xyz, t)).yzx;
+}
 
 fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     let f = v * 2.0 - 1.0;
@@ -80,8 +98,32 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let traced = saturate((params.values.y - roughness) / 0.1);
     let rough_specular = e / 3.14159265;
     let reflected = textureLoad(reflections, pixel, 0).rgb;
-    let specular = mix(rough_specular, reflected, traced) * env_brdf(f0, roughness, n_dot_v);
+    let reflectance_now = env_brdf(f0, roughness, n_dot_v);
+    let specular = mix(rough_specular, reflected, traced) * reflectance_now;
     // From the fixed pre-exposure of the cache to the exposure of the view.
-    let radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
+    var radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
+    // The sky. Bevy lights every surface with the whole sky of the view's
+    // environment map, the same in a meadow and under a tree. The gather knows
+    // how much of the sky each surface sees: the hidden share of what Bevy added
+    // is taken away here (this pass adds to Bevy's light, so it is a negative
+    // term). It is always a share of an estimate that stays below what Bevy
+    // really added, or leaves seen edge on would go below zero.
+    let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w;
+    if params.values.z > 0.0 && hidden > 0.0 {
+        // Diffuse: the irradiance map along the normal, less what the surface
+        // mirrors (at a grazing angle that is most of it).
+        let scattered = saturate(1.0 - max(reflectance_now.r, max(reflectance_now.g, reflectance_now.b)));
+        let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * diffuse * scattered * occlusion;
+        // Specular: the radiance map along the reflection, blurred by the
+        // roughness, where no reflection ray was traced (those replace the sky
+        // by themselves where they hit).
+        let r = reflect(-v, n);
+        let alpha = roughness * roughness;
+        let smoothness = saturate(1.0 - alpha);
+        let towards = normalize(mix(n, r, smoothness * (sqrt(smoothness) + alpha)));
+        let level = roughness * f32(textureNumLevels(sky_radiance) - 1u);
+        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * reflectance_now * occlusion * (1.0 - traced);
+        radiance -= hidden * 0.9 * (sky_diffuse + sky_specular) * params.values.z * view.exposure;
+    }
     return vec4(radiance, 0.0);
 }

@@ -1,7 +1,9 @@
 # {{title}}
 
-Made from the **Landscape** template of OxideEngine: a 512 m valley with grass
-and pines, explored on foot.
+Made from the **Landscape** template of OxideEngine: a 512 m mountain valley
+with woods and clearings, height-blended PBR ground layers, virtual-geometry
+trees with real leaves and needles, a meadow, mossy rocks and a distant
+horizon, ready to explore on foot.
 
 | Input | Action |
 |---|---|
@@ -11,16 +13,22 @@ and pines, explored on foot.
 | Mouse | look around |
 | Shift+F1 (editor), Esc (game) | free the mouse; click to capture it again |
 
-- `Content/terrains/valley.oxterrain`: the terrain, with its ground layers
-  (`Content/ground/`) and foliage (`Content/foliage/`). Sculpt it, paint it
-  and change the foliage with the Landscape panel of the editor.
-- `Content/levels/main.scn.ron`: the level: the terrain, the sun, the sky,
-  the **Player** (`FirstPersonController`) and the **Camera**
-  (`FirstPersonCamera`). The controllers come with the engine
-  (`oxide_runtime::gameplay::character`) and are tuned in the Details panel.
-- `src/main.rs`: the game; it only starts without a main menu.
+- `Content/terrains/valley.oxterrain`: the terrain, with four PBR ground layers
+  (`Meadow`, `Path`, `Rock`, `Forest Floor` in `Content/ground/`, each with
+  albedo, normal, packed ORM and height maps) and its plants and rocks, in
+  `Content/foliage/`: a meadow of grass tiles with ferns, nettles and lone
+  trees on `Meadow`; woods of pines, maples and young trees with saplings,
+  ferns and dead wood wherever `Forest Floor` is painted; mossy slabs and
+  boulders on `Rock`. Paint `Forest Floor` with the Landscape panel and a wood
+  grows there. Every plant carries its own ambient occlusion (the alpha of its
+  vertex colors) and lets the sun through its leaves.
+- `Content/levels/main.scn.ron`: the level: the terrain, sky and weather, sun,
+  **Player** (`FirstPersonController`) and **Camera** (`FirstPersonCamera`) with
+  Patina global illumination enabled.
+- `src/main.rs`: the game entry point.
 
-The terrain, its textures and the plants were generated from scratch for
-OxideEngine: CC0.
+See `Content/CREDITS.md`, `Content/foliage/LICENSE.txt` and
+`Content/ground/LICENSE.txt` for asset licenses and attribution (MIT and
+CC0 1.0).
 
 Run it with hot-restart, outside the editor: `oxide-dev run .`

@@ -1,0 +1,42 @@
+SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: MIT
+
+Which license applies
+
+- moss_rock_a.glb, moss_rock_b.glb and cliff_boulder.glb are adapted from Poly
+  Haven's rock_moss_set_01 and rock_moss_set_02
+  (https://polyhaven.com/a/rock_moss_set_01), and fallen_log.glb from Poly
+  Haven's dead_tree_trunk_02 (https://polyhaven.com/a/dead_tree_trunk_02). They
+  are dedicated to the public domain under CC0 1.0 Universal
+  (https://creativecommons.org/publicdomain/zero/1.0/).
+- All other models and embedded textures in this folder (pine.glb, maple.glb,
+  young_tree.glb, shrub.glb, fern.glb, nettles.glb, grass.glb, grass_b.glb,
+  fallen_branch.glb, and the textures of cliff_boulder.glb) are derived from
+  the forest content pack of NVIDIA's
+  vk_forest_ray_tracing / dx12_forest_ray_tracing samples and are licensed
+  under the MIT License below.
+
+See ../CREDITS.md for per-file provenance.
+
+
+MIT License
+
+Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

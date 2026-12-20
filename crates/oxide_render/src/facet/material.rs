@@ -50,6 +50,8 @@ const UNLIT: u32 = 32;
 const FLIP_NORMAL_Y: u32 = 64;
 const TWO_COMPONENT_NORMAL: u32 = 128;
 const FOG: u32 = 256;
+/// The alpha of the vertex colors is ambient occlusion (opaque materials only).
+const VERTEX_OCCLUSION: u32 = 512;
 
 /// `Material` in `facet.wesl` (80 bytes).
 #[repr(C)]
@@ -121,6 +123,9 @@ impl ExtractedMaterial {
         }
         if m.fog_enabled {
             flags |= FOG;
+        }
+        if matches!(m.alpha_mode, AlphaMode::Opaque) {
+            flags |= VERTEX_OCCLUSION;
         }
         let t = m.uv_transform;
         Self {

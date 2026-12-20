@@ -381,7 +381,7 @@ mod tests {
         tessellate_source(&mut floored, 0.05, 1_000_000);
         let mut free = floored.clone();
         free.detail_floor = 0.0;
-        let errors = |mesh: &dag::SourceMesh| dag::build(mesh).groups.iter().map(|g| g.error).collect::<Vec<f32>>();
+        let errors = |mesh: &dag::SourceMesh| dag::build(&mut mesh.clone()).groups.iter().map(|g| g.error).collect::<Vec<f32>>();
         assert!(errors(&free).iter().all(|&e| e < 1e-4), "a flat plane has no simplification error");
         let floored = errors(&floored);
         assert!(!floored.is_empty());
