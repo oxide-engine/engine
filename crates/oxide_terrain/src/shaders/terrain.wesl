@@ -44,6 +44,8 @@ const LAYER_PACKED: u32 = 1u;
 const LAYER_TRIPLANAR: u32 = 2u;
 // Drawn by a graph material.
 const LAYER_GRAPH: u32 = 4u;
+// Multi-scale rotated sampling and macro variation to break up distant tiling.
+const LAYER_ANTI_TILING: u32 = 8u;
 const NO_TEXTURE: u32 = 255u;
 
 struct TerrainUniform {
@@ -55,6 +57,8 @@ struct TerrainUniform {
     min_height: f32,
     height_step: f32,
     layer_count: u32,
+    // x: height-blend contrast (0 = linear, 1 = sharp crevices); yzw reserved.
+    shading: vec4<f32>,
     layers: array<Layer, 8>,
 }
 
@@ -197,6 +201,7 @@ struct Surface {
     metallic: f32,
     occlusion: f32,
     emissive: vec3<f32>,
+    height: f32,
 }
 
 fn sample_layer(slot: u32, p: Projection) -> vec4<f32> {
@@ -244,15 +249,65 @@ fn unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
 
 //<graph
 fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
-    return Surface(vec3<f32>(0.0), normal, 1.0, 0.0, 1.0, vec3<f32>(0.0));
+    return Surface(vec3<f32>(0.0), normal, 1.0, 0.0, 1.0, vec3<f32>(0.0), 0.5);
 }
 //graph>
+
+// Integer-hashed smooth value noise in world coordinates (stable even at +/- 5 km).
+fn hash2_u32(p: vec2<i32>) -> f32 {
+    var n = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    return f32((n ^ (n >> 16u)) & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+fn value_noise_2d(p: vec2<f32>) -> f32 {
+    let i = vec2<i32>(floor(p));
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash2_u32(i);
+    let b = hash2_u32(i + vec2<i32>(1, 0));
+    let c = hash2_u32(i + vec2<i32>(0, 1));
+    let d = hash2_u32(i + vec2<i32>(1, 1));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Low-frequency (x) and mid-frequency (y) world-space variation for anti-tiling.
+fn macro_noise(p: vec2<f32>) -> vec2<f32> {
+    let n1 = value_noise_2d(p * 0.045);
+    let n2 = value_noise_2d(p * 0.014 + vec2<f32>(31.7, 17.3));
+    let n3 = value_noise_2d(p * 0.14 + vec2<f32>(5.1, 11.9));
+    return vec2<f32>(0.55 * n1 + 0.45 * n2, 0.5 * n1 + 0.5 * n3);
+}
+
+// Rotated (37 deg) and scaled (0.31x) projection for distant macro anti-tiling.
+const ANTI_COS: f32 = 0.7986355;
+const ANTI_SIN: f32 = 0.6018150;
+const ANTI_SCALE: f32 = 0.31;
+
+fn far_projection(p: Projection) -> Projection {
+    let rot = mat2x2<f32>(vec2<f32>(ANTI_COS, ANTI_SIN), vec2<f32>(-ANTI_SIN, ANTI_COS));
+    return Projection(
+        (rot * p.uv) * ANTI_SCALE + vec2<f32>(0.37, 0.73),
+        (rot * p.ddx) * ANTI_SCALE,
+        (rot * p.ddy) * ANTI_SCALE,
+    );
+}
 
 // A layer seen by a projection, with the normal already in world space.
 // `axis`: the one it looks along, 0 X, 1 Y, 2 Z (from above). On the walls the
 // picture stands upright, on the ground its top is towards +X and its right
 // towards +Y: the same projections as the Triplanar node of the materials.
-fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
+fn project(
+    layer: u32,
+    axis: u32,
+    position: vec3<f32>,
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    normal: vec3<f32>,
+    pixel: vec4<f32>,
+    dist: f32,
+    macro_v: vec2<f32>,
+) -> Surface {
     let data = terrain.layers[layer];
     let flags = u32(data.params.w);
     let scale = data.params.x;
@@ -269,29 +324,78 @@ fn project(layer: u32, axis: u32, position: vec3<f32>, dx: vec3<f32>, dy: vec3<f
     if (flags & LAYER_GRAPH) != 0u {
         return graph_surface(layer, axis, p, position, normal, pixel);
     }
+    let anti = (flags & LAYER_ANTI_TILING) != 0u;
+    let far_t = select(
+        0.0,
+        clamp(smoothstep(6.0, 42.0, dist) * 0.62 + (macro_v.y - 0.35) * smoothstep(3.0, 14.0, dist) * 0.35, 0.0, 0.78),
+        anti,
+    );
+    let p_far = far_projection(p);
+
     var out: Surface;
     out.emissive = vec3<f32>(0.0);
     out.albedo = data.color.rgb;
     if data.textures.x != NO_TEXTURE {
-        out.albedo *= sample_layer(data.textures.x, p).rgb;
+        var col = sample_layer(data.textures.x, p).rgb;
+        if far_t > 0.01 {
+            col = mix(col, sample_layer(data.textures.x, p_far).rgb, far_t);
+        }
+        out.albedo *= col;
     }
     out.roughness = data.color.a;
     out.metallic = data.params.z;
     out.occlusion = 1.0;
+    let has_orm = data.textures.z != NO_TEXTURE && (flags & LAYER_PACKED) != 0u;
     if data.textures.z != NO_TEXTURE {
-        let texel = sample_layer(data.textures.z, p);
+        var texel = sample_layer(data.textures.z, p);
+        if far_t > 0.01 {
+            texel = mix(texel, sample_layer(data.textures.z, p_far), far_t);
+        }
         out.roughness *= texel.g;
-        if (flags & LAYER_PACKED) != 0u {
+        if has_orm {
             out.occlusion = texel.r;
             out.metallic *= texel.b;
         }
     }
+    if anti {
+        // Subtle macro brightness, warm/cool earth shift and roughness breakup (0 extra texture reads).
+        let macro_gain = mix(0.86, 1.14, macro_v.x);
+        let earth_tint = mix(vec3<f32>(0.96, 1.0, 1.04), vec3<f32>(1.04, 1.0, 0.95), macro_v.y);
+        out.albedo *= macro_gain * earth_tint;
+        out.roughness = clamp(out.roughness + (macro_v.x - 0.5) * 0.12, 0.045, 1.0);
+    }
+
+    // Micro-height for height-based layer blending (explicit height map, or ORM AO + luminance).
+    if data.textures.w != NO_TEXTURE {
+        var h = sample_layer(data.textures.w, p).r;
+        if far_t > 0.01 {
+            h = mix(h, sample_layer(data.textures.w, p_far).r, far_t);
+        }
+        out.height = h;
+    } else {
+        let lum = dot(out.albedo, vec3<f32>(0.299, 0.587, 0.114));
+        let auto_h = select(saturate(lum * 1.45), 0.55 * out.occlusion + 0.45 * saturate(lum * 1.35), has_orm);
+        out.height = saturate(auto_h + (macro_v.y - 0.5) * 0.14);
+    }
+    // Subtle cavity darkening in recessed micro-height crevices.
+    out.occlusion *= mix(0.88, 1.0, out.height);
+
     out.normal = normal;
     if data.textures.y != NO_TEXTURE {
         // Whiteout: the details add up to the slope of the terrain. The red of
         // the normal map goes with U, the green to the top of the picture,
         // against V.
-        let t = unpack_normal(sample_layer(data.textures.y, p), data.params.y);
+        var t = unpack_normal(sample_layer(data.textures.y, p), data.params.y);
+        if far_t > 0.01 {
+            let tf = unpack_normal(sample_layer(data.textures.y, p_far), data.params.y * 0.85);
+            // Counter-rotate the macro normal map's XY back into the original UV basis.
+            let tf_unrot = vec3<f32>(
+                ANTI_COS * tf.x + ANTI_SIN * tf.y,
+                -ANTI_SIN * tf.x + ANTI_COS * tf.y,
+                tf.z,
+            );
+            t = normalize(mix(t, tf_unrot, far_t));
+        }
         if axis == 2u {
             out.normal = normalize(vec3<f32>(normal.x + t.y * normal.z, normal.y + t.x * normal.z, normal.z * t.z));
         } else if axis == 0u {
@@ -310,6 +414,7 @@ fn add(sum: ptr<function, Surface>, s: Surface, weight: f32) {
     (*sum).metallic += s.metallic * weight;
     (*sum).occlusion += s.occlusion * weight;
     (*sum).emissive += s.emissive * weight;
+    (*sum).height += s.height * weight;
 }
 
 // The terrain normal from the full heightmap: it does not change with the level of detail.
@@ -318,37 +423,137 @@ fn terrain_normal(uv: vec2<f32>, instance_index: u32) -> vec3<f32> {
     return normalize(mesh_functions::mesh_normal_local_to_world(vec3<f32>(-slope, 1.0), instance_index));
 }
 
+fn eval_layer(
+    layer: u32,
+    position: vec3<f32>,
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    normal: vec3<f32>,
+    pixel: vec4<f32>,
+    blend: vec3<f32>,
+    dist: f32,
+    macro_v: vec2<f32>,
+) -> Surface {
+    if (u32(terrain.layers[layer].params.w) & LAYER_TRIPLANAR) == 0u {
+        return project(layer, 2u, position, dx, dy, normal, pixel, dist, macro_v);
+    }
+    var acc = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0);
+    var wsum = 0.0;
+    for (var axis = 0u; axis < 3u; axis++) {
+        if blend[axis] > 0.01 {
+            add(&acc, project(layer, axis, position, dx, dy, normal, pixel, dist, macro_v), blend[axis]);
+            wsum += blend[axis];
+        }
+    }
+    let inv = 1.0 / max(wsum, 1e-4);
+    return Surface(
+        acc.albedo * inv,
+        normalize(acc.normal + normal * 1e-4),
+        acc.roughness * inv,
+        acc.metallic * inv,
+        acc.occlusion * inv,
+        acc.emissive * inv,
+        acc.height * inv,
+    );
+}
+
 fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
-    let a = textureSample(weights_a, data_sampler, uv);
-    let b = textureSample(weights_b, data_sampler, uv);
     let dx = dpdx(position);
     let dy = dpdy(position);
+    let dist = length(position - view.world_position);
+    let macro_v = macro_noise(position.xy);
+@if(TERRAIN_HORIZON)
+    let sample_uv = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+@else
+    let sample_uv = uv;
+    var a = textureSample(weights_a, data_sampler, sample_uv);
+    var b = textureSample(weights_b, data_sampler, sample_uv);
+@if(TERRAIN_HORIZON) {
+    // Distance in metres past the terrain rectangle, derived from unclamped skirt UVs.
+    // Smoothly dissolve border-clamped weights (e.g. painted roads or cliff edges) into
+    // natural meadow + slope-driven mountain rock so nothing extrudes radially to the horizon.
+    let span = vec2<f32>(terrain.size) * terrain.spacing;
+    let over_uv = max(max(-uv, uv - vec2<f32>(1.0)), vec2<f32>(0.0));
+    let border_dist = length(over_uv * span);
+    let border_fade = smoothstep(0.0, 140.0, border_dist);
+    if border_fade > 0.001 {
+        var rock_layer = 255u;
+        for (var l = 0u; l < terrain.layer_count; l++) {
+            if (u32(terrain.layers[l].params.w) & LAYER_TRIPLANAR) != 0u {
+                rock_layer = l;
+                break;
+            }
+        }
+        var far_a = vec4<f32>(1.0, 0.0, 0.0, 0.0);
+        var far_b = vec4<f32>(0.0, 0.0, 0.0, 0.0);
+        if rock_layer < 8u && rock_layer != 0u {
+            let rock_t = smoothstep(0.035, 0.16, (1.0 - saturate(normal.z)) + (macro_v.x - 0.5) * 0.06);
+            far_a.x = 1.0 - rock_t;
+            if rock_layer < 4u {
+                far_a[rock_layer] = rock_t;
+            } else {
+                far_b[rock_layer - 4u] = rock_t;
+            }
+        }
+        a = mix(a, far_a, border_fade);
+        b = mix(b, far_b, border_fade);
+    }
+}
     // How much the three projections weigh (only for triplanar layers).
     var blend = pow(abs(normal), vec3<f32>(6.0));
     blend /= blend.x + blend.y + blend.z;
 
-    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0));
+    var raw_w = array<f32, 8>(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
+    var evals: array<Surface, 8>;
+    var active_mask = 0u;
+    var active_count = 0u;
+    for (var layer = 0u; layer < terrain.layer_count; layer++) {
+        // The textures of a layer that is not there are not read.
+        if raw_w[layer] < 0.004 {
+            continue;
+        }
+        evals[layer] = eval_layer(layer, position, dx, dy, normal, pixel, blend, dist, macro_v);
+        active_mask |= 1u << layer;
+        active_count += 1u;
+    }
+
+    let hb = terrain.shading.x;
+    var weights = raw_w;
+    if hb > 0.001 && active_count > 1u {
+        var scores = array<f32, 8>(-1e9, -1e9, -1e9, -1e9, -1e9, -1e9, -1e9, -1e9);
+        var max_score = -1e9;
+        for (var layer = 0u; layer < terrain.layer_count; layer++) {
+            if (active_mask & (1u << layer)) == 0u {
+                continue;
+            }
+            let w = raw_w[layer];
+            // Attenuate height modulation at pure 0 and pure 1 so faint layers never pop
+            // and pure painted interiors stay 100% unchanged.
+            let s = w + (evals[layer].height - 0.5) * hb * 1.15 * (4.0 * w * (1.0 - w));
+            scores[layer] = s;
+            max_score = max(max_score, s);
+        }
+        let depth = mix(0.32, 0.14, hb);
+        let floor_score = max_score - depth;
+        for (var layer = 0u; layer < terrain.layer_count; layer++) {
+            if (active_mask & (1u << layer)) == 0u {
+                weights[layer] = 0.0;
+            } else {
+                weights[layer] = max(scores[layer] - floor_score, 0.0);
+            }
+        }
+    }
+
+    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0);
     var total = 0.0;
     for (var layer = 0u; layer < terrain.layer_count; layer++) {
-        var weight: f32;
-        if layer < 4u {
-            weight = a[layer];
-        } else {
-            weight = b[layer - 4u];
-        }
-        // The textures of a layer that is not there are not read.
-        if weight < 0.004 {
+        if (active_mask & (1u << layer)) == 0u {
             continue;
         }
-        total += weight;
-        if (u32(terrain.layers[layer].params.w) & LAYER_TRIPLANAR) == 0u {
-            add(&sum, project(layer, 2u, position, dx, dy, normal, pixel), weight);
-            continue;
-        }
-        for (var axis = 0u; axis < 3u; axis++) {
-            if blend[axis] > 0.01 {
-                add(&sum, project(layer, axis, position, dx, dy, normal, pixel), weight * blend[axis]);
-            }
+        let w = weights[layer];
+        if w > 0.0 {
+            total += w;
+            add(&sum, evals[layer], w);
         }
     }
     let scale = 1.0 / max(total, 1e-4);
@@ -359,6 +564,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     out.metallic = sum.metallic * scale;
     out.occlusion = sum.occlusion * scale;
     out.emissive = sum.emissive * scale;
+    out.height = sum.height * scale;
     return out;
 }
 
@@ -367,6 +573,9 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+@if(TERRAIN_HORIZON)
+    let normal = normalize(in.world_normal);
+@else
     let normal = terrain_normal(in.uv, in.instance_index);
     let surface = terrain_surface(in.uv, in.world_position.xyz, normal, in.position);
     pbr_input.material.base_color = vec4<f32>(surface.albedo, 1.0);
@@ -398,6 +607,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(UNCLIPPED_DEPTH_ORTHO_EMULATION)
     out.frag_depth = in.unclipped_depth;
 @if(NORMAL_PREPASS) {
+@if(TERRAIN_HORIZON)
+    let normal = normalize(in.world_normal);
+@else
     let normal = terrain_normal(in.uv, in.instance_index);
     out.normal = vec4<f32>(terrain_surface(in.uv, in.world_position.xyz, normal, in.position).normal * 0.5 + vec3<f32>(0.5), 1.0);
 }

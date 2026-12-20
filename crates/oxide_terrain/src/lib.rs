@@ -4,6 +4,7 @@ mod collision;
 pub mod core;
 pub mod foliage;
 mod gi;
+mod horizon;
 pub mod query;
 pub mod remote;
 pub mod render;
@@ -43,6 +44,8 @@ impl Plugin for OxideTerrainPlugin {
             .add_systems(PostUpdate, collision::update_colliders.in_set(TerrainSystems::Follow))
             .init_resource::<gi::TerrainProxies>()
             .add_systems(PostUpdate, gi::update_proxies.after(TerrainSystems::Render))
+            .init_resource::<horizon::TerrainHorizons>()
+            .add_systems(PostUpdate, horizon::update_horizons.after(TerrainSystems::Render))
             .add_plugins((render::TerrainRenderPlugin, foliage::plugin, tool::plugin));
     }
 }

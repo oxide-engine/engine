@@ -65,12 +65,14 @@ pub struct TerrainUniform {
     min_height: f32,
     height_step: f32,
     layer_count: u32,
+    shading: Vec4,
     layers: [LayerUniform; MAX_LAYERS],
 }
 
 const LAYER_PACKED: u32 = 1;
 const LAYER_TRIPLANAR: u32 = 2;
 const LAYER_GRAPH: u32 = 4;
+const LAYER_ANTI_TILING: u32 = 8;
 const NO_TEXTURE: u32 = 255;
 
 /// The parameters of the graph materials, one per layer.
@@ -173,17 +175,20 @@ pub struct TerrainShader {
     shader: Option<Handle<Shader>>,
     /// Draws a normal mesh (the stand-in for GI) instead of the chunks.
     proxy: bool,
+    /// Draws the procedural distant horizon skirt using vertex normals and unclamped border UVs.
+    horizon: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TerrainKey {
     proxy: bool,
+    horizon: bool,
     shader: u32,
 }
 
 impl From<&TerrainShader> for TerrainKey {
     fn from(shader: &TerrainShader) -> Self {
-        Self { proxy: shader.proxy, shader: shader.shader.as_ref().map_or(0, shader_index) }
+        Self { proxy: shader.proxy, horizon: shader.horizon, shader: shader.shader.as_ref().map_or(0, shader_index) }
     }
 }
 
@@ -196,13 +201,17 @@ impl MaterialExtension for TerrainShader {
     ) -> Result<(), SpecializedMeshPipelineError> {
         let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
         let proxy = key.bind_group_data.proxy;
+        let horizon = key.bind_group_data.horizon;
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader.clone();
-            if proxy {
+            if proxy || horizon {
                 fragment.shader_defs.push("TERRAIN_PROXY".into());
             }
+            if horizon {
+                fragment.shader_defs.push("TERRAIN_HORIZON".into());
+            }
         }
-        if !proxy {
+        if !proxy && !horizon {
             descriptor.vertex.shader = shader;
             descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_UV_0.at_shader_location(0)])?];
         }
@@ -233,6 +242,8 @@ pub struct TerrainGpu {
     pub material: Handle<TerrainMaterial>,
     /// The same surface for normal meshes.
     pub proxy_material: Handle<TerrainMaterial>,
+    /// The same surface for the distant horizon skirt (uses vertex normals and unclamped border UVs).
+    pub horizon_material: Handle<TerrainMaterial>,
     /// Layer textures: path, handle, whether it is ready.
     textures: Vec<(String, Handle<Image>)>,
     waiting: bool,
@@ -388,6 +399,7 @@ fn update_textures(
                 // The same handle: the entities that use it stay valid.
                 material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.material.clone()),
                 proxy_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.proxy_material.clone()),
+                horizon_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.horizon_material.clone()),
                 textures: old.map(|old| old.textures).unwrap_or_default(),
                 waiting: true,
                 missing: 0,
@@ -590,7 +602,7 @@ fn update_materials(
         for (layer, graph) in def.layers.iter().zip(&layers) {
             let used: Vec<&String> = match graph {
                 Some(graph) => graph.textures.iter().collect(),
-                None => vec![&layer.albedo, &layer.normal, &layer.surface],
+                None => vec![&layer.albedo, &layer.normal, &layer.surface, &layer.height],
             };
             for source in used.into_iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 if !wanted.contains(&source) {
@@ -644,7 +656,9 @@ fn update_materials(
         let shader = shader(state, gpu, &gpus.samplers, textures, &layers, code, slot);
         let base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
         let proxy = TerrainShader { proxy: true, ..shader.clone() };
+        let horizon = TerrainShader { horizon: true, ..shader.clone() };
         let _ = materials.insert(&gpu.proxy_material, TerrainMaterial { base: base.clone(), extension: proxy });
+        let _ = materials.insert(&gpu.horizon_material, TerrainMaterial { base: base.clone(), extension: horizon });
         let _ = materials.insert(&gpu.material, TerrainMaterial { base, extension: shader });
     }
 }
@@ -718,7 +732,9 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
 CASES
         default: {}
     }
-    return Surface(saturate(s.base_color), s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive);
+    let base = saturate(s.base_color);
+    let height = saturate(0.55 * s.ambient_occlusion + 0.45 * saturate(dot(base, vec3<f32>(0.299, 0.587, 0.114)) * 1.35));
+    return Surface(base, s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive, height);
 }
 "#;
 
@@ -740,6 +756,7 @@ fn shader(
         min_height: scale.min_height,
         height_step: scale.step,
         layer_count: def.layers.len() as u32,
+        shading: Vec4::new(def.height_blend.clamp(0.0, 1.0), 0.0, 0.0, 0.0),
         ..default()
     };
     let mut graph = GraphUniform::default();
@@ -751,6 +768,9 @@ fn shader(
         if layer.triplanar {
             flags |= LAYER_TRIPLANAR;
         }
+        if layer.anti_tiling {
+            flags |= LAYER_ANTI_TILING;
+        }
         if let Some(material) = &graphs[i] {
             flags |= LAYER_GRAPH;
             graph.layers[i] = material.params;
@@ -759,7 +779,7 @@ fn shader(
         uniform.layers[i] = LayerUniform {
             color: Vec3::from(layer.color).extend(layer.roughness),
             params: Vec4::new(1.0 / layer.tiling, layer.normal_strength, layer.metallic, flags as f32),
-            textures: UVec4::new(at(&layer.albedo), at(&layer.normal), at(&layer.surface), 0),
+            textures: UVec4::new(at(&layer.albedo), at(&layer.normal), at(&layer.surface), at(&layer.height)),
         };
     }
     let textures: [Option<Handle<Image>>; MAX_TEXTURES] = textures.try_into().unwrap_or_default();
@@ -778,6 +798,7 @@ fn shader(
         graph,
         shader: Some(code),
         proxy: false,
+        horizon: false,
     }
 }
 
