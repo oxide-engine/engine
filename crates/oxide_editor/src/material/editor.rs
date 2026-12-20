@@ -40,7 +40,7 @@ use gpui_component::input::{InputEvent, InputState};
 use oxide_protocol::material as protocol;
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::nodes::{self, NodeDef, PropKind};
-use oxide_render::material_graph::core::{BlendMode, GraphKind, MaterialGraph, NodeId, PinRef, PinType, ShadingModel, Value};
+use oxide_render::material_graph::core::{BlendMode, GraphKind, MaterialGraph, NodeId, PinRef, PinType, ShadingModel, Value, WeatherResponse};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -1516,12 +1516,36 @@ impl MaterialEditor {
                 cx.notify();
             }),
         );
+        let mut weather = div().flex().flex_wrap().gap_1();
+        for response in WeatherResponse::ALL {
+            let explanation = match response {
+                WeatherResponse::Automatic => tr("Rain wets it and snow covers it, like everything else"),
+                WeatherResponse::Ignored => tr("Always dry and clean, whatever the weather"),
+                WeatherResponse::Custom => tr("The graph does it, with the nodes of the Weather category"),
+            };
+            weather = weather.child(
+                ui::tool_button(
+                    SharedString::from(format!("mat-weather-{}", response.label())),
+                    tr_dyn(response.label()),
+                    settings.weather == response,
+                    cx.listener(move |this, _, _, cx| {
+                        this.doc.edit("Weather", |graph| graph.settings.weather = response);
+                        cx.notify();
+                    }),
+                )
+                .tooltip(ui::tooltip(explanation)),
+            );
+        }
         let mut rows = div()
             .flex()
             .flex_col()
             .child(Self::row(tr("Blend Mode"), blend.into_any_element()))
             .child(Self::row(tr("Shading"), shading.into_any_element()))
             .child(Self::row(tr("Faces"), two_sided.into_any_element()));
+        // Only what is drawn in the G-buffer takes the weather.
+        if matches!(settings.blend, BlendMode::Opaque | BlendMode::Masked) {
+            rows = rows.child(Self::row(tr("Weather"), weather.into_any_element()));
+        }
         let ior_field = fields::number_field(
             self,
             "material-ior",

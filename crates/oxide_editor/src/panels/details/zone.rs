@@ -6,7 +6,7 @@
 //! The component saves a list (`Zone.overrides`): every change rewrites it.
 
 use super::{Binding, DetailsPanel, Slot, format_float, row_button, writes};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_dyn, trf};
 use crate::reflect::{self, Field};
 use crate::session::Session;
 use crate::ui;
@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 pub use oxide_protocol::zones::{ZONE_REGION, ZONE_SPHERE};
+
+/// The override that stands for all the values of the weather (`docs/weather.md`).
+const WEATHER_PRESET: &str = "Weather.preset";
 
 /// How often the read-out follows the camera.
 const REFRESH: Duration = Duration::from_millis(400);
@@ -390,6 +393,10 @@ impl DetailsPanel {
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(if on { tr("On") } else { tr("Off") }))
                     .into_any_element()
             }
+            // The preset of the weather: its name here, the grid of icons under the row.
+            Some(Shown::Choice(selected)) if name == WEATHER_PRESET => {
+                div().text_sm().child(tr_dyn(&value_text(&Shown::Choice(selected.clone())))).into_any_element()
+            }
             Some(Shown::Choice(selected)) => {
                 let options = known.map(|known| known.options.clone()).filter(|options| !options.is_empty()).unwrap_or_else(|| vec![selected.clone()]);
                 let mut row = div().flex().gap_1().flex_wrap();
@@ -455,6 +462,16 @@ impl DetailsPanel {
                 .whitespace_nowrap()
                 .child(trf("Level {level} → here {value}", &[("level", &short_number(&here.level)), ("value", &short_number(&here.value))]))
         });
+        let presets = match &value {
+            // The same grid as the Sky's.
+            Some(Shown::Choice(selected)) if name == WEATHER_PRESET => {
+                let (raw, named) = (field.raw.clone(), Field { label: path.clone(), ..field.clone() });
+                Some(self.preset_grid(&format!("zone-{entity}-{index}"), selected, cx, move |preset, cx| {
+                    Box::new(writes(entity, ZONE, &named, with_value(&raw, index, json!({ "Choice": preset })), cx))
+                }))
+            }
+            _ => None,
+        };
         let remove = row_button(id("remove"), "trash", tr("Remove this override")).on_click(set(without(&field.raw, index), cx));
         div()
             .flex()
@@ -482,6 +499,7 @@ impl DetailsPanel {
                     .child(div().w(px(20.)).flex_none().child(remove)),
             )
             .children(readout)
+            .children(presets)
             .into_any_element()
     }
 }
@@ -492,7 +510,8 @@ fn value_text(value: &Shown) -> String {
         Shown::Number(number) => format_float(*number),
         Shown::Vector(values) => values.iter().map(|value| format_float(*value)).collect::<Vec<_>>().join("  "),
         Shown::Switch(on) => (if *on { tr("On") } else { tr("Off") }).to_string(),
-        Shown::Choice(name) => ui::pretty_name(name),
+        // A preset of the weather is a path: its name is enough.
+        Shown::Choice(name) => ui::pretty_name(name.rsplit('/').next().unwrap_or(name).trim_end_matches(".oxweather")),
         Shown::Color(color) => reflect::color_linear(color)
             .map(|[r, g, b, _]| {
                 let channel = |x: f32| (reflect::linear_to_srgb(x).clamp(0.0, 1.0) * 255.0).round() as u8;

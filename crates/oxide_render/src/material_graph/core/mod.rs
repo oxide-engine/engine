@@ -30,7 +30,7 @@ pub use codegen::{
 };
 pub use graph::{
     BlendMode, Comment, FORMAT_VERSION, FUNCTION_EXTENSION, FormatError, GraphKind, INSTANCE_EXTENSION, Link, MATERIAL_EXTENSION, MaterialGraph,
-    MaterialSettings, Node, NodeId, Parameter, PinRef, ShadingModel,
+    MaterialSettings, Node, NodeId, Parameter, PinRef, ShadingModel, WeatherResponse,
 };
 pub use instance::{InstanceError, MaterialInstance, ResolvedMaterial};
 pub use nodes::{NodeDef, PinDef, PinDefault, PinKind, PropDef, PropKind};

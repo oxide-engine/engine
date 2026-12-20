@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub use oxide_weather_core::{SurfaceState, WeatherField, WeatherIcon, WeatherPreset, WeatherValues};
 
 pub mod methods {
-    /// No parameters. Answers with [`super::WeatherState`].
+    /// [`super::StateParams`]. Answers with [`super::WeatherState`].
     pub const STATE: &str = "oxide.weather.state";
     /// [`super::ChangeParams`]: gameplay changes the preset (not saved in the level).
     pub const CHANGE: &str = "oxide.weather.change";
@@ -27,6 +27,23 @@ pub mod methods {
 
 /// Type path of the Sky (BRP and scenes).
 pub const SKY: &str = "oxide_render::sky::Sky";
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct StateParams {
+    /// Where to ask for the weather ([`WeatherState::here`]); without it, at the camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 3]>,
+}
+
+/// The weather at a place: the level's with the zones that reach it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct WeatherHere {
+    pub position: [f32; 3],
+    pub values: WeatherValues,
+    pub surface: SurfaceState,
+    /// A zone changes the weather here.
+    pub zoned: bool,
+}
 
 /// The weather of the level now.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -63,6 +80,13 @@ pub struct WeatherState {
     pub time: f64,
     /// The camera the weather is drawn around, and whether it is under cover.
     pub viewer: [f32; 3],
+    /// The weather at the position asked for, zones included (the rest of this answer is
+    /// the weather of the level).
+    #[serde(default)]
+    pub here: WeatherHere,
+    /// How much open sky there is above the camera: 1 outdoors, 0 under a roof.
+    #[serde(default)]
+    pub open_sky: f32,
     /// Strikes of the last 30 seconds: `[x, y, z, seconds ago]`.
     #[serde(default)]
     pub strikes: Vec<[f32; 4]>,

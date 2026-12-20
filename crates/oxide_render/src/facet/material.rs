@@ -207,8 +207,7 @@ impl ExtractedGraphMaterial {
         Some(Self {
             shader: g.facet_shader.clone()?,
             params: g.params.v,
-            textures: [&g.texture0, &g.texture1, &g.texture2, &g.texture3, &g.texture4, &g.texture5, &g.texture6, &g.texture7]
-                .map(|t| t.as_ref().map(|h| h.id())),
+            textures: std::array::from_fn(|slot| g.textures[slot].as_ref().map(|h| h.id())),
             flags,
             own_raster: matches!(m.base.alpha_mode, AlphaMode::Mask(_)) || g.uses_wpo,
             displaced: g.uses_wpo,
@@ -366,30 +365,36 @@ pub(crate) fn material_layout() -> BindGroupLayoutDescriptor {
 }
 
 /// Group 1 of the pass of a graph material: the bindings that `codegen`
-/// declares (parameters uniform, eight textures, two samplers). The
+/// declares (parameters uniform, eight textures, two samplers, the weather). The
 /// vertex sees them too: in the graph's raster the World Position Offset reads them.
 pub(crate) fn graph_layout() -> BindGroupLayoutDescriptor {
+    BindGroupLayoutDescriptor { label: "facet_graph_layout".into(), entries: graph_layout_entries() }
+}
+
+/// The bindings 110–125 of a graph material, the same in Bevy's pipelines and here.
+pub(crate) fn graph_layout_entries() -> Vec<BindGroupLayoutEntry> {
     let texture = || texture_2d(TextureSampleType::Float { filterable: true });
-    let params = std::num::NonZero::new((MAX_PARAMS * size_of::<Vec4>()) as u64).unwrap();
-    BindGroupLayoutDescriptor::new(
-        "facet_graph_layout",
-        &BindGroupLayoutEntries::with_indices(
-            ShaderStages::VERTEX_FRAGMENT,
-            (
-                (110, uniform_buffer_sized(false, Some(params))),
-                (111, texture()),
-                (112, texture()),
-                (113, texture()),
-                (114, texture()),
-                (115, texture()),
-                (116, texture()),
-                (117, texture()),
-                (118, texture()),
-                (120, sampler(SamplerBindingType::Filtering)),
-                (122, sampler(SamplerBindingType::Filtering)),
-            ),
+    let size = |bytes: usize| std::num::NonZero::new(bytes as u64);
+    BindGroupLayoutEntries::with_indices(
+        ShaderStages::VERTEX_FRAGMENT,
+        (
+            (110, uniform_buffer_sized(false, size(MAX_PARAMS * size_of::<Vec4>()))),
+            (111, texture()),
+            (112, texture()),
+            (113, texture()),
+            (114, texture()),
+            (115, texture()),
+            (116, texture()),
+            (117, texture()),
+            (118, texture()),
+            (120, sampler(SamplerBindingType::Filtering)),
+            (122, sampler(SamplerBindingType::Filtering)),
+            (123, uniform_buffer_sized(false, size(size_of::<crate::weather::gpu::GpuWeatherData>()))),
+            (124, texture_2d(TextureSampleType::Float { filterable: false })),
+            (125, uniform_buffer_sized(false, size(size_of::<crate::weather::depth_map::GpuPrecipitationMap>()))),
         ),
     )
+    .to_vec()
 }
 
 /// Group 1 of the raster (hardware, software, shadows): alpha mask.
@@ -420,6 +425,8 @@ pub(crate) fn prepare_material_bind_groups(
     pipelines: Option<Res<super::render::FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
+    weather: Option<Res<crate::weather::gpu::WeatherDataGpu>>,
+    weather_map: Option<Res<crate::weather::depth_map::PrecipitationMapGpu>>,
 ) {
     let Some(pipelines) = pipelines else { return };
     let materials = &mut *materials;
@@ -477,6 +484,7 @@ pub(crate) fn prepare_material_bind_groups(
     let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
     let graph_draw = |id: &AssetId<GraphMaterialAsset>, failures: &mut HashSet<AssetId<Shader>>| -> Option<GraphDraw> {
         let graph = extracted.graph.get(id)?;
+        let (weather, weather_map) = (weather.as_ref()?, weather_map.as_ref()?);
         let shader = graph.shader.id();
         let ids = *materials.graph_pipelines.get(&shader)?;
         if let Some(CachedPipelineState::Err(error)) = ids
@@ -516,6 +524,9 @@ pub(crate) fn prepare_material_bind_groups(
                 (118, views[7]),
                 (120, &graph_samplers.0),
                 (122, &graph_samplers.1),
+                (123, weather.buffer.as_entire_binding()),
+                (124, &weather_map.view),
+                (125, weather_map.uniform.as_entire_binding()),
             )),
         );
         Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster, displaced: graph.displaced })

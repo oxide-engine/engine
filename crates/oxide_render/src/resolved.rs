@@ -19,6 +19,7 @@ use crate::patina::surface_cache::PatinaInternal;
 use crate::settings::{RenderInternal, RenderSettings, SceneCapture, ViewAntiAliasing};
 use crate::sky::{SkyLayer, SkyState};
 use crate::view_style::ViewStyle;
+use crate::weather::WeatherAt;
 
 /// The settings of this camera for this frame. Without the component the camera
 /// has no settings (neither its own nor global, and no sky in the level) and
@@ -72,6 +73,7 @@ pub(crate) fn resolve(
     mut cameras: Cameras,
     layer: Res<SkyLayer>,
     zones: Zones,
+    weather: WeatherAt,
     mut level: ResMut<LevelRenderSettings>,
 ) {
     let global = global(&settings);
@@ -80,8 +82,14 @@ pub(crate) fn resolve(
         level.0 = wanted;
     }
     for (camera, own, anti_aliasing, style, transform, current) in &mut cameras {
-        let layer = crate::sky::layer_for(&layer, style);
-        let wanted = crate::sky::layered(own.or(global), layer).map(|s| {
+        let mut layer = crate::sky::layer_for(&layer, style).clone();
+        // The sky of this camera: the weather of the zones where it is.
+        if let (Some(state), Some(transform)) = (layer.0, transform)
+            && !weather.is_uniform()
+        {
+            layer.0 = Some(state.with_weather(weather.resolve(transform.translation()).0));
+        }
+        let wanted = crate::sky::layered(own.or(global), &layer).map(|s| {
             let mut settings = s.into_owned();
             // The zones, where this camera is.
             if let Some(transform) = transform

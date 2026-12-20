@@ -5,6 +5,7 @@
         blend: Masked,
         shading: Lit,
         two_sided: true,
+        weather: Automatic,
         opacity_mask_threshold: 0.4,
         max_wpo_displacement: 0.5,
         displacement_magnitude: 0.1,
@@ -179,6 +180,9 @@
         id: 24,
         kind: "simple_wind",
         pos: (-360.0, 700.0),
+        props: {
+            "wind": Text("Own"),
+        },
     )],
     links: [(
         from: (

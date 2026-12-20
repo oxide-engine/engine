@@ -5,6 +5,7 @@
         blend: Opaque,
         shading: Lit,
         two_sided: false,
+        weather: Ignored,
         opacity_mask_threshold: 0.333,
         max_wpo_displacement: 0.5,
         displacement_magnitude: 0.1,

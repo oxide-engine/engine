@@ -13,6 +13,8 @@ use oxide_remote::editor::component_handles::component_edit;
 use oxide_remote::editor::{Label, ViewportLabels};
 use oxide_remote::editor::{EditorCamera, EditorGizmos, EditorState, GizmoFill, Handle, HandleId, HandleSystems, Handles, Motion};
 use oxide_render::resolved::{LevelRenderSettings, ZONE_TARGET};
+use oxide_render::weather::zones::{PRESET_FIELD, WeatherZoneTarget, ZONE_TARGET as WEATHER};
+use oxide_render::weather::{LevelWeather, WeatherAt};
 use oxide_render::zones::{Spline, Zone, ZoneRegion, ZoneSphere, Zones, path_in, region_outline};
 use serde_json::Value;
 
@@ -201,6 +203,8 @@ pub fn state_method(
     rows: Query<(Entity, Option<&Name>, &Zone), Without<EditorOnly>>,
     cameras: Query<(&Camera, &GlobalTransform, Has<EditorOnly>), With<Camera3d>>,
     level: Option<Res<LevelRenderSettings>>,
+    weather: Option<Res<LevelWeather>>,
+    weather_at: WeatherAt,
     registry: Res<AppTypeRegistry>,
 ) -> BrpResult {
     let request: StateParams = match params {
@@ -227,9 +231,25 @@ pub fn state_method(
         .collect();
     list.sort_by(|a, b| b.weight.total_cmp(&a.weight).then(a.name.cmp(&b.name)).then(a.entity.cmp(&b.entity)));
 
-    // The rendering settings: the level's and what they become here.
+    // Every value the zones change: the level's and what it becomes here.
     let mut fields = Vec::new();
     let mut catalog = Vec::new();
+    let mut compare = |target: &str, base: &dyn PartialReflect, here: &dyn PartialReflect| {
+        let show = |from: &dyn PartialReflect, path: &str| path.reflect_element(from).map(|value| format!("{value:?}")).ok();
+        let mut seen: Vec<&str> = Vec::new();
+        for (_, _, zone) in &rows {
+            for o in &zone.overrides {
+                let Some(path) = path_in(target, &o.field) else { continue };
+                if seen.contains(&path) {
+                    continue;
+                }
+                seen.push(path);
+                if let (Some(level), Some(value)) = (show(base, path), show(here, path)) {
+                    fields.push(ZoneField { field: o.field.clone(), level, value });
+                }
+            }
+        }
+    };
     if let Some(base) = level.as_deref().and_then(|level| level.0.as_ref()) {
         for field in oxide_render::zones::overridable(ZONE_TARGET, base) {
             if let Some(value) = oxide_remote::editor::component_handles::component_json(&registry, &field.value) {
@@ -238,25 +258,14 @@ pub fn state_method(
         }
         let mut here = base.clone();
         zones.resolve(ZONE_TARGET, &mut here, position);
-        let show = |settings: &oxide_render::settings::RenderSettings, path: &str| {
-            path.reflect_element(settings.as_partial_reflect()).map(|value| format!("{value:?}")).ok()
-        };
-        let mut seen: Vec<&str> = Vec::new();
-        for (_, _, zone) in &rows {
-            for o in &zone.overrides {
-                let Some(path) = path_in(ZONE_TARGET, &o.field) else { continue };
-                if seen.contains(&path) {
-                    continue;
-                }
-                seen.push(path);
-                if let (Some(level), Some(value)) = (show(base, path), show(&here, path)) {
-                    fields.push(ZoneField { field: o.field.clone(), level, value });
-                }
-            }
-        }
-        fields.sort_by(|a, b| a.field.cmp(&b.field));
+        compare(ZONE_TARGET, base, &here);
     }
-    for field in other_targets() {
+    if let Some(weather) = weather.as_deref().filter(|weather| weather.active) {
+        let (values, surface) = weather_at.resolve(position);
+        compare(WEATHER, &WeatherZoneTarget::new(&weather.values, &weather.surface), &WeatherZoneTarget::new(&values, &surface));
+    }
+    fields.sort_by(|a, b| a.field.cmp(&b.field));
+    for field in other_targets(weather.as_deref()) {
         if let Some(value) = oxide_remote::editor::component_handles::component_json(&registry, &field.value) {
             catalog.push(TargetField { field: field.field, value, options: field.options });
         }
@@ -274,6 +283,12 @@ fn zone_value(given: &Value, known: &Overridable) -> Result<ZoneValue, BrpError>
     match &known.value {
         ZoneValue::Number(_) => given.as_f64().map(|x| ZoneValue::Number(x as f32)).ok_or_else(|| wrong("a number")),
         ZoneValue::Switch(_) => given.as_bool().map(ZoneValue::Switch).ok_or_else(|| wrong("true or false")),
+        // The preset of the weather: the engine's by name or path, or a file of the project.
+        ZoneValue::Choice(_) if known.field == PRESET_FIELD => {
+            let path = given.as_str().map(crate::weather::preset_path);
+            let exists = |path: &String| oxide_weather_core::engine_preset(path).is_some() || path.ends_with(".oxweather");
+            path.filter(exists).map(ZoneValue::Choice).ok_or_else(|| wrong("a weather preset: a name (Rain) or the path of an .oxweather"))
+        }
         ZoneValue::Choice(_) => {
             let name = given.as_str().filter(|name| known.options.iter().any(|option| option == name));
             name.map(|name| ZoneValue::Choice(name.to_owned())).ok_or_else(|| wrong(&format!("one of {}", known.options.join(", "))))
@@ -292,6 +307,7 @@ pub fn override_method(
     In(params): In<Option<Value>>,
     registry: Res<AppTypeRegistry>,
     level: Option<Res<LevelRenderSettings>>,
+    weather: Option<Res<LevelWeather>>,
     mut zones: Query<&mut Zone>,
 ) -> BrpResult {
     let request: OverrideParams = oxide_remote::parse_params(params)?;
@@ -307,7 +323,7 @@ pub fn override_method(
     } else {
         let base = level.as_deref().and_then(|level| level.0.as_ref());
         let render = base.map(|base| oxide_render::zones::overridable(ZONE_TARGET, base)).unwrap_or_default();
-        let known = render.into_iter().chain(other_targets()).find(|known| known.field == request.field).ok_or_else(|| {
+        let known = render.into_iter().chain(other_targets(weather.as_deref())).find(|known| known.field == request.field).ok_or_else(|| {
             if base.is_none() && path_in(ZONE_TARGET, &request.field).is_some() {
                 oxide_remote::invalid_params("the level has no Render Settings to override")
             } else {
@@ -599,17 +615,22 @@ fn shell(gizmos: &mut Gizmos<EditorGizmos>, center: Vec3, rotation: Quat, half: 
 }
 
 
-/// Targets other than the Render Settings that zones can change: the water's
-/// wave scale (evaluated where the water is, not at the camera).
-fn other_targets() -> Vec<oxide_render::zones::Overridable> {
+/// Targets other than the Render Settings that zones can change: the weather of the
+/// Sky (a preset, or value by value) and the water's wave scale (evaluated where the
+/// water is, not at the camera).
+fn other_targets(weather: Option<&LevelWeather>) -> Vec<Overridable> {
+    let mut targets = Vec::new();
+    if let Some(weather) = weather.filter(|weather| weather.active) {
+        targets.push(Overridable {
+            field: PRESET_FIELD.to_owned(),
+            value: ZoneValue::Choice(weather.preset.clone()),
+            options: oxide_protocol::weather::engine_rows().into_iter().map(|row| row.path).collect(),
+        });
+        targets.extend(oxide_render::zones::overridable(WEATHER, &WeatherZoneTarget::new(&weather.values, &weather.surface)));
+    }
     #[cfg(feature = "water")]
-    {
-        oxide_render::zones::overridable(oxide_water::surface::ZONE_TARGET, &oxide_water::surface::WaterZoneTarget::default())
-    }
-    #[cfg(not(feature = "water"))]
-    {
-        Vec::new()
-    }
+    targets.extend(oxide_render::zones::overridable(oxide_water::surface::ZONE_TARGET, &oxide_water::surface::WaterZoneTarget::default()));
+    targets
 }
 
 #[cfg(test)]
@@ -669,6 +690,21 @@ mod tests {
         assert!(zone_value(&serde_json::json!("Windy"), &choice).is_err(), "not one of its names");
         assert_eq!(zone_value(&serde_json::json!([1.0, 2.0, 3.0]), &field(ZoneValue::Vector(Vec3::ZERO), &[])).unwrap(), ZoneValue::Vector(Vec3::new(1.0, 2.0, 3.0)));
         assert_eq!(zone_value(&serde_json::json!([0.0, 1.0, 0.0]), &field(ZoneValue::Color(Color::BLACK), &[])).unwrap(), ZoneValue::Color(Color::linear_rgba(0.0, 1.0, 0.0, 1.0)));
+    }
+
+    #[test]
+    fn a_weather_preset_is_given_by_name_or_by_path() {
+        assert!(other_targets(None).iter().all(|target| !target.field.starts_with("Weather.")), "no Sky, no weather to change");
+        let weather = LevelWeather { active: true, preset: "engine://weather/clear".into(), ..default() };
+        let targets = other_targets(Some(&weather));
+        assert!(targets.iter().any(|target| target.field == "Weather.rain" && target.value == ZoneValue::Number(0.0)));
+        assert!(targets.iter().any(|target| target.field == "Weather.snow_cover"));
+        let preset = targets.iter().find(|target| target.field == PRESET_FIELD).unwrap();
+        assert_eq!(preset.options.len(), 13);
+        for (given, path) in [("Light Rain", "engine://weather/light_rain"), ("engine://weather/snow", "engine://weather/snow"), ("weather/monsoon.oxweather", "weather/monsoon.oxweather")] {
+            assert_eq!(zone_value(&serde_json::json!(given), preset).unwrap(), ZoneValue::Choice(path.into()));
+        }
+        assert!(zone_value(&serde_json::json!("hail"), preset).is_err());
     }
 
     #[test]

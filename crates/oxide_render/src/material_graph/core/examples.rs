@@ -2,7 +2,7 @@
 //! code: the files are regenerated with `oxide material examples <folder>` and a
 //! test checks that those in the repository are up to date and compile.
 
-use super::graph::{BlendMode, Comment, MaterialGraph, NodeId};
+use super::graph::{BlendMode, Comment, MaterialGraph, NodeId, WeatherResponse};
 use super::instance::MaterialInstance;
 use super::nodes;
 use super::types::{RampStop, Value};
@@ -121,6 +121,8 @@ pub fn stone() -> MaterialGraph {
 pub fn lava() -> MaterialGraph {
     let mut b = Builder::material();
     let out = b.out();
+    // Molten rock does not get wet, and snow does not lie on it.
+    b.graph.settings.weather = WeatherResponse::Ignored;
     let speed = b.scalar("Flow Speed", "Flow", 0.12, 1.0, -1560.0, 120.0);
     let scale = b.scalar("Scale", "Flow", 1.3, 6.0, -1020.0, 200.0);
     let position = b.node("world_position", -1300.0, -80.0);

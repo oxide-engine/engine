@@ -69,6 +69,9 @@ pub mod shader_complexity;
 pub mod sky;
 #[cfg(feature = "bevy")]
 pub mod weather;
+/// The weather for the shaders, shared by its passes and the material graph.
+#[path = "weather/shader.rs"]
+pub mod weather_shader;
 #[cfg(feature = "bevy")]
 pub mod vfx;
 #[cfg(feature = "bevy")]

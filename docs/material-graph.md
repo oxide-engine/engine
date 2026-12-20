@@ -304,7 +304,19 @@ Panner, Rotator and Flipbook read this time when their Time input is not connect
 | Blend Normals | `blend_normals` | a, b | normal | Combines two tangent-space normals (detail over base). |
 | Normal Strength | `normal_strength` | normal, strength | normal | Makes a tangent-space normal flatter or stronger. |
 | Normal From Height | `normal_from_height` | height, strength | normal | A tangent-space normal from a height value (from noise or a texture). Strength is the height of the bumps in meters: start small (0.05). |
-| Simple Wind | `simple_wind` | position, direction, strength, speed, frequency, mask, time | offset | A swaying offset for World Position Offset: grass and leaves. |
+| Simple Wind | `simple_wind` | position, direction, strength, speed, frequency, mask, time | offset | A swaying offset for World Position Offset: grass and leaves. *Wind*: its own, or the Weather's (direction and force). |
+
+### Weather
+
+The weather of the Sky, for materials that answer it themselves ([weather.md](weather.md)).
+
+| Node | `kind` | Inputs | Outputs | |
+|---|---|---|---|---|
+| Weather | `weather` |  | rain, snow, dust, wetness, puddles, snow_cover, dust_cover, open_sky | The weather of this moment, 0..1. Open Sky is 1 outdoors and 0 under a roof. |
+| Wind | `wind` |  | direction, velocity, speed, gust | The wind of the weather: direction, speed in metres per second, and the gust (1 is the steady wind). |
+| Wet Surface | `wet_surface` | base_color, roughness, metallic, normal, height, porosity, amount | base_color, roughness, normal | What the rain does to a surface. Height (0 in the joints, 1 on the stones) says where the water gathers. |
+| Snow Surface | `snow_surface` | base_color, roughness, metallic, normal, amount | base_color, roughness, metallic, normal, coverage | Snow on what faces up, as it builds up. |
+| Dust Surface | `dust_surface` | base_color, roughness, normal, amount | base_color, roughness | The film of sand and dust a dust storm leaves. |
 
 ### Logic
 
@@ -346,7 +358,7 @@ Panner, Rotator and Flipbook read this time when their Time input is not connect
 | World Position Offset | Vector 3 | 0 | in the vertex shader, in meters |
 | Displacement | Float | none | a height 0..1 (clamped): the vertices move along their normal, see "Displacement" |
 
-Settings (in the Details panel with no node selected, or on Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Mask Threshold, Max WPO Displacement when World Position Offset is connected, and Displacement Magnitude, Displacement Center and Tessellation Edge when Displacement is connected. With Unlit you see Emissive (plus Base Color, if connected).
+Settings (in the Details panel with no node selected, or on Material Output): Blend Mode, Shading (Lit / Unlit), Two Sided, Weather (opaque and masked: Automatic, None = always dry and clean, Custom = the Weather nodes do it; [weather.md](weather.md)), Mask Threshold, Max WPO Displacement when World Position Offset is connected, and Displacement Magnitude, Displacement Center and Tessellation Edge when Displacement is connected. With Unlit you see Emissive (plus Base Color, if connected).
 
 **Max WPO Displacement** (`max_wpo_displacement`, meters, 0.5 by default) is how far the displacement can move a vertex from its position. Facet widens the cluster bounds by that amount in culling. With a value that is too low, displaced parts outside the bounds vanish at the screen edges or behind an occluder. With a value that is too high, clusters that are not needed get drawn.
 
@@ -428,7 +440,7 @@ C and F keep their own use (comment, frame); Node Preview moved from P to Shift+
 
 **Opaque and Masked** materials, **even with World Position Offset or Displacement**, are drawn in Facet: the primitive stays virtualized geometry and takes the graph material, like a `StandardMaterial`.
 
-- **Shader**: every compatible graph has a second module, for Facet's material pass (`crates/oxide_render/src/facet/graph.rs`, also cached by hash). It is `facet.wesl` plus the graph functions and a fragment, `graph_fragment`, which fills `OxIn` from the attributes rebuilt from the visibility buffer and writes the G-buffer as the standard pass does. There is one pipeline per shader (with the four variants of normal and motion vector). The parameter uniform, textures and samplers are one bind group per material in group 1, at the same bindings (110–122). Changing a value only rewrites the uniform.
+- **Shader**: every compatible graph has a second module, for Facet's material pass (`crates/oxide_render/src/facet/graph.rs`, also cached by hash). It is `facet.wesl` plus the graph functions and a fragment, `graph_fragment`, which fills `OxIn` from the attributes rebuilt from the visibility buffer and writes the G-buffer as the standard pass does. There is one pipeline per shader (with the four variants of normal and motion vector). The parameter uniform, textures and samplers are one bind group per material in group 1, at the same bindings (110–125, the last three for the weather). Changing a value only rewrites the uniform.
 - **Derivatives**: nodes that sample textures (mip) and those with `dpdx`/`dpdy` (Normal From Height, Parallax, the tangent basis) use the derivatives of the 2×2 pixel quad. In the visibility buffer, the four pixels can belong to different triangles, or to none. The quad evaluates the graph once for each triangle of that material it contains. All four pixels rebuild that triangle at their own point (outside the triangle, on its plane), and each keeps the result of its own. This is what the raster does with helper pixels, at the same cost: a quad touched by three triangles is shaded three times.
 - **What the graph sees**:
   - UV 0, also as UV 1 (Facet stores only one set);

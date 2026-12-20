@@ -1324,3 +1324,90 @@ fn glass_material_uses_ior_and_transmission() {
     assert!(compiled.wesl.contains("pbr_input.material.specular_transmission"));
     naga_check(&compiled.validation_wgsl());
 }
+
+// ----- weather ---------------------------------------------------------------
+
+/// Base Color, Roughness and Normal through Wet Surface, then Snow Surface.
+fn wet_and_snowy() -> MaterialGraph {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let wet = graph.add_node("wet_surface", [-400.0, 0.0]);
+    let snow = graph.add_node("snow_surface", [-200.0, 0.0]);
+    for pin in ["base_color", "roughness", "normal"] {
+        graph.link(wet, pin, snow, pin);
+        graph.link(snow, pin, out, pin);
+    }
+    graph
+}
+
+#[test]
+fn the_weather_setting_reaches_both_g_buffers() {
+    let mut graph = MaterialGraph::new_material();
+    let automatic = compile_ok(&graph);
+    assert!(!automatic.wesl.contains("0x08000000u") && !automatic.wesl.contains("//<weather flag>"));
+    assert!(crate::facet::graph::module(&automatic).contains("const OXMAT_FACET_WEATHER: u32 = 0u;"));
+    for weather in [WeatherResponse::Ignored, WeatherResponse::Custom] {
+        graph.settings.weather = weather;
+        let compiled = compile_ok(&graph);
+        assert!(compiled.wesl.contains("out.deferred.a |= 0x08000000u;"), "{weather:?}");
+        assert!(crate::facet::graph::module(&compiled).contains("const OXMAT_FACET_WEATHER: u32 = 8u;"));
+        assert_ne!(compiled.hash, automatic.hash);
+        assert_eq!(MaterialGraph::from_ron(&graph.to_ron()).unwrap().settings.weather, weather);
+    }
+    // An old style file, without the field, is Automatic.
+    assert_eq!(MaterialSettings::default().weather, WeatherResponse::Automatic);
+}
+
+#[test]
+fn weather_nodes_share_the_code_of_the_surface_pass() {
+    let mut graph = wet_and_snowy();
+    graph.settings.weather = WeatherResponse::Custom;
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_weather && compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+    assert!(compiled.body.contains("@group(OXMAT_GROUP) @binding(123) var<uniform> oxw_data"));
+    assert!(compiled.body.contains("fn oxw_rained") && compiled.body.contains("fn oxw_snowed"));
+    naga_check(&compiled.validation_wgsl());
+    assert!(!compile_ok(&MaterialGraph::new_material()).uses_weather, "the others do not pay for it");
+    // With a height and a porosity given.
+    let wet = graph.nodes.iter().find(|n| n.kind == "wet_surface").unwrap().id;
+    let bricks = graph.add_node("brick_texture", [-600.0, 0.0]);
+    graph.link(bricks, "value", wet, "height");
+    naga_check(&compile_ok(&graph).validation_wgsl());
+}
+
+#[test]
+fn weather_nodes_under_automatic_weather_are_a_warning() {
+    let graph = wet_and_snowy();
+    let compiled = compile_ok(&graph);
+    assert_eq!(compiled.warnings.len(), 1, "{:?}", compiled.warnings);
+    assert!(compiled.warnings[0].message.contains("Set Weather to Custom"));
+}
+
+#[test]
+fn simple_wind_can_follow_the_weather() {
+    let mut graph = MaterialGraph::new_material();
+    let out = output_id(&graph);
+    let wind = graph.add_node("simple_wind", [0.0, 0.0]);
+    graph.link(wind, "offset", out, "world_position_offset");
+    assert!(!compile_ok(&graph).uses_weather);
+    graph.set_prop(wind, "wind", Value::Text("Weather".to_owned()));
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_weather && compiled.body.contains("oxw_wind_strength()"));
+    naga_check(&compiled.validation_wgsl());
+}
+
+/// Two layers of the terrain with Weather nodes: the shared code is there once.
+#[test]
+fn layers_with_weather_nodes_share_one_dry_weather() {
+    let graph = wet_and_snowy();
+    let compiled = compile(&graph, &NoFunctions, &CompileOptions::default()).expect("compiles");
+    let mut module = super::codegen::layer_types().to_owned();
+    module.push_str("@group(3) @binding(1) var shared_texture: texture_2d<f32>;\n@group(3) @binding(0) var<uniform> all: array<OxParams, 2>;\n");
+    module.push_str(&super::codegen::layer_weather("shared_texture"));
+    for layer in 0..2 {
+        module.push_str(&compiled.layer_wgsl(&format!("l{layer}_"), &format!("all[{layer}]"), &[]));
+    }
+    module.push_str("@fragment fn main() -> @location(0) vec4<f32> {\n    var in: OxIn;\n    return vec4<f32>(l0_oxmat_surface(in).base_color + l1_oxmat_surface(in).base_color, 1.0);\n}\n");
+    assert_eq!(module.matches("fn oxw_rained").count(), 1);
+    naga_check(&module);
+}

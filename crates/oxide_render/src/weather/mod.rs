@@ -10,19 +10,26 @@
 //! 3. the values pinned by gameplay ([`WeatherControl::pins`]).
 //!
 //! The editor's *Preview Weather* ([`WeatherPreview`]) replaces all of it with one
-//! preset without touching the level. Zones come on top per camera (a later phase).
+//! preset without touching the level. Zones come on top, at each place ([`zones`]): what
+//! is drawn and heard around the camera reads [`ViewWeather`], not the level's weather.
 //!
 //! The level's time is the clock of the materials ([`MaterialClock`]): in the editor
 //! it runs outside Play too, so rain falls and the wind blows in the viewport as in the
 //! game. Gusts, lightning and the forecast are functions of it and of the Sky's seed.
 
+pub mod cover;
 pub mod depth_map;
 pub mod effects;
+pub mod far_rain;
 pub mod gpu;
 pub mod lightning;
+pub mod overcast;
 pub mod surface;
+pub mod zones;
 
+pub use cover::WeatherCover;
 pub use gpu::WaterWetness;
+pub use zones::{ViewWeather, WeatherAt};
 
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::camera::Camera3d;
@@ -116,6 +123,8 @@ pub struct LevelWeather {
     pub wind_now: [f32; 2],
     /// The level's time in seconds (the materials' clock).
     pub time: f64,
+    /// The Sky's seed: gusts and lightning are functions of it and of the time.
+    pub seed: u64,
     /// How much direct sun reaches the ground (sun height × clear sky), 0–1.
     pub sun: f32,
     /// The season and the air temperature (°C), a value for gameplay.
@@ -187,7 +196,7 @@ pub struct RecentStrikes(pub Vec<LightningStrike>);
 
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum WeatherSystems {
-    /// [`LevelWeather`] is written.
+    /// [`LevelWeather`] and [`ViewWeather`] are written.
     Resolve,
 }
 
@@ -204,7 +213,6 @@ struct Resolver {
     climates: HashMap<String, Handle<ClimateAsset>>,
     raining: bool,
     snowing: bool,
-    last_time: Option<f64>,
 }
 
 pub struct WeatherPlugin;
@@ -216,6 +224,8 @@ impl Plugin for WeatherPlugin {
             .register_asset_loader(WeatherPresetLoader)
             .register_asset_loader(ClimateLoader)
             .init_resource::<LevelWeather>()
+            .init_resource::<ViewWeather>()
+            .init_resource::<zones::ZoneWeathers>()
             .init_resource::<WeatherControl>()
             .init_resource::<WeatherPreview>()
             .init_resource::<WeatherViewer>()
@@ -223,12 +233,27 @@ impl Plugin for WeatherPlugin {
             .add_message::<WeatherChanged>()
             .add_message::<PrecipitationChanged>()
             .add_message::<LightningStrike>()
-            .add_systems(PostUpdate, (find_viewer, resolve_level_weather, clear_strike_requests).chain().in_set(WeatherSystems::Resolve));
+            .add_systems(
+                PostUpdate,
+                (
+                    find_viewer,
+                    resolve_level_weather,
+                    zones::resolve_zone_weathers,
+                    zones::resolve_view_weather,
+                    strike_lightning,
+                    clear_strike_requests,
+                )
+                    .chain()
+                    .in_set(WeatherSystems::Resolve),
+            );
         depth_map::build(app);
         gpu::build(app);
         effects::build(app);
         surface::build(app);
         lightning::build(app);
+        cover::build(app);
+        overcast::build(app);
+        far_rain::build(app);
     }
 }
 
@@ -284,15 +309,12 @@ fn resolve_level_weather(
     game: Res<Time<Virtual>>,
     control: Res<WeatherControl>,
     preview: Res<WeatherPreview>,
-    viewer: Res<WeatherViewer>,
     assets: Res<AssetServer>,
     preset_files: Res<Assets<WeatherPresetAsset>>,
     climate_files: Res<Assets<ClimateAsset>>,
     mut weather: ResMut<LevelWeather>,
-    mut recent: ResMut<RecentStrikes>,
     mut changed: MessageWriter<WeatherChanged>,
     mut precipitation: MessageWriter<PrecipitationChanged>,
-    mut strikes_out: MessageWriter<LightningStrike>,
     mut resolver: Local<Resolver>,
 ) {
     let time = clock.elapsed.as_secs_f64();
@@ -378,11 +400,44 @@ fn resolve_level_weather(
         resolver.snowing = snowing;
     }
 
+    let preset_name = preset.map(|p| p.name).unwrap_or_else(|| weather.preset_name.clone());
+    *weather = LevelWeather {
+        active: true,
+        preset: path,
+        preset_name,
+        transition: progress,
+        values,
+        surface,
+        gust: gust_factor,
+        wind_now,
+        time,
+        seed,
+        sun,
+        season,
+        temperature,
+        pinned_by_sky: pinned(&sky_pins),
+        pinned_by_gameplay: pinned(&control.pins),
+    };
+}
+
+/// Lightning where the camera is: the schedule of its weather and what gameplay asked for.
+fn strike_lightning(
+    weather: Res<ViewWeather>,
+    control: Res<WeatherControl>,
+    viewer: Res<WeatherViewer>,
+    mut recent: ResMut<RecentStrikes>,
+    mut strikes_out: MessageWriter<LightningStrike>,
+    mut last_time: Local<Option<f64>>,
+) {
     // Lightning: the schedule between the last frame and this one, and gameplay's.
-    let from = resolver.last_time.unwrap_or(time);
-    resolver.last_time = Some(time);
+    let (time, seed) = (weather.time, weather.seed);
+    let from = last_time.unwrap_or(time);
+    *last_time = weather.active.then_some(time);
+    if !weather.active {
+        return;
+    }
     let ground = viewer.position.with_z(0.0);
-    let mut fresh: Vec<LightningStrike> = strikes_between(from, time, seed, values.thunder)
+    let mut fresh: Vec<LightningStrike> = strikes_between(from, time, seed, weather.values.thunder)
         .into_iter()
         .map(|s: ScheduledStrike| LightningStrike {
             position: ground + Vec3::new(s.offset[0], s.offset[1], 0.0),
@@ -406,24 +461,6 @@ fn resolve_level_weather(
     }
     recent.0.retain(|s| time - s.time < 30.0 && s.time <= time);
     recent.0.extend(fresh);
-
-    let preset_name = preset.map(|p| p.name).unwrap_or_else(|| weather.preset_name.clone());
-    *weather = LevelWeather {
-        active: true,
-        preset: path,
-        preset_name,
-        transition: progress,
-        values,
-        surface,
-        gust: gust_factor,
-        wind_now,
-        time,
-        sun,
-        season,
-        temperature,
-        pinned_by_sky: pinned(&sky_pins),
-        pinned_by_gameplay: pinned(&control.pins),
-    };
 }
 
 /// Clears what gameplay asked for once per frame (the strikes are one-shot).

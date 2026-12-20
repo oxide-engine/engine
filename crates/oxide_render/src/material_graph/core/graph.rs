@@ -78,6 +78,35 @@ impl ShadingModel {
     }
 }
 
+/// What the weather does to the surfaces of the material.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WeatherResponse {
+    /// The rain wets it and the snow covers it, as any other surface.
+    #[default]
+    Automatic,
+    /// Dry and clean whatever the weather: a screen, a hologram, lava.
+    Ignored,
+    /// The graph does it, with the Weather nodes.
+    Custom,
+}
+
+impl WeatherResponse {
+    pub const ALL: [WeatherResponse; 3] = [Self::Automatic, Self::Ignored, Self::Custom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::Ignored => "None",
+            Self::Custom => "Custom",
+        }
+    }
+
+    /// The surface pass of the weather leaves the material alone.
+    pub fn handled(self) -> bool {
+        self != Self::Automatic
+    }
+}
+
 /// The material settings (the properties of the Material Output node).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -85,6 +114,8 @@ pub struct MaterialSettings {
     pub blend: BlendMode,
     pub shading: ShadingModel,
     pub two_sided: bool,
+    /// Rain, snow and dust on the surface (opaque and masked materials).
+    pub weather: WeatherResponse,
     /// Opacity Mask threshold (`Masked` only).
     pub opacity_mask_threshold: f32,
     /// By how much, in metres, the World Position Offset can move the vertices:
@@ -121,6 +152,7 @@ impl Default for MaterialSettings {
             blend: BlendMode::Opaque,
             shading: ShadingModel::Lit,
             two_sided: false,
+            weather: WeatherResponse::Automatic,
             opacity_mask_threshold: 0.333,
             max_wpo_displacement: 0.5,
             displacement_magnitude: 0.1,

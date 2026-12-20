@@ -34,7 +34,18 @@ pub fn collect(names: impl IntoIterator<Item = &'static str>) -> String {
     out
 }
 
+/// The weather (`crate::weather_shader`) in a material: the bindings are the ones
+/// `material_graph::runtime` and `facet::material` fill.
+const WEATHER: &str = concat!(
+    include_str!("../../weather/types.wgsl"),
+    "\n@group(OXMAT_GROUP) @binding(123) var<uniform> oxw_data: OxwData;\n",
+    "@group(OXMAT_GROUP) @binding(124) var oxw_map_depth: texture_2d<f32>;\n",
+    "@group(OXMAT_GROUP) @binding(125) var<uniform> oxw_map: OxwMap;\n\n",
+    include_str!("../../weather/functions.wgsl"),
+);
+
 pub const HELPERS: &[Helper] = &[
+    Helper { name: "weather", deps: &[], source: WEATHER },
     Helper {
         name: "mat3",
         deps: &[],

@@ -14,7 +14,7 @@ use gpui::{App, Entity};
 use oxide_protocol::editor_control::methods;
 use oxide_render::material_graph::core::codegen::Severity;
 use oxide_render::material_graph::core::nodes::{self, PinDefault, PinKind};
-use oxide_render::material_graph::core::{BlendMode, NodeId, PinRef, RampStop, ShadingModel, Value as GraphValue};
+use oxide_render::material_graph::core::{BlendMode, NodeId, PinRef, RampStop, ShadingModel, Value as GraphValue, WeatherResponse};
 use serde_json::{Value, json};
 
 /// `Some` if the method belongs to this module.
@@ -219,6 +219,7 @@ fn graph_json(editor: &MaterialEditor) -> Value {
             "blend": settings.blend.label(),
             "shading": settings.shading.label(),
             "two_sided": settings.two_sided,
+            "weather": settings.weather.label(),
             "mask_threshold": settings.opacity_mask_threshold,
             "max_wpo_displacement": settings.max_wpo_displacement,
             "displacement_magnitude": settings.displacement_magnitude,
@@ -509,6 +510,10 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                 Some(name) => Some(ShadingModel::ALL.into_iter().find(|model| model.label().eq_ignore_ascii_case(name)).with_context(|| format!("unknown shading model '{name}'"))?),
                 None => None,
             };
+            let weather = match params.get("weather").and_then(Value::as_str) {
+                Some(name) => Some(WeatherResponse::ALL.into_iter().find(|w| w.label().eq_ignore_ascii_case(name)).with_context(|| format!("unknown weather '{name}': automatic, none or custom"))?),
+                None => None,
+            };
             let two_sided = params.get("two_sided").and_then(Value::as_bool);
             let threshold = params.get("mask_threshold").and_then(Value::as_f64);
             let max_wpo = params.get("max_wpo_displacement").and_then(Value::as_f64);
@@ -522,6 +527,9 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Value> {
                     }
                     if let Some(shading) = shading {
                         graph.settings.shading = shading;
+                    }
+                    if let Some(weather) = weather {
+                        graph.settings.weather = weather;
                     }
                     if let Some(two_sided) = two_sided {
                         graph.settings.two_sided = two_sided;

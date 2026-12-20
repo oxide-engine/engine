@@ -14,7 +14,7 @@
 //! The validation ([`validate`]) uses the same emitter on all the nodes,
 //! even those not connected to the output, and collects the errors per node.
 
-use super::graph::{BlendMode, GraphKind, MaterialGraph, MaterialSettings, Node, NodeId, PinRef, ShadingModel, fnv1a};
+use super::graph::{BlendMode, GraphKind, MaterialGraph, MaterialSettings, Node, NodeId, PinRef, ShadingModel, WeatherResponse, fnv1a};
 use super::nodes::{self, NodeDef, PinDef, PinDefault, PinKind};
 use super::types::{PinType, Value, convert_expr};
 use super::wgsl_lib;
@@ -176,6 +176,8 @@ pub struct Compiled {
     pub uses_normal: bool,
     /// Transmission is connected or non-zero (enables glass/lens refraction).
     pub uses_transmission: bool,
+    /// The graph reads the weather (its nodes of the Weather category).
+    pub uses_weather: bool,
     /// Hash of the WESL: two graphs with the same hash use the same pipeline.
     pub hash: u64,
     pub warnings: Vec<Diagnostic>,
@@ -217,8 +219,11 @@ impl Compiled {
     /// variables `textures` (one per slot). [`layer_types`] must be included once.
     pub fn layer_wgsl(&self, prefix: &str, params: &str, textures: &[String]) -> String {
         let body = self.body.strip_prefix(BODY_HEADER).unwrap_or(&self.body);
+        // The weather is the same for every layer: [`layer_weather`] has it once.
+        let weather = wgsl_lib::find("weather").map_or("", |helper| helper.source.trim_matches('\n'));
+        let body = if self.uses_weather { body.replacen(weather, "", 1) } else { body.to_owned() };
         let mut out = String::with_capacity(body.len() + body.len() / 8);
-        let mut rest = body;
+        let mut rest = body.as_str();
         while let Some(at) = rest.find("oxmat") {
             let boundary = !rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
             out.push_str(&rest[..at]);
@@ -245,6 +250,18 @@ impl Compiled {
 /// The types used by [`Compiled::layer_wgsl`], without the bindings.
 pub fn layer_types() -> &'static str {
     BODY_HEADER.split("@group").next().unwrap_or_default()
+}
+
+/// The weather for layers with Weather nodes, to include once next to
+/// [`layer_types`]: always dry and calm, because what mixes the layers (the terrain)
+/// takes the weather as a whole from the surface pass. `texture` is any 2D texture
+/// of the module (the code names one, and never reads it).
+pub fn layer_weather(texture: &str) -> String {
+    format!(
+        "{}\nvar<private> oxw_data: OxwData;\nvar<private> oxw_map: OxwMap;\n\n{}\n",
+        crate::weather_shader::TYPES,
+        crate::weather_shader::FUNCTIONS.replace("oxw_map_depth", texture)
+    )
 }
 
 /// The result of the validation: the problems and the type of the output pins.
@@ -1235,6 +1252,18 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         height_lines.append(&mut em.lines);
     }
 
+    if settings.weather == WeatherResponse::Automatic
+        && options.previews.is_empty()
+        && let Some(node) = graph.nodes.iter().find(|n| nodes::changes_with_weather(&n.kind) && graph.links.iter().any(|l| l.from.node == n.id))
+    {
+        shared.push(Diagnostic {
+            node: Some(node.id),
+            pin: None,
+            severity: Severity::Warning,
+            message: "The material's Weather is Automatic: rain and snow are applied again on top of this node. Set Weather to Custom".to_owned(),
+        });
+    }
+
     if failed || shared.diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(shared.diagnostics);
     }
@@ -1307,6 +1336,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     }
     body.push_str(&format!("    return {wpo_expr};\n}}\n"));
 
+    let uses_weather = shared.helpers.contains("weather");
     let wesl = super::wesl::module(&body, &settings, uses_wpo);
     let hash = fnv1a(wesl.as_bytes());
     Ok(Compiled {
@@ -1321,6 +1351,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         uses_displacement,
         uses_normal,
         uses_transmission,
+        uses_weather,
         hash,
         warnings: shared.diagnostics,
         pin_types,

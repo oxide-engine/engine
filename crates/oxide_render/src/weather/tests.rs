@@ -9,6 +9,7 @@ use crate::sky::{SkySurface, SurfaceMode};
 fn systems_have_compatible_access() {
     IntoSystem::into_system(find_viewer).initialize(&mut World::new());
     IntoSystem::into_system(resolve_level_weather).initialize(&mut World::new());
+    IntoSystem::into_system(strike_lightning).initialize(&mut World::new());
     IntoSystem::into_system(clear_strike_requests).initialize(&mut World::new());
 }
 
@@ -19,6 +20,8 @@ fn app() -> App {
         .init_asset::<WeatherPresetAsset>()
         .init_asset::<ClimateAsset>()
         .init_resource::<LevelWeather>()
+        .init_resource::<ViewWeather>()
+        .init_resource::<zones::ZoneWeathers>()
         .init_resource::<WeatherControl>()
         .init_resource::<WeatherPreview>()
         .init_resource::<WeatherViewer>()
@@ -26,7 +29,7 @@ fn app() -> App {
         .add_message::<WeatherChanged>()
         .add_message::<PrecipitationChanged>()
         .add_message::<LightningStrike>()
-        .add_systems(Update, (resolve_level_weather, clear_strike_requests).chain());
+        .add_systems(Update, (resolve_level_weather, zones::resolve_zone_weathers, zones::resolve_view_weather, strike_lightning, clear_strike_requests).chain());
     app
 }
 

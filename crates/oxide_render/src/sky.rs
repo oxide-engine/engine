@@ -238,6 +238,8 @@ pub struct WeatherSounds {
     pub rain_under_cover: String,
     pub wind: String,
     pub strong_wind: String,
+    /// The blasts over the steady wind, as it gusts.
+    pub gusts: String,
     pub blizzard: String,
     pub dust: String,
     pub thunder_near: String,
@@ -287,6 +289,17 @@ pub struct SkyState {
 impl From<WeatherValues> for SkyState {
     fn from(weather: WeatherValues) -> Self {
         Self { weather, wind_now: weather.wind, exposure_ev100: None }
+    }
+}
+
+impl SkyState {
+    /// The sky seen from a place with its own weather: its clouds and fog, and the
+    /// exposure its clouds ask for. The clouds keep moving with the wind of the level.
+    pub fn with_weather(self, weather: WeatherValues) -> Self {
+        let clouds = |values: &WeatherValues| values.cloud_coverage.clamp(0.0, 1.0);
+        // As in `daylight_ev100`: full clouds open the exposure by one stop.
+        let exposure_ev100 = self.exposure_ev100.map(|ev| ev + clouds(&self.weather) - clouds(&weather));
+        Self { weather, exposure_ev100, ..self }
     }
 }
 

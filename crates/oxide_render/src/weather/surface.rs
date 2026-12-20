@@ -12,7 +12,7 @@
 //! texture of the view, then drawn back with the weather on top. Nothing runs while
 //! the surfaces are dry and clean (a level without rain renders the same).
 
-use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::asset::uuid_handle;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::deferred::DEFERRED_PREPASS_FORMAT;
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
@@ -31,6 +31,9 @@ use super::gpu::WeatherDataGpu;
 use crate::settings::{RenderInternal, ResolvedRenderSettings};
 use crate::view_style::ViewStyle;
 
+/// `surface.wesl` with the shared functions of the weather in it.
+const SHADER: Handle<Shader> = uuid_handle!("5f1c9a37-60d2-4b0e-9d57-3c8f2b7de411");
+
 /// A view whose surfaces take the weather.
 #[derive(Component, Clone, Copy)]
 struct WeatherSurfaces;
@@ -48,7 +51,10 @@ struct SurfacePipelines {
 }
 
 pub(crate) fn build(app: &mut App) {
-    embedded_asset!(app, "surface.wesl");
+    if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
+        let source = crate::weather_shader::with_weather(include_str!("surface.wesl"));
+        let _ = shaders.insert(&SHADER, Shader::from_wesl(source, "oxide_render/weather/surface.wesl"));
+    }
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .add_systems(RenderStartup, init_pipelines)
@@ -83,7 +89,6 @@ fn extract_views(
 fn init_pipelines(
     mut commands: Commands,
     pipeline_cache: Res<PipelineCache>,
-    asset_server: Res<AssetServer>,
     fullscreen: Res<FullscreenShader>,
     device: Res<RenderDevice>,
 ) {
@@ -101,14 +106,13 @@ fn init_pipelines(
             ),
         ),
     );
-    let shader = load_embedded_asset!(asset_server.as_ref(), "surface.wesl");
     let pipeline = |entry: &'static str| {
         pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
             label: Some(format!("weather_surface_{entry}").into()),
             layout: vec![layout.clone()],
             vertex: fullscreen.to_vertex_state(),
             fragment: Some(FragmentState {
-                shader: shader.clone(),
+                shader: SHADER,
                 entry_point: Some(entry.into()),
                 targets: vec![Some(ColorTargetState { format: DEFERRED_PREPASS_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
                 ..default()

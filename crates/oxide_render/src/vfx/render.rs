@@ -129,7 +129,7 @@ fn extract_emitters(
     surfaces: Extract<Res<MeshSurfaces>>,
     time: Extract<Res<Time<Real>>>,
     ambient: Extract<Option<Res<GlobalAmbientLight>>>,
-    weather: Extract<Option<Res<crate::weather::LevelWeather>>>,
+    weather: Extract<Option<Res<crate::weather::ViewWeather>>>,
     mut extracted: ResMut<ExtractedEmitters>,
 ) {
     extracted.emitters.clear();

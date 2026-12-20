@@ -1,6 +1,6 @@
 //! {{title}}: made from the Showcase template of OxideEngine.
 //!
-//! Levels that show what the renderer and the water do, kept up to date
+//! Levels that show what the renderer, the water and the weather do, kept up to date
 //! with the engine:
 //!
 //! - `Content/levels/patina.scn.ron` (the start level): global illumination
@@ -17,6 +17,10 @@
 //! - `Content/levels/river.scn.ron`: Surface and Flow together. A river that
 //!   ends in a simulated Flow Domain with a weir and a boulder, baked and set
 //!   to Baked + local (Window > Water shows the costs).
+//! - `Content/levels/weather.scn.ron`: the weather on a courtyard. Rain that a
+//!   porch and a house keep out, cobblestones where the water gathers in the
+//!   joints, and two zones, a storm and a snowfield. During Play the number
+//!   keys change the weather ([`weather_keys`]).
 //!
 //! Open a level in the editor and look at it with the Visualize menu of the
 //! viewport (Patina Overview, Facet Clusters, …). During Play the camera
@@ -30,12 +34,14 @@ use oxide_runtime::gameplay::prelude::*;
 
 mod boat;
 mod fly_camera;
+mod weather_keys;
 
 fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("{{title}}"))
         .add_plugins(fly_camera::plugin)
         .add_plugins(boat::plugin)
+        .add_plugins(weather_keys::plugin)
         // No main menu: the game starts playing right away.
         .insert_resource(GameMode { start_in_menu: false, ..default() })
         .run();

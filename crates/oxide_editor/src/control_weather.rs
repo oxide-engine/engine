@@ -231,7 +231,8 @@ fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::WEATHER_STATE => {
             let client = client(cx)?;
-            Ok(ask(move || client.call(protocol::methods::STATE, None)))
+            let at = params.get("position").map(|position| json!({ "position": position }));
+            Ok(ask(move || client.call(protocol::methods::STATE, at)))
         }
         methods::WEATHER_SET => {
             let client = client(cx)?;
