@@ -223,6 +223,16 @@ fn wind_time() -> f32 {
     return instances[0].world_from_local[0].x;
 }
 
+/// How far the swaying has gone, this frame and the previous one: the pace follows
+/// the wind, summed on the CPU (`advance_phase` in `bulk.rs`).
+fn wind_phase() -> f32 {
+    return instances[0].world_from_local[0].z;
+}
+
+fn wind_prev_phase() -> f32 {
+    return instances[0].world_from_local[0].w;
+}
+
 fn wind_prev_time() -> f32 {
     return instances[0].world_from_local[0].y;
 }
@@ -264,8 +274,9 @@ fn bayer4(pixel: vec2<u32>) -> f32 {
 
 /// A point of the mesh in the world (Z up), bent by the weather wind when the
 /// instance asks for it. What is higher bends more; gusts travel along the wind
-/// direction so nearby plants sway out of phase.
-fn place_with(instance: Instance, local: vec3<f32>, time: f32, weather_wind: vec4<f32>) -> vec3<f32> {
+/// direction so nearby plants sway out of phase. `sway` is the phase of the
+/// swaying (`wind_phase`), not the time.
+fn place_with(instance: Instance, local: vec3<f32>, sway: f32, weather_wind: vec4<f32>) -> vec3<f32> {
     var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
     let wind = f32(instance.flags & 0x0fffu) / 64.0;
     if wind == 0.0 {
@@ -291,21 +302,20 @@ fn place_with(instance: Instance, local: vec3<f32>, time: f32, weather_wind: vec
     let across = dot(origin.xy, vec2(-dir.y, dir.x));
     let phase = along * 0.14 + across * 0.07;
     let strength = sqrt(speed * 0.35) * (0.7 + 0.3 * clamp(gust_level, 0.0, 2.5));
-    let freq = 1.0 + min(speed * 0.06, 1.2);
-    let gust_wave = 0.65 + 0.35 * sin(time * 0.8 * freq - phase);
-    let primary = sin(time * 2.0 * freq - along * 0.35 + across * 0.21);
-    let flutter = 0.35 * sin(time * 4.8 * freq + phase * 3.1 + dot(local, vec3(1.7, 0.9, 1.3)));
+    let gust_wave = 0.65 + 0.35 * sin(sway * 0.8 - phase);
+    let primary = sin(sway * 2.0 + dot(origin.xy, vec2(0.31, -0.23)));
+    let flutter = 0.35 * sin(sway * 4.8 + phase * 3.1 + dot(local, vec3(1.7, 0.9, 1.3)));
     let raw_bend = wind * 0.11 * strength * height * height / (1.0 + height) * (gust_wave + 0.4 * (primary + flutter) * gust_wave);
     let bend = clamp(raw_bend, -height * 0.6, height * 0.6);
-    let cross_sway = bend * 0.18 * sin(time * 1.7 * freq + across * 0.43 - along * 0.19);
+    let cross_sway = bend * 0.18 * sin(sway * 1.7 + dot(origin.xy, vec2(-0.17, 0.43)));
     world.x += dir.x * bend - dir.y * cross_sway;
     world.y += dir.y * bend + dir.x * cross_sway;
     world.z -= min((bend * bend + cross_sway * cross_sway) / max(2.0 * height, 0.01), height * 0.45);
     return world;
 }
 
-fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
-    return place_with(instance, local, time, wind_state());
+fn place(instance: Instance, local: vec3<f32>, sway: f32) -> vec3<f32> {
+    return place_with(instance, local, sway, wind_state());
 }
 
 @vertex
@@ -323,7 +333,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
-    let world = vec4(place(instance, local, wind_time()), 1.0);
+    let world = vec4(place(instance, local, wind_phase()), 1.0);
     let material = instance._pad0;
     var uv = vec2(0.0);
     var alpha = 1.0;
@@ -420,7 +430,7 @@ fn raster_software(
     let vertex_count = pages[c] & 255u;
     let triangle_count = (pages[c] >> 8u) & 255u;
     for (var v = lane; v < vertex_count; v += 128u) {
-        let world = vec4(place(instance, decode_position(page, c, v, grid), wind_time()), 1.0);
+        let world = vec4(place(instance, decode_position(page, c, v, grid), wind_phase()), 1.0);
         let clip = view.clip_from_world * world;
         let ndc = clip.xyz / clip.w;
         screen[v] = vec3((ndc.x * 0.5 + 0.5) * view.viewport.z, (0.5 - ndc.y * 0.5) * view.viewport.w, ndc.z);
@@ -604,7 +614,7 @@ fn wireframe_color(pixel: vec2<f32>, item: vec4<u32>, packed: u32) -> vec3<f32> 
     var screen: array<vec2<f32>, 3>;
     var behind = false;
     for (var i = 0u; i < 3u; i++) {
-        let world = place(instance, decode_position(page, c, tri[i], grid), wind_time());
+        let world = place(instance, decode_position(page, c, tri[i], grid), wind_phase());
         let clip = view.clip_from_world * vec4(world, 1.0);
         behind = behind || clip.w <= 1e-4;
         screen[i] = (clip.xy / clip.w * vec2(0.5, -0.5) + 0.5) * view.viewport.zw;
@@ -693,9 +703,9 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         let instance = instances[item.x];
         let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
-        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_time());
-        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_time());
-        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_time());
+        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_phase());
+        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_phase());
+        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_phase());
         let facing = abs(dot(normalize(cross(p1 - p0, p2 - p0)), normalize(view.world_position - p0)));
         color = vec3(alpha_materials[instance._pad0].complexity, 0.45 + 0.55 * facing, 0.0);
     } else {
@@ -705,9 +715,9 @@ fn resolve(in: FullscreenVertexOutput) -> ResolveOutput {
         let grid = meshes[instance.mesh].grid;
         let tri = triangle_indices(page, c, triangle);
         let m = instance.world_from_local;
-        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_time());
-        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_time());
-        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_time());
+        let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_phase());
+        let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_phase());
+        let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_phase());
         let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         let h = view.world_from_clip * vec4(ndc, depth, 1.0);
         let p = h.xyz / h.w;
@@ -759,7 +769,7 @@ fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> 
     if index >= first {
         return previous_clip_from_local[2u + index - first] * vec4(local, 1.0);
     }
-    return previous_clip_from_local[0] * vec4(place_with(instance, local, wind_prev_time(), wind_prev_state()), 1.0);
+    return previous_clip_from_local[0] * vec4(place_with(instance, local, wind_prev_phase(), wind_prev_state()), 1.0);
 }
 
 /// Deterministic per-instance foliage brightness and subtle warm/cool tint
@@ -898,9 +908,9 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let l0 = decode_position(page, c, tri.x, grid);
     let l1 = decode_position(page, c, tri.y, grid);
     let l2 = decode_position(page, c, tri.z, grid);
-    let p0 = place(instance, l0, wind_time());
-    let p1 = place(instance, l1, wind_time());
-    let p2 = place(instance, l2, wind_time());
+    let p0 = place(instance, l0, wind_phase());
+    let p1 = place(instance, l1, wind_phase());
+    let p2 = place(instance, l2, wind_phase());
 
     // Barycentrics in the pixel and in the neighbors: the differences give the UV
     // derivatives for the mip level.

@@ -203,11 +203,11 @@ fn sync_raytracing_meshes(
         }
         for (entity, _, _, _, proxy) in &sources {
             if proxy.is_some() {
-                commands.entity(entity).remove::<HasRtProxy>();
+                commands.entity(entity).try_remove::<HasRtProxy>();
             }
         }
         for (entity, _) in &stale_holders {
-            commands.entity(entity).remove::<HasRtProxy>();
+            commands.entity(entity).try_remove::<HasRtProxy>();
         }
         status.meshes = 0;
         status.pending = 0;
@@ -216,7 +216,7 @@ fn sync_raytracing_meshes(
     }
     for (entity, has_proxy) in &stale_holders {
         commands.entity(has_proxy.proxy).try_despawn();
-        commands.entity(entity).remove::<HasRtProxy>();
+        commands.entity(entity).try_remove::<HasRtProxy>();
     }
     let mut budget = VERTICES_PER_FRAME;
     let mut pending = 0;
@@ -230,7 +230,7 @@ fn sync_raytracing_meshes(
         let visible = visibility.get() && !scene_materials.is_translucent(entity);
         let Some(id) = source_id else {
             if let Some(has_proxy) = has_proxy {
-                commands.entity(has_proxy.proxy).remove::<RaytracingMesh3d>();
+                commands.entity(has_proxy.proxy).try_remove::<RaytracingMesh3d>();
             }
             if visible {
                 pending += 1;
@@ -266,35 +266,35 @@ fn sync_raytracing_meshes(
 
         if let Some(has_proxy) = has_proxy {
             let Ok((_, traced)) = proxies.get(has_proxy.proxy) else {
-                commands.entity(entity).remove::<HasRtProxy>();
+                commands.entity(entity).try_remove::<HasRtProxy>();
                 continue;
             };
             if has_proxy.source != id {
                 if visible {
                     if let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) {
-                        commands.entity(has_proxy.proxy).insert(RaytracingMesh3d(copy));
-                        commands.entity(entity).insert(HasRtProxy { proxy: has_proxy.proxy, source: id });
+                        commands.entity(has_proxy.proxy).try_insert(RaytracingMesh3d(copy));
+                        commands.entity(entity).try_insert(HasRtProxy { proxy: has_proxy.proxy, source: id });
                         active_proxies += 1;
                     } else if traced {
-                        commands.entity(has_proxy.proxy).remove::<RaytracingMesh3d>();
+                        commands.entity(has_proxy.proxy).try_remove::<RaytracingMesh3d>();
                     }
                 } else {
                     if traced {
-                        commands.entity(has_proxy.proxy).remove::<RaytracingMesh3d>();
+                        commands.entity(has_proxy.proxy).try_remove::<RaytracingMesh3d>();
                     }
-                    commands.entity(entity).insert(HasRtProxy { proxy: has_proxy.proxy, source: id });
+                    commands.entity(entity).try_insert(HasRtProxy { proxy: has_proxy.proxy, source: id });
                 }
                 continue;
             }
             match (visible, traced) {
                 (true, false) => {
                     if let Some(copy) = get_or_build(id, &mut copies, &mut meshes, &mut budget, &mut pending) {
-                        commands.entity(has_proxy.proxy).insert(RaytracingMesh3d(copy));
+                        commands.entity(has_proxy.proxy).try_insert(RaytracingMesh3d(copy));
                         active_proxies += 1;
                     }
                 }
                 (false, true) => {
-                    commands.entity(has_proxy.proxy).remove::<RaytracingMesh3d>();
+                    commands.entity(has_proxy.proxy).try_remove::<RaytracingMesh3d>();
                 }
                 (true, true) => active_proxies += 1,
                 (false, false) => {}
@@ -317,7 +317,7 @@ fn sync_raytracing_meshes(
                 ChildOf(entity),
             ))
             .id();
-        commands.entity(entity).insert(HasRtProxy { proxy, source: id });
+        commands.entity(entity).try_insert(HasRtProxy { proxy, source: id });
         active_proxies += 1;
     }
     let total_bytes = copies.total_bytes();

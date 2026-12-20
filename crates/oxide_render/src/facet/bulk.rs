@@ -96,6 +96,8 @@ pub(crate) struct BulkInstances {
     /// Plant materials: always first, so their index does not change.
     materials: Vec<InstanceMaterial>,
     prev_wind: [f32; 4],
+    /// How far the swaying has gone: see [`advance_phase`].
+    wind_phase: f64,
     revision: u64,
     buffer: Option<Buffer>,
 }
@@ -110,6 +112,7 @@ impl Default for BulkInstances {
             dirty: default(),
             materials: default(),
             prev_wind: [0.0; 4],
+            wind_phase: 0.0,
             revision: 0,
             buffer: None,
         }
@@ -206,7 +209,7 @@ impl BulkInstances {
         }
         if self.batches.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
             // No plants: the memory is freed.
-            *self = Self { revision: self.revision, prev_wind: wind, ..default() };
+            *self = Self { revision: self.revision, prev_wind: wind, wind_phase: self.wind_phase, ..default() };
         }
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort();
@@ -314,8 +317,9 @@ impl BulkInstances {
             }));
             self.dirty = vec![0..self.mirror.len() as u32];
         }
-        // Instance 0: global per-frame uniform slot (time, current/previous weather wind, main camera).
-        self.mirror[0].world_from_local[0] = [time[0], time[1], 0.0, 0.0];
+        // Instance 0: global per-frame uniform slot (time, phase of the swaying, current/previous weather wind, main camera).
+        let (phase, previous_phase) = advance_phase(&mut self.wind_phase, wind, time[0] - time[1]);
+        self.mirror[0].world_from_local[0] = [time[0], time[1], phase, previous_phase];
         self.mirror[0].world_from_local[1] = wind;
         self.mirror[0].world_from_local[2] = self.prev_wind;
         self.mirror[0].local_from_world[0] = match main_camera {
@@ -369,6 +373,19 @@ impl BulkInstances {
         }
         coalesce_ranges(ranges)
     }
+}
+
+/// Moves the swaying of the plants on by one frame: its phase now and in the previous
+/// frame, in seconds at the pace of a calm day. A stronger wind sways faster, and the
+/// pace changes all the time with the gusts: it must be summed frame by frame, because
+/// `time * pace` jumps more and more the longer the game has been running.
+fn advance_phase(phase: &mut f64, wind: [f32; 4], delta: f32) -> (f32, f32) {
+    // Every sine of `place_with` has a whole number of periods in this time.
+    const PERIOD: f64 = 20.0 * std::f64::consts::PI;
+    let speed = if wind[3] > 0.5 { Vec2::new(wind[0], wind[1]).length() } else { 3.0 };
+    let step = f64::from(delta.max(0.0)) * f64::from(1.0 + (speed * 0.06).min(1.2));
+    *phase = (*phase + step) % PERIOD;
+    (*phase as f32, (*phase - step) as f32)
 }
 
 /// Extracts `count` (4 or 5) frustum planes from `clip_from_world` in Bevy's
@@ -535,5 +552,26 @@ mod tests {
         assert_eq!(bulk.visible_ranges(clip_from_world, 5, Vec3::ZERO, false), vec![(1, 120)]);
         // Shadow view: grass batch 1 is skipped on CPU; only shadow-casting batch 2 survives.
         assert_eq!(bulk.visible_ranges(clip_from_world, 4, Vec3::ZERO, true), vec![(101, 20)]);
+    }
+
+    #[test]
+    fn gusts_do_not_shake_the_plants_after_hours_of_play() {
+        let mut phase = 0.0;
+        let dt = 1.0 / 60.0;
+        let mut last: Option<f32> = None;
+        for frame in 0..(3 * 3600 * 60) {
+            let time = frame as f32 * dt;
+            let (now, before) = advance_phase(&mut phase, [8.0 + 2.0 * (time * 0.6).sin(), 0.0, 1.0, 1.0], dt);
+            // At most 2.2 times the pace of a calm day, whatever the time.
+            assert!(now - before > dt * 0.99 && now - before <= dt * 2.21, "{} at {time} s", now - before);
+            if let Some(last) = last {
+                // The same pose as the one drawn in the previous frame.
+                for pace in [0.8f32, 2.0, 4.8, 1.7] {
+                    let (a, b): (f32, f32) = ((before * pace).sin(), (last * pace).sin());
+                    assert!((a - b).abs() < 1e-3, "{pace}: {a} {b}");
+                }
+            }
+            last = Some(now);
+        }
     }
 }

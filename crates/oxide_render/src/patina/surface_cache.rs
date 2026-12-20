@@ -612,10 +612,10 @@ fn apply_capture_layers(
         }
         match original {
             Some(original) => {
-                commands.entity(entity).insert(original);
+                commands.entity(entity).try_insert(original);
             }
             None => {
-                commands.entity(entity).remove::<RenderLayers>();
+                commands.entity(entity).try_remove::<RenderLayers>();
             }
         }
     }
@@ -638,10 +638,10 @@ fn apply_capture_layers(
             if let Some(original) = cache.original_layers.remove(&entity) {
                 match original {
                     Some(original) => {
-                        commands.entity(entity).insert(original);
+                        commands.entity(entity).try_insert(original);
                     }
                     None => {
-                        commands.entity(entity).remove::<RenderLayers>();
+                        commands.entity(entity).try_remove::<RenderLayers>();
                     }
                 }
             }
@@ -701,7 +701,7 @@ fn apply_capture_layers(
         for layer in extra {
             wanted = wanted.with(layer);
         }
-        commands.entity(entity).insert(wanted);
+        commands.entity(entity).try_insert(wanted);
     }
 }
 

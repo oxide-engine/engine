@@ -325,7 +325,9 @@ impl Plugin for RenderGluePlugin {
                 (follow_editor_view_mode, view_style_on_editor_camera, patina_on_editor_camera, settings_on_editor_camera, outline_selection),
             )
             .add_systems(Update, write_back_effects)
-            .add_systems(PreUpdate, hide_internal_entities);
+            // After PostUpdate too: what it makes must not flash in the Outliner.
+            .add_systems(PreUpdate, hide_internal_entities)
+            .add_systems(PostUpdate, hide_internal_entities.after(TransformSystems::Propagate));
     }
 }
 
