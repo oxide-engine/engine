@@ -69,7 +69,7 @@ fn oxmat_facet_mine(vis: u64) -> bool {
 /// (page `page`) of `instance`, which the wind has already moved to `world`.
 /// Same computation in the raster and in the material pass: the vertices
 /// match. Without WPO in the graph it is zero (and the compiler removes it).
-fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local: vec3<f32>, world: vec3<f32>, time: f32) -> vec3<f32> {
     if !OXMAT_FACET_WPO {
         return vec3(0.0);
     }
@@ -101,7 +101,7 @@ fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local:
     o.world_from_local = m;
     o.object_position = m[3].xyz;
     o.local_position = local;
-    o.time = wind_time();
+    o.time = time;
     return oxmat_wpo(o);
 }
 
@@ -122,9 +122,9 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     let w0 = place(instance, l0, time);
     let w1 = place(instance, l1, time);
     let w2 = place(instance, l2, time);
-    let p0 = w0 + oxmat_facet_offset(instance, page, c, tri.x, l0, w0);
-    let p1 = w1 + oxmat_facet_offset(instance, page, c, tri.y, l1, w1);
-    let p2 = w2 + oxmat_facet_offset(instance, page, c, tri.z, l2, w2);
+    let p0 = w0 + oxmat_facet_offset(instance, page, c, tri.x, l0, w0, time);
+    let p1 = w1 + oxmat_facet_offset(instance, page, c, tri.y, l1, w1, time);
+    let p2 = w2 + oxmat_facet_offset(instance, page, c, tri.z, l2, w2, time);
 
     let size = view.viewport.zw;
     let ndc = vec2(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
@@ -144,7 +144,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
     }
-    if (instance.flags & 0xffffu) != 0u {
+    if (instance.flags & 0x0fffu) != 0u {
         n.z = abs(n.z);
     }
     // Facet has no tangents per vertex: the one of the triangle, from the UVs,
@@ -197,7 +197,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
 
     // As the graph wrapper for Bevy: Base Color up to 1, the surface's own
     // light goes into Emissive; unlit shows both.
-    let base_color = saturate(surface.base_color);
+    let base_color = saturate(surface.base_color * instance_tint(instance));
     let roughness = clamp(surface.roughness, 0.045, 1.0);
     var emissive = surface.emissive;
     var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
@@ -220,7 +220,27 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         pack_24bit_normal_and_flags(octahedral_encode(normal), flags),
     );
     let unjittered = view.unjittered_clip_from_world * vec4(world, 1.0);
-    let previous = previous_clip(item.x, instance, local);
+    var previous = previous_clip(item.x, instance, local);
+    if OXMAT_FACET_WPO {
+        let prev_time = wind_prev_time();
+        let first_dyn = u32(previous_clip_from_local[1][0].x);
+        if item.x < first_dyn {
+            let pw0 = place_with(instance, l0, prev_time, wind_prev_state());
+            let pw1 = place_with(instance, l1, prev_time, wind_prev_state());
+            let pw2 = place_with(instance, l2, prev_time, wind_prev_state());
+            let pp0 = pw0 + oxmat_facet_offset(instance, page, c, tri.x, l0, pw0, prev_time);
+            let pp1 = pw1 + oxmat_facet_offset(instance, page, c, tri.y, l1, pw1, prev_time);
+            let pp2 = pw2 + oxmat_facet_offset(instance, page, c, tri.z, l2, pw2, prev_time);
+            let prev_world = pp0 * b.x + pp1 * b.y + pp2 * b.z;
+            previous = previous_clip_from_local[0] * vec4(prev_world, 1.0);
+        } else {
+            let po0 = oxmat_facet_offset(instance, page, c, tri.x, l0, w0, prev_time);
+            let po1 = oxmat_facet_offset(instance, page, c, tri.y, l1, w1, prev_time);
+            let po2 = oxmat_facet_offset(instance, page, c, tri.z, l2, w2, prev_time);
+            let prev_local_off = (instance.local_from_world * vec4(po0 * b.x + po1 * b.y + po2 * b.z, 0.0)).xyz;
+            previous = previous_clip(item.x, instance, local + prev_local_off);
+        }
+    }
     let motion_vector = (unjittered.xy / unjittered.w - previous.xy / previous.w) * vec2(0.5, -0.5);
     return GBuffer(deferred, 1u, vec4(normal * 0.5 + 0.5, 1.0), motion_vector);
 }
@@ -239,6 +259,7 @@ struct OxFacetRaster {
     @location(4) normal: vec3<f32>,
     @location(5) uv: vec2<f32>,
     @location(6) color: vec4<f32>,
+    @location(7) @interpolate(flat) fade: f32,
 }
 
 @vertex
@@ -256,8 +277,9 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
-    let bent = place(instance, local, wind_time());
-    let world = bent + oxmat_facet_offset(instance, page, c, corner, local, bent);
+    let time = wind_time();
+    let bent = place(instance, local, time);
+    let world = bent + oxmat_facet_offset(instance, page, c, corner, local, bent, time);
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.packed_ids = (index << 7u) | triangle;
     out.instance = item.x;
@@ -266,6 +288,7 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     out.normal = (instance.world_from_local * vec4(decode_normal(page, c, corner), 0.0)).xyz;
     out.uv = decode_uv(page, c, corner);
     out.color = decode_color(page, c, corner);
+    out.fade = distance_fade(instance);
     return out;
 }
 
@@ -284,7 +307,7 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     if front == mirrored {
         n = -n;
     }
-    if (instance.flags & 0xffffu) != 0u {
+    if (instance.flags & 0x0fffu) != 0u {
         n.z = abs(n.z);
     }
     var tangent = vec4(0.0);
@@ -323,17 +346,22 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
 
 @fragment
 fn graph_raster_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) {
-    // Opaque materials (threshold 0) are here only for the offset: no mask.
-    if OXMAT_FACET_CUTOFF > 0.0 && oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF {
+    // Evaluate opacity (and its screen derivatives) in uniform control flow
+    // before any per-pixel distance-fade discard.
+    let masked_out = OXMAT_FACET_CUTOFF > 0.0 && oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF;
+    let pixel = vec2<u32>(in.position.xy);
+    if masked_out || (in.fade < 1.0 && in.fade <= bayer4(pixel)) {
         discard;
     }
-    write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
+    write_pixel(pixel, in.position.z, in.packed_ids);
 }
 
-/// Shadows: only the mask, the pipeline writes the depth.
+/// Shadows: only the mask and distance fade, the pipeline writes the depth.
 @fragment
 fn graph_shadow_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) {
-    if OXMAT_FACET_CUTOFF > 0.0 && oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF {
+    let masked_out = OXMAT_FACET_CUTOFF > 0.0 && oxmat_opacity(oxmat_facet_raster_inputs(in, front)) < OXMAT_FACET_CUTOFF;
+    let pixel = vec2<u32>(in.position.xy);
+    if masked_out || (in.fade < 1.0 && in.fade <= bayer4(pixel)) {
         discard;
     }
 }

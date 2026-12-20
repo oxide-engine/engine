@@ -23,8 +23,8 @@ struct Instance {
     _pad0: u32,
     /// Distance from the camera beyond which it is not drawn (0 = always).
     draw_distance: f32,
-    /// Wind in the low 16 bits, in bits 16–30 the World Position
-    /// Offset margin in centimeters, bit 31: casts no shadows.
+    /// Low 12 bits: wind (scaled by 64), bits 12–15: color variation,
+    /// bits 16–30: World Position Offset margin in centimeters, bit 31: casts no shadows.
     flags: u32,
 }
 
@@ -214,31 +214,98 @@ struct RasterOutput {
     @location(1) @interpolate(flat) material: u32,
     @location(2) uv: vec2<f32>,
     @location(3) alpha: f32,
+    /// Distance fade visibility in [0, 1] (1 = fully opaque).
+    @location(4) @interpolate(flat) fade: f32,
 }
 
-/// Time of this frame, in instance 0 (see `bulk.rs`).
+/// Time of this frame and of the previous one, in instance 0 (see `bulk.rs`).
 fn wind_time() -> f32 {
     return instances[0].world_from_local[0].x;
 }
 
-/// A point of the mesh in the world (Z up), bent by the wind when the instance
-/// asks for it. What is higher bends more; plants close to each other do not
-/// move in time.
-fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
+fn wind_prev_time() -> f32 {
+    return instances[0].world_from_local[0].y;
+}
+
+/// Weather wind of this frame / previous frame: (wind_x, wind_y [m/s], gust_factor, active).
+fn wind_state() -> vec4<f32> {
+    return instances[0].world_from_local[1];
+}
+
+fn wind_prev_state() -> vec4<f32> {
+    return instances[0].world_from_local[2];
+}
+
+/// Distance fade factor in [0, 1]: 1 up to the fade band, fading linearly to 0
+/// at `instance.draw_distance`. Uses the main camera position stored in instance 0
+/// when available so shadow cascades fade in lockstep with the main view.
+fn distance_fade(instance: Instance) -> f32 {
+    if instance.draw_distance <= 0.0 {
+        return 1.0;
+    }
+    let main_cam = instances[0].local_from_world[0];
+    let cam = select(view.world_position, main_cam.xyz, main_cam.w > 0.5);
+    let d = distance(instance.world_from_local[3].xyz, cam);
+    let width = clamp(instance.draw_distance * 0.15, 2.0, 20.0);
+    return saturate((instance.draw_distance - d) / width);
+}
+
+/// Deterministic 4×4 Bayer threshold in (0, 1) for pop-free screen-door fade.
+fn bayer4(pixel: vec2<u32>) -> f32 {
+    let x = pixel.x & 3u;
+    let y = pixel.y & 3u;
+    let x0 = x & 1u;
+    let x1 = (x >> 1u) & 1u;
+    let y0 = y & 1u;
+    let y1 = (y >> 1u) & 1u;
+    let idx = ((x0 ^ y0) << 3u) | (y0 << 2u) | ((x1 ^ y1) << 1u) | y1;
+    return (f32(idx) + 0.5) / 16.0;
+}
+
+/// A point of the mesh in the world (Z up), bent by the weather wind when the
+/// instance asks for it. What is higher bends more; gusts travel along the wind
+/// direction so nearby plants sway out of phase.
+fn place_with(instance: Instance, local: vec3<f32>, time: f32, weather_wind: vec4<f32>) -> vec3<f32> {
     var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
-    let wind = f32(instance.flags & 0xffffu) / 1024.0;
+    let wind = f32(instance.flags & 0x0fffu) / 64.0;
     if wind == 0.0 {
+        return world;
+    }
+    var dir = vec2(0.5, 0.8660254);
+    var speed = 3.0;
+    var gust_level = 0.25;
+    if weather_wind.w > 0.5 {
+        let len = length(weather_wind.xy);
+        speed = len;
+        if len > 1e-3 {
+            dir = weather_wind.xy / len;
+        }
+        gust_level = max(weather_wind.z, 0.0);
+    }
+    if speed <= 1e-3 {
         return world;
     }
     let origin = instance.world_from_local[3].xyz;
     let height = max(world.z - origin.z, 0.0);
-    let phase = dot(origin.xy, vec2(0.17, 0.11));
-    let gust = 0.6 + 0.4 * sin(time * 0.7 + phase);
-    let sway = sin(time * 2.1 + phase * 5.0) + 0.4 * sin(time * 4.7 + phase * 11.0 + dot(local, vec3(1.7, 0.9, 1.3)));
-    let bend = wind * 0.12 * height * height / (1.0 + height) * (gust + 0.35 * sway * gust);
-    world += vec3(0.5, 0.86, 0.0) * bend;
-    world.z -= min(bend * bend / max(2.0 * height, 0.01), height * 0.5);
+    let along = dot(origin.xy, dir);
+    let across = dot(origin.xy, vec2(-dir.y, dir.x));
+    let phase = along * 0.14 + across * 0.07;
+    let strength = sqrt(speed * 0.35) * (0.7 + 0.3 * clamp(gust_level, 0.0, 2.5));
+    let freq = 1.0 + min(speed * 0.06, 1.2);
+    let gust_wave = 0.65 + 0.35 * sin(time * 0.8 * freq - phase);
+    let primary = sin(time * 2.0 * freq - along * 0.35 + across * 0.21);
+    let flutter = 0.35 * sin(time * 4.8 * freq + phase * 3.1 + dot(local, vec3(1.7, 0.9, 1.3)));
+    let raw_bend = wind * 0.11 * strength * height * height / (1.0 + height) * (gust_wave + 0.4 * (primary + flutter) * gust_wave);
+    let bend = clamp(raw_bend, -height * 0.6, height * 0.6);
+    let cross_sway = bend * 0.18 * sin(time * 1.7 * freq + across * 0.43 - along * 0.19);
+    world.x += dir.x * bend - dir.y * cross_sway;
+    world.y += dir.y * bend + dir.x * cross_sway;
+    world.z -= min((bend * bend + cross_sway * cross_sway) / max(2.0 * height, 0.01), height * 0.45);
     return world;
+}
+
+fn place(instance: Instance, local: vec3<f32>, time: f32) -> vec3<f32> {
+    return place_with(instance, local, time, wind_state());
 }
 
 @vertex
@@ -251,7 +318,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     let triangle = vertex / 3u;
     if triangle >= ((pages[c] >> 8u) & 255u) || in_raster_bin(item) {
         let nan = bitcast<f32>(0x7fc00000u);
-        return RasterOutput(vec4(nan), 0u, 0u, vec2(0.0), 1.0);
+        return RasterOutput(vec4(nan), 0u, 0u, vec2(0.0), 1.0, 1.0);
     }
     let corner = triangle_indices(page, c, triangle)[vertex % 3u];
     let instance = instances[item.x];
@@ -264,7 +331,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
         uv = decode_uv(page, c, corner);
         alpha = decode_color(page, c, corner).a;
     }
-    return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha);
+    return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha, distance_fade(instance));
 }
 
 @fragment
@@ -272,18 +339,20 @@ fn raster_fragment(in: RasterOutput) {
     // Derivatives before every branch (uniform control flow).
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
-    if !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+    let pixel = vec2<u32>(in.position.xy);
+    if (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
         discard;
     }
-    write_pixel(vec2<u32>(in.position.xy), in.position.z, in.packed_ids);
+    write_pixel(pixel, in.position.z, in.packed_ids);
 }
 
-/// Shadows: only the alpha test, the pipeline writes the depth.
+/// Shadows: only the alpha test and distance fade, the pipeline writes the depth.
 @fragment
 fn shadow_fragment(in: RasterOutput) {
     let ddx = dpdx(in.uv);
     let ddy = dpdy(in.uv);
-    if !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
+    let pixel = vec2<u32>(in.position.xy);
+    if (in.fade < 1.0 && in.fade <= bayer4(pixel)) || !alpha_visible_grad(in.material, in.uv, ddx, ddy, in.alpha) {
         discard;
     }
 }
@@ -427,8 +496,16 @@ fn raster_software(
         }
     }
 
+    let fade = distance_fade(instance);
+    if fade <= 0.0 {
+        return;
+    }
     for (var y = lo.y; y <= hi.y; y++) {
         for (var x = lo.x; x <= hi.x; x++) {
+            let pixel = vec2<u32>(u32(x), u32(y));
+            if fade < 1.0 && fade <= bayer4(pixel) {
+                continue;
+            }
             let p = vec2<i32>((x - lo.x) * 256 + 128, (y - lo.y) * 256 + 128);
             let w = vec3<i32>(edge(p1, p2, p), edge(p2, p0, p), edge(p0, p1, p));
             if all(w + bias >= vec3(0)) {
@@ -444,7 +521,7 @@ fn raster_software(
                         continue;
                     }
                 }
-                write_pixel(vec2<u32>(u32(x), u32(y)), dot(vec3<f32>(w), z), packed_ids);
+                write_pixel(pixel, dot(vec3<f32>(w), z), packed_ids);
             }
         }
     }
@@ -682,7 +759,26 @@ fn previous_clip(index: u32, instance: Instance, local: vec3<f32>) -> vec4<f32> 
     if index >= first {
         return previous_clip_from_local[2u + index - first] * vec4(local, 1.0);
     }
-    return previous_clip_from_local[0] * vec4(place(instance, local, instances[0].world_from_local[0].y), 1.0);
+    return previous_clip_from_local[0] * vec4(place_with(instance, local, wind_prev_time(), wind_prev_state()), 1.0);
+}
+
+/// Deterministic per-instance foliage brightness and subtle warm/cool tint
+/// from world position when bits 12..15 of `instance.flags` are non-zero.
+fn instance_tint(instance: Instance) -> vec3<f32> {
+    let bits = (instance.flags >> 12u) & 0x0fu;
+    if bits == 0u {
+        return vec3(1.0);
+    }
+    let amount = f32(bits) / 30.0;
+    let q = vec2<i32>(floor(instance.world_from_local[3].xy * 10.0));
+    let h1 = bitcast<u32>(q.x * 374761393 + q.y * 668265263);
+    let m1 = ((h1 ^ (h1 >> 13u)) * 1274126177u);
+    let h2 = m1 ^ (m1 >> 16u);
+    let r1 = f32(h2 & 0xffffu) / 32767.5 - 1.0;
+    let r2 = f32(h2 >> 16u) / 32767.5 - 1.0;
+    let brightness = 1.0 + r1 * amount;
+    let shift = vec3(1.0 + 0.35 * r2 * amount, 1.0 + 0.08 * r2 * amount, 1.0 - 0.35 * r2 * amount);
+    return max(shift * brightness, vec3(0.25));
 }
 
 /// `GpuMaterial` in `material.rs`.
@@ -836,6 +932,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         base_color *= decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
             + decode_color(page, c, tri.z) * b.z;
     }
+    base_color = vec4(base_color.rgb * instance_tint(instance), base_color.a);
     var metallic = material.metallic;
     var roughness = material.roughness;
     if (material.flags & MATERIAL_METALLIC_ROUGHNESS_TEXTURE) != 0u {
@@ -864,7 +961,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     }
     // Leaves in the wind take light from above on both faces: with the normal
     // turned down half of the blades of grass would be black.
-    if (instance.flags & 0xffffu) != 0u {
+    if (instance.flags & 0x0fffu) != 0u {
         n.z = abs(n.z);
     }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {

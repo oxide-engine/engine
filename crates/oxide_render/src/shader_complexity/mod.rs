@@ -242,9 +242,14 @@ fn facet_instances(world: &mut World, out: &mut Vec<MeshUse>) {
     let mut query = world.query::<(Entity, &FacetInstances, Option<&InheritedVisibility>)>();
     for (entity, instances, inherited) in query.iter(world) {
         if inherited.is_none_or(|v| v.get()) && !instances.instances.is_empty() {
+            let material = instances
+                .graph_material
+                .as_ref()
+                .map(|g| g.id().untyped())
+                .unwrap_or_else(|| instances.material.id().untyped());
             out.push(MeshUse {
                 entity,
-                material: instances.material.id().untyped(),
+                material,
                 count: instances.instances.len(),
                 facet: true,
                 graph_path: None,

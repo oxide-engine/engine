@@ -563,6 +563,11 @@ impl FacetGpuMeshes {
         let index = first + mesh;
         ((mesh as usize) < asset.meshes.len() && (index as usize) < self.meshes.len()).then_some(index)
     }
+
+    pub(crate) fn mesh_aabb(&self, mesh: u32) -> Option<(Vec3, Vec3)> {
+        let m = self.meshes.get(mesh as usize)?;
+        Some((Vec3::from_array(m.data.aabb_min), Vec3::from_array(m.data.aabb_max)))
+    }
 }
 
 struct MeshBuffers {
@@ -979,8 +984,13 @@ pub(crate) struct FacetViewResources {
     /// `clip_from_local` of the previous frame per instance (motion vectors),
     /// after two entries for the bulk instances.
     previous_instances: Buffer,
-    /// (first, how many) of the instances to examine: bulk and of the view.
-    ranges: [(u32, u32); 2],
+    /// Coalesced `(first, count)` instance ranges to examine for this view
+    /// (frustum/distance-culled bulk cells + this view's dynamic instances).
+    ranges: Vec<(u32, u32)>,
+    /// Whether this view draws bulk foliage instances (for shadow culling).
+    uses_bulk: bool,
+    /// `(first, count)` of this view's dynamic `FacetMesh3d` instances.
+    dynamic_range: (u32, u32),
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
     dummy: CachedTexture,
@@ -1070,13 +1080,12 @@ pub(crate) fn prepare_views(
     queue: Res<RenderQueue>,
     mut texture_cache: ResMut<TextureCache>,
     mut cache: ResMut<FacetViewBufferCache>,
-    cpu_cut: Res<CpuCut>,
-    no_occlusion: Res<NoOcclusion>,
-    prefetch: Res<Prefetch>,
+    (cpu_cut, no_occlusion, prefetch): (Res<CpuCut>, Res<NoOcclusion>, Res<Prefetch>),
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
     extracted_materials: Res<super::material::ExtractedMaterials>,
     mut bulk: ResMut<super::bulk::BulkInstances>,
+    wind: Res<super::bulk::ExtractedFacetWind>,
     time: Option<Res<Time>>,
 ) {
     let mut frame_stats = FacetStats::default();
@@ -1084,8 +1093,16 @@ pub(crate) fn prepare_views(
     let mut previous_world = Vec::new();
     materials.clear();
     let time = time.map_or([0.0; 2], |t| [t.elapsed_secs_wrapped(), t.elapsed_secs_wrapped() - t.delta_secs()]);
+    let main_camera = views
+        .iter()
+        .filter(|(_, _, _, _, layers)| layers.is_none_or(|l| l.intersects(&RenderLayers::default())))
+        .max_by_key(|(_, view, ..)| {
+            let size = view.viewport.zw();
+            size.x as u64 * size.y as u64
+        })
+        .map(|(_, view, ..)| view.world_from_view.translation());
     let dynamic = instances.0.len() as u32 * views.iter().len() as u32;
-    bulk.prepare(dynamic, time, &gpu, &mut materials, &device, &queue);
+    bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
     let mut base = bulk.len();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
@@ -1219,7 +1236,16 @@ pub(crate) fn prepare_views(
 
         let Some(instances) = bulk.buffer().cloned() else { continue };
         queue.write_buffer(&instances, base as u64 * size_of::<GpuInstance>() as u64, bytemuck::cast_slice(&view_instances));
-        let ranges = [(0, bulk_count), (base, view_instances.len() as u32)];
+        let uses_bulk = bulk_count > 0;
+        let dynamic_range = (base, view_instances.len() as u32);
+        let mut ranges = if uses_bulk {
+            bulk.visible_ranges(clip_from_world, 5, view.world_from_view.translation(), false)
+        } else {
+            Vec::new()
+        };
+        if dynamic_range.1 > 0 {
+            ranges.push(dynamic_range);
+        }
         base += view_instances.len() as u32;
         let mut texture = |label: &'static str, format, usage| {
             texture_cache.get(
@@ -1245,6 +1271,8 @@ pub(crate) fn prepare_views(
             instances,
             previous_instances,
             ranges,
+            uses_bulk,
+            dynamic_range,
             visbuffer,
             overdraw,
             dummy,
@@ -1260,7 +1288,7 @@ pub(crate) fn prepare_views(
             hzb_levels,
             outline: FacetOutlineSource {
                 visible: buffers.visible.clone(),
-                first: ranges[1].0,
+                first: dynamic_range.0,
                 entities: view_entities,
                 bulk: if bulk_count > 0 { bulk.batch_ranges() } else { Vec::new() },
             },
@@ -1480,13 +1508,22 @@ impl<'a> Pipelines<'a> {
     }
 }
 
-/// The culling of all the instances of a view.
-fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, ranges: [(u32, u32); 2]) {
-    for (first, count) in ranges {
-        if count > 0 {
-            cull_dispatch(ctx, bind_group, offset, pipeline, [first, count], |pass| {
-                pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
-            });
+/// The culling of all visible instance ranges of a view in one compute pass.
+fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, ranges: &[(u32, u32)]) {
+    if ranges.is_empty() {
+        return;
+    }
+    const MAX_PER_DISPATCH: u32 = 65535 * 64;
+    let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("facet_cull"), timestamp_writes: None });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind_group, &[offset]);
+    for &(mut first, mut remaining) in ranges {
+        while remaining > 0 {
+            let chunk = remaining.min(MAX_PER_DISPATCH);
+            pass.set_immediates(0, bytemuck::bytes_of(&[first, chunk]));
+            pass.dispatch_workgroups(chunk.div_ceil(64), 1, 1);
+            first += chunk;
+            remaining -= chunk;
         }
     }
 }
@@ -1561,7 +1598,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     // Pass 1: culling with the pyramid of the previous frame.
     if !res.cpu_cut {
         let g = &groups.cull[0];
-        cull_all_instances(&mut ctx, g, offset, p.cull_instances, res.ranges);
+        cull_all_instances(&mut ctx, g, offset, p.cull_instances, &res.ranges);
         for level in 0..levels {
             sync(&mut ctx, 0);
             cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
@@ -1845,6 +1882,7 @@ mod tests {
     #[test]
     fn shadow_systems_have_compatible_access() {
         use bevy::prelude::*;
+        IntoSystem::into_system(super::prepare_views).initialize(&mut World::new());
         IntoSystem::into_system(super::prepare_shadow_bind_groups).initialize(&mut World::new());
         IntoSystem::into_system(super::shadow_pass).initialize(&mut World::new());
         IntoSystem::into_system(super::shared_shadow_pass).initialize(&mut World::new());
@@ -2405,15 +2443,13 @@ impl FacetShadowBuffers {
 /// views are shared by all cameras and Bevy renders them as root views).
 #[derive(Component)]
 pub(crate) struct FacetShadowBindGroups {
-    /// Per light view: culling with its own LOD, and the slot of its counters
-    /// (`u32::MAX`: not recorded).
-    cull: HashMap<Entity, (BindGroup, u32)>,
+    /// Per light view: culling with its own LOD, counter slot (`u32::MAX`: not recorded),
+    /// and frustum/shadow-culled instance ranges for that light view.
+    cull: HashMap<Entity, (BindGroup, u32, Vec<(u32, u32)>)>,
     raster: BindGroup,
     bins: BindGroup,
     /// Software depth into the shadow map.
     resolve: BindGroup,
-    /// Instances to cull, as [`FacetViewResources::ranges`] of the camera.
-    ranges: [(u32, u32); 2],
 }
 
 /// The light views of a camera, with their views.
@@ -2432,6 +2468,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     lights: Query<&ExtractedView, With<bevy::pbr::ShadowView>>,
     shared: Query<(Entity, &ExtractedView, &bevy::pbr::LightEntity), With<bevy::pbr::ShadowView>>,
     gpu: Res<FacetGpuMeshes>,
+    bulk: Res<super::bulk::BulkInstances>,
     shadow: Option<ResMut<FacetShadowBuffers>>,
     options: Res<ShadowOptions>,
     pipelines: Option<Res<FacetPipelines>>,
@@ -2520,7 +2557,19 @@ pub(crate) fn prepare_shadow_bind_groups(
             )),
         )
     };
-    let groups = |res: &FacetViewResources, cull: HashMap<Entity, (BindGroup, u32)>| {
+    let shadow_ranges = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
+        let light_clip = light_view.clip_from_view * light_view.world_from_view.to_matrix().inverse();
+        let mut ranges = if res.uses_bulk {
+            bulk.visible_ranges(light_clip, 4, camera_pos, true)
+        } else {
+            Vec::new()
+        };
+        if res.dynamic_range.1 > 0 {
+            ranges.push(res.dynamic_range);
+        }
+        ranges
+    };
+    let groups = |res: &FacetViewResources, cull: HashMap<Entity, (BindGroup, u32, Vec<(u32, u32)>)>| {
         let raster = device.create_bind_group(
             "facet_shadow_raster",
             &layout(&pipelines.raster_layout),
@@ -2556,17 +2605,18 @@ pub(crate) fn prepare_shadow_bind_groups(
             &layout(&pipelines.shadow_resolve_layout),
             &BindGroupEntries::with_indices(((35, depth),)),
         );
-        FacetShadowBindGroups { cull, raster, bins, resolve, ranges: res.ranges }
+        FacetShadowBindGroups { cull, raster, bins, resolve }
     };
     // Counter slots: the cascades of the first camera, then the shared views.
     let mut next_slot = 0u32;
     for (index, (entity, view, res, lights_of)) in cameras.iter().enumerate() {
         let camera = lod_camera(view);
+        let camera_pos = view.world_from_view.translation();
         let mut cull = HashMap::new();
         for (light, light_view) in shadow_light_views(&lights, *lights_of) {
             let slot = if index == 0 { next_slot } else { u32::MAX };
             next_slot += (index == 0) as u32;
-            cull.insert(light, (cull_group(res, camera, light_view), slot));
+            cull.insert(light, (cull_group(res, camera, light_view), slot, shadow_ranges(res, camera_pos, light_view)));
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
@@ -2578,8 +2628,9 @@ pub(crate) fn prepare_shadow_bind_groups(
     }
     let Some((_, view, res, _)) = cameras.first() else { return };
     let camera = lod_camera(view);
+    let camera_pos = view.world_from_view.translation();
     for (light, light_view) in shared {
-        let cull = HashMap::from([(light, (cull_group(res, camera, light_view), next_slot))]);
+        let cull = HashMap::from([(light, (cull_group(res, camera, light_view), next_slot, shadow_ranges(res, camera_pos, light_view)))]);
         next_slot += 1;
         commands.entity(light).insert(groups(res, cull));
     }
@@ -2688,9 +2739,9 @@ impl ShadowContext<'_> {
         let diagnostics = diagnostics.as_deref();
         let span = diagnostics.time_span(ctx.command_encoder(), span_name);
         for &(light, shadow_view, light_view, offset) in light_views {
-            let Some((g, slot)) = groups.cull.get(&light) else { continue };
+            let Some((g, slot, ranges)) = groups.cull.get(&light) else { continue };
             ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
-            cull_all_instances(ctx, g, offset, p.cull_instances, groups.ranges);
+            cull_all_instances(ctx, g, offset, p.cull_instances, ranges);
             for level in 0..levels {
                 sync(ctx);
                 cull_dispatch(ctx, g, offset, p.cull_nodes, [level, 0], |pass| {

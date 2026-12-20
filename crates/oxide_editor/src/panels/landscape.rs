@@ -690,6 +690,18 @@ impl LandscapePanel {
             }
         }));
         let mesh = fields::asset_field(&format!("plant{i}|mesh"), &kind.mesh, vec![AssetKind::Gltf], mesh, cx);
+        let material = Target::Def(Rc::new(move |def, edit| {
+            if let FieldEdit::Text(path) = edit {
+                def.foliage[i].material = path.clone();
+            }
+        }));
+        let material = fields::asset_field(
+            &format!("plant{i}|material"),
+            &kind.material,
+            vec![AssetKind::Material, AssetKind::MaterialInstance],
+            material,
+            cx,
+        );
         let range = |max: f64| NumberOptions { min: Some(0.), max: Some(max), ..Default::default() };
         let free = NumberOptions::default();
         let degrees = NumberOptions { angle: true, unit: Some("°"), ..range(90.) };
@@ -704,6 +716,7 @@ impl LandscapePanel {
         let offset = self.number("p-offset", kind.offset, free, move |def, v| def.foliage[i].offset = v, window, cx);
         let distance = self.number("p-distance", kind.draw_distance, range(10_000.).slider(0., 2000., 2.), move |def, v| def.foliage[i].draw_distance = v, window, cx);
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
+        let variation = self.number("p-variation", kind.color_variation, range(0.5), move |def, v| def.foliage[i].color_variation = v, window, cx);
         let yaw = self.toggle("p-yaw", kind.random_yaw, move |def, on| def.foliage[i].random_yaw = on, cx);
         let shadows = self.toggle("p-shadows", kind.cast_shadows, move |def, on| def.foliage[i].cast_shadows = on, cx);
         // Where it grows by itself.
@@ -726,6 +739,7 @@ impl LandscapePanel {
             .flex_col()
             .child(title(kind.name.clone().into()))
             .child(row("p-mesh", "Model", "", mesh))
+            .child(row("p-material", "Material", "Optional graph material overriding the model's material", material))
             .child(row("p-density-row", "Density", "Plants every 10 × 10 meters", density))
             .child(row("p-layer-row", "Grows On", "Fills every place painted with this layer by itself", grows.into_any_element()))
             .child(row("p-scale-row", "Scale", "Smallest and largest size", pair(low, high)))
@@ -737,6 +751,7 @@ impl LandscapePanel {
             .child(row("p-distance-row", "Visible Within", "Farther than this it disappears, in meters (0 is never)", distance))
             .child(row("p-shadows-row", "Shadows", "", shadows))
             .child(row("p-wind-row", "Wind", "How much the wind bends it", wind))
+            .child(row("p-variation-row", "Color Variation", "Per-instance brightness and tint variation", variation))
             .into_any_element()
     }
 

@@ -65,9 +65,16 @@ fn run(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }),
         methods::FOLIAGE_SET => {
             if let Some(mesh) = text(&params, "mesh")
+                && !mesh.is_empty()
                 && ProjectState::global(cx).read(cx).current.as_ref().is_some_and(|open| open.record(&mesh).is_none())
             {
                 bail!("{mesh} is not in the project");
+            }
+            if let Some(material) = text(&params, "material")
+                && !material.is_empty()
+                && ProjectState::global(cx).read(cx).current.as_ref().is_some_and(|open| open.record(&material).is_none())
+            {
+                bail!("{material} is not in the project");
             }
             change(client, params, |def, patch| {
                 let name = patch.get("name").and_then(Value::as_str).context("`name` required")?.to_owned();
