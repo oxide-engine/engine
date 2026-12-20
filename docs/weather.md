@@ -564,3 +564,8 @@ icons and its page of the documentation site.
 Drops on the lens (with the water's wet lens); rainbow; a textured moon with phases and a
 star map; aurora; heat haze; hail; footprints and trails in snow; wet characters;
 weather that differs within one picture; Patina aware of wet and snowy ground.
+
+## Two rules for whoever writes a shader here
+
+- **The sun is `sun_index()`** (`sun_light.wesl`), never `directional_lights[0]`: Bevy puts the lights without shadows first, and the flash of a lightning is one of them.
+- **What the wind moves is added up frame by frame** on the CPU (`CloudDrift` in `clouds.rs`, `advance_phase` in `facet/bulk.rs`), never computed as `wind * time`: the wind changes with the gusts, and the product jumps, the more the longer the game has run.

@@ -178,7 +178,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if oxmat_sss > 0.001 {
             let base = pbr_input.material.base_color.rgb;
             let lum = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let sss_tint = max(mix(vec3<f32>(lum), base, 1.35), vec3<f32>(0.0)) * (1.0 - pbr_input.material.metallic);
+            let sss_tint = max(mix(vec3<f32>(lum), base, 1.1), vec3<f32>(0.0)) * (1.0 - pbr_input.material.metallic);
             let view_z = position_world_to_view(pbr_input.world_position.xyz).z;
             var sss_light = lights.ambient_color.rgb * (0.35 * pbr_input.diffuse_occlusion.r);
             for (var li = 0u; li < lights.n_directional_lights; li++) {
@@ -192,7 +192,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                     shadow = shadows::fetch_directional_shadow(li, sp, l_dir, view_z, in.position.xy);
                 }
                 let h_back = normalize(l_dir + pbr_input.N * 0.35);
-                let backlit = pow(saturate(dot(pbr_input.V, -h_back)), 4.0) * 1.15;
+                let backlit = pow(saturate(dot(pbr_input.V, -h_back)), 4.0) * 0.8;
                 let back_wrap = saturate((-dot(pbr_input.N, l_dir) + 0.35) / 1.35) * 0.35;
                 sss_light += (backlit + back_wrap) * shadow * (*dlight).color.rgb * (1.0 / 3.14159265);
             }

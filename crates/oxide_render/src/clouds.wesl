@@ -15,6 +15,7 @@
 //   clouds warm up at sunset, as in Unreal);
 // - integration: (1 - exp(-σ·dt)) · light, like the height fog.
 
+import package::sun_light::sun_index;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{globals, lights, view};
 import bevy_pbr::render::utils::interleaved_gradient_noise;
@@ -30,7 +31,7 @@ struct Clouds {
     layer: vec4<f32>,
     // 1 / size of the shapes, 1 / size of the details, strength of the details, samples
     shape: vec4<f32>,
-    // wind along x and y (m/s), sun intensity, multiple scattering
+    // way the wind has carried the clouds (x, y, metres), sun intensity, multiple scattering
     lighting: vec4<f32>,
     // color of the sky for its intensity (as a fraction of the sun)
     ambient: vec4<f32>,
@@ -95,7 +96,7 @@ fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     }
     // The noise is read where the wind brought it from, so the clouds go
     // where the wind blows.
-    let wind = vec3(-clouds.lighting.xy, 0.0) * globals.time;
+    let wind = vec3(-clouds.lighting.xy, 0.0);
     let q = p + wind;
     // The coverage changes from place to place: a large slice of the noise.
     let map = textureSampleLevel(noise, noise_sampler, vec3(q.xy, 0.0) * clouds.shape.x * 0.25 + vec3(0.0, 0.0, 0.5), 0.0);
@@ -181,7 +182,7 @@ fn shadow_map(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if lights.n_directional_lights == 0u {
         return vec4(1.0);
     }
-    let l = lights.directional_lights[0].direction_to_light.xyz;
+    let l = lights.directional_lights[sun_index()].direction_to_light.xyz;
     if l.z <= 0.01 {
         return vec4(1.0);
     }
@@ -247,7 +248,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     // The sky as uniform radiance: a fraction of the sun illuminance / π.
     var sky = vec3(0.0);
     if has_sun {
-        let light = &lights.directional_lights[0];
+        let light = &lights.directional_lights[sun_index()];
         let sun = (*light).color.rgb * view.exposure;
         sun_color = sun * clouds.lighting.z;
         sun_direction = (*light).direction_to_light.xyz;

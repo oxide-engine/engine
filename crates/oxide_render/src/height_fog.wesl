@@ -17,6 +17,7 @@
 //   point) and a uniform ambient, times the fog albedo;
 // - the segment integration conserves energy: (1 - exp(-τ)) · light.
 
+import package::sun_light::sun_index;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{globals, lights, view, clustered_lights};
 import bevy_pbr::render::mesh_view_types::{
@@ -144,7 +145,7 @@ fn march_range() -> f32 {
     if lights.n_directional_lights == 0u {
         return UNSHADOWED_MARCH_RANGE;
     }
-    let light = &lights.directional_lights[0];
+    let light = &lights.directional_lights[sun_index()];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u || (*light).num_cascades == 0u {
         return UNSHADOWED_MARCH_RANGE;
     }
@@ -168,16 +169,16 @@ fn henyey_greenstein(cos_theta: f32) -> f32 {
 
 /// How much of the sun reaches the point: 1 outside the cascades.
 fn sun_visibility(world: vec3<f32>, view_z: f32) -> f32 {
-    let light = &lights.directional_lights[0];
+    let light = &lights.directional_lights[sun_index()];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
         return 1.0;
     }
-    let cascade = get_cascade_index(0u, view_z);
+    let cascade = get_cascade_index(sun_index(), view_z);
     if cascade >= (*light).num_cascades {
         return 1.0;
     }
     let offset = (*light).shadow_depth_bias * (*light).direction_to_light.xyz;
-    let local = world_to_directional_light_local(0u, cascade, vec4(world + offset, 1.0));
+    let local = world_to_directional_light_local(sun_index(), cascade, vec4(world + offset, 1.0));
     if local.w == 0.0 {
         return 1.0;
     }
@@ -282,7 +283,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var sun_direction = vec3(0.0, 0.0, 1.0);
     var phase = 0.0;
     if has_sun {
-        let light = &lights.directional_lights[0];
+        let light = &lights.directional_lights[sun_index()];
         sun_color = (*light).color.rgb * view.exposure * fog.lighting.y;
         sun_direction = (*light).direction_to_light.xyz;
         phase = henyey_greenstein(dot(sun_direction, direction));

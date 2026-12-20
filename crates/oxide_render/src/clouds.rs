@@ -36,6 +36,7 @@ use bevy::ecs::schedule::{InternedSystemSet, NodeId, ScheduleGraph};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{MeshPipelineKey, MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache, main_transmissive_pass_3d};
 use bevy::platform::collections::HashMap;
+use bevy::math::DVec2;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
@@ -71,12 +72,14 @@ impl Plugin for CloudsPlugin {
             .init_resource::<CloudPipelines>()
             .init_resource::<CloudShadowPipelines>()
             .init_resource::<CloudHistory>()
+            .init_resource::<CloudDrift>()
             .add_systems(RenderStartup, init_clouds.after(MeshPipelineSystems))
             .add_systems(ExtractSchedule, extract_clouds)
             .add_systems(Render, (prepare_shadow_maps, prepare_cloud_textures).in_set(RenderSystems::PrepareResources))
             .add_systems(
                 Core3d,
                 cloud_shadows
+                    .in_set(CloudShadowSystems)
                     .after(crate::patina::gather::patina_composite)
                     .after(bevy::pbr::deferred::deferred_lighting)
                     .before(main_opaque_pass_3d),
@@ -194,6 +197,10 @@ fn noise_image(data: Vec<u8>) -> Image {
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ViewClouds(pub(crate) GpuClouds);
 
+/// The pass that takes away the sun the clouds stop: what adds sun light goes before it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CloudShadowSystems;
+
 /// `Clouds` in `clouds.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable, PartialEq, Debug)]
@@ -204,7 +211,8 @@ pub(crate) struct GpuClouds {
     layer: [f32; 4],
     /// 1 / size of the shapes, 1 / size of the details, strength of the details, samples.
     shape: [f32; 4],
-    /// Wind in m/s (x, z), sun intensity, strength of the multiple scattering.
+    /// How far the wind has carried the clouds (x, y, metres: [`CloudDrift`]), sun
+    /// intensity, strength of the multiple scattering.
     lighting: [f32; 4],
     /// Color of the sky for its intensity (as a fraction of the sun), w free.
     ambient: [f32; 4],
@@ -218,9 +226,8 @@ const SHADOW_MAP_SIZE: u32 = 512;
 const SHADOW_MAP_EXTENT: f32 = 20_000.0;
 
 impl GpuClouds {
-    fn from_settings(s: &CloudsSettings) -> Self {
+    fn from_settings(s: &CloudsSettings, drift: Vec2) -> Self {
         let color = s.color.to_linear();
-        let wind = s.wind_direction.normalize_or_zero() * s.wind_speed;
         let sky = s.ambient_color.to_linear();
         let ambient = s.ambient_intensity.max(0.0);
         Self {
@@ -232,18 +239,38 @@ impl GpuClouds {
                 s.detail_strength.clamp(0.0, 1.0),
                 s.steps.clamp(8, 256) as f32,
             ],
-            lighting: [wind.x, wind.y, s.sun_intensity.max(0.0), s.multiple_scattering.max(0.0)],
+            lighting: [drift.x, drift.y, s.sun_intensity.max(0.0), s.multiple_scattering.max(0.0)],
             ambient: [sky.red * ambient, sky.green * ambient, sky.blue * ambient, 0.0],
             shadow: [SHADOW_MAP_EXTENT, s.shadow_strength.clamp(0.0, 1.0), 0.0, 0.0],
         }
     }
 }
 
+/// How far the wind has carried the clouds, in metres: the way of every frame, added up.
+/// `wind * time` would move the whole sky back as soon as a gust ends, by more the longer
+/// the game has run. One for all the cameras, so the sky is the same from each of them.
+#[derive(Resource, Default)]
+struct CloudDrift(DVec2);
+
+impl CloudDrift {
+    fn advance(&mut self, clouds: &CloudsSettings, delta: f32) {
+        let wind = clouds.wind_direction.normalize_or_zero() * clouds.wind_speed;
+        self.0 += (wind * delta.max(0.0)).as_dvec2();
+    }
+}
+
 fn extract_clouds(
     mut commands: Commands,
+    mut drift: ResMut<CloudDrift>,
+    clock: Extract<Option<Res<crate::material_graph::clock::MaterialClock>>>,
     cameras: Extract<Query<(RenderEntity, &Camera, Option<&ResolvedRenderSettings>), With<Camera3d>>>,
     scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
 ) {
+    // The wind of the camera one looks through; it blows also while the sky is clear.
+    let viewer = cameras.iter().filter(|(_, camera, resolved)| camera.is_active && resolved.is_some()).max_by_key(|(_, camera, _)| camera.order);
+    if let (Some(clock), Some((_, _, Some(resolved)))) = (clock.as_deref(), viewer) {
+        drift.advance(&resolved.settings.clouds, clock.delta.as_secs_f32());
+    }
     for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
         let wanted = resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.clouds.enabled && s.clouds.density > 0.0 && s.clouds.coverage > 0.0);
@@ -254,7 +281,7 @@ fn extract_clouds(
                     Some(scalability) => scalability.clouds(&settings.clouds),
                     None => settings.clouds.clone(),
                 };
-                entity.insert(ViewClouds(GpuClouds::from_settings(&clouds)));
+                entity.insert(ViewClouds(GpuClouds::from_settings(&clouds, drift.0.as_vec2())));
             }
             None => {
                 entity.remove::<ViewClouds>();
@@ -801,13 +828,27 @@ mod tests {
             wind_direction: Vec2::ZERO,
             ..default()
         };
-        let gpu = GpuClouds::from_settings(&settings);
+        let gpu = GpuClouds::from_settings(&settings, Vec2::ZERO);
         assert_eq!(gpu.layer[2], 1.0);
         assert!(gpu.layer[1] >= 10.0);
         assert!(gpu.shape[0].is_finite());
         assert_eq!(gpu.shape[3], 256.0);
         assert_eq!(gpu.lighting[0], 0.0);
         assert_eq!(std::mem::size_of::<GpuClouds>(), 96);
+    }
+
+    #[test]
+    fn the_clouds_never_go_back_when_a_gust_ends() {
+        let mut drift = CloudDrift::default();
+        let mut last = 0.0;
+        for frame in 0..36_000 {
+            let gust = 8.0 + 5.0 * (frame as f32 * 0.01).sin();
+            drift.advance(&CloudsSettings { wind_direction: Vec2::X, wind_speed: gust, ..default() }, 1.0 / 60.0);
+            assert!(drift.0.x > last, "back at frame {frame}");
+            last = drift.0.x;
+        }
+        // Ten minutes at 8 m/s.
+        assert!((last - 4800.0).abs() < 20.0, "{last}");
     }
 
     #[test]
