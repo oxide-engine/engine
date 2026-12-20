@@ -119,9 +119,9 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     let l0 = decode_position(page, c, tri.x, grid);
     let l1 = decode_position(page, c, tri.y, grid);
     let l2 = decode_position(page, c, tri.z, grid);
-    let w0 = place(instance, l0, time);
-    let w1 = place(instance, l1, time);
-    let w2 = place(instance, l2, time);
+    let w0 = place(instance, l0, wind_phase());
+    let w1 = place(instance, l1, wind_phase());
+    let w2 = place(instance, l2, wind_phase());
     let p0 = w0 + oxmat_facet_offset(instance, page, c, tri.x, l0, w0, time);
     let p1 = w1 + oxmat_facet_offset(instance, page, c, tri.y, l1, w1, time);
     let p2 = w2 + oxmat_facet_offset(instance, page, c, tri.z, l2, w2, time);
@@ -225,9 +225,9 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         let prev_time = wind_prev_time();
         let first_dyn = u32(previous_clip_from_local[1][0].x);
         if item.x < first_dyn {
-            let pw0 = place_with(instance, l0, prev_time, wind_prev_state());
-            let pw1 = place_with(instance, l1, prev_time, wind_prev_state());
-            let pw2 = place_with(instance, l2, prev_time, wind_prev_state());
+            let pw0 = place_with(instance, l0, wind_prev_phase(), wind_prev_state());
+            let pw1 = place_with(instance, l1, wind_prev_phase(), wind_prev_state());
+            let pw2 = place_with(instance, l2, wind_prev_phase(), wind_prev_state());
             let pp0 = pw0 + oxmat_facet_offset(instance, page, c, tri.x, l0, pw0, prev_time);
             let pp1 = pw1 + oxmat_facet_offset(instance, page, c, tri.y, l1, pw1, prev_time);
             let pp2 = pw2 + oxmat_facet_offset(instance, page, c, tri.z, l2, pw2, prev_time);
@@ -278,7 +278,7 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     let instance = instances[item.x];
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
     let time = wind_time();
-    let bent = place(instance, local, time);
+    let bent = place(instance, local, wind_phase());
     let world = bent + oxmat_facet_offset(instance, page, c, corner, local, bent, time);
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.packed_ids = (index << 7u) | triangle;
