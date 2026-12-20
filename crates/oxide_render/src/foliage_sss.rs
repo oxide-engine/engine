@@ -9,7 +9,7 @@
 //! subsurface transmission, the pass is skipped completely on the CPU (zero
 //! GPU cost).
 
-use bevy::asset::uuid_handle;
+use bevy::asset::{AssetServer, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
 use bevy::core_pipeline::prepass::DeferredPrepass;
@@ -22,7 +22,7 @@ use bevy::render::camera::ExtractedCamera;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_resource::binding_types::uniform_buffer_sized;
 use bevy::render::render_resource::*;
-use bevy::shader::ShaderDefVal;
+use bevy::shader::{ShaderDefVal, load_shader_library};
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::sync_world::RenderEntity;
 use bevy::render::view::{ExtractedView, ViewTarget};
@@ -34,8 +34,6 @@ use crate::material_graph::GraphMaterialAsset;
 use crate::patina::surface_cache::PatinaInternal;
 use crate::settings::RenderInternal;
 use crate::view_style::ViewStyle;
-
-const SHADER: Handle<Shader> = uuid_handle!("c7e42a1b-8c53-4d91-a21f-6e904d3b81f2");
 
 /// Whether any active foliage batch or graph material uses subsurface transmission,
 /// plus the fallback linear sky ambient for scenes without an environment map.
@@ -66,14 +64,16 @@ struct FoliageSssLayout {
     fullscreen: FullscreenShader,
     group_2_layout: BindGroupLayoutDescriptor,
     uniform_buffer: Buffer,
+    shader: Handle<Shader>,
 }
 
 pub(crate) struct FoliageSubsurfacePlugin;
 
 impl Plugin for FoliageSubsurfacePlugin {
     fn build(&self, app: &mut App) {
-        if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
-            let _ = shaders.insert(&SHADER, Shader::from_wesl(include_str!("foliage_sss.wesl"), "oxide_render/foliage_sss.wesl"));
+        if app.world().contains_resource::<Assets<Shader>>() {
+            load_shader_library!(app, "foliage_light.wesl");
+            embedded_asset!(app, "foliage_sss.wesl");
         }
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
@@ -86,6 +86,10 @@ impl Plugin for FoliageSubsurfacePlugin {
                 Core3d,
                 foliage_subsurface_pass
                     .after(deferred_lighting)
+                    // Both write the picture and swap its textures: without an order one
+                    // of them is lost. The clouds come last and stop this light too.
+                    .after(crate::patina::gather::patina_composite)
+                    .before(crate::clouds::CloudShadowSystems)
                     .before(main_opaque_pass_3d)
                     .in_set(Core3dSystems::MainPass),
             );
@@ -146,6 +150,7 @@ fn init_layout(
     mesh_pipeline: Res<MeshPipeline>,
     fullscreen: Res<FullscreenShader>,
     device: Res<RenderDevice>,
+    asset_server: Res<AssetServer>,
 ) {
     let group_2_layout = BindGroupLayoutDescriptor::new(
         "foliage_sss_group_2",
@@ -162,6 +167,7 @@ fn init_layout(
         fullscreen: fullscreen.clone(),
         group_2_layout,
         uniform_buffer,
+        shader: load_embedded_asset!(asset_server.as_ref(), "foliage_sss.wesl"),
     });
 }
 
@@ -220,7 +226,7 @@ impl SpecializedRenderPipeline for FoliageSssLayout {
             ],
             vertex: self.fullscreen.to_vertex_state(),
             fragment: Some(FragmentState {
-                shader: SHADER,
+                shader: self.shader.clone(),
                 shader_defs,
                 targets: vec![Some(ColorTargetState {
                     format: key.target_format(),

@@ -141,8 +141,7 @@ fn spawn_bolts(
             Bolt { segments: bolt_path(strike.position, strike.seed), age: 0.0, flashes: strike.flashes, distance: strike.distance, mesh, material },
         ));
     }
-    // The light exists only while bolts do (the first directional light is the sun's
-    // for the cloud shadows).
+    // The light exists only while bolts do (the shaders tell it from the sun: `sun_light.wesl`).
     if any && lights.is_empty() {
         commands.spawn((
             Name::new("Lightning Flash"),

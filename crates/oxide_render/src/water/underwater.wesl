@@ -7,6 +7,7 @@
 // volumetric sun shafts (god rays) marched through the sun's shadow map.
 // A thin refractive meniscus marks the waterline.
 
+import package::sun_light::sun_index;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::{
     mesh_view_bindings::{globals, lights, view},
@@ -72,7 +73,7 @@ fn shadow_at(world_p: vec3<f32>, frag: vec2<f32>) -> f32 {
     if lights.n_directional_lights == 0u {
         return 1.0;
     }
-    let light = &lights.directional_lights[0];
+    let light = &lights.directional_lights[sun_index()];
     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) == 0u {
         return 1.0;
     }
@@ -80,7 +81,7 @@ fn shadow_at(world_p: vec3<f32>, frag: vec2<f32>) -> f32 {
         vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
         vec4<f32>(world_p, 1.0),
     );
-    return fetch_directional_shadow(0u, vec4<f32>(world_p, 1.0), vec3<f32>(0.0, 0.0, 1.0), view_z, frag);
+    return fetch_directional_shadow(sun_index(), vec4<f32>(world_p, 1.0), vec3<f32>(0.0, 0.0, 1.0), view_z, frag);
 }
 
 // Henyey-Greenstein phase function for forward scattering in water.
@@ -175,7 +176,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var sun_dir = vec3<f32>(0.0, 0.0, 1.0);
     var sun = vec3<f32>(0.0);
     if lights.n_directional_lights > 0u {
-        let light = lights.directional_lights[0];
+        let light = lights.directional_lights[sun_index()];
         sun_dir = light.direction_to_light;
         sun = light.color.rgb * saturate(sun_dir.z) / 3.14159;
     }

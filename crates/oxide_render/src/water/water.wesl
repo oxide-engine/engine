@@ -21,6 +21,7 @@
 //   computed from their curvature.
 // From below: the sky through Snell's window, the water's colour beyond it.
 
+import package::sun_light::sun_index;
 import bevy_render::maths::quat_rotate;
 import bevy_pbr::render::{
     pbr_functions,
@@ -1038,8 +1039,8 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     var sun_dir = vec3<f32>(0.0, 0.0, 1.0);
     var sun = vec3<f32>(0.0);
     if lights.n_directional_lights > 0u {
-        sun_dir = lights.directional_lights[0].direction_to_light;
-        sun = lights.directional_lights[0].color.rgb * saturate(sun_dir.z);
+        sun_dir = lights.directional_lights[sun_index()].direction_to_light;
+        sun = lights.directional_lights[sun_index()].color.rgb * saturate(sun_dir.z);
     }
     // As Bevy's diffuse: the sun through 1/π, the ambient as it is, or the
     // sky's share when the level lights it with a map.
@@ -1054,7 +1055,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // bright: high on the wave, towards the sun, where the surface faces
     // away from it.
     if lights.n_directional_lights > 0u {
-        let radiance = lights.directional_lights[0].color.rgb * view.exposure;
+        let radiance = lights.directional_lights[sun_index()].color.rgb * view.exposure;
         let height = max(water.flow.w, 0.3);
         let crest = saturate((world.z - level() - 0.05 * height) / (0.6 * height));
         let to_sun = pow(saturate(dot(-V, sun_dir)), 4.0);
@@ -1120,10 +1121,10 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                 let fade = (1.0 - smoothstep(0.03, 0.12, footprint)) * exp(-depth_below / 10.0) * smoothstep(0.02, 0.35, depth_below);
                 if fade > 0.01 {
                     var shadow = 1.0;
-                    let light = &lights.directional_lights[0];
+                    let light = &lights.directional_lights[sun_index()];
                     if ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
                         let view_z = dot(vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z), vec4<f32>(behind.point.xyz, 1.0));
-                        shadow = fetch_directional_shadow(0u, vec4<f32>(behind.point.xyz, 1.0), vec3<f32>(0.0, 0.0, 1.0), view_z, frag);
+                        shadow = fetch_directional_shadow(sun_index(), vec4<f32>(behind.point.xyz, 1.0), vec3<f32>(0.0, 0.0, 1.0), view_z, frag);
                     }
                     if shadow > 0.01 {
                         let down = refract(-sun_dir, vec3<f32>(0.0, 0.0, 1.0), 1.0 / 1.33);

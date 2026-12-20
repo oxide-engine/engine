@@ -108,6 +108,7 @@ mod plugin {
 
     impl Plugin for OxideRenderPlugin {
         fn build(&self, app: &mut App) {
+            bevy::shader::load_shader_library!(app, "sun_light.wesl");
             app.add_plugins((
                 crate::axes::AxesPlugin,
                 crate::visualize::VisualizePlugin,
