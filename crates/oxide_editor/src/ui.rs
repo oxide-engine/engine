@@ -133,6 +133,25 @@ pub fn flash(key: &'static str, serial: u64) -> gpui::AnyElement {
         .into_any_element()
 }
 
+/// A picture that is on its way: see-through, it fades in and out slowly.
+/// `moving` is off when nobody is making it yet (no game to draw it), so that
+/// the window does not redraw for nothing.
+pub fn coming(key: impl Into<gpui::ElementId>, moving: bool, picture: impl IntoElement) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt as _};
+    const FAINT: f32 = 0.2;
+    const CLEAR: f32 = 0.55;
+    let picture = div().child(picture);
+    if !moving {
+        return picture.opacity(FAINT).into_any_element();
+    }
+    picture
+        .with_animation(key, Animation::new(std::time::Duration::from_millis(1400)).repeat(), |this, delta| {
+            let wave = 0.5 - 0.5 * (delta * std::f32::consts::TAU).cos();
+            this.opacity(FAINT + (CLEAR - FAINT) * wave)
+        })
+        .into_any_element()
+}
+
 /// Minimum height of a property row.
 pub const ROW_HEIGHT: f32 = 28.;
 /// The lines of the property table: between rows and between name and value.

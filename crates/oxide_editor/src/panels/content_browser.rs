@@ -14,7 +14,6 @@ use crate::i18n::{tr, trf};
 use crate::toasts::Toast;
 use crate::project::{self, ProjectState};
 use crate::session::Session;
-use crate::thumbnails::Thumbnails;
 use crate::ui;
 use gpui::{
     AnyElement, App, Context, DispatchPhase, ExternalPaths, Entity, FocusHandle, Focusable as _, MouseButton, MouseDownEvent, ObjectFit, Pixels,
@@ -919,6 +918,7 @@ impl ContentBrowserPanel {
         // The thumbnails are all requested in one pass: the missing ones go in the queue.
         let thumbnails: Vec<Option<PathBuf>> =
             state.update(cx, |state, _| records.iter().map(|record| state.thumbnail(&record.path)).collect());
+        let game_draws = Session::global(cx).read(cx).state.is_connected();
 
         let start_level = state.read(cx).start_level().map(str::to_owned);
         // With the menu open a tile's tooltip would cover it.
@@ -962,8 +962,15 @@ impl ContentBrowserPanel {
             let picture: AnyElement = match (animated, thumbnail) {
                 (Some(frame), _) => img(frame).size(px(picture_size)).object_fit(ObjectFit::Contain).into_any_element(),
                 (None, Some(file)) => img(file).size(px(picture_size)).object_fit(ObjectFit::Contain).into_any_element(),
-                (None, None) if list => crate::icons::icon(kind_icon_name(kind), kind_color(kind), 16.).into_any_element(),
-                (None, None) => kind_icon(kind, Thumbnails::supports(kind), thumb).into_any_element(),
+                (None, None) => {
+                    let coming = state.read(cx).thumbnail_is_coming(&record.path);
+                    let icon = if list {
+                        crate::icons::icon(kind_icon_name(kind), kind_color(kind), 16.).into_any_element()
+                    } else {
+                        kind_icon(kind, coming, thumb).into_any_element()
+                    };
+                    if coming { ui::coming(("content-coming", index), game_draws, icon) } else { icon }
+                }
             };
             let hover_path = path.clone();
             // Sounds play from the tile, with no game connected.
@@ -1525,7 +1532,7 @@ pub fn kind_icon_large(kind: AssetKind) -> AnyElement {
     crate::icons::icon(kind_icon_name(kind), kind_color(kind), 36.).into_any_element()
 }
 
-/// The icon for the types without a thumbnail (or while the thumbnail is generated).
+/// The icon for the types without a thumbnail (or, `loading`, while it is generated).
 fn kind_icon(kind: AssetKind, loading: bool, thumb: f32) -> impl IntoElement {
     div()
         .flex()
