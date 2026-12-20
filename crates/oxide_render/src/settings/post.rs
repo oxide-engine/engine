@@ -195,7 +195,9 @@ impl Default for ScreenSpaceReflectionsSettings {
 }
 
 /// Fine shadows where objects touch surfaces, searched on the screen.
-/// They apply to lights with `contact_shadows_enabled` (Lights panel).
+/// They apply to lights with `contact_shadows_enabled` (Lights panel): on by
+/// default here, so that switch on a light is enough. A level without such a
+/// light pays nothing.
 #[derive(Reflect, Clone, PartialEq, Debug)]
 #[reflect(Default, Clone, PartialEq)]
 pub struct ContactShadowsSettings {
@@ -210,7 +212,7 @@ pub struct ContactShadowsSettings {
 impl Default for ContactShadowsSettings {
     fn default() -> Self {
         let bevy = ContactShadows::default();
-        Self { enabled: false, length: bevy.length, thickness: bevy.thickness, steps: bevy.linear_steps }
+        Self { enabled: true, length: bevy.length, thickness: bevy.thickness, steps: bevy.linear_steps }
     }
 }
 
@@ -307,7 +309,8 @@ mod tests {
         assert!(!s.lens_distortion.enabled);
         assert!(!s.film_grain.enabled);
         assert!(!s.screen_space_reflections.enabled);
-        assert!(!s.contact_shadows.enabled);
+        // On, but only the lights with `contact_shadows_enabled` cast them.
+        assert!(s.contact_shadows.enabled);
     }
 }
 
