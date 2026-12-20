@@ -144,6 +144,21 @@ pub struct PatinaSettings {
         @CvarHelp("Smoothing of rough reflections across nearby pixels (0 is off).")
     )]
     pub reflections_denoise: f32,
+    /// Maximum distance from the active Patina camera, in metres, at which bulk
+    /// Facet foliage instances (`FacetInstances`) enter Patina's SDF, surface
+    /// cache and hardware ray tracing. 0 disables foliage proxies.
+    #[reflect(
+        @CvarRange::new(0.0, 500.0),
+        @CvarHelp("Distance limit (in metres) for Facet foliage in Patina GI and hardware RT (0 disables).")
+    )]
+    pub foliage_rt_distance: f32,
+    /// Maximum number of bulk Facet foliage instances simultaneously active in
+    /// Patina's SDF, surface cache and hardware ray tracing.
+    #[reflect(
+        @CvarRange::new(0.0, 4096.0),
+        @CvarHelp("Maximum number of nearby Facet foliage instances tracked by Patina GI and hardware RT.")
+    )]
+    pub foliage_rt_max_instances: u32,
 }
 
 impl Default for PatinaSettings {
@@ -159,6 +174,8 @@ impl Default for PatinaSettings {
             screen_probe_denoise: 2.0,
             reflections_max_frames_accumulated: 32.0,
             reflections_denoise: 1.0,
+            foliage_rt_distance: 120.0,
+            foliage_rt_max_instances: 256,
         }
     }
 }

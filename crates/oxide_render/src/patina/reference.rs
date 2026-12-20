@@ -45,7 +45,9 @@ struct ReferenceCopies(HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>);
 
 /// The copy of a mesh with the attributes the path tracer reads.
 fn reference_copy(mesh: &Mesh) -> Option<Mesh> {
-    if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
+    if !mesh.asset_usage.contains(RenderAssetUsages::MAIN_WORLD)
+        || mesh.primitive_topology() != PrimitiveTopology::TriangleList
+    {
         return None;
     }
     let Some(VertexAttributeValues::Float32x3(positions)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {

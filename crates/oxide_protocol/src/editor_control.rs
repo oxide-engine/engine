@@ -1008,12 +1008,15 @@ pub mod methods {
     ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
     ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null,
     ///   "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null,
-    ///   "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null }`:
+    ///   "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null,
+    ///   "facet_fallback_triangles"?: triangles | null }`:
     /// import settings of the asset (in the asset registry, `Content/.oxassets`),
     /// then reimport. The pivot settings move the origin of a model;
     /// `virtual_geometry` draws it with Facet, the next two are for foliage
-    /// from Fab, and `facet_tessellation` subdivides its clusters until no edge
-    /// is longer than that, for the Displacement of graph materials.
+    /// from Fab, `facet_tessellation` subdivides its clusters until no edge
+    /// is longer than that for the Displacement of graph materials, and
+    /// `facet_fallback_triangles` sets the triangle budget of the fallback mesh
+    /// used by ray tracing, distance fields and GI cards (null = automatic 1/16).
     pub const CONTENT_SETTINGS: &str = "content.settings";
     /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
     /// a folder named after it next to it; the file itself stays. Answers
@@ -1401,7 +1404,7 @@ pub mod methods {
         (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
         (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),

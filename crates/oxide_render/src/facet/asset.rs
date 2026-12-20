@@ -171,6 +171,30 @@ impl AssetLoader for FacetLoader {
 #[derive(Resource, Default, Clone, Debug)]
 pub struct FacetSources(pub HashSet<String>);
 
+impl FacetSources {
+    /// True when `mesh` is a glTF primitive that [`replace_gltf_meshes`] is about to
+    /// swap for a [`FacetMesh3d`] (or fallback mesh under `--facet-fallback`).
+    ///
+    /// Patina uses this to skip building transient full-resolution SDFs and RT BLASes
+    /// during the brief window between glTF load and Facet replacement.
+    pub fn will_replace(&self, mesh: &Handle<Mesh>) -> bool {
+        if self.0.is_empty() || facet_off() {
+            return false;
+        }
+        let Some(path) = mesh.path() else { return false };
+        if path.label().is_none() {
+            return false;
+        }
+        let source = path.path().to_string_lossy().replace('\\', "/");
+        self.0.contains(logical_path(&source))
+    }
+}
+
+fn facet_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::args().any(|a| a == "--facet-off"))
+}
+
 /// `@3/rocks/boulder.glb` → `rocks/boulder.glb`. The runtime loads an asset
 /// reloaded from disk with its version in front of the path; [`FacetSources`]
 /// holds logical paths.
@@ -322,5 +346,13 @@ mod tests {
         assert_eq!(logical_path("models/rock.glb"), "models/rock.glb");
         assert_eq!(logical_path("@x/models/rock.glb"), "@x/models/rock.glb");
         assert_eq!(logical_path("@/models/rock.glb"), "@/models/rock.glb");
+    }
+
+    #[test]
+    fn will_replace_matches_labeled_gltf_primitives_only() {
+        let mut sources = super::FacetSources::default();
+        sources.0.insert("models/rock.glb".into());
+        let mem: bevy::asset::Handle<bevy::mesh::Mesh> = bevy::asset::Handle::default();
+        assert!(!sources.will_replace(&mem));
     }
 }

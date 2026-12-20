@@ -15,6 +15,7 @@ use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget, ScalingMod
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::image::Image;
+use bevy::light::NotShadowCaster;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::extract_component::{ExtractComponent, ExtractComponentPlugin};
@@ -24,8 +25,10 @@ use bevy::render::RenderApp;
 
 use super::core::atlas::{self, AtlasRect, PageAllocator};
 use super::core::cards::Card;
+use super::facet_fallback::FacetFallbackMeshes;
 use super::sdf::{MeshSdfLibrary, SdfSceneSnapshot};
 use super::settings::Patina;
+use crate::facet::FacetMesh3d;
 use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 
@@ -47,6 +50,13 @@ const CAPTURE_LAYER_BASE: usize = 24;
 /// show them and scenes do not save them.
 #[derive(Component, Default, Clone, Copy)]
 pub struct PatinaInternal;
+
+/// Temporary fallback-mesh child spawned while capturing surface-cache cards of
+/// a [`FacetMesh3d`] entity, so capture cameras draw the fallback mesh through
+/// Bevy's deferred prepass instead of allocating Facet view buffers per capture
+/// camera.
+#[derive(Component, Default, Clone, Copy)]
+pub(super) struct PatinaCardProxy;
 
 /// A capture camera and the work it is doing in this frame.
 #[derive(Component, Clone, ExtractComponent)]
@@ -97,10 +107,15 @@ pub struct SurfaceCacheSnapshot {
 #[derive(Resource)]
 pub struct SurfaceCache {
     allocator: PageAllocator,
-    cards: HashMap<Entity, Vec<(Card, CardState)>>,
+    /// Per-entity `(mesh_id, cards)` so a mesh switch on an existing entity
+    /// (for instance `Mesh3d` → `FacetMesh3d` fallback) invalidates old cards.
+    cards: HashMap<Entity, (AssetId<Mesh>, Vec<(Card, CardState)>)>,
     /// The original render layer of the entities being captured, to restore when
     /// no capture camera uses them any more.
     original_layers: HashMap<Entity, Option<RenderLayers>>,
+    /// Temporary fallback capture proxies for `FacetMesh3d` entities currently
+    /// being captured.
+    card_proxies: HashMap<Entity, Entity>,
     dirty: bool,
     revision: u64,
     frame: u64,
@@ -114,6 +129,7 @@ impl Default for SurfaceCache {
             allocator: PageAllocator::new(ATLAS_SIZE),
             cards: HashMap::default(),
             original_layers: HashMap::default(),
+            card_proxies: HashMap::default(),
             dirty: false,
             revision: 0,
             frame: 0,
@@ -223,8 +239,10 @@ fn recapture_after_shader_complexity(
 ) {
     let on = shader_complexity_on(active.as_deref());
     if *was_on && !on {
-        for (_, state) in cache.cards.values_mut().flatten() {
-            state.captured_at = 0;
+        for (_, states) in cache.cards.values_mut() {
+            for (_, state) in states {
+                state.captured_at = 0;
+            }
         }
     }
     *was_on = on;
@@ -241,21 +259,34 @@ fn recapture_edited_materials<M: Material>(
         events.read().filter_map(|event| if let AssetEvent::Modified { id } = event { Some(*id) } else { None }).collect();
     let edited = entities.iter().filter(|(_, m)| !edited.is_empty() && edited.contains(&m.id())).map(|(entity, _)| entity);
     for entity in edited.chain(&swapped) {
-        for (_, state) in cache.cards.get_mut(&entity).into_iter().flatten() {
-            state.captured_at = 0;
+        if let Some((_, states)) = cache.cards.get_mut(&entity) {
+            for (_, state) in states {
+                state.captured_at = 0;
+            }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_surface_cache(
     mut cache: ResMut<SurfaceCache>,
     mut snapshot: ResMut<SurfaceCacheSnapshot>,
     scene: Res<SdfSceneSnapshot>,
     library: Res<MeshSdfLibrary>,
+    fallbacks: Res<FacetFallbackMeshes>,
     patina_cameras: Query<&GlobalTransform, (With<Patina>, Without<CardCaptureCamera>)>,
     mut capture_cameras: Query<(&mut CardCaptureCamera, &mut Camera, &mut Transform, &mut Projection)>,
-    mut layers: Query<Option<&mut RenderLayers>, Without<CardCaptureCamera>>,
+    mut targets: Query<
+        (
+            Option<&mut RenderLayers>,
+            Has<Mesh3d>,
+            Option<&FacetMesh3d>,
+            Option<&MeshMaterial3d<StandardMaterial>>,
+            Option<&MeshMaterial3d<GraphMaterialAsset>>,
+            Option<&MeshMaterial3d<CustomMaterial>>,
+        ),
+        Without<CardCaptureCamera>,
+    >,
     mut commands: Commands,
     active: Option<Res<crate::visualize::ActiveVisualization>>,
 ) {
@@ -273,7 +304,7 @@ fn update_surface_cache(
             continue;
         }
         if let Some(job) = capture.job.take() {
-            if let Some(states) = cache.cards.get_mut(&job.entity)
+            if let Some((_, states)) = cache.cards.get_mut(&job.entity)
                 && let Some((_, state)) = states.get_mut(job.card as usize)
                 && state.pending == Some(job.rect)
             {
@@ -286,7 +317,7 @@ fn update_surface_cache(
                 state.captured = true;
                 cache.captured_total += 1;
                 state.captured_at = cache.captured_total;
-            } else if let Some(states) = cache.cards.get_mut(&job.entity)
+            } else if let Some((_, states)) = cache.cards.get_mut(&job.entity)
                 && let Some((_, state)) = states.get_mut(job.card as usize)
                 && state.rect == Some(job.rect)
             {
@@ -304,7 +335,7 @@ fn update_surface_cache(
     // captured with its colours): no new captures.
     let camera = patina_cameras.iter().next().map(GlobalTransform::translation).filter(|_| !shader_complexity_on(active.as_deref()));
     let Some(camera) = camera else {
-        apply_capture_layers(cache, &capture_cameras, &mut layers, &mut commands);
+        apply_capture_layers(cache, &capture_cameras, &mut targets, &fallbacks, &mut commands);
         return;
     };
 
@@ -312,9 +343,11 @@ fn update_surface_cache(
     let alive: HashMap<Entity, usize> = scene.instances.iter().enumerate().map(|(i, inst)| (inst.entity, i)).collect();
     let gone: Vec<Entity> = cache.cards.keys().filter(|e| !alive.contains_key(*e)).copied().collect();
     for entity in gone {
-        for (_, state) in cache.cards.remove(&entity).unwrap_or_default() {
-            for rect in [state.rect, state.pending].into_iter().flatten() {
-                cache.allocator.free(rect);
+        if let Some((_, states)) = cache.cards.remove(&entity) {
+            for (_, state) in states {
+                for rect in [state.rect, state.pending].into_iter().flatten() {
+                    cache.allocator.free(rect);
+                }
             }
         }
         cache.dirty = true;
@@ -323,8 +356,23 @@ fn update_surface_cache(
     let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>)> = Vec::new();
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
-        let states = cache.cards.entry(instance.entity).or_insert_with(|| {
-            data.cards().map(|card| (*card, CardState { rect: None, pending: None, captured: false, captured_at: 0 })).collect()
+        let mesh_changed = cache.cards.get(&instance.entity).is_some_and(|(mesh_id, _)| *mesh_id != instance.mesh);
+        if mesh_changed {
+            if let Some((_, old_states)) = cache.cards.remove(&instance.entity) {
+                for (_, state) in old_states {
+                    for rect in [state.rect, state.pending].into_iter().flatten() {
+                        cache.allocator.free(rect);
+                    }
+                }
+            }
+            cache.dirty = true;
+        }
+        let (_, states) = cache.cards.entry(instance.entity).or_insert_with(|| {
+            let cards = data
+                .cards()
+                .map(|card| (*card, CardState { rect: None, pending: None, captured: false, captured_at: 0 }))
+                .collect();
+            (instance.mesh, cards)
         });
         for (index, (card, state)) in states.iter().enumerate() {
             let (axes, extent) = world_axes(card, &instance.world_from_local);
@@ -356,7 +404,7 @@ fn update_surface_cache(
     let mut free_cameras: Vec<usize> = (0..cameras).filter(|i| !busy.contains(i)).collect();
     let mut jobs: Vec<CaptureJob> = Vec::new();
     for (_, entity, card, wanted) in requests {
-        let Some(states) = cache.cards.get_mut(&entity) else { continue };
+        let Some((_, states)) = cache.cards.get_mut(&entity) else { continue };
         let (card_data, state) = &mut states[card as usize];
         let current = state.rect.map(|r| (r.w, r.h));
         // A capture in flight writes into its rectangle: that one is not freed yet.
@@ -417,7 +465,7 @@ fn update_surface_cache(
         let oldest = cache
             .cards
             .iter()
-            .flat_map(|(entity, states)| states.iter().enumerate().map(move |(i, (_, state))| (*entity, i as u32, state)))
+            .flat_map(|(entity, (_, states))| states.iter().enumerate().map(move |(i, (_, state))| (*entity, i as u32, state)))
             .filter(|(.., state)| state.captured)
             .inspect(|_| captured += 1)
             .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
@@ -429,7 +477,7 @@ fn update_surface_cache(
             && (at <= captured || cache.frame % REFRESH_INTERVAL == 0)
             && let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i])
         {
-            let (axes, _) = world_axes(&cache.cards[&entity][card as usize].0, &instance.world_from_local);
+            let (axes, _) = world_axes(&cache.cards[&entity].1[card as usize].0, &instance.world_from_local);
             jobs.push(CaptureJob { entity, card, rect, axes, ready: false, waited: 0 });
         }
     }
@@ -442,7 +490,7 @@ fn update_surface_cache(
         }
         let Some(job) = jobs.next() else { continue };
         let Some(instance) = alive.get(&job.entity).map(|&i| &scene.instances[i]) else { continue };
-        let card = cache.cards[&job.entity][job.card as usize].0;
+        let card = cache.cards[&job.entity].1[job.card as usize].0;
         let (axes, extent) = world_axes(&card, &instance.world_from_local);
         let center = instance.world_from_local.transform_point3(Vec3::from_array(card.center));
         // Eye in front of the card, looking towards the inside of the mesh (−normal).
@@ -466,12 +514,12 @@ fn update_surface_cache(
         );
         capture.job = Some(job);
     }
-    apply_capture_layers(cache, &capture_cameras, &mut layers, &mut commands);
+    apply_capture_layers(cache, &capture_cameras, &mut targets, &fallbacks, &mut commands);
 
     if cache.log_timer.elapsed().as_secs_f32() > 2.0 {
         cache.log_timer = std::time::Instant::now();
-        let cards: usize = cache.cards.values().map(Vec::len).sum();
-        let captured: usize = cache.cards.values().flatten().filter(|(_, s)| s.captured).count();
+        let cards: usize = cache.cards.values().map(|(_, v)| v.len()).sum();
+        let captured: usize = cache.cards.values().flat_map(|(_, v)| v.iter()).filter(|(_, s)| s.captured).count();
         debug!(
             "patina surface cache: {cards} cards, {captured} captured, {} of {} pages, {} captures in total",
             cache.pages_used(),
@@ -482,19 +530,34 @@ fn update_surface_cache(
     if cache.dirty {
         cache.dirty = false;
         cache.revision += 1;
-        snapshot.cards = cache.cards.clone();
+        snapshot.cards = cache.cards.iter().map(|(&entity, (_, states))| (entity, states.clone())).collect();
         snapshot.revision = cache.revision;
     }
 }
 
 /// The render layers of the entities being captured, decided once per frame: the
-/// original layer plus those of the cameras capturing them (in
-/// preparation or in copy). Entities that no camera uses any more go back to the
-/// original layer.
+/// original layer plus those of the cameras capturing them (in preparation or in
+/// copy). Entities that no camera uses any more go back to the original layer.
+///
+/// For `FacetMesh3d` entities (without `Mesh3d`), a temporary [`PatinaCardProxy`]
+/// child carrying the cached fallback `Mesh3d` and the entity's material is
+/// placed on the capture layers instead, avoiding per-capture Facet view buffers.
+#[allow(clippy::type_complexity)]
 fn apply_capture_layers(
     cache: &mut SurfaceCache,
     capture_cameras: &Query<(&mut CardCaptureCamera, &mut Camera, &mut Transform, &mut Projection)>,
-    layers: &mut Query<Option<&mut RenderLayers>, Without<CardCaptureCamera>>,
+    targets: &mut Query<
+        (
+            Option<&mut RenderLayers>,
+            Has<Mesh3d>,
+            Option<&FacetMesh3d>,
+            Option<&MeshMaterial3d<StandardMaterial>>,
+            Option<&MeshMaterial3d<GraphMaterialAsset>>,
+            Option<&MeshMaterial3d<CustomMaterial>>,
+        ),
+        Without<CardCaptureCamera>,
+    >,
+    fallbacks: &FacetFallbackMeshes,
     commands: &mut Commands,
 ) {
     let mut active: HashMap<Entity, Vec<usize>> = HashMap::default();
@@ -506,7 +569,7 @@ fn apply_capture_layers(
     let finished: Vec<Entity> = cache.original_layers.keys().filter(|e| !active.contains_key(*e)).copied().collect();
     for entity in finished {
         let original = cache.original_layers.remove(&entity).flatten();
-        if layers.get(entity).is_err() {
+        if targets.get(entity).is_err() {
             continue;
         }
         match original {
@@ -518,8 +581,83 @@ fn apply_capture_layers(
             }
         }
     }
+    let finished_proxies: Vec<Entity> = cache.card_proxies.keys().filter(|e| !active.contains_key(*e)).copied().collect();
+    for entity in finished_proxies {
+        if let Some(proxy) = cache.card_proxies.remove(&entity) {
+            commands.entity(proxy).try_despawn();
+        }
+    }
     for (entity, extra) in active {
-        let Ok(current) = layers.get(entity) else { continue };
+        let Ok((current, has_mesh, facet, standard, graph, custom)) = targets.get(entity) else {
+            if let Some(proxy) = cache.card_proxies.remove(&entity) {
+                commands.entity(proxy).try_despawn();
+            }
+            continue;
+        };
+        if !has_mesh && let Some(facet) = facet {
+            // If this entity just switched from Mesh3d to FacetMesh3d mid-capture,
+            // restore any previous layer override on the entity itself.
+            if let Some(original) = cache.original_layers.remove(&entity) {
+                match original {
+                    Some(original) => {
+                        commands.entity(entity).insert(original);
+                    }
+                    None => {
+                        commands.entity(entity).remove::<RenderLayers>();
+                    }
+                }
+            }
+            let Some(fallback) = fallbacks.get(facet.asset.id(), facet.mesh) else { continue };
+            let mut capture_layers = RenderLayers::none();
+            for layer in extra {
+                capture_layers = capture_layers.with(layer);
+            }
+            let proxy = match cache.card_proxies.get(&entity).copied() {
+                Some(proxy) => {
+                    commands.entity(proxy).try_insert((Mesh3d(fallback.clone()), capture_layers));
+                    proxy
+                }
+                None => {
+                    let proxy = commands
+                        .spawn((
+                            Name::new("Patina Card Proxy"),
+                            PatinaInternal,
+                            PatinaCardProxy,
+                            crate::settings::RenderInternal,
+                            NotShadowCaster,
+                            Mesh3d(fallback.clone()),
+                            capture_layers,
+                            Transform::IDENTITY,
+                            Visibility::Inherited,
+                            ChildOf(entity),
+                        ))
+                        .id();
+                    cache.card_proxies.insert(entity, proxy);
+                    proxy
+                }
+            };
+            if let Some(material) = graph {
+                commands
+                    .entity(proxy)
+                    .try_remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<CustomMaterial>)>()
+                    .try_insert(material.clone());
+            } else if let Some(material) = custom {
+                commands
+                    .entity(proxy)
+                    .try_remove::<(MeshMaterial3d<StandardMaterial>, MeshMaterial3d<GraphMaterialAsset>)>()
+                    .try_insert(material.clone());
+            } else if let Some(material) = standard {
+                commands
+                    .entity(proxy)
+                    .try_remove::<(MeshMaterial3d<GraphMaterialAsset>, MeshMaterial3d<CustomMaterial>)>()
+                    .try_insert(material.clone());
+            }
+            continue;
+        }
+        // Regular Mesh3d entity: remove any stale card proxy if it switched back from Facet.
+        if let Some(proxy) = cache.card_proxies.remove(&entity) {
+            commands.entity(proxy).try_despawn();
+        }
         let original = cache.original_layers.entry(entity).or_insert_with(|| current.cloned()).clone();
         let mut wanted = original.unwrap_or_default();
         for layer in extra {

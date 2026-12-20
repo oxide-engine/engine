@@ -10,6 +10,8 @@
 pub mod core;
 
 #[cfg(feature = "bevy")]
+pub mod facet_fallback;
+#[cfg(feature = "bevy")]
 pub mod gather;
 #[cfg(feature = "bevy")]
 pub mod hardware_rt;
@@ -100,6 +102,7 @@ mod plugin {
                 crate::profiler::enable_gpu_timings(app, true);
             }
             settings::build(app);
+            super::facet_fallback::build(app);
             super::sdf::build(app);
             super::sdf_gpu::build(app);
             super::surface_cache::build(app);

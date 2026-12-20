@@ -42,6 +42,9 @@ pub struct ConvertOptions {
     /// Subdivision before the clusters (for Displacement): the longest edge,
     /// in metres; `None` keeps the triangles of the file.
     pub tessellation: Option<f32>,
+    /// Triangle budget for the fallback mesh used by ray tracing, distance
+    /// fields and GI cards; `None` uses the automatic 1/16 budget.
+    pub fallback_triangles: Option<usize>,
 }
 
 /// At most this many triangles per primitive come out of the subdivision.
@@ -49,7 +52,13 @@ pub const MAX_TESSELLATED_TRIANGLES: usize = 8_000_000;
 
 impl ConvertOptions {
     pub fn new(precision: i32) -> Self {
-        Self { precision, blend_as_mask: false, ignore_vertex_colors: false, tessellation: None }
+        Self {
+            precision,
+            blend_as_mask: false,
+            ignore_vertex_colors: false,
+            tessellation: None,
+            fallback_triangles: None,
+        }
     }
 }
 
@@ -94,7 +103,7 @@ pub fn convert(
             let dag = dag::build(source);
             let hierarchy = hierarchy::build(&dag);
             let precision = encode::effective_precision(source, precision);
-            encode::encode(name, source, &dag, &hierarchy, precision)
+            encode::encode_with_fallback(name, source, &dag, &hierarchy, precision, options.fallback_triangles)
         })
         .collect();
 
@@ -336,5 +345,14 @@ mod tests {
         let (meshes, streaming) = FacetFile::read_meta(&bytes).unwrap();
         assert_eq!(meshes, file.meshes);
         assert_eq!(streaming, file.streaming.len() as u64);
+
+        // Custom fallback triangle budget is respected.
+        let mut custom = ConvertOptions::new(14);
+        custom.fallback_triangles = Some(1024);
+        let (file_custom, _) = convert(&glb, &|_| Ok(bin.clone()), custom).unwrap();
+        let default_tris = file.meshes[0].fallback.triangle_count();
+        let custom_tris = file_custom.meshes[0].fallback.triangle_count();
+        assert!(custom_tris <= 1024, "custom fallback {custom_tris} > 1024");
+        assert!(custom_tris > default_tris, "expected custom fallback ({custom_tris}) > default 1/16 ({default_tris})");
     }
 }

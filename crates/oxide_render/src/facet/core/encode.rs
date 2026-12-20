@@ -105,8 +105,22 @@ impl ClusterLayout {
     }
 }
 
-/// Converts a mesh. `name` is the key of the primitive.
+/// Converts a mesh with the default fallback triangle budget. `name` is the key
+/// of the primitive.
 pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy, precision: i32) -> Encoded {
+    encode_with_fallback(name, source, dag, hierarchy, precision, None)
+}
+
+/// Converts a mesh with an optional fallback triangle budget (`None`: default
+/// 1/16 clamped to 128..65,536). `name` is the key of the primitive.
+pub fn encode_with_fallback(
+    name: &str,
+    source: &SourceMesh,
+    dag: &Dag,
+    hierarchy: &Hierarchy,
+    precision: i32,
+    fallback_budget: Option<usize>,
+) -> Encoded {
     let scale = (precision as f32).exp2();
     let quantized: Vec<[i32; 3]> =
         source.positions.iter().map(|p| p.map(|v| (v * scale).round() as i32)).collect();
@@ -272,7 +286,13 @@ pub fn encode(name: &str, source: &SourceMesh, dag: &Dag, hierarchy: &Hierarchy,
             group_parent_ranges,
             group_parent_groups,
             root_page_data,
-            fallback: super::fallback::build(source, dag, super::fallback::default_budget(source.triangle_count())),
+            fallback: super::fallback::build(
+                source,
+                dag,
+                fallback_budget
+                    .filter(|&n| n > 0)
+                    .unwrap_or_else(|| super::fallback::default_budget(source.triangle_count())),
+            ),
         },
         streaming,
         locations,
