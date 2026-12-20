@@ -175,13 +175,13 @@ fn sync_foliage_proxies(
     fallbacks: Res<FacetFallbackMeshes>,
     facets: Option<Res<Assets<FacetAsset>>>,
     mut state: ResMut<FoliageProxies>,
-    cameras: Query<&GlobalTransform, (With<Patina>, Without<super::surface_cache::CardCaptureCamera>)>,
+    cameras: Query<(&Camera, &GlobalTransform), (With<Patina>, Without<super::surface_cache::CardCaptureCamera>)>,
     batches: Query<(Entity, &FacetInstances, &InheritedVisibility), (Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
     changed_batches: Query<(), Or<(Changed<FacetInstances>, Changed<InheritedVisibility>)>>,
     mut removed_batches: RemovedComponents<FacetInstances>,
     mut facet_events: MessageReader<AssetEvent<FacetAsset>>,
 ) {
-    let camera_pos = cameras.iter().next().map(GlobalTransform::translation);
+    let camera_pos = super::surface_cache::viewer_position(cameras.iter());
     let max_distance = settings.foliage_rt_distance.max(0.0);
     let max_instances = settings.foliage_rt_max_instances as usize;
     let now = time.map_or(f32::INFINITY, |t| t.elapsed_secs());
@@ -436,7 +436,9 @@ mod tests {
         let mat = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
 
         // Camera at origin.
-        app.world_mut().spawn((Patina::default(), GlobalTransform::IDENTITY));
+        app.world_mut().spawn((Patina::default(), Camera::default(), GlobalTransform::IDENTITY));
+        // The camera of the level while the editor looks through its own: not the viewer.
+        app.world_mut().spawn((Patina::default(), Camera { is_active: false, ..default() }, GlobalTransform::from_xyz(80.0, 0.0, 0.0)));
 
         // 3 trees casting shadows at 10m, 20m, 80m (only 10m and 20m are within 50m; cap=2).
         let tree_instances = vec![
