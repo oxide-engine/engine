@@ -457,7 +457,9 @@ pub struct HeightFogSettings {
     pub falloff: f32,
     /// Color of the fog (how much it scatters the light it receives).
     pub color: Color,
-    /// Sky light on the fog: color and illuminance in lux.
+    /// Sky light on the fog: color and illuminance in lux. With a Sky in the level
+    /// it follows the hour and the clouds, and this is how strong it is: 4000 is
+    /// the light of the day as it is, 8000 twice that.
     pub ambient_color: Color,
     pub ambient_intensity: f32,
     /// Multiplies the sun light in the fog.

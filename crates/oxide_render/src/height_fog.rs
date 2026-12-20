@@ -14,7 +14,8 @@
 //!   the point and the sun, analytic too;
 //! - the clustered point and spot lights, with their shadows
 //!   (`local_lights_intensity`, 0 turns them off);
-//! - the ambient light is uniform (a sky of illuminance `ambient_intensity`).
+//! - the ambient light is uniform (a sky of illuminance `ambient_intensity`);
+//!   with a Sky in the level it follows the hour and the clouds ([`under_sky`]).
 //!
 //! The ray is marched in `steps` segments up to the end of the sun's shadow
 //! cascades: three quarters within the first 64 m, denser near the camera,
@@ -46,7 +47,8 @@ use bevy::render::{Extract, ExtractSchedule, RenderApp, RenderStartup};
 use bevy::shader::ShaderDefVal;
 use bytemuck::{Pod, Zeroable};
 
-use crate::settings::{HeightFogSettings, ResolvedRenderSettings};
+use crate::settings::{HeightFogSettings, RenderInternal, ResolvedRenderSettings};
+use crate::weather::overcast::{overcast_amount, overcast_luminance};
 
 /// Below the base height the density grows by at most this much.
 pub const MAX_GROWTH: f32 = 8.0;
@@ -101,20 +103,50 @@ impl GpuHeightFog {
     }
 }
 
+/// The ambient light the settings give by default, in lux: with a Sky they are a
+/// multiplier of the daylight, 1 at this value.
+const DEFAULT_AMBIENT: f32 = 4000.0;
+
+/// The fog under a Sky: its ambient light is the light of the sky, from a sun of
+/// `illuminance` lux at a height whose sine is `height`, through clouds that cover
+/// `coverage` of it. Blue (the color of the settings) when clear, grey when closed.
+pub(crate) fn under_sky(mut fog: HeightFogSettings, illuminance: f32, height: f32, coverage: f32) -> HeightFogSettings {
+    let overcast = overcast_amount(coverage);
+    // A clear sky gives about an eighth of the sunlight; a closed one lets a quarter through.
+    let closed = overcast_luminance(illuminance, height) * std::f32::consts::PI;
+    let lux = closed * (0.5 + 0.5 * overcast);
+    let color = fog.ambient_color.to_linear();
+    let luminance = color.luminance().max(1e-3);
+    let clear = LinearRgba::rgb(color.red / luminance, color.green / luminance, color.blue / luminance);
+    fog.ambient_color = Color::LinearRgba(clear.mix(&LinearRgba::rgb(0.95, 1.0, 1.06), overcast));
+    fog.ambient_intensity = lux * fog.ambient_intensity.max(0.0) / DEFAULT_AMBIENT;
+    fog
+}
+
 /// The 3D cameras with the height fog on in their resolved settings.
 fn extract_height_fog(
     mut commands: Commands,
+    suns: Extract<Query<(&DirectionalLight, &GlobalTransform), Without<RenderInternal>>>,
     cameras: Extract<Query<(RenderEntity, &Camera, Option<&ResolvedRenderSettings>), With<Camera3d>>>,
     scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
 ) {
+    let sun = suns.iter().max_by(|a, b| a.0.illuminance.total_cmp(&b.0.illuminance)).map(|(light, at)| (light.illuminance, at.back().z));
     for (render_entity, camera, resolved) in &cameras {
         let Ok(mut entity) = commands.get_entity(render_entity) else { continue };
+        let sky = resolved.is_some_and(|resolved| resolved.sky.is_some());
         match resolved.map(|resolved| &resolved.settings).filter(|s| camera.is_active && s.height_fog.enabled && s.height_fog.density > 0.0) {
             Some(settings) => {
                 // `r.height_fog.max_steps`.
                 let fog = match scalability.as_deref() {
                     Some(scalability) => scalability.height_fog(&settings.height_fog),
                     None => settings.height_fog.clone(),
+                };
+                let fog = match sun.filter(|_| sky) {
+                    Some((illuminance, height)) => {
+                        let coverage = if settings.clouds.enabled { settings.clouds.coverage } else { 0.0 };
+                        under_sky(fog, illuminance, height, coverage)
+                    }
+                    None => fog,
                 };
                 entity.insert(ViewHeightFog(GpuHeightFog::from_settings(&fog)));
             }
@@ -290,6 +322,22 @@ mod tests {
         assert_eq!(gpu.lighting[2], 128.0);
         assert!(gpu.lighting[0] < 1.0);
         assert_eq!(std::mem::size_of::<GpuHeightFog>(), 80);
+    }
+
+    #[test]
+    fn under_a_sky_the_fog_is_as_bright_as_the_day() {
+        let light = |illuminance, height, coverage| {
+            let fog = under_sky(HeightFogSettings::default(), illuminance, height, coverage);
+            (fog.ambient_color.to_linear(), fog.ambient_color.to_linear().luminance() * fog.ambient_intensity)
+        };
+        let (clear, noon) = light(100_000.0, 0.9, 0.0);
+        let (closed, storm) = light(100_000.0, 0.9, 1.0);
+        assert!((8_000.0..16_000.0).contains(&noon) && (16_000.0..30_000.0).contains(&storm), "{noon} {storm}");
+        assert!(clear.blue > 1.5 * clear.red && closed.blue < 1.2 * closed.red, "blue when clear, grey when closed");
+        assert_eq!(light(0.0, -0.5, 1.0).1, 0.0, "dark at night");
+        let half = HeightFogSettings { ambient_intensity: 0.5 * DEFAULT_AMBIENT, ..default() };
+        let dimmed = under_sky(half, 100_000.0, 0.9, 0.0);
+        assert!((dimmed.ambient_color.to_linear().luminance() * dimmed.ambient_intensity / noon - 0.5).abs() < 1e-3);
     }
 
     #[test]

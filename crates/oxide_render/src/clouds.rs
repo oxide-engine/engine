@@ -29,11 +29,12 @@
 
 use bevy::asset::{RenderAssetUsages, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
-use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
+use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::prepass::DeferredPrepass;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::ecs::schedule::{InternedSystemSet, NodeId, ScheduleGraph};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::pbr::{MeshPipelineKey, MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
+use bevy::pbr::{MeshPipelineKey, MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache, main_transmissive_pass_3d};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -79,15 +80,54 @@ impl Plugin for CloudsPlugin {
                     .after(crate::patina::gather::patina_composite)
                     .after(bevy::pbr::deferred::deferred_lighting)
                     .before(main_opaque_pass_3d),
-            )
-            .add_systems(
+            );
+    }
+
+    fn finish(&self, app: &mut App) {
+        let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
+        // Behind what is see-through: over the sky, before the glass, the
+        // water and the translucent materials, which then show the clouds.
+        let sky = render_app.world().resource::<Schedules>().get(Core3d).and_then(|schedule| sky_pass(schedule.graph()));
+        if let Some(sky) = sky {
+            render_app.add_systems(
+                Core3d,
+                clouds
+                    .after(sky)
+                    .after(main_opaque_pass_3d)
+                    .after(crate::facet::render::main_pass::<false>)
+                    .before(main_transmissive_pass_3d)
+                    .before(main_transparent_pass_3d)
+                    .in_set(Core3dSystems::MainPass),
+            );
+        } else {
+            warn!("the sky pass of Bevy was not found: clouds do not show through glass and translucent materials");
+            render_app.add_systems(
                 Core3d,
                 clouds
                     .after(Core3dSystems::MainPass)
                     .before(crate::height_fog::height_fog)
                     .before(Core3dSystems::EarlyPostProcess),
             );
+        }
     }
+}
+
+/// The pass that draws the atmosphere. Bevy keeps it private, and orders it
+/// only against the opaque and the transparent pass, outside the set of the
+/// main pass: no other system is placed like that. (Found by its place and not
+/// by its name, because names are not in the build.)
+fn sky_pass(graph: &ScheduleGraph) -> Option<InternedSystemSet> {
+    let set = |set: InternedSystemSet| graph.system_sets.get_key(set).map(NodeId::Set);
+    let opaque = set(main_opaque_pass_3d.into_system_set().intern())?;
+    let transparent = set(main_transparent_pass_3d.into_system_set().intern())?;
+    let main_pass = set(Core3dSystems::MainPass.intern())?;
+    let (order, members) = (graph.dependency().graph(), graph.hierarchy().graph());
+    let mut found = graph.systems.iter().filter(|(key, ..)| {
+        let system = NodeId::System(*key);
+        order.contains_edge(opaque, system) && order.contains_edge(system, transparent) && !members.contains_edge(main_pass, system)
+    });
+    let (_, sky, _) = found.next()?;
+    found.next().is_none().then(|| sky.default_system_sets().into_iter().next())?
 }
 
 /// The noise texture, when it is ready.
@@ -371,15 +411,19 @@ fn init_clouds(
 /// The clouds in their frame, then blended with the history and put over the scene.
 #[allow(clippy::too_many_arguments)]
 fn clouds(
-    view: ViewQuery<(
-        &ViewTarget,
-        &ViewDepthStencilTexture,
-        &ExtractedView,
-        &MeshViewBindGroup,
-        &Msaa,
-        &ViewClouds,
-        &ViewCloudTextures,
-    )>,
+    // Not over the costs of Shader Complexity: they are in the picture by now.
+    view: ViewQuery<
+        (
+            &ViewTarget,
+            &ViewDepthStencilTexture,
+            &ExtractedView,
+            &MeshViewBindGroup,
+            &Msaa,
+            &ViewClouds,
+            &ViewCloudTextures,
+        ),
+        Without<crate::shader_complexity::ComplexityTexture>,
+    >,
     shader: Option<Res<CloudShader>>,
     noise: Option<Res<CloudNoise>>,
     images: Res<RenderAssets<GpuImage>>,
@@ -729,6 +773,22 @@ mod tests {
         assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_GAUSSIAN), "SHADOW_FILTER_METHOD_GAUSSIAN");
         assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_TEMPORAL), "SHADOW_FILTER_METHOD_TEMPORAL");
         assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_HARDWARE_2X2), "SHADOW_FILTER_METHOD_HARDWARE_2X2");
+    }
+
+    #[test]
+    fn the_sky_pass_is_the_one_outside_the_main_set() {
+        fn sky() {}
+        fn luts() {}
+        fn facet() {}
+        // The order of Bevy's plugins, with one pass of ours in the set.
+        let mut schedule = Schedule::new(Core3d);
+        schedule.add_systems((main_opaque_pass_3d, main_transparent_pass_3d).chain().in_set(Core3dSystems::MainPass));
+        schedule.add_systems(main_transmissive_pass_3d.after(main_opaque_pass_3d).before(main_transparent_pass_3d).in_set(Core3dSystems::MainPass));
+        schedule.add_systems(facet.after(main_opaque_pass_3d).before(main_transparent_pass_3d).in_set(Core3dSystems::MainPass));
+        schedule.add_systems(luts.before(Core3dSystems::MainPass));
+        assert!(sky_pass(schedule.graph()).is_none());
+        schedule.add_systems(sky.after(main_opaque_pass_3d).before(main_transparent_pass_3d));
+        assert_eq!(sky_pass(schedule.graph()), Some(sky.into_system_set().intern()));
     }
 
     #[test]
