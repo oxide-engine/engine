@@ -12,7 +12,7 @@ use bevy::remote::{BrpError, BrpResult};
 use oxide_protocol::spline::{EditParams, EditResult, PointRow, SplineChange, SplineParams, SplineState};
 use oxide_remote::EditorOnly;
 use oxide_remote::editor::component_handles::{component_edit, pixel_at};
-use oxide_remote::editor::{EditorCamera, EditorGizmos, EditorState, GizmoDrag, Handle, HandleId, HandleSystems, Handles, Motion, Navigation};
+use oxide_remote::editor::{Combine, EditorCamera, EditorGizmos, EditorState, GizmoDrag, Handle, HandleId, HandleSystems, Handles, Motion, Navigation};
 use oxide_render::zones::spline::{Spline, SplinePoint, Tangent};
 use serde_json::Value;
 
@@ -192,7 +192,7 @@ fn add_point_on_click(
     mut splines: Query<(&mut Spline, &GlobalTransform)>,
 ) {
     let (Some(mut editor), Some(mut handles), Some(mut navigation)) = (editor, handles, navigation) else { return };
-    let Some(click) = navigation.click.filter(|click| click.additive) else { return };
+    let Some(click) = navigation.click.filter(|click| click.combine == Combine::Toggle) else { return };
     let (Some(entity), Ok((camera, camera_transform))) = (editor.primary().filter(|_| !editor.viewing_game()), camera.single()) else { return };
     let Ok((mut spline, transform)) = splines.get_mut(entity) else { return };
     let Some(t) = curve_under(&spline, transform, camera, camera_transform, click.at) else { return };

@@ -219,13 +219,35 @@ impl Gesture {
     }
 }
 
+/// What a click does to the selection, as in Unreal.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Combine {
+    #[default]
+    Replace,
+    /// Shift: adds, and never removes.
+    Add,
+    /// Ctrl: adds, or removes what is already selected.
+    Toggle,
+}
+
+impl Combine {
+    /// With both keys Ctrl wins.
+    fn from_keys(ctrl: bool, shift: bool) -> Self {
+        match (ctrl, shift) {
+            (true, _) => Self::Toggle,
+            (false, true) => Self::Add,
+            (false, false) => Self::Replace,
+        }
+    }
+}
+
 /// A left click in the viewport: press and release without moving the mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Click {
     /// Logical pixels in the viewport.
     pub at: Vec2,
-    /// Ctrl was down: add to the selection or remove from it.
-    pub additive: bool,
+    /// From the keys held at the press.
+    pub combine: Combine,
 }
 
 /// What the camera does with the mouse, for the other editor tools.
@@ -244,7 +266,7 @@ pub struct Navigation {
 #[derive(Clone, Copy)]
 struct Press {
     at: Vec2,
-    additive: bool,
+    combine: Combine,
     moved: f32,
 }
 
@@ -430,13 +452,13 @@ pub fn navigate(
         // so is a component handle or a radius under the cursor.
         navigation.left_is_camera = gizmo.hovered().is_none() && !handles.busy() && !radius.is_busy() && !state.brush_active;
         if navigation.left_is_camera && !alt {
-            drag.press = pointer.map(|at| Press { at, additive: ctrl_down(keys, in_front), moved: 0.0 });
+            drag.press = pointer.map(|at| Press { at, combine: Combine::from_keys(ctrl_down(keys, in_front), shift_down(keys, in_front)), moved: 0.0 });
         }
     }
     if !buttons.pressed(MouseButton::Left) && drag.gesture.is_none_or(|gesture| gesture.button() != MouseButton::Left) {
         // Released without moving: a click.
         if let Some(press) = drag.press.take() {
-            navigation.click = Some(Click { at: press.at, additive: press.additive });
+            navigation.click = Some(Click { at: press.at, combine: press.combine });
         }
         navigation.left_is_camera = false;
     }

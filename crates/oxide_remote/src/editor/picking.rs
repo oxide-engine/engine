@@ -106,17 +106,12 @@ pub fn click_to_select(
     if state.viewing_game() || state.brush_active || drag.is_active() {
         return;
     }
-    let (cursor, additive) = (click.at, click.additive);
+    let (cursor, combine) = (click.at, click.combine);
     let icon = icons.at(cursor);
     commands.queue(move |world: &mut World| {
-        // Ctrl+click adds or removes from the selection, as in Unreal.
         let hit = icon.or_else(|| pick(world, cursor));
         let mut state = world.resource_mut::<EditorState>();
-        match (hit, additive) {
-            (Some(entity), true) => state.toggle(entity),
-            (None, true) => {}
-            (hit, false) => state.select(hit.into_iter().collect()),
-        }
+        state.click(hit, combine);
     });
 }
 
