@@ -214,7 +214,7 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
 /// in centimeters in the world, plus a conservative margin when wind is active.
 fn wpo_growth(instance: Instance) -> vec3<f32> {
     let wpo_margin = f32((instance.flags >> 16u) & 0x7fffu) * 0.01;
-    let wind = f32(instance.flags & 0x0fffu) / 64.0;
+    let wind = f32(instance.flags & 0x00ffu) / 32.0;
     let wind_margin = select(0.0, clamp(wind * 2.0, 0.5, 4.0), wind > 0.0);
     let margin = wpo_margin + wind_margin;
     if margin <= 0.0 {

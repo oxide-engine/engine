@@ -602,6 +602,7 @@ fn update_cells(
                 cast_shadows: kind.cast_shadows,
                 wind: kind.wind.max(0.0),
                 color_variation: kind.color_variation.clamp(0.0, 0.5),
+                subsurface: kind.subsurface.clamp(0.0, 1.0),
             };
             // With only Facet pieces the previous entities are reused: the block does not
             // disappear even for a frame while the terrain is edited.

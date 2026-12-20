@@ -201,6 +201,8 @@ pub struct GraphShader {
     /// By how much Facet widens the cluster bounds for the moved vertices
     /// (Max WPO Displacement plus the reach of Displacement), in metres.
     pub facet_wpo_margin: f32,
+    /// Two-sided foliage light transmission is active (`Subsurface` pin connected or > 0).
+    pub uses_subsurface: bool,
 }
 
 /// The pipeline key: the shader (index in the registry of
@@ -1110,10 +1112,14 @@ impl Resolver<'_> {
         });
         let material = match existing.filter(|material| self.materials.contains(material)) {
             Some(material) => {
-                if self.materials.get(&material).is_some_and(|current| current.extension.params != params)
+                if self
+                    .materials
+                    .get(&material)
+                    .is_some_and(|current| current.extension.params != params || current.extension.uses_subsurface != compiled.uses_subsurface)
                     && let Some(mut current) = self.materials.get_mut(&material)
                 {
                     current.extension.params = params;
+                    current.extension.uses_subsurface = compiled.uses_subsurface;
                 }
                 material
             }
@@ -1166,6 +1172,7 @@ impl Resolver<'_> {
                         uses_displacement: compiled.uses_displacement,
                         tessellation_edge: if compiled.uses_displacement { settings.tessellation_edge.max(0.0) } else { 0.0 },
                         facet_wpo_margin: crate::facet::graph::wpo_margin(&compiled),
+                        uses_subsurface: compiled.uses_subsurface,
                     },
                 });
                 self.state.materials.insert(material_key, (material.clone(), generation));

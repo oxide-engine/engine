@@ -32,10 +32,12 @@ pub struct FacetInstances {
     pub graph_material: Option<Handle<GraphMaterialAsset>>,
     pub instances: Arc<Vec<BulkInstance>>,
     pub cast_shadows: bool,
-    /// How much the wind bends them (0 = still, up to 63).
+    /// How much the wind bends them (0 = still, up to 7.97).
     pub wind: f32,
     /// Per-instance brightness and subtle hue variation (0 = uniform, up to 0.5).
     pub color_variation: f32,
+    /// Two-sided light transmission through thin foliage (0 = off, up to 1.0).
+    pub subsurface: f32,
 }
 
 impl FacetInstances {
@@ -257,9 +259,10 @@ impl BulkInstances {
             let mat = source.instance_material();
             let material = materials.slot(mat);
             let margin_flags = extracted_materials.margin_flags(&mat);
-            let wind_bits = ((source.wind.clamp(0.0, 63.0) * 64.0) as u32).min(0x0fff);
+            let wind_bits = ((source.wind.clamp(0.0, 7.96875) * 32.0).round() as u32).min(0x00ff);
+            let subsurface_bits = ((source.subsurface.clamp(0.0, 1.0) * 15.0).round() as u32).min(0x0f) << 8;
             let variation_bits = ((source.color_variation.clamp(0.0, 0.5) * 30.0).round() as u32).min(0x0f) << 12;
-            let flags = wind_bits | variation_bits | margin_flags | if source.cast_shadows { 0 } else { NO_SHADOW };
+            let flags = wind_bits | subsurface_bits | variation_bits | margin_flags | if source.cast_shadows { 0 } else { NO_SHADOW };
             let wpo_margin = ((margin_flags >> 16) & 0x7fff) as f32 * 0.01;
             let wind_margin = if source.wind > 0.0 { (source.wind * 2.0).clamp(0.5, 4.0) } else { 0.0 };
             let mesh_aabb = mesh.and_then(|idx| gpu.mesh_aabb(idx));
@@ -530,6 +533,7 @@ mod tests {
                 cast_shadows,
                 wind: 0.0,
                 color_variation: 0.0,
+                subsurface: 0.0,
             },
             visible: true,
             range,

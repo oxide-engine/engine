@@ -137,12 +137,14 @@ impl TerrainDef {
                 (&mut kind.draw_distance, 100.0),
                 (&mut kind.wind, 0.0),
                 (&mut kind.color_variation, 0.15),
+                (&mut kind.subsurface, 0.0),
                 (&mut kind.layer_threshold, 0.5),
             ] {
                 finite(v, default);
             }
             kind.draw_distance = kind.draw_distance.max(0.0);
             kind.color_variation = kind.color_variation.clamp(0.0, 0.5);
+            kind.subsurface = kind.subsurface.clamp(0.0, 1.0);
         }
     }
 
@@ -242,6 +244,8 @@ pub struct FoliageType {
     pub wind: f32,
     /// Per-instance brightness and subtle hue variation (0 = uniform, up to 0.5).
     pub color_variation: f32,
+    /// Two-sided light transmission through thin foliage (0 = off, up to 1.0).
+    pub subsurface: f32,
 }
 
 impl Default for FoliageType {
@@ -263,6 +267,7 @@ impl Default for FoliageType {
             cast_shadows: true,
             wind: 0.3,
             color_variation: 0.15,
+            subsurface: 0.0,
         }
     }
 }

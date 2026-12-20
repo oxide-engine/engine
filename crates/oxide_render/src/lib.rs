@@ -34,6 +34,8 @@ pub mod height_fog;
 #[cfg(feature = "bevy")]
 pub mod film_grain;
 #[cfg(feature = "bevy")]
+pub mod foliage_sss;
+#[cfg(feature = "bevy")]
 pub mod clouds;
 #[cfg(feature = "bevy")]
 pub mod lens_flare;
@@ -112,7 +114,7 @@ mod plugin {
                 (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
-                crate::water::WaterRenderPlugin,
+                (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),
                 crate::decals::DecalPlugin,
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
