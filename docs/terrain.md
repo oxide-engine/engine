@@ -164,10 +164,7 @@ terrain grid.
   given when the plant is added: `TerrainDef::add_foliage`). Where a plant grows
   by itself depends on its id and on the terrain, not on its place in the list:
   adding a flower, removing a shrub or reordering the list leaves every other
-  plant where it stands. `foliage.set` never changes it. A plant without an id,
-  or with the id of one before it in the list (a file written by hand, or before
-  plants had ids), takes the first number no plant has when the terrain is read:
-  two plants never share their spots.
+  plant where it stands. `foliage.set` never changes it.
 - **Patches**: a plant that grows on its own can gather in patches instead of
   spreading evenly (`FoliageType::patches`, 0..1; **Patches** in the Landscape
   panel, `foliage.set patches=…`). A smooth noise over the ground, one bump

@@ -158,33 +158,6 @@ impl TerrainDef {
             finite(&mut kind.patch_size, 30.0);
             kind.patch_size = kind.patch_size.clamp(0.5, 10_000.0);
         }
-        self.unique_foliage_ids();
-    }
-
-    /// Every plant has an id of its own, never 0: two plants with the same id
-    /// (and the same density) would grow on the very same spots. Going down the
-    /// list, a plant without an id, or with one already seen, takes the first
-    /// number that no plant has. A file written without ids gets 1, 2, 3…
-    fn unique_foliage_ids(&mut self) {
-        // The first plant with an id keeps it, also against one before it that has none.
-        let mut owned: Vec<u32> = Vec::new();
-        let mut keeps = vec![false; self.foliage.len()];
-        for (i, kind) in self.foliage.iter().enumerate() {
-            if kind.id != 0 && !owned.contains(&kind.id) {
-                owned.push(kind.id);
-                keeps[i] = true;
-            }
-        }
-        let mut next = 1;
-        for (kind, keeps) in self.foliage.iter_mut().zip(keeps) {
-            if !keeps {
-                while owned.contains(&next) {
-                    next += 1;
-                }
-                kind.id = next;
-                owned.push(next);
-            }
-        }
     }
 
     /// The files in the Content that the terrain uses (layer textures, plant meshes and materials).
@@ -308,12 +281,11 @@ pub struct FoliageType {
 }
 
 impl TerrainDef {
-    /// Adds a plant with an id of its own (the first number no plant has),
+    /// Adds a plant with an id of its own (one more than the highest in use),
     /// whatever `kind.id` says. Returns its place in the list.
     pub fn add_foliage(&mut self, mut kind: FoliageType) -> usize {
-        kind.id = 0;
+        kind.id = self.foliage.iter().map(|k| k.id).max().unwrap_or(0) + 1;
         self.foliage.push(kind);
-        self.unique_foliage_ids();
         self.foliage.len() - 1
     }
 }
@@ -619,32 +591,6 @@ pub struct TerrainSample {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A terrain written before plants had ids, or with a plant copied by hand,
-    /// must not grow two plants on the same spots: every plant ends up with an id
-    /// of its own, and a file without ids gets 1, 2, 3… in the order of the list.
-    #[test]
-    fn plants_without_an_id_or_with_a_copied_one_get_their_own() {
-        let kind = |id: u32| FoliageType { id, ..Default::default() };
-        let ids = |def: &TerrainDef| def.foliage.iter().map(|k| k.id).collect::<Vec<_>>();
-        let mut old = TerrainDef { foliage: vec![kind(0), kind(0), kind(0)], ..Default::default() };
-        old.sanitize();
-        assert_eq!(ids(&old), [1, 2, 3]);
-        // Two alike and one without: the first keeps its id, the others take free numbers.
-        let mut copied = TerrainDef { foliage: vec![kind(2), kind(2), kind(0), kind(1)], ..Default::default() };
-        copied.sanitize();
-        assert_eq!(ids(&copied), [2, 3, 4, 1]);
-        // Nothing to do, nothing changes; and a new plant takes a free number.
-        let before = ids(&copied);
-        copied.sanitize();
-        assert_eq!(ids(&copied), before);
-        copied.foliage.remove(1);
-        let at = copied.add_foliage(kind(2));
-        assert_eq!(copied.foliage[at].id, 3);
-        // Read from a file with no `id` at all.
-        let read = TerrainDef::from_ron("(foliage: [(name: \"A\"), (name: \"B\")])").unwrap();
-        assert_eq!(ids(&read), [1, 2]);
-    }
 
     #[test]
     fn data_file_sits_next_to_the_definition() {
