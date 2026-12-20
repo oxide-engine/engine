@@ -117,7 +117,7 @@
           )),
           illuminance: 100000.0,
           shadow_maps_enabled: true,
-          contact_shadows_enabled: false,
+          contact_shadows_enabled: true,
           affects_lightmapped_mesh_diffuse: true,
           shadow_depth_bias: 0.02,
           shadow_normal_bias: 1.8,
