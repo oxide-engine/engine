@@ -13,8 +13,9 @@ horizon, ready to explore on foot.
 | Mouse | look around |
 | Shift+F1 (editor), Esc (game) | free the mouse; click to capture it again |
 
-- `Content/terrains/valley.oxterrain`: the terrain, with four PBR ground layers
-  (`Meadow`, `Path`, `Rock`, `Forest Floor` in `Content/ground/`, each with
+- `Content/terrains/valley.oxterrain`: the terrain, with six ground layers
+  (`Meadow`, `Path`, `Rock`, `Forest Floor`, `Scree` and `Dark Rock`, the rock in
+  a darker tone; textures in `Content/ground/`, each with
   albedo, normal, packed ORM and height maps) and its plants and rocks, in
   `Content/foliage/`: a meadow of fine grass, green and dry in patches, with
   groups of flowers, ferns, nettles and lone

@@ -160,6 +160,13 @@ terrain grid.
 - **Foliage**: painted plants are saved; those that grow on their own on a
   layer are computed near the camera, always the same. Facet draws them as
   bulk instances (`facet/bulk.rs`): no entity per plant.
+- **Layers from the shape**: `cargo run -p oxide_terrain --example paint_slopes -- <file.oxterrain> <meadow> <rock> <scree> <dark rock>`
+  paints four layers of a terrain from slope, height and noise: meadow where it is gentle, climbing the slopes in
+  patches, scree in tongues under the cliffs, rock in lighter and darker strata. Layers painted by hand that are not
+  named (a path, the floor of a wood) stay. It is how the valley of the Landscape template got its slopes; there is no
+  button for it in the editor yet.
+- **Horizon**: the hills past the border carry on the terrain near it: rock (the first triplanar layer) on what is steep
+  and on what rises high, from the border on, the first layer elsewhere.
 - **Every plant type has an id** (`FoliageType::id`, saved in the `.oxterrain`,
   given when the plant is added: `TerrainDef::add_foliage`). Where a plant grows
   by itself depends on its id and on the terrain, not on its place in the list:

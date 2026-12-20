@@ -29,5 +29,9 @@
 {"path":"ground/rock_height.png","guid":"b22c3d4e-5f6a-4b7c-8d8e-000000000014","texture":{"role":"linear"}}
 {"path":"ground/rock_normal.png","guid":"b22c3d4e-5f6a-4b7c-8d8e-000000000015","texture":{"role":"normal"}}
 {"path":"ground/rock_surface.png","guid":"b22c3d4e-5f6a-4b7c-8d8e-000000000016","texture":{"role":"linear"}}
+{"path":"ground/scree.jpg","guid":"ae4da2af-977e-5ac7-8b21-3557a8c4f181","texture":{"role":"color"}}
+{"path":"ground/scree_height.png","guid":"3a75a2a5-4375-591b-a446-503335d63bfd","texture":{"role":"linear"}}
+{"path":"ground/scree_normal.png","guid":"bed8e598-745d-543b-bba1-ef1c0043992a","texture":{"role":"normal"}}
+{"path":"ground/scree_surface.png","guid":"b16366fb-1f4b-578d-90ef-1208ea268671","texture":{"role":"linear"}}
 {"path":"levels/main.scn.ron","guid":"c33d4e5f-6a7b-4c8d-8e9f-000000000001"}
 {"path":"terrains/valley.oxterrain","guid":"c33d4e5f-6a7b-4c8d-8e9f-000000000002"}

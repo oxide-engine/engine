@@ -1,7 +1,7 @@
 SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 SPDX-License-Identifier: MIT
 
-All terrain ground textures in this folder (meadow, forest_floor, path, rock —
+All terrain ground textures in this folder (meadow, forest_floor, path, rock, scree —
 albedo, normal, packed ORM surface, and height maps) are derived from the
 forest content pack of NVIDIA's vk_forest_ray_tracing / dx12_forest_ray_tracing
 samples and are licensed under the MIT License below.
