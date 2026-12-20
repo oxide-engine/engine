@@ -894,7 +894,9 @@ fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32
         if length(along) > 1e-4 {
             axis_y = normalize(along);
             axis_x = normalize(cross(axis_y, back)) * picture_side();
-            extent.y = size * (1.0 + stretch * speed);
+            // Only the motion across the picture lengthens it: a spark that comes
+            // towards the camera is a dot.
+            extent.y = size * (1.0 + stretch * length(along));
             stretched = true;
         }
     }
@@ -912,6 +914,10 @@ fn sprite_vertex(p: Particle, vertex: u32, stretch: f32, columns: f32, rows: f32
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.uv = vec2(corner.x + 0.5, 0.5 - corner.y);
     out.color = particle_color(p, t);
+    if stretched {
+        // A drop right in front of the camera would be a bar across the picture.
+        out.color.a *= smoothstep(0.6, 2.0, distance(view.world_position, p.position));
+    }
     out.view_depth = -(view.view_from_world * vec4(world, 1.0)).z;
 
     let frames = u32(max(columns, 1.0) * max(rows, 1.0));

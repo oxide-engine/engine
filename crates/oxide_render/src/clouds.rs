@@ -33,7 +33,7 @@ use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
 use bevy::core_pipeline::prepass::DeferredPrepass;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::pbr::{MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
+use bevy::pbr::{MeshPipelineKey, MeshPipelineSystems, MeshPipelineViewLayoutKey, MeshPipelineViewLayouts, MeshViewBindGroup, ViewKeyCache};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
@@ -550,7 +550,7 @@ pub(crate) struct ViewCloudShadowMap(pub(crate) CachedTexture);
 
 /// The pipelines of the map and of the subtraction, per view and scene format.
 #[derive(Resource, Default)]
-struct CloudShadowPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat), (CachedRenderPipelineId, CachedRenderPipelineId)>);
+struct CloudShadowPipelines(HashMap<(MeshPipelineViewLayoutKey, TextureFormat, &'static str), (CachedRenderPipelineId, CachedRenderPipelineId)>);
 
 /// Only deferred views with clouds and shadows on have the map.
 fn prepare_shadow_maps(
@@ -584,6 +584,16 @@ fn prepare_shadow_maps(
     }
 }
 
+/// The filter of the sun's shadows in the deferred light of the view. The sun is taken
+/// away with the same one: with another, a line stays along the edge of every shadow.
+fn shadow_filter(key: MeshPipelineKey) -> &'static str {
+    match key.intersection(MeshPipelineKey::SHADOW_FILTER_METHOD_RESERVED_BITS) {
+        MeshPipelineKey::SHADOW_FILTER_METHOD_HARDWARE_2X2 => "SHADOW_FILTER_METHOD_HARDWARE_2X2",
+        MeshPipelineKey::SHADOW_FILTER_METHOD_TEMPORAL => "SHADOW_FILTER_METHOD_TEMPORAL",
+        _ => "SHADOW_FILTER_METHOD_GAUSSIAN",
+    }
+}
+
 /// The shadow map seen from the sun, then the subtraction of the sun covered by the
 /// lit scene (before the forward meshes, which have their own light).
 #[allow(clippy::too_many_arguments)]
@@ -614,8 +624,9 @@ fn cloud_shadows(
         return;
     }
     let format = target.main_texture_format();
-    let (map_id, apply_id) = *pipelines.0.entry((view_key, format)).or_insert_with(|| {
-        let mut defs: Vec<ShaderDefVal> = vec!["SHADOW_FILTER_METHOD_HARDWARE_2X2".into(), "DEFERRED_PREPASS".into()];
+    let filter = shadow_filter(*mesh_key);
+    let (map_id, apply_id) = *pipelines.0.entry((view_key, format, filter)).or_insert_with(|| {
+        let mut defs: Vec<ShaderDefVal> = vec![filter.into(), "DEFERRED_PREPASS".into()];
         if view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
             defs.push("ATMOSPHERE".into());
         }
@@ -712,6 +723,13 @@ fn cloud_shadows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sun_is_taken_away_with_the_filter_it_was_drawn_with() {
+        assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_GAUSSIAN), "SHADOW_FILTER_METHOD_GAUSSIAN");
+        assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_TEMPORAL), "SHADOW_FILTER_METHOD_TEMPORAL");
+        assert_eq!(shadow_filter(MeshPipelineKey::SHADOW_FILTER_METHOD_HARDWARE_2X2), "SHADOW_FILTER_METHOD_HARDWARE_2X2");
+    }
 
     #[test]
     fn shader_values_stay_in_range() {
