@@ -25,7 +25,7 @@ use oxide_axes::ground;
 use oxide_remote::EditorOnly;
 use oxide_render::facet::core::{dag, encode, hierarchy};
 use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetSources};
-use oxide_render::material_graph::GraphMaterial;
+use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
 use std::sync::Arc;
 
 /// Plants prepared in one frame, about.
@@ -41,9 +41,36 @@ pub struct AssetPaths(pub Arc<dyn Fn(&str) -> String + Send + Sync>);
 
 #[derive(Clone)]
 enum Geometry {
-    Facet { asset: Handle<FacetAsset>, mesh: u32, material: Handle<StandardMaterial> },
-    Plain { mesh: Mesh3d, material: Option<MeshMaterial3d<StandardMaterial>>, graph: Option<GraphMaterial> },
+    Facet {
+        asset: Handle<FacetAsset>,
+        mesh: u32,
+        material: Handle<StandardMaterial>,
+        graph: Option<Handle<GraphMaterialAsset>>,
+    },
+    Plain {
+        mesh: Mesh3d,
+        material: Option<MeshMaterial3d<StandardMaterial>>,
+        graph: Option<GraphMaterial>,
+    },
 }
+
+/// Resolution state of a `FoliageType::material` override (`.oxmat` / `.oxmatinst`).
+#[derive(Clone, PartialEq, Eq)]
+enum OverrideState {
+    Waiting,
+    /// Opaque or Masked graph material compatible with Facet (`facet_shader.is_some()`).
+    Facet(Handle<GraphMaterialAsset>),
+    /// Translucent graph material: must use plain Bevy meshes.
+    Plain,
+}
+
+struct MaterialCarrier {
+    entity: Entity,
+    state: OverrideState,
+}
+
+#[derive(Component)]
+pub(crate) struct FoliageMaterialCarrier;
 
 #[derive(Clone)]
 struct Part {
@@ -120,6 +147,8 @@ pub struct Foliage {
     prototypes: HashMap<String, Prototype>,
     cells: HashMap<CellKey, Cell>,
     painted: EntityHashMap<Painted>,
+    /// Hidden carrier entities compiling `FoliageType::material` graph overrides.
+    material_carriers: HashMap<String, MaterialCarrier>,
 }
 
 impl Foliage {
@@ -171,6 +200,7 @@ type PartData<'a> = (
     Option<&'a Mesh3d>,
     Option<&'a MeshMaterial3d<StandardMaterial>>,
     Option<&'a GraphMaterial>,
+    Option<&'a MeshMaterial3d<GraphMaterialAsset>>,
 );
 
 /// Loads the meshes that are needed and derives the pieces to draw from them.
@@ -181,20 +211,29 @@ fn update_prototypes(
     terrains: Res<Terrains>,
     scene: Query<&Terrain>,
     roots: Query<Entity, With<PrototypeRoot>>,
+    carriers: Query<(Entity, Option<&MeshMaterial3d<GraphMaterialAsset>>), With<FoliageMaterialCarrier>>,
     server: Res<AssetServer>,
-    paths: Option<Res<AssetPaths>>,
-    sources: Option<Res<FacetSources>>,
+    (paths, sources): (Option<Res<AssetPaths>>, Option<Res<FacetSources>>),
     time: Res<Time<Real>>,
     children: Query<&Children>,
     parts: Query<PartData>,
     meshes: Res<Assets<Mesh>>,
     mut facets: Option<ResMut<Assets<FacetAsset>>>,
     mut standard_materials: ResMut<Assets<StandardMaterial>>,
+    (graph_assets, graph_state): (Option<Res<Assets<GraphMaterialAsset>>>, Option<Res<GraphMaterials>>),
 ) {
     let mut used: HashSet<String> = HashSet::default();
+    let mut used_materials: HashSet<String> = HashSet::default();
     for terrain in &scene {
         if let Some(state) = terrains.get(&terrain.asset) {
-            used.extend(state.def().foliage.iter().map(|kind| normalize(&kind.mesh)).filter(|mesh| !mesh.is_empty()));
+            for kind in &state.def().foliage {
+                if !kind.mesh.is_empty() {
+                    used.insert(normalize(&kind.mesh));
+                }
+                if !kind.material.is_empty() {
+                    used_materials.insert(normalize(&kind.material));
+                }
+            }
         }
     }
     foliage.prototypes.retain(|path, _| used.contains(path));
@@ -216,6 +255,63 @@ fn update_prototypes(
         }
     }
 
+    // Keep one hidden carrier entity per unique `FoliageType::material` override so
+    // `oxide_render::material_graph` compiles and live-reloads it automatically.
+    foliage.material_carriers.retain(|path, carrier| {
+        if used_materials.contains(path) {
+            true
+        } else {
+            commands.entity(carrier.entity).try_despawn();
+            false
+        }
+    });
+    for (entity, _) in &carriers {
+        if !foliage.material_carriers.values().any(|c| c.entity == entity) {
+            commands.entity(entity).try_despawn();
+        }
+    }
+    for path in used_materials {
+        if !foliage.material_carriers.contains_key(&path) {
+            let entity = commands
+                .spawn((Name::new("Foliage Material"), EditorOnly, FoliageMaterialCarrier, GraphMaterial::new(path.clone())))
+                .id();
+            foliage.material_carriers.insert(path, MaterialCarrier { entity, state: OverrideState::Waiting });
+        }
+    }
+    let mut changed_materials: HashSet<String> = HashSet::default();
+    for (path, carrier) in &mut foliage.material_carriers {
+        let compiled = carriers.get(carrier.entity).ok().and_then(|(_, mat)| mat);
+        let next = if let Some(mat) = compiled {
+            match graph_assets.as_deref().and_then(|a| a.get(mat.id())) {
+                Some(asset) if asset.extension.facet_shader.is_some() => OverrideState::Facet(mat.0.clone()),
+                Some(_) => OverrideState::Plain,
+                None => OverrideState::Waiting,
+            }
+        } else if graph_state.as_deref().and_then(|s| s.status(path)).is_some_and(|s| s.state == MaterialState::Failed) {
+            // Failed graph falls back to plain/error material rather than blocking forever.
+            OverrideState::Plain
+        } else {
+            OverrideState::Waiting
+        };
+        if carrier.state != next {
+            carrier.state = next;
+            changed_materials.insert(path.clone());
+        }
+    }
+    if !changed_materials.is_empty() {
+        for (key, cell) in &mut foliage.cells {
+            let matches = scene
+                .get(key.terrain)
+                .ok()
+                .and_then(|t| terrains.get(&t.asset))
+                .and_then(|s| s.def().foliage.get(key.kind))
+                .is_some_and(|k| !k.material.is_empty() && changed_materials.contains(&normalize(&k.material)));
+            if matches {
+                cell.stale = true;
+            }
+        }
+    }
+
     let off = std::env::args().any(|a| a == "--facet-off");
     for (path, prototype) in &mut foliage.prototypes {
         let Prototype::Loading(loading) = prototype else { continue };
@@ -226,19 +322,48 @@ fn update_prototypes(
         let virtualized = sources.as_ref().is_some_and(|s| s.0.contains(path));
         let mut out = Vec::new();
         let mut waiting = false;
-        for (entity, at, facet, mesh, material, graph) in children.iter_descendants(loading.root).filter_map(|e| parts.get(e).ok()) {
+        for (entity, at, facet, mesh, material, graph, graph_mat) in children.iter_descendants(loading.root).filter_map(|e| parts.get(e).ok()) {
             let local = at.affine();
-            let mut facet_part = |asset: Handle<FacetAsset>, mesh: u32| {
+            // Resolve any graph material attached directly to the glTF primitive.
+            let mut part_graph: Option<Handle<GraphMaterialAsset>> = None;
+            let mut graph_plain_only = false;
+            if let Some(graph_source) = graph {
+                if let Some(mat) = graph_mat {
+                    match graph_assets.as_deref().and_then(|a| a.get(mat.id())) {
+                        Some(asset) if asset.extension.facet_shader.is_some() => part_graph = Some(mat.0.clone()),
+                        Some(_) => graph_plain_only = true,
+                        None if recent => {
+                            waiting = true;
+                            continue;
+                        }
+                        None => graph_plain_only = true,
+                    }
+                } else if graph_state
+                    .as_deref()
+                    .and_then(|s| s.status(&graph_source.material))
+                    .is_some_and(|s| s.state == MaterialState::Failed)
+                {
+                    graph_plain_only = true;
+                } else if recent {
+                    waiting = true;
+                    continue;
+                } else {
+                    graph_plain_only = true;
+                }
+            }
+            let mut facet_part = |asset: Handle<FacetAsset>, mesh: u32, graph: Option<Handle<GraphMaterialAsset>>| {
                 let material = material.map_or_else(|| standard_materials.add(StandardMaterial::default()), |m| m.0.clone());
-                Part { local, geometry: Geometry::Facet { asset, mesh, material } }
+                Part { local, geometry: Geometry::Facet { asset, mesh, material, graph } }
             };
-            if let Some(facet) = facet {
-                out.push(facet_part(facet.asset.clone(), facet.mesh));
+            if let Some(facet) = facet
+                && !graph_plain_only
+            {
+                out.push(facet_part(facet.asset.clone(), facet.mesh, part_graph));
                 continue;
             }
             let Some(mesh) = mesh else { continue };
             let plain = Part { local, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned() } };
-            let Some(facets) = facets.as_mut().filter(|_| graph.is_none() && !off) else {
+            let Some(facets) = facets.as_mut().filter(|_| !graph_plain_only && !off) else {
                 out.push(plain);
                 continue;
             };
@@ -263,7 +388,7 @@ fn update_prototypes(
                 loading.converted.insert(entity, done.map(|asset| facets.add(asset)));
             }
             out.push(match &loading.converted[&entity] {
-                Some(asset) => facet_part(asset.clone(), 0),
+                Some(asset) => facet_part(asset.clone(), 0, part_graph),
                 None => plain,
             });
         }
@@ -317,7 +442,7 @@ fn update_cells(
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>, &InheritedVisibility)>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
 ) {
-    let Foliage { prototypes, cells, painted } = &mut *foliage;
+    let Foliage { prototypes, cells, painted, material_carriers } = &mut *foliage;
     let active = cameras.iter().filter(|(camera, _)| camera.is_active).max_by_key(|(camera, _)| camera.order);
     let Some(camera) = active.map(|(_, at)| at.translation()) else { return };
     let state_of = |entity: Entity| terrains.get(&scene.get(entity).ok()?.1.asset);
@@ -367,6 +492,14 @@ fn update_cells(
         let half = Vec2::from(state.def().extent()) * 0.5;
         for (kind, def) in state.def().foliage.iter().enumerate() {
             if !matches!(prototypes.get(&normalize(&def.mesh)), Some(Prototype::Ready(parts)) if !parts.is_empty()) {
+                continue;
+            }
+            if !def.material.is_empty()
+                && matches!(
+                    material_carriers.get(&normalize(&def.material)).map(|c| &c.state),
+                    None | Some(OverrideState::Waiting)
+                )
+            {
                 continue;
             }
             for &cell in own.bins[kind].keys() {
@@ -440,10 +573,21 @@ fn update_cells(
         cell.stale = false;
         cell.plants = plants.len();
         let mut old = std::mem::take(&mut cell.parts).into_iter();
+        let override_state = (!kind.material.is_empty())
+            .then(|| material_carriers.get(&normalize(&kind.material)).map(|c| c.state.clone()))
+            .flatten();
+        let all_facet = parts.iter().all(|p| matches!(p.geometry, Geometry::Facet { .. }))
+            && !matches!(override_state, Some(OverrideState::Plain));
         for part in parts.iter().filter(|_| !plants.is_empty()) {
-            let Geometry::Facet { asset, mesh, material } = &part.geometry else {
-                cell.parts.push(spawn_plain(&mut commands, part, &plants, kind.cast_shadows));
+            let Geometry::Facet { asset, mesh, material, graph } = &part.geometry else {
+                let override_graph = (!kind.material.is_empty()).then(|| GraphMaterial::new(kind.material.clone()));
+                cell.parts.push(spawn_plain(&mut commands, part, override_graph.as_ref(), &plants, kind.cast_shadows));
                 continue;
+            };
+            let graph_material = match &override_state {
+                Some(OverrideState::Facet(handle)) => Some(handle.clone()),
+                Some(OverrideState::Plain) => None,
+                _ => graph.clone(),
             };
             let instances = plants
                 .iter()
@@ -453,13 +597,15 @@ fn update_cells(
                 asset: asset.clone(),
                 mesh: *mesh,
                 material: material.clone(),
+                graph_material,
                 instances: Arc::new(instances),
                 cast_shadows: kind.cast_shadows,
                 wind: kind.wind.max(0.0),
+                color_variation: kind.color_variation.clamp(0.0, 0.5),
             };
             // With only Facet pieces the previous entities are reused: the block does not
             // disappear even for a frame while the terrain is edited.
-            let reused = if parts.iter().all(|p| matches!(p.geometry, Geometry::Facet { .. })) { old.next() } else { None };
+            let reused = if all_facet { old.next() } else { None };
             let entity = reused.unwrap_or_else(|| commands.spawn(EditorOnly).id());
             commands.entity(entity).try_insert(instances);
             cell.parts.push(entity);
@@ -470,14 +616,14 @@ fn update_cells(
     }
 }
 
-/// The plants of a block as normal meshes, for graph materials.
-fn spawn_plain(commands: &mut Commands, part: &Part, plants: &[(Affine3A, f32)], shadows: bool) -> Entity {
+/// The plants of a block as normal meshes, for translucent graph materials or `--facet-off`.
+fn spawn_plain(commands: &mut Commands, part: &Part, override_graph: Option<&GraphMaterial>, plants: &[(Affine3A, f32)], shadows: bool) -> Entity {
     let root = commands.spawn((EditorOnly, Transform::default(), Visibility::default())).id();
     let Geometry::Plain { mesh, material, graph } = &part.geometry else { return root };
     for (at, distance) in plants.iter().take(MAX_PLAIN) {
         let at = Transform::from_matrix(Mat4::from(*at * part.local));
         let mut plant = commands.spawn((EditorOnly, ChildOf(root), mesh.clone(), at, bevy::picking::Pickable::IGNORE));
-        if let Some(graph) = graph {
+        if let Some(graph) = override_graph.or(graph.as_ref()) {
             plant.insert(graph.clone());
         } else if let Some(material) = material {
             plant.insert(material.clone());
@@ -490,4 +636,15 @@ fn spawn_plain(commands: &mut Commands, part: &Part, plants: &[(Affine3A, f32)],
         }
     }
     root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foliage_systems_have_no_access_conflicts() {
+        IntoSystem::into_system(update_prototypes).initialize(&mut World::new());
+        IntoSystem::into_system(update_cells).initialize(&mut World::new());
+    }
 }

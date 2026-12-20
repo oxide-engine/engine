@@ -250,7 +250,11 @@ pub(crate) fn extract_materials(
         }
     }
     if let Some(graph_assets) = graph_assets.as_deref() {
-        for id in graph_instances.iter().map(|h| h.id()) {
+        for id in graph_instances
+            .iter()
+            .map(|h| h.id())
+            .chain(bulk.iter().filter_map(|b| b.graph_material.as_ref().map(|h| h.id())))
+        {
             if !materials.graph.contains_key(&id)
                 && let Some(material) = graph_assets.get(id).and_then(ExtractedGraphMaterial::new)
             {

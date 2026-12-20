@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use bevy::asset::AssetId;
 use bevy::math::{Affine3A, Mat4};
 use bevy::prelude::*;
 use bevy::render::Extract;
@@ -17,7 +16,9 @@ use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 
 use super::asset::FacetAsset;
+use super::material::{ExtractedMaterials, InstanceMaterial};
 use super::render::{FacetGpuMeshes, GpuInstance, NO_MESH};
+use crate::material_graph::GraphMaterialAsset;
 
 /// Copies of a mesh, in world space: the transform of the entity does not matter.
 #[derive(Component, Clone)]
@@ -26,10 +27,39 @@ pub struct FacetInstances {
     pub asset: Handle<FacetAsset>,
     pub mesh: u32,
     pub material: Handle<StandardMaterial>,
+    /// Optional Opaque/Masked graph material overriding `material` (including
+    /// Simple Wind / World Position Offset).
+    pub graph_material: Option<Handle<GraphMaterialAsset>>,
     pub instances: Arc<Vec<BulkInstance>>,
     pub cast_shadows: bool,
-    /// How much the wind bends them (0 = still, up to 60).
+    /// How much the wind bends them (0 = still, up to 63).
     pub wind: f32,
+    /// Per-instance brightness and subtle hue variation (0 = uniform, up to 0.5).
+    pub color_variation: f32,
+}
+
+impl FacetInstances {
+    pub(crate) fn instance_material(&self) -> InstanceMaterial {
+        match &self.graph_material {
+            Some(graph) => InstanceMaterial::Graph(graph.id()),
+            None => InstanceMaterial::Standard(self.material.id()),
+        }
+    }
+}
+
+/// Weather wind extracted for Facet's bulk foliage shaders:
+/// `[wind_now_x, wind_now_y, gust_factor, active (0 or 1)]`.
+#[derive(Resource, Clone, Copy, Debug, Default)]
+pub(crate) struct ExtractedFacetWind(pub [f32; 4]);
+
+pub(crate) fn extract_wind(
+    weather: Extract<Option<Res<crate::weather::ViewWeather>>>,
+    mut out: ResMut<ExtractedFacetWind>,
+) {
+    out.0 = match weather.as_deref() {
+        Some(w) if w.active => [w.wind_now[0], w.wind_now[1], w.gust, 1.0],
+        _ => [0.0; 4],
+    };
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -46,6 +76,12 @@ struct Batch {
     source: FacetInstances,
     visible: bool,
     range: Range<u32>,
+    /// World-space AABB enclosing all instances of this batch plus wind/WPO margin.
+    bounds: Option<(Vec3, Vec3)>,
+    /// Maximum draw distance across instances (`0.0` = at least one has no limit).
+    max_draw_distance: f32,
+    /// Last encoded WPO margin flags (bits 16..30), to detect live material edits.
+    margin_flags: u32,
 }
 
 #[derive(Resource)]
@@ -58,7 +94,8 @@ pub(crate) struct BulkInstances {
     mirror: Vec<GpuInstance>,
     dirty: Vec<Range<u32>>,
     /// Plant materials: always first, so their index does not change.
-    materials: Vec<AssetId<StandardMaterial>>,
+    materials: Vec<InstanceMaterial>,
+    prev_wind: [f32; 4],
     revision: u64,
     buffer: Option<Buffer>,
 }
@@ -72,6 +109,7 @@ impl Default for BulkInstances {
             mirror: vec![EMPTY],
             dirty: default(),
             materials: default(),
+            prev_wind: [0.0; 4],
             revision: 0,
             buffer: None,
         }
@@ -96,7 +134,17 @@ pub(crate) fn extract_bulk(
     }
     for (entity, source, visibility) in &changed {
         let range = bulk.batches.get(&entity).map_or(0..0, |b| b.range.clone());
-        bulk.batches.insert(entity, Batch { source: source.clone(), visible: visibility.get(), range });
+        bulk.batches.insert(
+            entity,
+            Batch {
+                source: source.clone(),
+                visible: visibility.get(),
+                range,
+                bounds: None,
+                max_draw_distance: 0.0,
+                margin_flags: 0,
+            },
+        );
         bulk.changed.push(entity);
     }
 }
@@ -130,12 +178,16 @@ impl BulkInstances {
 
     /// Updates the part that stays and prepares room for `dynamic` instances of the
     /// frame, which are to be written from position [`Self::len`] onward.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare(
         &mut self,
         dynamic: u32,
         time: [f32; 2],
+        wind: [f32; 4],
+        main_camera: Option<Vec3>,
         gpu: &FacetGpuMeshes,
         materials: &mut super::material::FacetMaterials,
+        extracted_materials: &ExtractedMaterials,
         device: &RenderDevice,
         queue: &RenderQueue,
     ) {
@@ -143,22 +195,31 @@ impl BulkInstances {
             self.revision = gpu.revision();
             self.changed = self.batches.keys().copied().collect();
         }
+        // Detect live edits to a graph material's WPO margin so bounds and flags stay in sync.
+        for (&id, batch) in &self.batches {
+            if !batch.range.is_empty() {
+                let mat = batch.source.instance_material();
+                if extracted_materials.margin_flags(&mat) != batch.margin_flags {
+                    self.changed.push(id);
+                }
+            }
+        }
         if self.batches.is_empty() && self.changed.is_empty() && self.mirror.len() > 1 {
             // No plants: the memory is freed.
-            *self = Self { revision: self.revision, ..default() };
+            *self = Self { revision: self.revision, prev_wind: wind, ..default() };
         }
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort();
         changed.dedup();
         for id in &changed {
             let Some(batch) = self.batches.get(id) else { continue };
-            let material = batch.source.material.id();
+            let material = batch.source.instance_material();
             if !self.materials.contains(&material) {
                 self.materials.push(material);
             }
         }
         for &material in &self.materials {
-            materials.slot(super::material::InstanceMaterial::Standard(material));
+            materials.slot(material);
         }
         let limit = (device.limits().max_storage_buffer_binding_size as u64 / size_of::<GpuInstance>() as u64) as u32;
         for id in changed {
@@ -172,6 +233,10 @@ impl BulkInstances {
             } else {
                 self.release(old);
                 if count == 0 {
+                    if let Some(batch) = self.batches.get_mut(&id) {
+                        batch.bounds = None;
+                        batch.max_draw_distance = 0.0;
+                    }
                     continue;
                 }
                 let range = self.free.allocate(count, self.mirror.len() as u32);
@@ -186,10 +251,39 @@ impl BulkInstances {
                 }
                 range
             };
-            let material = materials.slot(super::material::InstanceMaterial::Standard(source.material.id()));
-            let flags = ((source.wind.clamp(0.0, 60.0) * 1024.0) as u32).min(0xffff) | if source.cast_shadows { 0 } else { NO_SHADOW };
+            let mat = source.instance_material();
+            let material = materials.slot(mat);
+            let margin_flags = extracted_materials.margin_flags(&mat);
+            let wind_bits = ((source.wind.clamp(0.0, 63.0) * 64.0) as u32).min(0x0fff);
+            let variation_bits = ((source.color_variation.clamp(0.0, 0.5) * 30.0).round() as u32).min(0x0f) << 12;
+            let flags = wind_bits | variation_bits | margin_flags | if source.cast_shadows { 0 } else { NO_SHADOW };
+            let wpo_margin = ((margin_flags >> 16) & 0x7fff) as f32 * 0.01;
+            let wind_margin = if source.wind > 0.0 { (source.wind * 2.0).clamp(0.5, 4.0) } else { 0.0 };
+            let mesh_aabb = mesh.and_then(|idx| gpu.mesh_aabb(idx));
+            let mut bmin = Vec3::splat(f32::INFINITY);
+            let mut bmax = Vec3::splat(f32::NEG_INFINITY);
+            let mut max_draw = 0.0f32;
+            let mut unlimited = false;
             let rows = &mut self.mirror[range.start as usize..range.end as usize];
             for (row, instance) in rows.iter_mut().zip(source.instances.iter()) {
+                if instance.draw_distance <= 0.0 {
+                    unlimited = true;
+                } else {
+                    max_draw = max_draw.max(instance.draw_distance);
+                }
+                if let Some((aabb_min, aabb_max)) = mesh_aabb {
+                    let local_center = 0.5 * (aabb_min + aabb_max);
+                    let local_half = 0.5 * (aabb_max - aabb_min);
+                    let center = instance.world_from_local.transform_point3(local_center);
+                    let m = instance.world_from_local.matrix3;
+                    let extent = Vec3::new(
+                        m.x_axis.x.abs() * local_half.x + m.y_axis.x.abs() * local_half.y + m.z_axis.x.abs() * local_half.z,
+                        m.x_axis.y.abs() * local_half.x + m.y_axis.y.abs() * local_half.y + m.z_axis.y.abs() * local_half.z,
+                        m.x_axis.z.abs() * local_half.x + m.y_axis.z.abs() * local_half.y + m.z_axis.z.abs() * local_half.z,
+                    );
+                    bmin = bmin.min(center - extent);
+                    bmax = bmax.max(center + extent);
+                }
                 *row = GpuInstance {
                     world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
                     local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
@@ -197,9 +291,14 @@ impl BulkInstances {
                     _pad: [material, instance.draw_distance.to_bits(), flags],
                 };
             }
+            let expand = Vec3::splat(wpo_margin + wind_margin);
+            let bounds = bmin.is_finite().then_some((bmin - expand, bmax + expand));
             self.dirty.push(range.clone());
             if let Some(batch) = self.batches.get_mut(&id) {
                 batch.range = range;
+                batch.bounds = bounds;
+                batch.max_draw_distance = if unlimited { 0.0 } else { max_draw };
+                batch.margin_flags = margin_flags;
             }
         }
 
@@ -215,8 +314,15 @@ impl BulkInstances {
             }));
             self.dirty = vec![0..self.mirror.len() as u32];
         }
-        // Instance 0: time of this frame and of the previous one.
+        // Instance 0: global per-frame uniform slot (time, current/previous weather wind, main camera).
         self.mirror[0].world_from_local[0] = [time[0], time[1], 0.0, 0.0];
+        self.mirror[0].world_from_local[1] = wind;
+        self.mirror[0].world_from_local[2] = self.prev_wind;
+        self.mirror[0].local_from_world[0] = match main_camera {
+            Some(c) => [c.x, c.y, c.z, 1.0],
+            None => [0.0; 4],
+        };
+        self.prev_wind = wind;
         self.dirty.push(0..1);
         let Some(buffer) = &self.buffer else { return };
         for range in self.dirty.drain(..) {
@@ -227,6 +333,86 @@ impl BulkInstances {
             );
         }
     }
+
+    /// Coalesced GPU instance ranges `(first, count)` of bulk batches visible to
+    /// a view (`frustum_planes`: 5 for cameras, 4 for shadow views). When
+    /// `shadows_only` is true, non-shadow-casting batches (e.g. grass) are
+    /// skipped entirely on the CPU before dispatching `cull_instances`.
+    pub(crate) fn visible_ranges(
+        &self,
+        clip_from_world: Mat4,
+        frustum_planes: usize,
+        camera_pos: Vec3,
+        shadows_only: bool,
+    ) -> Vec<(u32, u32)> {
+        let planes = extract_frustum_planes(clip_from_world, frustum_planes);
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        for batch in self.batches.values() {
+            if !batch.visible || batch.range.is_empty() {
+                continue;
+            }
+            if shadows_only && !batch.source.cast_shadows {
+                continue;
+            }
+            if let Some((min, max)) = batch.bounds {
+                if batch.max_draw_distance > 0.0 {
+                    let closest = camera_pos.clamp(min, max);
+                    if closest.distance_squared(camera_pos) > batch.max_draw_distance * batch.max_draw_distance {
+                        continue;
+                    }
+                }
+                if !aabb_in_planes(min, max, &planes) {
+                    continue;
+                }
+            }
+            ranges.push((batch.range.start, batch.range.end - batch.range.start));
+        }
+        coalesce_ranges(ranges)
+    }
+}
+
+/// Extracts `count` (4 or 5) frustum planes from `clip_from_world` in Bevy's
+/// reverse-Z infinite-projection convention (Left, Right, Bottom, Top, Near).
+fn extract_frustum_planes(clip_from_world: Mat4, count: usize) -> Vec<Vec4> {
+    let r0 = clip_from_world.row(0);
+    let r1 = clip_from_world.row(1);
+    let r2 = clip_from_world.row(2);
+    let r3 = clip_from_world.row(3);
+    let all = [r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2];
+    all.into_iter().take(count.min(all.len())).collect()
+}
+
+fn aabb_in_planes(min: Vec3, max: Vec3, planes: &[Vec4]) -> bool {
+    let center = 0.5 * (min + max);
+    let half = 0.5 * (max - min);
+    for plane in planes {
+        let n = plane.truncate();
+        if n.dot(center) + plane.w + n.abs().dot(half) < 0.0 {
+            return false;
+        }
+    }
+    true
+}
+
+fn coalesce_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    if ranges.len() <= 1 {
+        return ranges;
+    }
+    ranges.sort_unstable_by_key(|&(start, _)| start);
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (start, count) in ranges {
+        if count == 0 {
+            continue;
+        }
+        if let Some(last) = merged.last_mut()
+            && last.0 + last.1 == start
+        {
+            last.1 += count;
+        } else {
+            merged.push((start, count));
+        }
+    }
+    merged
 }
 
 /// Free ranges inside the part that stays.
@@ -271,6 +457,7 @@ impl RangeAllocator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::camera::CameraProjection;
 
     #[test]
     fn freed_ranges_are_reused_and_merged() {
@@ -292,5 +479,61 @@ mod tests {
         // Not enough: it is extended from the hole at the end.
         assert_eq!(take(&mut a, 20), 13..33);
         assert!(a.free.is_empty());
+    }
+
+    #[test]
+    fn extract_systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        world.insert_resource(bevy::render::MainWorld::default());
+        IntoSystem::into_system(extract_bulk).initialize(&mut world);
+        IntoSystem::into_system(extract_wind).initialize(&mut world);
+    }
+
+    #[test]
+    fn visible_ranges_cull_shadows_frustum_and_distance_and_coalesce() {
+        // Camera at origin looking along +X (Oxide axes: X forward, Y right, Z up),
+        // reverse-Z infinite perspective.
+        let view_from_world = Transform::from_translation(Vec3::ZERO).looking_to(Vec3::X, Vec3::Z).to_matrix().inverse();
+        let clip_from_view = bevy::camera::PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_2,
+            aspect_ratio: 16.0 / 9.0,
+            near: 0.1,
+            ..default()
+        }
+        .get_clip_from_view();
+        let clip_from_world = clip_from_view * view_from_world;
+
+        let make_batch = |range: Range<u32>, min: Vec3, max: Vec3, cast_shadows: bool, max_draw_distance: f32| Batch {
+            source: FacetInstances {
+                asset: Handle::default(),
+                mesh: 0,
+                material: Handle::default(),
+                graph_material: None,
+                instances: Arc::new(Vec::new()),
+                cast_shadows,
+                wind: 0.0,
+                color_variation: 0.0,
+            },
+            visible: true,
+            range,
+            bounds: Some((min, max)),
+            max_draw_distance,
+            margin_flags: 0,
+        };
+
+        let mut bulk = BulkInstances::default();
+        // Batch 1: grass in front at +20 m (no shadows), range 1..101
+        bulk.batches.insert(Entity::from_bits(1), make_batch(1..101, Vec3::new(18.0, -2.0, -1.0), Vec3::new(22.0, 2.0, 1.0), false, 90.0));
+        // Batch 2: trees in front at +30 m (casts shadows), range 101..121 (adjacent to batch 1)
+        bulk.batches.insert(Entity::from_bits(2), make_batch(101..121, Vec3::new(28.0, -3.0, 0.0), Vec3::new(32.0, 3.0, 8.0), true, 0.0));
+        // Batch 3: trees behind camera at -40 m (casts shadows), range 121..141
+        bulk.batches.insert(Entity::from_bits(3), make_batch(121..141, Vec3::new(-42.0, -3.0, 0.0), Vec3::new(-38.0, 3.0, 8.0), true, 0.0));
+        // Batch 4: distant grass at +150 m beyond draw_distance 90 m, range 141..241
+        bulk.batches.insert(Entity::from_bits(4), make_batch(141..241, Vec3::new(148.0, -2.0, 0.0), Vec3::new(152.0, 2.0, 1.0), false, 90.0));
+
+        // Main view: batches 1 and 2 survive and coalesce into a single (1, 120) dispatch.
+        assert_eq!(bulk.visible_ranges(clip_from_world, 5, Vec3::ZERO, false), vec![(1, 120)]);
+        // Shadow view: grass batch 1 is skipped on CPU; only shadow-casting batch 2 survives.
+        assert_eq!(bulk.visible_ranges(clip_from_world, 4, Vec3::ZERO, true), vec![(101, 20)]);
     }
 }

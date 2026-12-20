@@ -136,19 +136,22 @@ impl TerrainDef {
                 (&mut kind.offset, 0.0),
                 (&mut kind.draw_distance, 100.0),
                 (&mut kind.wind, 0.0),
+                (&mut kind.color_variation, 0.15),
                 (&mut kind.layer_threshold, 0.5),
             ] {
                 finite(v, default);
             }
             kind.draw_distance = kind.draw_distance.max(0.0);
+            kind.color_variation = kind.color_variation.clamp(0.0, 0.5);
         }
     }
 
-    /// The files in the Content that the terrain uses (layer textures, plant meshes).
+    /// The files in the Content that the terrain uses (layer textures, plant meshes and materials).
     pub fn dependencies(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let layers = self.layers.iter().flat_map(|l| [&l.material, &l.albedo, &l.normal, &l.surface]);
-        for path in layers.chain(self.foliage.iter().map(|f| &f.mesh)) {
+        let foliage = self.foliage.iter().flat_map(|f| [&f.mesh, &f.material]);
+        for path in layers.chain(foliage) {
             let path = path.split('#').next().unwrap_or(path).trim().replace('\\', "/");
             if !path.is_empty() && !out.contains(&path) {
                 out.push(path);
@@ -211,6 +214,9 @@ pub struct FoliageType {
     pub name: String,
     /// glTF of the Content.
     pub mesh: String,
+    /// Optional graph material (`.oxmat`) or instance (`.oxmatinst`) overriding
+    /// the glTF's material on all instances of this plant.
+    pub material: String,
     /// Plants per 100 m², for the brush and for procedural distribution.
     pub density: f32,
     /// Random scale, from the first to the second.
@@ -234,6 +240,8 @@ pub struct FoliageType {
     pub cast_shadows: bool,
     /// How much the wind bends it (0 = still).
     pub wind: f32,
+    /// Per-instance brightness and subtle hue variation (0 = uniform, up to 0.5).
+    pub color_variation: f32,
 }
 
 impl Default for FoliageType {
@@ -241,6 +249,7 @@ impl Default for FoliageType {
         Self {
             name: "Foliage".into(),
             mesh: String::new(),
+            material: String::new(),
             density: 20.0,
             scale: [0.8, 1.2],
             random_yaw: true,
@@ -253,6 +262,7 @@ impl Default for FoliageType {
             draw_distance: 150.0,
             cast_shadows: true,
             wind: 0.3,
+            color_variation: 0.15,
         }
     }
 }

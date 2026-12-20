@@ -11,6 +11,8 @@
 //!   large bushes enter Patina's SDF, surface cache and hardware RT without
 //!   stuttering as the camera moves.
 
+use std::sync::Arc;
+
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -20,6 +22,7 @@ use super::core::units;
 use super::settings::{Patina, PatinaSettings};
 use super::surface_cache::PatinaInternal;
 use crate::facet::{FacetAsset, FacetInstances, FacetMesh3d};
+use crate::material_graph::GraphMaterialAsset;
 
 /// Camera displacement (metres) before re-evaluating the nearest foliage
 /// instances when no `FacetInstances` batch changed. Avoids per-frame churn.
@@ -93,11 +96,31 @@ impl FacetFallbackMeshes {
 #[derive(Component)]
 pub(super) struct PatinaFoliageProxy;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProxyMaterialId {
+    Standard(AssetId<StandardMaterial>),
+    Graph(AssetId<GraphMaterialAsset>),
+}
+
 struct ActiveProxy {
     entity: Entity,
     mesh: AssetId<Mesh>,
-    material: AssetId<StandardMaterial>,
+    material: ProxyMaterialId,
     world_from_local: Mat4,
+}
+
+/// Cached per-batch summary so grass batches (tens of thousands of small
+/// unshadowed instances) and far-away tree cells are skipped in O(1) without
+/// walking every instance on each resync.
+struct BatchSummary {
+    /// Raw pointer of `Arc::as_ptr(&batch.instances)` + length + shadow flag
+    /// used to detect when a cell's instance list was replaced.
+    ptr: usize,
+    len: usize,
+    cast_shadows: bool,
+    min: Vec3,
+    max: Vec3,
+    eligible: bool,
 }
 
 /// Persistent set of active [`PatinaFoliageProxy`] entities, keyed by
@@ -106,6 +129,7 @@ struct ActiveProxy {
 #[derive(Resource, Default)]
 struct FoliageProxies {
     active: HashMap<(Entity, u32), ActiveProxy>,
+    summaries: HashMap<Entity, BatchSummary>,
     last_camera: Option<Vec3>,
     last_resync_secs: f32,
     dirty: bool,
@@ -219,6 +243,7 @@ fn sync_foliage_proxies(
                 false
             }
         });
+        state.summaries.retain(|batch_entity, _| batches.contains(*batch_entity));
     }
 
     if !changed_batches.is_empty() || any_removed {
@@ -259,6 +284,7 @@ fn sync_foliage_proxies(
         key: (Entity, u32),
         mesh: Handle<Mesh>,
         material: Handle<StandardMaterial>,
+        graph_material: Option<Handle<GraphMaterialAsset>>,
         world_from_local: Mat4,
     }
 
@@ -273,6 +299,42 @@ fn sync_foliage_proxies(
         let Some(base_radius) = local_radius(&facets, batch.asset.id(), batch.mesh) else {
             continue;
         };
+        let ptr = Arc::as_ptr(&batch.instances) as usize;
+        let len = batch.instances.len();
+        let summary = state.summaries.entry(batch_entity).or_insert_with(|| BatchSummary {
+            ptr: 0,
+            len: 0,
+            cast_shadows: false,
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
+            eligible: false,
+        });
+        if summary.ptr != ptr || summary.len != len || summary.cast_shadows != batch.cast_shadows {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = Vec3::splat(f32::NEG_INFINITY);
+            let mut eligible = batch.cast_shadows;
+            for instance in batch.instances.iter() {
+                let pos = Vec3::from(instance.world_from_local.translation);
+                min = min.min(pos);
+                max = max.max(pos);
+                if !eligible {
+                    let col_x = instance.world_from_local.matrix3.x_axis.length_squared();
+                    let col_y = instance.world_from_local.matrix3.y_axis.length_squared();
+                    let col_z = instance.world_from_local.matrix3.z_axis.length_squared();
+                    if base_radius * col_x.max(col_y).max(col_z).sqrt() >= FOLIAGE_MIN_UNSHADOWED_RADIUS {
+                        eligible = true;
+                    }
+                }
+            }
+            *summary = BatchSummary { ptr, len, cast_shadows: batch.cast_shadows, min, max, eligible };
+        }
+        if !summary.eligible {
+            continue;
+        }
+        let closest = camera.clamp(summary.min, summary.max);
+        if closest.distance_squared(camera) > keep_dist_sq {
+            continue;
+        }
         for (index, instance) in batch.instances.iter().enumerate() {
             let pos = Vec3::from(instance.world_from_local.translation);
             let dist_sq = pos.distance_squared(camera);
@@ -298,6 +360,7 @@ fn sync_foliage_proxies(
                 key,
                 mesh: fallback_handle.clone(),
                 material: batch.material.clone(),
+                graph_material: batch.graph_material.clone(),
                 world_from_local: Mat4::from(instance.world_from_local),
             });
         }
@@ -329,13 +392,19 @@ fn sync_foliage_proxies(
     let mut spawned_this_step = 0usize;
     for candidate in candidates {
         let mesh_id = candidate.mesh.id();
-        let material_id = candidate.material.id();
+        let material_id = match &candidate.graph_material {
+            Some(graph) => ProxyMaterialId::Graph(graph.id()),
+            None => ProxyMaterialId::Standard(candidate.material.id()),
+        };
         if let Some(existing) = state.active.get_mut(&candidate.key) {
             if existing.mesh != mesh_id || existing.material != material_id {
-                commands.entity(existing.entity).try_insert((
-                    Mesh3d(candidate.mesh),
-                    MeshMaterial3d(candidate.material),
-                ));
+                let mut e = commands.entity(existing.entity);
+                e.try_insert(Mesh3d(candidate.mesh));
+                if let Some(graph) = candidate.graph_material {
+                    e.try_remove::<MeshMaterial3d<StandardMaterial>>().try_insert(MeshMaterial3d(graph));
+                } else {
+                    e.try_remove::<MeshMaterial3d<GraphMaterialAsset>>().try_insert(MeshMaterial3d(candidate.material));
+                }
                 existing.mesh = mesh_id;
                 existing.material = material_id;
             }
@@ -352,20 +421,23 @@ fn sync_foliage_proxies(
         }
         spawned_this_step += 1;
         let transform = Transform::from_matrix(candidate.world_from_local);
-        let entity = commands
-            .spawn((
-                Name::new("Patina Foliage Proxy"),
-                PatinaInternal,
-                PatinaFoliageProxy,
-                NotShadowCaster,
-                Mesh3d(candidate.mesh),
-                MeshMaterial3d(candidate.material),
-                RenderLayers::none(),
-                transform,
-                GlobalTransform::from(transform),
-                Visibility::Visible,
-            ))
-            .id();
+        let mut spawned = commands.spawn((
+            Name::new("Patina Foliage Proxy"),
+            PatinaInternal,
+            PatinaFoliageProxy,
+            NotShadowCaster,
+            Mesh3d(candidate.mesh),
+            RenderLayers::none(),
+            transform,
+            GlobalTransform::from(transform),
+            Visibility::Visible,
+        ));
+        if let Some(graph) = candidate.graph_material {
+            spawned.insert(MeshMaterial3d(graph));
+        } else {
+            spawned.insert(MeshMaterial3d(candidate.material));
+        }
+        let entity = spawned.id();
         state.active.insert(
             candidate.key,
             ActiveProxy { entity, mesh: mesh_id, material: material_id, world_from_local: candidate.world_from_local },
@@ -451,9 +523,11 @@ mod tests {
                 asset: asset.clone(),
                 mesh: 0,
                 material: mat.clone(),
+                graph_material: None,
                 instances: Arc::new(tree_instances),
                 cast_shadows: true,
                 wind: 0.1,
+                color_variation: 0.0,
             },
             InheritedVisibility::VISIBLE,
         ));
@@ -468,9 +542,11 @@ mod tests {
                 asset,
                 mesh: 0,
                 material: mat,
+                graph_material: None,
                 instances: Arc::new(grass_instances),
                 cast_shadows: false,
                 wind: 0.5,
+                color_variation: 0.0,
             },
             InheritedVisibility::VISIBLE,
         ));
