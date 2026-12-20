@@ -7,9 +7,9 @@
 //! (title with "…", whole in the tooltip) or, if the user chooses, wrap
 //! onto several rows (`Settings::wrap_tabs`).
 //!
-//! The `gpui-base` dock does not let the last tab of an area be closed or dragged.
-//! In a floating window its X closes the window; in the main
-//! window it is off.
+//! The `gpui-base` dock does not let the last tab of an area be closed. In a
+//! floating window its X closes the window; in the main window it is off.
+//! It can be dragged: that is how a floating window goes back into another.
 
 use super::Workspace;
 use crate::panels::{PanelKind, Panels};

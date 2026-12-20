@@ -91,8 +91,6 @@ pub struct Workspace {
     hover: Option<Hover>,
     /// The viewport drawn in every window (see `overlays.rs`).
     viewports: HashMap<WindowId, gpui::Hitbox>,
-    /// The floating window the user is dragging by the title bar.
-    moving: Option<WindowId>,
     last_saved: Option<String>,
     /// False while the startup splash is open: the windows are created
     /// hidden and all appear together with [`Workspace::reveal`].
@@ -141,7 +139,6 @@ impl Workspace {
                 drag: None,
                 hover: None,
                 viewports: HashMap::new(),
-                moving: None,
                 last_saved: None,
                 revealed: visible,
                 documents: Vec::new(),
@@ -312,18 +309,16 @@ impl Workspace {
 
     /// Records the new position; `true` if the window moved without
     /// changing size (a drag, not a resize).
-    pub fn report_bounds(&mut self, window: WindowId, bounds: WindowBounds) -> bool {
+    pub fn report_bounds(&mut self, window: WindowId, bounds: WindowBounds) {
         let Some(entry) = self.windows.iter_mut().find(|entry| entry.id == window) else {
-            return false;
+            return;
         };
         let (new, maximized) = match bounds {
             WindowBounds::Windowed(bounds) => (bounds, false),
             WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => (bounds, true),
         };
-        let moved = entry.bounds.is_some_and(|old| old.size == new.size && old.origin != new.origin);
         entry.bounds = Some(new);
         entry.maximized = maximized;
-        moved && !maximized
     }
 
     // ---- Panels ---------------------------------------------------------
@@ -718,71 +713,11 @@ impl Workspace {
         });
     }
 
-    /// A window moved. If it is floating and the left button is
-    /// pressed, the user is dragging it: as in Unreal, releasing it over
-    /// another editor window docks its panels into it. (The dock
-    /// does not let the last tab of an area be dragged, so for a window
-    /// with a single tab it is also the only way to bring it back.)
-    pub fn on_window_moved(&mut self, id: WindowId, cx: &mut Context<Self>) {
-        if self.moving.is_some() || !win32::left_button_down() {
-            return;
-        }
-        if self.entry(id).is_none_or(|entry| entry.main) {
-            return;
-        }
-        self.moving = Some(id);
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(30)).await;
-                let keep_going = this
-                    .update(cx, |this: &mut Workspace, cx| this.track_window_move(id, cx))
-                    .unwrap_or(false);
-                if !keep_going {
-                    return;
-                }
-            }
-        })
-        .detach();
-    }
-
-    fn track_window_move(&mut self, id: WindowId, cx: &mut Context<Self>) -> bool {
-        let target = self.target_under_cursor(id, cx);
-        if win32::left_button_down() {
-            let hover = target.map(|(window, over)| Hover {
-                window,
-                rect: match over {
-                    Some((_, bounds, at)) => layout::zone_rect(bounds, layout::drop_zone(bounds, at)),
-                    None => self
-                        .entry(window)
-                        .and_then(|entry| entry.bounds)
-                        .map(|bounds| Bounds::new(point(px(0.), px(0.)), bounds.size))
-                        .unwrap_or_default(),
-                },
-            });
-            if hover != self.hover {
-                let previous = self.hover;
-                self.hover = hover;
-                for window in [previous.map(|h| h.window), hover.map(|h| h.window)].into_iter().flatten() {
-                    self.refresh_window(window, cx);
-                }
-            }
-            return true;
-        }
-        // Rilasciata.
-        self.moving = None;
-        if let Some(hover) = self.hover.take() {
-            self.refresh_window(hover.window, cx);
-        }
-        if let Some(target) = target {
-            self.drop_window(id, target, cx);
-        }
-        false
-    }
-
-    /// A floating window released over another editor window:
-    /// its panels dock into it and it closes. The first panel goes
-    /// where `over` says (the panel and the point under the cursor), the others
-    /// next to it as tabs.
+    /// All the panels of a floating window dock into another editor window, and
+    /// it closes (control API). With the mouse this is done tab by tab: a
+    /// window dragged by its title bar only moves, or two windows could not
+    /// overlap. The first panel goes where `over` says (the panel and the point
+    /// of the drop), the others next to it as tabs.
     pub fn drop_window(
         &mut self,
         id: WindowId,
@@ -806,20 +741,10 @@ impl Workspace {
         cx.refresh_windows();
     }
 
-    /// The editor window (other than `exclude`) under the cursor, with the
-    /// panel a drop would land on. It looks at the window rectangles
-    /// instead of `WindowFromPoint`, because the dragged window is exactly
-    /// what is under the cursor.
-    fn target_under_cursor(
-        &self,
-        exclude: WindowId,
-        cx: &App,
-    ) -> Option<(WindowId, Option<(PanelKind, Bounds<Pixels>, Point<Pixels>)>)> {
-        self.target_at(exclude, win32::cursor_position()?, cx)
-    }
-
-    /// Like [`Self::target_under_cursor`], for any point of the screen
-    /// (physical pixels).
+    /// The editor window (other than `exclude`) under a point of the screen
+    /// (physical pixels), with the panel a drop would land on. It looks at the
+    /// window rectangles instead of `WindowFromPoint`, because the window to
+    /// drop can be exactly what is there.
     pub fn target_at(
         &self,
         exclude: WindowId,

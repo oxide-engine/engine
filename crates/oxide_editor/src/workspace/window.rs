@@ -62,11 +62,7 @@ impl EditorWindow {
             }),
             cx.observe_window_bounds(window, move |_, window, cx| {
                 let bounds = window.window_bounds();
-                Workspace::global(cx).update(cx, |this, cx| {
-                    if this.report_bounds(window_id, bounds) {
-                        this.on_window_moved(window_id, cx);
-                    }
-                });
+                Workspace::global(cx).update(cx, |this, _| this.report_bounds(window_id, bounds));
             }),
         ];
         subscriptions.push(cx.observe(&crate::asset_picker::AssetPicker::global(cx), |_, _, cx| cx.notify()));
