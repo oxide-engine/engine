@@ -697,7 +697,10 @@ fn cloud_shadows(
     let format = target.main_texture_format();
     let filter = shadow_filter(*mesh_key);
     let (map_id, apply_id) = *pipelines.0.entry((view_key, format, filter)).or_insert_with(|| {
-        let mut defs: Vec<ShaderDefVal> = vec![filter.into(), "DEFERRED_PREPASS".into()];
+        // `DFG_LUT` (a default feature of Bevy) as in Bevy's deferred light: without the
+        // table the glancing highlight of a low sun comes out stronger than the one to take
+        // away, and what is left is the blue of the sky.
+        let mut defs: Vec<ShaderDefVal> = vec![filter.into(), "DEFERRED_PREPASS".into(), "DFG_LUT".into()];
         if view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
             defs.push("ATMOSPHERE".into());
         }
