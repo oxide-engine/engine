@@ -1492,7 +1492,11 @@ impl Session {
     }
 
     /// Hot reload: the game rereads the manifest and reloads the changed assets.
-    pub fn reload_assets(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+    /// `moved`: the assets with a new path, as (from, to). The open level, its
+    /// history and its copy name the new ones, so it needs no save or reload.
+    pub fn reload_assets(&mut self, paths: Vec<String>, moved: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.undo.follow_moves(&moved);
+        self.copy_follows_moves(&moved);
         if !self.state.is_connected() {
             return;
         }
@@ -1500,7 +1504,7 @@ impl Session {
         self.run_brp(
             "Hot reload",
             cx,
-            move |client| client.reload_assets(&paths),
+            move |client| client.reload_assets(&paths, &moved),
             move |this, reloaded, cx| {
                 if reloaded.reloaded.is_empty() {
                     this.log.editor(

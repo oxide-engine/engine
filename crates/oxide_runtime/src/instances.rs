@@ -331,12 +331,23 @@ fn file_stem(path: &str) -> String {
 }
 
 fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    #[allow(unused_mut, reason = "changed only with the render feature")]
     let mut request: ReloadAssets = parse_params(params)?;
     let manifest = match world.get_resource::<ProjectAssets>() {
         Some(assets) => assets.reload_manifest().map_err(|err| internal_error(format!("{err:#}")))?,
         None => false,
     };
+    // Assets with a new name: the level follows them now that the manifest has
+    // it. A moved model is then spawned again from the new path.
+    let followed = crate::used_assets::follow_moves(world, &request.moved);
+    crate::play::follow_moves(world, &request.moved);
+    if followed > 0 {
+        info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());
+    }
+    for (_, to) in &request.moved {
+        if is_instantiable(to) && !request.paths.contains(to) {
+            request.paths.push(to.clone());
+        }
+    }
     // A model whose Facet switch changed: its instances are spawned again, so
     // their meshes go to Facet or come back from it.
     #[cfg(feature = "render")]

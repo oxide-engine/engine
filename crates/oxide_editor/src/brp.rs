@@ -427,8 +427,8 @@ impl BrpClient {
         Ok(created.entity)
     }
 
-    pub fn reload_assets(&self, paths: &[String]) -> Result<editing::ReloadedAssets> {
-        self.call_typed(editing::methods::ASSET_RELOAD, editing::ReloadAssets { paths: paths.to_vec() })
+    pub fn reload_assets(&self, paths: &[String], moved: &[(String, String)]) -> Result<editing::ReloadedAssets> {
+        self.call_typed(editing::methods::ASSET_RELOAD, editing::ReloadAssets { paths: paths.to_vec(), moved: moved.to_vec() })
     }
 
     pub fn serialize_entities(&self, entities: &[u64]) -> Result<editing::SerializedEntities> {

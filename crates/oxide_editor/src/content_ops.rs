@@ -172,7 +172,8 @@ fn relocate(moves: Vec<(Item, String)>, cx: &mut App) -> Result<()> {
     let level_path = level.as_ref().and_then(|level| level.strip_prefix(&content).ok()).map(|path| path.to_string_lossy().replace('\\', "/"));
     let level_moves = level_path.as_ref().and_then(|path| assets.iter().find(|(from, _)| from == path)).map(|(_, to)| to.clone());
     let level_uses = level_path.as_ref().is_some_and(|path| users_outside.contains(path));
-    if (level_moves.is_some() || level_uses) && session.read(cx).has_unsaved_changes() {
+    let reload = level_uses && assets.iter().any(|(from, _)| crate::asset_actions::needs_level_reload(from));
+    if (level_moves.is_some() || reload) && session.read(cx).has_unsaved_changes() {
         bail!("{}", tr("The open level has unsaved changes and it moves or uses what moves: save the level first"));
     }
     Workspace::global(cx).update(cx, |workspace, cx| {
@@ -240,12 +241,12 @@ fn relocate(moves: Vec<(Item, String)>, cx: &mut App) -> Result<()> {
             open.dirs = Arc::new(crate::project::content_dirs(&content));
         }
         let what = moves.iter().map(|(item, _)| file_name(item.path())).collect::<Vec<_>>().join(", ");
-        state.import_all(trf("Moved {what}", &[("what", &what)]).to_string(), cx);
+        state.import_moved(trf("Moved {what}", &[("what", &what)]).to_string(), assets.clone(), cx);
     });
     session.update(cx, |session, cx| {
         if let Some(to) = level_moves {
             session.scene_is_file(content.join(to), cx);
-        } else if let Some(level) = level.filter(|_| level_uses) {
+        } else if let Some(level) = level.filter(|_| reload) {
             session.load_scene(level, cx);
         }
     });

@@ -489,6 +489,16 @@ impl Session {
         }
     }
 
+    /// Renamed assets: the scene put back after a restart names the new paths.
+    pub(super) fn copy_follows_moves(&mut self, moved: &[(String, String)]) {
+        let Some(copy) = self.level.copy.as_ref().filter(|copy| moved.iter().any(|(from, _)| crate::asset_actions::mentions(copy, from))) else {
+            return;
+        };
+        self.level.copy = Some(crate::asset_actions::follow_moves(copy, moved).into());
+        // The one on disk is written again with the next copy.
+        self.level.copied = None;
+    }
+
     /// On opening: is there the scene of an editor that closed badly?
     pub(super) fn look_for_saved_copy(&mut self, cx: &mut Context<Self>) {
         let saved = self.recovery_file(cx).and_then(|file| read_saved(&file));

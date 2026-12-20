@@ -37,6 +37,9 @@ pub struct ImportSummary {
     /// Those to reload in the game: the changed ones plus the glTFs that use them
     /// (the Bevy glTF loader reads the textures inside the glTF itself).
     pub reload: Vec<String>,
+    /// Assets with a new path since the last import, as (from, to): renamed
+    /// here, or moved outside the editor.
+    pub moved: Vec<(String, String)>,
     pub textures_processed: usize,
     pub textures_cached: usize,
     pub gltf_processed: usize,
@@ -255,6 +258,9 @@ pub fn parse_kind(key: &str) -> Option<AssetKind> {
 struct ImportRequest {
     reason: String,
     force: Vec<String>,
+    /// Assets renamed or moved before this import, as (from, to): once it has
+    /// finished the new paths exist for the game, and the open level follows.
+    moved: Vec<(String, String)>,
 }
 
 impl ImportRequest {
@@ -266,6 +272,13 @@ impl ImportRequest {
             self.reason.push_str(&other.reason);
         }
         self.force.extend(other.force);
+        // An asset renamed twice in a row: who names the first path goes to the last.
+        for (from, to) in other.moved {
+            for (_, last) in self.moved.iter_mut().filter(|(_, last)| *last == from) {
+                last.clone_from(&to);
+            }
+            self.moved.push((from, to));
+        }
     }
 }
 
@@ -433,7 +446,7 @@ impl ProjectState {
         self.busy = None;
         self.queued = None;
         self.dirty = None;
-        self.request_import(ImportRequest { reason: tr("Project opened").to_string(), force: Vec::new() }, cx);
+        self.request_import(ImportRequest { reason: tr("Project opened").to_string(), ..Default::default() }, cx);
         cx.notify();
         Ok(())
     }
@@ -478,20 +491,25 @@ impl ProjectState {
 
     /// Scan and import of the whole project (the cache makes what did not change fast).
     pub fn import_all(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.request_import(ImportRequest { reason, force: Vec::new() }, cx);
+        self.request_import(ImportRequest { reason, ..Default::default() }, cx);
+    }
+
+    /// Imports after assets changed path: the open level then names the new ones.
+    pub fn import_moved(&mut self, reason: String, moved: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.request_import(ImportRequest { reason, force: Vec::new(), moved }, cx);
     }
 
     /// Redoes the processed outputs of these sources even if the cache is valid.
     pub fn reimport(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let reason = trf("Reimport {paths}", &[("paths", &paths.join(", "))]);
-        self.request_import(ImportRequest { reason, force: paths }, cx);
+        self.request_import(ImportRequest { reason, force: paths, ..Default::default() }, cx);
     }
 
     /// Changes the import settings of a source (in the asset registry) and reimports.
     pub fn update_settings(&mut self, path: &str, change: impl FnOnce(&mut AssetMeta), cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_ref().context("no project is open")?;
         AssetRegistry::update(&open.content_dir(), path, change)?;
-        self.request_import(ImportRequest { reason: trf("Import settings of {path} changed", &[("path", &path)]), force: Vec::new() }, cx);
+        self.request_import(ImportRequest { reason: trf("Import settings of {path} changed", &[("path", &path)]), ..Default::default() }, cx);
         Ok(())
     }
 
@@ -500,7 +518,7 @@ impl ProjectState {
         let open = self.current.as_mut().context("no project is open")?;
         change(&mut open.project.config.import);
         open.project.save()?;
-        self.request_import(ImportRequest { reason: tr("Project import settings changed").to_string(), force: Vec::new() }, cx);
+        self.request_import(ImportRequest { reason: tr("Project import settings changed").to_string(), ..Default::default() }, cx);
         Ok(())
     }
 
@@ -519,7 +537,7 @@ impl ProjectState {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let started = Instant::now();
-            let reason = request.reason.clone();
+            let (reason, moved) = (request.reason.clone(), request.moved.clone());
             let outcome = cx.background_executor().spawn(async move { scan_and_import(&project, &request) }).await;
             this.update(cx, |this, cx| {
                 if this.generation != generation {
@@ -534,6 +552,10 @@ impl ProjectState {
                     }
                     Err(err) => {
                         let error = format!("{err:#}");
+                        // The files did change name: the level follows them anyway.
+                        if !moved.is_empty() {
+                            Session::global(cx).update(cx, |session, cx| session.reload_assets(Vec::new(), moved, cx));
+                        }
                         log(Level::Error, trf("Import failed: {error}", &[("error", &error)]), cx);
                         Toast::error(tr("Import failed")).text(error).show_log().show(cx);
                         // The level waits for the first import: it opens anyway, with
@@ -613,9 +635,9 @@ impl ProjectState {
             );
         }
         // Hot reload: the game rereads the manifest and reloads what changed.
-        if !first && !summary.reload.is_empty() {
-            let changed = summary.reload.clone();
-            Session::global(cx).update(cx, |session, cx| session.reload_assets(changed, cx));
+        if !first && !(summary.reload.is_empty() && summary.moved.is_empty()) {
+            let (changed, moved) = (summary.reload.clone(), summary.moved.clone());
+            Session::global(cx).update(cx, |session, cx| session.reload_assets(changed, moved, cx));
         }
         open.db = Arc::new(outcome.db);
         open.dirs = Arc::new(outcome.dirs);
@@ -946,6 +968,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         reason: String::new(),
         changed,
         reload,
+        moved: request.moved.iter().chain(&scan.moved).cloned().collect(),
         textures_processed: report.textures_processed,
         textures_cached: report.textures_cached,
         gltf_processed: report.gltf_processed,
@@ -1001,10 +1024,12 @@ mod tests {
 
     #[test]
     fn requests_merge_reasons_and_forced_paths() {
-        let mut request = ImportRequest { reason: "a".into(), force: vec!["x".into()] };
-        request.merge(ImportRequest { reason: "b".into(), force: vec!["y".into()] });
-        request.merge(ImportRequest { reason: "a".into(), force: vec![] });
+        let mut request = ImportRequest { reason: "a".into(), force: vec!["x".into()], moved: vec![("m".into(), "n".into())] };
+        request.merge(ImportRequest { reason: "b".into(), force: vec!["y".into()], moved: vec![("n".into(), "o".into())] });
+        request.merge(ImportRequest { reason: "a".into(), ..Default::default() });
         assert_eq!(request.reason, "a; b");
         assert_eq!(request.force, ["x", "y"]);
+        let moved = [("m", "o"), ("n", "o")].map(|(from, to)| (from.to_owned(), to.to_owned()));
+        assert_eq!(request.moved, moved);
     }
 }

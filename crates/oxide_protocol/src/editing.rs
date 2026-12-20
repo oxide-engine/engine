@@ -687,6 +687,10 @@ pub struct SpawnAsset {
 pub struct ReloadAssets {
     /// Logical paths that changed.
     pub paths: Vec<String>,
+    /// Assets with a new path, as (from, to): the open level, saved or not,
+    /// names the new ones from now on.
+    #[serde(default)]
+    pub moved: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
