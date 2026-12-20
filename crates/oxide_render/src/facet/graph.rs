@@ -144,7 +144,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
     }
-    if (instance.flags & 0x0fffu) != 0u {
+    if (instance.flags & 0x00ffu) != 0u {
         n.z = abs(n.z);
     }
     // Facet has no tangents per vertex: the one of the triangle, from the UVs,
@@ -211,6 +211,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         emissive = base_color + surface.emissive;
     }
     flags |= OXMAT_FACET_WEATHER;
+    flags |= (u32(round(saturate(surface.subsurface) * 15.0)) & 0x0fu) << 4u;
     let normal = normalize(surface.normal);
     let props = pack_unorm4x8_(vec4(saturate(surface.specular), saturate(surface.metallic), saturate(surface.ambient_occlusion), 0.0));
     let deferred = vec4(
@@ -307,7 +308,7 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     if front == mirrored {
         n = -n;
     }
-    if (instance.flags & 0x0fffu) != 0u {
+    if (instance.flags & 0x00ffu) != 0u {
         n.z = abs(n.z);
     }
     var tangent = vec4(0.0);

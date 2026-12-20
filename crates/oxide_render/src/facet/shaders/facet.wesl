@@ -278,7 +278,7 @@ fn bayer4(pixel: vec2<u32>) -> f32 {
 /// swaying (`wind_phase`), not the time.
 fn place_with(instance: Instance, local: vec3<f32>, sway: f32, weather_wind: vec4<f32>) -> vec3<f32> {
     var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
-    let wind = f32(instance.flags & 0x0fffu) / 64.0;
+    let wind = f32(instance.flags & 0x00ffu) / 32.0;
     if wind == 0.0 {
         return world;
     }
@@ -971,7 +971,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     }
     // Leaves in the wind take light from above on both faces: with the normal
     // turned down half of the blades of grass would be black.
-    if (instance.flags & 0x0fffu) != 0u {
+    if (instance.flags & 0x00ffu) != 0u {
         n.z = abs(n.z);
     }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
@@ -1002,6 +1002,8 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if (material.flags & MATERIAL_FOG) != 0u {
         flags |= DEFERRED_FLAGS_FOG_ENABLED_BIT;
     }
+    // Bits 4..7 carry 4-bit two-sided foliage subsurface strength (0 = off).
+    flags |= ((instance.flags >> 8u) & 0x0fu) << 4u;
     var color_word = pack_unorm4x8_(vec4(pow(base_color.rgb, vec3(1.0 / 2.2)), roughness));
     if (material.flags & MATERIAL_UNLIT) != 0u {
         flags |= DEFERRED_FLAGS_UNLIT_BIT;

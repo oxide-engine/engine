@@ -528,6 +528,7 @@ mod tests {
                 cast_shadows: true,
                 wind: 0.1,
                 color_variation: 0.0,
+                subsurface: 0.0,
             },
             InheritedVisibility::VISIBLE,
         ));
@@ -547,6 +548,7 @@ mod tests {
                 cast_shadows: false,
                 wind: 0.5,
                 color_variation: 0.0,
+                subsurface: 0.0,
             },
             InheritedVisibility::VISIBLE,
         ));

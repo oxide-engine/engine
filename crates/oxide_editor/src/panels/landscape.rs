@@ -717,6 +717,7 @@ impl LandscapePanel {
         let distance = self.number("p-distance", kind.draw_distance, range(10_000.).slider(0., 2000., 2.), move |def, v| def.foliage[i].draw_distance = v, window, cx);
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
         let variation = self.number("p-variation", kind.color_variation, range(0.5), move |def, v| def.foliage[i].color_variation = v, window, cx);
+        let subsurface = self.number("p-subsurface", kind.subsurface, range(1.), move |def, v| def.foliage[i].subsurface = v, window, cx);
         let yaw = self.toggle("p-yaw", kind.random_yaw, move |def, on| def.foliage[i].random_yaw = on, cx);
         let shadows = self.toggle("p-shadows", kind.cast_shadows, move |def, on| def.foliage[i].cast_shadows = on, cx);
         // Where it grows by itself.
@@ -752,6 +753,7 @@ impl LandscapePanel {
             .child(row("p-shadows-row", "Shadows", "", shadows))
             .child(row("p-wind-row", "Wind", "How much the wind bends it", wind))
             .child(row("p-variation-row", "Color Variation", "Per-instance brightness and tint variation", variation))
+            .child(row("p-subsurface-row", "Subsurface", "How much sun and sky light shines through thin leaves", subsurface))
             .into_any_element()
     }
 

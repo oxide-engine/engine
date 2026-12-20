@@ -1418,7 +1418,7 @@ pub mod methods {
         (TERRAIN_SAMPLE, r#"{ "x", "y", "z"?: height, for the distance } or { "entity": id }"#),
         (TERRAIN_AREA, r#"{ "x", "y", "radius": m }"#),
         (TERRAIN_SCATTER, r#"{ "center": [x, y], "radius": m, "spacing"?: m, "seed"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?, "layer_threshold"? }"#),
-        (FOLIAGE_SET, r#"{ "terrain"?, "name": string, "mesh"?: <glTF>, "material"?: <.oxmat|.oxmatinst|"">, "density"?: plants per 100 m², "scale"?: [min, max], "random_yaw"?, "align"?, "offset"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?: <layer where it grows by itself>, "layer_threshold"?, "draw_distance"?: m, "cast_shadows"?, "wind"?, "color_variation"?: 0..0.5, "remove"?: true }"#),
+        (FOLIAGE_SET, r#"{ "terrain"?, "name": string, "mesh"?: <glTF>, "material"?: <.oxmat|.oxmatinst|"">, "density"?: plants per 100 m², "scale"?: [min, max], "random_yaw"?, "align"?, "offset"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?: <layer where it grows by itself>, "layer_threshold"?, "draw_distance"?: m, "cast_shadows"?, "wind"?, "color_variation"?: 0..0.5, "subsurface"?: 0..1, "remove"?: true }"#),
         (FOLIAGE_PAINT, r#"{ "terrain"?, "points": [[x, y]], "radius"?, "strength"?, "foliage"?: [<plant>], "erase"?: bool, "seconds"? }"#),
         (UI_OPEN, r#"{ "path": <.oxui> }"#),
         (UI_NEW, r#"{ "path": <.oxui> }"#),

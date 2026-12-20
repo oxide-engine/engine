@@ -39,7 +39,11 @@ import bevy_pbr::{
 @else
 import bevy_pbr::render::{
     forward_io::{Vertex, UncompressedVertex, VertexOutput, FragmentOutput, decompress_vertex},
-    mesh_view_bindings::globals,
+    mesh_view_bindings::{globals, lights},
+    mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT,
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT,
+    shadows,
+    view_transformations::position_world_to_view,
 };
 
 @if(DEPTH_PREPASS && !PREPASS_PIPELINE)
@@ -160,6 +164,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 @if(PREPASS_PIPELINE)
     var out = deferred_output(in, pbr_input);
+@if(PREPASS_PIPELINE)
+    out.deferred.w |= (u32(round(saturate(surface.subsurface) * 15.0)) & 0x0fu) << 28u;
 //<weather flag>
 @if(PREPASS_PIPELINE && NORMAL_PREPASS)
     out.normal = vec4<f32>(surface.normal * 0.5 + vec3<f32>(0.5), 1.0);
@@ -168,6 +174,30 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 @if(!PREPASS_PIPELINE)
     if (pbr_input.material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
         out.color = pbr_functions::apply_pbr_lighting(pbr_input);
+        let oxmat_sss = saturate(surface.subsurface);
+        if oxmat_sss > 0.001 {
+            let base = pbr_input.material.base_color.rgb;
+            let lum = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let sss_tint = max(mix(vec3<f32>(lum), base, 1.35), vec3<f32>(0.0)) * (1.0 - pbr_input.material.metallic);
+            let view_z = position_world_to_view(pbr_input.world_position.xyz).z;
+            var sss_light = lights.ambient_color.rgb * (0.35 * pbr_input.diffuse_occlusion.r);
+            for (var li = 0u; li < lights.n_directional_lights; li++) {
+                let dlight = &lights.directional_lights[li];
+                let l_dir = normalize((*dlight).direction_to_light);
+                var shadow = 1.0;
+                if (pbr_input.flags & MESH_FLAGS_SHADOW_RECEIVER_BIT) != 0u
+                    && ((*dlight).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u
+                {
+                    let sp = vec4<f32>(pbr_input.world_position.xyz + l_dir * 0.08, 1.0);
+                    shadow = shadows::fetch_directional_shadow(li, sp, l_dir, view_z, in.position.xy);
+                }
+                let h_back = normalize(l_dir + pbr_input.N * 0.35);
+                let backlit = pow(saturate(dot(pbr_input.V, -h_back)), 4.0) * 1.15;
+                let back_wrap = saturate((-dot(pbr_input.N, l_dir) + 0.35) / 1.35) * 0.35;
+                sss_light += (backlit + back_wrap) * shadow * (*dlight).color.rgb * (1.0 / 3.14159265);
+            }
+            out.color = vec4<f32>(out.color.rgb + sss_light * sss_tint * oxmat_sss * view.exposure, out.color.a);
+        }
     } else {
         out.color = pbr_input.material.base_color;
     }

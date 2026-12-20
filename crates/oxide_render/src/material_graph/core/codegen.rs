@@ -176,6 +176,8 @@ pub struct Compiled {
     pub uses_normal: bool,
     /// Transmission is connected or non-zero (enables glass/lens refraction).
     pub uses_transmission: bool,
+    /// Subsurface is connected or non-zero (enables two-sided foliage light transmission).
+    pub uses_subsurface: bool,
     /// The graph reads the weather (its nodes of the Weather category).
     pub uses_weather: bool,
     /// Hash of the WESL: two graphs with the same hash use the same pipeline.
@@ -1047,6 +1049,8 @@ struct OxSurface {
     ior: f32,
     // Metres; 0: from the size of the mesh.
     thickness: f32,
+    // Two-sided foliage light transmission (0 = off, up to 1).
+    subsurface: f32,
 }
 
 struct OxParams {
@@ -1328,6 +1332,11 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             graph.source_of(out.id, "transmission").is_some()
                 || out.inputs.get("transmission").and_then(Value::as_f32).is_some_and(|v| v > 0.001)
         });
+    let uses_subsurface = options.previews.is_empty()
+        && output.is_some_and(|out| {
+            graph.source_of(out.id, "subsurface").is_some()
+                || out.inputs.get("subsurface").and_then(Value::as_f32).is_some_and(|v| v > 0.001)
+        });
     for (name, default) in [
         ("base_color", "vec3<f32>(0.8)"),
         ("metallic", "0.0"),
@@ -1341,6 +1350,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         ("transmission", "0.0"),
         ("ior", "1.5"),
         ("thickness", "0.0"),
+        ("subsurface", "0.0"),
     ] {
         body.push_str(&format!("    surface.{name} = {};\n", field(name, default)));
     }
@@ -1375,6 +1385,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         uses_displacement,
         uses_normal,
         uses_transmission,
+        uses_subsurface,
         uses_weather,
         hash,
         warnings: shared.diagnostics,

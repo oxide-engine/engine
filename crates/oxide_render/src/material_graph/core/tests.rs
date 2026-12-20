@@ -1327,6 +1327,23 @@ fn glass_material_uses_ior_and_transmission() {
 }
 
 #[test]
+fn foliage_subsurface_pin_packs_gbuffer_and_stays_off_by_default() {
+    let mut graph = MaterialGraph::new_material();
+    let default_compiled = compile_ok(&graph);
+    assert!(!default_compiled.uses_subsurface);
+
+    let out = output_id(&graph);
+    graph.set_input(out, "subsurface", Value::Float(0.6));
+    let compiled = compile_ok(&graph);
+    assert!(compiled.uses_subsurface);
+    assert!(compiled.body.contains("surface.subsurface = f32(0.6)"), "{}", compiled.body);
+    assert!(compiled.wesl.contains("<< 28u"));
+    assert!(crate::facet::graph::module(&compiled).contains("surface.subsurface"));
+    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
+    naga_check(&compiled.validation_wgsl());
+}
+
+#[test]
 fn inputs_that_do_nothing_are_pointed_out() {
     let warned = |set: &dyn Fn(&mut MaterialGraph, NodeId)| -> Vec<String> {
         let mut graph = MaterialGraph::new_material();

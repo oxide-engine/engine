@@ -355,6 +355,7 @@ The weather of the Sky, for materials that answer it themselves ([weather.md](we
 | Ambient Occlusion | Float | 1 | |
 | Opacity | Float | 1 | Translucent and Additive |
 | Opacity Mask | Float | 1 | Masked: below the threshold the pixel is discarded |
+| Subsurface | Float | 0 | Two-sided light transmission (sun and sky) through thin foliage (0..1); off by default at zero cost |
 | World Position Offset | Vector 3 | 0 | in the vertex shader, in meters |
 | Displacement | Float | none | a height 0..1 (clamped): the vertices move along their normal, see "Displacement" |
 
