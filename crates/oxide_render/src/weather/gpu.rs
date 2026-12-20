@@ -3,14 +3,15 @@
 //! Bevy's global uniform has time and nothing else, and cannot be extended. The
 //! weather values, the surface state and the wind with its gust live in one small
 //! uniform buffer, written once per frame in the render world and bound by the passes
-//! that read the weather (the surface pass, the far rain).
+//! that read the weather (the surface pass, the far rain) and the materials with Weather
+//! nodes.
 
 use bevy::prelude::*;
 use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 
-use super::LevelWeather;
+use super::{LevelWeather, ViewWeather};
 
 /// Shoreline wetness written by the water system (`oxide_water`) for the
 /// deferred surface pass (`weather/surface.wesl`), darkening and smoothing
@@ -24,7 +25,7 @@ pub struct WaterWetness {
     pub band: f32,
 }
 
-/// `WeatherData` in the shaders (`weather/surface.wesl`, `weather/far_rain.wesl`).
+/// `OxwData` in the shaders (`weather/types.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuWeatherData {
@@ -97,7 +98,7 @@ fn init_buffer(mut commands: Commands, device: Res<RenderDevice>) {
 }
 
 fn extract_weather(
-    weather: Extract<Option<Res<LevelWeather>>>,
+    weather: Extract<Option<Res<ViewWeather>>>,
     water: Extract<Option<Res<WaterWetness>>>,
     mut extracted: ResMut<ExtractedWeather>,
 ) {

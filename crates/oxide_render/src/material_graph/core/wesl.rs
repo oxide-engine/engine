@@ -157,6 +157,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 @if(PREPASS_PIPELINE)
     var out = deferred_output(in, pbr_input);
+//<weather flag>
 @if(PREPASS_PIPELINE && NORMAL_PREPASS)
     out.normal = vec4<f32>(surface.normal * 0.5 + vec3<f32>(0.5), 1.0);
 @if(!PREPASS_PIPELINE)
@@ -378,7 +379,10 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
     module.push_str(PRELUDE);
     module.push_str(VIEW_FROM_WORLD);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
-    module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha));
+    // Bit 3 of the deferred flags, in the top byte of the word: the surface pass of
+    // the weather (`weather/surface.wesl`) skips the pixel.
+    let weather = if settings.weather.handled() { "@if(PREPASS_PIPELINE)\n    out.deferred.a |= 0x08000000u;\n" } else { "" };
+    module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha).replace("//<weather flag>\n", weather));
     // The graph's vertex exists only with World Position Offset: without it, Bevy's one stays.
     if uses_wpo {
         module.push_str(VERTEX);

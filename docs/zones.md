@@ -28,7 +28,7 @@ second camera (a split screen, a probe) evaluates its own position.
 The same evaluation works **at any position**, for what belongs to a place and not to a
 view: "is it raining on this actor?", the sound at a listener, the sea state at a point
 of the water. In Rust it is a system parameter, `Zones`, with
-`zones.resolve::<Weather>(position)`; in Tarsia and in the control API (`zone.state`) it
+`WeatherAt::resolve(position)` for the weather; in Tarsia and in the control API (`zone.state`) it
 takes a position too. The result at each camera is computed once per frame and cached.
 
 ## Shapes
@@ -76,14 +76,14 @@ version unless the water needs it.
 
 An override is "this field, this value". The target is a reflected field, written as a
 path the same way the Live binds write them (`oxide_live/src/destinations.rs`):
-`RenderSettings.height_fog.density`, `Sky.weather`, `Water.wind_speed`.
+`RenderSettings.height_fog.density`, `Weather.rain`, `Water.wave_scale`.
 
 In the first version the targets are:
 
 | Target | Examples |
 |---|---|
 | Render Settings | exposure, colour grading, fog, bloom, vignette, any numeric or colour field |
-| Sky | weather values (cloud coverage, fog), wind |
+| Weather | a preset, each weather value (rain, clouds, fog, wind), the ground (wetness, puddles, snow and dust cover) |
 | Water | wave height, wind, colour and clarity of a water body ([water.md](water.md)) |
 | Audio | a bus volume, a low-pass, a reverb send |
 
@@ -209,6 +209,10 @@ it), the marker in Render Settings, the fill of the selected zone (rings, denser
 where the weight is higher) and the Zone weights view (*Show › Zone Weights*: a level
 sheet at the height of the selected zone, not draped over the terrain). Not yet: the
 stops dragged on the gradient bar.
+
+Targets: Render Settings, **Weather** (`Weather.preset`, each value, and the state of the
+ground: `Weather.snow_cover`…; `oxide_render::weather::zones`) and the water's wave scale.
+Not yet: audio.
 
 ## Splines
 

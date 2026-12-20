@@ -111,7 +111,7 @@ pub struct NodeDef {
 
 /// The categories, in the order of the editor menu.
 pub const CATEGORIES: &[&str] =
-    &["Constants", "Parameters", "Math", "Vector", "Coordinates", "Texture", "Procedural", "Time", "Noise", "Surface", "Logic", "Functions", "Utility"];
+    &["Constants", "Parameters", "Math", "Vector", "Coordinates", "Texture", "Procedural", "Time", "Noise", "Surface", "Weather", "Logic", "Functions", "Utility"];
 
 /// The output of the procedural textures that plugs into the Texture pin of a
 /// Texture Sample or a Normal Map: the pattern is computed at their UVs.
@@ -785,8 +785,64 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("frequency", F, f(1.0))
             .i("mask", F, f(1.0))
             .i("time", F, PinDefault::Time)
-            .o("offset", V3, "({direction} * (sin(dot({position}, vec3<f32>(1.0, 0.7, 0.3)) * {frequency} + {time} * {speed}) * {strength} * {mask}))")
-            .kw("foliage sway wpo"),
+            .o("offset", V3, "")
+            .choice("wind", "Wind", &["Own", "Weather"])
+            .custom(emit_simple_wind)
+            .kw("foliage sway wpo weather"),
+        // ----- Weather ----------------------------------------------------
+        node("weather", "Weather", "Weather", "The weather of this moment, 0..1. Open Sky is 1 outdoors and 0 under a roof.")
+            .o("rain", F, "oxw_data.precipitation.x")
+            .o("snow", F, "oxw_data.precipitation.y")
+            .o("dust", F, "oxw_data.precipitation.z")
+            .o("wetness", F, "oxw_data.surface.x")
+            .o("puddles", F, "oxw_data.surface.y")
+            .o("snow_cover", F, "oxw_data.surface.z")
+            .o("dust_cover", F, "oxw_data.surface.w")
+            .o("open_sky", F, "oxw_open_sky(in.world_position, in.world_normal)")
+            .helpers(&["weather"])
+            .kw("rain snow dust wet cover roof storm"),
+        node("wind", "Wind", "Weather", "The wind of the weather: direction, speed in metres per second, and the gust (1 is the steady wind).")
+            .o("direction", V3, "oxw_wind_direction()")
+            .o("velocity", V3, "vec3<f32>(oxw_data.wind.xy, 0.0)")
+            .o("speed", F, "length(oxw_data.wind.xy)")
+            .o("gust", F, "oxw_data.wind.z")
+            .helpers(&["weather"])
+            .kw("weather gust storm breeze"),
+        node("wet_surface", "Wet Surface", "Weather", "What the rain does to a surface: darker, smoother, puddles, drops. Connect Height (0 in the joints, 1 on the stones) to say where the water gathers. For materials with Weather set to Custom.")
+            .i("base_color", V3, v3(0.8, 0.8, 0.8))
+            .i("roughness", F, f(0.5))
+            .i("metallic", F, f(0.0))
+            .i("normal", V3, v3(0.0, 0.0, 1.0))
+            .i("height", F, PinDefault::Optional)
+            .i("porosity", F, PinDefault::Optional)
+            .i("amount", F, f(1.0))
+            .o("base_color", V3, "")
+            .o("roughness", F, "")
+            .o("normal", V3, "")
+            .custom(emit_weather_surface)
+            .kw("weather rain puddle water ripples"),
+        node("snow_surface", "Snow Surface", "Weather", "Snow on what faces up, as it builds up. Coverage (0..1) can also drive Displacement or World Position Offset. For materials with Weather set to Custom.")
+            .i("base_color", V3, v3(0.8, 0.8, 0.8))
+            .i("roughness", F, f(0.5))
+            .i("metallic", F, f(0.0))
+            .i("normal", V3, v3(0.0, 0.0, 1.0))
+            .i("amount", F, f(1.0))
+            .o("base_color", V3, "")
+            .o("roughness", F, "")
+            .o("metallic", F, "")
+            .o("normal", V3, "")
+            .o("coverage", F, "")
+            .custom(emit_weather_surface)
+            .kw("weather winter ice frost white"),
+        node("dust_surface", "Dust Surface", "Weather", "The film of sand and dust a dust storm leaves. For materials with Weather set to Custom.")
+            .i("base_color", V3, v3(0.8, 0.8, 0.8))
+            .i("roughness", F, f(0.5))
+            .i("normal", V3, v3(0.0, 0.0, 1.0))
+            .i("amount", F, f(1.0))
+            .o("base_color", V3, "")
+            .o("roughness", F, "")
+            .custom(emit_weather_surface)
+            .kw("weather sand desert dirt"),
     ]
 });
 
@@ -817,6 +873,80 @@ fn emit_material_output(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
         failed |= ctx.input_as(&pin, ty).is_err();
     }
     if failed { Err(super::codegen::Reported) } else { Ok(Vec::new()) }
+}
+
+/// The node puts the weather on the surface: with the material's Weather on
+/// Automatic the surface pass would do it a second time.
+pub fn changes_with_weather(kind: &str) -> bool {
+    matches!(kind, "wet_surface" | "snow_surface" | "dust_surface")
+}
+
+/// An optional numeric input: `-1` (worked out by the shader) when nothing is given.
+fn optional(ctx: &mut NodeCtx<'_, '_, '_, '_>, pin: &str) -> R<String> {
+    if ctx.is_connected(pin) || ctx.node().inputs.contains_key(pin) { ctx.input_as(pin, PinType::Float) } else { Ok("-1.0".to_owned()) }
+}
+
+/// Wet, Snow and Dust Surface: the same functions as the surface pass, which work on
+/// the normal of the world.
+fn emit_weather_surface(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let kind = ctx.def().kind;
+    let base_color = ctx.input_as("base_color", PinType::Vec3)?;
+    let roughness = ctx.input_as("roughness", PinType::Float)?;
+    let metallic = if ctx.has_input("metallic") { ctx.input_as("metallic", PinType::Float)? } else { "0.0".to_owned() };
+    let normal = ctx.input_as("normal", PinType::Vec3)?;
+    let amount = ctx.input_as("amount", PinType::Float)?;
+    ctx.helper("weather");
+    let tbn = ctx.tbn();
+    let s = ctx.unique("surface");
+    ctx.line(format!("    var {s} = OxwSurface({base_color}, {roughness}, {metallic}, normalize({tbn} * {normal}));"));
+    let open = ctx.bind(PinType::Float, &format!("oxw_open_sky(in.world_position, {s}.normal)"));
+    let mut coverage = None;
+    match kind {
+        "wet_surface" => {
+            let height = optional(ctx, "height")?;
+            let porosity = optional(ctx, "porosity")?;
+            ctx.line(format!("    {s} = oxw_rained({s}, in.world_position, {open}, {height}, {porosity}, saturate({amount}));"));
+        }
+        "snow_surface" => {
+            let cover = ctx.bind(
+                PinType::Float,
+                &format!("oxw_snow_amount(in.world_position, {s}.normal, saturate(oxw_data.surface.z * {open} * {amount}))"),
+            );
+            ctx.line(format!("    {s} = oxw_snowed({s}, in.world_position, {cover});"));
+            coverage = Some(cover);
+        }
+        _ => ctx.line(format!("    {s} = oxw_dusted({s}, in.world_position, saturate(oxw_data.surface.w * {open} * {amount}));")),
+    }
+    let mut outputs = vec![
+        out("base_color", format!("{s}.albedo"), PinType::Vec3),
+        out("roughness", format!("{s}.roughness"), PinType::Float),
+        out("metallic", format!("{s}.metallic"), PinType::Float),
+        // Back to the tangent space of the Normal pin.
+        out("normal", format!("({s}.normal * {tbn})"), PinType::Vec3),
+    ];
+    outputs.extend(coverage.map(|cover| out("coverage", cover, PinType::Float)));
+    outputs.retain(|o| ctx.def().outputs.iter().any(|def| def.name == o.pin));
+    Ok(outputs)
+}
+
+/// Simple Wind: a sway along its own direction, or along the wind of the weather,
+/// which also leans the plant and shakes it harder the stronger it blows.
+fn emit_simple_wind(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let position = ctx.input_as("position", PinType::Vec3)?;
+    let strength = ctx.input_as("strength", PinType::Float)?;
+    let speed = ctx.input_as("speed", PinType::Float)?;
+    let frequency = ctx.input_as("frequency", PinType::Float)?;
+    let mask = ctx.input_as("mask", PinType::Float)?;
+    let time = ctx.input_as("time", PinType::Float)?;
+    let sway = format!("sin(dot({position}, vec3<f32>(1.0, 0.7, 0.3)) * {frequency} + {time} * {speed})");
+    let offset = if ctx.prop_text("wind") == "Weather" {
+        ctx.helper("weather");
+        format!("(oxw_wind_direction() * (({sway} + 0.6) * oxw_wind_strength() * {strength} * {mask}))")
+    } else {
+        let direction = ctx.input_as("direction", PinType::Vec3)?;
+        format!("({direction} * ({sway} * {strength} * {mask}))")
+    };
+    Ok(vec![out("offset", offset, PinType::Vec3)])
 }
 
 fn emit_reroute(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {

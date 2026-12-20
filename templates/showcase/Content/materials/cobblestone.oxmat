@@ -1,0 +1,199 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: false,
+        weather: Custom,
+        opacity_mask_threshold: 0.333,
+        max_wpo_displacement: 0.5,
+        displacement_magnitude: 0.1,
+        displacement_center: 0.5,
+        tessellation_edge: 0.05,
+        ior: 1.5,
+        thickness: 0.15,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (500.0, 0.0),
+    ), (
+        id: 2,
+        kind: "world_position",
+        pos: (-1300.0, 0.0),
+    ), (
+        id: 3,
+        kind: "brick_texture",
+        pos: (-1040.0, -60.0),
+        inputs: {
+            "color_a": Color((0.3, 0.28, 0.26, 1.0)),
+            "color_b": Color((0.17, 0.165, 0.16, 1.0)),
+            "mortar": Float(0.09),
+            "mortar_color": Color((0.09, 0.08, 0.07, 1.0)),
+            "scale": Float(2.4),
+            "smoothness": Float(0.09),
+        },
+    ), (
+        id: 4,
+        kind: "normal_from_height",
+        pos: (-640.0, 200.0),
+        inputs: {
+            "strength": Float(0.02),
+        },
+    ), (
+        id: 5,
+        kind: "noise_fbm",
+        pos: (-1040.0, 420.0),
+        props: {
+            "octaves": Int(3),
+        },
+        inputs: {
+            "scale": Float(0.45),
+        },
+    ), (
+        id: 6,
+        kind: "multiply",
+        pos: (-640.0, 400.0),
+    ), (
+        id: 7,
+        kind: "wet_surface",
+        pos: (-280.0, 0.0),
+        inputs: {
+            "roughness": Float(0.85),
+        },
+    ), (
+        id: 8,
+        kind: "snow_surface",
+        pos: (100.0, 0.0),
+    )],
+    links: [(
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 3,
+            pin: "uv",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "value",
+        ),
+        to: (
+            node: 4,
+            pin: "height",
+        ),
+    ), (
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "position",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "value",
+        ),
+        to: (
+            node: 6,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "b",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "color",
+        ),
+        to: (
+            node: 7,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "normal",
+        ),
+        to: (
+            node: 7,
+            pin: "normal",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "out",
+        ),
+        to: (
+            node: 7,
+            pin: "height",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "base_color",
+        ),
+        to: (
+            node: 8,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "roughness",
+        ),
+        to: (
+            node: 8,
+            pin: "roughness",
+        ),
+    ), (
+        from: (
+            node: 7,
+            pin: "normal",
+        ),
+        to: (
+            node: 8,
+            pin: "normal",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "base_color",
+        ),
+        to: (
+            node: 1,
+            pin: "base_color",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "roughness",
+        ),
+        to: (
+            node: 1,
+            pin: "roughness",
+        ),
+    ), (
+        from: (
+            node: 8,
+            pin: "normal",
+        ),
+        to: (
+            node: 1,
+            pin: "normal",
+        ),
+    )],
+    description: "Cobblestones that look after the weather themselves: the water gathers in the joints first, then on the low stones.",
+    next_id: 9,
+)

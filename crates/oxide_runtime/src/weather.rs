@@ -4,16 +4,16 @@
 //! The values are resolved in `oxide_render::weather`; here they become what the
 //! control API answers and asks, and the loops of the **Weather** bus: rain crossfaded
 //! by `rain`, wind by its speed with the gusts, blizzard and dust winds, thunder delayed
-//! by the distance of the strike. The clips are those of the Sky (`sounds.*`): the
-//! engine ships none until its CC0 candidates are chosen, so a level without clips is
-//! silent.
+//! by the distance of the strike. Under a roof the rain is heard from inside and the wind
+//! fades. What sounds is the weather where the camera is, zones included. The clips are
+//! those of the Sky (`sounds.*`), or the engine's (`oxide_audio::weather_clips`).
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
-use oxide_protocol::weather::{ChangeParams, ForecastParams, ForecastReply, ForecastStretch, PinParams, PreviewParams, StrikeParams, WeatherState};
+use oxide_protocol::weather::{ChangeParams, ForecastParams, ForecastReply, ForecastStretch, PinParams, PreviewParams, StateParams, StrikeParams, WeatherHere, WeatherState};
 use oxide_remote::{OxideRemotePlugin, parse_params};
 use oxide_render::sky::Sky;
-use oxide_render::weather::{LevelWeather, RecentStrikes, WeatherControl, WeatherPreview, WeatherViewer, level_hours};
+use oxide_render::weather::{LevelWeather, RecentStrikes, WeatherAt, WeatherControl, WeatherCover, WeatherPreview, WeatherViewer, level_hours};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
@@ -39,14 +39,20 @@ fn first_sky<'a>(skies: &'a Query<(Entity, &Sky)>) -> Option<(Entity, &'a Sky)> 
 
 /// `oxide.weather.state`.
 fn state_method(
-    In(_): In<Option<Value>>,
+    In(params): In<Option<Value>>,
     weather: Res<LevelWeather>,
+    at: WeatherAt,
+    cover: Res<WeatherCover>,
     control: Res<WeatherControl>,
     preview: Res<WeatherPreview>,
     viewer: Res<WeatherViewer>,
     recent: Res<RecentStrikes>,
     skies: Query<(Entity, &Sky)>,
 ) -> BrpResult {
+    let params: StateParams = parse_params(params.or(Some(serde_json::json!({}))))?;
+    let position = params.position.map_or(viewer.position, Vec3::from);
+    let (values, surface) = at.resolve(position);
+    let zoned = values != weather.values || surface != weather.surface;
     let state = WeatherState {
         active: weather.active,
         sky: first_sky(&skies).map(|(entity, _)| entity.to_bits()),
@@ -65,13 +71,15 @@ fn state_method(
         temperature: weather.temperature,
         time: weather.time,
         viewer: viewer.position.to_array(),
+        here: WeatherHere { position: position.to_array(), values, surface, zoned },
+        open_sky: cover.open,
         strikes: recent.0.iter().map(|s| [s.position.x, s.position.y, s.position.z, (weather.time - s.time) as f32]).collect(),
     };
     Ok(serde_json::to_value(state).unwrap_or_default())
 }
 
 /// Accepts `rain`, `Rain`, `engine://weather/rain` or a Content path.
-fn preset_path(name: &str) -> String {
+pub(crate) fn preset_path(name: &str) -> String {
     let name = name.trim();
     match oxide_weather_core::engine_preset(name) {
         Some(preset) if !name.contains('/') || oxide_weather_core::is_engine_preset(name) => oxide_weather_core::engine_preset_path(preset.icon),
@@ -158,10 +166,10 @@ fn preview_method(In(params): In<Option<Value>>, mut preview: ResMut<WeatherPrev
 #[cfg(feature = "audio")]
 mod sounds {
     use bevy::prelude::*;
-    use oxide_audio::{AudioEmitter, AudioMixer, PlaySound};
+    use oxide_audio::{AudioEmitter, AudioMixer, PlaySound, weather_clips};
     use oxide_remote::EditorOnly;
     use oxide_render::sky::Sky;
-    use oxide_render::weather::{LevelWeather, LightningStrike};
+    use oxide_render::weather::{LevelWeather, LightningStrike, ViewWeather, WeatherCover};
 
     /// The bus of the weather, under Master.
     pub const WEATHER_BUS: &str = "Weather";
@@ -174,33 +182,55 @@ mod sounds {
         LightRain,
         Rain,
         HeavyRain,
+        /// The rain from inside, under a roof.
+        UnderCover,
         Wind,
         StrongWind,
+        Gusts,
         Blizzard,
         Dust,
     }
 
     impl WeatherLoop {
-        const ALL: [WeatherLoop; 7] = [Self::LightRain, Self::Rain, Self::HeavyRain, Self::Wind, Self::StrongWind, Self::Blizzard, Self::Dust];
+        const ALL: [WeatherLoop; 9] = [
+            Self::LightRain,
+            Self::Rain,
+            Self::HeavyRain,
+            Self::UnderCover,
+            Self::Wind,
+            Self::StrongWind,
+            Self::Gusts,
+            Self::Blizzard,
+            Self::Dust,
+        ];
 
         fn clip(self, sky: &Sky) -> &str {
             let s = &sky.sounds;
-            match self {
-                Self::LightRain => &s.light_rain,
-                Self::Rain => &s.rain,
-                Self::HeavyRain => &s.heavy_rain,
-                Self::Wind => &s.wind,
-                Self::StrongWind => &s.strong_wind,
-                Self::Blizzard => &s.blizzard,
-                Self::Dust => &s.dust,
-            }
-            .trim()
+            let (own, engine) = match self {
+                Self::LightRain => (&s.light_rain, weather_clips::RAIN_LIGHT),
+                Self::Rain => (&s.rain, weather_clips::RAIN_MEDIUM),
+                Self::HeavyRain => (&s.heavy_rain, weather_clips::RAIN_HEAVY),
+                Self::UnderCover => (&s.rain_under_cover, weather_clips::RAIN_INTERIOR),
+                Self::Wind => (&s.wind, weather_clips::WIND_LIGHT),
+                Self::StrongWind => (&s.strong_wind, weather_clips::WIND_STRONG),
+                Self::Gusts => (&s.gusts, weather_clips::WIND_GUSTS),
+                Self::Blizzard => (&s.blizzard, weather_clips::BLIZZARD),
+                Self::Dust => (&s.dust, weather_clips::WIND_DUST),
+            };
+            own_or(own, engine)
         }
+    }
+
+    /// The clip the Sky names, or the engine's.
+    fn own_or<'a>(own: &'a str, engine: &'a str) -> &'a str {
+        if own.trim().is_empty() { engine } else { own.trim() }
     }
 
     /// The gain (linear, 0–1) of each loop for the weather of this moment: the rain
     /// loops are crossfaded with equal power, the winds follow the speed with its gust.
-    pub fn loop_gain(kind: WeatherLoop, weather: &LevelWeather) -> f32 {
+    /// `open` is the sky above the listener: under a roof (0) the rain passes to the loop
+    /// recorded inside, and the wind stays out.
+    pub fn loop_gain(kind: WeatherLoop, weather: &LevelWeather, open: f32) -> f32 {
         let v = &weather.values;
         let rain = v.rain.clamp(0.0, 1.0);
         let wind = (weather.wind_now[0].hypot(weather.wind_now[1])).max(0.0);
@@ -211,14 +241,19 @@ mod sounds {
         // Triangles around 0.25, 0.6 and 1.0; their squares sum to one.
         let tri = |center: f32, width: f32| (1.0 - ((rain - center) / width).abs()).clamp(0.0, 1.0);
         let presence = smooth(0.0, 0.08, rain);
+        let open = open.clamp(0.0, 1.0);
+        let outside = presence * open.sqrt();
+        let sheltered = 0.3 + 0.7 * open;
         match kind {
-            WeatherLoop::LightRain => presence * (if rain <= 0.25 { 1.0 } else { tri(0.25, 0.35) }).sqrt(),
-            WeatherLoop::Rain => presence * tri(0.6, if rain < 0.6 { 0.35 } else { 0.4 }).sqrt(),
-            WeatherLoop::HeavyRain => presence * (if rain >= 1.0 { 1.0 } else { tri(1.0, 0.4) }).sqrt(),
-            WeatherLoop::Wind => smooth(1.0, 6.0, wind) * (1.0 - smooth(10.0, 18.0, wind) * 0.7),
-            WeatherLoop::StrongWind => smooth(8.0, 18.0, wind),
-            WeatherLoop::Blizzard => v.snow.clamp(0.0, 1.0) * smooth(6.0, 16.0, wind),
-            WeatherLoop::Dust => v.dust.clamp(0.0, 1.0),
+            WeatherLoop::LightRain => outside * (if rain <= 0.25 { 1.0 } else { tri(0.25, 0.35) }).sqrt(),
+            WeatherLoop::Rain => outside * tri(0.6, if rain < 0.6 { 0.35 } else { 0.4 }).sqrt(),
+            WeatherLoop::HeavyRain => outside * (if rain >= 1.0 { 1.0 } else { tri(1.0, 0.4) }).sqrt(),
+            WeatherLoop::UnderCover => presence * (1.0 - open).sqrt() * (0.35 + 0.65 * rain),
+            WeatherLoop::Wind => sheltered * smooth(1.0, 6.0, wind) * (1.0 - smooth(10.0, 18.0, wind) * 0.7),
+            WeatherLoop::StrongWind => sheltered * smooth(8.0, 18.0, wind),
+            WeatherLoop::Gusts => sheltered * smooth(5.0, 14.0, wind) * smooth(1.0, 1.5, weather.gust),
+            WeatherLoop::Blizzard => sheltered * v.snow.clamp(0.0, 1.0) * smooth(6.0, 16.0, wind),
+            WeatherLoop::Dust => sheltered * v.dust.clamp(0.0, 1.0),
         }
     }
 
@@ -231,6 +266,7 @@ mod sounds {
     struct PendingThunder {
         left: f32,
         distance: f32,
+        seed: u64,
     }
 
     pub fn build(app: &mut App) {
@@ -252,7 +288,8 @@ mod sounds {
 
     fn drive_loops(
         mut commands: Commands,
-        weather: Res<LevelWeather>,
+        weather: Res<ViewWeather>,
+        cover: Res<WeatherCover>,
         mut mixer: ResMut<AudioMixer>,
         skies: Query<(Entity, &Sky)>,
         mut loops: Query<(Entity, &WeatherLoop, &mut AudioEmitter)>,
@@ -261,7 +298,7 @@ mod sounds {
             add_bus(&mut mixer);
         }
         let sky = skies.iter().min_by_key(|(e, _)| *e).map(|(_, sky)| sky).filter(|_| weather.active);
-        let mut present = [false; 7];
+        let mut present = [false; 9];
         for (entity, kind, mut emitter) in &mut loops {
             let index = WeatherLoop::ALL.iter().position(|k| k == kind).unwrap_or(0);
             let clip = sky.map(|sky| kind.clip(sky)).unwrap_or("");
@@ -270,7 +307,7 @@ mod sounds {
                 continue;
             }
             present[index] = true;
-            let volume = to_db(loop_gain(*kind, &weather));
+            let volume = to_db(loop_gain(*kind, &weather, cover.open));
             if emitter.clip != clip {
                 emitter.clip = clip.to_string();
             }
@@ -298,7 +335,7 @@ mod sounds {
                 AudioEmitter {
                     clip: clip.to_string(),
                     bus: WEATHER_BUS.into(),
-                    volume_db: to_db(loop_gain(kind, &weather)),
+                    volume_db: to_db(loop_gain(kind, &weather, cover.open)),
                     looping: true,
                     autoplay: true,
                     spatial: false,
@@ -311,7 +348,7 @@ mod sounds {
     /// Each strike is heard after distance / 343 m/s.
     fn schedule_thunder(mut commands: Commands, mut strikes: MessageReader<LightningStrike>) {
         for strike in strikes.read() {
-            commands.spawn((Name::new("Thunder"), EditorOnly, PendingThunder { left: strike.distance / SOUND_SPEED, distance: strike.distance }));
+            commands.spawn((Name::new("Thunder"), EditorOnly, PendingThunder { left: strike.distance / SOUND_SPEED, distance: strike.distance, seed: strike.seed }));
         }
     }
 
@@ -333,12 +370,14 @@ mod sounds {
             let Some(sky) = sky else { continue };
             // A crack under a kilometre, a rumble beyond, quieter with distance.
             let near = thunder.distance < 1000.0;
-            let clip = if near { &sky.sounds.thunder_near } else { &sky.sounds.thunder_far };
-            if clip.trim().is_empty() {
-                continue;
-            }
+            let pick = |clips: &[&'static str]| clips[(thunder.seed % clips.len() as u64) as usize];
+            let clip = if near {
+                own_or(&sky.sounds.thunder_near, pick(&weather_clips::THUNDER_NEAR))
+            } else {
+                own_or(&sky.sounds.thunder_far, pick(&weather_clips::THUNDER_FAR))
+            };
             let volume = -20.0 * (thunder.distance / 500.0).max(1.0).log10();
-            sounds.write(PlaySound::new(server.load(clip.trim().to_string()), WEATHER_BUS).volume_db(volume));
+            sounds.write(PlaySound::new(server.load(clip.to_string()), WEATHER_BUS).volume_db(volume));
         }
     }
 
@@ -359,15 +398,36 @@ mod sounds {
             let mut weather = LevelWeather { active: true, ..default() };
             for rain in [0.3, 0.45, 0.7, 0.85] {
                 weather.values.rain = rain;
-                let power: f32 = [WeatherLoop::LightRain, WeatherLoop::Rain, WeatherLoop::HeavyRain].iter().map(|k| loop_gain(*k, &weather).powi(2)).sum();
+                let power: f32 = [WeatherLoop::LightRain, WeatherLoop::Rain, WeatherLoop::HeavyRain].iter().map(|k| loop_gain(*k, &weather, 1.0).powi(2)).sum();
                 assert!((power - 1.0).abs() < 0.2, "rain {rain}: {power}");
             }
             weather.values.rain = 0.0;
-            assert_eq!(loop_gain(WeatherLoop::Rain, &weather), 0.0);
+            assert_eq!(loop_gain(WeatherLoop::Rain, &weather, 1.0), 0.0);
             weather.wind_now = [20.0, 0.0];
-            assert!(loop_gain(WeatherLoop::StrongWind, &weather) > 0.99);
+            assert!(loop_gain(WeatherLoop::StrongWind, &weather, 1.0) > 0.99);
             weather.wind_now = [0.0, 0.0];
-            assert_eq!(loop_gain(WeatherLoop::Wind, &weather), 0.0);
+            assert_eq!(loop_gain(WeatherLoop::Wind, &weather, 1.0), 0.0);
+        }
+
+        #[test]
+        fn under_a_roof_the_rain_is_heard_from_inside() {
+            let mut weather = LevelWeather { active: true, ..default() };
+            weather.values.rain = 1.0;
+            weather.wind_now = [20.0, 0.0];
+            assert_eq!(loop_gain(WeatherLoop::UnderCover, &weather, 1.0), 0.0);
+            assert_eq!(loop_gain(WeatherLoop::HeavyRain, &weather, 0.0), 0.0);
+            assert_eq!(loop_gain(WeatherLoop::UnderCover, &weather, 0.0), 1.0);
+            assert!(loop_gain(WeatherLoop::StrongWind, &weather, 0.0) < 0.5);
+            // On the threshold of a door both are heard.
+            assert!(loop_gain(WeatherLoop::UnderCover, &weather, 0.5) > 0.6 && loop_gain(WeatherLoop::HeavyRain, &weather, 0.5) > 0.6);
+        }
+
+        #[test]
+        fn a_sky_without_clips_plays_the_engine_s() {
+            let mut sky = Sky::default();
+            assert_eq!(WeatherLoop::Rain.clip(&sky), weather_clips::RAIN_MEDIUM);
+            sky.sounds.rain = "audio/my_rain.ogg".into();
+            assert_eq!(WeatherLoop::Rain.clip(&sky), "audio/my_rain.ogg");
         }
     }
 }

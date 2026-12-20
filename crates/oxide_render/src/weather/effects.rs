@@ -8,7 +8,7 @@
 
 use bevy::prelude::*;
 
-use super::{LevelWeather, WeatherSystems};
+use super::{LevelWeather, ViewWeather, WeatherSystems};
 use crate::effect_model::*;
 use crate::effect_model::Sprite;
 use crate::scalability::RenderScalability;
@@ -186,7 +186,7 @@ pub(crate) fn build(app: &mut App) {
 /// Spawns, feeds and stops the weather's effects.
 fn drive_effects(
     mut commands: Commands,
-    weather: Res<LevelWeather>,
+    weather: Res<ViewWeather>,
     skies: Query<(Entity, &Sky)>,
     scalability: Option<Res<RenderScalability>>,
     mut effects: Query<(Entity, &WeatherEffect, &mut ParticleEffect, Option<&mut ParticleOverrides>)>,

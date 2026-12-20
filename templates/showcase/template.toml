@@ -3,7 +3,7 @@
 # and {{bevy_version}} replaced in text files. See docs/gameplay.md.
 id = "showcase"
 name = "Showcase"
-description = "What the renderer can do: global illumination with Patina in a Cornell box, a bounce-lit corridor and coloured cubes, virtual geometry with Facet in a field of over 20 million triangles, an open sea with a floating boat, and a river that ends in a simulated flow."
+description = "What the renderer can do: global illumination with Patina in a Cornell box, a bounce-lit corridor and coloured cubes, virtual geometry with Facet in a field of over 20 million triangles, an open sea with a floating boat, a river that ends in a simulated flow, and the weather: rain, snow and a storm on a courtyard."
 order = 50
 preview = "preview.webp"
 start_level = "levels/patina.scn.ron"

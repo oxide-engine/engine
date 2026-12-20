@@ -661,6 +661,11 @@ fn graph_source(layers: &[Option<LayerMaterial>], slot: &impl Fn(&str) -> Option
          @group(constants::MATERIAL_BIND_GROUP) @binding(142) var<uniform> graph_params: GraphParams;\n\
          @group(constants::MATERIAL_BIND_GROUP) @binding(107) var white_texture: texture_2d<f32>;\n\n",
     );
+    // Weather nodes in a layer read a dry weather: the surface pass puts the weather
+    // on the terrain as a whole.
+    if layers.iter().flatten().any(|layer| layer.compiled.uses_weather) {
+        out.push_str(&oxide_render::material_graph::core::codegen::layer_weather("white_texture"));
+    }
     let mut cases = String::new();
     for (i, layer) in layers.iter().enumerate() {
         let Some(layer) = layer else { continue };

@@ -1,7 +1,7 @@
 # {{title}}
 
 Made from the **Showcase** template of OxideEngine: levels that show what the
-renderer and the water do.
+renderer, the water and the weather do.
 
 - `Content/levels/patina.scn.ron` (the start level): global illumination with
   **Patina**. A Cornell box, a corridor lit only by bounce light, an emissive
@@ -33,6 +33,17 @@ renderer and the water do.
   near the camera it still reacts. Open Window > Water to see what each
   body and domain costs, to simulate, bake and switch between Baked, Baked +
   local and Live.
+- `Content/levels/weather.scn.ron`: the **weather** on a courtyard. It starts
+  in a light rain, and the day passes in half an hour. It does not rain under
+  the porch nor in the house: go in and the rain is heard from inside. The
+  cobblestones (`materials/cobblestone.oxmat`) have Weather set to Custom and
+  the Wet Surface node, so the water gathers in their joints first; the
+  screen (`materials/screen.oxmat`) has Weather set to None and stays dry;
+  the banners follow the wind. Straight ahead, 70 m away, is the **Storm**
+  zone; to the right the **Snowfield** zone, already white. Fly into them:
+  the sky, the rain, the sounds and the ground change with the weight of the
+  zone. During Play the keys 1 to 0 change the weather of the level, and
+  Backspace gives it back to the Sky (`src/weather_keys.rs`).
 
 Open a level from the Content Browser and look at it with the viewport's
 Visualize menu (Patina Overview, Facet Clusters, Shader Complexity, …). During Play the camera

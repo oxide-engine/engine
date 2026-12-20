@@ -28,6 +28,7 @@ pub fn category_color(category: &str) -> u32 {
         "Time" => 0x4f7f8a,
         "Noise" => 0x6a4f8a,
         "Surface" => 0x3f7f6a,
+        "Weather" => 0x3f7396,
         "Logic" => 0x8a3f5a,
         "Functions" => 0x4f5f9a,
         _ => 0x555555,
@@ -45,6 +46,11 @@ pub fn node_icon(kind: &str) -> Option<&'static str> {
         "stripes_texture" => "stripes-texture",
         "grunge_texture" => "grunge-texture",
         "parallax_occlusion" => "parallax-occlusion",
+        "weather" => "weather-partly_cloudy",
+        "wind" => "fx-wind",
+        "wet_surface" => "weather-rain",
+        "snow_surface" => "weather-snow",
+        "dust_surface" => "weather-dust",
         _ => return None,
     })
 }

@@ -26,7 +26,7 @@ use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery
 use bevy::render::view::ExtractedView;
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 
-use super::{LevelWeather, WeatherSystems, WeatherViewer};
+use super::{LevelWeather, ViewWeather, WeatherSystems, WeatherViewer};
 use crate::settings::RenderInternal;
 
 /// Side of the square the map covers, metres.
@@ -56,6 +56,8 @@ pub struct PrecipitationMapState {
     pub fall: Vec3,
     /// The centre of the square on the ground, snapped.
     pub center: Vec3,
+    /// Where the viewer is.
+    pub viewer: Vec3,
 }
 
 /// Where a point of the world is in the map: the matrix of the orthographic view
@@ -94,11 +96,11 @@ pub fn snap_center(center: Vec3, fall: Vec3) -> Vec3 {
 pub struct PrecipitationMapGpu {
     pub texture: Texture,
     pub view: TextureView,
-    /// `PrecipitationMap` of the shaders.
+    /// `OxwMap` of the shaders.
     pub uniform: Buffer,
 }
 
-/// `PrecipitationMap` in the shaders.
+/// `OxwMap` in the shaders (`types.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct GpuPrecipitationMap {
@@ -132,7 +134,7 @@ pub fn empty_map(device: &RenderDevice) -> (TextureView, Buffer) {
 }
 
 #[derive(Resource)]
-struct DepthMapPipeline {
+pub(super) struct DepthMapPipeline {
     layout: BindGroupLayoutDescriptor,
     pipeline: CachedComputePipelineId,
 }
@@ -167,7 +169,7 @@ struct CaptureState {
 /// Places the camera of the map, and turns it on only when it has to render.
 fn update_capture(
     mut commands: Commands,
-    weather: Res<LevelWeather>,
+    weather: Res<ViewWeather>,
     viewer: Res<WeatherViewer>,
     mut state: ResMut<PrecipitationMapState>,
     mut images: ResMut<Assets<Image>>,
@@ -207,7 +209,7 @@ fn update_capture(
         capture.center = center;
         capture.fall = fall;
         *transform = map_transform(center, fall);
-        *state = PrecipitationMapState { enabled: true, fall, center };
+        *state = PrecipitationMapState { enabled: true, fall, center, viewer: viewer.position };
     }
     if cam.is_active != refresh {
         cam.is_active = refresh;
@@ -294,7 +296,7 @@ fn disable_map(state: Option<Res<PrecipitationMapState>>, map: Option<Res<Precip
 }
 
 /// After the prepass of the map's camera: its depth into the map, with its matrices.
-fn copy_depth(
+pub(super) fn copy_depth(
     view: ViewQuery<(&PrecipitationCapture, &ViewPrepassTextures, &ExtractedView)>,
     map: Option<Res<PrecipitationMapGpu>>,
     pipeline: Option<Res<DepthMapPipeline>>,

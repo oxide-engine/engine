@@ -168,6 +168,7 @@ fn check(file: &Path, project: Option<&str>, as_json: bool) -> anyhow::Result<()
                 "blend": c.settings.blend.label(),
                 "shading": c.settings.shading.label(),
                 "two_sided": c.settings.two_sided,
+                "weather": c.settings.weather.label(),
             })),
             "cost": cost.as_ref().map(|cost| match cost {
                 Ok(cost) => json!({

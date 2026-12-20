@@ -1,0 +1,108 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (
+        blend: Opaque,
+        shading: Lit,
+        two_sided: true,
+        weather: Automatic,
+        opacity_mask_threshold: 0.333,
+        max_wpo_displacement: 2.0,
+        displacement_magnitude: 0.1,
+        displacement_center: 0.5,
+        tessellation_edge: 0.05,
+        ior: 1.5,
+        thickness: 0.15,
+    ),
+    nodes: [(
+        id: 1,
+        kind: "material_output",
+        pos: (400.0, 0.0),
+        inputs: {
+            "base_color": Vec3((0.5, 0.03, 0.04)),
+            "roughness": Float(0.8),
+        },
+    ), (
+        id: 2,
+        kind: "local_position",
+        pos: (-900.0, 200.0),
+    ), (
+        id: 3,
+        kind: "split",
+        pos: (-640.0, 200.0),
+    ), (
+        id: 4,
+        kind: "multiply",
+        pos: (-400.0, 200.0),
+        inputs: {
+            "b": Float(-0.45),
+        },
+    ), (
+        id: 5,
+        kind: "add",
+        pos: (-180.0, 200.0),
+        inputs: {
+            "b": Float(0.5),
+        },
+    ), (
+        id: 6,
+        kind: "simple_wind",
+        pos: (80.0, 200.0),
+        props: {
+            "wind": Text("Weather"),
+        },
+        inputs: {
+            "frequency": Float(0.6),
+            "speed": Float(3.0),
+            "strength": Float(0.5),
+        },
+    )],
+    links: [(
+        from: (
+            node: 2,
+            pin: "out",
+        ),
+        to: (
+            node: 3,
+            pin: "value",
+        ),
+    ), (
+        from: (
+            node: 3,
+            pin: "z",
+        ),
+        to: (
+            node: 4,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 4,
+            pin: "out",
+        ),
+        to: (
+            node: 5,
+            pin: "a",
+        ),
+    ), (
+        from: (
+            node: 5,
+            pin: "out",
+        ),
+        to: (
+            node: 6,
+            pin: "mask",
+        ),
+    ), (
+        from: (
+            node: 6,
+            pin: "offset",
+        ),
+        to: (
+            node: 1,
+            pin: "world_position_offset",
+        ),
+    )],
+    description: "Cloth hanging from its top edge that follows the wind of the weather.",
+    next_id: 7,
+)

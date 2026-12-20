@@ -839,7 +839,7 @@ pub mod methods {
     /// asset of the Content Browser on the graph at `x, y` (graph units): a
     /// texture becomes a Texture Sample, a material function a call → `{ node }`.
     pub const MATERIAL_DROP_ASSET: &str = "material.drop_asset";
-    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "mask_threshold"?,
+    /// `{ "path", "blend"?, "shading"?, "two_sided"?, "weather"?, "mask_threshold"?,
     /// "max_wpo_displacement"?, "displacement_magnitude"?, "displacement_center"?,
     /// "tessellation_edge"? }`: the settings of the Material Output.
     pub const MATERIAL_SETTINGS: &str = "material.settings";
@@ -1318,7 +1318,7 @@ pub mod methods {
         (MATERIAL_CONVERT, r#"{ "path", "node": <id>, "to": "parameter" | "constant" }"#),
         (MATERIAL_PROMOTE, r#"{ "path", "node": <id>, "pin": string, "x"?, "y"? }"#),
         (MATERIAL_DROP_ASSET, r#"{ "path", "asset": <content path>, "x"?, "y"? }"#),
-        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off) }"#),
+        (MATERIAL_SETTINGS, r#"{ "path", "blend"?: "opaque" | "masked" | "translucent" | "additive", "shading"?: "lit" | "unlit", "two_sided"?: bool, "weather"?: "automatic" | "none" | "custom", "mask_threshold"?: number, "max_wpo_displacement"?: metres, "displacement_magnitude"?: metres, "displacement_center"?: 0..1, "tessellation_edge"?: metres (0 = off) }"#),
         (MATERIAL_PREVIEW, r#"{ "path", "mesh"?: "sphere" | "cube" | "plane" | "cylinder", "unlit"?: bool, "yaw"?, "pitch"?: degrees, "distance"?, "reset"?: bool, "node_previews"?: bool }"#),
         (MATERIAL_UNDO, r#"{ "path" }"#),
         (MATERIAL_REDO, r#"{ "path" }"#),
@@ -1349,7 +1349,7 @@ pub mod methods {
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
-        (WEATHER_STATE, "{}"),
+        (WEATHER_STATE, r#"{ "position"?: [x, y, z] (default: the camera; `here` in the answer is the weather there, zones included) }"#),
         (WEATHER_SET, r#"{ "preset"?: "rain" | "engine://weather/rain" | <content path .oxweather>, "transition"?: s, "wind_direction"?: deg, "forecast"?: "temperate" | <content path .oxclimate> | "", "seed"?: n, "days_per_year"?: n, "surface"?: "Simulated" | "Manual", "wetness"?: 0-1, "puddles"?: 0-1, "snow_cover"?: 0-1, "dust_cover"?: 0-1, "wet_time"?: s, "dry_time"?: s, "snow_time"?: s, "melt_time"?: s }"#),
         (WEATHER_SET_VALUE, r#"{ "field": "cloud_coverage" | "fog" | "rain" | "snow" | "dust" | "thunder" | "wind" | "gusts", "value": number, "direction"?: deg, "gameplay"?: bool }"#),
         (WEATHER_RELEASE_VALUE, r#"{ "field": "rain", "gameplay"?: bool }"#),

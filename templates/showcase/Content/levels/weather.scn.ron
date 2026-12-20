@@ -1,0 +1,1155 @@
+(
+  resources: {},
+  entities: {
+    4294965001: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Field",
+        "bevy_transform::components::transform::Transform": (
+          translation: (20.0, 0.0, -0.2),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.2,
+          green: 0.3,
+          blue: 0.11,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (400.0, 400.0, 0.2),
+        ),
+      },
+    ),
+    4294965002: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Courtyard",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 0.0, -0.06),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/cobblestone.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (30.0, 26.0, 0.12),
+        ),
+      },
+    ),
+    4294965003: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Porch Roof",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.0, 7.0, 3.1),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.22,
+          green: 0.24,
+          blue: 0.27,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (8.0, 6.0, 0.2),
+        ),
+      },
+    ),
+    4294965004: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Porch Post 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.4, 4.4, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965005: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Porch Post 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.6, 4.4, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965006: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Porch Post 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (2.4, 9.6, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965007: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Porch Post 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.6, 9.6, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965008: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.0, 8.6, 0.45),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (3.0, 0.5, 0.1),
+        ),
+      },
+    ),
+    4294965009: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench Legs",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.0, 8.6, 0.2),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.4, 0.35, 0.4),
+        ),
+      },
+    ),
+    4294965010: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Roof",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, -8.0, 3.15),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.22,
+          green: 0.24,
+          blue: 0.27,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (8.8, 7.8, 0.3),
+        ),
+      },
+    ),
+    4294965011: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Floor",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, -8.0, 0.02),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (8.0, 7.0, 0.06),
+        ),
+      },
+    ),
+    4294965012: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Wall Back",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, -11.5, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (8.0, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965013: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Wall Far",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.0, -8.0, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 7.0, 3.0),
+        ),
+      },
+    ),
+    4294965014: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Wall Near",
+        "bevy_transform::components::transform::Transform": (
+          translation: (3.0, -8.0, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.25, 7.0, 3.0),
+        ),
+      },
+    ),
+    4294965015: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Wall Door Left",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.4, -4.5, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.8, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965016: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Wall Door Right",
+        "bevy_transform::components::transform::Transform": (
+          translation: (9.1, -4.5, 1.5),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (3.8, 0.25, 3.0),
+        ),
+      },
+    ),
+    4294965017: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Door Lintel",
+        "bevy_transform::components::transform::Transform": (
+          translation: (6.5, -4.5, 2.6),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.4, 0.25, 0.8),
+        ),
+      },
+    ),
+    4294965018: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Table",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.5, -8.5, 0.8),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.6, 0.9, 0.08),
+        ),
+      },
+    ),
+    4294965019: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Table Leg",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.5, -8.5, 0.4),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.36,
+          green: 0.23,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.3, 0.3, 0.76),
+        ),
+      },
+    ),
+    4294965020: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "House Lamp",
+        "bevy_light::point_light::PointLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 0.72,
+            blue: 0.42,
+            alpha: 1.0,
+          )),
+          intensity: 400000.0,
+          range: 12.0,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, -8.0, 2.5),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294965021: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Plaster Wall",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.0, 0.0, 1.25),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.78,
+          green: 0.72,
+          blue: 0.62,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.3, 6.0, 2.5),
+        ),
+      },
+    ),
+    4294965022: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Steel Sphere",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 0.0, 0.7),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/chrome.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.7,
+        ),
+      },
+    ),
+    4294965023: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stone Block",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.5, -2.5, 0.5),
+          rotation: (0.0, 0.0, 0.247404, 0.968912),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.45,
+          green: 0.43,
+          blue: 0.4,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294965024: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Screen",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.2, 3.0, 1.2),
+          rotation: (0.0, 0.0, -0.174108, 0.984727),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/screen.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.08, 1.8, 1.1),
+        ),
+      },
+    ),
+    4294965025: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Screen Stand",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.22, 3.0, 0.35),
+          rotation: (0.0, 0.0, -0.174108, 0.984727),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.1,
+          green: 0.1,
+          blue: 0.11,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.1, 0.12, 0.7),
+        ),
+      },
+    ),
+    4294965026: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Banner Pole 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.0, -3.2, 2.4),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.12,
+          green: 0.12,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.1, 0.1, 4.8),
+        ),
+      },
+    ),
+    4294965027: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Banner 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.0, -2.45, 3.6),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/banner.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.03, 1.4, 2.2),
+        ),
+      },
+    ),
+    4294965028: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Banner Pole 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.0, 3.2, 2.4),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.12,
+          green: 0.12,
+          blue: 0.13,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.1, 0.1, 4.8),
+        ),
+      },
+    ),
+    4294965029: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Banner 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (11.0, 3.95, 3.6),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/banner.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (0.03, 1.4, 2.2),
+        ),
+      },
+    ),
+    4294965030: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lava Sphere",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-1.0, -5.0, 0.6),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::material_graph::runtime::GraphMaterial": (
+          material: "materials/lava.oxmat",
+          parameters: [],
+          textures: [],
+        ),
+        "oxide_runtime::primitives::Shape": Sphere(
+          radius: 0.6,
+        ),
+      },
+    ),
+    4294965031: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Storm",
+        "bevy_transform::components::transform::Transform": (
+          translation: (70.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_zones::Zone": (
+          strength: 1.0,
+          overrides: [
+            (
+              field: "Weather.preset",
+              value: Choice("engine://weather/thunderstorm"),
+            ),
+          ],
+        ),
+        "oxide_zones::ZoneSphere": (
+          radius: 40.0,
+          falloff: (
+            center: 1.0,
+            edge: 0.0,
+            middle: true,
+            middle_position: 0.6,
+            middle_value: 1.0,
+          ),
+        ),
+      },
+    ),
+    4294965032: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Snowfield",
+        "bevy_transform::components::transform::Transform": (
+          translation: (4.0, 75.0, 0.0),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_zones::Zone": (
+          strength: 1.0,
+          overrides: [
+            (
+              field: "Weather.preset",
+              value: Choice("engine://weather/snow"),
+            ),
+            (
+              field: "Weather.snow_cover",
+              value: Number(0.9),
+            ),
+          ],
+        ),
+        "oxide_zones::ZoneSphere": (
+          radius: 42.0,
+          falloff: (
+            center: 1.0,
+            edge: 0.0,
+            middle: true,
+            middle_position: 0.6,
+            middle_value: 1.0,
+          ),
+        ),
+      },
+    ),
+    4294965033: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Storm Stone 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (66.0, -6.0, 1.2),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.6, 1.6, 2.6),
+        ),
+      },
+    ),
+    4294965034: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Storm Stone 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (74.0, 5.0, 1.2),
+          rotation: (0.0, 0.0, 0.342898, 0.939373),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.6, 1.6, 2.6),
+        ),
+      },
+    ),
+    4294965035: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Storm Stone 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (80.0, -12.0, 1.2),
+          rotation: (0.0, 0.0, 0.644218, 0.764842),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.6, 1.6, 2.6),
+        ),
+      },
+    ),
+    4294965036: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Storm Stone 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (62.0, 12.0, 1.2),
+          rotation: (0.0, 0.0, 0.867423, 0.497571),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.6, 1.6, 2.6),
+        ),
+      },
+    ),
+    4294965037: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Snow Stone 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-2.0, 70.0, 0.8),
+          rotation: (0.0, 0.0, 0.000000, 1.000000),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.2, 1.8, 1.8),
+        ),
+      },
+    ),
+    4294965038: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Snow Stone 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.0, 78.0, 0.8),
+          rotation: (0.0, 0.0, 0.434966, 0.900447),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.2, 1.8, 1.8),
+        ),
+      },
+    ),
+    4294965039: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Snow Stone 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.0, 68.0, 0.8),
+          rotation: (0.0, 0.0, 0.783327, 0.621610),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.2, 1.8, 1.8),
+        ),
+      },
+    ),
+    4294965040: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Snow Stone 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 84.0, 0.8),
+          rotation: (0.0, 0.0, 0.975723, 0.219007),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.4,
+          green: 0.38,
+          blue: 0.36,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (2.2, 1.8, 1.8),
+        ),
+      },
+    ),
+    4294965042: (
+      components: {
+        "bevy_camera::components::Camera3d": (
+          depth_load_op: Clear(0.0),
+          depth_texture_usages: (20),
+        ),
+        "bevy_camera::projection::Projection": Perspective((
+          fov: 0.7853982,
+          aspect_ratio: 2.164495,
+          near: 0.1,
+          far: 5000.0,
+          near_clip_plane: (0.0, 0.0, -1.0, -0.1),
+        )),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (
+          translation: (-9.5, 0.5, 2.4),
+          rotation: (0.4685431, -0.4685431, -0.5295917, 0.5295917),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "{{name}}::fly_camera::FlyCamera": (
+          speed: 4.0,
+          fast_speed: 14.0,
+          sensitivity: 0.003,
+        ),
+      },
+    ),
+    4294965044: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::cascade::CascadeShadowConfig": (
+          bounds: [
+            10.0,
+            24.66212,
+            60.82202,
+            149.99998,
+          ],
+          overlap_proportion: 0.2,
+          minimum_distance: 0.1,
+        ),
+        "bevy_light::directional_light::DirectionalLight": (
+          color: LinearRgba((
+            red: 1.0,
+            green: 1.0,
+            blue: 1.0,
+            alpha: 1.0,
+          )),
+          illuminance: 100000.0,
+          shadow_maps_enabled: true,
+          contact_shadows_enabled: false,
+          affects_lightmapped_mesh_diffuse: true,
+          shadow_depth_bias: 0.02,
+          shadow_normal_bias: 1.8,
+        ),
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.4986871, 0.054178577, 0.09343537, 0.8600266),
+          scale: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294965041: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::sky::Sky": (
+          time_of_day: 15.0,
+          day_length_minutes: 30.0,
+          latitude: 28.0,
+          day_of_year: 172.0,
+          north: 0.0,
+          sun_illuminance: 100000.0,
+          weather: "engine://weather/light_rain",
+          weather_transition: 10.0,
+          auto_exposure: true,
+        ),
+      },
+    ),
+    4294965043: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Render Settings",
+        "bevy_transform::components::transform::Transform": (
+          translation: (-56.581184, -37.720787, 47.150986),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_render::settings::RenderSettings": (
+          tonemapping: TonyMcMapface,
+          exposure: (
+            mode: Manual,
+            ev100: 9.7,
+            auto_min_ev: -8.0,
+            auto_max_ev: 8.0,
+            auto_speed_brighten: 3.0,
+            auto_speed_darken: 1.0,
+          ),
+          bloom: (
+            enabled: false,
+            intensity: 0.15,
+            low_frequency_boost: 0.7,
+            threshold: 0.0,
+            threshold_softness: 0.0,
+            mode: EnergyConserving,
+          ),
+          ambient_occlusion: (
+            enabled: false,
+            quality: High,
+            radius: 0.7285,
+            thickness: 0.25,
+          ),
+          anti_aliasing: Smaa,
+          color_grading: (
+            exposure: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            hue: 0.0,
+            post_saturation: 1.0,
+            shadows: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+            midtones: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+            highlights: (
+              saturation: 1.0,
+              contrast: 1.0,
+              gamma: 1.0,
+              gain: 1.0,
+              lift: 0.0,
+            ),
+          ),
+          sky: (
+            mode: Atmosphere,
+            ground_albedo: LinearRgba((
+              red: 0.3,
+              green: 0.3,
+              blue: 0.3,
+              alpha: 1.0,
+            )),
+            sun_disk_degrees: 0.53,
+            sun_disk_intensity: 1.0,
+            environment_lighting: true,
+            environment_intensity: 1.0,
+          ),
+          fog: (
+            enabled: false,
+            color: Srgba((
+              red: 0.6,
+              green: 0.65,
+              blue: 0.72,
+              alpha: 1.0,
+            )),
+            sun_color: Srgba((
+              red: 1.0,
+              green: 0.92,
+              blue: 0.75,
+              alpha: 1.0,
+            )),
+            sun_exponent: 8.0,
+            falloff: Exponential,
+            start: 10.0,
+            end: 200.0,
+            density: 0.02,
+            visibility: 300.0,
+          ),
+          volumetric_fog: (
+            enabled: false,
+            ambient_color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 0.1,
+            step_count: 64,
+            jitter: 0.0,
+          ),
+          height_fog: (
+            enabled: false,
+            density: 0.02,
+            base_height: 0.0,
+            falloff: 0.2,
+            color: Srgba((
+              red: 0.85,
+              green: 0.88,
+              blue: 0.92,
+              alpha: 1.0,
+            )),
+            ambient_color: Srgba((
+              red: 0.55,
+              green: 0.65,
+              blue: 0.8,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 4000.0,
+            sun_intensity: 1.0,
+            local_lights_intensity: 1.0,
+            anisotropy: 0.2,
+            steps: 32,
+          ),
+          clouds: (
+            enabled: false,
+            coverage: 0.35,
+            density: 0.03,
+            bottom_altitude: 1500.0,
+            thickness: 2000.0,
+            color: LinearRgba((
+              red: 1.0,
+              green: 1.0,
+              blue: 1.0,
+              alpha: 1.0,
+            )),
+            sun_intensity: 1.0,
+            multiple_scattering: 0.6,
+            shadow_strength: 1.0,
+            ambient_color: Srgba((
+              red: 0.62,
+              green: 0.74,
+              blue: 0.95,
+              alpha: 1.0,
+            )),
+            ambient_intensity: 0.12,
+            wind_direction: (1.0, 0.0),
+            wind_speed: 10.0,
+            shape_size: 8000.0,
+            detail_size: 600.0,
+            detail_strength: 0.35,
+            distance: 40000.0,
+            steps: 64,
+          ),
+          global_illumination: (
+            mode: Game,
+            quality: High,
+          ),
+          depth_of_field: (
+            enabled: false,
+            style: Gaussian,
+            focal_distance: 10.0,
+            aperture_f_stops: 2.8,
+            sensor_height_mm: 18.66,
+            max_blur: 64.0,
+            max_depth: 1000.0,
+          ),
+          motion_blur: (
+            enabled: false,
+            shutter_angle: 0.5,
+            samples: 2,
+          ),
+          chromatic_aberration: (
+            enabled: false,
+            intensity: 0.01,
+            max_samples: 8,
+          ),
+          vignette: (
+            enabled: false,
+            intensity: 0.5,
+            radius: 0.75,
+            smoothness: 5.0,
+            roundness: 1.0,
+            center: (0.5, 0.5),
+            edge_compensation: 1.0,
+            color: LinearRgba((
+              red: 0.0,
+              green: 0.0,
+              blue: 0.0,
+              alpha: 1.0,
+            )),
+          ),
+          lens_distortion: (
+            enabled: false,
+            intensity: 0.2,
+            scale: 1.1,
+            multiplier: (1.0, 1.0),
+            center: (0.5, 0.5),
+            edge_curvature: 0.0,
+          ),
+          film_grain: (
+            enabled: false,
+            intensity: 0.3,
+            size: 1.5,
+            highlights: 0.3,
+          ),
+          lens_flare: (
+            enabled: false,
+            intensity: 1.0,
+            glare: 1.0,
+            glare_size: 0.35,
+            ghosts: 0.6,
+            ghost_count: 6,
+            halo: 0.3,
+            threshold: 8.0,
+            tint: Srgba((
+              red: 1.0,
+              green: 0.85,
+              blue: 0.7,
+              alpha: 1.0,
+            )),
+          ),
+          screen_space_reflections: (
+            enabled: false,
+            thickness: 0.25,
+            steps: 16,
+            refine_steps: 5,
+            max_roughness: 0.4,
+            fade_roughness: 0.6,
+          ),
+          contact_shadows: (
+            enabled: false,
+            length: 0.3,
+            thickness: 0.1,
+            steps: 16,
+          ),
+        ),
+      },
+    ),
+  },
+)

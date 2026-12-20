@@ -45,9 +45,16 @@ use bevy::pbr::{
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::shader::ShaderDefVal;
+use bevy::ecs::system::SystemParamItem;
+use bevy::ecs::system::lifetimeless::SRes;
+use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat,
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferInitDescriptor, BufferUsages, Extent3d, Face,
+    RenderPipelineDescriptor, SamplerBindingType, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureView,
+    TextureViewDimension, UnpreparedBindingResource,
 };
+use bevy::render::renderer::RenderDevice;
+use bevy::render::texture::{FallbackImage, GpuImage};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -159,35 +166,17 @@ impl Default for GraphParams {
 }
 
 /// The extension of `StandardMaterial` with the graph's shader and data. The
-/// bindings are those declared by `core::codegen` (110–122).
-#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
-#[bind_group_data(GraphShaderKey)]
+/// bindings are those declared by `core::codegen` (110–122) and, for the Weather
+/// nodes, the weather of the view (123–125), which is the renderer's own: its buffers
+/// change every frame without touching the materials.
+#[derive(Asset, Reflect, Debug, Clone, Default)]
 pub struct GraphShader {
-    #[uniform(110)]
     #[reflect(ignore)]
     pub params: GraphParams,
-    #[texture(111)]
-    pub texture0: Option<Handle<Image>>,
-    #[texture(112)]
-    pub texture1: Option<Handle<Image>>,
-    #[texture(113)]
-    pub texture2: Option<Handle<Image>>,
-    #[texture(114)]
-    pub texture3: Option<Handle<Image>>,
-    #[texture(115)]
-    pub texture4: Option<Handle<Image>>,
-    #[texture(116)]
-    pub texture5: Option<Handle<Image>>,
-    #[texture(117)]
-    pub texture6: Option<Handle<Image>>,
-    #[texture(118)]
-    pub texture7: Option<Handle<Image>>,
+    /// Bindings 111–118.
+    pub textures: [Option<Handle<Image>>; MAX_TEXTURES],
     /// 1×1 images that carry the two shared samplers (repeat, clamped to the edge).
-    #[texture(119)]
-    #[sampler(120)]
     pub sampler_repeat: Option<Handle<Image>>,
-    #[texture(121)]
-    #[sampler(122)]
     pub sampler_clamp: Option<Handle<Image>>,
     #[reflect(ignore)]
     pub shader: Option<Handle<Shader>>,
@@ -225,6 +214,60 @@ pub struct GraphShaderKey {
 impl From<&GraphShader> for GraphShaderKey {
     fn from(material: &GraphShader) -> Self {
         Self { shader: material.shader.as_ref().map_or(0, shader_index), uses_wpo: material.uses_wpo, uses_displacement: material.uses_displacement }
+    }
+}
+
+impl AsBindGroup for GraphShader {
+    type Data = GraphShaderKey;
+    type Param = (
+        SRes<RenderAssets<GpuImage>>,
+        SRes<FallbackImage>,
+        Option<SRes<crate::weather::gpu::WeatherDataGpu>>,
+        Option<SRes<crate::weather::depth_map::PrecipitationMapGpu>>,
+    );
+
+    fn label() -> &'static str {
+        "graph_shader"
+    }
+
+    fn bind_group_data(&self) -> Self::Data {
+        self.into()
+    }
+
+    fn build_bind_group(
+        &self,
+        _layout: &BindGroupLayout,
+        device: &RenderDevice,
+        (images, fallback, weather, map): &mut SystemParamItem<'_, '_, Self::Param>,
+        _force_no_bindless: bool,
+        output: &mut BindGroupBuilder,
+    ) -> Result<(), AsBindGroupError> {
+        let (Some(weather), Some(map)) = (weather, map) else { return Err(AsBindGroupError::RetryNextUpdate) };
+        let image = |handle: &Option<Handle<Image>>| match handle {
+            Some(handle) => images.get(handle).ok_or(AsBindGroupError::RetryNextUpdate),
+            None => Ok(&fallback.d2),
+        };
+        let texture = |view: &TextureView| UnpreparedBindingResource::TextureView(TextureViewDimension::D2, view.clone());
+        let params = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("graph_shader_params"),
+            contents: bytemuck::cast_slice(&self.params.v),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
+        output.push((110, UnpreparedBindingResource::Buffer(params)));
+        for (binding, handle) in (111..).zip(&self.textures) {
+            output.push((binding, texture(&image(handle)?.texture_view)));
+        }
+        for (binding, handle) in [(120, &self.sampler_repeat), (122, &self.sampler_clamp)] {
+            output.push((binding, UnpreparedBindingResource::Sampler(SamplerBindingType::Filtering, image(handle)?.sampler.clone())));
+        }
+        output.push((123, UnpreparedBindingResource::Buffer(weather.buffer.clone())));
+        output.push((124, texture(&map.view)));
+        output.push((125, UnpreparedBindingResource::Buffer(map.uniform.clone())));
+        Ok(())
+    }
+
+    fn bind_group_layout_entries(_device: &RenderDevice, _force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
+        crate::facet::graph_layout_entries()
     }
 }
 
@@ -1054,7 +1097,6 @@ impl Resolver<'_> {
                         })
                         .clone()
                 });
-                let [texture0, texture1, texture2, texture3, texture4, texture5, texture6, texture7] = textures;
                 let material = self.materials.add(ExtendedMaterial {
                     base: StandardMaterial {
                         base_color: Color::WHITE,
@@ -1079,14 +1121,7 @@ impl Resolver<'_> {
                     },
                     extension: GraphShader {
                         params,
-                        texture0,
-                        texture1,
-                        texture2,
-                        texture3,
-                        texture4,
-                        texture5,
-                        texture6,
-                        texture7,
+                        textures,
                         sampler_repeat: repeat,
                         sampler_clamp: clamp,
                         shader: Some(shader),
