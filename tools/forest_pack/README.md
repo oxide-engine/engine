@@ -30,7 +30,11 @@ What they do, and why:
   meadow is a square metre composed from the fine tufts of one of its patches
   (`compose_tile`): every blade becomes a strip of its own vertices, and each
   tuft is copied many times at random places, sizes and turns. The broad-leaved
-  tufts of the patch are left out: with them a meadow reads as weeds.
+  tufts of the patch are left out: with them a meadow reads as weeds. The
+  texture is used almost without colour, for the veins and the shading of a
+  blade; every tuft takes its own tone from the vertex colors (fresh green,
+  olive, straw, dry), in linear values chosen so that the albedo is that of
+  real grass. A meadow of one green is a golf course.
 - **Occlusion per vertex**: the leaf area of a plant is poured into a grid and
   every vertex looks at the sky through it (`forest.sky_visibility`). The result
   is the alpha of the vertex colors, which Facet reads as ambient occlusion
