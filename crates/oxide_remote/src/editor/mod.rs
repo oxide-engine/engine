@@ -32,7 +32,7 @@ mod ready;
 mod vertex_snap;
 mod view;
 
-pub use camera::{EditorCamera, Gesture, Navigation};
+pub use camera::{Combine, EditorCamera, Gesture, Navigation};
 pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
 pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};
 pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sphere_outline};
@@ -137,6 +137,17 @@ impl EditorState {
         if self.selection != selection {
             self.selection = selection;
             self.selection_revision += 1;
+        }
+    }
+
+    /// A click on an entity, or on nothing. With Shift or Ctrl a click that
+    /// misses leaves the selection alone.
+    pub fn click(&mut self, hit: Option<Entity>, combine: Combine) {
+        match (hit, combine) {
+            (hit, Combine::Replace) => self.select(hit.into_iter().collect()),
+            (Some(entity), Combine::Toggle) => self.toggle(entity),
+            (Some(entity), Combine::Add) if !self.selection.contains(&entity) => self.toggle(entity),
+            (_, Combine::Add | Combine::Toggle) => {}
         }
     }
 
@@ -405,6 +416,27 @@ pub fn transform_data(transform: &Transform) -> TransformData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shift_adds_and_ctrl_toggles() {
+        let mut world = World::new();
+        let (a, b) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let mut state = EditorState::default();
+        state.click(Some(a), Combine::Replace);
+        state.click(Some(b), Combine::Add);
+        assert_eq!(state.selection, [a, b]);
+        let revision = state.selection_revision;
+        state.click(Some(a), Combine::Add);
+        state.click(None, Combine::Add);
+        state.click(None, Combine::Toggle);
+        assert_eq!((state.selection.as_slice(), state.selection_revision), ([a, b].as_slice(), revision), "Shift never removes, a miss changes nothing");
+        state.click(Some(a), Combine::Toggle);
+        assert_eq!(state.selection, [b]);
+        state.click(Some(a), Combine::Replace);
+        assert_eq!(state.selection, [a]);
+        state.click(None, Combine::Replace);
+        assert!(state.selection.is_empty());
+    }
 
     #[test]
     fn systems_have_valid_access() {
