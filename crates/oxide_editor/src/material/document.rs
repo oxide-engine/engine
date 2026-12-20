@@ -47,6 +47,11 @@ impl FunctionLibrary for DiskFunctions {
     }
 }
 
+/// When the file was last written.
+pub(super) fn modified(file: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).and_then(|data| data.modified()).ok()
+}
+
 struct Snapshot {
     label: String,
     graph: MaterialGraph,
@@ -79,6 +84,8 @@ pub struct Document {
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     saved: MaterialGraph,
+    /// When the file was last read or written here.
+    stamp: Option<std::time::SystemTime>,
 }
 
 impl Document {
@@ -92,6 +99,7 @@ impl Document {
     pub fn from_graph(path: &str, file: PathBuf, content: &Path, graph: MaterialGraph) -> Self {
         let mut document = Self {
             path: path.to_owned(),
+            stamp: modified(&file),
             file,
             saved: graph.clone(),
             graph,
@@ -131,7 +139,32 @@ impl Document {
         }
         std::fs::write(&self.file, self.graph.to_ron())?;
         self.saved = self.graph.clone();
+        self.stamp = modified(&self.file);
         Ok(())
+    }
+
+    /// The file may have been changed by someone else (a text editor, git, an
+    /// asset renamed): without edits of its own the document takes the new
+    /// graph, as an undoable edit. With edits it keeps them, and is compared
+    /// with the new file from now on. `true` if the graph changed.
+    pub fn follow_file(&mut self) -> bool {
+        let stamp = modified(&self.file);
+        if stamp.is_none() || stamp == self.stamp {
+            return false;
+        }
+        // Half written: it is read again at the next change of the project.
+        let Some(graph) = std::fs::read_to_string(&self.file).ok().and_then(|text| MaterialGraph::from_ron(&text).ok()) else { return false };
+        self.stamp = stamp;
+        let dirty = self.is_dirty();
+        if graph == self.saved {
+            return false;
+        }
+        self.saved = graph.clone();
+        if dirty {
+            return false;
+        }
+        self.edit("Changed on Disk", |current| *current = graph);
+        true
     }
 
     /// Goes back to the graph of the last save, as an undoable edit.

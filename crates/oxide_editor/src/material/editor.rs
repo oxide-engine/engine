@@ -73,8 +73,6 @@ pub enum Target {
     DisplacementMagnitude,
     DisplacementCenter,
     TessellationEdge,
-    Ior,
-    Thickness,
     Description,
     PaletteSearch,
 }
@@ -219,7 +217,8 @@ pub struct MaterialEditor {
     pub(crate) preview: Preview,
     /// Edits go straight to the scene meshes that use the material.
     live: bool,
-    live_sent: Option<u64>,
+    /// The graph the game has in place of the file (RON).
+    live_sent: Option<String>,
     live_pending: bool,
     toast: Option<(SharedString, bool, Instant)>,
     /// The view must be framed on the graph at the first draw.
@@ -242,15 +241,24 @@ impl MaterialEditor {
         let observers = vec![
             // A reimport may have changed the functions called by the graph.
             cx.observe(&project, |this, _, cx| {
+                this.doc.follow_file();
                 this.doc.reload_functions();
                 cx.notify();
             }),
             // The game restarted: the live version must be sent again.
             cx.observe(&session, |this, session, cx| {
-                if session.read(cx).client().is_none() && this.live_sent.is_some() {
+                if session.read(cx).client().is_none() {
                     this.live_sent = None;
-                    cx.notify();
+                } else {
+                    this.push_live(cx);
                 }
+            }),
+            // Every edit reaches the game, also with the document behind the
+            // level (an edit from the control API, the last one before
+            // changing tab): the game draws this graph and not the file.
+            cx.observe_self(|this, cx| {
+                super::set_dirty(&this.doc.path, this.doc.is_dirty(), cx);
+                this.push_live(cx);
             }),
         ];
         Self {
@@ -395,8 +403,8 @@ impl MaterialEditor {
         if self.live_pending {
             return;
         }
-        let wanted = self.live.then_some(self.doc.revision);
-        if self.live_sent == wanted || (wanted.is_none() && self.live_sent.is_none()) {
+        let wanted = self.live.then(|| self.graph_ron());
+        if self.live_sent == wanted {
             return;
         }
         // A graph with errors is not sent: the scene keeps the last good version.
@@ -404,7 +412,7 @@ impl MaterialEditor {
             return;
         }
         let Some(client) = Session::global(cx).read(cx).client() else { return };
-        let request = protocol::SetLive { path: self.doc.path.clone(), graph: self.live.then(|| self.graph_ron()), instance: None };
+        let request = protocol::SetLive { path: self.doc.path.clone(), graph: wanted.clone(), instance: None };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
             // One send at a time: edits that arrive meanwhile go out together afterwards.
@@ -414,11 +422,12 @@ impl MaterialEditor {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.live_pending = false;
+                // After an error it is tried again at the next news from the game.
                 if result.is_ok() {
                     this.live_sent = wanted;
+                    // The graph may have changed again in the meantime.
+                    this.push_live(cx);
                 }
-                // The graph may have changed again in the meantime.
-                cx.notify();
             });
         })
         .detach();
@@ -1546,29 +1555,6 @@ impl MaterialEditor {
         if matches!(settings.blend, BlendMode::Opaque | BlendMode::Masked) {
             rows = rows.child(Self::row(tr("Weather"), weather.into_any_element()));
         }
-        let ior_field = fields::number_field(
-            self,
-            "material-ior",
-            f64::from(settings.ior),
-            None,
-            fields::NumberOptions { min: Some(1.0), max: Some(3.0), step: Some(0.01), ..Default::default() },
-            Target::Ior,
-            window,
-            cx,
-        );
-        let thickness_field = fields::number_field(
-            self,
-            "material-thickness",
-            f64::from(settings.thickness),
-            None,
-            fields::NumberOptions { min: Some(0.0), max: Some(10.0), step: Some(0.01), ..Default::default() },
-            Target::Thickness,
-            window,
-            cx,
-        );
-        rows = rows
-            .child(Self::row(tr("IOR"), ior_field))
-            .child(Self::row(tr("Thickness"), thickness_field));
         if settings.blend == BlendMode::Masked {
             let options = fields::NumberOptions { min: Some(0.), max: Some(1.), step: Some(0.004), ..Default::default() };
             let threshold = fields::number_field(self, "mask-threshold", f64::from(settings.opacity_mask_threshold), None, options, Target::MaskThreshold, window, cx);
@@ -1975,16 +1961,6 @@ impl FieldHost for MaterialEditor {
                     change(&mut self.doc, "Tessellation Edge", &|graph| graph.settings.tessellation_edge = (x as f32).clamp(0., 100.));
                 }
             }
-            Target::Ior => {
-                if let FieldEdit::Number(x) = edit {
-                    change(&mut self.doc, "IOR", &|graph| graph.settings.ior = (x as f32).clamp(1.0, 3.0));
-                }
-            }
-            Target::Thickness => {
-                if let FieldEdit::Number(x) = edit {
-                    change(&mut self.doc, "Thickness", &|graph| graph.settings.thickness = (x as f32).clamp(0.0, 10.0));
-                }
-            }
             Target::Description => {
                 if let FieldEdit::Text(text) = edit {
                     change(&mut self.doc, "Edit Description", &|graph| graph.description = text.clone());
@@ -2079,9 +2055,7 @@ impl Render for MaterialEditor {
         if self.needs_frame {
             self.frame(false);
         }
-        super::set_dirty(&self.doc.path, self.doc.is_dirty(), cx);
         preview::tick(self, window, cx);
-        self.push_live(cx);
         // The boxes of nodes no longer selected are dropped.
         let selected: Vec<String> = self.doc.selection.iter().map(|id| format!("|{id}|")).collect();
         self.fields.retain(|key| {

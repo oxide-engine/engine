@@ -1312,17 +1312,38 @@ fn the_uniform_has_room_for_every_slot() {
 #[test]
 fn glass_material_uses_ior_and_transmission() {
     let mut graph = MaterialGraph::new_material();
-    graph.settings.ior = 1.52;
-    graph.settings.thickness = 0.25;
     let out = output_id(&graph);
+    graph.set_input(out, "ior", Value::Float(1.52));
+    graph.set_input(out, "thickness", Value::Float(0.25));
     graph.set_input(out, "transmission", Value::Float(0.95));
     graph.set_input(out, "roughness", Value::Float(0.05));
     let compiled = compile_ok(&graph);
     assert!(compiled.uses_transmission);
-    assert!(compiled.body.contains("surface.ior = 1.5200;"));
+    assert!(compiled.body.contains("surface.ior = f32(1.52)") && compiled.body.contains("surface.thickness = f32(0.25)"), "{}", compiled.body);
+    assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
     assert!(compiled.wesl.contains("pbr_input.material.ior"));
     assert!(compiled.wesl.contains("pbr_input.material.specular_transmission"));
     naga_check(&compiled.validation_wgsl());
+}
+
+#[test]
+fn inputs_that_do_nothing_are_pointed_out() {
+    let warned = |set: &dyn Fn(&mut MaterialGraph, NodeId)| -> Vec<String> {
+        let mut graph = MaterialGraph::new_material();
+        let out = output_id(&graph);
+        set(&mut graph, out);
+        validate(&graph, &NoFunctions).diagnostics.into_iter().filter_map(|warning| warning.pin).collect()
+    };
+    assert!(warned(&|_, _| {}).is_empty());
+    assert_eq!(warned(&|graph, out| graph.set_input(out, "opacity", Value::Float(0.5))), ["opacity"]);
+    assert_eq!(warned(&|graph, out| graph.set_input(out, "opacity_mask", Value::Float(0.5))), ["opacity_mask"]);
+    assert!(warned(&|graph, out| {
+        graph.settings.blend = BlendMode::Translucent;
+        graph.set_input(out, "opacity", Value::Float(0.5));
+    })
+    .is_empty());
+    // Glass with the default roughness looks like a grey ball.
+    assert_eq!(warned(&|graph, out| graph.set_input(out, "transmission", Value::Float(1.0))), ["roughness"]);
 }
 
 // ----- weather ---------------------------------------------------------------
