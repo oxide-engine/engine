@@ -9,6 +9,8 @@
 //! capture uses Bevy's materials (textures, emissive, normal map) without
 //! shaders of its own.
 
+use std::time::{Duration, Instant};
+
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget, ScalingMode};
@@ -43,6 +45,10 @@ const CAPTURE_CAMERAS_STEADY: usize = 4;
 const CAPTURE_BACKLOG: usize = 64;
 /// Frames between two periodic recaptures, when no card needs one right away.
 const REFRESH_INTERVAL: u64 = 8;
+/// A capture with a material never drawn before comes out empty while its shader
+/// compiles: after a new material or a new object the cards are captured again
+/// after these times, without waiting for the slow round of all the cards.
+const RECAPTURE_AFTER: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(6)];
 /// First render layer of the capture cameras.
 const CAPTURE_LAYER_BASE: usize = 24;
 
@@ -116,11 +122,13 @@ pub struct SurfaceCache {
     /// Temporary fallback capture proxies for `FacetMesh3d` entities currently
     /// being captured.
     card_proxies: HashMap<Entity, Entity>,
+    /// When to capture an entity again: see [`RECAPTURE_AFTER`].
+    again: HashMap<Entity, Vec<Instant>>,
     dirty: bool,
     revision: u64,
     frame: u64,
     pub captured_total: u64,
-    log_timer: std::time::Instant,
+    log_timer: Instant,
 }
 
 impl Default for SurfaceCache {
@@ -130,11 +138,12 @@ impl Default for SurfaceCache {
             cards: HashMap::default(),
             original_layers: HashMap::default(),
             card_proxies: HashMap::default(),
+            again: HashMap::default(),
             dirty: false,
             revision: 0,
             frame: 0,
             captured_total: 0,
-            log_timer: std::time::Instant::now(),
+            log_timer: Instant::now(),
         }
     }
 }
@@ -142,6 +151,31 @@ impl Default for SurfaceCache {
 impl SurfaceCache {
     pub fn pages_used(&self) -> usize {
         self.allocator.page_count() - self.allocator.free_page_count()
+    }
+
+    /// Captures the cards of `entity` first, and again a little later.
+    fn recapture(&mut self, entity: Entity, now: Instant) {
+        let Some((_, states)) = self.cards.get_mut(&entity) else { return };
+        for (_, state) in states {
+            state.captured_at = 0;
+        }
+        self.again.insert(entity, RECAPTURE_AFTER.map(|wait| now + wait).to_vec());
+    }
+
+    /// Puts the cards whose time has come in front of the queue.
+    fn recapture_due(&mut self, now: Instant) {
+        let cards = &mut self.cards;
+        self.again.retain(|entity, times| {
+            let Some((_, states)) = cards.get_mut(entity) else { return false };
+            let waiting = times.len();
+            times.retain(|time| *time > now);
+            if times.len() < waiting {
+                for (_, state) in states {
+                    state.captured_at = 0;
+                }
+            }
+            !times.is_empty()
+        });
     }
 }
 
@@ -258,12 +292,9 @@ fn recapture_edited_materials<M: Material>(
     let edited: HashSet<AssetId<M>> =
         events.read().filter_map(|event| if let AssetEvent::Modified { id } = event { Some(*id) } else { None }).collect();
     let edited = entities.iter().filter(|(_, m)| !edited.is_empty() && edited.contains(&m.id())).map(|(entity, _)| entity);
+    let now = Instant::now();
     for entity in edited.chain(&swapped) {
-        if let Some((_, states)) = cache.cards.get_mut(&entity) {
-            for (_, state) in states {
-                state.captured_at = 0;
-            }
-        }
+        cache.recapture(entity, now);
     }
 }
 
@@ -274,7 +305,7 @@ fn update_surface_cache(
     scene: Res<SdfSceneSnapshot>,
     library: Res<MeshSdfLibrary>,
     fallbacks: Res<FacetFallbackMeshes>,
-    patina_cameras: Query<&GlobalTransform, (With<Patina>, Without<CardCaptureCamera>)>,
+    patina_cameras: Query<(&Camera, &GlobalTransform), (With<Patina>, Without<CardCaptureCamera>)>,
     mut capture_cameras: Query<(&mut CardCaptureCamera, &mut Camera, &mut Transform, &mut Projection)>,
     mut targets: Query<
         (
@@ -333,7 +364,7 @@ fn update_surface_cache(
     }
     // No Patina camera, or the Shader Complexity view (the meshes would be
     // captured with its colours): no new captures.
-    let camera = patina_cameras.iter().next().map(GlobalTransform::translation).filter(|_| !shader_complexity_on(active.as_deref()));
+    let camera = viewer_position(patina_cameras.iter()).filter(|_| !shader_complexity_on(active.as_deref()));
     let Some(camera) = camera else {
         apply_capture_layers(cache, &capture_cameras, &mut targets, &fallbacks, &mut commands);
         return;
@@ -353,6 +384,10 @@ fn update_surface_cache(
         cache.dirty = true;
     }
     // (priority, entity, card, wanted size)
+    // While a level opens every card is captured twice anyway (3b).
+    let now = Instant::now();
+    let settled = cache.captured_total as usize > 2 * cache.cards.values().map(|(_, states)| states.len()).sum::<usize>();
+    cache.recapture_due(now);
     let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>)> = Vec::new();
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
@@ -366,6 +401,9 @@ fn update_surface_cache(
                 }
             }
             cache.dirty = true;
+        }
+        if settled && !cache.cards.contains_key(&instance.entity) {
+            cache.again.insert(instance.entity, RECAPTURE_AFTER.map(|wait| now + wait).to_vec());
         }
         let (_, states) = cache.cards.entry(instance.entity).or_insert_with(|| {
             let cards = data
@@ -517,7 +555,7 @@ fn update_surface_cache(
     apply_capture_layers(cache, &capture_cameras, &mut targets, &fallbacks, &mut commands);
 
     if cache.log_timer.elapsed().as_secs_f32() > 2.0 {
-        cache.log_timer = std::time::Instant::now();
+        cache.log_timer = Instant::now();
         let cards: usize = cache.cards.values().map(|(_, v)| v.len()).sum();
         let captured: usize = cache.cards.values().flat_map(|(_, v)| v.iter()).filter(|(_, s)| s.captured).count();
         debug!(
@@ -667,6 +705,14 @@ fn apply_capture_layers(
     }
 }
 
+/// Where the scene is seen from: the active camera with the highest order. In the
+/// editor the level's camera has Patina too but is off, and the cards and the
+/// foliage must follow the camera of the viewport. `None` without Patina cameras;
+/// with all of them off, the first one.
+pub(super) fn viewer_position<'a>(cameras: impl Iterator<Item = (&'a Camera, &'a GlobalTransform)>) -> Option<Vec3> {
+    cameras.max_by_key(|(camera, _)| (camera.is_active, camera.order)).map(|(_, transform)| transform.translation())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,5 +721,39 @@ mod tests {
     fn systems_have_no_access_conflicts() {
         IntoSystem::into_system(recapture_after_shader_complexity).initialize(&mut World::new());
         IntoSystem::into_system(update_surface_cache).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_viewer_is_the_active_camera() {
+        let level = (Camera { is_active: false, order: 5, ..default() }, GlobalTransform::from_xyz(1.0, 0.0, 0.0));
+        let editor = (Camera::default(), GlobalTransform::from_xyz(2.0, 0.0, 0.0));
+        let at = |cameras: &[&(Camera, GlobalTransform)]| viewer_position(cameras.iter().map(|c| (&c.0, &c.1)));
+        assert_eq!(at(&[&level, &editor]), Some(Vec3::X * 2.0));
+        assert_eq!(at(&[&editor, &level]), Some(Vec3::X * 2.0));
+        assert_eq!(at(&[&level]), Some(Vec3::X));
+        assert_eq!(at(&[]), None);
+    }
+
+    #[test]
+    fn a_changed_material_is_captured_again_after_its_shader_is_ready() {
+        let mut cache = SurfaceCache::default();
+        let entity = Entity::from_raw_u32(1).unwrap();
+        let card = Card { center: [0.0; 3], extent: [1.0; 3], direction: 0 };
+        let state = CardState { rect: None, pending: None, captured: true, captured_at: 7 };
+        cache.cards.insert(entity, (AssetId::default(), vec![(card, state)]));
+        let at = |cache: &SurfaceCache| cache.cards[&entity].1[0].1.captured_at;
+        let done = |cache: &mut SurfaceCache| cache.cards.get_mut(&entity).unwrap().1[0].1.captured_at = 8;
+        let start = Instant::now();
+        cache.recapture(entity, start);
+        assert_eq!(at(&cache), 0);
+        done(&mut cache);
+        cache.recapture_due(start + Duration::from_millis(100));
+        assert_eq!(at(&cache), 8, "too early");
+        for wait in RECAPTURE_AFTER {
+            cache.recapture_due(start + wait);
+            assert_eq!(at(&cache), 0);
+            done(&mut cache);
+        }
+        assert!(cache.again.is_empty());
     }
 }
