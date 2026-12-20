@@ -44,3 +44,4 @@ and linear grayscale height (`_height.png`).
 | `forest_floor.*` | Forest Content Pack `terrain/materials/ground/T_ground_dirty_A1_*` | MIT |
 | `path.*` | Forest Content Pack `terrain/materials/road/dry/forest_rocky_path_*` | MIT |
 | `rock.*` | Forest Content Pack `terrain/materials/rock/natural_rock_dry_*` + `natural_rock_Height.png` | MIT |
+| `scree.*` | Forest Content Pack `terrain/materials/snow/mix_stone_on_earth_ground_*` (occlusion from its height, constant roughness) | MIT |

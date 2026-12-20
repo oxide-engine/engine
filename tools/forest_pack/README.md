@@ -52,5 +52,8 @@ What they do, and why:
 The pack has no flowers: `flowers.py` generates two small ones (`python flowers.py
 <output folder>`), a handful of stems with a head of petals, coloured by vertex.
 
+`ground.py <pack zip> <output folder>` converts a ground layer of the pack (the scree
+of the template) to the four pictures a terrain layer reads.
+
 Coarser levels are not made here: Facet builds them at import, and keeps the
 area of loose pieces while it does (`docs/facet.md`, "Loose pieces").

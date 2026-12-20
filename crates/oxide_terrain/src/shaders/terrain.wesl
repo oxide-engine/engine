@@ -487,7 +487,13 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
         var far_a = vec4<f32>(1.0, 0.0, 0.0, 0.0);
         var far_b = vec4<f32>(0.0, 0.0, 0.0, 0.0);
         if rock_layer < 8u && rock_layer != 0u {
-            let rock_t = smoothstep(0.14, 0.34, (1.0 - saturate(normal.z)) + (macro_v.x - 0.5) * 0.08) * smoothstep(140.0, 480.0, border_dist);
+            // The hills beyond the border carry on what the terrain is like near it:
+            // rock on what is steep, and more of it the higher they rise, from the
+            // border on. (It used to come in only 140 m out and only on the steepest
+            // faces: a valley of rock ended in smooth green hills.)
+            let steep = smoothstep(0.07, 0.24, (1.0 - saturate(normal.z)) + (macro_v.x - 0.5) * 0.10);
+            let high = smoothstep(30.0, 110.0, position.z + (macro_v.y - 0.5) * 50.0);
+            let rock_t = saturate(max(steep, high * 0.9)) * smoothstep(0.0, 60.0, border_dist);
             far_a.x = 1.0 - rock_t;
             if rock_layer < 4u {
                 far_a[rock_layer] = rock_t;
