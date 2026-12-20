@@ -136,16 +136,12 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     let local = l0 * b.x + l1 * b.y + l2 * b.z;
     let world = p0 * b.x + p1 * b.y + p2 * b.z;
 
-    // Normal as in `material_fragment`: towards the camera on the back, up for
-    // the leaves in the wind.
+    // Normal as in `material_fragment`: towards the camera on the back.
     let n_local = decode_normal(page, c, tri.x) * b.x + decode_normal(page, c, tri.y) * b.y
         + decode_normal(page, c, tri.z) * b.z;
     var n = normalize((m * vec4(n_local, 0.0)).xyz);
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
-    }
-    if (instance.flags & 0x00ffu) != 0u {
-        n.z = abs(n.z);
     }
     // Facet has no tangents per vertex: the one of the triangle, from the UVs,
     // with the sign that makes `cross(n, t) * w` go against V (as Bevy's
@@ -307,9 +303,6 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     let mirrored = view.clip_from_view[0][0] < 0.0;
     if front == mirrored {
         n = -n;
-    }
-    if (instance.flags & 0x00ffu) != 0u {
-        n.z = abs(n.z);
     }
     var tangent = vec4(0.0);
     let dp2perp = cross(dp2, n);

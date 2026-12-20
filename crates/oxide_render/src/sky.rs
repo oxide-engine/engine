@@ -383,11 +383,14 @@ pub fn sun_visibility(direction: Vec3) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The exposure (EV100) for the sun in `direction`: 14.5 with the sun high at
-/// 100 000 lux (the "sunny 16" rule), 11 on the horizon, 5 in the dead of
-/// night; a weaker sun or the clouds open it a little.
+/// The exposure (EV100) for the sun in `direction`: 13.6 with the sun high at
+/// 100 000 lux, 10.5 on the horizon, 5 in the dead of night; a weaker sun or the
+/// clouds open it a little. About one stop more open than the "sunny 16" rule:
+/// that rule puts a grey card in the sun at middle grey, while a landscape is
+/// mostly grass, leaves and shade, darker than the card, and a camera that meters
+/// the whole frame opens up for them.
 pub fn daylight_ev100(direction: Vec3, sun_illuminance: f32, cloud_coverage: f32) -> f32 {
-    const CURVE: [(f32, f32); 5] = [(-12.0, 5.0), (-6.0, 8.0), (0.0, 11.0), (15.0, 14.0), (35.0, 14.5)];
+    const CURVE: [(f32, f32); 5] = [(-12.0, 5.0), (-6.0, 8.0), (0.0, 10.5), (15.0, 13.2), (35.0, 13.6)];
     let elevation = direction.z.clamp(-1.0, 1.0).asin().to_degrees();
     let mut ev = CURVE[0].1;
     for pair in CURVE.windows(2) {
@@ -545,7 +548,7 @@ mod tests {
         let noon = daylight_ev100(UP, 100_000.0, 0.0);
         let sunset = daylight_ev100(Vec3::new(1.0, 0.0, 0.0), 100_000.0, 0.0);
         let night = daylight_ev100(DOWN, 100_000.0, 0.0);
-        assert!((noon - 14.5).abs() < 1e-4 && (sunset - 11.0).abs() < 1e-4 && (night - 5.0).abs() < 1e-4);
+        assert!((noon - 13.6).abs() < 1e-4 && (sunset - 10.5).abs() < 1e-4 && (night - 5.0).abs() < 1e-4);
         assert!(daylight_ev100(UP, 50_000.0, 0.0) < noon);
         assert!(daylight_ev100(UP, 100_000.0, 1.0) < noon);
     }

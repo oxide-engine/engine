@@ -168,7 +168,7 @@ fn visualize_radiance_cache(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
             if hit_t > 0.0 && hit_t < best {
                 best = hit_t;
                 let n = normalize(origin + dir * hit_t - center);
-                color = show_lighting(radiance_cache_probe_radiance(probe, n));
+                color = show_lighting(radiance_cache_probe_radiance(probe, n).rgb);
             }
         }
         t += 0.5 * clipmap.w;

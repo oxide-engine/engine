@@ -49,11 +49,22 @@ fn radiance_cache_probe(coord: vec3<u32>, level: u32) -> u32 {
 }
 
 // Radiance of a probe in a direction, from the final atlas with the border.
-fn radiance_cache_probe_radiance(probe: u32, dir: vec3<f32>) -> vec3<f32> {
+// `a`: how much of the sky the probe sees that way (1 = open).
+fn radiance_cache_probe_radiance(probe: u32, dir: vec3<f32>) -> vec4<f32> {
     let uv = rc_sphere_to_square(dir);
     let texel = vec2<f32>(rc_atlas_origin(probe, RC_FINAL_RES)) + 1.0 + uv * f32(RC_RES);
     let size = vec2<f32>(textureDimensions(rc_atlas));
-    return textureSampleLevel(rc_atlas, rc_sampler, texel / size, 0.0).rgb;
+    return textureSampleLevel(rc_atlas, rc_sampler, texel / size, 0.0);
+}
+
+// What the cache knows along a ray.
+struct CacheSample {
+    // Pre-exposed radiance.
+    radiance: vec3<f32>,
+    // Sum of the trilinear weights of the probes present (1 = all eight, 0 = none).
+    weight: f32,
+    // How much of the sky is open along the ray (1 = all of it).
+    sky: f32,
 }
 
 // Pre-exposed radiance along a ray starting at `p` (§2.4): eight trilinear
@@ -61,12 +72,18 @@ fn radiance_cache_probe_radiance(probe: u32, dir: vec3<f32>) -> vec3<f32> {
 // 1.5 · TMin. Missing probes do not count and the weights are renormalized.
 // `w` = sum of the trilinear weights of the probes present (1 = all eight).
 fn sample_radiance_cache(level: i32, p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
+    let s = sample_radiance_cache_sky(level, p, dir);
+    return vec4(s.radiance, s.weight);
+}
+
+// `sample_radiance_cache`, with the open sky along the ray.
+fn sample_radiance_cache_sky(level: i32, p: vec3<f32>, dir: vec3<f32>) -> CacheSample {
     let clipmap = rc_params.clipmaps[u32(level)];
     let coord = rc_grid_position(clipmap, p) - 0.5;
     let base = vec3<i32>(floor(coord));
     let f = coord - floor(coord);
     let radius = 1.5 * rc_probe_t_min(clipmap.w);
-    var radiance = vec3(0.0);
+    var radiance = vec4(0.0);
     var total = 0.0;
     for (var k = 0u; k < 8u; k++) {
         let o = vec3<i32>(i32(k & 1u), i32((k >> 1u) & 1u), i32(k >> 2u));
@@ -95,7 +112,7 @@ fn sample_radiance_cache(level: i32, p: vec3<f32>, dir: vec3<f32>) -> vec4<f32> 
     if total > 0.0 {
         radiance /= total;
     }
-    return vec4(radiance, total);
+    return CacheSample(radiance.rgb, total, radiance.a);
 }
 
 // Irradiance for a normal from the eight probes around the point (irradiance

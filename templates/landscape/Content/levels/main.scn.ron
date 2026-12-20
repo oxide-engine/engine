@@ -82,7 +82,7 @@
           scale: (1.0, 1.0, 1.0),
         ),
         "oxide_render::sky::Sky": (
-          time_of_day: 14.0,
+          time_of_day: 9.5,
           day_length_minutes: 0.0,
           latitude: 28.0,
           day_of_year: 172.0,

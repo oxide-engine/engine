@@ -77,7 +77,7 @@ fn facet_asset(mesh: &Mesh) -> FacetAsset {
         detail_floor: 0.0,
     };
     source.validate().unwrap();
-    let dag = dag::build(&source);
+    let dag = dag::build(&mut source);
     let h = hierarchy::build(&dag);
     let precision = encode::effective_precision(&source, encode::DEFAULT_POSITION_PRECISION);
     let e = encode::encode("panel", &source, &dag, &h, precision);

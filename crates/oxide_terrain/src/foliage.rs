@@ -428,7 +428,7 @@ fn convert(mesh: &Mesh) -> Option<FacetAsset> {
     if source.normals.is_empty() {
         source.normals = dag::smooth_normals(&source.positions, &source.indices);
     }
-    let dag = dag::build(&source);
+    let dag = dag::build(&mut source);
     let hierarchy = hierarchy::build(&dag);
     let precision = encode::effective_precision(&source, encode::DEFAULT_POSITION_PRECISION);
     let encoded = encode::encode("foliage", &source, &dag, &hierarchy, precision);

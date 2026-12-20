@@ -1,0 +1,43 @@
+# Forest pack converters
+
+The plants, rocks and dead wood of the Landscape template
+(`templates/landscape/Content/foliage`) are converted from the forest content
+pack of the `vk_forest_ray_tracing` sample
+(<https://github.com/nvpro-samples/vk_forest_ray_tracing>, MIT, with CC0 parts
+from Poly Haven). These scripts are how: run them again to change a model, or
+to convert another plant of the pack. The pack itself is not in this repository.
+
+```powershell
+python trees.py   <pack folder> <output folder> [pine maple young_tree]
+```
+
+```powershell
+python scatter.py <pack folder> <output folder> [grass fern shrub ...]
+```
+
+They need Python 3 with `numpy` and `Pillow`, and Blender (only to collapse
+edges: `blender_decimate.py` runs inside it; its path is `BLENDER` in
+`forest.py`). Simplified pieces are kept in `cache/` next to the scripts.
+
+What they do, and why:
+
+- **Trees** (`trees.py`) are described as a trunk, a few twig meshes and
+  thousands of places where a twig goes. Every leaf is simplified on its own
+  (never merged with its neighbours); the needles of the pine stay needles, one
+  tapered triangle each: a share of them, wider and a little longer, because a
+  model with all 1.7 million would not fit the template.
+- **Ground cover and rocks** (`scatter.py`) come from the pack's glTF files; the
+  meadow is one of its square-metre patches of a hundred tufts, every blade
+  simplified on its own.
+- **Occlusion per vertex**: the leaf area of a plant is poured into a grid and
+  every vertex looks at the sky through it (`forest.sky_visibility`). The result
+  is the alpha of the vertex colors, which Facet reads as ambient occlusion
+  (`docs/facet.md`): the inside of a crown and the foot of a tuft are darker.
+- **Normals**: leaves lean away from the middle of the crown, and ground cover
+  a little upwards, so a tree is lit as one rounded body and a meadow takes the
+  light of the sky.
+- Embedded pictures are PNG at 1024 px: the engine reads the pictures inside a
+  model with Bevy's glTF loader, which is built without JPEG.
+
+Coarser levels are not made here: Facet builds them at import, and keeps the
+area of loose pieces while it does (`docs/facet.md`, "Loose pieces").

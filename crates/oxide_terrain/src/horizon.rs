@@ -21,6 +21,7 @@ use bevy::prelude::*;
 use oxide_axes::over_ground;
 use oxide_remote::EditorOnly;
 use oxide_render::settings::RenderInternal;
+use oxide_render::water::{WaterMaterial, mode as water_mode};
 
 /// Maximum sample stride along the terrain border (in heightmap cells).
 const BORDER_STEP: u32 = 2;
@@ -178,8 +179,8 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
     }
     avg_z /= perim.max(1) as f32;
     let far_base_z = (min_z * 0.55 + avg_z * 0.45) - 6.0;
-    let smooth_z = smooth_perimeter(&border_z, 6);
-    let broad_z = smooth_perimeter(&border_z, 24);
+    let smooth_z = smooth_perimeter(&border_z, 10);
+    let broad_z = smooth_perimeter(&border_z, 36);
     let origin_xy = scale.to_local(Vec2::ZERO);
     let inv_span = Vec2::ONE / (size_f * scale.spacing);
 
@@ -192,9 +193,9 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
     }
     // Rings 1..=RINGS.len(): exact border ring followed by expanding foothills & distant ranges.
     for (r, &dist) in RINGS.iter().enumerate() {
-        let local_smooth = smoothstep(0.0, 95.0, dist);
-        let broad_smooth = smoothstep(45.0, 380.0, dist);
-        let relax = smoothstep(100.0, 1100.0, dist);
+        let local_smooth = smoothstep(0.0, 55.0, dist);
+        let broad_smooth = smoothstep(25.0, 220.0, dist);
+        let relax = smoothstep(60.0, 620.0, dist);
         let foothill_env =
             smoothstep(45.0, 520.0, dist) * (1.0 - 0.55 * smoothstep(2600.0, 5200.0, dist));
         let range_env =
@@ -281,22 +282,42 @@ pub(crate) fn update_horizons(
     gpus: Res<TerrainGpus>,
     mut horizons: ResMut<TerrainHorizons>,
     mut meshes: ResMut<Assets<Mesh>>,
+    water_materials: Option<Res<Assets<WaterMaterial>>>,
+    water_meshes: Query<(&MeshMaterial3d<WaterMaterial>, &InheritedVisibility)>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
     mut existing: Query<(&mut Transform, &mut Visibility), With<TerrainHorizon>>,
 ) {
+    // Suppress the procedural skirt when multiple terrains are visible (so one terrain's
+    // horizon never covers a neighbouring terrain) or when an ocean is present (no hills on the sea).
+    let visible_terrains = scene.iter().filter(|(_, _, _, vis)| vis.get()).count();
+    let has_ocean = water_materials.as_deref().is_some_and(|mats| {
+        water_meshes.iter().any(|(handle, vis)| {
+            vis.get()
+                && mats
+                    .get(&handle.0)
+                    .is_some_and(|mat| mat.extension.params.counts.x == water_mode::OCEAN)
+        })
+    });
+    let allow_horizon = visible_terrains <= 1 && !has_ocean;
+
     horizons.0.retain(|terrain_entity, entry| {
-        let keep = scene
-            .get(*terrain_entity)
-            .ok()
-            .is_some_and(|(_, terrain, _, _)| {
-                let path = normalize(&terrain.asset);
-                path == entry.path && terrains.get(&path).is_some_and(|state| state.def().horizon)
-            });
+        let keep = allow_horizon
+            && scene
+                .get(*terrain_entity)
+                .ok()
+                .is_some_and(|(_, terrain, _, _)| {
+                    let path = normalize(&terrain.asset);
+                    path == entry.path && terrains.get(&path).is_some_and(|state| state.def().horizon)
+                });
         if !keep {
             commands.entity(entry.entity).try_despawn();
         }
         keep
     });
+
+    if !allow_horizon {
+        return;
+    }
 
     for (terrain_entity, terrain, at, visible) in &scene {
         let path = normalize(&terrain.asset);
@@ -428,5 +449,64 @@ mod tests {
     #[test]
     fn horizon_system_has_no_access_conflicts() {
         IntoSystem::into_system(update_horizons).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn horizon_suppressed_with_ocean_or_multiple_terrains() {
+        use bevy::ecs::system::RunSystemOnce;
+        use oxide_render::water::{WaterShader, WaterUniform};
+
+        let mut world = World::new();
+        world.init_resource::<Terrains>();
+        world.init_resource::<TerrainGpus>();
+        world.init_resource::<TerrainHorizons>();
+        world.init_resource::<Assets<Mesh>>();
+        let mut water_mats = Assets::<WaterMaterial>::default();
+        let ocean_mat = water_mats.add(WaterMaterial {
+            base: StandardMaterial::default(),
+            extension: WaterShader {
+                params: WaterUniform {
+                    counts: UVec4::new(water_mode::OCEAN, 0, 0, 32),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        });
+        world.insert_resource(water_mats);
+
+        // Spawn a pre-existing horizon entry + 1 terrain + 1 visible ocean -> horizon must be despawned.
+        let terrain_e = world.spawn((Terrain::new("t.oxterrain"), GlobalTransform::default(), InheritedVisibility::VISIBLE)).id();
+        let horizon_e = world.spawn(TerrainHorizon).id();
+        world.resource_mut::<TerrainHorizons>().0.insert(
+            terrain_e,
+            HorizonEntry {
+                path: "t.oxterrain".into(),
+                generation: 0,
+                entity: horizon_e,
+                mesh: Handle::default(),
+            },
+        );
+        let ocean_e = world.spawn((MeshMaterial3d(ocean_mat), InheritedVisibility::VISIBLE)).id();
+
+        world.run_system_once(update_horizons).unwrap();
+        assert!(world.resource::<TerrainHorizons>().0.is_empty(), "ocean must suppress terrain horizon");
+        assert!(world.get_entity(horizon_e).is_err());
+
+        // Remove ocean, add a second visible terrain -> multiple terrains must also suppress horizon.
+        world.despawn(ocean_e);
+        let horizon_e2 = world.spawn(TerrainHorizon).id();
+        world.resource_mut::<TerrainHorizons>().0.insert(
+            terrain_e,
+            HorizonEntry {
+                path: "t.oxterrain".into(),
+                generation: 0,
+                entity: horizon_e2,
+                mesh: Handle::default(),
+            },
+        );
+        world.spawn((Terrain::new("t2.oxterrain"), GlobalTransform::default(), InheritedVisibility::VISIBLE));
+        world.run_system_once(update_horizons).unwrap();
+        assert!(world.resource::<TerrainHorizons>().0.is_empty(), "multiple visible terrains must suppress horizon");
+        assert!(world.get_entity(horizon_e2).is_err());
     }
 }

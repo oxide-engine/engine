@@ -952,6 +952,19 @@ Separate problems, not Patina's:
 - In the Megascans the import does not produce the `_H` (height) textures that the glTF
   references: "Path not found …_4K_H.ktx2".
 
+## Sky occlusion
+
+The light of the sky does not come from Patina: Bevy lights every surface with the environment map of the atmosphere (diffuse and specular), the same amount in an open meadow, under a tree and inside a crown. With the sun high that was 60-70% of the brightness of a tree, with no shape in it: the reason the Landscape template looked "unlit" (20 December 2026; turning the sky off in the same picture gave the trees their volume back).
+
+Patina now says how much of the sky each surface sees, and the composite takes away the rest:
+
+- the rays of the radiance cache write 1 in the alpha of their texel when they reach the sky and 0 when the scene stops them; the alpha is filtered and accumulated with the radiance (`radiance_cache.wesl`, `sample_radiance_cache_sky`);
+- every screen probe has a fourth SH L1, of the open sky along its 64 rays (a hit is 0, a miss is 1, past the handoff it is what the cache saw). `sky_visibility` turns it into the share of sky a pixel sees: what the rays found over what the same rays would give with nothing in the way, so a pixel whose normal differs from the probe's is not darkened for that alone;
+- the share is accumulated over time like the irradiance, in the green of the gather's frame texture (now `Rg32Float`);
+- `composite.wesl` evaluates what Bevy added from the environment map (the irradiance map along the normal times the diffuse colour, less what the surface mirrors; the radiance map along the reflection, blurred by the roughness, where no reflection ray was traced) and subtracts the hidden share. The pass is additive, so this is a negative term: it is 0.9 of an estimate that stays below Bevy's own, or leaves seen edge on would go below zero (they did, in the first version, as blue specks).
+
+`PatinaSettings::sky_occlusion` (`r.patina.sky_occlusion`, default 0.9, 0 = off) scales it. Low quality (irradiance field, no screen probe rays) has no visibility and leaves the sky as it is. What hides the sky is what Patina traces: terrain, meshes, and the trees within `foliage_rt_distance`, as solid fallback meshes (a real crown lets some sky through; the default below 1 stands for that). Grass is not there: the plants carry their own occlusion per vertex (see [facet.md](facet.md)).
+
 ## Facet models and foliage (issue #25)
 
 Facet replaces `Mesh3d` with `FacetMesh3d` for virtualized models and packs terrain foliage into `FacetInstances`. Patina now feeds those geometries into its distance fields, surface cache and hardware ray tracing using the coarse fallback mesh that Facet already builds (`FacetAsset::fallback_mesh`, Phase 0 of [mega-geometry.md](mega-geometry.md)):

@@ -9,7 +9,7 @@ import package::patina::shaders::sdf_scene::{
     cull_slice, cull_cell, cull_objects,
 };
 import package::patina::shaders::radiance_cache_lookup::{
-    radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache, sample_radiance_cache_irradiance,
+    radiance_cache_level, radiance_cache_min_distance, sample_radiance_cache_sky, sample_radiance_cache_irradiance,
 };
 import package::patina::shaders::radiance_cache_common::rc_square_to_sphere;
 @if(HARDWARE_RT)
@@ -41,16 +41,18 @@ struct Probe {
 @group(0) @binding(3) var gbuffer: texture_2d<u32>;
 @group(0) @binding(4) var motion_vectors: texture_2d<f32>;
 @group(0) @binding(5) var<storage, read_write> probes: array<Probe>;
-// Three vec4 per probe: SH L1 of r, g, b (L00, L1-1, L10, L11).
+// Four vec4 per probe: SH L1 of r, g, b (L00, L1-1, L10, L11) and of the open
+// sky (1 where a ray reaches it, 0 where the scene is in the way).
 @group(0) @binding(6) var<storage, read_write> probe_sh: array<vec4<f32>>;
 @group(0) @binding(7) var probe_radiance: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var history_in: texture_2d<f32>;
 @group(0) @binding(9) var history_out: texture_storage_2d<rgba16float, write>;
 // Destination of a spatial filter pass (same layout as `probe_sh`).
 @group(0) @binding(10) var<storage, read_write> probe_sh_out: array<vec4<f32>>;
-// Frames accumulated in the history, per pixel.
+// Per pixel: frames accumulated in the history, and how much of the sky the
+// surface sees (accumulated like the irradiance; the composite reads it).
 @group(0) @binding(11) var frames_in: texture_2d<f32>;
-@group(0) @binding(12) var frames_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(12) var frames_out: texture_storage_2d<rg32float, write>;
 // Spatial denoise of the accumulated irradiance: what the vertical pass reads,
 // and what each pass writes.
 @group(0) @binding(13) var denoise_in: texture_2d<f32>;
@@ -58,6 +60,8 @@ struct Probe {
 
 const PI: f32 = 3.14159265;
 const TILE: u32 = 16u;
+// vec4 per probe in `probe_sh`.
+const SH_STRIDE: u32 = 4u;
 // Weight of the distance from a probe's plane, relative to its depth (R07-04).
 const PLANE_WEIGHT: f32 = 10000.0;
 // Relative depth change past which the history belongs to another surface (R07-16).
@@ -137,8 +141,9 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
 
 // Radiance along a probe ray (R07-07): SDF meshes of its froxel up to the
 // mesh distance, then global SDF, then radiance cache, then sky. Light
-// from the surface cache.
-fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
+// from the surface cache. `a`: 1 if the ray reaches the sky, 0 if the scene
+// stops it (what the radiance cache saw, past the handoff).
+fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
     let packed = bitcast<u32>(probe.normal.w);
     let pixel = vec2(packed & 0xFFFFu, packed >> 16u);
     let origin = probe.position.xyz + probe.normal.xyz * 0.05;
@@ -166,7 +171,7 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
         }
     }
     if best.hit {
-        return shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb;
+        return vec4(shade_mesh_hit(best.object, origin + dir * best.t, best.normal).rgb, 0.0);
     }
     // Without SDF meshes (Medium) the global SDF starts at two voxels of the finest
     // clipmap: closer it would hit the surface the ray starts from.
@@ -174,49 +179,50 @@ fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec3<f32> {
     let global = trace_global_sdf(origin, dir, global_start, max_distance);
     if global.hit {
         let shaded = shade_global_hit(global.clipmap, origin + dir * global.t, global.normal);
-        return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+        return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
     }
     if level >= 0 {
-        let cached = sample_radiance_cache(level, probe.position.xyz, dir);
-        if cached.w > 0.0 {
-            return cached.rgb;
+        let cached = sample_radiance_cache_sky(level, probe.position.xyz, dir);
+        if cached.weight > 0.0 {
+            return vec4(cached.radiance, cached.sky);
         }
         // Probes still empty: the ray continues all the way.
         let far = trace_global_sdf(origin, dir, max_distance, params.values.z);
         if far.hit {
             let shaded = shade_global_hit(far.clipmap, origin + dir * far.t, far.normal);
-            return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
         }
     }
-    return params.sky.rgb * params.values.x;
+    return vec4(params.sky.rgb * params.values.x, 1.0);
 }
 
 // The same ray against the TLAS (F7): hardware hit up to the handoff to the
 // radiance cache, then the cache, then the rest of the ray.
 @if(HARDWARE_RT)
-fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>, level: i32, max_distance: f32) -> vec3<f32> {
+fn trace_radiance_hw(probe_position: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>, level: i32, max_distance: f32) -> vec4<f32> {
     let near = hw_trace(origin, dir, 0.0, max_distance);
     if near.hit {
         let shaded = hw_shade(near);
-        return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+        return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
     }
     if level >= 0 {
-        let cached = sample_radiance_cache(level, probe_position, dir);
-        if cached.w > 0.0 {
-            return cached.rgb;
+        let cached = sample_radiance_cache_sky(level, probe_position, dir);
+        if cached.weight > 0.0 {
+            return vec4(cached.radiance, cached.sky);
         }
         let far = hw_trace(origin, dir, max_distance, params.values.z);
         if far.hit {
             let shaded = hw_shade(far);
-            return select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            return vec4(select(vec3(0.0), shaded.rgb, shaded.w > 0.0), 0.0);
         }
     }
-    return params.sky.rgb * params.values.x;
+    return vec4(params.sky.rgb * params.values.x, 1.0);
 }
 
 var<workgroup> sh_r: array<vec4<f32>, 64>;
 var<workgroup> sh_g: array<vec4<f32>, 64>;
 var<workgroup> sh_b: array<vec4<f32>, 64>;
+var<workgroup> sh_sky: array<vec4<f32>, 64>;
 
 @compute @workgroup_size(8, 8, 1)
 fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) local: vec3<u32>) {
@@ -224,6 +230,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     let thread = local.y * 8u + local.x;
     let probe = probes[index];
     var radiance = vec3(0.0);
+    var open_sky = 1.0;
     var dir = vec3(0.0, 1.0, 0.0);
     if probe.position.w > 0.0 {
         // 64 directions on an equal-area octahedron, with a jitter per probe and frame (R07-05);
@@ -236,7 +243,9 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         if below < 0.0 {
             dir = dir - 2.0 * below * n;
         }
-        radiance = trace_radiance(probe, dir);
+        let traced = trace_radiance(probe, dir);
+        radiance = traced.rgb;
+        open_sky = traced.a;
         // Intensity limit of the rays before accumulation (R07-09).
         let peak = max(max(radiance.r, radiance.g), radiance.b);
         radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
@@ -248,19 +257,23 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     sh_r[thread] = basis * radiance.r;
     sh_g[thread] = basis * radiance.g;
     sh_b[thread] = basis * radiance.b;
+    sh_sky[thread] = basis * open_sky;
     workgroupBarrier();
     if thread == 0u {
         var r = vec4(0.0);
         var g = vec4(0.0);
         var b = vec4(0.0);
+        var s = vec4(0.0);
         for (var i = 0u; i < 64u; i++) {
             r += sh_r[i];
             g += sh_g[i];
             b += sh_b[i];
+            s += sh_sky[i];
         }
-        probe_sh[index * 3u] = r;
-        probe_sh[index * 3u + 1u] = g;
-        probe_sh[index * 3u + 2u] = b;
+        probe_sh[index * SH_STRIDE] = r;
+        probe_sh[index * SH_STRIDE + 1u] = g;
+        probe_sh[index * SH_STRIDE + 2u] = b;
+        probe_sh[index * SH_STRIDE + 3u] = s;
     }
 }
 
@@ -275,9 +288,10 @@ fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let index = id.y * params.size.x + id.x;
     let center = probes[index];
-    var r = probe_sh[index * 3u];
-    var g = probe_sh[index * 3u + 1u];
-    var b = probe_sh[index * 3u + 2u];
+    var r = probe_sh[index * SH_STRIDE];
+    var g = probe_sh[index * SH_STRIDE + 1u];
+    var b = probe_sh[index * SH_STRIDE + 2u];
+    var s = probe_sh[index * SH_STRIDE + 3u];
     if center.position.w > 0.0 {
         var total = 1.0;
         for (var k = 0u; k < 9u; k++) {
@@ -297,26 +311,42 @@ fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
             let facing = smoothstep(0.0, 0.75, dot(center.normal.xyz, neighbor.normal.xyz));
             let weight = facing
                 * plane_weight_with(center.position.xyz, center.normal.xyz, center.position.w, neighbor.position.xyz, PROBE_FILTER_PLANE_WEIGHT);
-            r += probe_sh[neighbor_index * 3u] * weight;
-            g += probe_sh[neighbor_index * 3u + 1u] * weight;
-            b += probe_sh[neighbor_index * 3u + 2u] * weight;
+            r += probe_sh[neighbor_index * SH_STRIDE] * weight;
+            g += probe_sh[neighbor_index * SH_STRIDE + 1u] * weight;
+            b += probe_sh[neighbor_index * SH_STRIDE + 2u] * weight;
+            s += probe_sh[neighbor_index * SH_STRIDE + 3u] * weight;
             total += weight;
         }
         r /= total;
         g /= total;
         b /= total;
+        s /= total;
     }
-    probe_sh_out[index * 3u] = r;
-    probe_sh_out[index * 3u + 1u] = g;
-    probe_sh_out[index * 3u + 2u] = b;
+    probe_sh_out[index * SH_STRIDE] = r;
+    probe_sh_out[index * SH_STRIDE + 1u] = g;
+    probe_sh_out[index * SH_STRIDE + 2u] = b;
+    probe_sh_out[index * SH_STRIDE + 3u] = s;
 }
 
 // Irradiance from SH L1 for a normal (convolution with the cosine: π and 2π/3).
 fn sh_irradiance(probe: u32, n: vec3<f32>) -> vec3<f32> {
     let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
-    let e = vec3(dot(probe_sh[probe * 3u], basis), dot(probe_sh[probe * 3u + 1u], basis), dot(probe_sh[probe * 3u + 2u], basis));
+    let e = vec3(dot(probe_sh[probe * SH_STRIDE], basis), dot(probe_sh[probe * SH_STRIDE + 1u], basis), dot(probe_sh[probe * SH_STRIDE + 2u], basis));
     return max(e, vec3(0.0));
 }
+
+// How much of the sky a surface with normal `n` sees, from the probe's SH of the
+// open sky: 1 = all of it. The rays of a probe cover the hemisphere of its own
+// normal `probe_normal`, so the answer is what they found over what the same
+// rays would give with nothing in the way; a surface that faces another way
+// than the probe is judged on the part of the sky the two share.
+fn sky_visibility(probe: u32, n: vec3<f32>, probe_normal: vec3<f32>) -> f32 {
+    let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
+    let seen = dot(probe_sh[probe * SH_STRIDE + 3u], basis);
+    let open = 0.5 * PI * (1.0 + dot(n, probe_normal));
+    return saturate(seen / max(open, 0.25 * PI));
+}
+
 
 @compute @workgroup_size(8, 8, 1)
 fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -343,6 +373,8 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     var total = 0.0;
     var fallback = vec3(0.0);
     var fallback_weight = 0.0;
+    var sky = 0.0;
+    var fallback_sky = 0.0;
     for (var k = 0u; k < 4u; k++) {
         let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
         let t = clamp(base + o, vec2(0), vec2<i32>(params.size.xy) - 1);
@@ -354,18 +386,25 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
         let bilinear = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) + 1e-4;
         let plane = plane_weight(p, n, linear_depth, probe.position.xyz);
         let e = sh_irradiance(index, n);
+        let open = sky_visibility(index, n, probe.normal.xyz);
         irradiance += e * bilinear * plane;
+        sky += open * bilinear * plane;
         total += bilinear * plane;
         fallback += e * bilinear;
+        fallback_sky += open * bilinear;
         fallback_weight += bilinear;
     }
     if total > 1e-3 {
         irradiance /= total;
+        sky /= total;
     } else if fallback_weight > 0.0 {
         irradiance = fallback / fallback_weight;
+        sky = fallback_sky / fallback_weight;
+    } else {
+        sky = 1.0;
     }
 
-    accumulate(id.xy, size, irradiance, linear_depth);
+    accumulate(id.xy, size, irradiance, sky, linear_depth);
 }
 
 // Temporal accumulation with reprojection from the motion vectors (R07-16).
@@ -373,12 +412,13 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
 // position, skipping those whose depth does not match (disocclusion). The new
 // frame weighs 1 / frames: a pixel with no history takes the new value, one
 // with a steady history averages over up to `params.values.w` frames.
-fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_depth: f32) {
+fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, sky: f32, linear_depth: f32) {
     let pixel = vec2<i32>(id);
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
     let previous_uv = uv - textureLoad(motion_vectors, pixel, 0).xy;
     var history = vec3(0.0);
     var history_frames = 0.0;
+    var history_sky = 0.0;
     var total = 0.0;
     if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
         let f = previous_uv * vec2<f32>(size) - 0.5;
@@ -396,20 +436,24 @@ fn accumulate(id: vec2<u32>, size: vec2<u32>, irradiance: vec3<f32>, linear_dept
             }
             let weight = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1);
             history += texel.rgb * weight;
-            history_frames += textureLoad(frames_in, t, 0).r * weight;
+            let accumulated = textureLoad(frames_in, t, 0);
+            history_frames += accumulated.r * weight;
+            history_sky += accumulated.g * weight;
             total += weight;
         }
     }
     var result = irradiance;
+    var result_sky = sky;
     var frames = 1.0;
     // Below this the valid texels are slivers at the edge of a disocclusion.
     if total > 0.05 {
         history /= total;
         frames = min(history_frames / total + 1.0, max(params.values.w, 1.0));
         result = mix(history, irradiance, 1.0 / frames);
+        result_sky = mix(history_sky / total, sky, 1.0 / frames);
     }
     textureStore(history_out, pixel, vec4(result, linear_depth));
-    textureStore(frames_out, pixel, vec4(frames, 0.0, 0.0, 0.0));
+    textureStore(frames_out, pixel, vec4(frames, result_sky, 0.0, 0.0));
 }
 
 // Gather as an irradiance field (Low quality, R09-18…21): no rays per pixel or
@@ -438,7 +482,8 @@ fn integrate_field(@builtin(global_invocation_id) id: vec3<u32>) {
             irradiance = field.rgb;
         }
     }
-    accumulate(id.xy, size, irradiance, linear_depth);
+    // The irradiance field does not say how much sky is open: all of it.
+    accumulate(id.xy, size, irradiance, 1.0, linear_depth);
 }
 
 // Spatial denoise of the accumulated irradiance, one axis per pass: nine taps

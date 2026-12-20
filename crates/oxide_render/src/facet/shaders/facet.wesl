@@ -816,6 +816,7 @@ const MATERIAL_UNLIT: u32 = 32u;
 const MATERIAL_FLIP_NORMAL_Y: u32 = 64u;
 const MATERIAL_TWO_COMPONENT_NORMAL: u32 = 128u;
 const MATERIAL_FOG: u32 = 256u;
+const MATERIAL_VERTEX_OCCLUSION: u32 = 512u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_color_texture: texture_2d<f32>;
@@ -938,9 +939,17 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         base_color *= textureSampleGrad(base_color_texture, material_sampler, uv, ddx, ddy);
     }
     // Per-vertex colors, like `StandardMaterial` with Bevy's COLOR attribute.
+    var vertex_occlusion = 1.0;
     if pages[c + 23u] != 0u {
-        base_color *= decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
+        let vertex_color = decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
             + decode_color(page, c, tri.z) * b.z;
+        base_color *= vertex_color;
+        // An opaque material has no use for the alpha of the vertex colors: there it
+        // is how much of the sky the vertex sees (baked per plant, the inside of a
+        // crown and the foot of a tuft are darker), and it only dims the ambient light.
+        if (material.flags & MATERIAL_VERTEX_OCCLUSION) != 0u {
+            vertex_occlusion = vertex_color.a;
+        }
     }
     base_color = vec4(base_color.rgb * instance_tint(instance), base_color.a);
     var metallic = material.metallic;
@@ -954,9 +963,9 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if (material.flags & MATERIAL_EMISSIVE_TEXTURE) != 0u {
         emissive *= textureSampleGrad(emissive_texture, material_sampler, uv, ddx, ddy).rgb;
     }
-    var occlusion = 1.0;
+    var occlusion = vertex_occlusion;
     if (material.flags & MATERIAL_OCCLUSION_TEXTURE) != 0u {
-        occlusion = textureSampleGrad(occlusion_texture, material_sampler, uv, ddx, ddy).r;
+        occlusion *= textureSampleGrad(occlusion_texture, material_sampler, uv, ddx, ddy).r;
     }
 
     // Interpolated normal, then normal map in the tangent space of the triangle.
@@ -968,11 +977,6 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     // is flipped before the normal map, as for Bevy's double_sided materials.
     if dot(cross(p1 - p0, p2 - p0), view.world_position - world) < 0.0 {
         n = -n;
-    }
-    // Leaves in the wind take light from above on both faces: with the normal
-    // turned down half of the blades of grass would be black.
-    if (instance.flags & 0x00ffu) != 0u {
-        n.z = abs(n.z);
     }
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
         let e1 = p1 - p0;

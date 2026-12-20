@@ -1,3 +1,8 @@
 # The asset registry of a Content folder: one asset per line. A union merge keeps
 # both sides of a conflict; the editor resolves duplicates at the next scan.
 .oxassets merge=union text eol=lf
+
+# Large binary assets of the Landscape project template (MIT / CC0 forest pack).
+templates/landscape/Content/foliage/*.glb filter=lfs diff=lfs merge=lfs -text
+templates/landscape/Content/ground/*.png filter=lfs diff=lfs merge=lfs -text
+templates/landscape/Content/ground/*.jpg filter=lfs diff=lfs merge=lfs -text

@@ -98,7 +98,7 @@ pub fn convert(
 
     // Primitives are converted in parallel; each one also uses rayon inside.
     let mut encoded: Vec<encode::Encoded> = jobs
-        .par_iter()
+        .par_iter_mut()
         .map(|(name, source)| {
             let dag = dag::build(source);
             let hierarchy = hierarchy::build(&dag);
