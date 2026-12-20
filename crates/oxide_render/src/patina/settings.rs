@@ -147,6 +147,9 @@ pub struct PatinaSettings {
     /// Maximum distance from the active Patina camera, in metres, at which bulk
     /// Facet foliage instances (`FacetInstances`) enter Patina's SDF, surface
     /// cache and hardware ray tracing. 0 disables foliage proxies.
+    /// Every tree is an entity with tens of cards: 256 of them within 120 m cost
+    /// up to ten milliseconds of CPU a frame in a wood, for light that beyond the
+    /// nearest trees is hardly seen.
     #[reflect(
         @CvarRange::new(0.0, 500.0),
         @CvarHelp("Distance limit (in metres) for Facet foliage in Patina GI and hardware RT (0 disables).")
@@ -184,8 +187,8 @@ impl Default for PatinaSettings {
             sky_occlusion: 0.9,
             reflections_max_frames_accumulated: 32.0,
             reflections_denoise: 1.0,
-            foliage_rt_distance: 120.0,
-            foliage_rt_max_instances: 256,
+            foliage_rt_distance: 70.0,
+            foliage_rt_max_instances: 96,
         }
     }
 }

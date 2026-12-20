@@ -42,6 +42,10 @@ What they do, and why:
 - **Normals**: leaves lean away from the middle of the crown, and ground cover
   a little upwards, so a tree is lit as one rounded body and a meadow takes the
   light of the sky.
+- **Leaves are matt** (roughness 0.86 and up): from where one looks at a tree
+  every pixel is another leaf at another angle, and glossy ones mirror the sky
+  as a grey sparkle all over a crown in the shade. Every twig also has its own
+  tone, a little lighter or darker and towards yellow or blue-green.
 - Embedded pictures are PNG at 1024 px: the engine reads the pictures inside a
   model with Bevy's glTF loader, which is built without JPEG.
 
