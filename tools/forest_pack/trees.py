@@ -95,17 +95,20 @@ def convert(pack, out, cfg):
             if l["scale"][i] == 0 or mid not in templates: continue
             co, uv, tr = templates[mid]
             r = F.axis_angle(l["axis"][i], l["angle"][i]) * l["scale"][i]
-            shade = 1.0 + (rng.random() - 0.5) * 2 * cfg.get("variation", 0.1)
-            leaves[l["mat"]].append(((co @ r.T + l["pos"][i]).astype(np.float32), uv, tr, shade))
+            # Every twig its own tone: a little lighter or darker, and towards yellow
+            # or towards blue-green. A crown of one green is a plastic tree.
+            hue = (rng.random() - 0.5) * 2 * cfg.get("hue", 0.12)
+            shade = (1.0 - cfg.get("variation", 0.1) * rng.random() * 2) * np.array([1 + hue * 0.9, 1.0, 1 - hue * 1.2])
+            leaves[l["mat"]].append(((co @ r.T + l["pos"][i]).astype(np.float32), uv, tr, np.clip(shade, 0, 1).astype(np.float32)))
     glb = F.Glb(); stats = {}
     all_leaf_pts, all_leaf_area = [], []
     built = []
     for mat, parts in leaves.items():
         co, uv, tr = merge([(c, u, t_) for c, u, t_, _ in parts])
-        shade = np.concatenate([np.full(len(c), s, np.float32) for c, _, _, s in parts])
+        shade = np.vstack([np.tile(s, (len(c), 1)) for c, _, _, s in parts])
         built.append((mat, co, uv, tr, shade, True))
         all_leaf_pts.append(co[tr].mean(1)); all_leaf_area.append(mu.tri_area(co, tr))
-    for mat, (co, uv, tr) in wood.items(): built.append((mat, co, uv, tr, np.ones(len(co), np.float32), False))
+    for mat, (co, uv, tr) in wood.items(): built.append((mat, co, uv, tr, np.ones((len(co), 3), np.float32), False))
     occ_p = np.vstack(all_leaf_pts); occ_a = np.concatenate(all_leaf_area)
     top = max(b[1][:, 2].max() for b in built); axis_xy = np.average(occ_p[:, :2], axis=0, weights=occ_a)
     crown_z = np.average(occ_p[:, 2], weights=occ_a)
@@ -121,14 +124,21 @@ def convert(pack, out, cfg):
             flip = np.sum(n * outward, axis=1) < 0
             bent = n + np.where(flip[:, None], -outward, outward) * cfg.get("crown_normals", 0.6)
             n = (bent / np.maximum(np.linalg.norm(bent, axis=1, keepdims=True), 1e-9)).astype(np.float32)
-        color = np.column_stack([shade, shade, shade, ao]).astype(np.float32)
+        color = np.column_stack([shade, ao]).astype(np.float32)
         maps = t["materials"][mat]["maps"]; leafy = mat in leaf_mats
         size = cfg.get("leaf_tex", 1024) if leafy else cfg.get("bark_tex", 1024)
         alb = glb.image(maps["Color"], F.tex(os.path.join(folder, maps["Color"]), size, gain=cfg.get("leaf_gain", 1.0) if leafy else cfg.get("bark_gain", 1.0), saturation=cfg.get("leaf_saturation", 1.0) if leafy else 1.0))
         nrm_file = cfg.get("normal_override", {}).get(mat, maps.get("Normal"))
         nrm = glb.image(nrm_file, F.tex(os.path.join(folder, nrm_file), size), quality=92) if nrm_file else None
         orm_file = maps.get("Roughness") or maps.get("Metallic")
-        orm = glb.image(orm_file + "#orm", F.tex(os.path.join(folder, orm_file), size, zero_blue=True)) if orm_file else None
+        orm_im = F.tex(os.path.join(folder, orm_file), size, zero_blue=True) if orm_file else None
+        if orm_im is not None and leafy:
+            # Leaves are matt from where one usually looks at a tree: every pixel is
+            # another leaf at another angle, and a glossy one mirrors the sky as a
+            # grey sparkle all over a crown in the shade.
+            a = np.asarray(orm_im).astype(np.float32) / 255; a[..., 1] = 0.86 + 0.14 * a[..., 1]
+            from PIL import Image as _I; orm_im = _I.fromarray((a * 255 + 0.5).astype(np.uint8))
+        orm = glb.image(orm_file + "#orm", orm_im) if orm_im is not None else None
         m = glb.material(f"{name}_{'leaves' if leafy else 'bark'}_{mat}", alb, nrm, orm, roughness=cfg.get("leaf_roughness", 0.7) if leafy else 1.0, double_sided=leafy, occlusion=not leafy)
         glb.primitive(co, n, uv, tr, m, color)
         stats[f"{'leaves' if leafy else 'wood'}_{mat}"] = (len(tr), round(float(ao.mean()), 2))
@@ -136,13 +146,13 @@ def convert(pack, out, cfg):
     print(name, stats, "total tris", sum(s[0] for s in stats.values()), f"{size/1e6:.1f} MB", "height", round(float(top), 1)); sys.stdout.flush()
 
 CONFIGS = {
-    "pine": dict(name="pine", xml="biome/Pine_A/model/SM_Pine_A1_1.xml", leaf_mats=[2], trunk_tris=40000, twig_ratio=0.08, bough_ratio=0.08, leaf_min_tris=10,
-                 needles=dict(min_instances=20, needle_max_tris=16, needle_keep=0.19, needle_widen=3.8, needle_lengthen=1.25, wood_ratio=0.02),
-                 leaf_roughness=0.62, leaf_gain=1.2, leaf_saturation=1.12, crown_normals=0.5, area_gain=1.0, voxel=0.3),
+    "pine": dict(name="pine", xml="biome/Pine_A/model/SM_Pine_A1_1.xml", leaf_mats=[2], trunk_tris=40000, twig_ratio=0.05, bough_ratio=0.05, leaf_min_tris=10,
+                 needles=dict(min_instances=20, needle_max_tris=16, needle_keep=0.24, needle_widen=3.8, needle_lengthen=1.5, wood_ratio=0.02),
+                 leaf_roughness=1.0, leaf_gain=1.2, leaf_saturation=1.12, crown_normals=0.5, area_gain=1.0, voxel=0.3, variation=0.16, hue=0.16),
     "maple": dict(name="maple", xml="biome/Maple_A/model/SM_Maple_A1_5.xml", leaf_mats=[1], trunk_tris=40000, twig_ratio=0.024, leaf_min_tris=10,
-                  leaf_roughness=0.6, leaf_gain=1.1, crown_normals=0.6, voxel=0.3, normal_override={0: "T_MapleBark_A3_Mold_Normal2_0e6885407695.jpg"}),
+                  leaf_roughness=1.0, leaf_gain=1.1, crown_normals=0.6, voxel=0.3, variation=0.14, hue=0.14, normal_override={0: "T_MapleBark_A3_Mold_Normal2_0e6885407695.jpg"}),
     "young_tree": dict(name="young_tree", xml="biome/Tree_A/model/SM_Tree_A_Young_A2_1.xml", leaf_mats=[1], trunk_tris=15000, twig_ratio=0.07, leaf_min_tris=4,
-                       leaf_roughness=0.6, leaf_gain=1.1, crown_normals=0.5, voxel=0.2),
+                       leaf_roughness=1.0, leaf_gain=1.1, crown_normals=0.5, voxel=0.2, variation=0.14, hue=0.14),
 }
 if __name__ == "__main__":
     pack, out = sys.argv[1:3]
