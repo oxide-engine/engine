@@ -100,7 +100,9 @@ fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     // The coverage changes from place to place: a large slice of the noise.
     let map = textureSampleLevel(noise, noise_sampler, vec3(q.xy, 0.0) * clouds.shape.x * 0.25 + vec3(0.0, 0.0, 0.5), 0.0);
     let weather = map.r;
-    let coverage = saturate(clouds.layer.z * mix(0.5, 1.5, weather));
+    // A sky that is nearly all cloud has no holes left: the places stop mattering.
+    let closed = smoothstep(0.75, 1.0, clouds.layer.z);
+    let coverage = saturate(mix(clouds.layer.z * mix(0.5, 1.5, weather), 1.0, closed));
     // Cloud type: where the area is cloudier the cumulus rise up to the
     // top of the layer, elsewhere they stay low; the base is not all at the
     // same height.
@@ -109,7 +111,9 @@ fn density(p: vec3<f32>, h: f32, detail: f32) -> f32 {
     let profile = saturate(remap(h, base_height, base_height + 0.12, 0.0, 1.0)) * saturate(remap(h, top * 0.3, top, 1.0, 0.0));
     // R is the shape already eroded and equalized: the threshold 1 - coverage leaves
     // about `coverage` of the volume cloudy.
-    let base = textureSampleLevel(noise, noise_sampler, q * clouds.shape.x, 0.0).r * profile;
+    // A closed sky has some cloud everywhere, also where the shape is empty.
+    let shape = textureSampleLevel(noise, noise_sampler, q * clouds.shape.x, 0.0).r;
+    let base = max(shape, 0.3 * closed) * profile;
     var d = saturate(remap(base, 1.0 - coverage, 1.0, 0.0, 1.0)) * coverage;
     if detail <= 0.0 || d <= 0.0 {
         return d;

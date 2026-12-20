@@ -673,7 +673,7 @@ struct ComplexityPipelines {
 
 /// The costs of a view, copied aside after the translucent pass.
 #[derive(Component)]
-struct ComplexityTexture(CachedTexture);
+pub(crate) struct ComplexityTexture(CachedTexture);
 
 /// The pipelines of a view (they depend on its format and samples).
 #[derive(Component)]
