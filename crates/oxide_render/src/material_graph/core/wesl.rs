@@ -144,6 +144,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.reflectance = vec3<f32>(saturate(surface.specular) * 2.0 * ior_reflectance);
     pbr_input.material.ior = ior;
     pbr_input.material.specular_transmission = saturate(surface.transmission);
+    // Automatic: the size of the mesh, in its tag (`runtime.rs`, `measure_glass`).
+    let mesh_size = bitcast<f32>(mesh_functions::get_tag(in.instance_index));
+    pbr_input.material.thickness = select(mesh_size, surface.thickness, surface.thickness > 0.0);
     pbr_input.material.emissive = vec4<f32>(surface.emissive, pbr_input.material.emissive.a);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * saturate(surface.ambient_occlusion);
     pbr_input.N = surface.normal;

@@ -80,6 +80,8 @@ pub struct InstanceEditor {
     picker: Option<(gpui::Entity<ColorPicker>, gpui::Point<gpui::Pixels>, gpui::Subscription)>,
     live_sent: Option<MaterialInstance>,
     live_pending: bool,
+    /// When the file was last read or written here.
+    stamp: Option<std::time::SystemTime>,
     toast: Option<(SharedString, bool, Instant)>,
     window: Option<gpui::WindowId>,
 }
@@ -96,6 +98,7 @@ impl InstanceEditor {
         Self {
             focus: None,
             path: path.to_owned(),
+            stamp: super::document::modified(&file),
             file,
             content: content.to_path_buf(),
             saved: instance.clone(),
@@ -119,8 +122,24 @@ impl InstanceEditor {
         self.focus = Some(cx.focus_handle());
         let project = ProjectState::global(cx);
         cx.observe(&project, |this, _, cx| {
+            this.follow_file();
             this.refresh();
             cx.notify();
+        })
+        .detach();
+        // As in the Material Editor: the game draws this version and not the
+        // file, so every edit reaches it, also with the document out of view.
+        cx.observe(&Session::global(cx), |this, session, cx| {
+            if session.read(cx).client().is_none() {
+                this.live_sent = None;
+            } else {
+                this.push_live(cx);
+            }
+        })
+        .detach();
+        cx.observe_self(|this, cx| {
+            super::set_dirty(&this.path, this.is_dirty(), cx);
+            this.push_live(cx);
         })
         .detach();
         self
@@ -132,6 +151,23 @@ impl InstanceEditor {
 
     pub fn is_dirty(&self) -> bool {
         self.instance != self.saved
+    }
+
+    /// The file changed by someone else, as in `Document::follow_file`.
+    fn follow_file(&mut self) {
+        let stamp = super::document::modified(&self.file);
+        if stamp.is_none() || stamp == self.stamp {
+            return;
+        }
+        let Some(instance) = std::fs::read_to_string(&self.file).ok().and_then(|text| MaterialInstance::from_ron(&text).ok()) else { return };
+        self.stamp = stamp;
+        let dirty = self.is_dirty();
+        if instance != self.saved {
+            self.saved = instance.clone();
+            if !dirty {
+                self.edit(|current| *current = instance);
+            }
+        }
     }
 
     /// What comes from the parents (graph, chain, parameters).
@@ -204,6 +240,7 @@ impl InstanceEditor {
         match std::fs::write(&self.file, self.instance.to_ron()) {
             Ok(()) => {
                 self.saved = self.instance.clone();
+                self.stamp = super::document::modified(&self.file);
                 super::set_dirty(&self.path, false, cx);
                 self.toast(tr("Saved"), false, cx);
                 let path = self.path.clone();
@@ -240,8 +277,8 @@ impl InstanceEditor {
                 this.live_pending = false;
                 if result.is_ok() {
                     this.live_sent = Some(wanted);
+                    this.push_live(cx);
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -472,8 +509,6 @@ impl Render for InstanceEditor {
             self.fields = Fields::default();
         }
         preview::tick(self, window, cx);
-        self.push_live(cx);
-        super::set_dirty(&self.path, self.is_dirty(), cx);
 
         let dirty = self.is_dirty();
         let toast = self.toast.as_ref().filter(|(_, _, at)| at.elapsed() < Duration::from_secs(5)).map(|(text, error, _)| (text.clone(), *error));

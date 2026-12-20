@@ -297,7 +297,10 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .i("opacity", F, f(1.0))
             .i("opacity_mask", F, f(1.0))
             .i("transmission", F, f(0.0))
+            // 1 air, 1.33 water, 1.5 glass, 2.42 diamond.
             .i("ior", F, f(1.5))
+            // Metres of material the light goes through; 0: the size of the mesh.
+            .i("thickness", F, f(0.0))
             .i("world_position_offset", V3, v3(0.0, 0.0, 0.0))
             .i("displacement", F, f(0.5))
             .custom(emit_material_output)

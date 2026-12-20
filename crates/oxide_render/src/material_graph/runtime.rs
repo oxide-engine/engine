@@ -36,7 +36,8 @@ use crate::materials::{error_material, pipelines_ready, shader_by_index, shader_
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::mesh::{MeshAttributeCompressionFlags, MeshVertexBufferLayoutRef};
+use bevy::camera::primitives::Aabb;
+use bevy::mesh::{MeshAttributeCompressionFlags, MeshTag, MeshVertexBufferLayoutRef};
 use bevy::material::OpaqueRendererMethod;
 use bevy::pbr::{
     ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline, MaterialPlugin, ScreenSpaceTransmission,
@@ -498,11 +499,44 @@ impl Plugin for MaterialGraphPlugin {
             .register_type::<MaterialTexture>()
             .add_systems(
                 PostUpdate,
-                (enable_camera_transmission, (watch_files, build_graph_materials).chain().in_set(MaterialGraphSystems)),
+                (
+                    enable_camera_transmission,
+                    (watch_files, build_graph_materials, measure_glass).chain().in_set(MaterialGraphSystems),
+                ),
             );
         super::preview::build(app);
         super::clock::build(app);
         super::tessellation::build(app);
+    }
+}
+
+/// How much material the light crosses in a mesh: its smallest side, in metres
+/// of the world. For a ball it is the diameter, for a pane its thickness.
+fn glass_thickness(bounds: &Aabb, transform: &GlobalTransform) -> f32 {
+    let size = Vec3::from(bounds.half_extents) * 2.0 * transform.scale().abs();
+    size.min_element()
+}
+
+/// Writes the thickness of the transparent meshes where their shader reads it
+/// when the Thickness pin leaves it to the mesh: in the [`MeshTag`], which
+/// nothing else uses on a mesh with a graph material.
+#[allow(clippy::type_complexity)]
+fn measure_glass(
+    mut commands: Commands,
+    materials: Res<Assets<GraphMaterialAsset>>,
+    meshes: Query<
+        (Entity, &MeshMaterial3d<GraphMaterialAsset>, &Aabb, &GlobalTransform, Option<&MeshTag>),
+        Or<(Changed<MeshMaterial3d<GraphMaterialAsset>>, Changed<Aabb>, Changed<GlobalTransform>)>,
+    >,
+) {
+    for (entity, material, bounds, transform, tag) in &meshes {
+        if !materials.get(&material.0).is_some_and(|material| material.base.specular_transmission > 0.0) {
+            continue;
+        }
+        let thickness = MeshTag::new(glass_thickness(bounds, transform).to_bits());
+        if tag != Some(&thickness) {
+            commands.entity(entity).insert(thickness);
+        }
     }
 }
 
@@ -1057,7 +1091,10 @@ impl Resolver<'_> {
         // parameters of their own have a material of their own.
         let owner = (!source.parameters.is_empty() || !source.textures.is_empty()).then_some(entity);
         let unlit = compiled.settings.shading == ShadingModel::Unlit || (self.state.preview_unlit && path.starts_with(super::preview::PREVIEW_PREFIX));
-        let material_key = format!("{path}|{owner:?}|{unlit}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
+        // Transmission decides the pass the mesh is drawn in, and is not in the
+        // shader when it is a value changed live.
+        let glass = compiled.uses_transmission;
+        let material_key = format!("{path}|{owner:?}|{unlit}|{glass}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
         let generation = self.state.generation;
         let cost = *self.state.costs.entry(compiled.hash).or_insert_with(|| match crate::shader_cost::graph_cost(&compiled) {
             Ok(cost) => Some(cost),
@@ -1109,8 +1146,6 @@ impl Resolver<'_> {
                         unlit,
                         double_sided: settings.two_sided,
                         cull_mode: if settings.two_sided { None } else { Some(Face::Back) },
-                        ior: settings.ior.clamp(1.0, 3.0),
-                        thickness: settings.thickness.max(0.0),
                         specular_transmission: if compiled.uses_transmission { 1.0 } else { 0.0 },
                         opaque_render_method: if compiled.uses_transmission {
                             OpaqueRendererMethod::Forward
@@ -1188,5 +1223,16 @@ mod tests {
     #[test]
     fn enable_camera_transmission_initializes() {
         IntoSystem::into_system(super::enable_camera_transmission).initialize(&mut World::new());
+        IntoSystem::into_system(super::measure_glass).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn glass_is_as_thick_as_the_smallest_side_of_the_mesh() {
+        let ball = super::Aabb::from_min_max(Vec3::splat(-0.5), Vec3::splat(0.5));
+        let pane = super::Aabb::from_min_max(Vec3::new(-1.0, -0.01, 0.0), Vec3::new(1.0, 0.01, 2.0));
+        let at = |scale: f32| GlobalTransform::from(Transform::from_xyz(4.0, 0.0, 1.0).with_scale(Vec3::splat(scale)));
+        assert!((super::glass_thickness(&ball, &at(1.0)) - 1.0).abs() < 1e-5);
+        assert!((super::glass_thickness(&ball, &at(3.0)) - 3.0).abs() < 1e-5);
+        assert!((super::glass_thickness(&pane, &at(1.0)) - 0.02).abs() < 1e-5);
     }
 }

@@ -1045,6 +1045,8 @@ struct OxSurface {
     opacity_mask: f32,
     transmission: f32,
     ior: f32,
+    // Metres; 0: from the size of the mesh.
+    thickness: f32,
 }
 
 struct OxParams {
@@ -1063,6 +1065,28 @@ struct OxParams {
 @group(OXMAT_GROUP) @binding(120) var oxmat_sampler_repeat: sampler;
 @group(OXMAT_GROUP) @binding(122) var oxmat_sampler_clamp: sampler;
 "#;
+
+/// Inputs of Material Output that the settings of the material cancel, or that
+/// hide one another: the picture does not say why nothing happens.
+fn inputs_without_effect(graph: &MaterialGraph, output: &Node) -> Vec<(&'static str, &'static str)> {
+    let connected = |pin: &str| graph.source_of(output.id, pin).is_some();
+    let value = |pin: &str| output.inputs.get(pin).and_then(Value::as_f32);
+    let blend = graph.settings.blend;
+    let mut found = Vec::new();
+    let see_through = matches!(blend, BlendMode::Translucent | BlendMode::Additive);
+    if !see_through && (connected("opacity") || value("opacity").is_some_and(|value| value < 1.0)) {
+        found.push(("opacity", "Opacity does nothing here: set Blend Mode to Translucent or Additive, or use Transmission for glass"));
+    }
+    if blend != BlendMode::Masked && (connected("opacity_mask") || value("opacity_mask").is_some_and(|value| value < 1.0)) {
+        found.push(("opacity_mask", "Opacity Mask does nothing here: set Blend Mode to Masked"));
+    }
+    // Only what is known without running the graph: a connected roughness can be anything.
+    let transmits = connected("transmission") || value("transmission").is_some_and(|value| value > 0.0);
+    if transmits && !connected("roughness") && value("roughness").unwrap_or(0.5) > 0.3 {
+        found.push(("roughness", "With this Roughness what is behind the glass is too blurred to see: below 0.1 for clear glass, up to 0.3 for frosted"));
+    }
+    found
+}
 
 /// Compiles a material graph. With errors it returns the diagnostics
 /// (errors and warnings), each on the node that causes it.
@@ -1304,7 +1328,6 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             graph.source_of(out.id, "transmission").is_some()
                 || out.inputs.get("transmission").and_then(Value::as_f32).is_some_and(|v| v > 0.001)
         });
-    let default_ior = format!("{:.4}", settings.ior.clamp(1.0, 3.0));
     for (name, default) in [
         ("base_color", "vec3<f32>(0.8)"),
         ("metallic", "0.0"),
@@ -1316,7 +1339,8 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         ("opacity", "1.0"),
         ("opacity_mask", "1.0"),
         ("transmission", "0.0"),
-        ("ior", default_ior.as_str()),
+        ("ior", "1.5"),
+        ("thickness", "0.0"),
     ] {
         body.push_str(&format!("    surface.{name} = {};\n", field(name, default)));
     }
@@ -1476,6 +1500,11 @@ pub fn validate(graph: &MaterialGraph, lib: &dyn FunctionLibrary) -> Validation 
             }
             for node in graph.nodes.iter().filter(|n| n.kind == nodes::FUNCTION_INPUT || n.kind == nodes::FUNCTION_OUTPUT) {
                 error(&mut shared, Some(node.id), None, "Function inputs and outputs belong in a material function (.oxmatfn)".to_owned());
+            }
+            for output in &outputs {
+                for (pin, message) in inputs_without_effect(graph, output) {
+                    shared.push(Diagnostic { node: Some(output.id), pin: Some(pin.to_owned()), severity: Severity::Warning, message: message.to_owned() });
+                }
             }
             // A normal map read as a color: the lighting comes out tilted.
             for output in &outputs {
