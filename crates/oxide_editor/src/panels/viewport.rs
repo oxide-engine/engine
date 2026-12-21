@@ -139,6 +139,7 @@ impl ViewportPanel {
         let snap_steps = state.snap_steps;
         let view_mode = state.view_mode;
         let game_view = state.shows(crate::session::ShowItem::GameView);
+        let (looking, camera_selected) = (state.look_through.is_some(), state.selected_camera().is_some());
         let view_modes = state.view_modes.clone();
         let overview_final = crate::cvars::overview_final(state);
 
@@ -210,6 +211,18 @@ impl ViewportPanel {
                         this.child(
                             ui::bar_button("game-view", "game-view", None, game_view, move |_, _, cx| {
                                 session.update(cx, |session, cx| session.toggle_game_view(cx));
+                            })
+                            .tooltip(ui::tooltip(tip)),
+                        )
+                    })
+                    // Look Through: with a camera selected, or while looking through one.
+                    .when(!playing && (looking || camera_selected), |this| {
+                        let session = session.clone();
+                        let text = if looking { tr("Back to the editor's own view") } else { tr("Look through the selected camera") };
+                        let tip = crate::actions::tip(&text, "viewport.look_through", cx);
+                        this.child(
+                            ui::bar_button("look-through", "look-through", None, looking, move |_, _, cx| {
+                                session.update(cx, |session, cx| session.toggle_look_through(cx));
                             })
                             .tooltip(ui::tooltip(tip)),
                         )

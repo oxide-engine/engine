@@ -15,6 +15,7 @@ use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::brp;
 use crate::component_info;
+use crate::curve_editor::{self, CurveEditor, CurveEvent};
 use crate::number_box::{self, DragSpec, Gauge, NumberLook, SCRUB_THRESHOLD};
 use crate::material::picker::{ColorPicker, PickerEvent};
 use crate::reflect::{self, Field, FieldKind, Schema};
@@ -32,6 +33,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 mod animator;
+mod camera_rail;
 mod live;
 mod material_params;
 mod script;
@@ -131,8 +133,33 @@ pub struct DetailsPanel {
     defaults: HashMap<String, HashMap<String, Value>>,
     /// The open colour picker.
     picker: Option<ColorEdit>,
+    /// The open curve editor.
+    curve: Option<CurveEdit>,
+    /// The run of the Camera Rail shown.
+    rail: camera_rail::RailPreview,
     /// What the zones do where the camera is, for the rows of a `Zone`.
     zone: zone::ZoneData,
+}
+
+/// A curve of Details being edited in the curve editor.
+struct CurveEdit {
+    editor: Entity<CurveEditor>,
+    at: Point<Pixels>,
+    target: CurveTarget,
+    /// The value written last (the one shown).
+    last: Value,
+    /// The value when the current edit began: one undo step per drag.
+    before: Value,
+    _subscription: Subscription,
+}
+
+/// The field the curve editor writes.
+#[derive(Clone)]
+struct CurveTarget {
+    entity: u64,
+    component: String,
+    path: String,
+    label: String,
 }
 
 /// A colour of Details being edited in the colour picker.
@@ -220,6 +247,8 @@ impl DetailsPanel {
             live: live::LiveBindings::default(),
             defaults: HashMap::new(),
             picker: None,
+            curve: None,
+            rail: Default::default(),
             zone: zone::ZoneData::default(),
         }
     }
@@ -709,6 +738,49 @@ impl DetailsPanel {
                     .child(column)
                     .into_any_element()
             }
+            FieldKind::Curve(ease) => {
+                let (ease, raw) = (*ease, field.raw.clone());
+                let target = CurveTarget {
+                    entity,
+                    component: component.to_owned(),
+                    path: field.path.clone(),
+                    label: format!("{} › {}", short(component), if field.label.is_empty() { "value" } else { &field.label }),
+                };
+                // The same curve, changed by an undo: the open editor shows it.
+                if let Some(edit) = self.curve.as_mut()
+                    && (edit.target.entity, &edit.target.component, &edit.target.path) == (entity, &target.component, &target.path)
+                    && !edit.editor.read(cx).is_editing()
+                    && !reflect::same_value(&edit.last, &raw)
+                {
+                    edit.last = raw.clone();
+                    edit.editor.update(cx, |editor, cx| editor.show(ease, cx));
+                }
+                div()
+                    .id(SharedString::from(key("curve")))
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .items_center()
+                    .gap_2()
+                    .cursor_pointer()
+                    .rounded(px(3.))
+                    .hover(|this| this.bg(rgb(0x3d3d3d)))
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .h(px(24.))
+                            .flex_none()
+                            .rounded(px(3.))
+                            .border_1()
+                            .border_color(rgb(0x3c3c3c))
+                            .bg(rgb(ui::INPUT_BG))
+                            .child(curve_editor::thumbnail(ease, 0xe8e8e8)),
+                    )
+                    .child(div().flex_1().min_w(px(0.)).overflow_hidden().text_ellipsis().text_xs().child(curve_editor::name(&ease)))
+                    .tooltip(ui::tooltip(tr("Edit the curve")))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| this.open_curve(target.clone(), raw.clone(), ease, event.position(), Some(window), cx)))
+                    .into_any_element()
+            }
             FieldKind::Choice { selected, options } => {
                 let mut row = div().flex().gap_1().flex_wrap();
                 for option in options {
@@ -871,6 +943,78 @@ impl DetailsPanel {
         picker
     }
 
+    /// Opens the curve editor on a curve of Details; each drag in it is one
+    /// undo step.
+    fn open_curve(&mut self, target: CurveTarget, raw: Value, ease: oxide_curve::Ease, at: Point<Pixels>, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let editor = cx.new(|cx| CurveEditor::new(ease, cx));
+        if let Some(window) = window {
+            editor.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        let subscription = cx.subscribe(&editor, |this, _, event: &CurveEvent, cx| {
+            let Some(edit) = this.curve.as_mut() else { return };
+            match event {
+                CurveEvent::Begin => edit.before = edit.last.clone(),
+                CurveEvent::Change(ease) => {
+                    let after = reflect::ease_value(ease);
+                    edit.last = after.clone();
+                    let target = edit.target.clone();
+                    Session::global(cx).update(cx, |session, cx| session.preview_field(target.entity, target.component, target.path, after, cx));
+                }
+                CurveEvent::End => {
+                    if !reflect::same_value(&edit.before, &edit.last) {
+                        let target = edit.target.clone();
+                        let change = Edit {
+                            label: target.label,
+                            entity: target.entity,
+                            component: target.component,
+                            path: target.path,
+                            before: std::mem::replace(&mut edit.before, edit.last.clone()),
+                            after: edit.last.clone(),
+                        };
+                        Session::global(cx).update(cx, |session, cx| session.edit_field(change, cx));
+                    }
+                }
+                CurveEvent::Close => this.curve = None,
+            }
+            cx.notify();
+        });
+        self.curve = Some(CurveEdit { editor, at, target, last: raw.clone(), before: raw, _subscription: subscription });
+        cx.notify();
+    }
+
+    /// Opens the curve editor on a curve of the selected entity (control API);
+    /// `None` closes it.
+    pub fn control_curve(target: Option<(u64, String, String)>, at: Point<Pixels>, cx: &mut gpui::App) -> anyhow::Result<serde_json::Value> {
+        let details = cx.global::<super::Panels>().details.clone();
+        let Some((entity, component, path)) = target else {
+            details.update(cx, |details, cx| {
+                details.curve = None;
+                cx.notify();
+            });
+            return Ok(json!({ "open": false }));
+        };
+        let value = Self::field_of_selected(entity, &component, &path, cx)?;
+        let ease = reflect::ease_from(&value).ok_or_else(|| anyhow::anyhow!("{path} is not a curve"))?;
+        let label = format!("{} › {}", short(&component), path.trim_start_matches('.'));
+        details.update(cx, |details, cx| details.open_curve(CurveTarget { entity, component, path, label }, value, ease, at, None, cx));
+        cx.refresh_windows();
+        Ok(json!({ "open": true, "curve": ease.css(), "preset": ease.preset().map(|preset| preset.name) }))
+    }
+
+    /// The value of a field of the entity shown in Details.
+    fn field_of_selected(entity: u64, component: &str, path: &str, cx: &gpui::App) -> anyhow::Result<Value> {
+        let session = Session::global(cx).read(cx);
+        let raw = session
+            .details
+            .as_ref()
+            .filter(|details| details.entity == entity)
+            .and_then(|details| details.components.values.iter().find(|(name, _)| name == component).map(|(_, value)| value.clone()))
+            .ok_or_else(|| anyhow::anyhow!("select the entity first: its components are not in Details"))?;
+        let mut by_path = HashMap::new();
+        reflect::values_by_path(&reflect::build_field(&session.schema, Some(component), "", "", &raw), &mut by_path);
+        by_path.remove(path).ok_or_else(|| anyhow::anyhow!("{component} has no field {path}"))
+    }
+
     /// Opens the colour picker on a reflected colour field of the selected
     /// entity (control API); `None` closes it.
     pub fn control_picker(target: Option<(u64, String, String)>, at: Point<Pixels>, eyedropper: bool, cx: &mut gpui::App) -> anyhow::Result<serde_json::Value> {
@@ -882,17 +1026,7 @@ impl DetailsPanel {
             });
             return Ok(json!({ "open": false }));
         };
-        let raw = Session::global(cx)
-            .read(cx)
-            .details
-            .as_ref()
-            .filter(|details| details.entity == entity)
-            .and_then(|details| details.components.values.iter().find(|(name, _)| *name == component).map(|(_, value)| value.clone()))
-            .ok_or_else(|| anyhow::anyhow!("select the entity first: its components are not in Details"))?;
-        let schema = Session::global(cx).read(cx).schema.clone();
-        let mut by_path = HashMap::new();
-        reflect::values_by_path(&reflect::build_field(&schema, Some(&component), "", "", &raw), &mut by_path);
-        let value = by_path.remove(&path).ok_or_else(|| anyhow::anyhow!("{component} has no field {path}"))?;
+        let value = Self::field_of_selected(entity, &component, &path, cx)?;
         let rgba = reflect::color_linear(&value).ok_or_else(|| anyhow::anyhow!("{path} is not an RGB colour"))?;
         let label = format!("{} › {}", short(&component), path.trim_start_matches('.'));
         let picker = details.update(cx, |details, cx| {
@@ -1314,6 +1448,7 @@ impl Render for DetailsPanel {
             self.entity = selected;
             self.inputs.clear();
             self.picker = None;
+            self.curve = None;
         }
         self.bindings.clear();
 
@@ -1343,11 +1478,13 @@ impl Render for DetailsPanel {
                     })
                     .collect();
                 let mut values = components.values;
-                // Name and Transform first, as in Unreal; then in alphabetical order.
+                // Name and Transform first, as in Unreal, then what the entity is for
+                // (a rig, before the many fields of its camera); then in alphabetical order.
                 let rank = |name: &str| match name {
                     brp::NAME => 0,
                     brp::TRANSFORM => 1,
-                    _ => 2,
+                    component_info::CAMERA_RAIL | component_info::CAMERAMAN => 2,
+                    _ => 3,
                 };
                 values.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| short(&a.0).cmp(short(&b.0))));
                 // Meshes have the graph material row (assignment by dragging).
@@ -1498,6 +1635,7 @@ impl Render for DetailsPanel {
             .child(
                 ui::scroll_column("details-scroll", &self.scroll, |this| this.child(body.pr(px(10.)))),
             )
+            .children(self.curve.as_ref().map(|edit| curve_editor::overlay(edit.editor.clone(), edit.at)))
             .children(self.picker.as_ref().map(|edit| crate::material::editor::picker_overlay(edit.picker.clone(), edit.at)))
             // During a drag the mouse is followed over the whole window.
             // Always listening: in a quick click the release arrives before the
@@ -1612,6 +1750,9 @@ impl DetailsPanel {
                 }
                 _ => false,
             };
+            if component == component_info::CAMERA_RAIL && query.is_empty() {
+                section = section.child(self.rail_transport(entity, cx));
+            }
             section = section.child(self.render_field(entity, component, &field, 0, window, cx));
         }
         Some(section.into_any_element())

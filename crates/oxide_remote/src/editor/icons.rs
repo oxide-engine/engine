@@ -35,6 +35,7 @@ pub enum ActorIcon {
     SpotLight,
     DirectionalLight,
     Cameraman,
+    CameraRail,
     PlayerStart,
     Camera,
     Audio,
@@ -56,11 +57,12 @@ pub enum ActorIcon {
 }
 
 impl ActorIcon {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
         Self::Cameraman,
+        Self::CameraRail,
         Self::PlayerStart,
         Self::Camera,
         Self::Audio,
@@ -89,6 +91,7 @@ impl ActorIcon {
             Self::SpotLight => "SpotLight",
             Self::DirectionalLight => "DirectionalLight",
             Self::Cameraman => "Cameraman",
+            Self::CameraRail => "CameraRail",
             Self::PlayerStart => "PlayerStart",
             Self::Camera => "Camera3d",
             Self::Audio => "AudioEmitter",
@@ -117,6 +120,7 @@ impl ActorIcon {
             Self::SpotLight => "light-spot",
             Self::DirectionalLight => "light-directional",
             Self::Cameraman => "cameraman",
+            Self::CameraRail => "camera-rail",
             Self::PlayerStart => "player-start",
             Self::Camera => "camera",
             Self::Audio => "audio",
@@ -149,6 +153,7 @@ impl ActorIcon {
             Self::SpotLight => mask!("light-spot"),
             Self::DirectionalLight => mask!("light-directional"),
             Self::Cameraman => mask!("cameraman"),
+            Self::CameraRail => mask!("camera-rail"),
             Self::PlayerStart => mask!("player-start"),
             Self::Camera => mask!("camera"),
             Self::Audio => mask!("audio"),
@@ -186,7 +191,7 @@ impl ActorIcon {
         use oxide_protocol::icon_colors as colors;
         let rgb = match self {
             Self::PointLight | Self::SpotLight | Self::DirectionalLight => colors::LIGHT,
-            Self::Camera | Self::Cameraman => colors::CAMERA,
+            Self::Camera | Self::Cameraman | Self::CameraRail => colors::CAMERA,
             Self::PlayerStart => colors::PLAYER_START,
             Self::Audio => colors::AUDIO,
             Self::Particles => colors::PARTICLES,

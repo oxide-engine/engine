@@ -457,6 +457,10 @@ mod natives {
         Level(String, Quantize),
         #[cfg(feature = "gameplay")]
         Camera(oxide_gameplay::cameraman::CameramanCommand),
+        #[cfg(feature = "gameplay")]
+        View(oxide_gameplay::view::ViewCommand),
+        #[cfg(feature = "gameplay")]
+        Rail(oxide_gameplay::camera_rail::CameraRailCommand),
     }
 
     #[derive(Resource, Clone, Default)]
@@ -627,13 +631,46 @@ mod natives {
         }
     }
 
-    /// `camera.*`: requests to the Cameraman (`docs/cameraman.md`).
+    /// `camera.*`: requests to the Cameraman (`docs/cameraman.md`), the camera to
+    /// look through and the Camera Rails (`docs/camera-rail.md`).
     #[cfg(feature = "gameplay")]
     fn camera_hook(requests: &NativeRequests) -> NativeHook {
         use oxide_gameplay::cameraman::{CameraMode, CameramanCommand};
+        use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand};
         let requests = requests.clone();
+        let travel = |mut command: ViewCommand, args: &[Value], first: usize| {
+            command.seconds = number(args, first).map(|seconds| seconds.max(0.0));
+            if let Some(wanted) = text(args, first + 1) {
+                command.curve = EaseCurve::parse(&wanted);
+                if command.curve.is_none() {
+                    warn!("tarsia: \"{wanted}\" is not a curve: a preset (\"Ease Out\") or \"x1, y1, x2, y2\"");
+                }
+            }
+            command
+        };
         Arc::new(move |name: &str, args: &[Value]| {
+            let rail = |action: RailAction| {
+                let name = text(args, 0).filter(|name| !name.is_empty());
+                requests.push(NativeRequest::Rail(CameraRailCommand { rail: None, name, action }));
+                Some(Value::Void)
+            };
             let command = match name {
+                "camera.view" => {
+                    let command = match text(args, 0).filter(|name| !name.is_empty()) {
+                        Some(name) => ViewCommand::named(name),
+                        None => ViewCommand::back(),
+                    };
+                    requests.push(NativeRequest::View(travel(command, args, 1)));
+                    return Some(Value::Void);
+                }
+                "camera.view_player" => {
+                    requests.push(NativeRequest::View(travel(ViewCommand::back(), args, 0)));
+                    return Some(Value::Void);
+                }
+                "camera.play_rail" => return rail(RailAction::Play),
+                "camera.pause_rail" => return rail(RailAction::Pause),
+                "camera.stop_rail" => return rail(RailAction::Stop),
+                "camera.seek_rail" => return rail(RailAction::Seek(number(args, 1).unwrap_or(0.0))),
                 "camera.mode" => {
                     let Some(mode) = text(args, 0).and_then(|mode| CameraMode::parse(&mode)) else {
                         warn!("tarsia: camera.mode wants ThirdPerson, TopDown or PointAndClick");
@@ -665,6 +702,8 @@ mod natives {
     pub(super) fn apply_native_requests(
         requests: Res<NativeRequests>,
         #[cfg(feature = "gameplay")] mut cameras: Option<ResMut<Messages<oxide_gameplay::cameraman::CameramanCommand>>>,
+        #[cfg(feature = "gameplay")] mut views: Option<ResMut<Messages<oxide_gameplay::view::ViewCommand>>>,
+        #[cfg(feature = "gameplay")] mut rails: Option<ResMut<Messages<oxide_gameplay::camera_rail::CameraRailCommand>>>,
         mut levels: Option<ResMut<LevelRequests>>,
         #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
     ) {
@@ -692,6 +731,18 @@ mod natives {
                 NativeRequest::Camera(command) => {
                     if let Some(cameras) = cameras.as_mut() {
                         cameras.write(command);
+                    }
+                }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::View(command) => {
+                    if let Some(views) = views.as_mut() {
+                        views.write(command);
+                    }
+                }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::Rail(command) => {
+                    if let Some(rails) = rails.as_mut() {
+                        rails.write(command);
                     }
                 }
             }
@@ -730,6 +781,27 @@ mod natives {
             assert_eq!(pending[0], CameramanCommand::mode(CameraMode::TopDown).over(1.5));
             assert_eq!(pending[1].action, CameramanAction::Follow(Entity::from_raw_u32(7)));
             assert_eq!(pending[2], CameramanCommand::move_to(Vec3::new(1.0, 2.0, 0.0)));
+        }
+
+        #[cfg(feature = "gameplay")]
+        #[test]
+        fn view_and_rail_natives_become_commands() {
+            use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand};
+            let requests = NativeRequests::default();
+            let hook = camera_hook(&requests);
+            let text = |text: &str| Value::String(text.into());
+            hook("camera.view", &[text("Shot"), Value::Float(2.0), text("Ease Out")]);
+            hook("camera.view_player", &[Value::Float(0.5)]);
+            hook("camera.play_rail", &[text("Intro")]);
+            hook("camera.seek_rail", &[text(""), Value::Float(3.0)]);
+            let pending = std::mem::take(&mut *requests.0.lock().unwrap());
+            let [NativeRequest::View(view), NativeRequest::View(back), NativeRequest::Rail(play), NativeRequest::Rail(seek)] = &pending[..] else {
+                panic!("{} requests", pending.len());
+            };
+            assert_eq!(*view, ViewCommand::named("Shot").over(2.0).along(EaseCurve::named("Ease Out").unwrap()));
+            assert_eq!(*back, ViewCommand::back().over(0.5));
+            assert_eq!(*play, CameraRailCommand::named("Intro", RailAction::Play));
+            assert_eq!(*seek, CameraRailCommand { rail: None, name: None, action: RailAction::Seek(3.0) });
         }
     }
 }

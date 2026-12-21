@@ -542,6 +542,10 @@ pub fn draw(
     let (Some(entity), Ok((camera, camera_transform))) = (target.or(state.primary()), camera.single()) else {
         return;
     };
+    // Looking through it: its gizmo would be on the lens.
+    if state.looks_through(entity) {
+        return;
+    }
     // A box around the other selected entities, to see them.
     for other in state.selection.iter().filter(|other| **other != entity && Some(**other) != state.primary().filter(|_| target.is_some())) {
         if let Ok(global) = targets.get(*other) {
@@ -681,7 +685,7 @@ pub fn interact(
 ) {
     // A stand-in the gizmo was put on, when it is still there.
     let target = state.gizmo_target.filter(|target| transforms.get(*target).is_ok());
-    if state.viewing_game() || state.brush_active || !state.show.gizmos {
+    if state.viewing_game() || state.brush_active || !state.show.gizmos || state.primary().is_some_and(|entity| state.looks_through(entity)) {
         drag.active = None;
         drag.hovered = None;
         return;

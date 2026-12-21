@@ -8,16 +8,27 @@
 //!
 //! A position on the curve is a number `t`: the whole part is the segment,
 //! the fraction is how far along it (`1.5` is halfway between the second and
-//! the third point).
+//! the third point). To move along it at an even speed, measure it first:
+//! [`MeasuredSpline`] works in metres.
+//!
+//! [`EaseCurve`] is the other curve: how something goes from start to end over
+//! time, to put in a component (`docs/curves.md`).
+
+mod ease;
+mod measure;
 
 use bevy::prelude::*;
+
+pub use ease::EaseCurve;
+pub use measure::MeasuredSpline;
+pub use oxide_curve;
 
 /// Registers the spline types.
 pub struct SplinePlugin;
 
 impl Plugin for SplinePlugin {
     fn build(&self, app: &mut App) {
-        app.register_type::<Spline>().register_type::<SplinePoint>().register_type::<Tangent>();
+        app.register_type::<Spline>().register_type::<SplinePoint>().register_type::<Tangent>().register_type::<EaseCurve>();
     }
 }
 

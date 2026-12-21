@@ -277,6 +277,7 @@ The constants are in `oxide_protocol::gameplay::methods` and the parameters in t
 | `oxide.ai.inspect` | `{"entity": <bit of the Entity>}` | tree with the result of every node (index, depth, label), running action, state machine, blackboard |
 | `oxide.ai.define` | `{"kind": "behavior_tree" \| "state_machine", "name", "ron"}` | registers or replaces the definition; the agents of that tree restart from scratch |
 | `oxide.camera.state`, `.mode`, `.target`, `.click` | see [cameraman.md](cameraman.md#brp) | the Cameraman's view, target and point-and-click destination |
+| `oxide.camera.view`, `oxide.camera_rail.state`, `.control` | see [camera-rail.md](camera-rail.md#brp-and-the-cli) | the camera the game is seen through, and the Camera Rails |
 
 The editor panel that uses these methods will be built by the editor session. Meanwhile they are called with `game.brp`:
 
@@ -295,6 +296,7 @@ First Person and Third Person templates, as components set up in the level:
 | `FirstPersonCamera` | a camera | sits at the player's eyes (`eye_height` of the controller), turns with the mouse (`sensitivity`, `max_pitch_degrees`) |
 | `ThirdPersonController` | the player | the same keys relative to the camera; turns towards where it walks (`turn_rate`) |
 | `Cameraman` | a camera | the camera rig ([cameraman.md](cameraman.md)): a spring arm that orbits the player without going through walls, a top-down strategy view, point and click, with smooth transitions between them |
+| `CameraRail` | a camera | travels along a spline and takes the view of the game while it runs ([camera-rail.md](camera-rail.md)) |
 
 They run in `GameplaySystems` (only in `GameState::Playing`: a game without a
 main menu sets `GameMode { start_in_menu: false, .. }`) and, in the editor,

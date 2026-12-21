@@ -589,6 +589,22 @@ impl WorldSchema {
                 live("follow_named", &[("name", Type::String)], Type::Void, "The Cameraman follows the entity with this name; `\"\"`: back to the player."),
                 live("follow_player", &[], Type::Void, "The Cameraman follows the player again."),
                 live("move_to", &[("point", Type::Vec3)], Type::Void, "Point and Click: walks the followed character to this point, as a click on the ground."),
+                live(
+                    "view",
+                    &[("camera", Type::String), ("seconds", Type::Float), ("curve", Type::String)],
+                    Type::Void,
+                    "Looks through the camera with this name, gliding there over `seconds` (0: a cut) along a curve (`\"Ease Out\"`, `\"Back Out\"`, `\"0.4, 0, 0.2, 1\"`).",
+                ),
+                live(
+                    "view_player",
+                    &[("seconds", Type::Float), ("curve", Type::String)],
+                    Type::Void,
+                    "Goes back to the player's camera, over `seconds` along a curve.",
+                ),
+                live("play_rail", &[("name", Type::String)], Type::Void, "Runs the Camera Rail with this name (its camera's); `\"\"`: all of them."),
+                live("pause_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name where it is."),
+                live("stop_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name and gives the view back to the player."),
+                live("seek_rail", &[("name", Type::String), ("seconds", Type::Float)], Type::Void, "Takes the Camera Rail with this name to a moment of its run."),
             ],
         );
         s.namespaces.insert(

@@ -240,6 +240,8 @@ pub struct Session {
     pub ejected: bool,
     /// In Play, with the mouse released.
     pub mouse_released: bool,
+    /// The camera of the level the viewport is seen through, if any.
+    pub look_through: Option<u64>,
     pub snap: Snap,
     /// The step of each snap (move, rotate, scale), kept while it is off:
     /// turning it back on uses the same step, as in Unreal.
@@ -491,6 +493,7 @@ impl Session {
                 hinted: Default::default(),
                 ejected: false,
                 mouse_released: false,
+                look_through: None,
                 snap: crate::settings::Settings::global(cx).snap,
                 snap_steps: crate::settings::Settings::global(cx).snap_steps,
                 snap_resent: None,
@@ -927,6 +930,10 @@ impl Session {
         }
         if self.selected_on_screen != poll.selected_on_screen {
             self.selected_on_screen = poll.selected_on_screen;
+            changed = true;
+        }
+        if self.look_through != poll.look_through {
+            self.look_through = poll.look_through;
             changed = true;
         }
         for copies in poll.duplicated {
@@ -2127,6 +2134,50 @@ impl Session {
     pub fn toggle_game_view(&mut self, cx: &mut Context<Self>) {
         let on = self.shows(ShowItem::GameView);
         self.set_show(ShowItem::GameView, !on, cx);
+    }
+
+    /// The selected entity, when it is a camera.
+    pub fn selected_camera(&self) -> Option<u64> {
+        let row = self.entities.iter().find(|row| Some(row.id) == self.selected)?;
+        let camera = |kind: &crate::icons::EntityIcon| matches!(kind, crate::icons::EntityIcon::Camera | crate::icons::EntityIcon::CameraRail);
+        row.kinds.iter().any(camera).then_some(row.id)
+    }
+
+    /// Shows in the viewport what a camera of the level sees, or goes back to
+    /// the editor's own view (`None`).
+    pub fn set_look_through(&mut self, camera: Option<u64>, cx: &mut Context<Self>) {
+        self.look_through = camera;
+        let name = camera.and_then(|id| self.entities.iter().find(|row| row.id == id)).and_then(|row| row.name.clone());
+        let request = oxide_protocol::editing::LookThrough { entity: camera };
+        self.run_brp(
+            "Look Through",
+            cx,
+            move |client| client.call(oxide_protocol::editing::methods::VIEW_LOOK_THROUGH, Some(serde_json::to_value(request)?)).map(|_| ()),
+            |_, (), _| {},
+        );
+        let hint = match camera {
+            Some(_) => {
+                let key = crate::actions::find("viewport.look_through")
+                    .and_then(|command| crate::actions::keystroke_for(command, cx))
+                    .map_or_else(|| "—".to_owned(), |key| crate::workspace::display_keystroke(&key).to_string());
+                trf("Through {camera}  |  {key} to go back", &[("camera", &name.unwrap_or_else(|| tr("Camera").to_string())), ("key", &key)])
+            }
+            None => String::new(),
+        };
+        self.viewport_hint(hint, cx);
+        cx.notify();
+    }
+
+    /// Ctrl+Shift+P: through the selected camera, or back.
+    pub fn toggle_look_through(&mut self, cx: &mut Context<Self>) {
+        if self.playing {
+            return;
+        }
+        match (self.look_through, self.selected_camera()) {
+            (Some(_), _) => self.set_look_through(None, cx),
+            (None, Some(camera)) => self.set_look_through(Some(camera), cx),
+            (None, None) => self.viewport_hint(tr("Select a camera to look through it").to_string(), cx),
+        }
     }
 
     /// The shortcuts pressed with the viewport in focus. The window loses the

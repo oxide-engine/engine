@@ -12,6 +12,7 @@ const ICONS: &[&str] = &[
     "light-directional",
     "camera",
     "cameraman",
+    "camera-rail",
     "player-start",
     "audio",
     "particles",

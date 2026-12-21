@@ -1,0 +1,559 @@
+//! Which camera the game is seen through, and the smooth way from one to the
+//! other (`docs/camera-rail.md`).
+//!
+//! A level can hold several cameras: the player's, a [`CameraRail`], fixed
+//! ones. The game draws with **one**, its own camera ([`GameView::own_camera`]:
+//! the [`Cameraman`], else the first-person one, else any other). Looking
+//! through another camera moves the picture of the own camera to where the
+//! other one is, with its field of view; the others never draw. So going from
+//! one camera to another is a movement, not a switch: nothing the renderer
+//! gathers over the frames (antialiasing, global illumination) starts again.
+//!
+//! A [`ViewCommand`] asks for the change, over some seconds and along an
+//! [`EaseCurve`]. Both cameras stay alive during the blend: a player who walks
+//! or a rail that runs keep moving under it.
+//!
+//! The own camera is only borrowed: at the start of every frame it gets its
+//! own place back, so the Cameraman, the controllers and the game's code never
+//! see the borrowed one in its `Transform`. `GlobalTransform` is what is drawn.
+
+use bevy::camera::RenderTarget;
+use bevy::prelude::*;
+use bevy::window::WindowRef;
+use oxide_remote::EditorOnly;
+use oxide_remote::editor::{EditorCamera, StandbyCamera};
+use oxide_spline::EaseCurve;
+
+use crate::camera_rail::CameraRail;
+use crate::cameraman::{BlendTurn, Cameraman, Pose, blend_pose};
+use crate::character::{FirstPersonCamera, game_running};
+
+/// How the view goes from one camera to another.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Default)]
+pub struct ViewBlend {
+    /// 0: a cut.
+    pub seconds: f32,
+    pub curve: EaseCurve,
+}
+
+impl Default for ViewBlend {
+    fn default() -> Self {
+        Self { seconds: 1.0, curve: EaseCurve::SMOOTH }
+    }
+}
+
+impl ViewBlend {
+    pub const CUT: Self = Self { seconds: 0.0, curve: EaseCurve::LINEAR };
+
+    pub fn new(seconds: f32, curve: EaseCurve) -> Self {
+        Self { seconds, curve }
+    }
+}
+
+/// The camera to look through.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewChoice {
+    /// The game's own: back to the player.
+    Own,
+    Camera(Entity),
+    /// A camera by the name of its entity.
+    Named(String),
+}
+
+/// Looks through another camera. What it leaves out (`seconds`, `curve`) comes
+/// from the [`CameraRail`] it goes to or comes back from, else from
+/// [`ViewBlend::default`].
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct ViewCommand {
+    pub to: ViewChoice,
+    pub seconds: Option<f32>,
+    pub curve: Option<EaseCurve>,
+}
+
+impl ViewCommand {
+    pub fn to(choice: ViewChoice) -> Self {
+        Self { to: choice, seconds: None, curve: None }
+    }
+
+    pub fn through(camera: Entity) -> Self {
+        Self::to(ViewChoice::Camera(camera))
+    }
+
+    pub fn named(name: impl Into<String>) -> Self {
+        Self::to(ViewChoice::Named(name.into()))
+    }
+
+    /// Back to the game's own camera.
+    pub fn back() -> Self {
+        Self::to(ViewChoice::Own)
+    }
+
+    /// The length of the way there (0: a cut).
+    pub fn over(mut self, seconds: f32) -> Self {
+        self.seconds = Some(seconds);
+        self
+    }
+
+    /// How it goes there: `EaseCurve::named("Back Out")`…
+    pub fn along(mut self, curve: impl Into<EaseCurve>) -> Self {
+        self.curve = Some(curve.into());
+        self
+    }
+}
+
+/// Where a blend starts from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum From {
+    /// A camera, which may go on moving; `None`: the own one.
+    Camera(Option<Entity>),
+    /// Where the picture was when another blend was cut short.
+    Place(Pose),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Blend {
+    from: From,
+    elapsed: f32,
+    seconds: f32,
+    curve: EaseCurve,
+    turn: BlendTurn,
+}
+
+/// What the own camera had before the view moved it, and what was written.
+#[derive(Clone, Copy, Debug)]
+struct Borrowed {
+    camera: Entity,
+    own: Transform,
+    own_fov: Option<f32>,
+    written: Transform,
+    written_fov: Option<f32>,
+}
+
+/// The camera the game is seen through.
+#[derive(Resource, Default, Debug)]
+pub struct GameView {
+    own: Option<Entity>,
+    through: Option<Entity>,
+    blend: Option<Blend>,
+    borrowed: Option<Borrowed>,
+    pose: Option<Pose>,
+}
+
+impl GameView {
+    /// The camera that draws: the player's, when there is one.
+    pub fn own_camera(&self) -> Option<Entity> {
+        self.own
+    }
+
+    /// The camera looked through (during a blend, the one it goes to).
+    pub fn camera(&self) -> Option<Entity> {
+        self.through.or(self.own)
+    }
+
+    /// Whether the picture is that of the own camera, with no blend left.
+    pub fn is_own(&self) -> bool {
+        self.through.is_none() && self.blend.is_none()
+    }
+
+    /// How far a blend is, 0..1 of its time; `None` when there is none.
+    pub fn blending(&self) -> Option<f32> {
+        self.blend.map(|blend| (blend.elapsed / blend.seconds.max(1e-6)).clamp(0.0, 1.0))
+    }
+
+    /// What is drawn.
+    pub fn pose(&self) -> Option<Pose> {
+        self.pose
+    }
+}
+
+/// The view is decided and written here, in `PostUpdate`: after the cameras
+/// have their own place, before transforms propagate.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GameViewSystems;
+
+pub(crate) fn plugin(app: &mut App) {
+    app.init_resource::<GameView>()
+        .add_message::<ViewCommand>()
+        .add_systems(First, give_back)
+        .configure_sets(
+            PostUpdate,
+            GameViewSystems.after(crate::cameraman::CameramanPoseSystems).before(TransformSystems::Propagate),
+        )
+        .add_systems(PostUpdate, (direct_view.run_if(game_running), leave_view.run_if(not(game_running))).in_set(GameViewSystems));
+}
+
+fn fov_of(projection: Option<&Projection>) -> Option<f32> {
+    match projection {
+        Some(Projection::Perspective(perspective)) => Some(perspective.fov),
+        _ => None,
+    }
+}
+
+/// Writes the field of view, without touching the projection when it has it already.
+fn set_fov(projection: Option<Mut<Projection>>, fov: f32) {
+    if let Some(mut projection) = projection
+        && fov_of(Some(&projection)).is_some_and(|now| (now - fov).abs() > 1e-6)
+        && let Projection::Perspective(perspective) = projection.as_mut()
+    {
+        perspective.fov = fov;
+    }
+}
+
+/// The own camera gets its own place back before anything of the game runs. A
+/// camera something else has moved since keeps where that put it.
+fn give_back(mut view: ResMut<GameView>, mut cameras: Query<(&mut Transform, Option<&mut Projection>)>) {
+    if view.borrowed.is_none() {
+        return;
+    }
+    let Some(borrowed) = view.borrowed.take() else { return };
+    let Ok((mut transform, projection)) = cameras.get_mut(borrowed.camera) else { return };
+    if *transform == borrowed.written {
+        *transform = borrowed.own;
+    }
+    if let (Some(own), Some(written)) = (borrowed.own_fov, borrowed.written_fov)
+        && fov_of(projection.as_deref()) == Some(written)
+    {
+        set_fov(projection, own);
+    }
+}
+
+/// Play stopped: every camera is on its own again.
+fn leave_view(mut view: ResMut<GameView>, mut asked: MessageReader<ViewCommand>, standby: Query<Entity, With<StandbyCamera>>, mut commands: Commands) {
+    asked.clear();
+    if view.own.is_some() || view.through.is_some() || view.borrowed.is_some() {
+        *view = GameView::default();
+    }
+    for camera in &standby {
+        commands.entity(camera).remove::<StandbyCamera>();
+    }
+}
+
+/// How much a camera is the one of the player.
+fn rank(cameraman: bool, first_person: bool, rail: bool) -> u8 {
+    match (cameraman, first_person, rail) {
+        (true, ..) => 3,
+        (_, true, _) => 2,
+        (_, _, false) => 1,
+        _ => 0,
+    }
+}
+
+type Cameras<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Camera,
+        Option<&'static RenderTarget>,
+        Has<Cameraman>,
+        Has<FirstPersonCamera>,
+        Has<StandbyCamera>,
+        Option<&'static CameraRail>,
+        Option<&'static mut Projection>,
+    ),
+    (With<Camera3d>, Without<EditorOnly>, Without<EditorCamera>),
+>;
+
+#[allow(clippy::type_complexity)]
+fn direct_view(
+    time: Res<Time>,
+    mut view: ResMut<GameView>,
+    mut asked: MessageReader<ViewCommand>,
+    names: Query<(Entity, &Name), With<Camera3d>>,
+    parents: Query<&ChildOf>,
+    mut cameras: Cameras,
+    mut places: ParamSet<(TransformHelper, Query<&mut Transform>)>,
+    mut commands: Commands,
+) {
+    // The cameras that draw on the whole window: one of them draws. The ones
+    // with an order of their own (a layer over the picture), a part of the
+    // window or an image are somebody else's.
+    let on_window = |camera: &Camera, target: Option<&RenderTarget>| {
+        camera.viewport.is_none() && matches!(target, None | Some(RenderTarget::Window(WindowRef::Primary)))
+    };
+    let own = cameras
+        .iter()
+        .filter(|(entity, camera, target, _, _, standby, rail, _)| {
+            // The own camera stays the own one while the editor turns it off (Eject).
+            on_window(camera, *target) && (camera.is_active || *standby || rail.is_some() || view.own == Some(*entity))
+        })
+        .max_by_key(|(entity, _, _, cameraman, first_person, _, rail, _)| {
+            (rank(*cameraman, *first_person, rail.is_some()), view.own == Some(*entity), std::cmp::Reverse(*entity))
+        })
+        .map(|(entity, camera, ..)| (entity, camera.order));
+    let Some((own, order)) = own else {
+        asked.clear();
+        *view = GameView::default();
+        return;
+    };
+    // Another own camera (the first frame, another level): nothing to blend from.
+    let fresh = view.own != Some(own);
+    if fresh {
+        *view = GameView { own: Some(own), ..default() };
+    }
+    for (entity, mut camera, target, _, _, standby, rail, _) in &mut cameras {
+        if entity == own {
+            if standby {
+                commands.entity(entity).remove::<StandbyCamera>();
+                camera.is_active = true;
+            }
+        } else if rail.is_some() || (on_window(&camera, target) && camera.order == order && (camera.is_active || standby)) {
+            if !standby {
+                commands.entity(entity).insert(StandbyCamera);
+            }
+            if camera.is_active {
+                camera.is_active = false;
+            }
+        }
+    }
+
+    // The camera looked through is gone: back, from where the picture was.
+    let last = view.pose;
+    if let Some(through) = view.through
+        && !cameras.contains(through)
+    {
+        view.through = None;
+        view.blend = last.map(|pose| Blend { from: From::Place(pose), elapsed: 0.0, seconds: ViewBlend::default().seconds, curve: EaseCurve::SMOOTH, turn: BlendTurn::default() });
+    }
+    for command in asked.read() {
+        let to = match &command.to {
+            ViewChoice::Own => None,
+            ViewChoice::Camera(camera) => Some(*camera),
+            ViewChoice::Named(name) => match names.iter().find(|(entity, found)| found.as_str() == name && cameras.contains(*entity)) {
+                Some((entity, _)) => Some(entity),
+                None => {
+                    warn!("view: the level has no camera named \"{name}\"");
+                    continue;
+                }
+            },
+        };
+        let to = to.filter(|camera| *camera != own);
+        if to.is_some_and(|camera| !cameras.contains(camera)) {
+            warn!("view: entity {:?} is not a camera", command.to);
+            continue;
+        }
+        if to == view.through {
+            continue;
+        }
+        let rail = |camera: Option<Entity>| camera.and_then(|camera| cameras.get(camera).ok()).and_then(|(.., rail, _)| rail);
+        let planned = match (rail(to), rail(view.through)) {
+            (Some(rail), _) => rail.blend_in,
+            (None, Some(rail)) => rail.blend_out,
+            _ => ViewBlend::default(),
+        };
+        let seconds = command.seconds.unwrap_or(planned.seconds);
+        let from = match (view.blend, last) {
+            (Some(_), Some(pose)) => From::Place(pose),
+            _ => From::Camera(view.through),
+        };
+        view.through = to;
+        view.blend = (seconds > 0.0 && !fresh).then_some(Blend { from, elapsed: 0.0, seconds, curve: command.curve.unwrap_or(planned.curve), turn: BlendTurn::default() });
+    }
+
+    let helper = places.p0();
+    let pose_of = |camera: Entity| -> Option<Pose> {
+        let place = helper.compute_global_transform(camera).ok()?;
+        let fov = cameras.get(camera).ok().and_then(|(.., projection)| fov_of(projection)).unwrap_or(45f32.to_radians());
+        Some(Pose { translation: place.translation(), rotation: place.rotation(), fov })
+    };
+    let Some(mut pose) = pose_of(view.through.unwrap_or(own)) else { return };
+    if let Some(mut blend) = view.blend {
+        blend.elapsed += time.delta_secs();
+        let time = blend.elapsed / blend.seconds.max(1e-6);
+        let from = match blend.from {
+            From::Place(pose) => Some(pose),
+            From::Camera(camera) => pose_of(camera.unwrap_or(own)),
+        };
+        match from.filter(|_| time < 1.0) {
+            Some(from) => {
+                pose = blend_pose(from, pose, blend.curve.at(time), &mut blend.turn);
+                pose.fov = pose.fov.clamp(0.01, 3.1);
+                view.blend = Some(blend);
+            }
+            None => view.blend = None,
+        }
+    }
+    view.pose = Some(pose);
+    if view.is_own() {
+        return;
+    }
+
+    // The own camera goes there, for this frame. Its place is written in the
+    // space of what it hangs from.
+    let parent = parents.get(own).ok().and_then(|parent| helper.compute_global_transform(parent.parent()).ok());
+    let Ok(mut transform) = places.p1().get_mut(own).map(|transform| *transform) else { return };
+    let kept = transform;
+    (transform.translation, transform.rotation) = local_place(parent.as_ref(), pose.translation, pose.rotation);
+    if let Ok(mut place) = places.p1().get_mut(own) {
+        *place = transform;
+    }
+    let mut fov = (None, None);
+    if let Ok((.., projection)) = cameras.get_mut(own) {
+        let own_fov = fov_of(projection.as_deref());
+        fov = (own_fov, own_fov.map(|_| pose.fov));
+        set_fov(projection, pose.fov);
+        // What `set_fov` leaves alone is what `give_back` will find.
+        if let (Ok((.., projection)), Some(_)) = (cameras.get(own), own_fov) {
+            fov.1 = fov_of(projection);
+        }
+    }
+    view.borrowed = Some(Borrowed { camera: own, own: kept, own_fov: fov.0, written: transform, written_fov: fov.1 });
+}
+
+/// A place in the world as the `Transform` of something that hangs from `parent`.
+pub(crate) fn local_place(parent: Option<&GlobalTransform>, translation: Vec3, rotation: Quat) -> (Vec3, Quat) {
+    match parent {
+        Some(parent) => (parent.affine().inverse().transform_point3(translation), (parent.rotation().inverse() * rotation).normalize()),
+        None => (translation, rotation),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_axes::{look, look_direction};
+    use std::time::Duration;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(give_back).initialize(&mut world);
+        IntoSystem::into_system(leave_view).initialize(&mut world);
+        IntoSystem::into_system(direct_view).initialize(&mut world);
+    }
+
+    fn app() -> App {
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::transform::TransformPlugin)).init_resource::<Time>().add_plugins(plugin);
+        app
+    }
+
+    fn step(app: &mut App, seconds: f32) {
+        app.world_mut().resource_mut::<Time>().advance_by(Duration::from_secs_f32(seconds));
+        app.update();
+    }
+
+    fn camera(app: &mut App, at: Vec3, towards: Vec3, fov: f32) -> Entity {
+        app.world_mut()
+            .spawn((
+                Camera3d::default(),
+                Projection::Perspective(PerspectiveProjection { fov, ..default() }),
+                Transform::from_translation(at).with_rotation(look(towards)),
+            ))
+            .id()
+    }
+
+    fn drawn(app: &App, camera: Entity) -> (Vec3, f32) {
+        let fov = fov_of(app.world().get::<Projection>(camera)).unwrap();
+        (app.world().get::<GlobalTransform>(camera).unwrap().translation(), fov)
+    }
+
+    #[test]
+    fn the_view_glides_to_another_camera_and_back() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::Y, 0.5);
+        step(&mut app, 0.1);
+        // One camera draws.
+        assert!(app.world().get::<Camera>(player).unwrap().is_active && !app.world().get::<Camera>(shot).unwrap().is_active);
+        app.world_mut().write_message(ViewCommand::through(shot).over(1.0).along(EaseCurve::LINEAR));
+        let mut heights = Vec::new();
+        for _ in 0..5 {
+            step(&mut app, 0.1);
+            heights.push(drawn(&app, player).0.z);
+        }
+        for (index, height) in heights.iter().enumerate() {
+            assert!((height - (index + 1) as f32).abs() < 1e-3, "{heights:?}");
+        }
+        assert!((drawn(&app, player).1 - 0.75).abs() < 1e-4, "the field of view too");
+        assert_eq!(app.world().resource::<GameView>().camera(), Some(shot));
+        for _ in 0..6 {
+            step(&mut app, 0.1);
+        }
+        assert!((drawn(&app, player).0.z - 10.0).abs() < 1e-4);
+        assert!(app.world().resource::<GameView>().blending().is_none());
+        // Back with a curve that starts gently.
+        app.world_mut().write_message(ViewCommand::back().over(1.0).along(EaseCurve::named("Ease In").unwrap()));
+        step(&mut app, 0.25);
+        let height = drawn(&app, player).0.z;
+        assert!(height > 9.0 && height < 9.9, "{height}");
+        for _ in 0..4 {
+            step(&mut app, 0.25);
+        }
+        assert_eq!(drawn(&app, player), (Vec3::ZERO, 1.0), "exactly as it was");
+    }
+
+    #[test]
+    fn the_own_camera_keeps_its_place_while_the_view_is_elsewhere() {
+        #[derive(Resource, Default)]
+        struct Seen(Vec<Transform>);
+        let mut app = app();
+        // It hangs from a turned and moved parent, as the camera of a vehicle.
+        let body = app.world_mut().spawn(Transform::from_xyz(5.0, 0.0, 0.0).with_rotation(Quat::from_rotation_z(1.0))).id();
+        let own = Transform::from_xyz(0.0, 0.0, 1.0).with_rotation(look(Vec3::X));
+        let player = app.world_mut().spawn((Camera3d::default(), Projection::default(), own, FirstPersonCamera::default(), ChildOf(body))).id();
+        let shot = camera(&mut app, Vec3::new(1.0, 2.0, 3.0), Vec3::NEG_Y, 0.5);
+        app.init_resource::<Seen>().add_systems(Update, move |mut seen: ResMut<Seen>, cameras: Query<&Transform>| {
+            seen.0.push(*cameras.get(player).unwrap());
+        });
+        step(&mut app, 0.1);
+        app.world_mut().write_message(ViewCommand::through(shot).over(0.0));
+        for _ in 0..3 {
+            step(&mut app, 0.1);
+        }
+        assert!(app.world().resource::<Seen>().0.iter().all(|seen| *seen == own), "the game's code never sees the borrowed place");
+        let place = app.world().get::<GlobalTransform>(player).unwrap();
+        assert!(place.translation().distance(Vec3::new(1.0, 2.0, 3.0)) < 1e-4, "{place:?}");
+        assert!(look_direction(place.rotation()).distance(Vec3::NEG_Y) < 1e-4);
+    }
+
+    #[test]
+    fn the_camera_it_leaves_goes_on_moving_and_a_new_change_starts_from_the_picture() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::X, 1.0);
+        step(&mut app, 0.1);
+        app.world_mut().write_message(ViewCommand::through(shot).over(1.0).along(EaseCurve::LINEAR));
+        step(&mut app, 0.25);
+        // The player walks away during the blend: the picture follows for the part that is still theirs.
+        app.world_mut().get_mut::<Transform>(player).unwrap().translation = Vec3::new(4.0, 0.0, 0.0);
+        step(&mut app, 0.25);
+        let (picture, _) = drawn(&app, player);
+        assert!(picture.distance(Vec3::new(2.0, 0.0, 5.0)) < 1e-3, "{picture}");
+        // Changed its mind halfway: no jump.
+        app.world_mut().write_message(ViewCommand::back().over(1.0));
+        step(&mut app, 0.001);
+        assert!(drawn(&app, player).0.distance(picture) < 0.01, "{}", drawn(&app, player).0);
+        for _ in 0..5 {
+            step(&mut app, 0.25);
+        }
+        assert_eq!(drawn(&app, player).0, Vec3::new(4.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn names_that_are_not_cameras_and_lost_cameras_do_not_break_the_view() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::X, 1.0);
+        app.world_mut().entity_mut(shot).insert(Name::new("Shot"));
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        app.world_mut().spawn((Name::new("Rock"), Transform::default()));
+        step(&mut app, 0.1);
+        app.world_mut().write_message(ViewCommand::named("Rock"));
+        step(&mut app, 0.1);
+        assert!(app.world().resource::<GameView>().is_own());
+        app.world_mut().write_message(ViewCommand::named("Shot").over(0.0));
+        step(&mut app, 0.1);
+        assert_eq!(app.world().resource::<GameView>().camera(), Some(shot));
+        app.world_mut().despawn(shot);
+        step(&mut app, 0.1);
+        assert!(drawn(&app, player).0.z > 5.0, "it glides back, it does not jump");
+        for _ in 0..12 {
+            step(&mut app, 0.1);
+        }
+        assert_eq!(drawn(&app, player).0, Vec3::ZERO);
+    }
+}

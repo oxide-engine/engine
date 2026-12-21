@@ -70,6 +70,7 @@ actions!(
         AddPointLight,
         AddSpotLight,
         AddCamera,
+        AddCameraRail,
         AddRenderSettings,
         AddSky,
         AddZoneSphere,
@@ -102,6 +103,7 @@ actions!(
         GizmoScale,
         FrameSelected,
         ToggleGameView,
+        ToggleLookThrough,
         PreviewWeatherOff,
         ViewLit,
         ViewUnlit,
@@ -177,6 +179,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.point_light", "Add Point Light", "Add", None, AddPointLight),
     command!("add.spot_light", "Add Spot Light", "Add", None, AddSpotLight),
     command!("add.camera", "Add Camera", "Add", None, AddCamera),
+    command!("add.camera_rail", "Add Camera Rail", "Add", None, AddCameraRail),
     command!("add.render_settings", "Add Render Settings", "Add", None, AddRenderSettings),
     command!("add.sky", "Add Sky", "Add", None, AddSky),
     command!("add.zone_sphere", "Add Sphere Zone", "Add", None, AddZoneSphere),
@@ -217,6 +220,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     // As in Unreal: the scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
+    // The shortcut of Unreal's Pilot Actor.
+    command!("viewport.look_through", "Look Through Camera", "Viewport", Some("ctrl-shift-p"), ToggleLookThrough),
     command!("viewport.preview_weather_off", "Preview Weather: Back to the Level's Weather", "Viewport", Some("alt-shift-w"), PreviewWeatherOff),
     // F1, F2, F3 in the viewport (F2 elsewhere renames).
     command!("viewport.lit", "View Mode: Lit", "Viewport", Some("f1"), ViewLit),
@@ -438,6 +443,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &FrameSelected, cx| session(cx).update(cx, |session, cx| session.frame_selection(cx)));
     cx.on_action(move |_: &ToggleGameView, cx| session(cx).update(cx, |session, cx| session.toggle_game_view(cx)));
+    cx.on_action(move |_: &ToggleLookThrough, cx| session(cx).update(cx, |session, cx| session.toggle_look_through(cx)));
     cx.on_action(move |_: &PreviewWeatherOff, cx| crate::panels::viewport::send_weather_preview(None, cx));
     cx.on_action(|_: &OpenScene, cx| confirm_leaving(Leaving::Level, open_scene, cx));
     cx.on_action(|_: &OpenProject, cx| crate::project_browser::open(cx));
@@ -590,6 +596,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::PointLight => cx.on_action(move |_: &AddPointLight, cx| create(cx)),
         EntityKind::SpotLight => cx.on_action(move |_: &AddSpotLight, cx| create(cx)),
         EntityKind::Camera => cx.on_action(move |_: &AddCamera, cx| create(cx)),
+        EntityKind::CameraRail => cx.on_action(move |_: &AddCameraRail, cx| create(cx)),
         EntityKind::RenderSettings => cx.on_action(move |_: &AddRenderSettings, cx| create(cx)),
         EntityKind::FogVolume => cx.on_action(move |_: &AddFogVolume, cx| create(cx)),
         EntityKind::ReflectionProbe => cx.on_action(move |_: &AddReflectionProbe, cx| create(cx)),

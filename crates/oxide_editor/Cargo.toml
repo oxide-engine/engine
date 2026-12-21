@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 # Edit Pivot: the offset in the model's axes (glam only).
 oxide_axes.workspace = true
+# The easing curves and their presets (the curve editor).
+oxide_curve.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-component.workspace = true

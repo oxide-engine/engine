@@ -160,6 +160,11 @@ pub fn spawn_editor_camera(
     ));
 }
 
+/// A camera of the level the game is not drawn with right now: the game looks
+/// through one camera at a time (`oxide_gameplay::view`).
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct StandbyCamera;
+
 /// In the editor the scene is seen from the editor camera: the game's cameras
 /// stay in the world (and in saved scenes) but do not draw. During
 /// Play-In-Editor it is the opposite, as when you press Play in Unreal.
@@ -167,13 +172,14 @@ pub fn choose_active_camera(
     state: Res<super::EditorState>,
     // The `EditorOnly` cameras that are not the editor camera (for example the
     // renderer's capture cameras) manage their own activity.
-    mut game: Query<&mut Camera, (Without<EditorCamera>, Without<EditorOnly>)>,
+    mut game: Query<(&mut Camera, Has<StandbyCamera>), (Without<EditorCamera>, Without<EditorOnly>)>,
     mut editor: Query<&mut Camera, With<EditorCamera>>,
 ) {
     let game_view = state.viewing_game();
-    for mut camera in &mut game {
-        if camera.is_active != game_view {
-            camera.is_active = game_view;
+    for (mut camera, standby) in &mut game {
+        let draws = game_view && !standby;
+        if camera.is_active != draws {
+            camera.is_active = draws;
         }
     }
     for mut camera in &mut editor {

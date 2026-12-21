@@ -470,12 +470,19 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let path = params.get("path").and_then(Value::as_str).unwrap_or("").to_owned();
             let value = params.get("value").cloned().context("missing value")?;
             let client = client(cx)?;
+            let schema = session.read(cx).schema.clone();
             let (component_after, component_undo) = (component.clone(), component.clone());
             Ok(Step::Offload {
                 work: Box::new(move || {
                     // Undo works on the whole component: before and after are
                     // read from the game, so it holds for any path.
                     let before = read_component(&client, entity, &component)?;
+                    // A curve can be written by name or as in CSS.
+                    let value = if value.is_string() {
+                        crate::reflect::curve_from_text(&crate::reflect::build_field(&schema, Some(&component), "", "", &before), &path, value).map_err(anyhow::Error::msg)?
+                    } else {
+                        value
+                    };
                     client.write_field(entity, &component, &path, value)?;
                     let after = read_component(&client, entity, &component_after)?;
                     Ok(json!({ "entity": entity, "component": component_after, "before": before, "after": after }))
@@ -774,6 +781,19 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let eyedropper = params.get("eyedropper").and_then(Value::as_bool).unwrap_or(false);
             done(crate::panels::DetailsPanel::control_picker(target, at, eyedropper, cx)?)
         }
+        methods::DETAILS_CURVE_EDITOR => {
+            let at = point(px(params.get("x").and_then(Value::as_f64).unwrap_or(420.) as f32), px(params.get("y").and_then(Value::as_f64).unwrap_or(160.) as f32));
+            let target = if params.get("close").and_then(Value::as_bool) == Some(true) {
+                None
+            } else {
+                Some((u64_param(&params, "entity")?, str_param(&params, "component")?.to_owned(), str_param(&params, "path")?.to_owned()))
+            };
+            done(crate::panels::DetailsPanel::control_curve(target, at, cx)?)
+        }
+        methods::CURVE_PRESETS => {
+            let presets: Vec<Value> = oxide_curve::PRESETS.iter().map(|preset| json!({ "name": preset.name, "css": preset.ease.css(), "value": crate::reflect::ease_value(&preset.ease) })).collect();
+            done(json!({ "presets": presets }))
+        }
         methods::DETAILS_OPEN_ASSET => {
             let assets = crate::asset_actions::assets_of_selected(cx);
             let listed: Vec<Value> = {
@@ -907,6 +927,17 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 session.update(cx, |session, cx| session.set_view_quality(wanted, cx));
             }
             done(quality)
+        }
+        methods::VIEWPORT_LOOK_THROUGH => {
+            if params.get("off").and_then(Value::as_bool) == Some(true) || params.get("entity").is_some() || params.get("name").is_some() {
+                client(cx)?;
+                if session.read(cx).playing {
+                    bail!("during Play the view belongs to the game: use `camera.view`");
+                }
+                let camera = if params.get("off").and_then(Value::as_bool) == Some(true) { None } else { Some(entity_param(&params, &session, cx)?) };
+                session.update(cx, |session, cx| session.set_look_through(camera, cx));
+            }
+            done(json!({ "entity": session.read(cx).look_through }))
         }
         methods::VIEWPORT_SHOW => {
             for item in crate::session::ShowItem::ALL {
@@ -1050,6 +1081,40 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::SPLAT_LIST => {
             let client = client(cx)?;
             Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::splat::methods::STATE, None)), after: None })
+        }
+        methods::CAMERA_RAIL_STATE => {
+            let client = client(cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::gameplay::methods::CAMERA_RAIL_STATE, None)), after: None })
+        }
+        methods::CAMERA_RAIL_PLAY | methods::CAMERA_RAIL_PAUSE | methods::CAMERA_RAIL_STOP | methods::CAMERA_RAIL_SEEK => {
+            use oxide_protocol::gameplay::{CameraRailAction, CameraRailParams};
+            let action = match method {
+                methods::CAMERA_RAIL_PLAY => CameraRailAction::Play,
+                methods::CAMERA_RAIL_PAUSE => CameraRailAction::Pause,
+                methods::CAMERA_RAIL_STOP => CameraRailAction::Stop,
+                _ => CameraRailAction::Seek,
+            };
+            let seconds = params.get("seconds").and_then(Value::as_f64).map(|seconds| seconds as f32);
+            if action == CameraRailAction::Seek && seconds.is_none() {
+                bail!("missing number `seconds`");
+            }
+            let request = CameraRailParams { action, entity: params.get("entity").and_then(Value::as_u64), name: params.get("name").and_then(Value::as_str).map(str::to_owned), seconds };
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::gameplay::methods::CAMERA_RAIL_CONTROL, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
+        }
+        methods::CAMERA_VIEW => {
+            let client = client(cx)?;
+            if !session.read(cx).playing {
+                bail!("the view changes during Play (`play.start`); in the editor use `viewport.look_through`");
+            }
+            let request: oxide_protocol::gameplay::CameraViewParams = serde_json::from_value(params.clone()).context("`camera`: <id>, `name`: string, `seconds`: number, `curve`: string")?;
+            Ok(Step::Offload {
+                work: Box::new(move || client.call(oxide_protocol::gameplay::methods::CAMERA_VIEW, Some(serde_json::to_value(request)?))),
+                after: None,
+            })
         }
         methods::ZONE_STATE => {
             let client = client(cx)?;
@@ -1666,6 +1731,13 @@ fn entities_param(params: &Value, cx: &App) -> Result<Vec<u64>> {
             Ok(selection)
         }
     }
+}
+
+/// An entity given by `entity` or by its `name` in the level.
+fn entity_param(params: &Value, session: &gpui::Entity<Session>, cx: &App) -> Result<u64> {
+    let Some(name) = params.get("name").and_then(Value::as_str) else { return u64_param(params, "entity") };
+    let found = session.read(cx).entities.iter().find(|row| row.name.as_deref() == Some(name)).map(|row| row.id);
+    found.with_context(|| format!("no entity named {name:?} in the level"))
 }
 
 fn u64_param(params: &Value, key: &str) -> Result<u64> {

@@ -212,6 +212,8 @@ $icons += $ShapeIcons
 $icons += $VisualizeIcons
 . "$here\icons-cameraman.ps1"
 $icons += $CameramanIcons
+. "$here\icons-camera-rail.ps1"
+$icons += $CameraRailIcons
 . "$here\icons-viewport.ps1"
 $icons += $ViewportIcons
 . "$here\icons-material.ps1"

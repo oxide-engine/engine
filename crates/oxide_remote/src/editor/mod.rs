@@ -24,6 +24,7 @@ mod gizmo;
 pub mod component_handles;
 mod handles;
 pub mod labels;
+pub mod look_through;
 mod icons;
 mod keystrokes;
 pub(crate) mod picking;
@@ -32,7 +33,8 @@ mod ready;
 mod vertex_snap;
 mod view;
 
-pub use camera::{Combine, EditorCamera, Gesture, Navigation};
+pub use camera::{Combine, EditorCamera, Gesture, Navigation, StandbyCamera};
+pub use look_through::LookThroughSystems;
 pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
 pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};
 pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sphere_outline};
@@ -102,6 +104,8 @@ pub struct EditorState {
     pub mouse_released: bool,
     /// Where the editor camera was before detaching: it goes back there on Stop.
     pub camera_before_eject: Option<Transform>,
+    /// The viewport shows what a camera of the level sees ([`look_through`]).
+    pub look_through: Option<look_through::Looking>,
     pub show: ShowFlags,
     /// A brush uses the left button: gizmo and click selection stay silent.
     pub brush_active: bool,
@@ -121,6 +125,11 @@ impl EditorState {
     /// stay still.
     pub fn viewing_game(&self) -> bool {
         self.playing && !self.ejected
+    }
+
+    /// The viewport shows what this camera sees.
+    pub fn looks_through(&self, entity: Entity) -> bool {
+        self.look_through.is_some_and(|looking| looking.camera() == entity)
     }
 
     /// In Play, but keyboard and mouse do not go to the game.
@@ -180,7 +189,7 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
             .init_resource::<RadiusHandles>()
-            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, ready::plugin, icons::plugin))
+            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, look_through::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -257,6 +266,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
         .with_method_main(editing_methods::VIEW_FRAME, camera::frame)
+        .with_method_main(editing_methods::VIEW_LOOK_THROUGH, look_through::set)
         .with_method_main(editing_methods::STATS, stats)
         .with_method_main(editing_methods::PICK_VERTEX, vertex_snap::pick_method)
         .with_method_main(editing_methods::ENTITY_BOUNDS, vertex_snap::bounds_method)
@@ -316,7 +326,7 @@ fn poll(
 ) -> BrpResult {
     let mut state = editor_state(state)?;
     let mut camera = camera.single_mut().ok();
-    let place = state.camera_before_eject.or_else(|| camera.as_ref().map(|(place, ..)| **place));
+    let place = state.camera_before_eject.or(state.look_through.map(|looking| looking.before())).or_else(|| camera.as_ref().map(|(place, ..)| **place));
     // Where the main selection is in the picture, for the editor's controls next to it.
     let on_screen = state.primary().filter(|_| !state.viewing_game()).and_then(|primary| {
         let (_, _, view, view_place) = camera.as_ref()?;
@@ -344,6 +354,7 @@ fn poll(
             translation: place.translation.to_array(),
             rotation: place.rotation.to_array(),
         }),
+        look_through: state.look_through.map(|looking| looking.camera().to_bits()),
         camera_speed: camera.as_mut().and_then(|(_, camera, ..)| camera.take_changed_speed()),
         duplicated: std::mem::take(&mut state.pending_duplicates),
         viewport_pressed: std::mem::take(&mut state.viewport_pressed),

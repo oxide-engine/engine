@@ -6,20 +6,24 @@ use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_protocol::gameplay::{
-    AiDefinition, AiDefinitionKind, AiEntity, CameraClickParams, CameraModeName, CameraModeParams, CameraTargetParams, DebugDraw,
+    AiDefinition, AiDefinitionKind, AiEntity, CameraClickParams, CameraModeName, CameraModeParams, CameraRailAction, CameraRailParams, CameraRailState,
+    CameraRailStates, CameraTargetParams, CameraViewParams, DebugDraw,
     GameCommand, GameStateParams, InputInject, InputRebind, NavInfo, NavPathQuery, SaveSlot, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
 
+use crate::camera_rail::{CameraRail, CameraRailCommand, RailAction, RailPlayer};
 use crate::cameraman::{CameraMode, Cameraman, CameramanAction, CameramanRig, apply_action};
 use crate::ai::{BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, StateMachine, StateMachineDef, StateMachines};
 use crate::flow::{GameFlow, GameMode, GameState, MatchState};
 use crate::input::{ActionState, InjectedInput, InputMap, InputSource, Rebinding};
 use crate::nav::{CurrentNavMesh, NavMeshSettings, NavMeshStatus, RebuildNavMesh};
 use crate::save::{SaveRequest, SaveStatus};
+use crate::view::{GameView, ViewChoice, ViewCommand};
 
-/// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*`, `oxide.ai.*` and `oxide.camera.*` methods.
+/// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*`, `oxide.ai.*`, `oxide.camera.*` and
+/// `oxide.camera_rail.*` methods.
 pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     plugin
         .with_method(methods::GAMEPLAY_STATE, game_state)
@@ -40,6 +44,9 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::CAMERA_MODE, camera_mode)
         .with_method(methods::CAMERA_TARGET, camera_target)
         .with_method(methods::CAMERA_CLICK, camera_click)
+        .with_method(methods::CAMERA_VIEW, camera_view)
+        .with_method(methods::CAMERA_RAIL_STATE, camera_rail_state)
+        .with_method(methods::CAMERA_RAIL_CONTROL, camera_rail_control)
 }
 
 /// A `Reflect` value in JSON (the same format as BRP).
@@ -348,7 +355,94 @@ fn camera_state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             })
         })
         .collect();
-    Ok(json!({ "cameras": list }))
+    let view = world.get_resource::<GameView>().and_then(|view| {
+        let camera = view.camera()?;
+        Some(json!({
+            "camera": camera.to_bits(),
+            "name": names(world, camera),
+            "own": view.is_own(),
+            "blending": view.blending(),
+            "position": view.pose().map(|pose| pose.translation.to_array()),
+            "rotation": view.pose().map(|pose| pose.rotation.to_array()),
+            "fov_degrees": view.pose().map(|pose| pose.fov.to_degrees()),
+        }))
+    });
+    Ok(json!({ "cameras": list, "view": view }))
+}
+
+fn camera_view(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: CameraViewParams = optional(params)?;
+    if !world.get_resource::<oxide_remote::editor::EditorState>().is_none_or(|state| state.playing) {
+        return Err(invalid_params("only available while playing"));
+    }
+    let to = match (params.camera, params.name) {
+        (Some(bits), _) => ViewChoice::Camera(
+            Entity::try_from_bits(bits)
+                .filter(|entity| world.get::<Camera3d>(*entity).is_some())
+                .ok_or_else(|| invalid_params(format!("entity {bits} is not a camera")))?,
+        ),
+        (None, Some(name)) => {
+            let found = world.query_filtered::<(Entity, &Name), With<Camera3d>>().iter(world).find(|(_, found)| found.as_str() == name).map(|(entity, _)| entity);
+            ViewChoice::Camera(found.ok_or_else(|| invalid_params(format!("the level has no camera named \"{name}\"")))?)
+        }
+        (None, None) => ViewChoice::Own,
+    };
+    let curve = match &params.curve {
+        Some(text) => Some(oxide_spline::EaseCurve::parse(text).ok_or_else(|| invalid_params(format!("\"{text}\" is not a curve: a preset or `x1, y1, x2, y2`")))?),
+        None => None,
+    };
+    world.write_message(ViewCommand { to, seconds: params.seconds, curve });
+    Ok(json!({ "queued": true }))
+}
+
+fn camera_rail_state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let mut rails = world.query::<(Entity, Option<&Name>, &CameraRail, &RailPlayer, &GlobalTransform)>();
+    let rails = rails
+        .iter(world)
+        .map(|(entity, name, rail, player, place)| CameraRailState {
+            entity: entity.to_bits(),
+            name: name.map(|name| name.as_str().to_owned()),
+            playing: player.is_playing(),
+            time: player.time(),
+            seconds: player.run(rail).seconds,
+            distance: player.distance(rail),
+            length: player.length(),
+            position: place.translation().to_array(),
+            rotation: place.rotation().to_array(),
+        })
+        .collect();
+    serde_json::to_value(CameraRailStates { rails }).map_err(|err| internal_error(err.to_string()))
+}
+
+fn camera_rail_control(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: CameraRailParams = parse_params(params)?;
+    let action = match params.action {
+        CameraRailAction::Play => RailAction::Play,
+        CameraRailAction::Pause => RailAction::Pause,
+        CameraRailAction::Stop => RailAction::Stop,
+        CameraRailAction::Seek => RailAction::Seek(params.seconds.ok_or_else(|| invalid_params("`seek` wants `seconds`"))?),
+    };
+    let wanted = |entity: Entity, name: Option<&Name>| match (params.entity, &params.name) {
+        (Some(bits), _) => entity.to_bits() == bits,
+        (None, Some(wanted)) => name.is_some_and(|name| name.as_str() == wanted),
+        (None, None) => true,
+    };
+    let rails: Vec<(Entity, bool)> = world
+        .query::<(Entity, Option<&Name>, &RailPlayer)>()
+        .iter(world)
+        .filter(|(entity, name, _)| wanted(*entity, *name))
+        .map(|(entity, _, player)| (entity, player.length().is_some()))
+        .collect();
+    if rails.is_empty() {
+        return Err(invalid_params("no such Camera Rail in the level"));
+    }
+    if rails.iter().all(|(_, track)| !track) {
+        return Err(invalid_params("the Camera Rail has no spline to follow"));
+    }
+    for (rail, _) in &rails {
+        world.write_message(CameraRailCommand::new(*rail, action));
+    }
+    Ok(json!({ "queued": true, "rails": rails.len() }))
 }
 
 /// Applies `action` to the Cameraman `camera` (bits) or to all of them.
