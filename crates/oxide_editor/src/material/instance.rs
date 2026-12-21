@@ -127,7 +127,7 @@ impl InstanceEditor {
             cx.notify();
         })
         .detach();
-        // As in the Material Editor: the game draws this version and not the
+        // As in the Materia Editor: the game draws this version and not the
         // file, so every edit reaches it, also with the document out of view.
         cx.observe(&Session::global(cx), |this, session, cx| {
             if session.read(cx).client().is_none() {

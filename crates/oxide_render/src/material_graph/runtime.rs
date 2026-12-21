@@ -719,7 +719,7 @@ fn build_graph_materials(
             Resolved::Ready(material) => {
                 // A new shader takes seconds to compile, and Bevy does not draw
                 // a mesh until it is: meanwhile the mesh keeps the old one
-                // (edits in the material editor stay visible) and a hidden
+                // (edits in the Materia Editor stay visible) and a hidden
                 // twin with the new material makes Bevy compile it.
                 let since = warm.as_ref().filter(|w| w.material == material).map_or_else(std::time::Instant::now, |w| w.since);
                 let shader_of = |handle: &Handle<GraphMaterialAsset>| materials.get(handle).and_then(|m| m.extension.shader.clone());

@@ -1,4 +1,4 @@
-//! The edit fields of the material editor: numbers (draggable as in the
+//! The edit fields of the Materia Editor: numbers (draggable as in the
 //! Details panel: click and drag, Shift fine, Ctrl coarse; a click without
 //! dragging opens the text box), text, and the values of the graphs
 //! (`Value`: scalars, vectors, colours, bool, texture).
