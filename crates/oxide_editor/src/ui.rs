@@ -58,6 +58,9 @@ pub fn tool_button(
         .on_click(on_click)
 }
 
+/// The violet of the Materia Editor, the colour of its logo.
+pub const MATERIA_VIOLET: u32 = 0x9d6bff;
+
 /// The ice blue of Facet (virtual geometry) when it is on.
 pub const FACET_ICE: u32 = 0xa8e6ff;
 

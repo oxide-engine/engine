@@ -1000,6 +1000,10 @@ struct DocumentIcon(AnyElement, u32);
 
 fn document_icon(kind: &DocumentKind) -> DocumentIcon {
     match kind {
+        // Materials and material functions open in the Materia Editor: its logo.
+        DocumentKind::Asset(_, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialFunction) => {
+            DocumentIcon(crate::icons::icon("materia", ui::MATERIA_VIOLET, 14.).into_any_element(), ui::MATERIA_VIOLET)
+        }
         DocumentKind::Asset(_, asset) => {
             DocumentIcon(crate::panels::content_browser::kind_icon_small(*asset), crate::panels::content_browser::kind_color(*asset))
         }
