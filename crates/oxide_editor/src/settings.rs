@@ -340,7 +340,15 @@ fn apply(settings: &Settings, cx: &mut App) {
     theme.font_family = settings.ui_font.family().into();
     theme.mono_font_family = MONO_FONT.into();
     theme.font_size = px(settings.font_size);
+    // Menus and popups a step above the panels, not black: they read as
+    // floating over the editor (as Unreal's).
+    let surface: gpui::Hsla = gpui::rgb(MENU_BACKGROUND).into();
+    theme.popover = surface;
+    theme.tokens.popover = surface.into();
 }
+
+/// The background of menus, popups and tooltips.
+const MENU_BACKGROUND: u32 = 0x2f2f33;
 
 /// Puts the project at the top of the recents.
 pub fn remember_project(root: &std::path::Path, name: &str, cx: &mut App) {

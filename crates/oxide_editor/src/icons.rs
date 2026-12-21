@@ -171,6 +171,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("drop-not-allowed", include_bytes!("../assets/icons/drop-not-allowed.svg")),
     ("tree-lines", include_bytes!("../assets/icons/tree-lines.svg")),
     ("sticky-parents", include_bytes!("../assets/icons/sticky-parents.svg")),
+    ("more-vertical", include_bytes!("../assets/icons/more-vertical.svg")),
     ("bell", include_bytes!("../assets/icons/bell.svg")),
     ("create", include_bytes!("../assets/icons/create.svg")),
     ("duplicate", include_bytes!("../assets/icons/duplicate.svg")),

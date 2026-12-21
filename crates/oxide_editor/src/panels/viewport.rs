@@ -101,7 +101,7 @@ impl ViewportPanel {
                 Button::new("view-speed-button")
                     .icon(crate::icons::component("camera-speed"))
                     .when(density < Density::Overflow, |this| this.label(speed_text(speed)))
-                    .xsmall(),
+                    .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm(),
             )
             .open(self.speed_open)
             .on_open_change(move |open, _, cx| {
@@ -127,14 +127,13 @@ impl ViewportPanel {
         ui::with_tooltip("view-speed-tip", popover, tr("Camera speed (right mouse button + wheel)"))
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let session = Session::global(cx);
         let density = self.density.get();
         let state = session.read(cx);
         let paused = state.paused;
         let playing = state.playing;
         let ejected = state.ejected;
-        let connected = state.state.is_connected();
         let mode = state.gizmo_mode;
         let snap = state.snap;
         let snap_steps = state.snap_steps;
@@ -142,124 +141,91 @@ impl ViewportPanel {
         let game_view = state.shows(crate::session::ShowItem::GameView);
         let view_modes = state.view_modes.clone();
         let overview_final = crate::cvars::overview_final(state);
-        let stats = state.stats.filter(|_| connected).map(|stats| {
-            let fps = stats.fps.map(|fps| format!("{fps:.0} FPS")).unwrap_or_else(|| "– FPS".to_owned());
-            let frame = stats.frame_time.map(|ms| format!("{ms:.1} ms")).unwrap_or_default();
-            let draws = stats.draw_calls.map(|calls| format!(" · {calls} draws")).unwrap_or_default();
-            format!("{fps} · {frame} · {} ent{draws}", stats.entities)
-        });
 
         // Gizmo: only the icon with the coloured axes; name and current shortcut
         // (even if customised) in the tooltip.
         let mode_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: GizmoMode| {
             let session = session.clone();
             let tip = crate::actions::tip(&tr(label), command, cx);
-            ui::icon_button(id, icon, None, mode == button_mode, move |_, _, cx| {
+            ui::bar_button(id, icon, None, mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_gizmo_mode(button_mode, cx));
             })
             .tooltip(ui::tooltip(tip))
         };
-        let view_button = |id: &'static str, icon: &'static str, label: &'static str, button_mode: ViewMode| {
+        let view_button = |id: &'static str, icon: &'static str, label: &'static str, command: &'static str, button_mode: ViewMode| {
             let session = session.clone();
-            ui::icon_button(id, icon, (density == Density::Full).then(|| tr(label)), view_mode == button_mode, move |_, _, cx| {
+            ui::bar_button(id, icon, None, view_mode == button_mode, move |_, _, cx| {
                 session.update(cx, |session, cx| session.set_view_mode(button_mode, cx));
             })
-            .tooltip(ui::tooltip(tr(label)))
+            .tooltip(ui::tooltip(crate::actions::tip(&tr(label), command, cx)))
         };
+        // The commands of the viewport, in the bar above the tabs (after Play),
+        // in groups divided by a thin line.
+        let group = || div().flex().flex_none().items_center().gap_0p5();
+        let _ = (paused, ejected);
         div()
+            .id("viewport-toolbar")
             .flex()
-            .flex_none()
+            .flex_1()
+            .min_w(px(0.))
             .overflow_hidden()
-            .whitespace_nowrap()
             .items_center()
             .gap_1()
-            .px_2()
-            .py_1()
-            .bg(rgb(if playing { 0x2a3a24 } else { ui::HEADER_BG }))
-            .border_b_1()
-            .border_color(rgb(ui::BORDER))
-            // Play / Pause / Stop, like Unreal's bar.
-            .child({
-                let session = session.clone();
-                let (icon, label) = match (playing, paused) {
-                    (false, _) => ("play", tr("Play")),
-                    (true, true) => ("play", tr("Resume")),
-                    (true, false) => ("pause", tr("Pause")),
-                };
-                ui::icon_button("play", icon, Some(label.clone()), playing && !paused, move |_, _, cx| {
-                    session.update(cx, |session, cx| {
-                        if playing {
-                            session.set_paused(!paused, cx);
-                        } else {
-                            session.play(cx);
-                        }
-                    });
-                })
-                .tooltip(ui::tooltip(crate::actions::tip(&label, "play.toggle", cx)))
-                .when(!connected, |this| this.opacity(0.4))
+            .whitespace_nowrap()
+            .child(
+                group()
+                    .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
+                    .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
+                    .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale)),
+            )
+            .when(density < Density::Overflow, |this| {
+                this.child(ui::bar_separator()).child(group().children(SnapKind::ALL.map(|kind| snap_control(session.clone(), kind, snap, snap_steps, density))))
             })
-            .when(playing, |this| {
-                let session = session.clone();
-                this.child(ui::icon_button("stop", "stop", Some(tr("Stop")), false, move |_, _, cx| {
-                    session.update(cx, |session, cx| session.stop(cx));
-                }).tooltip(ui::tooltip(crate::actions::tip(&tr("Stop"), "play.stop", cx))))
-            })
-            .when(playing, |this| {
-                let session = session.clone();
-                let (icon, label, tip) = if ejected {
-                    ("possess", "Possess", "Go back to the game's camera and controls")
-                } else {
-                    ("eject", "Eject", "Leave the game's camera and fly around while it keeps running")
-                };
-                this.child(
-                    ui::icon_button("eject", icon, (density < Density::Tight).then(|| tr(label)), ejected, move |_, _, cx| {
-                        session.update(cx, |session, cx| session.toggle_eject(cx));
+            .child(ui::bar_separator())
+            .child(
+                group()
+                    .when(density < Density::Overflow, |this| {
+                        this.child(view_button("view-lit", "lit", "Lit", "viewport.lit", ViewMode::Lit))
+                            .child(view_button("view-unlit", "unlit", "Unlit", "viewport.unlit", ViewMode::Unlit))
+                            .child(view_button("view-wireframe", "wireframe", "Wireframe", "viewport.wireframe", ViewMode::Wireframe))
                     })
-                    .tooltip(ui::tooltip(crate::actions::tip(&tr(tip), "play.eject", cx))),
-                )
-            })
-            .child(div().w(px(8.)))
-            .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
-            .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
-            .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
-            .when(density < Density::Overflow, |this| this
-            .child(div().w(px(8.)))
-            .children(SnapKind::ALL.map(|kind| snap_control(session.clone(), kind, snap, snap_steps, density)))
-            .child(div().w(px(8.)))
-            .child(view_button("view-lit", "lit", "Lit", ViewMode::Lit))
-            .child(view_button("view-unlit", "unlit", "Unlit", ViewMode::Unlit))
-            .child(view_button("view-wireframe", "wireframe", "Wireframe", ViewMode::Wireframe)))
-            .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
-            // Only with the Patina Overview: the final image in the middle, or only the tiles.
-            .when(view_mode == ViewMode::Visualize(oxide_protocol::visualization::Visualization::PatinaOverview), |this| {
-                let tip = crate::actions::tip(&tr("Show the final image in the middle of the Overview"), "viewport.overview_final", cx);
-                this.child(
-                    ui::icon_button("overview-final", "overview-final", (density == Density::Full).then(|| tr("Final")), overview_final, |_, _, cx| {
-                        crate::cvars::toggle_overview_final(cx)
+                    // The other ways to look at the level (buffers, Patina, complexity…).
+                    .child(visualize_menu(session.clone(), view_mode, &view_modes, density))
+                    // Only with the Patina Overview: the final image in the middle, or only the tiles.
+                    .when(view_mode == ViewMode::Visualize(oxide_protocol::visualization::Visualization::PatinaOverview), |this| {
+                        let tip = crate::actions::tip(&tr("Show the final image in the middle of the Overview"), "viewport.overview_final", cx);
+                        this.child(
+                            ui::bar_button("overview-final", "overview-final", None, overview_final, |_, _, cx| crate::cvars::toggle_overview_final(cx))
+                                .tooltip(ui::tooltip(tip)),
+                        )
+                    }),
+            )
+            .child(ui::bar_separator())
+            .child(
+                group()
+                    // Game View (G): the scene without actor icons and grid, as in Unreal.
+                    .when(!playing, |this| {
+                        let session = session.clone();
+                        let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid, selection outline and radii"), "viewport.game_view", cx);
+                        this.child(
+                            ui::bar_button("game-view", "game-view", None, game_view, move |_, _, cx| {
+                                session.update(cx, |session, cx| session.toggle_game_view(cx));
+                            })
+                            .tooltip(ui::tooltip(tip)),
+                        )
                     })
-                    .tooltip(ui::tooltip(tip)),
-                )
-            })
-            // Game View (G): the scene without actor icons and grid, as in Unreal.
-            .when(!playing, |this| {
-                let session = session.clone();
-                let on = game_view;
-                let tip = crate::actions::tip(&tr("Game View: hide actor icons, grid, selection outline and radii"), "viewport.game_view", cx);
-                this.child(
-                    ui::icon_button("game-view", "game-view", (density == Density::Full).then(|| tr("Game View")), on, move |_, _, cx| {
-                        session.update(cx, |session, cx| session.toggle_game_view(cx));
-                    })
-                    .tooltip(ui::tooltip(tip)),
-                )
-            })
-            .child(show_menu(session.clone(), density))
-            .child(weather_menu(density, cx))
-            .child(stats_menu(session.clone(), density))
-            .child(self.speed_control(density, cx))
-            .child(quality_menu(session.clone(), cx))
-            .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone())))
+                    .child(show_menu(session.clone(), density))
+                    .child(weather_menu(density, cx))
+                    .child(stats_menu(session.clone(), density)),
+            )
+            .child(ui::bar_separator())
+            .child(
+                group()
+                    .child(self.speed_control(density, cx))
+                    .child(quality_menu(session.clone(), cx))
+                    .when(density == Density::Overflow, |this| this.child(overflow_menu(session.clone()))),
+            )
             .child(div().flex_1())
-            .children(stats.filter(|_| density < if playing { Density::Icons } else { Density::Tight }).map(|stats| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(stats)))
             // Preview Weather says so until it is turned off.
             .children(weather_preview(cx).filter(|_| density < Density::Overflow).map(|preset| {
                 let name = preset_name(&preset, cx);
@@ -269,29 +235,115 @@ impl ViewportPanel {
                     .items_center()
                     .gap_1()
                     .px_2()
-                    .rounded(px(3.))
+                    .py_1()
+                    .rounded(px(5.))
                     .bg(rgb(oxide_protocol::icon_colors::SKY))
-                    .text_xs()
+                    .text_sm()
                     .text_color(rgb(0x111111))
                     .cursor_pointer()
                     .child(crate::i18n::trf("Previewing {name}", &[("name", &name)]))
                     .tooltip(ui::tooltip(crate::actions::tip(&tr("Preview Weather is on: the level keeps its own weather. Click to turn it off"), "viewport.preview_weather_off", cx)))
                     .on_click(|_, _, cx| send_weather_preview(None, cx))
             }))
-            // The coloured border already says it: the badge only if there is room.
-            .when(playing && density == Density::Full, |this| {
-                this.child(
-                    div()
-                        .px_2()
-                        .rounded(px(3.))
-                        .bg(rgb(if ejected { EJECTED_COLOR } else { PLAYING_COLOR }))
-                        .text_xs()
-                        .text_color(rgb(0x111111))
-                        .child(if ejected { tr("EJECTED") } else { tr("PLAYING") }),
-                )
-            })
-            .when(density < Density::Overflow && !playing, |this| this.child(compile_button(session.clone(), density, cx)))
     }
+}
+
+/// The bar above the tabs of the level (as Unreal's main toolbar): Play or
+/// Pause, during Play Stop and Eject, as icons; then the commands of the viewport.
+pub fn play_toolbar(cx: &mut gpui::App) -> gpui::AnyElement {
+    let session = Session::global(cx);
+    let state = session.read(cx);
+    let (playing, paused, ejected, connected) = (state.playing, state.paused, state.ejected, state.state.is_connected());
+    let state_stats = state.stats.filter(|_| connected);
+    let (icon, label) = match (playing, paused) {
+        (false, _) => ("play", tr("Play")),
+        (true, true) => ("play", tr("Resume")),
+        (true, false) => ("pause", tr("Pause")),
+    };
+    let toggle = session.clone();
+    let stop = session.clone();
+    let eject = session.clone();
+    let (eject_icon, eject_tip) = if ejected {
+        ("possess", "Possess: go back to the game's camera and controls")
+    } else {
+        ("eject", "Eject: leave the game's camera and fly around while it keeps running")
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py(px(ui::BAR_PADDING_Y))
+        .bg(rgb(if playing { 0x2a3a24 } else { ui::HEADER_BG }))
+        .border_b_1()
+        .border_color(rgb(ui::BORDER))
+        // Play stands out: green, with its name in bold (as Unreal's).
+        .child(
+            div()
+                .id("play")
+                .tooltip_show_delay(ui::TOOLTIP_DELAY)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .h(px(ui::BAR_HEIGHT))
+                .px(px(12.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(rgb(PLAY_BORDER))
+                .bg(rgb(PLAY_BG))
+                .hover(|style| style.bg(rgb(PLAY_HOVER)))
+                .cursor_pointer()
+                .text_base()
+                .font_weight(gpui::FontWeight::BOLD)
+                .text_color(rgb(0xffffff))
+                .child(crate::icons::icon(icon, PLAY_ICON, ui::BAR_ICON))
+                .child(label.clone())
+                .on_click(move |_, _, cx| {
+                    toggle.update(cx, |session, cx| if playing { session.set_paused(!paused, cx) } else { session.play(cx) });
+                })
+                .tooltip(ui::tooltip(crate::actions::tip(&label, "play.toggle", cx)))
+                .when(!connected, |this| this.opacity(0.4)),
+        )
+        .when(playing, |this| {
+            this.child(
+                ui::bar_button("stop", "stop", None, false, move |_, _, cx| stop.update(cx, |session, cx| session.stop(cx)))
+                    .tooltip(ui::tooltip(crate::actions::tip(&tr("Stop"), "play.stop", cx))),
+            )
+            .child(
+                ui::bar_button("eject", eject_icon, None, ejected, move |_, _, cx| eject.update(cx, |session, cx| session.toggle_eject(cx)))
+                    .tooltip(ui::tooltip(crate::actions::tip(&tr(eject_tip), "play.eject", cx))),
+            )
+        })
+        .when(!playing, |this| this.child(compile_button(session.clone(), cx)))
+        .child(ui::bar_divider())
+        .children(viewport_bar(cx))
+        // At the far right, one above the other: frames per second and the time
+        // of a frame, coloured by how good they are (the entities are counted in
+        // the Outliner). A fixed width: the bar stays still as they change.
+        .children(state_stats.map(|stats| {
+            let fps = stats.fps.map(|fps| (format!("{fps:.0} FPS"), frame_color(1000. / fps.max(0.001)))).unwrap_or_else(|| ("– FPS".to_owned(), ui::TEXT_DIM));
+            let frame = stats.frame_time.map(|ms| (format!("{ms:.1} ms"), frame_color(ms)));
+            div()
+                .flex()
+                .flex_none()
+                .flex_col()
+                .items_end()
+                .w(px(STATS_WIDTH))
+                .ml_2()
+                .text_xs()
+                .line_height(px(14.))
+                .child(div().text_color(rgb(fps.1)).child(fps.0))
+                .children(frame.map(|(text, color)| div().text_color(rgb(color)).child(text)))
+        }))
+        .into_any_element()
+}
+
+/// The commands of the viewport, for the bar above the tabs.
+fn viewport_bar(cx: &mut gpui::App) -> Option<gpui::AnyElement> {
+    let viewport = cx.try_global::<super::Panels>()?.viewport.clone();
+    Some(viewport.update(cx, |panel, cx| panel.toolbar(cx).into_any_element()))
 }
 
 /// The preset of the editor's Preview Weather (`None` = off).
@@ -333,16 +385,17 @@ fn preset_name(path: &str, cx: &gpui::App) -> String {
 /// level (the engine's presets, then the project's).
 fn weather_menu(density: Density, cx: &gpui::App) -> impl IntoElement {
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
     use gpui_component::{Selectable, Sizable};
 
     let current = weather_preview(cx);
     let button = Button::new("view-weather")
         .icon(crate::icons::component("preview-weather"))
         .label(menu_label("Weather ▾", density))
-        .xsmall()
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm()
         .selected(current.is_some())
-        .dropdown_menu(move |mut menu, _, cx| {
+        .bar_menu(move |mut menu, _, cx| {
             let content = crate::project::ProjectState::global(cx).read(cx).current.as_ref().map(|open| open.content_dir());
             let rows = crate::control_weather::list_presets(content.as_deref());
             let current = weather_preview(cx);
@@ -369,28 +422,44 @@ fn weather_menu(density: Density, cx: &gpui::App) -> impl IntoElement {
 }
 
 /// "Compile": the icon tells whether the code is up to date, changed or has errors.
-fn compile_button(session: gpui::Entity<Session>, density: Density, cx: &gpui::App) -> impl IntoElement {
+fn compile_button(session: gpui::Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     use crate::session::Code;
-    let (icon, color, tip) = match session.read(cx).level().code {
-        Code::UpToDate => ("compile", 0xc8c8c8, tr("Compile: the code is up to date")),
-        Code::Changed => ("compile-stale", ui::WARN, tr("Compile: the code has changed")),
-        Code::Compiling(_) => ("compile-stale", ui::TEXT_DIM, tr("Compiling…")),
-        Code::Failed(_) => ("compile-error", ui::ERROR, tr("Compile: the last one failed")),
+    // As Play, in Oxide's orange: brighter when the code has changed, red when
+    // the last compile failed.
+    let (background, border, label, tip) = match session.read(cx).level().code {
+        Code::UpToDate => (COMPILE_BG, COMPILE_BORDER, tr("Compile"), tr("Compile: the code is up to date")),
+        Code::Changed => (COMPILE_CHANGED_BG, COMPILE_CHANGED_BORDER, tr("Compile"), tr("Compile: the code has changed")),
+        Code::Compiling(_) => (COMPILE_BG, COMPILE_BORDER, tr("Compiling…"), tr("Compiling…")),
+        Code::Failed(_) => (COMPILE_FAILED_BG, COMPILE_FAILED_BORDER, tr("Compile"), tr("Compile: the last one failed")),
     };
     let busy = session.read(cx).is_building();
     let tip = crate::actions::tip(&tip, "game.restart", cx);
-    ui::tool_button("compile", "", false, move |_, _, cx| {
-        if !busy {
-            session.update(cx, |session, cx| session.compile(cx));
-        }
-    })
-    .flex()
-    .items_center()
-    .gap_1()
-    .child(crate::icons::icon(icon, color, 14.))
-    .children((density == Density::Full).then(|| tr("Compile")))
-    .when(busy, |this| this.opacity(0.5))
-    .tooltip(ui::tooltip(tip))
+    div()
+        .id("compile")
+        .tooltip_show_delay(ui::TOOLTIP_DELAY)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(BAR_HEIGHT))
+        .px(px(12.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(background))
+        .when(!busy, |this| this.cursor_pointer().hover(|style| style.border_color(rgb(0xffffff))))
+        .text_base()
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(0xffffff))
+        .child(crate::icons::icon("compile", 0xffffff, BAR_ICON))
+        .child(label)
+        .on_click(move |_, _, cx| {
+            if !busy {
+                session.update(cx, |session, cx| session.compile(cx));
+            }
+        })
+        .when(busy, |this| this.opacity(0.6))
+        .tooltip(ui::tooltip(tip))
 }
 
 /// A thin notice above the viewport, with its buttons.
@@ -565,12 +634,12 @@ impl Render for ViewportPanel {
 
         div()
             .track_focus(&self.focus)
+            .key_context("Viewport")
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(ui::DARK_BG))
             .text_color(rgb(ui::TEXT))
-            .child(self.toolbar(cx))
             .children(session.read(cx).notice().cloned().map(|notice| notice_bar(session.clone(), &notice)))
             .child(
                 div()
@@ -719,13 +788,14 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
     use crate::session::ShowItem;
     use gpui_component::Sizable;
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
 
     let button = Button::new("view-show")
         .icon(crate::icons::component("show"))
         .label(menu_label("Show ▾", density))
-        .xsmall()
-        .dropdown_menu(move |menu, _, cx| {
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm()
+        .bar_menu(move |menu, _, cx| {
             // Each entry has its icon on the left and the check on the right.
             let mut menu = menu.check_side(gpui_component::Side::Right);
             for item in ShowItem::ALL {
@@ -754,7 +824,8 @@ fn speed_text(speed: f32) -> String {
 /// reduced resolution the button is yellow: the grainy image is a choice.
 fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::{PopupMenu, PopupMenuItem};
     use gpui_component::Sizable;
 
     const ANTI_ALIASING: [(&str, ViewAntiAliasing); 5] = [
@@ -796,8 +867,8 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
                 .border_1()
                 .border_color(rgb(REDUCED_COLOR))
         })
-        .xsmall()
-        .dropdown_menu(move |mut menu, window, cx| {
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm()
+        .bar_menu(move |mut menu, window, cx| {
             let current = crate::settings::Settings::global(cx).view_quality;
             {
                 let session = session.clone();
@@ -841,7 +912,8 @@ fn snap_label(kind: SnapKind) -> &'static str {
 /// opens the menu with every step (picking one turns the snap on).
 fn snap_control(session: gpui::Entity<Session>, kind: SnapKind, snap: Snap, steps: [f32; 3], density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
     use gpui_component::{Selectable, Sizable};
 
     let (id, icon, menu_id, tip_id, hint) = match kind {
@@ -852,13 +924,13 @@ fn snap_control(session: gpui::Entity<Session>, kind: SnapKind, snap: Snap, step
     let value = kind.get(&snap);
     let step = value.unwrap_or(steps[kind as usize]);
     let toggle_session = session.clone();
-    let toggle = ui::icon_button(id, icon, None, value.is_some(), move |_, _, cx| {
+    let toggle = ui::bar_button(id, icon, None, value.is_some(), move |_, _, cx| {
         toggle_session.update(cx, |session, cx| session.toggle_snap(kind, cx))
     })
     .tooltip(ui::tooltip(tr(hint)));
     // With little room only the arrow is left: the step is in the menu.
     let label: SharedString = if density < Density::Tight { format!("{} ▾", kind.format(step)).into() } else { "▾".into() };
-    let menu = Button::new(menu_id).label(label).xsmall().selected(value.is_some()).dropdown_menu(move |mut menu, _, cx| {
+    let menu = Button::new(menu_id).label(label).with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm().selected(value.is_some()).bar_menu(move |mut menu, _, cx| {
         let current = session.read(cx).snap;
         let on = kind.get(&current).is_some();
         let chosen = session.read(cx).snap_step(kind);
@@ -890,9 +962,10 @@ fn snap_control(session: gpui::Entity<Session>, kind: SnapKind, snap: Snap, step
 fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
     use gpui_component::Sizable;
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
 
-    let button = Button::new("view-more").label("⋯").xsmall().dropdown_menu(move |mut menu, _, cx| {
+    let button = Button::new("view-more").label("⋯").with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm().bar_menu(move |mut menu, _, cx| {
         for kind in SnapKind::ALL {
             let on = kind.get(&session.read(cx).snap).is_some();
             let session = session.clone();
@@ -911,15 +984,16 @@ fn overflow_menu(session: gpui::Entity<Session>) -> impl IntoElement {
 /// Unreal's `stat unit`, `stat unitgraph` and `stat gpu`; the detail is in the Profiler panel.
 fn stats_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoElement {
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
     use gpui_component::Sizable;
     use oxide_protocol::profiler::OverlayMode;
 
     let button = Button::new("view-stats")
         .icon(crate::icons::component("profiler"))
         .label(menu_label("Stats ▾", density))
-        .xsmall()
-        .dropdown_menu(move |mut menu, window, cx| {
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm()
+        .bar_menu(move |mut menu, window, cx| {
             let current = session.read(cx).stats_overlay;
             for (label, mode) in [("Off", OverlayMode::Off), ("Unit (frame, game, render, GPU)", OverlayMode::Unit), ("Unit Graph (the same over time)", OverlayMode::UnitGraph), ("GPU passes", OverlayMode::Gpu)] {
                 let session = session.clone();
@@ -972,40 +1046,39 @@ fn visualize_menu(
     density: Density,
 ) -> impl IntoElement {
     use gpui_component::button::Button;
-    use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+    use crate::bar_menu::BarMenu as _;
+    use gpui_component::menu::PopupMenuItem;
     use gpui_component::{Selectable, Sizable};
 
+    // Lit, Unlit and Wireframe have their buttons: this menu holds the other
+    // views, and names the one in use.
+    let _ = density;
     let label = match view_mode {
-        ViewMode::Visualize(id) => modes
-            .iter()
-            .find(|info| info.id == id)
-            .map(|info| SharedString::from(format!("{} ▾", info.label)))
-            .unwrap_or_else(|| tr("Visualize ▾")),
-        _ => menu_label("Visualize ▾", density),
+        ViewMode::Visualize(id) => modes.iter().find(|info| info.id == id).map(|info| SharedString::from(info.label.clone())),
+        _ => None,
     };
     let tree = std::rc::Rc::new(VisualizeNode::build(modes));
-    Button::new("view-visualize")
-        .icon(crate::icons::component("layers"))
-        .label(label)
-        .xsmall()
+    let button = Button::new("view-visualize")
+        .icon(crate::icons::component("more-vertical"))
+        .when_some(label, |button, label| button.label(label))
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75))).h(px(BAR_HEIGHT)).text_sm()
         .selected(matches!(view_mode, ViewMode::Visualize(_)))
-        .dropdown_menu(move |mut menu, window, cx| {
+        .bar_menu(move |mut menu, window, cx| {
             let current = session.read(cx).view_mode;
-            for (label, icon, mode) in [("Lit", "lit", ViewMode::Lit), ("Unlit", "unlit", ViewMode::Unlit), ("Wireframe", "wireframe", ViewMode::Wireframe)] {
+            // Back to the plain view, from a visualization.
+            if matches!(current, ViewMode::Visualize(_)) {
                 let session = session.clone();
-                menu = menu.item(
-                    // The active entry shows the check mark instead of the icon.
-                    PopupMenuItem::new(tr(label))
-                        .when(current != mode, |item| item.icon(crate::icons::component(icon)))
-                        .checked(current == mode)
-                        .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(mode, cx))),
-                );
-            }
-            if !tree.children.is_empty() || !tree.items.is_empty() {
-                menu = menu.separator();
+                menu = menu
+                    .item(
+                        PopupMenuItem::new(tr("Lit"))
+                            .icon(crate::icons::component("lit"))
+                            .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_mode(ViewMode::Lit, cx))),
+                    )
+                    .separator();
             }
             tree.fill(menu, session.clone(), current, window, cx)
-        })
+        });
+    ui::with_tooltip("view-visualize-tip", button, tr("More views: lighting and material buffers, Patina, Facet, shader complexity"))
 }
 
 /// A level of the Visualize menu: the direct entries and the submenus, in
@@ -1097,5 +1170,37 @@ impl VisualizeNode {
             items: self.items.clone(),
             children: self.children.iter().map(|(name, child)| (name.clone(), child.shallow_clone())).collect(),
         }
+    }
+}
+
+/// The icons of the toolbar's menus, in pixels (the same as its buttons, `ui::BAR_ICON`).
+const BAR_ICON: f32 = ui::BAR_ICON;
+/// The Play button: a green that stands out on the bar.
+const PLAY_BG: u32 = 0x2c6e34;
+const PLAY_HOVER: u32 = 0x358541;
+const PLAY_BORDER: u32 = 0x4a9a52;
+const PLAY_ICON: u32 = 0x9ff59f;
+/// The Compile button, in Oxide's orange (#DB4316): deeper while the code is
+/// up to date, the brand orange when it has changed, red when it failed.
+const COMPILE_BG: u32 = 0x8a3412;
+const COMPILE_BORDER: u32 = 0xb4471f;
+const COMPILE_CHANGED_BG: u32 = 0xdb4316;
+const COMPILE_CHANGED_BORDER: u32 = 0xff7a45;
+const COMPILE_FAILED_BG: u32 = 0xa82424;
+const COMPILE_FAILED_BORDER: u32 = 0xe05a4a;
+/// The width of the frame rate and frame time, one above the other: fixed, so
+/// the bar does not move as they change.
+const STATS_WIDTH: f32 = 64.;
+/// The height of the toolbar's buttons and menus.
+const BAR_HEIGHT: f32 = ui::BAR_HEIGHT;
+
+/// The colour of a frame time: green within 60 FPS, yellow within 30, red beyond.
+fn frame_color(ms: f64) -> u32 {
+    if ms <= 1000. / 59. {
+        0x6fcf6f
+    } else if ms <= 1000. / 29. {
+        0xe8c44a
+    } else {
+        0xe8604a
     }
 }

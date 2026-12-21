@@ -37,14 +37,22 @@ pub fn axis_color(index: usize) -> Rgba {
 }
 
 /// Flat button for toolbars.
+/// How long the pointer rests on a button before its tooltip shows: shorter
+/// than GPUI's half second, so a bar of icons can be read by sweeping it.
+pub const TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(250);
+/// The widest a tooltip gets: longer texts wrap.
+const TOOLTIP_MAX_WIDTH: f32 = 320.;
+
 pub fn tool_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     active: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let label = label.into();
     div()
         .id(id)
+        .tooltip_show_delay(TOOLTIP_DELAY)
         .px_2()
         .py(px(2.))
         .rounded(px(3.))
@@ -54,9 +62,19 @@ pub fn tool_button(
         .border_color(rgb(if active { ACCENT } else { 0x3c3c3c }))
         .bg(rgb(if active { 0x1d3d5e } else { 0x2c2c2c }))
         .hover(|style| style.bg(rgb(0x3d3d3d)))
-        .child(label.into())
+        // No empty text: with a gap it would push an icon off centre.
+        .when(!label.is_empty(), |this| this.child(label))
         .on_click(on_click)
 }
+
+/// The line that divides the bar above the tabs, from top to bottom: Play and
+/// the state of the game on the left, the commands of the viewport on the right.
+pub fn bar_divider() -> Div {
+    div().flex_none().self_stretch().my(px(-BAR_PADDING_Y)).w(px(3.)).mx_2().bg(rgb(0xbdbdbd))
+}
+
+/// The padding above and below the bar above the tabs.
+pub const BAR_PADDING_Y: f32 = 3.;
 
 /// The violet of the Materia Editor, the colour of its logo.
 pub const MATERIA_VIOLET: u32 = 0x9d6bff;
@@ -360,8 +378,61 @@ pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) 
 /// An element (usually a gpui-component button, which has its own internal
 /// tooltip) with the editor tooltip, which stays above the viewport.
 pub fn with_tooltip(id: &'static str, element: impl IntoElement, text: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).child(element).tooltip(tooltip(text))
+    div().id(id).child(element).tooltip_show_delay(TOOLTIP_DELAY).tooltip(tooltip(text))
 }
+
+/// A vertical line between the groups of a toolbar.
+pub fn bar_separator() -> Div {
+    div().flex_none().w(px(3.)).h(px(26.)).mx_2().rounded(px(1.5)).bg(rgb(0x6e6e6e))
+}
+
+/// The icons of a big toolbar (the viewport's), in pixels.
+pub const BAR_ICON: f32 = 18.;
+/// The height of the buttons and menus of a big toolbar.
+pub const BAR_HEIGHT: f32 = 32.;
+
+/// A button of a big toolbar (the viewport's). With only an icon it is a
+/// square without a frame, like a text button: it lights up under the pointer
+/// and stays lit while its mode is on. With a label it is a framed button.
+pub fn bar_button(
+    id: impl Into<ElementId>,
+    icon: &str,
+    label: Option<SharedString>,
+    active: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let picture: gpui::AnyElement = if crate::icons::is_colored(icon) {
+        crate::icons::image(icon, BAR_ICON + 1.).into_any_element()
+    } else {
+        crate::icons::icon(icon, if active { 0xffffff } else { 0xd8d8d8 }, BAR_ICON).into_any_element()
+    };
+    let Some(label) = label else {
+        return div()
+            .id(id)
+            .tooltip_show_delay(TOOLTIP_DELAY)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(BAR_HEIGHT))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .when(active, |this| this.bg(rgb(0x1d3d5e)).border_1().border_color(rgb(ACCENT)))
+            .when(!active, |this| this.hover(|style| style.bg(rgb(0x3a3a3a))))
+            .child(picture)
+            .on_click(on_click);
+    };
+    tool_button(id, "", active, on_click)
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .h(px(BAR_HEIGHT))
+        .px(px(8.))
+        .text_base()
+        .child(picture)
+        .child(label)
+}
+
 
 /// A tooltip with any content, for `.tooltip(...)`.
 pub fn tooltip_element(
@@ -400,7 +471,8 @@ impl Render for EditorTooltip {
                 .border_color(border)
                 .shadow_md()
                 .rounded(radius)
-                .py_0p5()
+                .max_w(px(TOOLTIP_MAX_WIDTH))
+                .py_1()
                 .px_2()
                 .text_sm()
                 .child((self.content)(window, cx)),

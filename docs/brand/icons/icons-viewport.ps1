@@ -44,4 +44,16 @@ function Icon-drop-not-allowed {
     Unite @($r, $bar[0]) | Out-Null
 }
 
-$script:ViewportIcons = 'player-start', 'game-view', 'show-outline', 'show-audio-radii', 'drop-not-allowed'
+# More views: three dots one above the other, the menu of the other view modes.
+function Icon-more-vertical {
+    Shapes @((Circ 32 13 7), (Circ 32 32 7), (Circ 32 51 7)) | Out-Null
+}
+
+# Compile: a hammer, head and handle, at 45 degrees (the state is the colour
+# of its button, not a badge).
+function Icon-compile {
+    Shapes @((Strip 28 12 52 36 15)) | Out-Null
+    Shapes @((Strip 40 24 14 50 9)) | Out-Null
+}
+
+$script:ViewportIcons = 'compile', 'player-start', 'game-view', 'show-outline', 'show-audio-radii', 'drop-not-allowed', 'more-vertical'

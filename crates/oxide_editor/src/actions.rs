@@ -162,7 +162,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
-    command!("help.shortcuts", "Keyboard Shortcuts", "Help", Some("f1"), ShowShortcuts),
+    command!("help.shortcuts", "Keyboard Shortcuts", "Help", None, ShowShortcuts),
     command!("help.check_updates", "Check for Updates", "Help", None, CheckForUpdates),
     command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
     command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
@@ -218,9 +218,10 @@ pub const COMMANDS: &[CommandDef] = &[
     // As in Unreal: the scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
     command!("viewport.preview_weather_off", "Preview Weather: Back to the Level's Weather", "Viewport", Some("alt-shift-w"), PreviewWeatherOff),
-    command!("viewport.lit", "View Mode: Lit", "Viewport", Some("alt-4"), ViewLit),
-    command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("alt-3"), ViewUnlit),
-    command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("alt-2"), ViewWireframe),
+    // F1, F2, F3 in the viewport (F2 elsewhere renames).
+    command!("viewport.lit", "View Mode: Lit", "Viewport", Some("f1"), ViewLit),
+    command!("viewport.unlit", "View Mode: Unlit", "Viewport", Some("f2"), ViewUnlit),
+    command!("viewport.wireframe", "View Mode: Wireframe", "Viewport", Some("f3"), ViewWireframe),
     command!("viewport.shader_complexity", "View Mode: Shader Complexity", "Viewport", Some("alt-8"), ViewShaderComplexity),
     command!("viewport.overview_final", "Patina Overview: Show Final Image", "Viewport", None, ToggleOverviewFinal),
     command!("window.command_palette", "Command Palette", "Window", Some("ctrl-p"), CommandPalette),
@@ -281,7 +282,9 @@ pub fn for_viewport_keystroke(text: &str, playing: bool, cx: &App) -> Option<&'s
         // The graph materials commands share keys with others (Tab, F, C, P).
         // Fullscreen is the editor's, not the game's: it works during Play too.
         .filter(|command| command.category != "Material Graph" && (!playing || command.category == "Play" || command.id == "window.fullscreen"))
-        .find(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
+        .filter(|command| keystroke_for(command, cx).is_some_and(|key| matches(&key)))
+        // A key of the viewport wins over the same key elsewhere (F2: Unlit, not Rename).
+        .min_by_key(|command| command.category != "Viewport")
 }
 
 /// Runs a command as if it had been chosen from the menu.
@@ -328,6 +331,10 @@ pub fn apply_keybindings(cx: &mut App) {
 /// Function keys write nothing: F8 returns to the game from anywhere. F2
 /// stays out, it would rename something while a name is already being typed.
 fn binding_context(command_id: &str, key: &str) -> Option<&'static str> {
+    // The view modes on F1-F3 belong to the viewport: elsewhere F2 renames.
+    if matches!(command_id, "viewport.lit" | "viewport.unlit" | "viewport.wireframe") {
+        return Some("Viewport");
+    }
     if matches!(
         command_id,
         "edit.copy" | "edit.paste" | "edit.select_all" | "edit.undo" | "edit.redo" | "edit.delete" | "edit.duplicate"
