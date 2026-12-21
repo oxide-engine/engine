@@ -2348,8 +2348,10 @@ impl Default for ShadowOptions {
     }
 }
 
-/// Default of [`ShadowOptions::texel_error`].
-pub(crate) const DEFAULT_SHADOW_TEXEL_ERROR: f32 = 0.5;
+/// Default of [`ShadowOptions::texel_error`]. Shadows are filtered over a few
+/// texels: half a texel of error drew trees into the shadow maps at a detail no
+/// one can see, and in a wood that was the largest cost of the frame.
+pub(crate) const DEFAULT_SHADOW_TEXEL_ERROR: f32 = 1.5;
 
 /// LOD of a light view: as [`lod_camera`], with the scale divided by the
 /// error allowed in texels.

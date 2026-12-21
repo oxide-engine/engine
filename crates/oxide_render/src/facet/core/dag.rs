@@ -559,15 +559,29 @@ fn thin_islands(
     };
     free.sort_by_key(|&i| (morton(all[i].centre), i));
     let free_area: f32 = free.iter().map(|&i| all[i].area).sum();
-    // Of every pair the larger piece stays: it is the one seen from far away.
+    // Of every pair the first stays, whatever its size. Keeping the larger one
+    // looked right (it is the one seen from far away) and was wrong: on a twig the
+    // wood is larger than a needle, so level after level a pine lost its needles
+    // and kept its wood, and from a hundred metres it was brown.
     let mut keep = vec![false; count];
     for pair in free.chunks(2) {
-        let best = pair.iter().copied().max_by(|&a, &b| all[a].area.total_cmp(&all[b].area).then(b.cmp(&a))).expect("not empty");
-        keep[best] = true;
+        keep[pair[0]] = true;
     }
     let kept_area: f32 = free.iter().filter(|&&i| keep[i]).map(|&i| all[i].area).sum();
     let growth = (free_area / kept_area.max(1e-12)).sqrt().clamp(1.0, LOOSE_MAX_GROWTH);
 
+    // How far the pieces that stay reach from their centre, and the median of it.
+    let reach_of = |island: &Island| -> f32 {
+        island
+            .triangles
+            .iter()
+            .flat_map(|&t| (0..3).map(move |k| indices[t as usize * 3 + k]))
+            .map(|source| Vec3::from_array(positions[source as usize]).distance(island.centre))
+            .fold(0.0f32, f32::max)
+    };
+    let mut reaches: Vec<f32> = free.iter().filter(|&&i| keep[i]).map(|&i| reach_of(&all[i])).collect();
+    reaches.sort_by(f32::total_cmp);
+    let usual_reach = reaches[reaches.len() / 2];
     let mut out = Vec::with_capacity(indices.len() / 2 + 3);
     let mut added: Vec<(u32, [f32; 3])> = Vec::new();
     let mut moved: HashMap<u32, u32> = HashMap::new();
@@ -583,6 +597,10 @@ fn thin_islands(
         if !keep[i] {
             continue;
         }
+        // A piece much longer than the others of its group (a twig among needles)
+        // does not grow with them: level after level it would stick out of the
+        // crown, a branch as long as the tree against the sky.
+        let growth = if reach_of(island) > usual_reach * 3.0 { 1.0 } else { growth };
         let mut longest = 0.0f32;
         for &t in &island.triangles {
             for k in 0..3 {
