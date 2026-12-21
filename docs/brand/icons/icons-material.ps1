@@ -77,4 +77,16 @@ function Icon-tessellation {
     foreach ($c in $cuts) { $t = Minus @($t, $c) }
 }
 
-$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture', 'parallax-occlusion', 'tessellation'
+function Icon-materia {
+    # The logo of the Materia Editor: an M drawn by a wire, with a socket at
+    # each foot and a node where the wire turns at the bottom.
+    $parts = @(
+        (Strip 12 50 20 14 7), (Strip 20 14 32 40 7), (Strip 32 40 44 14 7), (Strip 44 14 52 50 7),
+        (Circ 20 14 3.5), (Circ 44 14 3.5), (Circ 32 40 6), (Circ 12 50 8), (Circ 52 50 8)
+    )
+    $m = Unite (Shapes $parts)
+    $holes = Shapes @((Circ 12 50 3.5), (Circ 52 50 3.5))
+    foreach ($h in $holes) { $m = Minus @($m, $h) }
+}
+
+$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture', 'parallax-occlusion', 'tessellation', 'materia'
