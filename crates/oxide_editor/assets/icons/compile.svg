@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
   <title>compile</title>
-  <g transform="translate(26 27) rotate(-45)">
-    <rect x="-16" y="-21" width="32" height="16" rx="3" fill="#ffffff"/>
-    <rect x="-5" y="-8" width="10" height="33" rx="3" fill="#ffffff"/>
+  <g transform="translate(40 24) rotate(45)">
+    <rect x="-17" y="-9" width="34" height="15" rx="3" fill="#ffffff"/>
+    <rect x="-4.5" y="4" width="9" height="38" rx="3" fill="#ffffff"/>
   </g>
-  <path fill-rule="evenodd" d="M48 34 A14 14 0 1 0 48 62 A14 14 0 1 0 48 34 Z M40.5 48.5 L43.5 45.500 L46.8 48.800 L53 42.500 L56 45.500 L46.800 54.800 Z" fill="#ffffff"/>
 </svg>

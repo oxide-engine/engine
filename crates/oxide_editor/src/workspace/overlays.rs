@@ -13,6 +13,9 @@ const STEP_X: f32 = 40.;
 const STEP_Y: f32 = 20.;
 /// Step where something is already on top: smaller than the space between two notices.
 const FINE_STEP_Y: f32 = 5.;
+/// Step along a row inside something on top: smaller than the gaps between the
+/// groups of the viewport's toolbar, where the level shows through.
+const FINE_STEP_X: f32 = 4.;
 /// Precision of the edges, in logical pixels.
 const PRECISION: f32 = 0.1;
 /// The dock separators stick out a few pixels over the viewport: they do not count.
@@ -117,7 +120,7 @@ fn row(area: &[f32; 4], y: f32, covered: &dyn Fn(f32, f32) -> bool) -> Runs {
     let mut inside = covered(x, y);
     let mut start = left;
     while x < right {
-        let next = (x + STEP_X).min(right);
+        let next = (x + if inside { FINE_STEP_X } else { STEP_X }).min(right);
         if covered(next, y) != inside {
             let (mut a, mut b) = (x, next);
             while b - a > PRECISION {
@@ -155,6 +158,21 @@ mod tests {
                 if !near {
                     assert_eq!(inside(&found, x, y), inside(menus, x, y), "{x},{y}: {found:?}");
                 }
+            }
+        }
+    }
+
+    /// The groups of the viewport's toolbar, a few pixels apart: the level
+    /// shows between them, so they are holes of their own.
+    #[test]
+    fn narrow_gaps_between_toolbar_groups() {
+        let groups = [[20., 20., 120., 52.], [126., 20., 300., 52.], [306., 20., 420., 52.]];
+        let inside = |x: f32, y: f32| groups.iter().any(|[x0, y0, x1, y1]| x >= *x0 && x <= *x1 && y >= *y0 && y <= *y1);
+        let rects = covered_rects([0., 0., 1600., 900.], &inside);
+        assert_eq!(rects.len(), 3, "{rects:?}");
+        for (rect, group) in rects.iter().zip(groups) {
+            for (a, b) in rect.iter().zip(group) {
+                assert!((a - b).abs() <= 1., "{rects:?}");
             }
         }
     }

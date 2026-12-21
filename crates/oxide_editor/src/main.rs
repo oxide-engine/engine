@@ -14,6 +14,7 @@
 //! ```
 
 mod actions;
+mod bar_menu;
 mod asset_actions;
 mod content_ops;
 mod asset_picker;

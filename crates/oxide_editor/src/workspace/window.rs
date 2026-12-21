@@ -68,6 +68,10 @@ impl EditorWindow {
         subscriptions.push(cx.observe(&crate::asset_picker::AssetPicker::global(cx), |_, _, cx| cx.notify()));
         if main {
             subscriptions.push(cx.observe(&Session::global(cx), |_, _, cx| cx.notify()));
+            // The viewport's commands are drawn in this window's bar.
+            if let Some(viewport) = cx.try_global::<crate::panels::Panels>().map(|panels| panels.viewport.clone()) {
+                subscriptions.push(cx.observe(&viewport, |_, _, cx| cx.notify()));
+            }
             subscriptions.push(cx.observe(&Workspace::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
             let toasts = crate::toasts::Toasts::global(cx);
@@ -713,6 +717,9 @@ impl Render for EditorWindow {
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let workspace = Workspace::global(cx);
         let hover = workspace.read(cx).hover_for(window_id);
+        // The bar of Play shows while the level (not an asset document) is in front.
+        let level_front = self.main && workspace.read(cx).active_document().is_none() && crate::project::ProjectState::global(cx).read(cx).current.is_some();
+        let play_bar = level_front.then(|| crate::panels::viewport::play_toolbar(cx));
 
         // Capture-phase listeners: they see the mouse release before
         // GPUI ends the drag.
@@ -749,6 +756,8 @@ impl Render for EditorWindow {
             .child(listeners)
             .font_family(crate::settings::UI_FONT)
             .when(self.main, |this| this.child(self.render_header(window, cx)))
+            // Play, over the level's tabs, while the level is in front.
+            .children(play_bar)
             .when(!self.main, |this| this.child(self.render_floating_header(window, cx)))
             // In the main window: the dock of the active document, or of the scene.
             .child(div().flex_1().min_h(px(0.)).child(if self.main {
