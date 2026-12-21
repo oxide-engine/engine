@@ -1,5 +1,5 @@
 //! The estimated cost of the pixel shader of a material, for the Shader
-//! Complexity view (`optimization.shader_complexity`), the material editor and
+//! Complexity view (`optimization.shader_complexity`), the Materia Editor and
 //! `oxide material check`.
 //!
 //! wgpu gives no instruction counts of the compiled shaders, so the cost is an

@@ -41,7 +41,7 @@ around 430 (yellow), fractal noise in loops goes above 1000.
 ## Where the numbers are
 
 - **Viewport**: Visualize › Optimization › Shader Complexity, or Alt+8. The legend at the bottom left shows the scale.
-- **Material editor and instance editor**: under the preview, *Shader cost: N (instructions, texture samples)* with the colour
+- **Materia Editor and instance editor**: under the preview, *Shader cost: N (instructions, texture samples)* with the colour
   of the scale. It is the variant the game compiled (static switches of an instance included).
 - **CLI**: `oxide material check <file>` prints `cost: …`; with `--json` there is a `cost` object (`total`, `instructions`,
   `texture_samples`, `scale`, `fraction`).
@@ -95,7 +95,7 @@ On the Showcase template (Facet level and Patina level), started the normal way 
 | Facet level: the 83 boulders drawn by Facet coloured by their material's cost, with shading | ok |
 | `viewport.shader_complexity`: lava 1073 (graph), glass 191 (translucent, 3 meshes), Facet `Material0/std` 188 (83 meshes) | ok |
 | Back to Lit: the real materials, the sky and Patina come back | ok |
-| Material editor: "Shader cost" line with the colour of the scale; `oxide material check` prints the cost | ok |
+| Materia Editor: "Shader cost" line with the colour of the scale; `oxide material check` prints the cost | ok |
 | Tests: `oxide_render` (249), `oxide_protocol`, `oxide_runtime` material, editor scrollbars, `oxide_devloop` templates | ok |
 
 ![Shader Complexity on Facet geometry](shader-complexity/facet.png)

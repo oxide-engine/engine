@@ -1,6 +1,6 @@
 # Material graphs
 
-A material is drawn as a graph of nodes, as in Unreal or Godot. The editor saves it in an `.oxmat` file, and the game compiles it into a WESL shader and hooks it into the `StandardMaterial` passes. The graph exists only for materials: gameplay stays code.
+A material is drawn as a graph of nodes, as in Unreal or Godot. The editor of materials, the **Materia Editor**, saves it in an `.oxmat` file, and the game compiles it into a WESL shader and hooks it into the `StandardMaterial` passes. The graph exists only for materials: gameplay stays code.
 
 | File | What it is |
 |---|---|

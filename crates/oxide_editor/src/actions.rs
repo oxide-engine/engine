@@ -237,7 +237,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.reset_layout", "Reset Layout", "Window", None, ResetLayout),
     // As in Unreal: F11 fills the screen with the editor window, again to go back.
     command!("window.fullscreen", "Fullscreen", "Window", Some("f11"), ToggleFullscreen),
-    // Graph materials editor: they apply with the graph in focus. There Undo,
+    // Materia Editor (graph materials): they apply with the graph in focus. There Undo,
     // Redo, Copy, Paste, Duplicate, Delete, Select All and Save act on the graph.
     command!("graph.add_node", "Material Graph: Add Node", "Material Graph", Some("tab"), GraphAddNode),
     command!("graph.frame", "Material Graph: Frame Selection", "Material Graph", Some("f"), GraphFrame),

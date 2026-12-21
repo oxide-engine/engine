@@ -57,11 +57,11 @@ OxideEngine pairs a Bevy runtime with an editor laid out like Unreal Engine: doc
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/material-graph/editor-lava.png" alt="The material graph editor with a lava material"></td>
+    <td width="50%"><img src="docs/material-graph/editor-lava.png" alt="The Materia Editor with a lava material"></td>
     <td width="50%"><img src="docs/patina/sponza_lit_dopo.jpg" alt="Sponza lit by the sun and the sky with Patina"></td>
   </tr>
   <tr>
-    <td align="center">The material graph editor</td>
+    <td align="center">The Materia Editor</td>
     <td align="center">Sponza, lit by Patina</td>
   </tr>
 </table>

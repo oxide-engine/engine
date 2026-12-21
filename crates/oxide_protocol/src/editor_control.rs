@@ -794,7 +794,7 @@ pub mod methods {
     pub const STRINGS_REDO: &str = "strings.redo";
     pub const STRINGS_SAVE: &str = "strings.save";
     pub const STRINGS_REVERT: &str = "strings.revert";
-    /// No parameters: the open material editors (`[{ path, dirty }]`).
+    /// No parameters: the open Materia Editor tabs (`[{ path, dirty }]`).
     pub const MATERIAL_LIST: &str = "material.list";
     /// No parameters: the node library (kind, pins, properties, the placement
     /// `shortcut` key and the `icon`).

@@ -5,7 +5,7 @@
 //! the job is done:
 //!
 //! - **material**: a sphere with the material, light and environment map as
-//!   in the Material Editor preview;
+//!   in the Materia Editor preview;
 //! - **model**: the first scene of the glTF, framed whole;
 //! - **effect**: the effect let run to steady state with a clock of its own, then
 //!   24 frames 1/12 of a second apart (a two-second
