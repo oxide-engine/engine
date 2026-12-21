@@ -434,6 +434,39 @@ pub fn bar_button(
 }
 
 
+/// The Save button of an editor's bar: the shape of Play, green but only
+/// outlined. Dimmed when there is nothing to save.
+pub fn save_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    dirty: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    const BORDER_GREEN: u32 = 0x4a9a52;
+    const TEXT_GREEN: u32 = 0x9ff59f;
+    div()
+        .id(id)
+        .tooltip_show_delay(TOOLTIP_DELAY)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(BAR_HEIGHT))
+        .px(px(12.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(rgb(BORDER_GREEN))
+        .hover(|style| style.bg(with_alpha(BORDER_GREEN, 0.25)))
+        .cursor_pointer()
+        .text_base()
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(TEXT_GREEN))
+        .child(crate::icons::icon("save", TEXT_GREEN, BAR_ICON))
+        .child(label.into())
+        .when(!dirty, |this| this.opacity(0.55))
+        .on_click(on_click)
+}
+
 /// A tooltip with any content, for `.tooltip(...)`.
 pub fn tooltip_element(
     content: impl Fn(&mut Window, &mut App) -> gpui::AnyElement + 'static,

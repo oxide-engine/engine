@@ -78,15 +78,28 @@ function Icon-tessellation {
 }
 
 function Icon-materia {
-    # The logo of the Materia Editor: an M drawn by a wire, with a socket at
-    # each foot and a node where the wire turns at the bottom.
-    $parts = @(
-        (Strip 12 50 20 14 7), (Strip 20 14 32 40 7), (Strip 32 40 44 14 7), (Strip 44 14 52 50 7),
-        (Circ 20 14 3.5), (Circ 44 14 3.5), (Circ 32 40 6), (Circ 12 50 8), (Circ 52 50 8)
-    )
-    $m = Unite (Shapes $parts)
-    $holes = Shapes @((Circ 12 50 3.5), (Circ 52 50 3.5))
-    foreach ($h in $holes) { $m = Minus @($m, $h) }
+    # The logo of the Materia Editor: a sphere, solid on the left, that turns
+    # into the dots of a texture on the right.
+    $disc = Shapes @((Circ 32 32 27))
+    $right = Shapes @((Box 33.5 0 30.5 64))
+    $half = Minus @($disc[0], $right[0])
+    $dots = @()
+    foreach ($x in 39, 47.5, 56) {
+        $r = 2.7 - ($x - 39) * 0.04
+        foreach ($y in 10, 18.5, 27, 35.5, 44, 52.5) {
+            if ([math]::Sqrt(($x - 32) * ($x - 32) + ($y - 32) * ($y - 32)) -lt 27 - $r) { $dots += Circ $x $y $r }
+        }
+    }
+    Unite (@($half) + (Shapes $dots)) | Out-Null
+}
+function Icon-save {
+    # A floppy disk: the shutter at the top, the label at the bottom.
+    $body = Shapes @((Path 'M12 6 L46 6 L58 18 L58 52 C58 55.3 55.3 58 52 58 L12 58 C8.7 58 6 55.3 6 52 L6 12 C6 8.7 8.7 6 12 6 Z'))
+    $holes = Shapes @((Box 18 11 24 13 2), (Box 16 34 32 19 3))
+    $b = $body[0]
+    foreach ($h in $holes) { $b = Minus @($b, $h) }
+    $slider = Shapes @((Box 32 13 6 9 1))
+    Unite @($b, $slider[0]) | Out-Null
 }
 
-$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture', 'parallax-occlusion', 'tessellation', 'materia'
+$script:MaterialIcons = 'smooth-ramp', 'noise-texture', 'voronoi-texture', 'brick-texture', 'checker-texture', 'stripes-texture', 'grunge-texture', 'parallax-occlusion', 'tessellation', 'materia', 'save'
