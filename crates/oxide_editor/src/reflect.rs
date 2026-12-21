@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 
 pub const COLOR: &str = "bevy_color::color::Color";
+/// An easing curve, edited in the curve editor (`curve_editor`).
+pub const EASE_CURVE: &str = "oxide_spline::ease::EaseCurve";
 const QUAT: &str = "glam::Quat";
 
 /// The schema of all the registered types, by full type name.
@@ -88,6 +90,8 @@ pub enum FieldKind {
     Rotation([f64; 4]),
     /// `Color`: a variant (`Srgba`, `LinearRgba`...) with four channels.
     Color { variant: String, channels: Vec<(String, f64)> },
+    /// An easing curve (`EaseCurve`).
+    Curve(oxide_curve::Ease),
     /// Enum without data: a choice among names.
     Choice { selected: String, options: Vec<String> },
     Group(Vec<Field>),
@@ -160,6 +164,11 @@ fn build_kind(schema: &Schema, type_path: Option<&str>, path: &str, value: &Valu
         && let Some(color) = color_kind(value)
     {
         return color;
+    }
+    if type_path == Some(EASE_CURVE)
+        && let Some(ease) = ease_from(value)
+    {
+        return FieldKind::Curve(ease);
     }
 
     // A newtype (`BaseColor(Color)`) is shown as its only field. It may
@@ -372,6 +381,41 @@ fn enum_kind(schema: &Schema, type_schema: Option<&Value>, path: &str, map: &Map
         _ => {}
     }
     Some(FieldKind::Group(fields))
+}
+
+/// The curve of an `EaseCurve` value (`{ "start": [x1, y1], "end": [x2, y2] }`).
+pub fn ease_from(value: &Value) -> Option<oxide_curve::Ease> {
+    let handle = |name: &str| match value.get(name)?.as_array()?.as_slice() {
+        [x, y] => Some((x.as_f64()? as f32, y.as_f64()? as f32)),
+        _ => None,
+    };
+    let ((x1, y1), (x2, y2)) = (handle("start")?, handle("end")?);
+    Some(oxide_curve::Ease::new(x1, y1, x2, y2))
+}
+
+/// The `EaseCurve` value of a curve.
+pub fn ease_value(ease: &oxide_curve::Ease) -> Value {
+    let round = |x: f32| (f64::from(x) * 1e6).round() / 1e6;
+    json!({ "start": [round(ease.x1), round(ease.y1)], "end": [round(ease.x2), round(ease.y2)] })
+}
+
+/// A curve written as text (`"Ease Out"`, `"0.4, 0, 0.2, 1"`) for a field that
+/// is a curve becomes its value; everything else stays as it is.
+pub fn curve_from_text(root: &Field, path: &str, value: Value) -> Result<Value, String> {
+    fn find<'a>(field: &'a Field, path: &str) -> Option<&'a Field> {
+        match &field.kind {
+            _ if field.path == path => Some(field),
+            FieldKind::Group(children) => children.iter().find_map(|child| find(child, path)),
+            FieldKind::List { items, .. } => items.iter().find_map(|item| find(item, path)),
+            _ => None,
+        }
+    }
+    let Value::String(text) = &value else { return Ok(value) };
+    if !matches!(find(root, path).map(|field| &field.kind), Some(FieldKind::Curve(_))) {
+        return Ok(value);
+    }
+    let ease = oxide_curve::Ease::parse(text).ok_or_else(|| format!("\"{text}\" is not a curve: a preset (curve.presets) or \"x1, y1, x2, y2\""))?;
+    Ok(ease_value(&ease))
 }
 
 /// `{"Srgba": {"red": .., "green": .., "blue": .., "alpha": ..}}` e simili.

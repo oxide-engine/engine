@@ -12,6 +12,9 @@
 //!   the level (the project templates use them);
 //! - [`cameraman`]: the camera rig, third person, top-down and point and
 //!   click, with smooth transitions (`docs/cameraman.md`);
+//! - [`camera_rail`]: a camera that travels along a spline, and [`view`]: the
+//!   camera the game is seen through, with the smooth way from one to another
+//!   (`docs/camera-rail.md`);
 //! - BRP methods for the editor ([`register_methods`]).
 //!
 //! `oxide_runtime` adds it by itself with the `gameplay` feature (on by
@@ -20,12 +23,15 @@
 
 pub mod ai;
 mod brp;
+pub mod camera_rail;
 pub mod cameraman;
 pub mod character;
 pub mod flow;
 pub mod input;
 pub mod nav;
+mod rail_gizmos;
 pub mod save;
+pub mod view;
 
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
@@ -38,7 +44,7 @@ pub struct OxideGameplayPlugin;
 
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin));
+        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, rail_gizmos::plugin, view::plugin));
     }
 }
 
@@ -68,6 +74,7 @@ pub mod prelude {
         AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
         Condition, StateChanged, StateMachine, StateMachineDef, StateMachines, Test,
     };
+    pub use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailEnd, RailLook, RailPlayer, RailRun, RailTiming};
     pub use crate::cameraman::{
         CameraMode, Cameraman, CameramanAction, CameramanCommand, CameramanPoseSystems, CameramanRig, CameramanSystems,
         PointAndClickSettings, ThirdPersonView, TopDownView,
@@ -86,5 +93,7 @@ pub mod prelude {
         RebuildNavMesh,
     };
     pub use crate::save::{LoadFinished, SaveFinished, SaveMigrations, SavePolicy, SaveRequest, SaveSettings, SaveStatus, Saveable};
+    pub use crate::view::{GameView, GameViewSystems, ViewBlend, ViewChoice, ViewCommand};
     pub use crate::OxideGameplayPlugin;
+    pub use oxide_spline::{EaseCurve, Spline};
 }

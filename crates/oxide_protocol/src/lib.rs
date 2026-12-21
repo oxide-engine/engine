@@ -253,6 +253,9 @@ pub struct EditorPoll {
     /// Where the editor camera is: it returns there if the game restarts.
     #[serde(default)]
     pub camera: Option<editing::CameraPose>,
+    /// The camera of the level the viewport looks through, if any.
+    #[serde(default)]
+    pub look_through: Option<u64>,
     /// The camera speed, if the scroll wheel changed it since the last time.
     #[serde(default)]
     pub camera_speed: Option<f32>,

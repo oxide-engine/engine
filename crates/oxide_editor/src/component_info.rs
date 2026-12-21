@@ -9,11 +9,14 @@ use serde_json::Value;
 
 /// The camera rig of the gameplay framework (`docs/cameraman.md`).
 pub const CAMERAMAN: &str = "oxide_gameplay::cameraman::Cameraman";
+/// A camera on a rail (`docs/camera-rail.md`).
+pub const CAMERA_RAIL: &str = "oxide_gameplay::camera_rail::CameraRail";
 
 /// The icon of a component in Add Component (a name of `icons::ICONS`).
 pub fn icon(component: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => Some("cameraman"),
+        CAMERA_RAIL => Some("camera-rail"),
         _ => None,
     }
 }
@@ -24,6 +27,9 @@ pub fn description(component: &str) -> Option<&'static str> {
         CAMERAMAN => Some(
             "Camera rig: follows the player behind its back without going through walls, looks from above like a strategy game, or walks the player where you click. Changing view during play blends smoothly.",
         ),
+        CAMERA_RAIL => Some(
+            "A camera that travels along a spline: how long it takes, where it looks, and how the view gets to it from the player's camera and back.",
+        ),
         _ => None,
     }
 }
@@ -33,14 +39,18 @@ pub fn description(component: &str) -> Option<&'static str> {
 pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => cameraman_field(path),
+        CAMERA_RAIL => camera_rail_field(path),
         _ => None,
     }
 }
 
-/// The top-level groups of a component to leave out of Details, by field
+/// The top-level fields of a component to leave out of Details, by field
 /// name, given the component's value.
-pub fn hidden_groups(component: &str, value: &Value) -> &'static [&'static str] {
-    match component {
+pub fn hidden_groups(component: &str, value: &Value) -> Vec<&'static str> {
+    if component == CAMERA_RAIL {
+        return camera_rail_hidden(value);
+    }
+    let hidden: &[&str] = match component {
         CAMERAMAN => match value.get("mode").and_then(Value::as_str) {
             Some("ThirdPerson") => &["top_down", "point_and_click"],
             Some("TopDown") => &["third_person", "point_and_click"],
@@ -48,7 +58,60 @@ pub fn hidden_groups(component: &str, value: &Value) -> &'static [&'static str] 
             _ => &[],
         },
         _ => &[],
+    };
+    hidden.to_vec()
+}
+
+/// The settings of a rail that do nothing with the others as they are.
+fn camera_rail_hidden(value: &Value) -> Vec<&'static str> {
+    let is = |field: &str, wanted: &str| value.get(field).and_then(Value::as_str) == Some(wanted);
+    let off = |field: &str| value.get(field).and_then(Value::as_bool) == Some(false);
+    let mut hidden = Vec::new();
+    if !is("look", "AlongPath") {
+        hidden.push("look_ahead");
     }
+    if !is("look", "Target") {
+        hidden.extend(["look_target", "look_offset"]);
+    }
+    if !is("look", "AimSpline") {
+        hidden.push("aim_spline");
+    }
+    hidden.push(if is("timing", "Speed") { "seconds" } else { "speed" });
+    if is("at_end", "Loop") {
+        hidden.extend(["ease_in_seconds", "ease_out_seconds"]);
+    }
+    if off("take_view") {
+        hidden.extend(["return_view", "blend_in", "blend_out"]);
+    }
+    hidden
+}
+
+fn camera_rail_field(path: &str) -> Option<&'static str> {
+    Some(match path {
+        ".spline" => "The name of the entity with the spline to follow. Empty: the one this camera is under in the Outliner.",
+        ".distance" => "Where the camera is on the rail, in m from its start. Anything that writes it during play (a script, a sequencer) drives the camera.",
+        ".look" => "Where the camera looks: ahead on the rail, at an entity, or at a second spline that it follows at the same pace.",
+        ".look_ahead" => "How far ahead on the rail the camera looks, in m: more is calmer in the bends.",
+        ".look_target" => "The name of the entity to look at.",
+        ".look_offset" => "The point to look at, from the origin of that entity, in m.",
+        ".aim_spline" => "The name of the entity with the spline to look at.",
+        ".roll_degrees" => "Leans the picture, in degrees, positive to the right. Adds to the roll of the points of the spline.",
+        ".timing" => "Duration: the whole rail in a number of seconds. Speed: so many metres per second.",
+        ".seconds" => "How long the camera takes from one end to the other, in seconds.",
+        ".speed" => "How fast the camera travels, in m/s.",
+        ".ease_in_seconds" => "How long the camera takes to get up to speed at the start, in seconds.",
+        ".ease_out_seconds" => "How long the camera takes to stop at the end, in seconds.",
+        ".at_end" => "At the end of the rail: stop, start again (without a seam on a closed spline), or go back the way it came.",
+        ".play_on_start" => "Runs by itself when the match starts (with a main menu, after it). Off: a script starts it, also behind the menu.",
+        ".take_view" => "The game is seen through this camera while the rail runs.",
+        ".return_view" => "At the end the view goes back to the player's camera.",
+        ".blend_in" => "How the view gets from the player's camera to this one. At the start of a level there is nothing to come from: it is a cut.",
+        ".blend_out" => "How the view gets from this camera back to the player's.",
+        ".blend_in.seconds" | ".blend_out.seconds" => "How long the transition takes, in seconds (0: a cut).",
+        ".transition_curve" => "How the camera moves during that time: gently, late, past the end and back.",
+        ".blend_in.curve" | ".blend_out.curve" => "How the transition moves: gently, late, past the end and back.",
+        _ => return None,
+    })
 }
 
 fn cameraman_field(path: &str) -> Option<&'static str> {
@@ -124,10 +187,21 @@ mod tests {
 
     #[test]
     fn cameraman_shows_only_the_groups_of_its_mode() {
-        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "ThirdPerson" })), &["top_down", "point_and_click"]);
+        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "ThirdPerson" })), ["top_down", "point_and_click"]);
         // Point and Click uses the view of Top Down.
-        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "PointAndClick" })), &["third_person"]);
+        assert_eq!(hidden_groups(CAMERAMAN, &json!({ "mode": "PointAndClick" })), ["third_person"]);
         assert!(hidden_groups("bevy_transform::components::transform::Transform", &json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_rail_shows_only_what_counts() {
+        let hidden = hidden_groups(CAMERA_RAIL, &json!({ "look": "Target", "timing": "Speed", "at_end": "Loop", "take_view": true }));
+        assert_eq!(hidden, ["look_ahead", "aim_spline", "seconds", "ease_in_seconds", "ease_out_seconds"]);
+        let hidden = hidden_groups(CAMERA_RAIL, &json!({ "look": "AlongPath", "timing": "Duration", "at_end": "Stop", "take_view": false }));
+        assert_eq!(hidden, ["look_target", "look_offset", "aim_spline", "speed", "return_view", "blend_in", "blend_out"]);
+        for path in [".distance", ".blend_in.curve", ".at_end"] {
+            assert!(field_tooltip(CAMERA_RAIL, path).is_some(), "{path}");
+        }
     }
 
     #[test]

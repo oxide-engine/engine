@@ -23,7 +23,7 @@ Change `mode` and the camera moves to the new view over `transition_seconds`. Th
 
 ## The component
 
-`mode`, `target` and `transition_seconds` are on top; the settings of each mode are in a group of their own (`third_person`, `top_down`, `point_and_click`). The Details panel shows only the groups of the current mode, and every field has a tooltip. The fields that change while playing (the orbit's yaw and pitch, the arm length, the top-down focus and zoom) are live state: they can be set from Details, BRP or code, and the rig carries on from there.
+`mode`, `target`, `transition_seconds` and `transition_curve` are on top; the settings of each mode are in a group of their own (`third_person`, `top_down`, `point_and_click`). The Details panel shows only the groups of the current mode, and every field has a tooltip. The fields that change while playing (the orbit's yaw and pitch, the arm length, the top-down focus and zoom) are live state: they can be set from Details, BRP or code, and the rig carries on from there.
 
 ### Third Person (`third_person`)
 
@@ -57,9 +57,11 @@ WASD does not move the character in this mode; with `follow_target` off it pans 
 
 ## Transitions
 
-When the mode (or the target) changes during play, the rig takes the current pose of the camera (position, rotation, field of view) and blends it into the pose of the new mode over `transition_seconds` (a smooth ease in and out). The new mode keeps updating during the blend, so the camera lands exactly where the new mode puts it, even with the character moving. The new mode starts with the yaw of the camera, so the view does not spin, and a free top-down camera starts above the target. The first frame of a level has no blend.
+When the mode (or the target) changes during play, the rig takes the current pose of the camera (position, rotation, field of view) and blends it into the pose of the new mode over `transition_seconds`, along `transition_curve` (Smooth by default; see [curves.md](curves.md)). The new mode keeps updating during the blend, so the camera lands exactly where the new mode puts it, even with the character moving. The new mode starts with the yaw of the camera, so the view does not spin, and a free top-down camera starts above the target. The first frame of a level has no blend.
 
 A blend is a straight line between the two positions: with very different poses it can cross a wall for a moment.
+
+This is between the views of one Cameraman. To go to another camera of the level (a fixed one, a [Camera Rail](camera-rail.md)) and back there is `ViewCommand`.
 
 ## Input
 

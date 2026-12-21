@@ -25,6 +25,7 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use oxide_axes::{UP, angles_of, facing, ground, look_angles, look_direction, look_right, over_ground};
+use oxide_spline::EaseCurve;
 use oxide_physics::{CharacterInput, CharacterPresentationSystems, CharacterState, Collider, PhysicsQuery, QueryFilter};
 
 use crate::character::{CharacterControlSystems, FirstPersonController, FreedCursor, ThirdPersonController, game_running};
@@ -106,6 +107,8 @@ pub struct Cameraman {
     pub target: String,
     /// Length of the blend when the mode or the target changes (0: a cut).
     pub transition_seconds: f32,
+    /// How the camera moves during that blend.
+    pub transition_curve: EaseCurve,
     pub third_person: ThirdPersonView,
     /// Also the view of Point and Click.
     pub top_down: TopDownView,
@@ -118,6 +121,7 @@ impl Default for Cameraman {
             mode: CameraMode::ThirdPerson,
             target: String::new(),
             transition_seconds: 0.8,
+            transition_curve: EaseCurve::SMOOTH,
             third_person: default(),
             top_down: default(),
             point_and_click: default(),
@@ -332,6 +336,7 @@ struct Blend {
     from: Pose,
     elapsed: f32,
     duration: f32,
+    turn: BlendTurn,
 }
 
 #[derive(Clone, Debug)]
@@ -585,17 +590,37 @@ pub fn arm_end(pivot: Vec3, rotation: Quat, length: f32, socket: Vec3) -> Vec3 {
     pivot - forward * length + forward * socket.x + right * socket.y + top * socket.z
 }
 
-/// Ease in and out (smoothstep) of `t` in 0..1.
-pub fn ease(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
+/// How far a transition turns sideways and leans (radians), kept from one frame
+/// to the next: with both cameras moving, the short way round would otherwise
+/// change sides half way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BlendTurn(Option<(f32, f32)>);
+
+/// `angle` by whole turns, as near as it gets to `near`.
+fn unwrapped(angle: f32, near: f32) -> f32 {
+    near + (angle - near + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
-/// The pose `t` (already eased) of the way from `from` to `to`.
-pub fn blend_pose(from: Pose, to: Pose, t: f32) -> Pose {
+/// How much a camera leans, from its rotation and its angles.
+fn lean(rotation: Quat, yaw: f32, pitch: f32) -> f32 {
+    let rest = look_angles(yaw, pitch).inverse() * rotation;
+    unwrapped(2.0 * rest.z.atan2(rest.w), 0.0)
+}
+
+/// The pose `t` (already eased) of the way from `from` to `to`. It turns by the
+/// angles of a camera, as a person would turn it: between two level pictures
+/// the horizon stays level.
+pub fn blend_pose(from: Pose, to: Pose, t: f32, turn: &mut BlendTurn) -> Pose {
+    let ((yaw, pitch), (to_yaw, to_pitch)) = (angles_of(from.rotation), angles_of(to.rotation));
+    let (roll, to_roll) = (lean(from.rotation, yaw, pitch), lean(to.rotation, to_yaw, to_pitch));
+    let near = turn.0.unwrap_or_default();
+    let (sideways, leaning) = (unwrapped(to_yaw - yaw, near.0), unwrapped(to_roll - roll, near.1));
+    turn.0 = Some((sideways, leaning));
+    // A curve that goes past the end does not go over the top.
+    let pitch = (pitch + (to_pitch - pitch) * t).clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
     Pose {
         translation: from.translation.lerp(to.translation, t),
-        rotation: from.rotation.slerp(to.rotation, t).normalize(),
+        rotation: (look_angles(yaw + sideways * t, pitch) * Quat::from_rotation_z(roll + leaning * t)).normalize(),
         fov: from.fov + (to.fov - from.fov) * t,
     }
 }
@@ -817,7 +842,7 @@ fn place_cameras(
             None => rig.reset_views(),
             Some(previous) if previous != key => {
                 let seconds = rig.next_blend_seconds.take().unwrap_or(cameraman.transition_seconds);
-                rig.blend = (seconds > 0.0).then_some(Blend { from: current, elapsed: 0.0, duration: seconds });
+                rig.blend = (seconds > 0.0).then_some(Blend { from: current, elapsed: 0.0, duration: seconds, turn: BlendTurn::default() });
                 if previous.0 != cameraman.mode {
                     // The new view starts facing where the camera faces.
                     let yaw = angles_of(current.rotation).0.to_degrees().rem_euclid(360.0);
@@ -877,8 +902,9 @@ fn place_cameras(
             Some(mut blend) => {
                 blend.elapsed += dt;
                 let t = blend.elapsed / blend.duration.max(1e-6);
+                let pose = if t < 1.0 { blend_pose(blend.from, desired, cameraman.transition_curve.at(t), &mut blend.turn) } else { desired };
                 rig.blend = (t < 1.0).then_some(blend);
-                blend_pose(blend.from, desired, ease(t))
+                pose
             }
             None => desired,
         };
@@ -1210,16 +1236,46 @@ mod tests {
 
     #[test]
     fn transitions_ease_from_one_pose_to_the_other() {
-        assert_eq!(ease(0.0), 0.0);
-        assert_eq!(ease(1.0), 1.0);
-        assert_eq!(ease(2.0), 1.0);
-        assert!((ease(0.5) - 0.5).abs() < 1e-6);
-        assert!(ease(0.1) < 0.1 && ease(0.9) > 0.9, "slow at both ends");
+        let curve = Cameraman::default().transition_curve;
+        assert_eq!((curve.at(0.0), curve.at(1.0), curve.at(2.0)), (0.0, 1.0, 1.0));
+        assert!(curve.at(0.1) < 0.1 && curve.at(0.9) > 0.9, "slow at both ends");
         let a = Pose { translation: Vec3::ZERO, rotation: look_angles(0.0, 0.0), fov: 0.5 };
         let b = Pose { translation: Vec3::new(0.0, 0.0, 10.0), rotation: look_angles(0.0, -1.2), fov: 1.0 };
-        let middle = blend_pose(a, b, 0.5);
+        let middle = blend_pose(a, b, 0.5, &mut BlendTurn::default());
         assert!((middle.translation.z - 5.0).abs() < 1e-5 && (middle.fov - 0.75).abs() < 1e-6);
-        assert_eq!(blend_pose(a, b, 1.0).translation, b.translation);
+        let end = blend_pose(a, b, 1.0, &mut BlendTurn::default());
+        assert_eq!(end.translation, b.translation);
+        assert!(end.rotation.angle_between(b.rotation) < 1e-3);
+    }
+
+    #[test]
+    fn the_horizon_stays_level_between_two_level_cameras() {
+        let pose = |yaw: f32, pitch: f32, roll: f32| Pose { translation: Vec3::ZERO, rotation: look_angles(yaw, pitch) * Quat::from_rotation_z(roll), fov: 1.0 };
+        let (a, b) = (pose(0.3, -0.7, 0.0), pose(2.9, -0.5, 0.0));
+        for step in 0..=20 {
+            let pose = blend_pose(a, b, step as f32 / 20.0 * 1.2, &mut BlendTurn::default());
+            assert!(look_right(pose.rotation).z.abs() < 1e-4, "level at {step}");
+        }
+        // A lean of its own is reached little by little.
+        let leaning = blend_pose(a, pose(2.9, -0.5, 0.4), 0.5, &mut BlendTurn::default());
+        let (yaw, pitch) = angles_of(leaning.rotation);
+        assert!((lean(leaning.rotation, yaw, pitch) - 0.2).abs() < 1e-3);
+        // Straight down is an end like the others.
+        let down = pose(1.0, -std::f32::consts::FRAC_PI_2, 0.0);
+        assert!(blend_pose(a, down, 1.0, &mut BlendTurn::default()).rotation.angle_between(down.rotation) < 2e-3);
+    }
+
+    #[test]
+    fn a_turn_does_not_change_sides_half_way() {
+        let look = |yaw: f32| Pose { translation: Vec3::ZERO, rotation: look_angles(yaw, 0.0), fov: 1.0 };
+        let (mut turn, mut last) = (BlendTurn::default(), look(0.0).rotation);
+        // The other camera turns past the opposite direction during the blend.
+        for step in 0..=100 {
+            let t = step as f32 / 100.0;
+            let now = blend_pose(look(0.0), look(3.0 + 0.4 * t), t, &mut turn).rotation;
+            assert!(now.angle_between(last) < 0.06, "a jump at {t}");
+            last = now;
+        }
     }
 
     #[test]

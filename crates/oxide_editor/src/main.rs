@@ -39,6 +39,7 @@ mod control_wave;
 mod control_weather;
 mod weather_editor;
 mod create_asset;
+mod curve_editor;
 mod cvars;
 mod game_process;
 mod file_association;

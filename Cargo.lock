@@ -8161,6 +8161,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_curve"
+version = "0.1.0"
+
+[[package]]
 name = "oxide_cvar"
 version = "0.1.0"
 dependencies = [
@@ -8202,6 +8206,7 @@ dependencies = [
  "oxide_axes",
  "oxide_beat",
  "oxide_build",
+ "oxide_curve",
  "oxide_devloop",
  "oxide_import",
  "oxide_project",
@@ -8231,6 +8236,7 @@ dependencies = [
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",
+ "oxide_spline",
  "ron",
  "serde",
  "serde_json",
@@ -8393,6 +8399,7 @@ name = "oxide_spline"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "oxide_curve",
 ]
 
 [[package]]

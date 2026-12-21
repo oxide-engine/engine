@@ -9,3 +9,5 @@ description = "Splines of OxideEngine: paths and outlines drawn in the level, fo
 [dependencies]
 # ECS, reflection and math only: no rendering or windows.
 bevy = { workspace = true, default-features = false, features = ["bevy_log"] }
+# The easing curves, shared with the editor.
+oxide_curve.workspace = true

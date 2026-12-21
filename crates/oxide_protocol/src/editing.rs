@@ -26,6 +26,9 @@ pub mod methods {
     pub const VIEW_CAMERA: &str = "oxide.view.camera";
     /// Parameters: [`super::CameraSpeed`]. How fast the editor camera moves.
     pub const VIEW_CAMERA_SPEED: &str = "oxide.view.camera_speed";
+    /// Parameters: [`super::LookThrough`]. The viewport shows what a camera of
+    /// the level sees; replies with the new state.
+    pub const VIEW_LOOK_THROUGH: &str = "oxide.view.look_through";
     /// No parameters. The editor camera frames the selection.
     pub const VIEW_FRAME: &str = "oxide.view.frame";
     /// Parameters: [`super::ViewHint`]. A text in the viewport that disappears by itself.
@@ -145,6 +148,13 @@ pub struct CameraPose {
     pub translation: [f32; 3],
     /// Quaternion xyzw.
     pub rotation: [f32; 4],
+}
+
+/// The camera the viewport looks through (`null`: back to the editor camera).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LookThrough {
+    #[serde(default)]
+    pub entity: Option<u64>,
 }
 
 /// Antialiasing of the editor view.
@@ -329,6 +339,8 @@ pub enum EntityKind {
     PointLight,
     SpotLight,
     Camera,
+    /// A rail (`Spline`) with a camera that travels on it (`CameraRail`).
+    CameraRail,
     /// Global rendering settings (post-processing, sky, fog).
     RenderSettings,
     /// Volumetric fog box.
@@ -383,7 +395,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 36] = [
+    pub const ALL: [EntityKind; 37] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -396,6 +408,7 @@ impl EntityKind {
         Self::PointLight,
         Self::SpotLight,
         Self::Camera,
+        Self::CameraRail,
         Self::RenderSettings,
         Self::FogVolume,
         Self::ReflectionProbe,
@@ -437,6 +450,7 @@ impl EntityKind {
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",
             Self::Camera => "Camera",
+            Self::CameraRail => "Camera Rail",
             Self::RenderSettings => "Render Settings",
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
@@ -479,6 +493,7 @@ impl EntityKind {
             Self::PointLight => "point_light",
             Self::SpotLight => "spot_light",
             Self::Camera => "camera",
+            Self::CameraRail => "camera_rail",
             Self::RenderSettings => "render_settings",
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",

@@ -117,6 +117,19 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
         EntityKind::Camera => {
             entity.insert((Camera3d::default(), transform.with_rotation(LOOK_FORWARD)));
         }
+        // Twenty metres of gentle curve, and the camera that runs along it.
+        EntityKind::CameraRail => {
+            #[cfg(feature = "gameplay")]
+            {
+                use oxide_gameplay::prelude::{CameraRail, Spline};
+                let path = [Vec3::new(-10.0, 0.0, 0.0), Vec3::new(-3.0, 2.5, 0.0), Vec3::new(4.0, -1.0, 1.0), Vec3::new(10.0, 1.0, 1.0)];
+                entity.insert((Spline::path(path), transform.with_rotation(Quat::IDENTITY)));
+                let rail = entity.id();
+                entity.world_scope(|world| {
+                    world.spawn((Name::new("Rail Camera"), CameraRail::default(), Transform::from_rotation(LOOK_FORWARD), Visibility::default(), ChildOf(rail)));
+                });
+            }
+        }
         // The renderer's entities: their look is given by the components of
         // `oxide_render` (without the `render` feature they stay empty).
         EntityKind::RenderSettings => {

@@ -40,8 +40,9 @@ pub mod methods {
     /// Parameters: [`super::AiDefinition`]. Registers (or replaces) a tree
     /// or a machine written in RON.
     pub const AI_DEFINE: &str = "oxide.ai.define";
-    /// No parameters. Every Cameraman: mode, target, blend, pose,
-    /// point-and-click destination.
+    /// No parameters. Every Cameraman (mode, target, blend, pose,
+    /// point-and-click destination) and, during play, the `view`: the camera
+    /// the game is seen through and how far a transition is.
     pub const CAMERA_STATE: &str = "oxide.camera.state";
     /// Parameters: [`super::CameraModeParams`]. Moves a Cameraman to another
     /// mode with a smooth transition.
@@ -51,6 +52,16 @@ pub mod methods {
     /// Parameters: [`super::CameraClickParams`]. A point-and-click
     /// destination, as a click in the game window or as a point.
     pub const CAMERA_CLICK: &str = "oxide.camera.click";
+    /// Optional parameters: [`super::CameraViewParams`]. During play, looks
+    /// through another camera, or back through the player's.
+    pub const CAMERA_VIEW: &str = "oxide.camera.view";
+    /// No parameters. Every Camera Rail: whether it runs, moment and distance,
+    /// length, pose (`docs/camera-rail.md`).
+    pub const CAMERA_RAIL_STATE: &str = "oxide.camera_rail.state";
+    /// Parameters: [`super::CameraRailParams`]. Runs a Camera Rail, stops it
+    /// or takes it to a moment; in the editor it is a preview that changes
+    /// nothing of the level.
+    pub const CAMERA_RAIL_CONTROL: &str = "oxide.camera_rail.control";
 }
 
 /// Command of the game flow.
@@ -184,4 +195,72 @@ pub struct CameraClickParams {
     pub point: Option<[f32; 3]>,
     #[serde(default)]
     pub camera: Option<u64>,
+}
+
+/// The camera to look through during play.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CameraViewParams {
+    /// The camera (bits of the `Entity`).
+    #[serde(default)]
+    pub camera: Option<u64>,
+    /// Or its name in the level. Neither: back to the player's camera.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Length of the transition (0: a cut); without it, that of the Camera
+    /// Rail it goes to or comes back from, or one second.
+    #[serde(default)]
+    pub seconds: Option<f32>,
+    /// A preset of the curves (`Smooth`, `Ease Out`, `Back Out`...) or four
+    /// numbers as in CSS (`0.4, 0, 0.2, 1`).
+    #[serde(default)]
+    pub curve: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraRailAction {
+    /// From where it is, or from the start when it was at the end.
+    Play,
+    Pause,
+    /// Back to the distance set in Details.
+    Stop,
+    /// To the moment `seconds` of the run.
+    Seek,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CameraRailParams {
+    pub action: CameraRailAction,
+    /// The camera with the rail (bits of the `Entity`).
+    #[serde(default)]
+    pub entity: Option<u64>,
+    /// Or its name in the level. Neither: every rail.
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub seconds: Option<f32>,
+}
+
+/// A Camera Rail in the reply of `oxide.camera_rail.state`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CameraRailState {
+    pub entity: u64,
+    pub name: Option<String>,
+    pub playing: bool,
+    /// Seconds since the start of the run.
+    pub time: f32,
+    /// How long one run takes, from one end to the other.
+    pub seconds: f32,
+    /// Metres from the start, now.
+    pub distance: f32,
+    /// The length of the rail; `None`: it has no spline.
+    pub length: Option<f32>,
+    pub position: [f32; 3],
+    /// Quaternion xyzw.
+    pub rotation: [f32; 4],
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct CameraRailStates {
+    pub rails: Vec<CameraRailState>,
 }

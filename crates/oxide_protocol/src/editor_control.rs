@@ -195,6 +195,14 @@ pub mod methods {
     /// `x, y`); `eyedropper` also starts picking from the screen.
     /// `{ "close": true }` closes it.
     pub const DETAILS_COLOR_PICKER: &str = "details.color_picker";
+    /// `{ "entity", "component", "path", "x"?, "y"? }`: opens the curve editor
+    /// of Details on a curve field (`.blend_in.curve` of a Camera Rail) at the
+    /// window point `x, y`. `{ "close": true }` closes it. To change a curve
+    /// use `entity.set_field`: a curve takes the name of a preset (`"Ease
+    /// Out"`) or four numbers as in CSS (`"0.4, 0, 0.2, 1"`).
+    pub const DETAILS_CURVE_EDITOR: &str = "details.curve_editor";
+    /// The presets of the easing curves: `{ presets: [{ name, css, value }] }`.
+    pub const CURVE_PRESETS: &str = "curve.presets";
     /// `{ "path"?: <content path>, "index"?: n }`: opens in its editor an asset
     /// the Details panel shows for the selected entity (its mesh, material,
     /// material slots, script, textures…), like a double click on the field.
@@ -229,6 +237,10 @@ pub mod methods {
     pub const PROJECT_PACKAGE_STATUS: &str = "project.package_status";
     /// Stops the packaging in progress.
     pub const PROJECT_PACKAGE_CANCEL: &str = "project.package_cancel";
+    /// `{ "entity" | "name" }`: the viewport shows what that camera of the level
+    /// sees, a Camera Rail included. `{ "off": true }` goes back to the
+    /// editor's own view. Without parameters only answers `{ entity }`.
+    pub const VIEWPORT_LOOK_THROUGH: &str = "viewport.look_through";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
     /// "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
     /// (bool): what is shown over the scene (`icons`: the actor icons;
@@ -633,6 +645,25 @@ pub mod methods {
     /// `Spline` (`.points`, the outline of a region) and `Zone` (`.strength`,
     /// `.overrides`).
     pub const ZONE_STATE: &str = "zone.state";
+    /// The Camera Rails of the level (`entity.create kind=camera_rail`):
+    /// `{ rails: [{ entity, name, playing, time, seconds, distance, length,
+    /// position, rotation }] }`. The rail is the `Spline` of the entity above
+    /// it (`spline.edit`); how it travels is in `CameraRail`
+    /// (`entity.set_field`). `docs/camera-rail.md`.
+    pub const CAMERA_RAIL_STATE: &str = "camera_rail.state";
+    /// `{ "entity"? | "name"? }` (neither: every rail): runs it. Outside Play
+    /// it is a preview, which changes nothing of the level.
+    pub const CAMERA_RAIL_PLAY: &str = "camera_rail.play";
+    pub const CAMERA_RAIL_PAUSE: &str = "camera_rail.pause";
+    /// Back to the distance set in Details.
+    pub const CAMERA_RAIL_STOP: &str = "camera_rail.stop";
+    /// `{ "seconds", "entity"? | "name"? }`: to that moment of the run.
+    pub const CAMERA_RAIL_SEEK: &str = "camera_rail.seek";
+    /// During Play: `{ "camera": <id> | "name": string, "seconds"?, "curve"? }`
+    /// takes the view of the game to that camera with a smooth transition;
+    /// without `camera` and `name` back to the player's. `curve`: a preset of
+    /// `curve.presets` or four numbers as in CSS.
+    pub const CAMERA_VIEW: &str = "camera.view";
     /// `{ "entity", "field", "value"? }`: makes a zone override a field of
     /// the level (one of `catalog` in `zone.state`, as
     /// `RenderSettings.height_fog.density`), or changes the value it wants: a
@@ -1204,7 +1235,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1226,6 +1257,8 @@ pub mod methods {
         (DETAILS_ADD_COMPONENT, r#"{ "open"?: bool, "search"?: string }"#),
         (DETAILS_SCALE_LOCK, r#"{ "locked"?: bool }"#),
         (DETAILS_COLOR_PICKER, r#"{ "entity": <id>, "component": <type path>, "path": string, "x"?: px, "y"?: px, "eyedropper"?: bool } | { "close": true }"#),
+        (DETAILS_CURVE_EDITOR, r#"{ "entity": <id>, "component": <type path>, "path": string, "x"?: px, "y"?: px } | { "close": true }"#),
+        (CURVE_PRESETS, "{}"),
         (DETAILS_OPEN_ASSET, r#"{ "path"?: <content path>, "index"?: n } | {}"#),
         (COLOR_RECENT, r#"{ "clear"?: bool }"#),
         (COLOR_SAMPLE, r#"{ "x"?: px, "y"?: px }"#),
@@ -1236,6 +1269,7 @@ pub mod methods {
         (PROJECT_PACKAGE_CANCEL, "{}"),
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 50 | 75 | 100 }"#),
+        (VIEWPORT_LOOK_THROUGH, r#"{ "entity"?: <id> | "name"?: string } | { "off": true } | {}"#),
         (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
@@ -1349,6 +1383,12 @@ pub mod methods {
         (VFX_RESTART, r#"{ "entity": <id> }"#),
         (VFX_SAVE, r#"{ "entity": <id>, "path"?: <content path .oxfx> }"#),
         (SPLAT_LIST, "{}"),
+        (CAMERA_RAIL_STATE, "{}"),
+        (CAMERA_RAIL_PLAY, r#"{ "entity"?: <id> | "name"?: string }"#),
+        (CAMERA_RAIL_PAUSE, r#"{ "entity"?: <id> | "name"?: string }"#),
+        (CAMERA_RAIL_STOP, r#"{ "entity"?: <id> | "name"?: string }"#),
+        (CAMERA_RAIL_SEEK, r#"{ "seconds": s, "entity"?: <id> | "name"?: string }"#),
+        (CAMERA_VIEW, r#"{ "camera"?: <id> | "name"?: string, "seconds"?: s, "curve"?: <preset> | "x1, y1, x2, y2" }"#),
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),

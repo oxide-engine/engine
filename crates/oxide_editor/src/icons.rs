@@ -31,6 +31,10 @@ const ICONS: &[(&str, &[u8])] = &[
     ("shape-capsule", include_bytes!("../assets/icons/shape-capsule.svg")),
     // The Cameraman camera rig (icons-cameraman.ps1).
     ("cameraman", include_bytes!("../assets/icons/cameraman.svg")),
+    // The Camera Rail, Look Through and the curve editor (icons-camera-rail.ps1).
+    ("camera-rail", include_bytes!("../assets/icons/camera-rail.svg")),
+    ("look-through", include_bytes!("../assets/icons/look-through.svg")),
+    ("curve", include_bytes!("../assets/icons/curve.svg")),
     // The viewport (icons-viewport.ps1): the Player Start actor icon, Game View (G)
     // and the entries of the Show menu.
     ("player-start", include_bytes!("../assets/icons/player-start.svg")),
@@ -319,6 +323,8 @@ pub fn is_colored(name: &str) -> bool {
 /// The type of an Outliner entity, deduced from its components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EntityIcon {
+    /// A camera on a rail (`CameraRail`).
+    CameraRail,
     Camera,
     DirectionalLight,
     PointLight,
@@ -376,8 +382,9 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 34] = [
+    pub const DETECTED: [EntityIcon; 35] = [
         Self::LevelSettings,
+        Self::CameraRail,
         Self::Camera,
         Self::DirectionalLight,
         Self::PointLight,
@@ -418,6 +425,7 @@ impl EntityIcon {
     /// Bevy versions and OxideEngine crates).
     pub fn component_names(self) -> &'static [&'static str] {
         match self {
+            Self::CameraRail => &["CameraRail"],
             Self::Camera => &["Camera3d", "Camera2d"],
             Self::DirectionalLight => &["DirectionalLight"],
             Self::PointLight => &["PointLight"],
@@ -457,6 +465,7 @@ impl EntityIcon {
 
     pub fn svg_name(self) -> &'static str {
         match self {
+            Self::CameraRail => "camera-rail",
             Self::Camera => "camera",
             Self::DirectionalLight => "light-directional",
             Self::PointLight => "light-point",
@@ -501,7 +510,7 @@ impl EntityIcon {
     /// environment, violet sound and effects, cyan UI, coral stage devices.
     pub fn color(self) -> u32 {
         match self {
-            Self::Camera => colors::CAMERA,
+            Self::Camera | Self::CameraRail => colors::CAMERA,
             Self::DirectionalLight | Self::PointLight | Self::SpotLight => colors::LIGHT,
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::Sky => colors::SKY,
@@ -528,6 +537,7 @@ impl EntityIcon {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::CameraRail => "Camera Rail",
             Self::Camera => "Camera",
             Self::DirectionalLight => "Directional Light",
             Self::PointLight => "Point Light",
@@ -600,8 +610,8 @@ pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     let mut out: Vec<EntityIcon> = Vec::new();
     for kind in EntityIcon::DETECTED {
         // A decal also has internal mesh components, and a shape makes its
-        // own mesh: they do not count.
-        let implied = kind == EntityIcon::Mesh && (primary == EntityIcon::Decal || primary.is_shape());
+        // own mesh, and a Camera Rail is a camera: they do not count.
+        let implied = (kind == EntityIcon::Mesh && (primary == EntityIcon::Decal || primary.is_shape())) || (kind == EntityIcon::Camera && primary == EntityIcon::CameraRail);
         if kind != primary && !implied && found.contains(&kind) && !out.contains(&kind) {
             out.push(kind);
         }
@@ -644,7 +654,7 @@ mod tests {
             assert!(ICONS.iter().any(|(name, _)| *name == kind.svg_name()), "{kind:?}");
         }
         // The icons of Add Component.
-        for component in [crate::component_info::CAMERAMAN] {
+        for component in [crate::component_info::CAMERAMAN, crate::component_info::CAMERA_RAIL] {
             let name = crate::component_info::icon(component).unwrap();
             assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }

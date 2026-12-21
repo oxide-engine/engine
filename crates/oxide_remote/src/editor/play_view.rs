@@ -243,8 +243,12 @@ fn free_cursor(state: Res<EditorState>, mut game: ResMut<GameCursor>, mut window
 }
 
 /// The game camera that draws on the window, the one with the highest order.
-type GameCameras<'w, 's> =
-    Query<'w, 's, (&'static Camera, &'static bevy::camera::RenderTarget, &'static GlobalTransform), (Without<EditorCamera>, Without<EditorOnly>)>;
+type GameCameras<'w, 's> = Query<
+    'w,
+    's,
+    (&'static Camera, &'static bevy::camera::RenderTarget, &'static GlobalTransform),
+    (Without<EditorCamera>, Without<EditorOnly>, Without<super::StandbyCamera>),
+>;
 
 /// Changes who looks and who receives input during Play.
 pub(super) fn set(

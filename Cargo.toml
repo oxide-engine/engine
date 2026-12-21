@@ -37,6 +37,7 @@ flate2 = "1"
 half = { version = "2", features = ["bytemuck"] }
 
 oxide_axes = { path = "crates/oxide_axes" }
+oxide_curve = { path = "crates/oxide_curve" }
 oxide_protocol = { path = "crates/oxide_protocol" }
 oxide_runtime = { path = "crates/oxide_runtime" }
 oxide_remote = { path = "crates/oxide_remote" }

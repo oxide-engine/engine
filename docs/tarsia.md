@@ -290,6 +290,10 @@ The `camera` namespace drives the Cameraman, the camera rig of the gameplay fram
 | `camera.follow_named(name)` | follows the entity with that name |
 | `camera.follow_player()` | back to the camera's own target (the player, unless the Cameraman names another) |
 | `camera.move_to(point)` | Point and Click: walks the followed character to `point`, as a click on the ground |
+| `camera.view(name, seconds, curve)` | looks through another camera of the level, gliding there over `seconds` (0: a cut) along a curve: `"Ease Out"`, `"Back Out"`, `"0.4, 0, 0.2, 1"` ([curves.md](curves.md)) |
+| `camera.view_player(seconds, curve)` | back to the player's camera |
+| `camera.play_rail(name)`, `camera.pause_rail(name)`, `camera.stop_rail(name)` | runs, holds or stops the [Camera Rail](camera-rail.md) of that camera |
+| `camera.seek_rail(name, seconds)` | takes it to a moment of its run |
 
 ```rust
 // A look from above at the start of the level, then back behind the player.

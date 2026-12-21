@@ -12,6 +12,8 @@ oxide_protocol.workspace = true
 oxide_remote.workspace = true
 # The navmesh is generated from the physics colliders.
 oxide_physics.workspace = true
+# The path of a Camera Rail and the curves of the transitions.
+oxide_spline.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Behavior trees, state machines and input bindings on file. Same
