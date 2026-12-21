@@ -100,6 +100,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("tessellation", include_bytes!("../assets/icons/tessellation.svg")),
     // The logo of the Materia Editor (icons-material.ps1), in ui::MATERIA_VIOLET.
     ("materia", include_bytes!("../assets/icons/materia.svg")),
+    ("save", include_bytes!("../assets/icons/save.svg")),
     ("noise-texture", include_bytes!("../assets/icons/noise-texture.svg")),
     ("voronoi-texture", include_bytes!("../assets/icons/voronoi-texture.svg")),
     ("brick-texture", include_bytes!("../assets/icons/brick-texture.svg")),

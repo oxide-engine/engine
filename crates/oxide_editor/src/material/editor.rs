@@ -1329,13 +1329,31 @@ impl MaterialEditor {
             .items_center()
             .gap_1()
             .px_2()
-            .py_1()
+            .py(px(ui::BAR_PADDING_Y))
             .bg(rgb(ui::HEADER_BG))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
-            .child(button("mat-save", if dirty { tr("● Save") } else { tr("Save") }, dirty, cx, |this, _, cx| {
-                this.save(cx);
-            }))
+            // The name of the editor with its logo, in its violet.
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(ui::BAR_HEIGHT))
+                    .text_base()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(ui::MATERIA_VIOLET))
+                    .child(crate::icons::icon("materia", ui::MATERIA_VIOLET, ui::BAR_ICON + 2.))
+                    .child(tr("Materia Editor")),
+            )
+            .child(ui::bar_separator())
+            .child(
+                ui::save_button("mat-save", if dirty { tr("● Save") } else { tr("Save") }, dirty, cx.listener(|this, _, _, cx| {
+                    this.save(cx);
+                }))
+                .tooltip(ui::tooltip(SharedString::from(actions::tip(&tr("Save"), "file.save_scene", cx)))),
+            )
             .child(button("mat-revert", tr("Revert"), false, cx, |this, _, cx| this.revert(cx)).when(!dirty, |b| b.opacity(0.45)))
             .child(button("mat-undo", tr("↶ Undo"), false, cx, |this, _, cx| this.undo(cx)).when(!self.doc.can_undo(), |b| b.opacity(0.45)))
             .child(button("mat-redo", tr("↷ Redo"), false, cx, |this, _, cx| this.redo(cx)).when(!self.doc.can_redo(), |b| b.opacity(0.45)))
