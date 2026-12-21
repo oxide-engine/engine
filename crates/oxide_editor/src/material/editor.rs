@@ -13,6 +13,9 @@
 //! - right or middle: pans the view; right without dragging: on a node or an
 //!   input pin its context menu (Convert to Parameter, Promote to
 //!   Parameter…), elsewhere the node search;
+//! - while nodes, a wire or a selection rectangle are dragged: right or middle
+//!   pans the view and the drag goes on, and the pointer near an edge of the
+//!   canvas scrolls the view that way (as in Unreal);
 //!   wheel: zoom on the cursor;
 //! - Alt+click on a pin or a wire: disconnects it; double click on a wire: reroute.
 //!
@@ -52,6 +55,32 @@ pub const MAX_ZOOM: f32 = 2.5;
 pub const SNAP: f32 = 10.;
 /// Pixels of movement before a right click becomes a pan of the view.
 const PAN_THRESHOLD: f32 = 4.;
+/// Pixels from an edge of the canvas within which a drag scrolls the view.
+const EDGE_PAN_MARGIN: f32 = 36.;
+/// How fast a drag scrolls the view with the pointer on an edge, pixels per second.
+const EDGE_PAN_SPEED: f32 = 900.;
+
+/// How fast a drag with the pointer at `mouse` scrolls the view, added to `pan`
+/// (pixels per second): nothing inside the canvas, faster the closer the pointer
+/// is to an edge, and up to one and a half times [`EDGE_PAN_SPEED`] past it.
+pub(super) fn edge_pan_velocity(bounds: Bounds<Pixels>, mouse: Point<Pixels>) -> [f32; 2] {
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    if width <= EDGE_PAN_MARGIN * 3. || height <= EDGE_PAN_MARGIN * 3. {
+        return [0., 0.];
+    }
+    // Towards the left or top edge the graph moves right or down (pan grows).
+    let axis = |at: f32, size: f32| {
+        let depth = if at < EDGE_PAN_MARGIN {
+            EDGE_PAN_MARGIN - at
+        } else if at > size - EDGE_PAN_MARGIN {
+            size - EDGE_PAN_MARGIN - at
+        } else {
+            0.
+        };
+        (depth / EDGE_PAN_MARGIN).clamp(-1.5, 1.5) * EDGE_PAN_SPEED
+    };
+    [axis(f32::from(mouse.x - bounds.origin.x), width), axis(f32::from(mouse.y - bounds.origin.y), height)]
+}
 /// At most this many node thumbnails (like the game).
 const MAX_THUMBNAILS: usize = 64;
 
@@ -202,6 +231,14 @@ pub struct MaterialEditor {
     pub(super) zoom: f32,
     pub(super) canvas: Rc<Cell<Bounds<Pixels>>>,
     pub(super) drag: Option<Drag>,
+    /// Right or middle held during another drag: the button, where it was
+    /// pressed and the pan then. The view follows it and the drag goes on.
+    held_pan: Option<(MouseButton, Point<Pixels>, [f32; 2])>,
+    /// Where the pointer is during a drag, with its modifiers: the view scrolls
+    /// near the edges also while the mouse stands still.
+    pointer: Option<(Point<Pixels>, gpui::Modifiers)>,
+    /// The view is scrolling by itself towards an edge.
+    edge_pan: bool,
     pub(super) menu: Option<NodeMenu>,
     /// The open context menu, where it sits in the window.
     context: Option<(Point<Pixels>, ContextTarget)>,
@@ -268,6 +305,9 @@ impl MaterialEditor {
             zoom: 1.,
             canvas: Rc::new(Cell::new(Bounds::default())),
             drag: None,
+            held_pan: None,
+            pointer: None,
+            edge_pan: false,
             menu: None,
             context: None,
             picker: None,
@@ -703,6 +743,11 @@ impl MaterialEditor {
         let p = self.to_graph(event.position);
         self.cursor = p;
         if matches!(event.button, MouseButton::Right | MouseButton::Middle) {
+            // During a drag of nodes, a wire or a rectangle the view pans and the drag goes on.
+            if matches!(self.drag, Some(Drag::Nodes { .. } | Drag::Wire { .. } | Drag::Select { .. } | Drag::ResizeComment { .. })) {
+                self.held_pan = Some((event.button, event.position, self.pan));
+                return;
+            }
             self.drag = Some(Drag::Pan { start_mouse: event.position, start_pan: self.pan, moved: false, button: event.button });
             cx.notify();
             return;
@@ -791,13 +836,64 @@ impl MaterialEditor {
         if self.drag.is_none() {
             return;
         }
-        let p = self.to_graph(event.position);
+        self.pointer = Some((event.position, event.modifiers));
+        if let Some((_, start_mouse, start_pan)) = self.held_pan {
+            self.pan = [start_pan[0] + f32::from(event.position.x - start_mouse.x), start_pan[1] + f32::from(event.position.y - start_mouse.y)];
+        }
+        self.follow_pointer(event.position, event.modifiers, cx);
+        self.start_edge_pan(cx);
+    }
+
+    /// Whether the view should scroll by itself: a drag that wants it, the
+    /// pointer near an edge and no button panning the view by hand.
+    fn edge_pan_wanted(&self) -> bool {
+        self.held_pan.is_none()
+            && matches!(self.drag, Some(Drag::Nodes { .. } | Drag::Wire { .. } | Drag::Select { .. }))
+            && self.pointer.is_some_and(|(position, _)| edge_pan_velocity(self.canvas.get(), position) != [0., 0.])
+    }
+
+    /// Starts scrolling the view towards the edge the pointer is on, once.
+    fn start_edge_pan(&mut self, cx: &mut Context<Self>) {
+        if self.edge_pan || !self.edge_pan_wanted() {
+            return;
+        }
+        self.edge_pan = true;
+        cx.spawn(async move |this, cx| {
+            let mut last = Instant::now();
+            loop {
+                cx.background_executor().timer(Duration::from_millis(16)).await;
+                let dt = last.elapsed().as_secs_f32().min(0.05);
+                last = Instant::now();
+                if !this.update(cx, |this, cx| this.edge_pan_step(dt, cx)).unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// One step of the scroll at the edge: the view moves, and what is dragged
+    /// stays under the pointer. False when the scroll is over.
+    fn edge_pan_step(&mut self, dt: f32, cx: &mut Context<Self>) -> bool {
+        let Some((position, modifiers)) = self.pointer.filter(|_| self.edge_pan_wanted()) else {
+            self.edge_pan = false;
+            return false;
+        };
+        let velocity = edge_pan_velocity(self.canvas.get(), position);
+        self.pan = [self.pan[0] + velocity[0] * dt, self.pan[1] + velocity[1] * dt];
+        self.follow_pointer(position, modifiers, cx);
+        true
+    }
+
+    /// The drag in progress follows the pointer at `position`.
+    fn follow_pointer(&mut self, position: Point<Pixels>, modifiers: gpui::Modifiers, cx: &mut Context<Self>) {
+        let p = self.to_graph(position);
         self.cursor = p;
         let zoom = self.zoom;
         let Some(drag) = self.drag.as_mut() else { return };
         match drag {
             Drag::Pan { start_mouse, start_pan, moved, .. } => {
-                let (dx, dy) = (f32::from(event.position.x - start_mouse.x), f32::from(event.position.y - start_mouse.y));
+                let (dx, dy) = (f32::from(position.x - start_mouse.x), f32::from(position.y - start_mouse.y));
                 if !*moved && dx.abs().max(dy.abs()) < PAN_THRESHOLD {
                     return;
                 }
@@ -811,7 +907,7 @@ impl MaterialEditor {
                 }
                 *moved = true;
                 let origins = origins.clone();
-                let snap = (!event.modifiers.control).then_some(SNAP);
+                let snap = (!modifiers.control).then_some(SNAP);
                 self.doc.move_to(&origins, delta, snap);
             }
             Drag::Wire { mouse, .. } => *mouse = p,
@@ -829,13 +925,13 @@ impl MaterialEditor {
                 });
             }
             Drag::Orbit { last } => {
-                let (dx, dy) = (f32::from(event.position.x - last.x), f32::from(event.position.y - last.y));
-                *last = event.position;
+                let (dx, dy) = (f32::from(position.x - last.x), f32::from(position.y - last.y));
+                *last = position;
                 self.preview.orbit(dx, dy);
             }
             Drag::RampStop { node, index } => {
                 let (node, index) = (*node, *index);
-                let position = self.ramp_fraction(event.position.x);
+                let position = self.ramp_fraction(position.x);
                 self.doc.edit_live(|graph| {
                     super::ramp::edit_stops(graph, node, |stops| {
                         if let Some(stop) = stops.get_mut(index) {
@@ -849,7 +945,20 @@ impl MaterialEditor {
     }
 
     pub(super) fn drag_end(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The button that panned during the drag: the drag goes on.
+        if let Some((button, ..)) = self.held_pan
+            && button == event.button
+        {
+            self.held_pan = None;
+            if let Some((position, modifiers)) = self.pointer {
+                self.follow_pointer(position, modifiers, cx);
+            }
+            self.start_edge_pan(cx);
+            return;
+        }
         let Some(drag) = self.drag.take() else { return };
+        self.held_pan = None;
+        self.pointer = None;
         match drag {
             Drag::Pan { moved, button, start_mouse, .. } => {
                 if button != event.button {
@@ -2282,6 +2391,25 @@ mod tests {
         let compiled = compile(&graph, &NoFunctions, &CompileOptions::default()).expect("compiles");
         assert_eq!(compiled.settings.shading, ShadingModel::Unlit);
         assert!(compiled.body.contains("oxmat_fresnel"));
+    }
+
+    /// A drag scrolls the view only near an edge, towards that edge, faster
+    /// the closer the pointer is, and not without end past it.
+    #[test]
+    fn a_drag_near_an_edge_scrolls_the_view_that_way() {
+        let canvas = Bounds::new(point(px(100.), px(50.)), gpui::size(px(800.), px(600.)));
+        let at = |x: f32, y: f32| edge_pan_velocity(canvas, point(px(x), px(y)));
+        assert_eq!(at(500., 350.), [0., 0.], "inside the canvas");
+        let left = at(110., 350.);
+        assert!(left[0] > 0. && left[1] == 0., "left edge: the graph moves right ({left:?})");
+        assert!(at(890., 350.)[0] < 0., "right edge");
+        assert!(at(500., 55.)[1] > 0. && at(500., 645.)[1] < 0., "top and bottom");
+        assert!(at(101., 350.)[0] > left[0], "faster closer to the edge");
+        assert_eq!(at(-2000., 350.)[0], EDGE_PAN_SPEED * 1.5, "capped past the edge");
+        let corner = at(105., 55.);
+        assert!(corner[0] > 0. && corner[1] > 0., "a corner scrolls both ways");
+        let tiny = Bounds::new(point(px(0.), px(0.)), gpui::size(px(60.), px(60.)));
+        assert_eq!(edge_pan_velocity(tiny, point(px(1.), px(1.))), [0., 0.], "a canvas too small never scrolls");
     }
 
     #[test]
