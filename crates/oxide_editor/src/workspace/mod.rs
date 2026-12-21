@@ -863,6 +863,11 @@ impl Workspace {
 
     /// The command palette and the panel drags hide the game;
     /// everything else clips it (see `overlays.rs`).
+    /// Where the viewport of `window` is, as last drawn.
+    pub fn viewport_bounds(window: WindowId, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+        Self::global(cx).read(cx).viewports.get(&window).map(|hitbox| hitbox.bounds)
+    }
+
     pub fn viewport_hidden(window: WindowId, cx: &App) -> bool {
         let this = Self::global(cx).read(cx);
         this.hover.is_some_and(|hover| hover.window == window)

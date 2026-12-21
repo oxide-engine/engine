@@ -113,6 +113,20 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
+        key: "appearance.outliner_tree_lines",
+        section: "appearance",
+        title: "Outliner tree lines",
+        description: "The Outliner draws lines from the level to its entities and from every parent to its children.",
+        kind: Kind::Toggle,
+    },
+    Setting {
+        key: "appearance.outliner_sticky_parents",
+        section: "appearance",
+        title: "Outliner sticky parents",
+        description: "While the Outliner scrolls, the open parents of the rows in view stay at the top. The level row always does.",
+        kind: Kind::Toggle,
+    },
+    Setting {
         key: "viewport.selection_color",
         section: "viewport",
         title: "Selection outline colour",
@@ -284,6 +298,8 @@ pub fn value_in(key: &str, settings: &Settings) -> Result<Value> {
         "appearance.font" => json!(choice_key(settings.ui_font, &UiFont::ALL, FONTS)),
         "appearance.text_antialiasing" => json!(choice_key(settings.text_antialiasing, &TextAntialiasing::ALL, ANTIALIASING)),
         "appearance.wrap_tabs" => json!(settings.wrap_tabs),
+        "appearance.outliner_tree_lines" => json!(settings.outliner_tree_lines),
+        "appearance.outliner_sticky_parents" => json!(settings.outliner_sticky_parents),
         "viewport.selection_color" => json!(hex(settings.selection_style.color)),
         "viewport.selection_width" => json!(settings.selection_style.width),
         "viewport.hover_highlight" => json!(settings.selection_style.hover),
@@ -352,6 +368,14 @@ pub fn set(key: &str, value: &Value, cx: &mut App) -> Result<Value> {
         "appearance.wrap_tabs" => {
             let on = flag(&value)?;
             settings::update(cx, |settings| settings.wrap_tabs = on);
+        }
+        "appearance.outliner_tree_lines" => {
+            let on = flag(&value)?;
+            settings::update(cx, |settings| settings.outliner_tree_lines = on);
+        }
+        "appearance.outliner_sticky_parents" => {
+            let on = flag(&value)?;
+            settings::update(cx, |settings| settings.outliner_sticky_parents = on);
         }
         "viewport.selection_color" => {
             let text = value.as_str().context("`viewport.selection_color` takes \"#rrggbb\"")?;

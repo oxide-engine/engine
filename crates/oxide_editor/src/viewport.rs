@@ -96,7 +96,8 @@ impl ViewportSync {
         let clip_height = clip_bottom.map(|bottom| physical(bottom).max(0.0) as i32 - bounds.y).filter(|height| *height < bounds.height as i32).map(|height| height.max(0) as u32);
         // In a statement of its own: `send` takes the same lock again.
         let holes = self.last.lock().unwrap().as_ref().map(|last| last.holes.clone()).unwrap_or_default();
-        self.send(ViewportAttach { parent_hwnd, bounds, visible, clip_height, holes });
+        let drop_point = self.last.lock().unwrap().as_ref().and_then(|last| last.drop_point);
+        self.send(ViewportAttach { parent_hwnd, bounds, visible, clip_height, holes, drop_point });
     }
 
     /// The rectangles of the `parent_hwnd` window, in its coordinates, where
@@ -113,6 +114,16 @@ impl ViewportSync {
             })
             .collect();
         self.send(ViewportAttach { holes, ..state });
+    }
+
+    /// Where a dragged material would land (physical pixels from the corner of
+    /// the viewport), `None` when no material is over it: the game outlines
+    /// the mesh under that point.
+    pub fn set_drop_point(&self, drop_point: Option<[f32; 2]>) {
+        let drop_point = drop_point.map(|[x, y]| [x.round() as i32, y.round() as i32]);
+        let last = self.last.lock().unwrap().clone();
+        let Some(state) = last.filter(|last| last.drop_point != drop_point) else { return };
+        self.send(ViewportAttach { drop_point, ..state });
     }
 
     /// Hides the game window leaving it where it is (tab not visible,
@@ -135,6 +146,7 @@ impl ViewportSync {
             visible: false,
             clip_height: None,
             holes: Vec::new(),
+            drop_point: None,
         });
     }
 

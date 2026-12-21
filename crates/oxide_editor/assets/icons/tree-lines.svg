@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>tree-lines</title>
+  <path d="M6 6 H22 V22 H6 Z M14 22 H18 V31 H30 V35 H18 V49 H30 V53 H14 Z M30 25 H58 V41 H30 Z M30 43 H58 V59 H30 Z" fill="#ffffff"/>
+</svg>

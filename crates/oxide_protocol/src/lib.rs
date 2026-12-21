@@ -111,6 +111,11 @@ pub struct ViewportAttach {
     /// game, which stays visible all around.
     #[serde(default)]
     pub holes: Vec<[i32; 4]>,
+    /// While a material is dragged over the viewport: where the pointer is
+    /// (x, y in physical pixels, relative to the viewport). The game outlines
+    /// the mesh that would take it.
+    #[serde(default)]
+    pub drop_point: Option<[i32; 2]>,
 }
 
 /// Coordinates in physical pixels, relative to the corner of the viewport.
@@ -372,6 +377,7 @@ mod tests {
             visible: false,
             clip_height: Some(300),
             holes: vec![[10, 20, 200, 300], [400, 20, 50, 60]],
+            drop_point: Some([320, 240]),
         };
         let json = serde_json::to_value(&attach).unwrap();
         assert_eq!(serde_json::from_value::<ViewportAttach>(json).unwrap(), attach);
