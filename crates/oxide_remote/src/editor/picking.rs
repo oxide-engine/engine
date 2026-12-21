@@ -115,12 +115,18 @@ pub fn click_to_select(
     });
 }
 
+/// Where a material dragged in the editor would be dropped, in physical pixels
+/// from the corner of the viewport: the mesh under it is outlined, whatever the
+/// Hover Highlight preference, so the target shows before the drop.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
+pub struct DropPoint(pub Option<Vec2>);
+
 /// How often the entity under a still cursor is looked for again (the scene moves).
 const HOVER_REFRESH: f32 = 0.25;
 
 /// Where the cursor was when the entity under it was last looked for.
 #[derive(Default)]
-pub(super) struct HoverProbe {
+pub(crate) struct HoverProbe {
     at: Option<Vec2>,
     age: f32,
 }
@@ -131,7 +137,20 @@ pub(super) struct HoverProbe {
 /// moves, or every [`HOVER_REFRESH`] seconds.
 pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
     let delta = world.resource::<Time<Real>>().delta_secs();
-    let cursor = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().single(world).ok().and_then(Window::cursor_position);
+    let window = world.query_filtered::<&Window, With<bevy::window::PrimaryWindow>>().single(world).ok().map(|window| (window.cursor_position(), window.scale_factor()));
+    // A material dragged over the viewport: the mesh under it, at once. The
+    // editor holds the mouse during the drag, so the game's cursor is stale.
+    if let Some(point) = world.get_resource::<DropPoint>().and_then(|drop| drop.0) {
+        let scale = window.map_or(1.0, |(_, scale)| scale);
+        let hovered = pick(world, point / scale);
+        probe.at = None;
+        let mut state = world.resource_mut::<EditorState>();
+        if state.hovered != hovered {
+            state.hovered = hovered;
+        }
+        return;
+    }
+    let cursor = window.and_then(|(cursor, _)| cursor);
     let idle = {
         let state = world.resource::<EditorState>();
         let input = world.resource::<super::play_view::EditorInput>();

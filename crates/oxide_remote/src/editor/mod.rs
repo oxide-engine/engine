@@ -26,7 +26,7 @@ mod handles;
 pub mod labels;
 mod icons;
 mod keystrokes;
-mod picking;
+pub(crate) mod picking;
 mod play_view;
 mod ready;
 mod vertex_snap;
@@ -175,6 +175,7 @@ impl Plugin for EditorToolsPlugin {
             app.add_plugins(EntityCountDiagnosticsPlugin::default());
         }
         app.init_resource::<EditorState>()
+            .init_resource::<picking::DropPoint>()
             .init_resource::<SurfaceRaycasts>()
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()

@@ -543,14 +543,11 @@ impl Render for ViewportPanel {
         let connected = session.read(cx).level_shown();
         let window_id = window.window_handle().window_id();
         let blocked = Workspace::viewport_hidden(window_id, cx);
-        let dragging_asset = content_browser::asset_drag_active(cx);
         let problem = !connected && session.read(cx).state.is_problem();
         let placeholder: SharedString = if problem {
             "".into()
         } else if !connected {
             session.read(cx).status().0
-        } else if dragging_asset {
-            tr("Drop the asset here to place it in the level")
         } else if blocked {
             tr("Viewport paused while the editor shows something on top")
         } else {
@@ -594,6 +591,16 @@ impl Render for ViewportPanel {
                     // A Content Browser asset dropped here enters the scene
                     // at the point under the cursor.
                     .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
+                    // A material over the level: the game outlines the mesh that would take it.
+                    .on_drag_move({
+                        let viewport = viewport.clone();
+                        move |event: &gpui::DragMoveEvent<DraggedAsset>, window, cx| {
+                            let material = matches!(event.drag(cx).kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance);
+                            let point = (material && event.bounds.contains(&event.event.position))
+                                .then(|| physical_point(event.bounds, event.event.position, window.scale_factor()));
+                            viewport.set_drop_point(point);
+                        }
+                    })
                     .on_drop(move |asset: &DraggedAsset, window, cx| {
                         let point = drop_bounds.get().map(|bounds| {
                             let mouse = window.mouse_position();
@@ -602,16 +609,13 @@ impl Render for ViewportPanel {
                             [x.clamp(0., 1.), y.clamp(0., 1.)]
                         });
                         let path = asset.path.clone();
-                        // glTFs become instances, sounds Audio Emitters, splats Gaussian Splats.
-                        let placeable = matches!(
-                            asset.kind,
-                            oxide_project::AssetKind::Gltf | oxide_project::AssetKind::Audio | oxide_project::AssetKind::Ui | oxide_project::AssetKind::Splat
-                        );
-                        // A graph material goes onto the mesh under the cursor.
+                        let placeable = places(asset.kind);
+                        // A graph material goes onto the mesh under the cursor. The
+                        // game looks for it in physical pixels, not in fractions.
                         if matches!(asset.kind, oxide_project::AssetKind::Material | oxide_project::AssetKind::MaterialInstance) {
-                            match point {
-                                Some(point) => crate::material::assign_at(path, point, cx),
-                                None => {}
+                            Session::global(cx).read(cx).viewport.set_drop_point(None);
+                            if let Some(bounds) = drop_bounds.get() {
+                                crate::material::assign_at(path, physical_point(bounds, window.mouse_position(), window.scale_factor()), cx);
                             }
                             return;
                         }
@@ -638,7 +642,14 @@ impl Render for ViewportPanel {
                                 // window, or a drag may have just ended.
                                 // Dragging the speed slider is not carrying an
                                 // asset: the game stays in view.
-                                let dragging = cx.has_active_drag() && !speed_open;
+                                // Nor is an asset: the level stays in view to see where it
+                                // goes (GPUI holds the mouse from the press, so the drop
+                                // arrives also over the game window).
+                                let asset_drag = content_browser::asset_drag_active(cx);
+                                let dragging = cx.has_active_drag() && !speed_open && !asset_drag;
+                                if !asset_drag {
+                                    viewport.set_drop_point(None);
+                                }
                                 let visible = active && connected && !dragging && !Workspace::viewport_hidden(window_id, cx);
                                 Workspace::track_viewport(bounds, window, cx);
                                 game_bounds.set(Some(bounds));
@@ -680,6 +691,27 @@ impl Render for ViewportPanel {
 /// The label of a bar menu: without room only the arrow is left.
 fn menu_label(label: &'static str, density: Density) -> SharedString {
     if density == Density::Full { tr(label) } else { "▾".into() }
+}
+
+/// A point of the window in physical pixels from the corner of `bounds`, as
+/// the game measures its viewport.
+fn physical_point(bounds: gpui::Bounds<gpui::Pixels>, position: gpui::Point<gpui::Pixels>, scale: f32) -> [f32; 2] {
+    [f32::from(position.x - bounds.origin.x) * scale, f32::from(position.y - bounds.origin.y) * scale]
+}
+
+/// Assets a drop on the viewport places in the level: glTFs become
+/// instances, sounds Audio Emitters, splats Gaussian Splats, UI documents
+/// widgets.
+fn places(kind: oxide_project::AssetKind) -> bool {
+    use oxide_project::AssetKind;
+    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat)
+}
+
+/// Whether the viewport takes this asset: one it places, or a material it
+/// puts on the mesh under the pointer.
+pub fn accepts_drop(kind: oxide_project::AssetKind) -> bool {
+    use oxide_project::AssetKind;
+    places(kind) || matches!(kind, AssetKind::Material | AssetKind::MaterialInstance)
 }
 
 /// The "Show" menu: visual aids over the scene, as in Unreal.

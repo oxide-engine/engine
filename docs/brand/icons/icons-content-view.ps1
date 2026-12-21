@@ -33,4 +33,16 @@ function Icon-edit-pivot {
     Unite (@($ringOnly) + $cross + $dot) | Out-Null
 }
 
-$script:ContentViewIcons = 'content-list', 'content-tiles', 'folder-new', 'edit-pivot'
+# The lines of a tree: a parent box with a trunk and two elbows to its children.
+function Icon-tree-lines {
+    Shapes @((Box 6 6 16 16 2)) | Out-Null
+    Unite (Shapes @((Box 14 22 4 31 0), (Box 18 31 12 4 0), (Box 18 49 12 4 0))) | Out-Null
+    Shapes @((Box 30 25 28 16 2), (Box 30 43 28 16 2)) | Out-Null
+}
+
+# Sticky parents: a solid header pinned over the rows that scroll under it.
+function Icon-sticky-parents {
+    Shapes @((Box 6 6 52 16 2), (Box 14 30 44 6 0), (Box 14 42 44 6 0), (Box 14 54 44 6 0)) | Out-Null
+}
+
+$script:ContentViewIcons = 'content-list', 'content-tiles', 'folder-new', 'edit-pivot', 'tree-lines', 'sticky-parents'

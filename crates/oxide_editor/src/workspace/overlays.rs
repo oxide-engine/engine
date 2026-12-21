@@ -40,7 +40,14 @@ impl Workspace {
             if let Some(top) = super::OutputDrawer::cover_top(window, cx) {
                 area.size.height = area.size.height.min(top - area.origin.y);
             }
-            let holes = covered(area, &hitbox, window);
+            let mut holes = covered(area, &hitbox, window);
+            // The picture of a dragged asset: the level stays in view under it.
+            if let Some(preview) = crate::panels::content_browser::drag_preview_bounds(cx) {
+                let preview = preview.intersect(&area);
+                if preview.size.width > px(0.) && preview.size.height > px(0.) {
+                    holes.push(preview);
+                }
+            }
             let viewport = crate::session::Session::global(cx).read(cx).viewport.clone();
             viewport.set_holes(hwnd, holes, window.scale_factor());
         });

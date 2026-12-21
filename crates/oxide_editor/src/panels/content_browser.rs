@@ -50,19 +50,39 @@ static ASSET_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 pub fn asset_drag_active(cx: &gpui::App) -> bool {
     if !cx.has_active_drag() {
         ASSET_DRAG.store(false, std::sync::atomic::Ordering::Relaxed);
+        PREVIEW_BOUNDS.set(None);
         return false;
     }
     ASSET_DRAG.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+thread_local! {
+    /// Where the picture of the dragged asset was last drawn, in its window.
+    static PREVIEW_BOUNDS: std::cell::Cell<Option<gpui::Bounds<Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Where the picture of the dragged asset is, while an asset is dragged: the
+/// game window is clipped there, so the picture shows over the level.
+pub fn drag_preview_bounds(cx: &App) -> Option<gpui::Bounds<Pixels>> {
+    asset_drag_active(cx).then(|| PREVIEW_BOUNDS.get()).flatten()
+}
+
 struct DragPreview {
     label: SharedString,
     thumbnail: Option<PathBuf>,
+    /// The kind of the dragged asset (none for a folder).
+    kind: Option<AssetKind>,
 }
 
 impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Over the viewport an asset that cannot go into the level says so, as in Unreal.
+        let window_id = window.window_handle().window_id();
+        let over_viewport = crate::workspace::Workspace::viewport_bounds(window_id, cx).is_some_and(|bounds| bounds.contains(&window.mouse_position()));
+        let refused = over_viewport && self.kind.is_some_and(|kind| !super::viewport::accepts_drop(kind));
         div()
+            .relative()
+            .child(canvas(|bounds, _, _| PREVIEW_BOUNDS.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
             .flex()
             .items_center()
             .gap_2()
@@ -74,6 +94,11 @@ impl Render for DragPreview {
             .text_color(rgb(0xffffff))
             .children(self.thumbnail.clone().map(|path| img(path).size(px(28.)).object_fit(ObjectFit::Contain)))
             .child(self.label.clone())
+            .when(refused, |this| {
+                this.bg(rgb(ui::DARK_BG))
+                    .child(crate::icons::icon("drop-not-allowed", ui::ERROR, 16.))
+                    .child(div().text_color(rgb(ui::TEXT_DIM)).child(tr("Cannot be placed in the level")))
+            })
     }
 }
 
@@ -815,7 +840,7 @@ impl ContentBrowserPanel {
                     row_div
                 } else {
                     let drag = DraggedFolder { path: row.path.clone(), label: name };
-                    row_div.on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None }))
+                    row_div.on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None, kind: None }))
                 };
                 row_div
                     .on_mouse_down(
@@ -1149,7 +1174,7 @@ impl ContentBrowserPanel {
                 .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
                     let thumbnail = preview_thumb.clone();
                     ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
-                    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail })
+                    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail, kind: Some(drag.kind) })
                 })
                 .when(!menu_open, |item| item.tooltip(crate::asset_picker::tooltip(record.path.clone())))
                 .children(flash)
@@ -1419,7 +1444,7 @@ impl ContentBrowserPanel {
             let drag = DraggedFolder { path: folder.clone(), label: tile.label.clone() };
             let menu_folder = folder.clone();
             item_div
-                .on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None }))
+                .on_drag(drag, |drag: &DraggedFolder, _, _, cx| cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None, kind: None }))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, _, cx| {

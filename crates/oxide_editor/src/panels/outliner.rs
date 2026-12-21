@@ -85,6 +85,8 @@ pub struct OutlinerPanel {
     /// The primary selected entity the Outliner last followed: when the
     /// selection changes elsewhere (the viewport), the row comes into view.
     followed: Option<u64>,
+    /// The level row is folded: no entity shows under it.
+    level_collapsed: bool,
 }
 
 /// An entity the Outliner brings into view.
@@ -242,11 +244,10 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
         });
         if visible.is_some() || !collapsed.contains(&id) {
             let count = kids.len();
-            // Under the root there are no vertical lines to continue.
+            // The first line is the level's: under the level row it runs while
+            // more rows of the top follow (without the level row it is dropped).
             let mut kid_guides = guides;
-            if depth >= 1 {
-                kid_guides.push(!is_last);
-            }
+            kid_guides.push(!is_last);
             stack.extend(kids.into_iter().enumerate().rev().map(|(index, kid)| (kid, depth + 1, index + 1 == count, kid_guides.clone())));
         }
     }
@@ -328,6 +329,7 @@ impl OutlinerPanel {
         Self {
             focus: cx.focus_handle(),
             collapsed: HashSet::new(),
+            level_collapsed: false,
             search: None,
             pending_filter: None,
             inputs_window: None,
@@ -758,7 +760,11 @@ impl Render for OutlinerPanel {
             let count = shown.len();
             (flatten(&shown, &state.all_folders(), &self.collapsed, &filter), state.selection.clone(), count)
         };
-        let level_row = level_row(cx);
+        let lines = crate::settings::Settings::global(cx).outliner_tree_lines;
+        let level_row = level_row(self.level_collapsed, lines, !rows.is_empty(), cx);
+        // The level is the root of the tree: every row hangs one step under it.
+        let rooted = level_row.is_some();
+        let rows = if rooted && self.level_collapsed { Vec::new() } else { rows };
         // A chosen folder that no longer exists (renamed from outside, undo).
         if self.selected_folder.as_ref().is_some_and(|path| !rows.iter().any(|row| row.folder.as_ref() == Some(path))) {
             self.selected_folder = None;
@@ -772,12 +778,22 @@ impl Render for OutlinerPanel {
         if let Some(reveal) = self.reveal.filter(|reveal| reveal.scroll)
             && let Some(index) = rows.iter().position(|row| row.folder.is_none() && row.id == reveal.entity)
         {
-            // The Level row comes first.
-            let offset = usize::from(super::level_settings::level_name(cx).is_some());
-            self.scroll.scroll_to_item(index + offset);
+            // Its pinned parents would cover it: they come into view above it.
+            let pinned = if crate::settings::Settings::global(cx).outliner_sticky_parents { sticky_chain(&rows, index).len() } else { 0 };
+            self.scroll.scroll_to_item(index.saturating_sub(pinned));
             self.reveal = Some(Reveal { scroll: false, ..reveal });
         }
         let reveal = self.reveal.filter(|reveal| reveal.flash);
+        // The open parents of the first row in view stay pinned at the top
+        // while their children scroll under them (as VS Code's sticky scroll).
+        let pin = crate::settings::Settings::global(cx).outliner_sticky_parents;
+        let sticky: Vec<StickyRow> = (if pin { sticky_chain(&rows, self.scroll.top_item()) } else { Vec::new() })
+            .into_iter()
+            .map(|index| {
+                let row = &rows[index];
+                StickyRow { index, depth: row.depth + usize::from(rooted), label: row.label.clone(), icon: row.icon, folder: row.folder.is_some() }
+            })
+            .collect();
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
         let items: Vec<AnyElement> = rows
@@ -835,7 +851,9 @@ impl Render for OutlinerPanel {
                         })
                         .into_any_element(),
                 };
-                let guides = tree_guides(row.depth, row.has_children, row.is_last, &row.guides);
+                let depth = row.depth + usize::from(rooted);
+                let row_guides = if rooted { &row.guides[..] } else { &row.guides[row.guides.len().min(1)..] };
+                let guides = if lines { tree_guides(depth, row.has_children, row.is_last, row_guides) } else { Vec::new() };
                 div()
                     .id(("outliner-row", id))
                     .relative()
@@ -843,7 +861,7 @@ impl Render for OutlinerPanel {
                     .items_center()
                     .min_h(px(22.))
                     .py(px(2.))
-                    .pl(px(6. + row.depth as f32 * INDENT))
+                    .pl(px(6. + depth as f32 * INDENT))
                     .pr_2()
                     .text_sm()
                     .cursor_pointer()
@@ -979,12 +997,29 @@ impl Render for OutlinerPanel {
                     .border_b_1()
                     .border_color(rgb(ui::BORDER))
                     .child(div().flex_1().child(Input::new(&search).xsmall()))
-                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} entities", &[("count", &count)]))),
+                    .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} entities", &[("count", &count)])))
+                    .child(
+                        ui::icon_button("outliner-tree-lines", "tree-lines", None, lines, |_, _, cx| {
+                            crate::settings::update(cx, |settings| settings.outliner_tree_lines ^= true);
+                        })
+                        .tooltip(ui::tooltip(if lines { tr("Hide the tree lines") } else { tr("Show the tree lines") })),
+                    )
+                    .child(
+                        ui::icon_button("outliner-sticky-parents", "sticky-parents", None, pin, |_, _, cx| {
+                            crate::settings::update(cx, |settings| settings.outliner_sticky_parents ^= true);
+                        })
+                        .tooltip(ui::tooltip(if pin {
+                            tr("Stop pinning the open parents at the top while scrolling")
+                        } else {
+                            tr("Pin the open parents at the top while scrolling")
+                        })),
+                    ),
             )
+            // The level stays in view, out of the rows that scroll.
+            .children(level_row)
             .child(
+                div().relative().flex_1().min_h(px(0.)).flex().flex_col().child(
                 ui::scroll_column("outliner-rows", &self.scroll, |this| this
-                    .py_1()
-                    .children(level_row)
                     .children(items)
                     // Click in the empty space: no selection; drop in the empty
                     // space: the dragged rows become roots.
@@ -999,30 +1034,125 @@ impl Render for OutlinerPanel {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, MenuTarget::Empty, cx)),
-                    )),
+                    )))
+                .when(!sticky.is_empty(), |this| this.child(sticky_rows(sticky, cx))),
             )
             .children(menu)
     }
 }
 
-/// The first row: the open level, bold in the colour of levels, with a
-/// button that opens its Level Settings (the World Settings of Unreal).
-fn level_row(cx: &App) -> Option<AnyElement> {
+/// A parent pinned at the top of the Outliner while its children scroll.
+struct StickyRow {
+    /// Its place among the rows.
+    index: usize,
+    depth: usize,
+    label: String,
+    icon: crate::icons::EntityIcon,
+    folder: bool,
+}
+
+/// The rows to pin above the row `top`: its ancestors, from the outermost,
+/// that is the nearest row above with a smaller depth, and so on.
+pub fn sticky_chain(rows: &[TreeRow], top: usize) -> Vec<usize> {
+    let Some(mut depth) = rows.get(top).map(|row| row.depth) else { return Vec::new() };
+    let mut chain = Vec::new();
+    for index in (0..top).rev() {
+        if depth == 0 {
+            break;
+        }
+        if rows[index].depth < depth {
+            depth = rows[index].depth;
+            chain.push(index);
+        }
+    }
+    chain.reverse();
+    chain
+}
+
+/// The pinned parents, over the top of the rows: a click brings the parent
+/// back into view.
+fn sticky_rows(rows: Vec<StickyRow>, cx: &mut Context<OutlinerPanel>) -> AnyElement {
+    let last = rows.len() - 1;
+    // Clicked, a parent goes to the top under its own pinned parents.
+    let above: Vec<usize> = (0..rows.len()).collect();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right(px(8.))
+        .flex()
+        .flex_col()
+        .bg(rgb(ui::PANEL_BG))
+        .shadow_md()
+        .children(rows.into_iter().enumerate().map(|(position, row)| {
+            let id = row.index;
+            let index = row.index.saturating_sub(above[position]);
+            let icon: AnyElement = if row.folder {
+                crate::icons::icon("folder-open", FOLDER_COLOR, 14.).into_any_element()
+            } else {
+                row.icon.element(14.).into_any_element()
+            };
+            div()
+                .id(("outliner-sticky", id))
+                .flex()
+                .items_center()
+                .min_h(px(22.))
+                .py(px(2.))
+                .pl(px(6. + row.depth as f32 * INDENT))
+                .pr_2()
+                .text_sm()
+                .cursor_pointer()
+                .when(position == last, |this| this.border_b_1().border_color(rgb(ui::BORDER)))
+                .hover(|style| style.bg(rgb(ui::ROW_HOVER)))
+                .child(div().w(px(INDENT)).flex_none().text_xs().text_color(rgb(ui::TEXT_DIM)).child("▼"))
+                .child(div().mr(px(6.)).flex().items_center().child(icon))
+                .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.label))
+                .tooltip(ui::tooltip(tr("Scroll to this parent")))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.scroll.scroll_to_item(index);
+                    cx.notify();
+                }))
+        }))
+        .into_any_element()
+}
+
+/// The first row: the open level, root of the tree, bold in the colour of
+/// levels, with a button that opens its Level Settings (the World Settings of
+/// Unreal). It lines up with the rows under it: fold, icon, name.
+fn level_row(collapsed: bool, lines: bool, has_rows: bool, cx: &mut Context<OutlinerPanel>) -> Option<AnyElement> {
     let name = super::level_settings::level_name(cx)?;
     let color = crate::icons::SCENE_COLOR;
     Some(
         div()
             .id("outliner-level")
+            .relative()
             .flex()
             .items_center()
-            .gap_2()
-            .min_h(px(24.))
+            .min_h(px(30.))
+            .py(px(3.))
             .pl(px(6.))
-            .pr_2()
+            .pr_3()
             .text_sm()
-            .border_b_1()
-            .border_color(rgb(ui::BORDER))
-            .child(crate::icons::icon("scene", color, 14.))
+            // The level's line, from its fold down to the rows under it.
+            .when(lines && has_rows && !collapsed, |this| {
+                this.child(div().absolute().top(px(21.)).bottom_0().left(px(6. + INDENT / 2.)).w(px(1.)).bg(rgb(GUIDE_COLOR)))
+            })
+            .child(
+                div()
+                    .id("outliner-level-toggle")
+                    .w(px(INDENT))
+                    .flex_none()
+                    .text_xs()
+                    .text_color(rgb(ui::TEXT_DIM))
+                    .when(has_rows, |toggle| {
+                        toggle.child(if collapsed { "▶" } else { "▼" }).on_click(cx.listener(|this, _, _, cx| {
+                            this.level_collapsed ^= true;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }))
+                    }),
+            )
+            .child(div().mr(px(6.)).flex().items_center().child(crate::icons::icon("scene", color, 14.)))
             .child(
                 div()
                     .flex_1()
@@ -1037,20 +1167,22 @@ fn level_row(cx: &App) -> Option<AnyElement> {
             .child(
                 div()
                     .id("outliner-level-settings")
+                    .ml_2()
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap_1()
-                    .px(px(6.))
-                    .py(px(1.))
+                    .px(px(8.))
+                    .py(px(2.))
                     .rounded(px(3.))
+                    // Outlined, as a secondary button: it does not weigh more than the level's name.
                     .border_1()
                     .border_color(rgb(0x5a5a5a))
-                    .bg(rgb(0x3a3a3a))
-                    .hover(|style| style.bg(rgb(0x4a4a4a)))
+                    .hover(|style| style.bg(rgb(0x3a3a3a)).border_color(rgb(0x7a7a7a)))
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(0xffffff))
-                    .child(crate::icons::icon("level-settings", 0xffffff, 12.))
+                    .text_color(rgb(ui::TEXT))
+                    .child(crate::icons::icon("level-settings", ui::TEXT, 12.))
                     .child(tr("Level Settings"))
                     .tooltip(ui::tooltip(tr("Open Level Settings: the level's music and what runs in it")))
                     .on_click(|_, _, cx| super::level_settings::show(cx)),
@@ -1101,6 +1233,30 @@ fn drop_on(this: &mut OutlinerPanel, drag: &OutlinerDrag, folder: Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Above the first row in view are pinned its open parents, outermost first.
+    #[test]
+    fn sticky_rows_are_the_ancestors_of_the_top_row() {
+        let tree = |depth: usize| TreeRow {
+            id: 0,
+            label: String::new(),
+            depth,
+            has_children: false,
+            is_last: false,
+            guides: Vec::new(),
+            icon: crate::icons::EntityIcon::Empty,
+            extras: Vec::new(),
+            script: None,
+            folder: None,
+        };
+        // 0 House, 1 Wall, 2 Window, 3 Pane, 4 Door, 5 Garden
+        let rows: Vec<TreeRow> = [0, 1, 2, 3, 1, 0].into_iter().map(tree).collect();
+        assert_eq!(sticky_chain(&rows, 0), Vec::<usize>::new());
+        assert_eq!(sticky_chain(&rows, 3), vec![0, 1, 2]);
+        assert_eq!(sticky_chain(&rows, 4), vec![0]);
+        assert_eq!(sticky_chain(&rows, 5), Vec::<usize>::new());
+        assert_eq!(sticky_chain(&rows, 9), Vec::<usize>::new());
+    }
 
     fn row(id: u64, name: &str, parent: Option<u64>) -> EntityRow {
         EntityRow {

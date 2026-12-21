@@ -123,6 +123,11 @@ pub struct Settings {
     /// The tabs of a pane wrap onto several rows instead of
     /// shrinking on the same row.
     pub wrap_tabs: bool,
+    /// The Outliner draws the lines of its tree, from the level down.
+    pub outliner_tree_lines: bool,
+    /// While the Outliner scrolls, the open parents of the rows in view stay
+    /// pinned under the level row.
+    pub outliner_sticky_parents: bool,
     /// The side of the Content Browser's thumbnails, in pixels; 0 shows a
     /// list instead of tiles. One of `content_browser::THUMBNAIL_SIZES`.
     pub content_thumbnail_size: u32,
@@ -178,6 +183,8 @@ impl Settings {
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
+        self.outliner_tree_lines = default.outliner_tree_lines;
+        self.outliner_sticky_parents = default.outliner_sticky_parents;
         self.selection_style = default.selection_style;
         self.stats_corner = default.stats_corner;
         self.stats_graph_corner = default.stats_graph_corner;
@@ -209,6 +216,8 @@ impl Default for Settings {
             property_label_width: crate::ui::DEFAULT_LABEL_WIDTH,
             view_quality: ViewQuality::default(),
             wrap_tabs: false,
+            outliner_tree_lines: true,
+            outliner_sticky_parents: true,
             content_thumbnail_size: crate::panels::content_browser::DEFAULT_THUMBNAIL_SIZE,
             scale_locked: false,
             recent_colors: Vec::new(),

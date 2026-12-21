@@ -36,4 +36,12 @@ function Icon-show-audio-radii {
     Minus @($far[0], $far[1]) | Out-Null
 }
 
-$script:ViewportIcons = 'player-start', 'game-view', 'show-outline', 'show-audio-radii'
+# An asset that cannot be dropped where the pointer is: a ring crossed by a bar.
+function Icon-drop-not-allowed {
+    $ring = Shapes @((Circ 32 32 27), (Circ 32 32 20))
+    $r = Minus @($ring[0], $ring[1])
+    $bar = Shapes @((Strip 15 15 49 49 7))
+    Unite @($r, $bar[0]) | Out-Null
+}
+
+$script:ViewportIcons = 'player-start', 'game-view', 'show-outline', 'show-audio-radii', 'drop-not-allowed'

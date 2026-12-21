@@ -164,8 +164,11 @@ fn set_viewport_bounds(In(params): In<Option<Value>>, host: Option<ResMut<Editor
     Ok(Value::Null)
 }
 
-fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost>>) -> BrpResult {
+fn attach_viewport(In(params): In<Option<Value>>, host: Option<ResMut<EditorHost>>, drop: Option<ResMut<editor::picking::DropPoint>>) -> BrpResult {
     let attach: ViewportAttach = parse_params(params)?;
+    if let Some(mut drop) = drop {
+        drop.set_if_neq(editor::picking::DropPoint(attach.drop_point.map(|[x, y]| Vec2::new(x as f32, y as f32))));
+    }
     let mut host = host.ok_or_else(not_hosted)?;
     host.parent_hwnd = attach.parent_hwnd;
     host.bounds = Some(attach.bounds);
