@@ -76,7 +76,7 @@ A level can hold many cameras, but the game draws with **one**: its own (the Cam
 - Position goes straight, the view turns the short way by the angles of a camera (so the horizon stays level), the field of view changes with them, all along the curve. A curve that goes past the end (Back Out) goes past the other camera and returns.
 - With `FadeToBlack` nothing travels: the picture goes dark, changes camera while it is black and comes back. Use it when there is something in the way or the two cameras are far apart. The black covers the level, not the HUD and the menus.
 - A blend cut short by another starts from where the picture is, and as dark as it is.
-- The own camera is only borrowed: at the start of every frame it gets its `Transform` back, so controllers and game code never see the borrowed place. What is drawn is `GlobalTransform` and `GameView::pose`.
+- The own camera is only borrowed: at the start of every frame it gets its `Transform` back, so controllers and game code never see the borrowed place. What is drawn is `GlobalTransform` and `GameView::pose`. All of it is written before Bevy makes the matrix of the picture (`CameraUpdateSystems`): with no order between the two, a frame now and then was drawn with the field of view of the own camera, and the picture jumped.
 - At the start of a level there is nothing to come from: a rail with `play_on_start` begins with a cut.
 
 Length and curve come from the command; what it leaves out comes from the rail it goes to (`blend_in`) or comes back from (`blend_out`), else one second, Smooth.
