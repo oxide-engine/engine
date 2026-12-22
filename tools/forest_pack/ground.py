@@ -7,6 +7,10 @@ LAYERS = {
     # Stones on bare earth: the debris under the cliffs.
     "scree": dict(albedo="terrain/materials/snow/mix_stone_on_earth_ground_Base_Color.jpg", normal="terrain/materials/snow/mix_stone_on_earth_ground_Normal.jpg",
                   height="terrain/materials/snow/mix_stone_on_earth_ground_Height.jpg"),
+    # Beds of limestone: the bands of a cliff. Its roughness map is in another scale than
+    # the others (0.19 on dry stone, 0.06 on wet): read as it is, a cliff shines like a waterfall.
+    "strata": dict(albedo="terrain/materials/rock/limestone_bed_Base_Color.jpg", normal="terrain/materials/rock/limestone_bed_Normal.jpg",
+                   height="terrain/materials/rock/limestone_bed_Height.jpg", occlusion="terrain/materials/rock/limestone_bed_Ambient_Occlusion.jpg"),
 }
 SIZE = 1024
 def load(z, path, mode):
@@ -21,10 +25,10 @@ def convert(z, out, name):
     n = np.array(normal, np.float32) / 127.5 - 1; h = np.array(height, np.float32) / 255
     if np.corrcoef(n[..., 1].ravel(), (np.roll(h, -1, 0) - np.roll(h, 1, 0)).ravel())[0, 1] < 0:
         a = np.array(normal); a[..., 1] = 255 - a[..., 1]; normal = Image.fromarray(a)
-    # No occlusion or roughness in the pack for this one: the hollows of the height
-    # are a little occluded, and dry stones are matt.
-    ao = np.clip(150 + h * 150, 0, 255).astype(np.uint8)
-    rough = np.full_like(ao, 232)
+    # Without occlusion or roughness in the pack: the hollows of the height are a
+    # little occluded, and dry stones are matt.
+    ao = np.asarray(load(z, f["occlusion"], "L")) if "occlusion" in f else np.clip(150 + h * 150, 0, 255).astype(np.uint8)
+    rough = np.asarray(load(z, f["roughness"], "L")) if "roughness" in f else np.full_like(ao, 232)
     surface = Image.merge("RGB", (Image.fromarray(ao), Image.fromarray(rough), Image.new("L", (SIZE, SIZE), 0)))
     albedo.save(os.path.join(out, name + ".jpg"), quality=90, subsampling=0); normal.save(os.path.join(out, name + "_normal.png"), optimize=True)
     surface.save(os.path.join(out, name + "_surface.png"), optimize=True); height.save(os.path.join(out, name + "_height.png"), optimize=True)
