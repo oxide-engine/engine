@@ -343,14 +343,54 @@ fn foam_pattern(rest: vec2<f32>, dir: vec2<f32>, t: f32) -> f32 {
     return saturate(1.0 - 0.44 * med_lace - 0.28 * fine_lace + 0.42 * (fbm - 0.5) + 0.08);
 }
 
+// What a mix of two unrelated patterns loses in contrast, given back
+// (Heitz and Neyret, "High-Performance By-Example Noise"): halfway every point
+// is nearer to the mean than in either pattern.
+fn even_contrast(weight: f32) -> f32 {
+    return 1.0 / length(vec2<f32>(1.0 - weight, weight));
+}
+
+// How many directions the foam is drawn in, over half a turn.
+const FOAM_DIRECTIONS: f32 = 8.0;
+
+// Foam pattern drawn out along `dir`, whatever its direction does nearby.
+//
+// Turning the pattern by the direction of every point would turn it around the
+// origin of the world: forty metres from there, a slight bend of the current
+// squeezes it into lines as thin as a fingerprint. So it exists in a few fixed
+// directions only, and the two nearest ones are mixed.
+fn foam_along(rest: vec2<f32>, dir: vec2<f32>, t: f32) -> f32 {
+    let turn = fract(atan2(dir.y, dir.x) / 3.14159265) * FOAM_DIRECTIONS;
+    let first = floor(turn);
+    // Mostly one or the other: a mix is softer than either.
+    let weight = smoothstep(0.25, 0.75, turn - first);
+    let step = 3.14159265 / FOAM_DIRECTIONS;
+    let angle_a = (first % FOAM_DIRECTIONS) * step;
+    let angle_b = ((first + 1.0) % FOAM_DIRECTIONS) * step;
+    var a = 0.5;
+    var b = 0.5;
+    if weight < 1.0 {
+        a = foam_pattern(rest, vec2<f32>(cos(angle_a), sin(angle_a)), t);
+    }
+    if weight > 0.0 {
+        b = foam_pattern(rest, vec2<f32>(cos(angle_b), sin(angle_b)), t);
+    }
+    return 0.5 + mix(a - 0.5, b - 0.5, weight) * even_contrast(weight);
+}
+
 // Foam pattern carried along the current in two cross-faded phases when the
 // water is flowing, or stationary along the wind otherwise.
+//
+// The pattern goes through a threshold afterwards, so its contrast is how much
+// foam there is: with a plain mix the foam of the whole river would shrink and
+// grow with the phase.
 fn foam_lace(rest: vec2<f32>, wind: f32, flow: vec2<f32>, speed: f32, cycle: f32, phase_a: f32, phase_b: f32, phase_mix: f32, t: f32) -> f32 {
     if speed > 0.05 {
         let dir = flow / speed;
-        let a = foam_pattern(rest - flow * phase_a * cycle, dir, t);
-        let b = foam_pattern(rest - flow * phase_b * cycle, dir, t);
-        return mix(a, b, phase_mix);
+        let a = foam_along(rest - flow * phase_a * cycle, dir, t);
+        let b = foam_along(rest - flow * phase_b * cycle, dir, t);
+        let mean = 0.5;
+        return saturate(mean + mix(a - mean, b - mean, phase_mix) * even_contrast(phase_mix));
     }
     return foam_pattern(rest, vec2<f32>(cos(wind), sin(wind)), t);
 }
@@ -909,15 +949,19 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     var wave: Wave;
     let speed = length(flow);
     let cycle = max(water.flow.z, 0.5);
-    let phase_a = fract(time() / cycle);
-    let phase_b = fract(time() / cycle + 0.5);
+    // Each stretch of water is at another point of the cycle, so nothing ever
+    // changes all over the river at once. Slow enough in space that what the
+    // current carries is not stretched.
+    let start = time() / cycle + 2.0 * value_noise(rest * 0.035);
+    let phase_a = fract(start);
+    let phase_b = fract(start + 0.5);
     let phase_mix = abs(phase_a * 2.0 - 1.0);
     if speed > 0.01 {
         let a = waves(rest, distance, true, -flow * phase_a * cycle);
         let b = waves(rest, distance, true, -flow * phase_b * cycle);
         let w = phase_mix;
-        wave.slope = mix(a.slope, b.slope, w);
-        wave.stretch = mix(a.stretch, b.stretch, w);
+        wave.slope = mix(a.slope, b.slope, w) * even_contrast(w);
+        wave.stretch = mix(a.stretch, b.stretch, w) * even_contrast(w);
         wave.turbulence = mix(a.turbulence, b.turbulence, w);
     } else {
         wave = waves(rest, distance, true, vec2<f32>(0.0));
@@ -1018,6 +1062,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     cover = max(cover, saturate(speed - 2.5) * 0.25 * amount);
     cover = saturate(cover);
     var foam = 0.0;
+    // How high the froth stands here, 0–1: its lips catch the light, the holes
+    // of the lace are darker.
+    var froth = 1.0;
     if cover > 0.002 {
         let pattern = foam_lace(rest, water.absorption.w, flow, speed, cycle, phase_a, phase_b, phase_mix, time());
         // Smooth organic threshold (no hard step) that fills into dense white
@@ -1031,7 +1078,9 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
         white = max(white, core * smoothstep(0.22, 0.55, pattern));
         // Far away the lace is smaller than a pixel: blend to its mean.
         let mean = smoothstep(0.2, 0.9, cover) * 0.82;
-        foam = mix(white, mean, smoothstep(45.0, 220.0, distance));
+        let far = smoothstep(45.0, 220.0, distance);
+        foam = mix(white, mean, far);
+        froth = mix(smoothstep(threshold - soft, 1.0, pattern), 0.6, far);
     }
     foam = saturate(foam);
 
@@ -1093,6 +1142,13 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     pbr_input.material.specular_transmission = 0.0;
     pbr_input.material.diffuse_transmission = 0.0;
     var lit = pbr_functions::apply_pbr_lighting(pbr_input);
+    if foam > 0.0 {
+        // Froth is a pile of bubbles: light bounces around in it and comes out
+        // white, whatever side it came from. Flat, it would take the colour of
+        // the sky in the shade and read as blue paint.
+        let grey = vec3<f32>(dot(lit.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+        lit = vec4<f32>(mix(lit.rgb, grey * mix(vec3<f32>(1.0), water.foam.rgb, 0.5), 0.75 * foam) * mix(1.0, 0.55 + 0.6 * froth, foam), lit.a);
+    }
 
     // Premultiplied: `color` is added, the scene behind is kept by `1 - alpha`.
     var color: vec3<f32>;

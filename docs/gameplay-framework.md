@@ -297,12 +297,15 @@ First Person and Third Person templates, as components set up in the level:
 | `ThirdPersonController` | the player | the same keys relative to the camera; turns towards where it walks (`turn_rate`) |
 | `Cameraman` | a camera | the camera rig ([cameraman.md](cameraman.md)): a spring arm that orbits the player without going through walls, a top-down strategy view, point and click, with smooth transitions between them |
 | `CameraRail` | a camera | travels along a spline and takes the view of the game while it runs ([camera-rail.md](camera-rail.md)) |
+| `CameraTour` | the camera of a rail | lets the player go into that shot with a key, pause it and come back |
 
 They run in `GameplaySystems` (only in `GameState::Playing`: a game without a
 main menu sets `GameMode { start_in_menu: false, .. }`) and, in the editor,
 only during Play, so the level does not change while it is edited. While they
 play they capture the mouse (with a Cameraman, only in third person); Shift+F1 frees it in the editor, Esc in a game
-running on its own (a click captures it again). Animation stays in the game:
+running on its own (a click captures it again). `PlayerControls` turns the
+player's keys off and frees the mouse from code, for a dialog or a map
+([camera-rail.md](camera-rail.md)). Animation stays in the game:
 the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
 `grounded` and `jump` from `CharacterState`. The First Person, Third Person
 and Landscape templates use them ([gameplay.md](gameplay.md)).
