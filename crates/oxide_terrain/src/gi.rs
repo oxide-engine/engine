@@ -38,6 +38,12 @@ const QUIET: f32 = 3.0;
 /// about 3 m: for the diffuse light of hills and valleys that is enough. In the
 /// demo valley the frame goes from 22.9 ms (8 m units) to 8.9 ms.
 const UNIT: f32 = 32.0;
+/// Blocks farther than this from every camera have no stand-in: the rays of Patina go
+/// 200 m, and the 64 blocks of a valley of four kilometres took the whole atlas of the
+/// distance fields, leaving the trees without.
+const REACH: f32 = 400.0;
+/// A stand-in goes away only this much farther than where it came in.
+const KEEP: f32 = 1.3;
 
 struct Proxies {
     path: String,
@@ -53,6 +59,14 @@ pub(crate) struct TerrainProxies(EntityHashMap<Proxies>);
 
 fn blocks(chunks: UVec2) -> UVec2 {
     chunks.map(|n| n.div_ceil(BLOCK))
+}
+
+/// Distance over the ground between a point of the terrain and a block.
+fn distance(scale: &Scale, quads: UVec2, block: UVec2, point: Vec2) -> f32 {
+    let low = (block * BLOCK * CHUNK_QUADS).min(quads);
+    let high = (low + BLOCK * CHUNK_QUADS).min(quads);
+    let (a, b) = (scale.to_local(low.as_vec2()), scale.to_local(high.as_vec2()));
+    point.distance(point.clamp(a.min(b), a.max(b)))
 }
 
 /// The surface of a block, in terrain space.
@@ -102,7 +116,7 @@ pub(crate) fn update_proxies(
     mut proxies: ResMut<TerrainProxies>,
     mut meshes: ResMut<Assets<Mesh>>,
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>, Ref<InheritedVisibility>)>,
-    cameras: Query<(), With<Patina>>,
+    cameras: Query<&GlobalTransform, With<Patina>>,
 ) {
     let active = !cameras.is_empty();
     proxies.0.retain(|entity, own| {
@@ -148,6 +162,18 @@ pub(crate) fn update_proxies(
             own.dirty.extend(rect.chunks(state.data().chunks()).map(|chunk| chunk / BLOCK));
             own.edited = now;
         }
+        // From the nearest camera, in the space of the terrain.
+        let into = transform.affine().inverse();
+        let eyes: Vec<Vec2> = cameras.iter().map(|camera| into.transform_point3(camera.translation()).truncate()).collect();
+        let quads = state.data().chunks() * CHUNK_QUADS;
+        let near = |block: UVec2| eyes.iter().map(|&eye| distance(state.scale(), quads, block, eye)).fold(f32::MAX, f32::min);
+        for (index, slot) in own.blocks.iter_mut().enumerate() {
+            let block = UVec2::new(index as u32 % grid.x, index as u32 / grid.x);
+            if slot.is_some() && near(block) > REACH * KEEP {
+                commands.entity(slot.take().unwrap()).try_despawn();
+                own.dirty.insert(block);
+            }
+        }
         if let Some(task) = own.task.as_mut() {
             let Some(done) = block_on(future::poll_once(task)) else { continue };
             own.task = None;
@@ -169,7 +195,10 @@ pub(crate) fn update_proxies(
             }
         }
         if own.task.is_none() && !own.dirty.is_empty() && now - own.edited >= QUIET {
-            let wanted: Vec<UVec2> = own.dirty.drain().collect();
+            let wanted: Vec<UVec2> = own.dirty.extract_if(|block| near(*block) <= REACH).collect();
+            if wanted.is_empty() {
+                continue;
+            }
             let (data, scale) = (state.data().clone(), *state.scale());
             own.task = Some(
                 AsyncComputeTaskPool::get()
@@ -183,6 +212,22 @@ pub(crate) fn update_proxies(
 mod tests {
     use super::*;
     use oxide_protocol::terrain::TerrainDef;
+
+    #[test]
+    fn only_blocks_near_the_camera_have_a_stand_in() {
+        let def = TerrainDef { chunks: [32, 32], spacing: 2.0, ..Default::default() };
+        let scale = Scale::new(&def);
+        let quads = UVec2::splat(32 * CHUNK_QUADS);
+        let side = (BLOCK * CHUNK_QUADS) as f32 * def.spacing;
+        let near = |eye: Vec2| {
+            (0..64).filter(|i| distance(&scale, quads, UVec2::new(i % 8, i / 8), eye) <= REACH).count()
+        };
+        // In the middle of the terrain, on the corner of four blocks.
+        assert_eq!(distance(&scale, quads, UVec2::new(4, 4), Vec2::ZERO), 0.0);
+        assert!((distance(&scale, quads, UVec2::new(5, 4), Vec2::ZERO) - side).abs() < 1e-3);
+        assert!((4..=16).contains(&near(Vec2::ZERO)), "{} blocks", near(Vec2::ZERO));
+        assert_eq!(near(Vec2::splat(1.0e5)), 0);
+    }
 
     #[test]
     fn blocks_cover_the_terrain_facing_up() {
