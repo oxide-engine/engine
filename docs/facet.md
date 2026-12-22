@@ -213,6 +213,8 @@ In a wood the shadow maps cost more than the picture: 27 ms out of 42 in the Lan
 - **The software raster for the light views with more than 20,000 instances** (`--facet-shadow-raster`, now by content). The hardware draws 128 triangles for every cluster, those it does not have too, and the trees of a far slope have a dozen each.
 - **An error of up to 2.5 texels** instead of 1.5.
 
+How far they go is up to the level (`bounds` of the `CascadeShadowConfig` of the sun): beyond the last cascade everything is in full sun, and a wooded slope there turns into flat speckles of light. The Landscape template goes to 3 km (14, 70, 380, 3000 m) instead of 800 m, for 0.3–0.9 ms of GPU (RTX 4080), since the last cascade is drawn once in six frames. Its texels are more than four metres wide, enough for the shade of one tree on the next. The shadows fade out over the last fifth of the last cascade, in every level (a correction to Bevy's `shadows.wesl` in `axes.rs`): Bevy stops them with a cut, which slides over the landscape with the camera.
+
 ## Transparency
 
 `BLEND` materials stay normal Bevy meshes: decided on 2026-12-11 after reading the renderer. It is not a "not yet", it is a "not worth it as it stands":

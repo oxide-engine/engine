@@ -156,6 +156,15 @@ const PATCHES: &[Patch] = &[
         file: "bevy_pbr/render/pbr_functions.wesl",
         edits: &[("return is_front == positive_determinant;", "let mirrored = view_bindings::view.clip_from_view[0][0] < 0.0;\n    return (is_front != mirrored) == positive_determinant;")],
     },
+    // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
+    // slides over a landscape with the camera. They fade out over its last part instead.
+    Patch {
+        file: "bevy_pbr/render/shadows.wesl",
+        edits: &[(
+            "    return shadow;\n}\n\nfn cascade_debug_visualization(",
+            "    let end = (*light).cascades[(*light).num_cascades - 1u].far_bound;\n    let fade = saturate((-view_z / end - 0.8) / 0.2);\n    return mix(shadow, 1.0, fade * fade * (3.0 - 2.0 * fade));\n}\n\nfn cascade_debug_visualization(",
+        )],
+    },
     // Ambient occlusion walks on the screen along directions of the view.
     Patch {
         file: "bevy_pbr/ssao/ssao.wesl",
@@ -266,7 +275,7 @@ fn patch_shaders(mut events: MessageReader<AssetEvent<Shader>>, mut shaders: Res
                     shader.source = Source::Wesl(text.into());
                 }
             }
-            Err(missing) => error!("{}: the correction for the mirrored view does not apply, {missing:?} not found", patch.file),
+            Err(missing) => error!("{}: the correction does not apply, {missing:?} not found", patch.file),
         }
     }
 }
