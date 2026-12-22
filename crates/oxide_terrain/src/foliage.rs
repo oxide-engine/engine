@@ -161,6 +161,29 @@ pub struct Foliage {
     painted: EntityHashMap<Painted>,
     /// Hidden carrier entities compiling `FoliageType::material` graph overrides.
     material_carriers: HashMap<String, MaterialCarrier>,
+    search: Search,
+}
+
+/// How far the camera goes before the blocks around it are looked for again, in
+/// metres. They are wanted this much earlier than they are seen.
+const SEARCH_AGAIN: f32 = 8.0;
+
+/// What the blocks around the camera were last looked for from. With trees seen from
+/// kilometres away they are thousands, too many to go through in every frame.
+#[derive(Default)]
+struct Search {
+    camera: Option<Vec3>,
+    /// Per terrain: whether it is visible, its generation, the types that can be drawn.
+    terrains: Vec<(Entity, bool, u64, Vec<bool>)>,
+    /// Some blocks did not fit in the frame.
+    unfinished: bool,
+}
+
+impl Search {
+    /// Whether the blocks found the last time are no longer the right ones.
+    fn is_due(&self, camera: Vec3, terrains: &[(Entity, bool, u64, Vec<bool>)]) -> bool {
+        self.unfinished || self.terrains != terrains || self.camera.is_none_or(|was| was.distance(camera) >= SEARCH_AGAIN)
+    }
 }
 
 impl Foliage {
@@ -454,18 +477,20 @@ fn update_cells(
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>, &InheritedVisibility)>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
 ) {
-    let Foliage { prototypes, cells, painted, material_carriers } = &mut *foliage;
+    let Foliage { prototypes, cells, painted, material_carriers, search } = &mut *foliage;
     let active = cameras.iter().filter(|(camera, _)| camera.is_active).max_by_key(|(camera, _)| camera.order);
     let Some(camera) = active.map(|(_, at)| at.translation()) else { return };
     let state_of = |entity: Entity| terrains.get(&scene.get(entity).ok()?.1.asset);
 
     // What changed since the last frame.
     let mut known: HashSet<Entity> = HashSet::default();
+    let mut edited = false;
     for (entity, terrain, at, _) in &scene {
         let Some(state) = terrains.get(&terrain.asset) else { continue };
         known.insert(entity);
         let current = &state.current;
         let fresh = painted.get(&entity).is_none_or(|own| own.path != state.path || own.generation != state.generation);
+        edited |= fresh || current.plants || current.def || at.is_changed() || current.heights.or(current.weights).is_some();
         if fresh || current.plants || current.def {
             let new = Painted::new(state);
             let old = painted.insert(entity, new).unwrap_or_default();
@@ -489,6 +514,24 @@ fn update_cells(
     }
     painted.retain(|entity, _| known.contains(entity));
 
+    // The types with a mesh, and a material when they have their own.
+    let can_be_drawn = |def: &oxide_protocol::terrain::FoliageType| {
+        matches!(prototypes.get(&normalize(&def.mesh)), Some(Prototype::Ready(parts)) if !parts.is_empty())
+            && (def.material.is_empty()
+                || !matches!(material_carriers.get(&normalize(&def.material)).map(|c| &c.state), None | Some(OverrideState::Waiting)))
+    };
+    let now: Vec<(Entity, bool, u64, Vec<bool>)> = scene
+        .iter()
+        .filter_map(|(entity, terrain, _, visible)| {
+            let state = terrains.get(&terrain.asset)?;
+            Some((entity, visible.get(), state.generation, state.def().foliage.iter().map(can_be_drawn).collect()))
+        })
+        .collect();
+    if !edited && !search.is_due(camera, &now) && !cells.values().any(|cell| cell.stale) {
+        return;
+    }
+    *search = Search { camera: Some(camera), terrains: now, unfinished: false };
+
     // The blocks that are needed around the camera.
     let mut wanted: HashMap<CellKey, f32> = HashMap::default();
     for (entity, terrain, at, visible) in &scene {
@@ -505,15 +548,7 @@ fn update_cells(
         };
         let half = Vec2::from(state.def().extent()) * 0.5;
         for (kind, def) in state.def().foliage.iter().enumerate() {
-            if !matches!(prototypes.get(&normalize(&def.mesh)), Some(Prototype::Ready(parts)) if !parts.is_empty()) {
-                continue;
-            }
-            if !def.material.is_empty()
-                && matches!(
-                    material_carriers.get(&normalize(&def.material)).map(|c| &c.state),
-                    None | Some(OverrideState::Waiting)
-                )
-            {
+            if !can_be_drawn(def) {
                 continue;
             }
             let size = block_cells(def);
@@ -521,14 +556,14 @@ fn update_cells(
             for &cell in own.bins[kind].keys() {
                 let block = block_of(cell);
                 let d = distance(block, size);
-                if def.draw_distance <= 0.0 || d < def.draw_distance {
+                if def.draw_distance <= 0.0 || d < def.draw_distance + SEARCH_AGAIN {
                     wanted.insert(CellKey { terrain: entity, kind, block, size }, d);
                 }
             }
             if def.layer.is_empty() {
                 continue;
             }
-            let reach = grow_distance(def);
+            let reach = grow_distance(def) + SEARCH_AGAIN;
             let (min, max) = (block_of(cell_of((eye - reach).max(-half))), block_of(cell_of((eye + reach).min(half))));
             for y in min.y..=max.y {
                 for x in min.x..=max.x {
@@ -558,6 +593,7 @@ fn update_cells(
     }
     missing.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut budget = PLANTS_PER_FRAME;
+    let all = missing.len();
     missing.retain(|(key, _)| {
         let Some(state) = state_of(key.terrain).filter(|_| budget > 0.0) else { return false };
         let kind = &state.def().foliage[key.kind];
@@ -566,6 +602,7 @@ fn update_cells(
         budget -= key.cells().map(|cell| painted.at(key.kind, cell).len()).sum::<usize>() as f32 + grown + 50.0;
         true
     });
+    search.unfinished = missing.len() < all;
     let painted = &*painted;
     let results: Vec<(CellKey, Vec<(Affine3A, f32)>)> = ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
         for &(key, _) in &missing {
@@ -669,5 +706,17 @@ mod tests {
     fn foliage_systems_have_no_access_conflicts() {
         IntoSystem::into_system(update_prototypes).initialize(&mut World::new());
         IntoSystem::into_system(update_cells).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_blocks_are_looked_for_again_when_something_moved() {
+        let terrain = |generation: u64, ready: bool| vec![(Entity::PLACEHOLDER, true, generation, vec![ready])];
+        assert!(Search::default().is_due(Vec3::ZERO, &[]), "the first time");
+        let search = Search { camera: Some(Vec3::ZERO), terrains: terrain(1, false), unfinished: false };
+        let near = Vec3::X * (SEARCH_AGAIN * 0.9);
+        assert!(!search.is_due(near, &terrain(1, false)));
+        assert!(search.is_due(Vec3::X * SEARCH_AGAIN, &terrain(1, false)), "the camera went on");
+        assert!(search.is_due(near, &terrain(2, false)) && search.is_due(near, &terrain(1, true)) && search.is_due(near, &[]));
+        assert!(Search { unfinished: true, ..search }.is_due(near, &terrain(1, false)));
     }
 }

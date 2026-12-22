@@ -173,6 +173,9 @@ terrain grid.
   of the mesh. A block is 32 m wide for what is seen up to 300 m, 128 m up to a
   kilometre and 256 m beyond (`block_cells`), or the trees of a valley would be a
   hundred thousand entities.
+  Which blocks are needed is worked out again when the camera has gone 8 m
+  (`SEARCH_AGAIN`), or when the terrain, its plant types or their meshes changed, not in
+  every frame: with trees seen from two kilometres it took 1.7 ms of the game thread.
 - **Terrains made elsewhere**: `cargo run -p oxide_terrain --example from_rasters -- <file.oxterrain> <heights.f32> <weights.u8>`
   writes the data of a terrain from raw heights in metres and raw layer weights. The valley of the Landscape template
   comes from `tools/forest_pack/valley.py` this way.
