@@ -9,8 +9,8 @@ Which license applies
   Haven's dead_tree_trunk_02 (https://polyhaven.com/a/dead_tree_trunk_02). They
   are dedicated to the public domain under CC0 1.0 Universal
   (https://creativecommons.org/publicdomain/zero/1.0/).
-- All other models and embedded textures in this folder (pine.glb, maple.glb,
-  young_tree.glb, shrub.glb, fern.glb, nettles.glb, grass.glb, grass_b.glb,
+- All other models and textures in this folder (the pines, maples, ashes and young
+  trees with textures/, shrub.glb, fern.glb, nettles.glb, grass.glb, grass_b.glb,
   fallen_branch.glb, and the textures of cliff_boulder.glb) are derived from
   the forest content pack of NVIDIA's
   vk_forest_ray_tracing / dx12_forest_ray_tracing samples and are licensed
