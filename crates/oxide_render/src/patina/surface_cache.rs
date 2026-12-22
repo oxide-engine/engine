@@ -52,8 +52,11 @@ const REFRESH_INTERVAL: u64 = 8;
 /// compiles: after a new material or a new object the cards are captured again
 /// after these times, without waiting for the slow round of all the cards.
 const RECAPTURE_AFTER: [Duration; 2] = [Duration::from_millis(1500), Duration::from_secs(6)];
-/// First render layer of the capture cameras.
-const CAPTURE_LAYER_BASE: usize = 24;
+/// First render layer of the capture cameras, far from every layer someone looks
+/// at. They were 24 to 39, and 31 is the layer of the editor's gizmos, which the
+/// editor camera draws: whenever the camera of that layer photographed a tree, its
+/// hidden coarse copy flashed in the viewport.
+const CAPTURE_LAYER_BASE: usize = 128;
 
 /// Marks the internal entities of Patina (capture cameras): the editor does not
 /// show them and scenes do not save them.
@@ -237,7 +240,8 @@ fn spawn_capture_cameras(mut commands: Commands, mut images: ResMut<Assets<Image
                 scaling_mode: ScalingMode::Fixed { width: 1.0, height: 1.0 },
                 ..OrthographicProjection::default_3d()
             }),
-            RenderLayers::layer(CAPTURE_LAYER_BASE + index),
+            // `RenderLayers::layer` stops at layer 63.
+            RenderLayers::none().with(CAPTURE_LAYER_BASE + index),
             Msaa::Off,
             DepthPrepass,
             DeferredPrepass,
@@ -726,6 +730,17 @@ pub(super) fn viewer_position<'a>(cameras: impl Iterator<Item = (&'a Camera, &'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the capture cameras photograph is hidden from everyone else. The layers
+    /// of the engine (the editor's gizmos on 31, previews, thumbnails, outputs) are
+    /// all in the first 64.
+    #[test]
+    fn capture_layers_are_nobody_elses() {
+        let taken = RenderLayers::from_layers(&(0..64).collect::<Vec<_>>());
+        for index in 0..CAPTURE_CAMERAS {
+            assert!(!taken.intersects(&RenderLayers::none().with(CAPTURE_LAYER_BASE + index)), "camera {index}");
+        }
+    }
 
     #[test]
     fn systems_have_no_access_conflicts() {
