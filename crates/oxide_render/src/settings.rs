@@ -90,6 +90,8 @@ pub struct RenderSettings {
     #[reflect(default)]
     pub lens_distortion: LensDistortionSettings,
     #[reflect(default)]
+    pub sharpening: SharpeningSettings,
+    #[reflect(default)]
     pub film_grain: FilmGrainSettings,
     /// Scenes saved before lens flares do not have it.
     #[reflect(default)]
@@ -146,6 +148,7 @@ impl Default for RenderSettings {
             chromatic_aberration: ChromaticAberrationSettings::default(),
             vignette: VignetteSettings::default(),
             lens_distortion: LensDistortionSettings::default(),
+            sharpening: SharpeningSettings::default(),
             film_grain: FilmGrainSettings::default(),
             lens_flare: LensFlareSettings::default(),
             screen_space_reflections: ScreenSpaceReflectionsSettings::default(),

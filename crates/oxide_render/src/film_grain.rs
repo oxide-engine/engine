@@ -6,6 +6,7 @@
 //! they will be seen. The settings are resolved per camera in the extraction, like the
 //! height fog.
 
+use bevy::anti_alias::contrast_adaptive_sharpening::cas;
 use bevy::anti_alias::fxaa::fxaa;
 use bevy::anti_alias::smaa::smaa;
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -38,7 +39,7 @@ impl Plugin for FilmGrainPlugin {
             .add_systems(ExtractSchedule, extract_film_grain)
             .add_systems(
                 Core3d,
-                film_grain.after(tonemapping).after(fxaa).after(smaa).before(upscaling).in_set(Core3dSystems::PostProcess),
+                film_grain.after(tonemapping).after(fxaa).after(smaa).after(cas).before(upscaling).in_set(Core3dSystems::PostProcess),
             );
     }
 }
