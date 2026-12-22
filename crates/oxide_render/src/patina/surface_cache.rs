@@ -496,10 +496,11 @@ fn update_surface_cache(
     // that opens). Walking through a wood keeps more than `CAPTURE_BACKLOG` cards
     // waiting all the time (every tree that comes near wants larger ones): with
     // sixteen more views each frame the game ran at half its speed for as long as
-    // one walked, for a light that is already there at a coarser size.
+    // one walked, for a light that is already there at a coarser size. In a flight
+    // over a wood few cards are captured too, but what is seen is on its way out.
     let taken = || cache.cards.values().flat_map(|(_, states)| states).filter(|(_, state)| state.captured);
     let captured = taken().count();
-    let opening = requests.len() > CAPTURE_BACKLOG && captured < OPENING_CARDS;
+    let opening = still && requests.len() > CAPTURE_BACKLOG && captured < OPENING_CARDS;
     // The captures of the first round (3b) and those of a changed material.
     let to_redo = taken().any(|(_, state)| state.captured_at <= captured as u64);
     let urgent = to_redo || requests.iter().any(|request| request.4);
