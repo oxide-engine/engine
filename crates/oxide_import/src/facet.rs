@@ -13,7 +13,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 /// Changes whenever the format or the builder changes: it invalidates the blobs.
-pub const FACET_PIPELINE_VERSION: u32 = 10;
+pub const FACET_PIPELINE_VERSION: u32 = 27;
 
 /// Numbers of a conversion.
 #[derive(Clone, Debug, Default)]
@@ -122,6 +122,12 @@ pub fn convert(
     Ok((file, stats))
 }
 
+/// The mesh Facet builds a primitive from.
+#[cfg(test)]
+pub(crate) fn source_mesh(doc: &Value, buffers: Vec<Vec<u8>>, mesh: usize, primitive: usize) -> anyhow::Result<dag::SourceMesh> {
+    Accessors { doc, buffers: &buffers, options: ConvertOptions::new(14) }.primitive(&doc["meshes"][mesh]["primitives"][primitive])
+}
+
 /// Reading of glTF accessors (only what Facet needs).
 struct Accessors<'a> {
     doc: &'a Value,
@@ -173,6 +179,11 @@ impl Accessors<'_> {
             None => (0..positions.len() as u32).collect(),
         };
         let mut mesh = dag::SourceMesh { positions, normals, uvs, colors, indices, detail_floor: 0.0 };
+        if let Some(parts) = primitive.pointer(crate::assembly::PARTS).and_then(Value::as_array) {
+            for part in parts {
+                self.place(part, &mut mesh).context("assembly")?;
+            }
+        }
         // Degenerate triangles (two equal indices): they cover nothing and
         // would confuse adjacency and simplification.
         let mut kept = Vec::with_capacity(mesh.indices.len());
@@ -197,6 +208,27 @@ impl Accessors<'_> {
             oxide_render::facet::core::tessellate::tessellate_source(&mut mesh, edge, MAX_TESSELLATED_TRIANGLES);
         }
         Ok(mesh)
+    }
+
+    /// Adds every copy of a part of an assembly to `mesh` (see [`crate::assembly`]).
+    fn place(&self, part: &Value, mesh: &mut dag::SourceMesh) -> anyhow::Result<()> {
+        let accessor = |owner: &Value, name: &str| owner[name].as_u64().map(|a| a as usize).with_context(|| format!("no {name}"));
+        let (attributes, instances) = (&part["attributes"], &part["instances"]);
+        let optional = |owner: &Value, name: &str| owner[name].as_u64().map(|a| self.floats::<4>(a as usize)).transpose();
+        let piece = crate::assembly::Piece {
+            positions: self.floats(accessor(attributes, "POSITION")?)?,
+            normals: self.floats(accessor(attributes, "NORMAL")?)?,
+            uvs: self.floats(accessor(attributes, "TEXCOORD_0")?)?,
+            colors: optional(attributes, "COLOR_0")?,
+            indices: self.indices(accessor(part, "indices")?)?,
+        };
+        let places = crate::assembly::Places {
+            translation: self.floats(accessor(instances, "TRANSLATION")?)?,
+            axes: [self.floats(accessor(instances, "X")?)?, self.floats(accessor(instances, "Y")?)?, self.floats(accessor(instances, "Z")?)?],
+            lean: instances["LEAN"].as_u64().map(|a| self.floats(a as usize)).transpose()?,
+            colors: optional(instances, "COLOR")?,
+        };
+        crate::assembly::place(&piece, &places, mesh)
     }
 
     /// Bytes of an accessor: (data, stride, count, component type, normalized).

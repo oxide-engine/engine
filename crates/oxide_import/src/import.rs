@@ -146,8 +146,7 @@ pub fn import(
         let bytes = std::fs::read(content.join(&record.path))?;
         if bytes.starts_with(b"glTF") {
             // GLB: buffers and images are inside the file (animated characters,
-            // downloaded models). The embedded textures stay PNG/JPEG: no BCn
-            // and no mips until they are needed.
+            // plants, downloaded models): `convert_glb` compresses them there.
             glbs.push(record);
             continue;
         }
@@ -252,6 +251,7 @@ pub fn import(
     report.texture_time = texture_start.elapsed();
 
     // 3. Rewritten glTF files and their buffers.
+    let mut virtualized: Vec<(&AssetRecord, Value, FacetBuffer)> = Vec::new();
     for (record, mut doc) in documents {
         // Displacement from Blender: a material graph per material that has it,
         // before the images point to their KTX2.
@@ -284,21 +284,17 @@ pub fn import(
 
         if settings.virtual_geometry == Some(true) {
             // The converted glTF has one buffer, the one written next to it.
-            let buffer = |_: Option<&str>| std::fs::read(&bin_blob).with_context(|| format!("buffer {}", bin_blob.display()));
-            if let Err(error) =
-                import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
-            {
-                report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path));
-            }
+            virtualized.push((record, doc, FacetBuffer::File(bin_blob)));
         }
     }
 
     // GLB: the same conversion, in one file.
-    let converted: Vec<(&AssetRecord, anyhow::Result<ManifestEntry>)> =
-        glbs.par_iter().map(|record| (*record, convert_glb(&content, &imported, record, options.force))).collect();
+    let converted: Vec<(&AssetRecord, anyhow::Result<(ManifestEntry, Vec<String>)>)> =
+        glbs.par_iter().map(|record| (*record, convert_glb(&content, &imported, record, project.config.import.max_texture_size, options))).collect();
     for (record, result) in converted {
         match result {
-            Ok(entry) => {
+            Ok((entry, warnings)) => {
+                report.warnings.extend(warnings.into_iter().map(|warning| format!("{}: {warning}", record.path)));
                 if let Ok(bytes) = std::fs::read(content.join(&record.path))
                     && let Ok(doc) = gltf::parse_document(&bytes)
                     && doc["materials"].as_array().is_some_and(|m| m.iter().any(|m| m["extensions"].get(crate::displacement::EXTENSION).is_some()))
@@ -308,23 +304,43 @@ pub fn import(
                 let settings = record.gltf.clone().unwrap_or_default();
                 if settings.virtual_geometry == Some(true) {
                     // Facet reads the converted GLB: the same axes and nodes the game loads.
-                    let facet = (|| -> anyhow::Result<()> {
-                        let bytes = std::fs::read(imported.join(&entry.blob))?;
-                        let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
-                        let buffer = |uri: Option<&str>| match uri {
-                            None => crate::axes::glb_bin(&bytes).map(<[u8]>::to_vec).context("the GLB has no binary chunk"),
-                            Some(uri) => bail!("a GLB with the external buffer {uri}"),
-                        };
-                        import_facet(project, db, record, &doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
-                    })();
-                    if let Err(error) = facet {
-                        report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path));
+                    let file = imported.join(&entry.blob);
+                    match std::fs::read(&file).map_err(anyhow::Error::from).and_then(|bytes| gltf::parse_document(&bytes)) {
+                        Ok(doc) => virtualized.push((record, doc, FacetBuffer::Glb(file))),
+                        Err(error) => report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path)),
                     }
                 }
                 manifest.entries.insert(record.path.clone(), entry);
                 report.gltf_processed += 1;
             }
             Err(error) => report.warnings.push(format!("{}: {error:#}", record.path)),
+        }
+    }
+
+    // 3b. Virtual geometry, a few models at a time: some steps of the build of a tree
+    // run on one thread, and all of the trees together would not fit in memory.
+    for models in virtualized.chunks(FACET_AT_ONCE) {
+        let built: Vec<(Manifest, ImportReport)> = models
+            .par_iter()
+            .map(|(record, doc, source)| {
+                let (mut manifest, mut report) = (Manifest::new(), ImportReport::default());
+                let settings = record.gltf.clone().unwrap_or_default();
+                let buffer = |uri: Option<&str>| source.read(uri);
+                if let Err(error) =
+                    import_facet(project, db, record, doc, &buffer, facet_options(project, &settings), options, &mut manifest, &mut report)
+                {
+                    report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path));
+                }
+                (manifest, report)
+            })
+            .collect();
+        for (one, facet) in built {
+            manifest.entries.extend(one.entries);
+            report.warnings.extend(facet.warnings);
+            report.facet_processed += facet.facet_processed;
+            report.facet_cached += facet.facet_cached;
+            report.facet_triangles += facet.facet_triangles;
+            report.facet_time += facet.facet_time;
         }
     }
 
@@ -604,21 +620,118 @@ fn convert_gltf(
     Ok((doc, bin_out))
 }
 
-/// Writes a GLB in the engine's axes.
-fn convert_glb(content: &Path, imported: &Path, record: &AssetRecord, force: bool) -> anyhow::Result<ManifestEntry> {
+/// Changes with what [`compress_embedded`] writes: invalidates the processed GLBs.
+const EMBEDDED_TEXTURES_VERSION: u32 = 1;
+
+/// Writes a GLB in the engine's axes, with its images compressed. Also returns
+/// what went wrong with single images.
+fn convert_glb(
+    content: &Path,
+    imported: &Path,
+    record: &AssetRecord,
+    max_size: Option<u32>,
+    options: &ImportOptions,
+) -> anyhow::Result<(ManifestEntry, Vec<String>)> {
     let settings = record.gltf.clone().unwrap_or_default();
-    let key = cache_key(&["glb", &crate::axes::GLTF_PIPELINE_VERSION.to_string(), &record.hash, &settings.pivot_key()]);
+    let key = cache_key(&[
+        "glb",
+        &crate::axes::GLTF_PIPELINE_VERSION.to_string(),
+        &EMBEDDED_TEXTURES_VERSION.to_string(),
+        &format!("{max_size:?} {:?}", options.quality),
+        &record.hash,
+        &settings.pivot_key(),
+    ]);
     let blob = format!("{key}.glb");
     let out = imported.join(&blob);
-    if force || !out.is_file() {
+    let mut warnings = Vec::new();
+    if options.force || !out.is_file() {
         let bytes = std::fs::read(content.join(&record.path))?;
         let mut doc = gltf::parse_document(&bytes)?;
-        let bin = crate::axes::convert(&mut doc, crate::axes::glb_bin(&bytes), &|uri| bail!("a GLB with the external buffer {uri}"))?;
+        let bin = match crate::axes::glb_bin(&bytes) {
+            Some(bin) => {
+                let (bin, failed) = compress_embedded(&mut doc, bin, max_size, options.quality);
+                warnings = failed;
+                Some(bin)
+            }
+            None => None,
+        };
+        let bin = crate::axes::convert(&mut doc, bin.as_deref(), &|uri| bail!("a GLB with the external buffer {uri}"))?;
         crate::objects::apply_pivot(&mut doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
         write_atomic(&out, &crate::axes::write_glb(&doc, &bin)?)?;
     }
     let size = std::fs::metadata(&out)?.len();
-    Ok(ManifestEntry { source: record.guid, blob, size })
+    Ok((ManifestEntry { source: record.guid, blob, size }, warnings))
+}
+
+/// The images inside a GLB become KTX2 with BCn and mips, like those in their own
+/// files. Left as PNG they had no mips at all: the bark and the leaves of a tree
+/// sparkled from ten metres on, and every texture took four times the memory.
+///
+/// Returns the binary chunk with the new images after the old data (the conversion
+/// of the axes packs it and drops the old ones) and the images that stay as they
+/// were because they could not be converted.
+fn compress_embedded(doc: &mut Value, bin: &[u8], max_size: Option<u32>, quality: ctt::Quality) -> (Vec<u8>, Vec<String>) {
+    let mut bin = bin.to_vec();
+    let embedded: Vec<(usize, TextureRole, std::ops::Range<usize>)> = gltf::image_roles(doc)
+        .into_iter()
+        .filter_map(|(image, role)| {
+            let entry = &doc["images"][image];
+            if entry["mimeType"].as_str() == Some("image/ktx2") {
+                return None;
+            }
+            let view = &doc["bufferViews"][entry["bufferView"].as_u64()? as usize];
+            let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+            Some((image, role, start..start + view["byteLength"].as_u64()? as usize))
+        })
+        .collect();
+    let compressed: Vec<(usize, anyhow::Result<Vec<u8>>)> = embedded
+        .par_iter()
+        .map(|(image, role, range)| {
+            let source = bin.get(range.clone()).context("the image is past the end of the file");
+            (*image, source.and_then(|source| compress_texture(source, &TextureJob { role: *role, max_size }, quality)))
+        })
+        .collect();
+    let mut failed = Vec::new();
+    for (image, ktx2) in compressed {
+        match ktx2 {
+            Ok(ktx2) => {
+                bin.resize(bin.len().next_multiple_of(4), 0);
+                let view = serde_json::json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": ktx2.len() });
+                bin.extend_from_slice(&ktx2);
+                let Some(views) = doc.get_mut("bufferViews").and_then(Value::as_array_mut) else { continue };
+                views.push(view);
+                let view = views.len() - 1;
+                doc["images"][image]["bufferView"] = Value::from(view);
+                doc["images"][image]["mimeType"] = Value::from("image/ktx2");
+            }
+            Err(error) => failed.push(format!("image {image} stays without mipmaps: {error:#}")),
+        }
+    }
+    (bin, failed)
+}
+
+/// Models turned into virtual geometry at the same time.
+const FACET_AT_ONCE: usize = 4;
+
+/// Where the vertices of a converted model are.
+enum FacetBuffer {
+    /// The buffer next to a glTF.
+    File(std::path::PathBuf),
+    /// The binary chunk of this GLB.
+    Glb(std::path::PathBuf),
+}
+
+impl FacetBuffer {
+    fn read(&self, uri: Option<&str>) -> anyhow::Result<Vec<u8>> {
+        match (self, uri) {
+            (Self::File(path), _) => std::fs::read(path).with_context(|| format!("buffer {}", path.display())),
+            (Self::Glb(path), None) => {
+                let bytes = std::fs::read(path)?;
+                crate::axes::glb_bin(&bytes).map(<[u8]>::to_vec).context("the GLB has no binary chunk")
+            }
+            (Self::Glb(_), Some(uri)) => bail!("a GLB with the external buffer {uri}"),
+        }
+    }
 }
 
 pub(crate) fn cache_key(parts: &[&str]) -> String {
@@ -740,6 +853,13 @@ fn compress_texture(
             let (nw, nh) = (((w as f32 * scale) as u32).max(1), ((h as f32 * scale) as u32).max(1));
             rgba = image::imageops::resize(&rgba, nw, nh, image::imageops::FilterType::Triangle);
         }
+    }
+    // Block compression works on squares of four texels: the GPU refuses a texture
+    // whose sides are not multiples of four.
+    let (width, height) = rgba.dimensions();
+    let (whole_width, whole_height) = (width.next_multiple_of(4), height.next_multiple_of(4));
+    if (whole_width, whole_height) != (width, height) {
+        rgba = image::imageops::resize(&rgba, whole_width, whole_height, image::imageops::FilterType::Triangle);
     }
     let (width, height) = rgba.dimensions();
 
@@ -898,6 +1018,36 @@ fn compile_tarsia_scripts(
 
 #[cfg(test)]
 mod tests {
+
+    /// The images inside a GLB get BCn and mips, whatever their size; one that cannot
+    /// be read stays as it is and the model still opens.
+    #[test]
+    fn embedded_images_are_compressed() {
+        use super::*;
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(30, 18, image::Rgba([120, 90, 40, 255])).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let mut bin = png.clone();
+        bin.extend_from_slice(b"not an image");
+        let mut doc = serde_json::json!({
+            "asset": { "version": "2.0" },
+            "buffers": [{ "byteLength": bin.len() }],
+            "bufferViews": [{ "buffer": 0, "byteLength": png.len() }, { "buffer": 0, "byteOffset": png.len(), "byteLength": 12 }],
+            "images": [{ "bufferView": 0, "mimeType": "image/png" }, { "bufferView": 1, "mimeType": "image/png" }],
+            "textures": [{ "source": 0 }, { "source": 1 }],
+            "materials": [{ "pbrMetallicRoughness": { "baseColorTexture": { "index": 0 } }, "normalTexture": { "index": 1 } }]
+        });
+        let (bin, failed) = compress_embedded(&mut doc, &bin, None, ctt::Quality::Fast);
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert_eq!(doc["images"][1]["mimeType"], "image/png");
+        assert_eq!(doc["images"][0]["mimeType"], "image/ktx2");
+        let bin = crate::axes::convert(&mut doc, Some(&bin), &|uri| bail!("{uri}")).unwrap();
+        let view = &doc["bufferViews"][doc["images"][0]["bufferView"].as_u64().unwrap() as usize];
+        let ktx2 = &bin[view["byteOffset"].as_u64().unwrap() as usize..][..view["byteLength"].as_u64().unwrap() as usize];
+        assert_eq!(&ktx2[1..7], b"KTX 20");
+        let word = |at: usize| u32::from_le_bytes(ktx2[at..at + 4].try_into().unwrap());
+        // Width and height rounded up to whole blocks, all the way down to one texel.
+        assert_eq!((word(20), word(24), word(40)), (32, 20, 6));
+    }
     #[test]
     fn the_name_suggests_the_role_of_an_unused_texture() {
         use super::role_from_name;
