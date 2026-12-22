@@ -7,6 +7,7 @@
 //! accumulation. The composite adds the irradiance × diffuse colour
 //! to the scene after Bevy's direct light.
 
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -18,6 +19,7 @@ use bevy::light::AmbientLight;
 use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::camera::CameraMainTextureUsages;
 use bevy::pbr::ScreenSpaceAmbientOcclusionResources;
 use bevy::pbr::deferred::DeferredLightingPipeline;
 use bevy::pbr::generate::RenderEnvironmentMap;
@@ -30,7 +32,7 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::texture::GpuImage;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
-use bevy::render::view::{ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
+use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 use oxide_protocol::visualization::Visualization;
@@ -143,12 +145,16 @@ impl GatherTextures {
 
 /// The lit scene of the previous frame, for the screen trace of the
 /// reflections: a copy of Bevy's main texture at the end of the main pass.
+/// It also stands in for the frames that Bevy cannot light yet
+/// ([`patina_scene_history`]).
 #[derive(Component)]
 pub struct SceneColorHistory {
     texture: Texture,
     view: TextureView,
     /// A frame has been copied (until then the screen trace is off).
     valid: AtomicBool,
+    /// Where the camera was in that frame.
+    taken_from: Mutex<GlobalTransform>,
 }
 
 #[derive(Resource)]
@@ -194,7 +200,7 @@ pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/composite.wesl");
     embedded_asset!(app, "shaders/reflections.wesl");
     embedded_asset!(app, "shaders/water_reflections.wesl");
-    app.add_systems(PostUpdate, no_ambient_on_patina_cameras);
+    app.add_systems(PostUpdate, (no_ambient_on_patina_cameras, let_history_go_back));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .init_resource::<CompositePipelines>()
@@ -218,6 +224,15 @@ pub(super) fn build(app: &mut App) {
 fn no_ambient_on_patina_cameras(mut commands: Commands, cameras: Query<Entity, (With<Patina>, Without<AmbientLight>)>) {
     for camera in &cameras {
         commands.entity(camera).insert(AmbientLight { brightness: 0.0, ..default() });
+    }
+}
+
+/// The last lit scene can be copied back into the picture of a Patina camera.
+fn let_history_go_back(mut cameras: Query<&mut CameraMainTextureUsages, With<Patina>>) {
+    for mut usages in &mut cameras {
+        if !usages.0.contains(TextureUsages::COPY_DST) {
+            usages.0 |= TextureUsages::COPY_DST;
+        }
     }
 }
 
@@ -533,11 +548,11 @@ fn prepare_gather(
             sample_count: 1,
             dimension: TextureDimension::D2,
             format: source.format(),
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&TextureViewDescriptor::default());
-        commands.entity(entity).insert(SceneColorHistory { texture, view, valid: AtomicBool::new(false) });
+        commands.entity(entity).insert(SceneColorHistory { texture, view, valid: AtomicBool::new(false), taken_from: default() });
     }
     for (entity, camera, existing) in &views {
         let Some(size) = camera.physical_viewport_size else { continue };
@@ -1084,17 +1099,39 @@ pub(crate) fn patina_composite(
 }
 
 /// Copies the lit scene for the next frame's screen trace (see `SceneColorHistory`).
-pub(crate) fn patina_scene_history(view: ViewQuery<(&ViewTarget, &SceneColorHistory, &Patina)>, mut ctx: RenderContext) {
-    let (target, history, patina) = view.into_inner();
-    // Without reflection rays (Medium, Low) nobody reads it.
+///
+/// The other way round while Bevy's lighting compiles (from one second to more than seven, the first
+/// time that a setting asks for another variant of it): the surfaces would be flat grey, so
+/// the last lit scene stays in their place. Only while the camera stands still: a picture
+/// that does not follow it would look like a game that hangs.
+pub(crate) fn patina_scene_history(
+    view: ViewQuery<(&ViewTarget, &ExtractedView, &SceneColorHistory, &Patina, Option<&DeferredLightingPipeline>)>,
+    pipeline_cache: Res<PipelineCache>,
+    mut ctx: RenderContext,
+) {
+    let (target, camera, history, patina, lighting) = view.into_inner();
+    // Without reflection rays (Medium, Low) nobody reads it, and what it holds gets old.
     if patina.quality < PatinaQuality::High {
+        history.valid.store(false, Ordering::Relaxed);
         return;
     }
     let source = target.main_texture();
     if source.size() != history.texture.size() || source.format() != history.texture.format() {
         return;
     }
+    // Not for a shader with an error, which would leave the picture still for ever.
+    let compiling = lighting.is_some_and(|lighting| {
+        matches!(pipeline_cache.get_render_pipeline_state(lighting.pipeline_id), CachedPipelineState::Queued | CachedPipelineState::Creating(_))
+    });
+    if compiling {
+        let still = *history.taken_from.lock().unwrap() == camera.world_from_view;
+        if still && history.valid.load(Ordering::Relaxed) && source.usage().contains(TextureUsages::COPY_DST) {
+            ctx.command_encoder().copy_texture_to_texture(history.texture.as_image_copy(), source.as_image_copy(), source.size());
+        }
+        return;
+    }
     ctx.command_encoder().copy_texture_to_texture(source.as_image_copy(), history.texture.as_image_copy(), source.size());
+    *history.taken_from.lock().unwrap() = camera.world_from_view;
     history.valid.store(true, Ordering::Relaxed);
 }
 
@@ -1106,5 +1143,6 @@ mod tests {
     fn scene_history_systems_initialize_without_conflicts() {
         IntoSystem::into_system(prepare_gather).initialize(&mut World::new());
         IntoSystem::into_system(patina_scene_history).initialize(&mut World::new());
+        IntoSystem::into_system(let_history_go_back).initialize(&mut World::new());
     }
 }
