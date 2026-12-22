@@ -19,7 +19,7 @@ use oxide_axes::glam::{Mat4, Quat, Vec3, Vec4};
 use serde_json::{Value, json};
 
 /// Changes with the conversion: invalidates the processed glTF.
-pub const GLTF_PIPELINE_VERSION: u32 = 3;
+pub const GLTF_PIPELINE_VERSION: u32 = 4;
 
 const FLOAT: u64 = 5126;
 const UNSIGNED_INT: u64 = 5125;
@@ -185,7 +185,22 @@ impl Document<'_> {
                     primitive["indices"] = json!(indices);
                     primitive["mode"] = json!(4);
                 }
+                self.assembly(&mut primitive)?;
                 self.doc["meshes"][mesh]["primitives"][part] = primitive;
+            }
+        }
+        Ok(())
+    }
+
+    /// The pieces and the places of an assembly (see [`crate::assembly`]).
+    fn assembly(&mut self, primitive: &mut Value) -> anyhow::Result<()> {
+        let Some(parts) = primitive.pointer_mut(crate::assembly::PARTS).and_then(Value::as_array_mut) else { return Ok(()) };
+        for part in parts {
+            self.attributes(&mut part["attributes"])?;
+            let indices = index(&part["indices"]).context("a part of an assembly without indices")?;
+            part["indices"] = json!(self.turn(Some(indices), 0, 4)?);
+            for name in ["TRANSLATION", "X", "Y", "Z", "LEAN"] {
+                self.replace(&mut part["instances"], name, Role::Point)?;
             }
         }
         Ok(())
@@ -513,6 +528,11 @@ fn accessor_links(doc: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
             all(primitive.get_mut("attributes"), visit);
             list(primitive, "targets").iter_mut().for_each(|target| all(Some(target), visit));
             primitive.get_mut("indices").map(&mut *visit);
+            for part in primitive.pointer_mut(crate::assembly::PARTS).and_then(Value::as_array_mut).into_iter().flatten() {
+                all(part.get_mut("attributes"), visit);
+                all(part.get_mut("instances"), visit);
+                part.get_mut("indices").map(&mut *visit);
+            }
         }
     }
     for skin in list(doc, "skins") {

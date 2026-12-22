@@ -188,8 +188,8 @@ package brings the model and clips with it. For glTFs it records the
 animations (name, duration, channels) and the number of bones.
 
 The importer used to copy only `.gltf` + `.bin`: now `.glb` files are copied
-as they are (embedded buffers and images; embedded textures do not go through
-BCn). Without this, characters downloaded as GLB did not reach the game.
+as they are (embedded buffers and images; since then their axes are converted and their
+textures compressed too, see `docs/asset-pipeline.md`). Without this, characters downloaded as GLB did not reach the game.
 
 ## Runtime
 

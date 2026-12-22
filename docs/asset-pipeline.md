@@ -106,7 +106,7 @@ Content/ (source)  ──scan──▶  index.db (GUID, hash, dependencies, sear
 | Source | Processed |
 |---|---|
 | glTF + `.bin` | glTF with image URIs rewritten to `.ktx2`, lights with intensity 0 removed, `range` computed for lights that lack it; `.bin` identical |
-| GLB | turned to the engine's axes; quantized meshes (`KHR_mesh_quantization`, gltfpack) are written back as float, which the game's loader requires (embedded images: no BCn); with `virtual_geometry` Facet converts the converted GLB, reading its binary chunk |
+| GLB | turned to the engine's axes; quantized meshes (`KHR_mesh_quantization`, gltfpack) are written back as float, which the game's loader requires; the images inside become KTX2 with BCn and mips (BC7, BC5 for normal maps), by what the materials use them for, like those in their own files; one that cannot be read stays as it is, with a warning; with `virtual_geometry` Facet converts the converted GLB, reading its binary chunk |
 | `.oxanim` | copied as it is; depends on the glTFs it names (see [animation.md](animation.md)) |
 | PNG / JPEG | KTX2, BC7 (color/data) or BC5 (normal), full mips, zstd supercompression |
 | HDR / EXR | copied (BC6H and cubemap: to do) |
@@ -261,6 +261,18 @@ The game is never the owner of the database: it only reads the manifest. The CLI
 The Sponza candles: 19.5 M triangles converted in 30 s, `.facet` 5.6 MiB + `.facet_pages` 502 MiB. Details, options and checks are in [facet.md](facet.md).
 
 Streaming pages are read in ranges from the blob or from the `.oxpak` entry (`PackReader::read_range`), on I/O threads and with prefetch. Independent zstd frames in the package remain the plan to compress them.
+
+### Assemblies
+
+A tree is a dozen twigs repeated thousands of times. A primitive of a `.gltf` or a
+GLB may say so, instead of writing every leaf: the extension `OXIDE_assembly` (format in
+`crates/oxide_import/src/assembly.rs`) lists the pieces and the places where each one
+goes, with a colour, an occlusion and a direction the normals lean to for every copy.
+The pieces are put together when the model becomes virtual geometry, so Facet simplifies
+the whole tree and nothing changes at runtime. The trees of the Landscape template are
+made this way (`tools/forest_pack/trees.py`): a pine with a million needles is 4 MB. It
+needs `virtual_geometry`: without it only the primitive's own attributes are drawn, a
+bare trunk with a few twigs.
 
 ## Test case: Intel New Sponza
 

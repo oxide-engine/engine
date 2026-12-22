@@ -4,6 +4,7 @@
 //! It does not depend on Bevy: it produces files that Bevy's loaders already read
 //! (glTF and KTX2), so the runtime needs no loaders of its own.
 
+pub mod assembly;
 pub mod axes;
 pub mod displacement;
 pub mod facet;
