@@ -7,8 +7,8 @@
 //! compiled into the binaries.
 //!
 //! Every text file of a template can use placeholders, replaced at creation:
-//! `{{name}}` (crate name), `{{title}}` (project name), `{{oxide_runtime_path}}`
-//! and `{{bevy_version}}`.
+//! `{{name}}` (crate name), `{{title}}` (project name), `{{oxide_runtime_path}}`,
+//! `{{engine_path}}` and `{{bevy_version}}`.
 //!
 //! Where the engine and its templates are is decided at run time
 //! ([`engine_root`]): `OXIDE_ENGINE_ROOT`, then the `Engine` folder of an
@@ -57,6 +57,9 @@ pub struct TemplateInfo {
     /// a path in `Content/`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_level: Option<String>,
+    /// The console variables the project starts with (`[cvars]` of the project).
+    #[serde(default, skip_serializing_if = "toml::Table::is_empty")]
+    pub cvars: toml::Table,
     /// The template folder (filled in when it is read).
     #[serde(skip_deserializing)]
     pub dir: PathBuf,
@@ -156,10 +159,12 @@ pub fn instantiate(new: &NewGame) -> Result<(String, TemplateInfo)> {
     let runtime = std::path::absolute(&runtime)?;
     // Forward slashes: the path ends up in a TOML string.
     let runtime_path = runtime.to_string_lossy().replace('\\', "/");
+    let engine_path = std::path::absolute(&new.engine_root)?.to_string_lossy().replace('\\', "/");
     let placeholders = [
         ("{{name}}", name.clone()),
         ("{{title}}", title.replace('"', "\\\"")),
         ("{{oxide_runtime_path}}", runtime_path),
+        ("{{engine_path}}", engine_path.trim_end_matches('/').to_owned()),
         ("{{bevy_version}}", BEVY_VERSION.to_owned()),
     ];
 
@@ -230,6 +235,10 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
     if let Some(level) = template.start_level {
         anyhow::ensure!(project.content_dir().join(&level).is_file(), "the template `{}` has no level {level}", template.id);
         project.config.game.start_level = Some(level);
+        project.save()?;
+    }
+    if !template.cvars.is_empty() {
+        project.config.cvars = template.cvars;
         project.save()?;
     }
     // Agents that open the new project find the skills of this engine.
@@ -324,6 +333,9 @@ mod tests {
             assert!(template.dir.join("Content").join(level).is_file(), "{}: {level} is missing", template.id);
             let manifest = std::fs::read_to_string(template.dir.join("Cargo.toml")).unwrap();
             assert!(manifest.contains("{{oxide_runtime_path}}") && manifest.contains("{{bevy_version}}"), "{}: Cargo.toml", template.id);
+            // Without it the memory of the game grows by gigabytes.
+            assert!(manifest.contains("wgpu-hal = { path = \"{{engine_path}}/third_party/wgpu-hal\" }"), "{}: Cargo.toml", template.id);
+            assert!(engine().join("third_party/wgpu-hal/Cargo.toml").is_file());
             assert!(template.dir.join("src/main.rs").is_file(), "{}: src/main.rs", template.id);
             assert!(template.dir.join("README.md").is_file(), "{}: README.md", template.id);
         }
@@ -371,6 +383,22 @@ mod tests {
         assert!(!dir.join("Space Game").join(TEMPLATE_FILE).exists());
         let blank = find_template(&engine_templates(&engine()).unwrap(), None).unwrap().clone();
         assert!(!dir.join("Space Game").join(blank.preview.unwrap()).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_project_starts_with_the_console_variables_of_its_template() {
+        let dir = scratch("cvars");
+        let project = create_project(&NewGame {
+            dir: dir.join("Valley"),
+            name: None,
+            title: None,
+            engine_root: engine(),
+            template: Some("landscape".into()),
+        })
+        .unwrap();
+        let saved = oxide_project::Project::open(&project.root).unwrap();
+        assert_eq!(oxide_project::cvars::flatten(&saved.config.cvars), [("r.screen_percentage".to_owned(), "67".to_owned())]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

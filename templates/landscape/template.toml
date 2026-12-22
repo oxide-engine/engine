@@ -1,9 +1,14 @@
 # A project template: this folder is copied into each new project (except
-# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}}
-# and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}},
+# {{engine_path}} and {{bevy_version}} replaced in text files. See docs/gameplay.md.
 id = "landscape"
 name = "Landscape"
 description = "A wooded mountain valley to explore on foot, ready to sculpt and paint with the Landscape panel."
 order = 30
 preview = "preview.webp"
 start_level = "levels/main.scn.ron"
+
+# Two thirds of the pixels per side, and the frames before fill in the rest: the woods look
+# almost the same and are drawn almost half as fast again. 100 draws all of them.
+[cvars]
+"r.screen_percentage" = 67

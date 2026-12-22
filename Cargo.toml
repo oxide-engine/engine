@@ -1,12 +1,18 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "sandbox", "games/*"]
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false
+
+# wgpu never gives back the command buffers of Vulkan, and the memory of a game grew by
+# gigabytes: see third_party/wgpu-hal/OXIDE.md. The project templates have it too.
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }
 
 [workspace.dependencies]
 # Bevy: fissato qui e solo qui. Possono dipenderne soltanto

@@ -52,17 +52,24 @@ order = 10                   # position in lists, lowest first
 default = false              # exactly one template is the default (blank)
 preview = "preview.webp"     # the card's picture (not copied)
 start_level = "levels/main.scn.ron"
+
+[cvars]                      # console variables of the new project, optional
+"r.screen_percentage" = 67
 ```
 
 The rest of the folder (`Cargo.toml`, `src/`, `Content/`, `README.md`,
 `.gitignore`, `rust-toolchain.toml`) is copied into the project. In text files
 the placeholders `{{name}}` (crate name), `{{title}}` (project name),
-`{{oxide_runtime_path}}` (absolute path of `crates/oxide_runtime`) and
-`{{bevy_version}}` are replaced; levels use `{{name}}::` in the type paths of
-the game's own components (`{{name}}::rotator::Rotator`). The engine's
-`Cargo.lock` is copied too, so dependency versions match. `target/`, `Saved/`,
-`.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj` files in a template folder
-are never copied, so a template can be tried in place.
+`{{oxide_runtime_path}}` (absolute path of `crates/oxide_runtime`),
+`{{engine_path}}` (that of the engine) and `{{bevy_version}}` are replaced;
+levels use `{{name}}::` in the type paths of the game's own components
+(`{{name}}::rotator::Rotator`). The engine's `Cargo.lock` is copied too, so
+dependency versions match. The `[patch.crates-io]` of a template's `Cargo.toml`
+puts the engine's copy of `wgpu-hal` in the place of the published one
+(`third_party/wgpu-hal/OXIDE.md`): a game without it takes gigabytes more of
+memory. `target/`, `Saved/`, `.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj`
+files in a template folder are never copied, so a template can be tried in
+place.
 
 **Adding a template is adding a folder**: nothing is compiled into the
 binaries. Templates are read from disk when a project is created, from the
