@@ -1,0 +1,9 @@
+(
+    name: "Valley Mist",
+    icon: PartlyCloudy,
+    cloud_coverage: 0.25,
+    fog: 0.055,
+    wind: (3.0, 0.0),
+    wind_from_sky: true,
+    gusts: 0.2,
+)

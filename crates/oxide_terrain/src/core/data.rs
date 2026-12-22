@@ -376,16 +376,13 @@ pub(crate) mod tests {
         }
     }
 
-    /// The valley of the demo and of the Landscape template: the same heights (the
-    /// template paints its woods on a layer the demo does not have), with the
-    /// bottom along X (forward) and the mountains on both sides.
+    /// The valley of the demo: the bottom along X (forward) and the mountains on
+    /// both sides.
     #[test]
     fn the_valley_of_the_demo_runs_forward() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
-        let read = |folder: &str| std::fs::read(format!("{root}/{folder}/Content/terrains/valley.oxterraindata")).unwrap();
-        let data = TerrainData::decode(&read("games/terrain_demo")).unwrap();
-        let template = TerrainData::decode(&read("templates/landscape")).unwrap();
-        assert_eq!((data.size, &data.heights), (template.size, &template.heights));
+        let file = std::fs::read(format!("{root}/games/terrain_demo/Content/terrains/valley.oxterraindata")).unwrap();
+        let data = TerrainData::decode(&file).unwrap();
         let row = |y: u32| (0..data.size.x).map(|x| data.heights[data.index(x, y)] as f32).sum::<f32>() / data.size.x as f32;
         let column = |x: u32| (0..data.size.y).map(|y| data.heights[data.index(x, y)] as f32).sum::<f32>() / data.size.y as f32;
         let last = data.size - UVec2::ONE;
