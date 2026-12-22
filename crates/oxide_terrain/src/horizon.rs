@@ -31,6 +31,11 @@ const RINGS: [f32; 12] = [
     0.0, 28.0, 75.0, 160.0, 320.0, 560.0, 900.0, 1380.0, 2000.0, 2850.0, 3900.0, 5200.0,
 ];
 
+/// A terrain this wide (metres, its shorter side) carries on beyond its border as its
+/// own mirror image; a smaller one is surrounded by foothills made of noise, because
+/// its image would show the same hill over and over.
+const MIRRORED: std::ops::RangeInclusive<f32> = 1000.0..=2000.0;
+
 struct HorizonEntry {
     path: String,
     generation: u64,
@@ -109,6 +114,47 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How much of the land beyond the border is the mirror image of the terrain (1) or
+/// foothills (0). The shader decides the layers in the same way.
+fn mirrored(scale: &Scale, quads: UVec2) -> f32 {
+    smoothstep(*MIRRORED.start(), *MIRRORED.end(), quads.min_element() as f32 * scale.spacing)
+}
+
+/// Distances of the rings from the border for a mirrored terrain, and how many border
+/// samples there are between two vertices of each: as fine as the terrain where the
+/// two meet, a vertex every thirty metres or so on the mountains far away.
+fn mirrored_rings(spacing: f32) -> Vec<(f32, usize)> {
+    let mut rings = vec![(0.0, 1)];
+    let mut distance = 0.0f32;
+    while distance < RINGS[RINGS.len() - 1] {
+        let step = (distance * 0.18).clamp(spacing * 2.0, 34.0);
+        distance += step;
+        let every = if distance < 40.0 { 1 } else if distance < 300.0 { 4 } else { 8 };
+        rings.push((distance, every));
+    }
+    rings
+}
+
+/// The height of the mirror image of the terrain at a point outside it, averaged over
+/// about `width` metres so that a coarse ring does not catch single rocks.
+fn mirrored_height(data: &TerrainData, scale: &Scale, local: Vec2, width: f32) -> f32 {
+    let last = (data.size - UVec2::ONE).as_vec2();
+    let fold = |v: f32, last: f32| {
+        let v = v.rem_euclid(last * 2.0);
+        if v > last { last * 2.0 - v } else { v }
+    };
+    let mut sum = 0.0;
+    for j in 0..3 {
+        for i in 0..3 {
+            let offset = (Vec2::new(i as f32, j as f32) - 1.0) * width / 3.0;
+            let grid = scale.to_grid(local + offset);
+            let grid = Vec2::new(fold(grid.x, last.x), fold(grid.y, last.y));
+            sum += data.height_at(scale, grid).unwrap_or(0.0);
+        }
+    }
+    sum / 9.0
+}
+
 /// Builds a seamless distant horizon skirt mesh around `data` in terrain local space.
 ///
 /// Ring 0 sits directly on the terrain border vertices so there is no crack; outer
@@ -148,7 +194,17 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
     let perim = border_cells.len();
     // Prepend 1 underground inner tuck ring (`-1.5 m` inside the terrain border) so
     // coarse terrain LOD edges never open a sub-pixel sky gap against ring 0.
-    let total_rings = RINGS.len() + 1;
+    let own = mirrored(scale, quads);
+    let rings: Vec<(f32, usize)> = if own > 0.0 { mirrored_rings(scale.spacing) } else { RINGS.iter().map(|&distance| (distance, 1)).collect() };
+    let total_rings = rings.len() + 1;
+    // First vertex and number of vertices of every ring, the tuck ring included. A
+    // coarser ring keeps one vertex in `every`: the border is a closed line of a
+    // length that 8 divides (chunks are 64 squares wide).
+    let mut starts = vec![(0usize, perim)];
+    for &(_, every) in &rings {
+        let (start, count) = starts[starts.len() - 1];
+        starts.push((start + count, perim / if perim.is_multiple_of(every) { every } else { 1 }));
+    }
     let size_f = data.size.as_vec2();
     let sample_height = |cell: UVec2| scale.height(data.heights[data.index(cell.x, cell.y)]);
 
@@ -192,7 +248,7 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
         uvs.push(border_uv[p].to_array());
     }
     // Rings 1..=RINGS.len(): exact border ring followed by expanding foothills & distant ranges.
-    for (r, &dist) in RINGS.iter().enumerate() {
+    for (r, &(dist, _)) in rings.iter().enumerate() {
         let local_smooth = smoothstep(0.0, 55.0, dist);
         let broad_smooth = smoothstep(25.0, 220.0, dist);
         let relax = smoothstep(60.0, 620.0, dist);
@@ -201,7 +257,8 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
         let range_env =
             smoothstep(550.0, 2100.0, dist) * (1.0 - 0.72 * smoothstep(3400.0, 5200.0, dist));
         let outer_drop = smoothstep(3600.0, 5200.0, dist) * 45.0;
-        for p in 0..perim {
+        let every = perim / starts[r + 1].1;
+        for p in (0..perim).step_by(every) {
             let b_xy = border_xy[p];
             let dir = b_xy.normalize_or(Vec2::X);
             let xy = b_xy + dir * dist;
@@ -217,7 +274,9 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
                 let fbm = foothills_fbm(xy);
                 let foothills = (fbm - 0.35) * (82.0 + ridge_boost) * foothill_env;
                 let peaks = (fbm * fbm) * 210.0 * range_env;
-                base + foothills + peaks - outer_drop
+                let hills = base + foothills + peaks;
+                let image = if own > 0.0 { mirrored_height(data, scale, xy, (dist * 0.18).clamp(0.1, 34.0)) } else { 0.0 };
+                hills + (image - hills) * own - outer_drop
             };
             positions.push(over_ground(xy, z));
             // Exact border ring matches terrain border UVs; outer rings carry unclamped UVs
@@ -233,24 +292,30 @@ pub fn build_horizon_mesh(data: &TerrainData, scale: &Scale) -> Mesh {
 
     let mut indices: Vec<u32> = Vec::with_capacity(perim * (total_rings - 1) * 6);
     let mut normals: Vec<Vec3> = vec![Vec3::ZERO; positions.len()];
+    let mut add = |r: usize, triangle: [usize; 3]| {
+        let [a, b, c] = triangle;
+        indices.extend([a as u32, b as u32, c as u32]);
+        if r > 0 {
+            let n = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
+            normals[a] += n;
+            normals[b] += n;
+            normals[c] += n;
+        }
+    };
     for r in 0..total_rings - 1 {
-        let row0 = r * perim;
-        let row1 = (r + 1) * perim;
-        for p in 0..perim {
-            let next = (p + 1) % perim;
-            let v00 = (row0 + p) as u32;
-            let v10 = (row1 + p) as u32;
-            let v01 = (row0 + next) as u32;
-            let v11 = (row1 + next) as u32;
-            for [a, b, c] in [[v00, v10, v01], [v10, v11, v01]] {
-                indices.extend([a, b, c]);
-                if r > 0 {
-                    let n = (positions[b as usize] - positions[a as usize])
-                        .cross(positions[c as usize] - positions[a as usize]);
-                    normals[a as usize] += n;
-                    normals[b as usize] += n;
-                    normals[c as usize] += n;
-                }
+        let ((row0, count0), (row1, count1)) = (starts[r], starts[r + 1]);
+        // Fine vertices along each side of the outer ring.
+        let fine = count0 / count1;
+        for p in 0..count1 {
+            let (outer, outer_next) = (row1 + p, row1 + (p + 1) % count1);
+            let inner = |i: usize| row0 + (p * fine + i) % count0;
+            // A fan from the outer vertex, the outer side, a fan from the next one.
+            for i in 0..fine.div_ceil(2) {
+                add(r, [inner(i), outer, inner(i + 1)]);
+            }
+            add(r, [outer, outer_next, inner(fine.div_ceil(2))]);
+            for i in fine.div_ceil(2)..fine {
+                add(r, [inner(i), outer_next, inner(i + 1)]);
             }
         }
     }
@@ -443,6 +508,38 @@ mod tests {
                 (n.length() - 1.0).abs() < 1e-4 && n.z > 0.0,
                 "bad normal: {n}"
             );
+        }
+    }
+
+    /// Beyond the border of a large terrain there is its mirror image: it starts at
+    /// the height of the border, has no flipped triangle where a ring has fewer
+    /// vertices than the one before, and far away it is as high as the terrain is.
+    #[test]
+    fn a_large_terrain_goes_on_as_its_mirror_image() {
+        let def = TerrainDef { chunks: [8, 8], spacing: 4.0, ..Default::default() };
+        let scale = Scale::new(&def);
+        let mut data = TerrainData::flat(&def);
+        for y in 0..data.size.y {
+            for x in 0..data.size.x {
+                let i = data.index(x, y);
+                data.heights[i] = scale.value(60.0 + (x as f32 * 0.05).sin() * 40.0 + (y as f32 * 0.03).cos() * 30.0) as u16;
+            }
+        }
+        let mesh = build_horizon_mesh(&data, &scale);
+        let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        let Indices::U32(indices) = mesh.indices().unwrap() else { panic!("expected u32 indices") };
+        let at = |i: u32| Vec3::from_array(positions[i as usize]);
+        for t in indices.chunks_exact(3) {
+            let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+            assert!((b - a).cross(c - a).z > 0.0, "flipped triangle: {a} {b} {c}");
+        }
+        let half = def.extent()[0] * 0.5;
+        let beyond = |p: &Vec3| p.x.abs().max(p.y.abs()) - half;
+        for p in positions.iter().map(|p| Vec3::from_array(*p)).filter(|p| (100.0..1500.0).contains(&beyond(p))) {
+            // An average over a few metres: close to the height on the other side.
+            let fold = |v: f32| if v.abs() > half { v.signum() * (2.0 * half - v.abs()) } else { v };
+            let image = data.height_at(&scale, scale.to_grid(Vec2::new(fold(p.x), fold(p.y)))).unwrap();
+            assert!((p.z - image).abs() < 8.0, "{p} is not at {image}");
         }
     }
 

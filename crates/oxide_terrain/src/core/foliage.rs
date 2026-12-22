@@ -118,6 +118,17 @@ pub fn grow_distance(kind: &FoliageType) -> f32 {
     if kind.draw_distance > 0.0 { kind.draw_distance.min(limit) } else { limit }
 }
 
+/// How many cells per side are drawn together, as one block, for a type: plants seen
+/// from far away (trees) cover so much ground that a group for each cell would be a
+/// hundred thousand entities.
+pub fn block_cells(kind: &FoliageType) -> i32 {
+    match grow_distance(kind) {
+        reach if reach > 1000.0 => 8,
+        reach if reach > 300.0 => 4,
+        _ => 1,
+    }
+}
+
 /// The plant in terrain space, and the distance at which it disappears: each one has
 /// its own, so the wood does not end on a line.
 pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &PaintedPlant, reach: f32) -> Option<(Affine3A, f32)> {

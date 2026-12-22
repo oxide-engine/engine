@@ -38,6 +38,8 @@ struct Layer {
     params: vec4<f32>,
     // Colour, normal and surface textures (NO_TEXTURE: none).
     textures: vec4<u32>,
+    // rgb: colour of the wood seen from afar, a: metres where it has taken over (0: never).
+    canopy: vec4<f32>,
 }
 
 const LAYER_PACKED: u32 = 1u;
@@ -202,6 +204,8 @@ struct Surface {
     occlusion: f32,
     emissive: vec3<f32>,
     height: f32,
+    // As in the standard material: 0.5 is the 4% of most things.
+    reflectance: f32,
 }
 
 fn sample_layer(slot: u32, p: Projection) -> vec4<f32> {
@@ -249,7 +253,7 @@ fn unpack_normal(texel: vec4<f32>, strength: f32) -> vec3<f32> {
 
 //<graph
 fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
-    return Surface(vec3<f32>(0.0), normal, 1.0, 0.0, 1.0, vec3<f32>(0.0), 0.5);
+    return Surface(vec3<f32>(0.0), normal, 1.0, 0.0, 1.0, vec3<f32>(0.0), 0.5, 0.5);
 }
 //graph>
 
@@ -269,6 +273,36 @@ fn value_noise_2d(p: vec2<f32>) -> f32 {
     let c = hash2_u32(i + vec2<i32>(0, 1));
     let d = hash2_u32(i + vec2<i32>(1, 1));
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Metres between the crowns of a far wood.
+const CROWN_SPACING: f32 = 6.5;
+
+fn hash3_u32(p: vec3<i32>) -> vec3<f32> {
+    var n = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u + bitcast<u32>(p.z) * 1440662683u;
+    n = (n ^ (n >> 13u)) * 1274126177u;
+    n = n ^ (n >> 16u);
+    return vec3<f32>(vec3<u32>(n, n >> 10u, n >> 20u) & vec3<u32>(1023u)) / 1023.0;
+}
+
+// The crown nearest to `p`, with crowns about one unit apart: from its middle to `p`,
+// and in w a number of its own. In space and not over the plan of the ground, or on a
+// steep slope the crowns would be stripes.
+fn nearest_crown(p: vec3<f32>) -> vec4<f32> {
+    let base = vec3<i32>(floor(p - 0.5));
+    var nearest = vec4<f32>(0.0);
+    var least = 1e9;
+    for (var i = 0; i < 8; i++) {
+        let cell = base + vec3<i32>(i & 1, (i >> 1u) & 1, i >> 2u);
+        let random = hash3_u32(cell);
+        let to = p - (vec3<f32>(cell) + 0.5 + (random - 0.5) * 0.7);
+        let squared = dot(to, to);
+        if squared < least {
+            least = squared;
+            nearest = vec4<f32>(to, fract(random.x * 7.0 + random.y * 3.0));
+        }
+    }
+    return nearest;
 }
 
 // Low-frequency (x) and mid-frequency (y) world-space variation for anti-tiling.
@@ -333,6 +367,7 @@ fn project(
     let p_far = far_projection(p);
 
     var out: Surface;
+    out.reflectance = 0.5;
     out.emissive = vec3<f32>(0.0);
     out.albedo = data.color.rgb;
     if data.textures.x != NO_TEXTURE {
@@ -437,7 +472,7 @@ fn eval_layer(
     if (u32(terrain.layers[layer].params.w) & LAYER_TRIPLANAR) == 0u {
         return project(layer, 2u, position, dx, dy, normal, pixel, dist, macro_v);
     }
-    var acc = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0);
+    var acc = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0, 0.5);
     var wsum = 0.0;
     for (var axis = 0u; axis < 3u; axis++) {
         if blend[axis] > 0.01 {
@@ -454,6 +489,7 @@ fn eval_layer(
         acc.occlusion * inv,
         acc.emissive * inv,
         acc.height * inv,
+        0.5,
     );
 }
 
@@ -463,11 +499,15 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     let dist = length(position - view.world_position);
     let macro_v = macro_noise(position.xy);
 @if(TERRAIN_HORIZON)
-    let sample_uv = clamp(uv, vec2<f32>(0.001), vec2<f32>(0.999));
+    // Beyond the border the terrain goes on as its own mirror image (`horizon.rs`).
+    let sample_uv = clamp(vec2<f32>(1.0) - abs(vec2<f32>(1.0) - fract(uv * 0.5) * 2.0), vec2<f32>(0.001), vec2<f32>(0.999));
 @else
     let sample_uv = uv;
     var a = textureSample(weights_a, data_sampler, sample_uv);
     var b = textureSample(weights_b, data_sampler, sample_uv);
+@if(TERRAIN_HORIZON)
+    // A small terrain has foothills instead of its image, with layers of their own.
+    let foothills = 1.0 - smoothstep(1000.0, 2000.0, f32(min(terrain.size.x, terrain.size.y)) * terrain.spacing);
 @if(TERRAIN_HORIZON) {
     // Distance in metres past the terrain rectangle, derived from unclamped skirt UVs.
     // Quickly dissolve border-clamped weights (e.g. painted roads or border cliffs) with
@@ -475,7 +515,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     let span = vec2<f32>(terrain.size) * terrain.spacing;
     let over_uv = max(max(-uv, uv - vec2<f32>(1.0)), vec2<f32>(0.0));
     let border_dist = length(over_uv * span);
-    let border_fade = smoothstep(0.0, 52.0, border_dist + (macro_v.y - 0.5) * 22.0);
+    let border_fade = smoothstep(0.0, 52.0, border_dist + (macro_v.y - 0.5) * 22.0) * foothills;
     if border_fade > 0.001 {
         var rock_layer = 255u;
         for (var l = 0u; l < terrain.layer_count; l++) {
@@ -550,7 +590,7 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
         }
     }
 
-    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0);
+    var sum = Surface(vec3<f32>(0.0), vec3<f32>(0.0), 0.0, 0.0, 0.0, vec3<f32>(0.0), 0.0, 0.5);
     var total = 0.0;
     for (var layer = 0u; layer < terrain.layer_count; layer++) {
         if (active_mask & (1u << layer)) == 0u {
@@ -571,10 +611,42 @@ fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel:
     out.occlusion = sum.occlusion * scale;
     out.emissive = sum.emissive * scale;
     out.height = sum.height * scale;
+    out.reflectance = 0.5;
+
+    // Woods whose trees are too far to be drawn. Without this a wooded slope turns into
+    // a lawn at the distance where the last tree fades out.
+    var wood = 0.0;
+    var wood_color = vec3<f32>(0.0);
+    for (var layer = 0u; layer < terrain.layer_count; layer++) {
+        let canopy = terrain.layers[layer].canopy;
+        if canopy.a <= 0.0 || weights[layer] <= 0.0 || dist < canopy.a * 0.6 {
+            continue;
+        }
+        let part = weights[layer] * scale * smoothstep(canopy.a * 0.6, canopy.a, dist);
+        wood += part;
+        wood_color += canopy.rgb * part;
+    }
+    if wood > 0.001 {
+        // Round crowns, each of its own tone, with the dark between them, and stands of
+        // different trees. Crowns smaller than a couple of pixels are flattened out.
+        let crown = nearest_crown(position / CROWN_SPACING);
+        let seen = smoothstep(3200.0, 1200.0, dist);
+        let open = mix(0.6, smoothstep(0.8, 0.25, length(crown.xyz)), seen);
+        let stands = value_noise_2d(position.xy * 0.018 + vec2<f32>(11.3, 4.7));
+        wood_color *= mix(0.45, 1.3, open) * mix(0.75, 1.25, crown.w) * mix(0.75, 1.25, stands) / wood;
+        out.albedo = mix(out.albedo, wood_color, wood);
+        out.normal = normalize(mix(out.normal, normalize(normal + crown.xyz * 1.2 * seen), wood));
+        out.roughness = mix(out.roughness, 1.0, wood);
+        // Leaves turned every way have no sheen: with one, the crowns against the sun
+        // were rows of white dashes.
+        out.reflectance *= 1.0 - wood;
+        out.occlusion = mix(out.occlusion, mix(0.35, 0.95, open), wood);
+    }
 @if(TERRAIN_HORIZON) {
     // Distant hills: break up uniform green with forest-belt canopy tones and soften
     // grazing normals / colour saturation into subtle atmospheric aerial perspective.
-    let far_env = smoothstep(140.0, 700.0, dist);
+    // Only on made-up foothills: the image of a real terrain has the haze of the air.
+    let far_env = smoothstep(140.0, 700.0, dist) * foothills;
     if far_env > 0.001 {
         let belt = value_noise_2d(position.xy * 0.0038 + vec2<f32>(7.3, 19.1));
         let canopy = value_noise_2d(position.xy * 0.022 + vec2<f32>(31.4, 5.2));
@@ -607,6 +679,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.material.base_color = vec4<f32>(surface.albedo, 1.0);
     pbr_input.material.metallic = saturate(surface.metallic);
     pbr_input.material.perceptual_roughness = clamp(surface.roughness, 0.045, 1.0);
+    pbr_input.material.reflectance = vec3<f32>(surface.reflectance);
     pbr_input.material.emissive = vec4<f32>(surface.emissive, pbr_input.material.emissive.a);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * surface.occlusion;
     pbr_input.world_normal = normal;

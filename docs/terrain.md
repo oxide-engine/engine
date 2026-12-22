@@ -146,10 +146,17 @@ terrain grid.
   projection past ~6 m (with analytical tangent counter-rotation for normal
   maps) plus world-space value-noise brightness, earth-tint and roughness
   variation so large flat plains never tile into a grid.
+- a layer that stands for a wood has a **Canopy Distance** (`canopy_distance`, metres,
+  0 = off) and a `canopy_color`: from 60% of that distance on, the ground of the layer
+  turns into the crowns of its trees (their mean colour, lit crowns and the dark between
+  them, stands of different trees). Beyond the draw distance of the trees a wooded slope
+  was a lawn. Set it below the draw distance: under the trees it is the shade of the wood;
 - **Distant horizon skirt** (`horizon.rs`): when `TerrainDef::horizon` is true
-  (default), a procedural 12-ring mesh extends from the terrain border out to
-  ~5.2 km into rolling foothills and distant mountain ridges, with an
-  underground inner tuck ring so coarse terrain LOD edges never open a gap and
+  (default), a mesh extends from the terrain border out to ~5.2 km. A terrain
+  whose shorter side is 2 km or more goes on as its own mirror image, heights and
+  layers: the mountains far away are as real as the near ones. A smaller one
+  (1 km or less; in between the two are mixed) would show the same hill over and
+  over, and is surrounded by foothills made of noise. The mesh has an underground inner tuck ring so coarse terrain LOD edges never open a gap and
   a smooth 140 m weight fade into meadow and slope-driven rock so border paths
   do not streak to the horizon. Spawned with `RenderInternal`, `EditorOnly`,
   `NotShadowCaster`, `NoFrustumCulling` and `Pickable::IGNORE` (zero physics,
@@ -159,13 +166,18 @@ terrain grid.
   follows them like any other collider.
 - **Foliage**: painted plants are saved; those that grow on their own on a
   layer are computed near the camera, always the same. Facet draws them as
-  bulk instances (`facet/bulk.rs`): no entity per plant.
+  bulk instances (`facet/bulk.rs`): no entity per plant, one per block and piece
+  of the mesh. A block is 32 m wide for what is seen up to 300 m, 128 m up to a
+  kilometre and 256 m beyond (`block_cells`), or the trees of a valley would be a
+  hundred thousand entities.
+- **Terrains made elsewhere**: `cargo run -p oxide_terrain --example from_rasters -- <file.oxterrain> <heights.f32> <weights.u8>`
+  writes the data of a terrain from raw heights in metres and raw layer weights. The valley of the Landscape template
+  comes from `tools/forest_pack/valley.py` this way.
 - **Layers from the shape**: `cargo run -p oxide_terrain --example paint_slopes -- <file.oxterrain> <meadow> <rock> <scree> <dark rock>`
   paints four layers of a terrain from slope, height and noise: meadow where it is gentle, climbing the slopes in
   patches, scree in tongues under the cliffs, rock in lighter and darker strata. Layers painted by hand that are not
-  named (a path, the floor of a wood) stay. It is how the valley of the Landscape template got its slopes; there is no
-  button for it in the editor yet.
-- **Horizon**: the hills past the border carry on the terrain near it: rock (the first triplanar layer) on what is steep
+  named (a path, the floor of a wood) stay. There is no button for it in the editor yet.
+- **Horizon of a small terrain**: the hills past the border carry on the terrain near it: rock (the first triplanar layer) on what is steep
   and on what rises high, from the border on, the first layer elsewhere.
 - **Every plant type has an id** (`FoliageType::id`, saved in the `.oxterrain`,
   given when the plant is added: `TerrainDef::add_foliage`). Where a plant grows

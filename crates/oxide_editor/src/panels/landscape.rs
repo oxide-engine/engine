@@ -607,10 +607,13 @@ impl LandscapePanel {
         let options = NumberOptions::range(0.1, 1000.).slider(0.1, 50., 2.);
         let tiling = self.number("l-tiling", layer.tiling, options, move |def, v| def.layers[i].tiling = v, window, cx);
         let triplanar = self.toggle("l-triplanar", layer.triplanar, move |def, on| def.layers[i].triplanar = on, cx);
+        let options = NumberOptions::range(0., 20000.).slider(0., 3000., 1.);
+        let canopy = self.number("l-canopy", layer.canopy_distance, options, move |def, v| def.layers[i].canopy_distance = v, window, cx);
         let anti_tiling = self.toggle("l-anti-tiling", layer.anti_tiling, move |def, on| def.layers[i].anti_tiling = on, cx);
         out.child(row("l-tiling-row", "Tile Size", "Meters covered by one repetition of the textures", tiling))
             .child(row("l-triplanar-row", "Cliffs", "Keeps the textures from stretching on steep slopes", triplanar))
             .child(row("l-anti-tiling-row", "Anti-Tiling", "Rotates a distant macro copy and adds world-space breakup so flat ground does not tile", anti_tiling))
+            .child(row("l-canopy-row", "Canopy Distance", "For woods: from here on the layer looks like the crowns of its trees, which are too far to be drawn (0 is off)", canopy))
             .into_any_element()
     }
 

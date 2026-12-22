@@ -8,8 +8,7 @@
 //! cargo run -p oxide_terrain --example paint_slopes -- <file.oxterrain> Meadow Rock Scree "Dark Rock"
 //! ```
 //!
-//! The four names are the layers for meadow, rock, scree and dark rock. This is
-//! how the valley of the Landscape template got its slopes.
+//! The four names are the layers for meadow, rock, scree and dark rock.
 
 use bevy::math::{UVec2, Vec2};
 use oxide_protocol::terrain::{TerrainDef, data_path};
