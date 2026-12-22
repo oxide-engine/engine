@@ -438,7 +438,9 @@ impl Render for AssetPreviewPanel {
         if let Some((record, _)) = source_of(&self.path, cx)
             && record.kind == AssetKind::Gltf
         {
-            let version = format!("{}|{:?}", record.hash, record.gltf);
+            // The collision has a file of its own, which the game reads again by itself.
+            let look = record.gltf.as_ref().map(|gltf| oxide_project::GltfSettings { collision: None, ..gltf.clone() });
+            let version = format!("{}|{look:?}", record.hash);
             let (viewer, shown) = self.viewer.get_or_insert_with(|| (crate::model_viewer::ModelViewer::new(self.path.clone()), version.clone()));
             if *shown != version {
                 *shown = version;

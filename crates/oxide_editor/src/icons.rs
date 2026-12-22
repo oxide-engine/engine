@@ -101,6 +101,7 @@ const ICONS: &[(&str, &[u8])] = &[
     // Material graph nodes (icons-material.ps1).
     ("smooth-ramp", include_bytes!("../assets/icons/smooth-ramp.svg")),
     ("parallax-occlusion", include_bytes!("../assets/icons/parallax-occlusion.svg")),
+    ("collision", include_bytes!("../assets/icons/collision.svg")),
     ("tessellation", include_bytes!("../assets/icons/tessellation.svg")),
     // The logo of the Materia Editor (icons-material.ps1), in ui::MATERIA_VIOLET.
     ("materia", include_bytes!("../assets/icons/materia.svg")),

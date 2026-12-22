@@ -939,6 +939,10 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         {
             changed.push(model.to_owned());
         }
+        // Nothing collides any more: the file is named, the model stays.
+        if logical.ends_with(&format!(".{}", oxide_project::collision::COLLISION_EXTENSION)) {
+            changed.push(logical.clone());
+        }
     }
     changed.sort();
     let mut reload = changed.clone();

@@ -3,7 +3,8 @@
 //!
 //! - Texture: role (which decides BC7 sRGB, BC7 with alpha, BC5 for normals,
 //!   linear BC7) and maximum side.
-//! - glTF: merging of point lights and their budget.
+//! - glTF: pivot, size, axes, normals, collision, merging of point lights
+//!   and their budget.
 //! - Gaussian splat: up axis of the source and spherical harmonics kept.
 //! - Project (`.oxideprj` file): compression quality, maximum side of the
 //!   textures, light budget.
@@ -339,6 +340,7 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
         }
         choices
     });
+    let apply = crate::model_collision::apply_to(path.clone());
     div()
         .flex()
         .flex_col()
@@ -357,6 +359,9 @@ pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElem
                 .text_color(rgb(ui::TEXT_DIM))
                 .child(tr("Edit Pivot in the level moves the pivot by hand: select the model and press the Edit Pivot button in Details.")),
         )
+        .child(section(tr("Geometry")))
+        .children(crate::model_options::rows("settings", &settings, &apply).into_iter().map(|(label, control)| row(label, control)))
+        .child(crate::model_collision::section(open, record, &settings, &apply))
         .child(section(tr("Point Light Clustering")))
         .child(row(tr("Merge point lights"), merge))
         .child(row(tr("Light budget"), budgets))

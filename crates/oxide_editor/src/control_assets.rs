@@ -657,7 +657,18 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
             }
         }
     };
-    let axes = match params.get("axes") {
+    let state = ProjectState::global(cx);
+    let kind = {
+        let s = state.read(cx);
+        open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
+    };
+    let model = if kind == AssetKind::Gltf {
+        crate::model_options::ModelChange::from_json(params)?
+    } else {
+        crate::model_options::refuse(params)?;
+        Default::default()
+    };
+    let axes = match params.get("axes").filter(|_| kind != AssetKind::Gltf) {
         None => None,
         Some(Value::Null) => Some(None),
         Some(Value::String(key)) => Some(Some(SplatAxes::from_key(key).with_context(|| format!("unknown axes {key:?}: y_up, y_down"))?)),
@@ -683,11 +694,6 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     {
         bail!("max_sh_degree goes from 0 to 3");
     }
-    let state = ProjectState::global(cx);
-    let kind = {
-        let s = state.read(cx);
-        open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?.kind
-    };
     let texture_change = role.is_some() || max_size.is_some();
     let gltf_change = merge.is_some()
         || lights.is_some()
@@ -697,7 +703,8 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         || alpha_blend_as_mask.is_some()
         || ignore_vertex_colors.is_some()
         || facet_tessellation.is_some()
-        || facet_fallback_triangles.is_some();
+        || facet_fallback_triangles.is_some()
+        || !model.is_empty();
     if texture_change && kind != oxide_project::AssetKind::Texture {
         bail!("role and max_size apply to textures only");
     }
@@ -708,7 +715,7 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     }
     let splat_change = axes.is_some() || sh_degree.is_some();
     if splat_change && kind != oxide_project::AssetKind::Splat {
-        bail!("axes and max_sh_degree apply to Gaussian splats only");
+        bail!("max_sh_degree applies to Gaussian splats only, axes to splats and models");
     }
     state.update(cx, |state, cx| {
         state.update_settings(
@@ -725,6 +732,7 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                 }
                 if gltf_change {
                     let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);
+                    model.apply(gltf);
                     if let Some(merge) = merge {
                         gltf.merge_point_lights = merge;
                     }
