@@ -254,7 +254,8 @@ document): the mode, the most pieces, the list of the shapes with *Remove*, *Add
 Box / Sphere / Capsule*, *Regenerate* (makes the shapes again: the removed ones
 come back, the added ones stay). The choices are import settings: a reimport of
 the file keeps them. The **Collision** button of the model view draws the shapes
-over the model; in the level it is Show > Colliders. From the control API:
+over the model; in the level it is Show > Colliders (a model with animations
+opens in the animation editor, which does not draw them: use the level). From the control API:
 
 ```powershell
 oxide editor mesh.collision.get path=props/crate.glb

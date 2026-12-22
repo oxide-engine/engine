@@ -430,8 +430,11 @@ fn automatic(solid: &Solid, max_hulls: u32) -> Vec<CollisionShape> {
         return triangles(solid);
     }
     let Some(hulls) = hulls(solid, max_hulls) else { return triangles(solid) };
-    if let [hull] = hulls.as_slice() {
+    if hulls.len() == 1
+        && let Some(hull) = Hull::of(&solid.points)
+    {
         // Nearly a box or a ball: the simple shape is faster and rolls better.
+        // The whole hull says so: the one for the game has lost some corners.
         if hull.volume > 0.95 * size.x * size.y * size.z {
             return made(CollisionMode::Box, solid, 1);
         }
@@ -698,6 +701,21 @@ mod tests {
         // A character moves by itself.
         doc["nodes"][0]["skin"] = json!(0);
         assert!(build(&mut doc, &bin, &settings(CollisionMode::Auto)).unwrap().shapes.is_empty());
+    }
+
+    #[test]
+    fn a_ball_rolls() {
+        // A ball as modelling programs make it: 32 slices, 16 rings.
+        let ring = |i: usize, j: usize| {
+            let (around, down) = (i as f32 * std::f32::consts::TAU / 32.0, j as f32 * std::f32::consts::PI / 16.0);
+            Vec3::new(around.cos() * down.sin(), around.sin() * down.sin(), down.cos()) * 0.5 + Vec3::Z * 0.5
+        };
+        let points: Vec<Vec3> = (0..32).flat_map(|i| (0..=16).map(move |j| ring(i, j))).collect();
+        let at = |i: usize, j: usize| ((i % 32) * 17 + j) as u32;
+        let triangles = (0..32).flat_map(|i| (0..16).flat_map(move |j| [[at(i, j), at(i, j + 1), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i + 1, j)]])).collect();
+        let shapes = automatic(&Solid { points, triangles, skinned: false }, 16);
+        let CollisionGeometry::Sphere { radius } = shapes[0].geometry else { panic!("{shapes:?}") };
+        assert!((radius - 0.5).abs() < 1e-3 && (shapes[0].position[2] - 0.5).abs() < 1e-3);
     }
 
     #[test]

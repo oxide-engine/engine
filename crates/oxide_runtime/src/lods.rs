@@ -24,6 +24,8 @@ struct Level {
     level: u32,
     start: f32,
     end: Option<f32>,
+    /// The scale of the node inside the model.
+    size: Option<f32>,
 }
 
 /// A node that is a level of detail.
@@ -73,7 +75,8 @@ fn apply_ranges(
     meshes: Query<(), With<Mesh3d>>,
 ) {
     for (entity, mut node, transform) in &mut nodes {
-        let scale = transform.scale().abs().max_element();
+        // Without the scale the node has in the model, that of the instance is left.
+        let scale = transform.scale().abs().max_element() / node.level.size.unwrap_or(1.0).max(1e-6);
         if (scale - node.scale).abs() <= node.scale * 1e-3 {
             continue;
         }
@@ -108,12 +111,14 @@ mod tests {
         };
         let first = node(&mut app, r#"{"oxide_lod":{"level":0,"start":0.0,"end":10.0}}"#);
         let second = node(&mut app, r#"{"oxide_lod":{"level":1,"start":10.0}}"#);
+        let scaled = node(&mut app, r#"{"oxide_lod":{"level":0,"start":0.0,"end":10.0,"size":2.0}}"#);
         let other = node(&mut app, r#"{"note":"oxide_lod"}"#);
         app.update();
         let range = |entity: Entity| app.world().get::<VisibilityRange>(entity).cloned();
         let (near, far) = (range(first).unwrap(), range(second).unwrap());
         assert_eq!(near.end_margin, far.start_margin);
         assert_eq!((near.end_margin.start, far.end_margin.start), (20.0, f32::INFINITY));
+        assert_eq!(range(scaled).unwrap().end_margin.start, 10.0, "the file scales the node, the instance is at its size");
         assert!(range(other).is_none());
         assert!(app.world().get::<LowerLod>(second).is_some() && app.world().get::<LowerLod>(first).is_none());
     }
