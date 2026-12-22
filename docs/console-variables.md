@@ -26,6 +26,7 @@ quality limits, the lowest always applies.
 | `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
 | `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |
 | `r.facet.pixel_error` | 1 | pixels the shape of a model may be off when it is simplified from afar (0.25–8): higher is faster, lower is finer |
+| `r.facet.stats` | 0 | writes in the log every two seconds what virtual geometry examines and draws |
 | `r.height_fog.max_steps` | 128 | steps of the height fog (4–128) |
 | `r.ssr.enabled` | 1 | 0 turns off screen-space reflections on all cameras |
 | `r.contact_shadows.enabled` | 1 | 0 turns off contact shadows |

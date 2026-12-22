@@ -187,6 +187,12 @@ A tree, a tuft of grass or a twig of needles is thousands of pieces that share n
 
 The enlarged pieces are new vertices, added to the `SourceMesh` (which is why `build` takes it mutable). The error of the level is that of the **typical** piece that grew (half of the enlarged area is below it): its mean width, or how far its ends moved. It is never less than half of the error of the worst piece. So a level comes in while its needles and blades are about one pixel wide and its leaves two (`loose_pixels`): a leaf two pixels wide is a leaf, but a needle two pixels wide is one too, and a pine at forty metres was a maple. With three the trees of a far slope were made of shards. It was half the width of the widest piece until 22 December 2026, and one twig among the needles was enough to make every level of a pine wait until it was four times farther than it had to be. Pieces already wider than the ones being thinned stay as they are until the others catch up. (Until December 2026 every piece grew at every level, in length too, and the error was the width that three quarters of them did not reach: at twenty metres a meadow had blades like maize leaves and a pine looked like a palm.) A piece that crosses the border of a group stays as it is. Tests: `loose_pieces_keep_their_area`, `loose_pieces_are_never_larger_than_their_error`.
 
+## Thousands of cells, one dispatch
+
+The plants of every cell and kind of a landscape are a range of their own in the buffer of the instances. Until 22 December 2026 the culling had a dispatch for each range (neighbouring ones merged), and the GPU waits between one dispatch and the next. After a walk hardly any two ranges are neighbours any more: the same view of the valley of the Landscape template cost 1.6 ms of culling at the start and 4.4 after a tour, a meadow 5.4. Now a view has a list of blocks of at most 64 instances (`InstanceBlocks`) and one dispatch goes through all of them, a workgroup per block: 0.6 and 0.8 ms, however long one has walked, and the shadows gain as much.
+
+`r.facet.stats 1` writes in the log, every two seconds, how many instances, blocks, nodes and leaves are examined and what is drawn. In the profiler the time of Facet is split into its stages (culling, small and large triangles, materials, depth pyramid).
+
 ## Branches, and triangles below a pixel
 
 The bark of a tree is hundreds of thin tubes, and three things kept it whole until half a kilometre away (17,000 triangles for a pine at 200 m; now 26):
