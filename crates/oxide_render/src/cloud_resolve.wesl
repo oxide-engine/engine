@@ -8,7 +8,10 @@
 //   camera looked matters, not where it stood;
 // - the history is clamped between the minimum and the maximum of the neighbours in the new
 //   frame, so clouds that move or geometry that covers them
-//   leave no trails.
+//   leave no trails;
+// - the sky is compared only with the sky, and what stands in front of it only with
+//   itself. The leaves have no clouds on them: as neighbours they let the sky beside
+//   them keep a history without clouds, and every tree had a halo.
 // It outputs twice: the new history and the clouds over the scene (premultiplied).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
@@ -32,20 +35,36 @@ struct Output {
     @location(1) scene: vec4<f32>,
 }
 
+// The clouds of a pixel in the new frame, and whether something stands in front of the
+// sky there (see `fragment` in `clouds.wesl`).
+struct Clouds {
+    color: vec4<f32>,
+    covered: bool,
+}
+
+fn clouds_at(pixel: vec2<i32>) -> Clouds {
+    let c = textureLoad(current, pixel, 0);
+    let covered = c.a < -0.5;
+    return Clouds(vec4(c.rgb, select(c.a, -1.0 - c.a, covered)), covered);
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> Output {
     let pixel = vec2<i32>(in.position.xy);
     let size = vec2<i32>(textureDimensions(current));
-    let now = textureLoad(current, pixel, 0);
+    let here = clouds_at(pixel);
+    let now = here.color;
 
-    // The 3×3 neighbours in the new frame.
+    // The 3×3 neighbours of the same kind in the new frame.
     var low = now;
     var high = now;
     for (var y = -1; y <= 1; y += 1) {
         for (var x = -1; x <= 1; x += 1) {
-            let c = textureLoad(current, clamp(pixel + vec2(x, y), vec2(0), size - 1), 0);
-            low = min(low, c);
-            high = max(high, c);
+            let c = clouds_at(clamp(pixel + vec2(x, y), vec2(0), size - 1));
+            if c.covered == here.covered {
+                low = min(low, c.color);
+                high = max(high, c.color);
+            }
         }
     }
 

@@ -21,7 +21,8 @@
 //! - **Exposure**: with `auto_exposure` (on by default) the exposure
 //!   follows the sun as a photographer would: as outdoors by day, more open
 //!   at sunset and at night, a little more open with an overcast sky. Without it, the one of
-//!   the Render Settings applies.
+//!   the Render Settings applies. With the automatic exposure of the Render Settings too,
+//!   the camera then adapts to what it sees, as an eye does in a wood.
 
 use std::borrow::Cow;
 
@@ -31,7 +32,7 @@ use bevy::prelude::*;
 use oxide_weather_core::{SurfaceRates, SurfaceState, WeatherField, WeatherIcon, WeatherOverrides, WeatherValues, engine_preset_path};
 
 use crate::axes::{FORWARD, RIGHT, UP, look};
-use crate::settings::{ExposureMode, RenderInternal, RenderSettings, SkyMode};
+use crate::settings::{RenderInternal, RenderSettings, SkyMode};
 use crate::weather::LevelWeather;
 
 /// The sky of the level: time of day, sun position and weather. One per
@@ -320,7 +321,6 @@ pub fn layered<'a>(base: Option<&'a RenderSettings>, layer: &SkyLayer) -> Option
     let weather = state.weather;
     let mut s = base.cloned().unwrap_or_default();
     if let Some(ev100) = state.exposure_ev100 {
-        s.exposure.mode = ExposureMode::Manual;
         s.exposure.ev100 = ev100;
     }
     s.sky.mode = SkyMode::Atmosphere;
@@ -486,6 +486,7 @@ pub(crate) fn update_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::ExposureMode;
     use crate::axes::DOWN;
 
     #[test]
@@ -541,6 +542,11 @@ mod tests {
         let auto = SkyLayer(Some(SkyState { exposure_ev100: Some(14.0), ..foggy(WeatherIcon::Clear).into() }));
         let s = layered(Some(&base), &auto).unwrap();
         assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Manual, 14.0));
+        // An eye that adapts starts from the light of the day.
+        let mut eye = base.clone();
+        eye.exposure.mode = ExposureMode::Auto;
+        let s = layered(Some(&eye), &auto).unwrap();
+        assert_eq!((s.exposure.mode, s.exposure.ev100), (ExposureMode::Auto, 14.0));
     }
 
     #[test]
