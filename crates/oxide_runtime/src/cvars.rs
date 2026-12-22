@@ -1,11 +1,11 @@
 //! Console variables in the game: registry, startup values and BRP methods.
 //!
-//! At startup these come in, from the lowest priority: `[cvars]` of the project file,
-//! `Saved/cvars.toml` of the project, `--set name=value` from the command
+//! At startup these come in, from the lowest priority: `[cvars]` of the project file (in a
+//! shipped game, the copy in its archive), `Saved/cvars.toml` of the project, `--set name=value` from the command
 //! line. A broken file, an unknown name or a wrong value end up
 //! in the log: the game starts anyway. See `docs/console-variables.md`.
 
-use crate::assets::{PACK_ARG, PROJECT_ARG};
+use crate::assets::{PACK_ARG, PROJECT_ARG, ProjectAssets};
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_cvar::{CvarKind, CvarPlugin, CvarSource, cvar_info, format_cvar_list, list_cvars, preset_cvar, reset_cvar, set_cvar};
@@ -48,7 +48,9 @@ impl Plugin for CvarGluePlugin {
             }
         });
         app.world_mut().get_resource_or_init::<oxide_cvar::CvarRegistry>().allow_dev = dev_allowed(option_env!("OXIDE_PROFILE"));
-        load_startup_values(app.world_mut(), project.as_ref(), args);
+        // `ProjectAssetsPlugin` comes before Bevy's `AssetPlugin`, so before this one.
+        let packed = app.world().get_resource::<ProjectAssets>().map(ProjectAssets::packed_cvars).unwrap_or_default();
+        load_startup_values(app.world_mut(), project.as_ref(), packed, args);
     }
 
     fn finish(&self, app: &mut App) {
@@ -70,10 +72,11 @@ fn dev_allowed(profile: Option<&str>) -> bool {
     profile != Some("dist")
 }
 
-/// Startup values: `[cvars]` of the project, `Saved/cvars.toml`, `--set`.
+/// Startup values: `[cvars]` of the project or `packed` in the archive of a shipped game,
+/// `Saved/cvars.toml`, `--set`.
 /// Every problem ends up in the log; nothing blocks the start.
-pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, args: Vec<String>) {
-    let mut startup = Vec::new();
+pub(crate) fn load_startup_values(world: &mut World, project: Option<&Project>, packed: Vec<(String, String)>, args: Vec<String>) {
+    let mut startup: Vec<_> = packed.into_iter().map(|(name, value)| (name, value, CvarSource::Project)).collect();
     if let Some(project) = project {
         startup.extend(flatten(&project.config.cvars).into_iter().map(|(name, value)| (name, value, CvarSource::Project)));
         let user = project.user_cvars_file();
@@ -229,9 +232,14 @@ mod tests {
     }
 
     fn app(project: Option<&Project>, args: &[&str]) -> App {
+        app_with(project, &[], args)
+    }
+
+    fn app_with(project: Option<&Project>, packed: &[(&str, &str)], args: &[&str]) -> App {
         let mut app = App::new();
         app.add_plugins(CvarPlugin);
-        load_startup_values(app.world_mut(), project, args.iter().map(|a| a.to_string()).collect());
+        let packed = packed.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        load_startup_values(app.world_mut(), project, packed, args.iter().map(|a| a.to_string()).collect());
         app.register_cvars::<Sample>("t");
         app
     }
@@ -251,6 +259,13 @@ enabled = false").unwrap();
         assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::User);
         assert_eq!(cvar_info(app.world(), "t.enabled").unwrap().source, CvarSource::CommandLine);
         std::fs::remove_dir_all(&project.root).unwrap();
+    }
+
+    #[test]
+    fn a_shipped_game_has_the_variables_of_its_project() {
+        let app = app_with(None, &[("t.scale", "2"), ("t.enabled", "0")], &["--set", "t.enabled=1"]);
+        assert_eq!(*app.world().resource::<Sample>(), Sample { enabled: true, scale: 2.0 });
+        assert_eq!(cvar_info(app.world(), "t.scale").unwrap().source, CvarSource::Project);
     }
 
     #[test]
