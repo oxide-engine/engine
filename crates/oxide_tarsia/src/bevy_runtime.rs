@@ -1221,6 +1221,7 @@ fn step_tarsia_scripts(
         Option<&TarsiaScript>,
         Option<&TarsiaCollider>,
     )>,
+    scripts: Query<&TarsiaScript>,
     mut warned: Local<(u64, HashSet<(Entity, String, String)>)>,
 ) {
     let dt = if time.delta_secs() > 0.0 {
@@ -1231,6 +1232,15 @@ fn step_tarsia_scripts(
     runtime.last_errors.clear();
     *registry = runtime.registry.clone();
     hooks.pending_nav.clear();
+    // With nothing to run (scripts on the entities, or systems, which need none) the
+    // snapshot below is not needed: it copies every entity, and with the twelve thousand
+    // of a landscape it took 2.5 ms per step.
+    let systems = runtime.units.iter().any(|(name, unit)| unit.is_system && !runtime.disabled_systems.contains(name));
+    if !systems && !scripts.iter().any(|script| script.enabled) {
+        runtime.instances.retain(|e, _| all_entities.contains(*e));
+        runtime.instance_units.retain(|e, _| all_entities.contains(*e));
+        return;
+    }
     let raycast_hook = hooks.raycast_any.clone();
     let natives = hooks.natives.clone();
     let external_nav = hooks.external_nav_entities.clone();
