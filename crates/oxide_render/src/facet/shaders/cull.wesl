@@ -123,6 +123,8 @@ struct Immediates {
 /// Streaming: per page (global index as in the page table)
 /// the last frame in which the traversal used it.
 @group(0) @binding(28) var<storage, read_write> page_usage: array<u32>;
+/// Instances to examine: (first, how many), at most 64, one block per workgroup.
+@group(0) @binding(36) var<storage, read> instance_blocks: array<vec2<u32>>;
 
 var<immediate> immediates: Immediates;
 
@@ -337,12 +339,13 @@ fn wanted(instance: Instance) -> bool {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cull_instances(@builtin(global_invocation_id) id: vec3<u32>) {
-    if id.x >= immediates.count {
+fn cull_instances(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) thread: u32) {
+    // `level` here is the first block of the dispatch.
+    let block = instance_blocks[immediates.level + group.x];
+    if thread >= block.y {
         return;
     }
-    // `level` here is the first instance of the series.
-    let i = immediates.level + id.x;
+    let i = block.x + thread;
     let instance = instances[i];
     if instance.mesh == NONE || !wanted(instance) {
         return;

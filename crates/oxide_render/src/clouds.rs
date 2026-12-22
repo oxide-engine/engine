@@ -38,6 +38,7 @@ use bevy::pbr::{MeshPipelineKey, MeshPipelineSystems, MeshPipelineViewLayoutKey,
 use bevy::platform::collections::HashMap;
 use bevy::math::DVec2;
 use bevy::prelude::*;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{
@@ -552,6 +553,9 @@ fn clouds(
         &pipeline_cache.get_bind_group_layout(&shader.layouts[usize::from(multisampled)]),
         &BindGroupEntries::sequential((params.as_entire_binding(), depth_view, &noise.texture_view, &noise.sampler)),
     );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "clouds");
     {
         let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
             label: Some("clouds"),
@@ -612,6 +616,8 @@ fn clouds(
     pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
     pass.set_bind_group(1, &resolve_bind_group, &[]);
     pass.draw(0..3, 0..1);
+    drop(pass);
+    span.end(ctx.command_encoder());
 }
 
 /// The cloud shadow map of a deferred view (R16F, how much of the
@@ -742,6 +748,9 @@ fn cloud_shadows(
         &pipeline_cache.get_bind_group_layout(&shader.layouts[0]),
         &BindGroupEntries::sequential((params.as_entire_binding(), depth_view, &noise.texture_view, &noise.sampler)),
     );
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "cloud_shadows");
     {
         let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
             label: Some("cloud_shadow_map"),
@@ -792,6 +801,8 @@ fn cloud_shadows(
     pass.set_bind_group(0, &view_bind_group.main, &view_bind_group.main_offsets);
     pass.set_bind_group(1, &apply_bind_group, &[]);
     pass.draw(0..3, 0..1);
+    drop(pass);
+    span.end(ctx.command_encoder());
 }
 
 #[cfg(test)]

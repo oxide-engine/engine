@@ -279,6 +279,7 @@ pub(crate) fn init_pipelines(
                 (25, write()),
                 (27, write()),
                 (28, write()),
+                (36, read()),
             ),
         ),
     );
@@ -1007,9 +1008,8 @@ pub(crate) struct FacetViewResources {
     /// `clip_from_local` of the previous frame per instance (motion vectors),
     /// after two entries for the bulk instances.
     previous_instances: Buffer,
-    /// Coalesced `(first, count)` instance ranges to examine for this view
-    /// (frustum/distance-culled bulk cells + this view's dynamic instances).
-    ranges: Vec<(u32, u32)>,
+    /// The instances to examine for this view.
+    blocks: InstanceBlocks,
     /// Whether this view draws bulk foliage instances (for shadow culling).
     uses_bulk: bool,
     /// `(first, count)` of this view's dynamic `FacetMesh3d` instances.
@@ -1269,6 +1269,10 @@ pub(crate) fn prepare_views(
         if dynamic_range.1 > 0 {
             ranges.push(dynamic_range);
         }
+        let blocks = InstanceBlocks::new(&device, &ranges);
+        if frame_stats.instances == 0 {
+            (frame_stats.instances, frame_stats.blocks) = (blocks.instances, blocks.count);
+        }
         base += view_instances.len() as u32;
         let mut texture = |label: &'static str, format, usage| {
             texture_cache.get(
@@ -1293,7 +1297,7 @@ pub(crate) fn prepare_views(
         commands.entity(entity).insert(FacetViewResources {
             instances,
             previous_instances,
-            ranges,
+            blocks,
             uses_bulk,
             dynamic_range,
             visbuffer,
@@ -1426,6 +1430,7 @@ pub(crate) fn prepare_bind_groups(
                     (25, buffers.post_clusters.as_entire_binding()),
                     (27, mesh.requests.as_entire_binding()),
                     (28, mesh.page_usage.as_entire_binding()),
+                    (36, resources.blocks.buffer.as_entire_binding()),
                 )),
             )
         });
@@ -1531,23 +1536,65 @@ impl<'a> Pipelines<'a> {
     }
 }
 
-/// The culling of all visible instance ranges of a view in one compute pass.
-fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, ranges: &[(u32, u32)]) {
-    if ranges.is_empty() {
+/// The instances a view examines, as `cull_instances` reads them: a list of blocks
+/// `(first, count)`, one per workgroup.
+///
+/// One dispatch goes through all of them. With a dispatch for each range the GPU waited
+/// between one and the next, and a landscape has thousands: the plants of every cell
+/// and kind are a range of their own, and after a walk hardly any two are neighbours in
+/// the buffer. The culling of the same view took 1.6 ms at the start and 4.4 after a
+/// tour of the valley.
+pub(crate) struct InstanceBlocks {
+    buffer: Buffer,
+    count: u32,
+    instances: u32,
+}
+
+/// Instances of a block: the threads of a workgroup of `cull_instances`.
+const BLOCK_INSTANCES: u32 = 64;
+
+impl InstanceBlocks {
+    fn new(device: &RenderDevice, ranges: &[(u32, u32)]) -> Self {
+        let mut blocks = instance_blocks(ranges);
+        let count = blocks.len() as u32;
+        if blocks.is_empty() {
+            // A binding cannot be empty.
+            blocks.push([0; 2]);
+        }
+        let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_instance_blocks"),
+            contents: bytemuck::cast_slice(&blocks),
+            usage: BufferUsages::STORAGE,
+        });
+        Self { buffer, count, instances: ranges.iter().map(|(_, count)| count).sum() }
+    }
+}
+
+fn instance_blocks(ranges: &[(u32, u32)]) -> Vec<[u32; 2]> {
+    ranges
+        .iter()
+        .flat_map(|&(first, count)| {
+            (0..count.div_ceil(BLOCK_INSTANCES)).map(move |i| {
+                let done = i * BLOCK_INSTANCES;
+                [first + done, (count - done).min(BLOCK_INSTANCES)]
+            })
+        })
+        .collect()
+}
+
+/// The culling of all the instances a view examines.
+fn cull_all_instances(ctx: &mut RenderContext, bind_group: &BindGroup, offset: u32, pipeline: &ComputePipeline, blocks: &InstanceBlocks) {
+    if blocks.count == 0 {
         return;
     }
-    const MAX_PER_DISPATCH: u32 = 65535 * 64;
+    const MAX_PER_DISPATCH: u32 = 65535;
     let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("facet_cull"), timestamp_writes: None });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind_group, &[offset]);
-    for &(mut first, mut remaining) in ranges {
-        while remaining > 0 {
-            let chunk = remaining.min(MAX_PER_DISPATCH);
-            pass.set_immediates(0, bytemuck::bytes_of(&[first, chunk]));
-            pass.dispatch_workgroups(chunk.div_ceil(64), 1, 1);
-            first += chunk;
-            remaining -= chunk;
-        }
+    for first in (0..blocks.count).step_by(MAX_PER_DISPATCH as usize) {
+        let count = (blocks.count - first).min(MAX_PER_DISPATCH);
+        pass.set_immediates(0, bytemuck::bytes_of(&[first, count]));
+        pass.dispatch_workgroups(count, 1, 1);
     }
 }
 
@@ -1617,11 +1664,14 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let span = diagnostics.time_span(ctx.command_encoder(), "facet");
+    // And of its stages, `facet/…`: the profiler leaves them out of the total.
+    let stage = |ctx: &mut RenderContext, name: &'static str| diagnostics.time_span(ctx.command_encoder(), name);
 
     // Pass 1: culling with the pyramid of the previous frame.
+    let timed = stage(&mut ctx, "culling");
     if !res.cpu_cut {
         let g = &groups.cull[0];
-        cull_all_instances(&mut ctx, g, offset, p.cull_instances, &res.ranges);
+        cull_all_instances(&mut ctx, g, offset, p.cull_instances, &res.blocks);
         for level in 0..levels {
             sync(&mut ctx, 0);
             cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
@@ -1645,11 +1695,13 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         pass.set_bind_group(0, &groups.clear, &[]);
         pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
     }
+    timed.end(ctx.command_encoder());
     raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 0);
 
     // Pass 2: pyramid of the current depth (Bevy + pass 1), then what
     // pass 1 deferred is retested.
     if !res.cpu_cut {
+        let timed = stage(&mut ctx, "culling of what was hidden");
         build_hzb(&mut ctx, &p, res, groups, true);
         let g = &groups.cull[1];
         cull_dispatch(&mut ctx, g, offset, p.cull_post_instances, [0, 0], |pass| {
@@ -1672,9 +1724,11 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
             pass.dispatch_workgroups(1, 1, 1);
         });
         sync(&mut ctx, 1);
+        timed.end(ctx.command_encoder());
         raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 1);
     }
 
+    let timed = stage(&mut ctx, "materials");
     match gbuffer {
         None => resolve_color(&mut ctx, &p, camera, target, depth, groups, alpha, offset, debug.mode()),
         Some((deferred, lighting_pass_id, prepass)) => {
@@ -1705,9 +1759,13 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         }
     }
 
+    timed.end(ctx.command_encoder());
+
     // Pyramid for the next frame, from the final depth.
     if !res.cpu_cut {
+        let timed = stage(&mut ctx, "depth pyramid");
         build_hzb(&mut ctx, &p, res, groups, false);
+        timed.end(ctx.command_encoder());
     }
     if !readbacks.copied {
         readbacks.copied = true;
@@ -1815,6 +1873,10 @@ fn raster(
     pass_index: usize,
 ) {
     let bind_group = &groups.raster[pass_index];
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let [small, large] = [["small triangles", "large triangles"], ["small triangles, second pass", "large triangles, second pass"]][pass_index];
+    let timed = diagnostics.time_span(ctx.command_encoder(), small);
     {
         let mut pass = ctx
             .command_encoder()
@@ -1825,9 +1887,11 @@ fn raster(
         pass.set_bind_group(1, alpha, &[]);
         pass.dispatch_workgroups_indirect(&res.indirect[pass_index], ARGS_SOFTWARE as u64 * 4);
     }
+    timed.end(ctx.command_encoder());
     if !bins.is_empty() {
         bin_clusters(ctx, p, &res.bins, &res.bin_indirect, &groups.bins[pass_index], alpha);
     }
+    let timed = diagnostics.time_span(ctx.command_encoder(), large);
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("facet_raster_hardware"),
         color_attachments: &[Some(RenderPassColorAttachment {
@@ -1852,6 +1916,8 @@ fn raster(
         pass.set_bind_group(1, draw.bind_group, &[]);
         pass.draw_indirect(&res.bin_indirect, draw.bin as u64 * 16);
     }
+    drop(pass);
+    timed.end(ctx.command_encoder());
 }
 
 /// Pyramid of this frame from the depth of the view (and, at mid-frame,
@@ -1903,6 +1969,13 @@ mod tests {
     }
 
     #[test]
+    fn every_instance_is_in_one_block() {
+        let blocks = super::instance_blocks(&[(10, 3), (100, 130), (500, 0), (600, 64)]);
+        assert_eq!(blocks, [[10, 3], [100, 64], [164, 64], [228, 2], [600, 64]]);
+        assert!(super::instance_blocks(&[]).is_empty());
+    }
+
+    #[test]
     fn shadow_systems_have_compatible_access() {
         use bevy::prelude::*;
         IntoSystem::into_system(super::prepare_views).initialize(&mut World::new());
@@ -1936,6 +2009,8 @@ pub struct FacetCounters {
     pub hardware: [u32; 2],
     /// Triangles of the chosen clusters, per pass.
     pub triangles: [u32; 2],
+    /// Nodes of the hierarchy examined, per pass.
+    pub nodes: [u32; 2],
     /// Hierarchy leaves examined, per pass.
     pub leaves: [u32; 2],
     /// Deferred by pass 1 because hidden in the previous pyramid.
@@ -1954,6 +2029,7 @@ impl FacetCounters {
             software: [at(first, ARGS_SOFTWARE + 3), at(second, ARGS_SOFTWARE + 3)],
             hardware: [at(first, ARGS_DRAW + 1), at(second, ARGS_DRAW + 1)],
             triangles: [at(first, ARGS_TRIANGLES), at(second, ARGS_TRIANGLES)],
+            nodes: [first, second].map(|args| (0..MAX_LEVELS).map(|level| at(args, level * 4 + 3)).sum()),
             leaves: [at(first, ARGS_LEAVES + 3), at(second, ARGS_LEAVES + 3)],
             post_instances: at(first, ARGS_POST_INSTANCES + 3),
             post_slots: at(first, ARGS_POST_SLOTS + 3),
@@ -2039,12 +2115,16 @@ pub(crate) fn read_counters(
         *last_log = Some(std::time::Instant::now());
         let c = *counters;
         info!(
-            "Facet: clusters sw {}+{} hw {}+{} (pass 1+2), triangles {}, leaves {}+{}, retested in pass 2: instances {} slots {} clusters {}, overflows {:?}",
+            "Facet: clusters sw {}+{} hw {}+{} (pass 1+2), triangles {}, examined: instances {} in {} blocks, nodes {}+{}, leaves {}+{}, retested in pass 2: instances {} slots {} clusters {}, overflows {:?}",
             c.software[0],
             c.software[1],
             c.hardware[0],
             c.hardware[1],
             c.total_triangles(),
+            frame_stats.instances,
+            frame_stats.blocks,
+            c.nodes[0],
+            c.nodes[1],
             c.leaves[0],
             c.leaves[1],
             c.post_instances,
@@ -2335,8 +2415,10 @@ impl Default for PixelError {
     }
 }
 
-pub(crate) fn extract_pixel_error(scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>, mut error: ResMut<PixelError>) {
-    error.0 = scalability.as_ref().map_or(1.0, |s| s.facet.pixel_error).clamp(0.1, 100.0);
+pub(crate) fn extract_pixel_error(scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>, mut error: ResMut<PixelError>, mut log: ResMut<super::plugin::LogCounters>) {
+    let Some(scalability) = scalability.as_ref() else { return };
+    error.0 = scalability.facet.pixel_error.clamp(0.1, 100.0);
+    log.0 = scalability.facet.stats;
 }
 
 /// Camera position and LOD scale (`0.5 · P[1][1] · height`), over the pixels of error
@@ -2489,8 +2571,8 @@ impl FacetShadowBuffers {
 #[derive(Component)]
 pub(crate) struct FacetShadowBindGroups {
     /// Per light view: culling with its own LOD, counter slot (`u32::MAX`: not recorded),
-    /// and frustum/shadow-culled instance ranges for that light view.
-    cull: HashMap<Entity, (BindGroup, u32, Vec<(u32, u32)>)>,
+    /// and the instances to examine for that light view.
+    cull: HashMap<Entity, (BindGroup, u32, InstanceBlocks)>,
     raster: BindGroup,
     bins: BindGroup,
     /// Software depth into the shadow map.
@@ -2565,7 +2647,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     let Some((_, depth)) = shadow.depth.as_ref() else { return };
     let b = &shadow.buffers;
     let layout = |l: &BindGroupLayoutDescriptor| pipeline_cache.get_bind_group_layout(l);
-    let cull_group = |res: &FacetViewResources, camera: [f32; 4], light_view: &ExtractedView| {
+    let cull_group = |res: &FacetViewResources, camera: [f32; 4], light_view: &ExtractedView, blocks: &InstanceBlocks| {
         let occlusion = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_shadow_occlusion"),
             contents: bytemuck::bytes_of(&GpuOcclusion {
@@ -2606,10 +2688,11 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (25, shadow.dummy_post.as_entire_binding()),
                 (27, mesh.requests.as_entire_binding()),
                 (28, mesh.page_usage.as_entire_binding()),
+                (36, blocks.buffer.as_entire_binding()),
             )),
         )
     };
-    let shadow_ranges = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
+    let shadow_blocks = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
         let light_clip = light_view.clip_from_view * light_view.world_from_view.to_matrix().inverse();
         let mut ranges = if res.uses_bulk {
             bulk.visible_ranges(light_clip, 4, camera_pos, true)
@@ -2619,9 +2702,9 @@ pub(crate) fn prepare_shadow_bind_groups(
         if res.dynamic_range.1 > 0 {
             ranges.push(res.dynamic_range);
         }
-        ranges
+        InstanceBlocks::new(&device, &ranges)
     };
-    let groups = |res: &FacetViewResources, cull: HashMap<Entity, (BindGroup, u32, Vec<(u32, u32)>)>| {
+    let groups = |res: &FacetViewResources, cull: HashMap<Entity, (BindGroup, u32, InstanceBlocks)>| {
         let raster = device.create_bind_group(
             "facet_shadow_raster",
             &layout(&pipelines.raster_layout),
@@ -2675,7 +2758,8 @@ pub(crate) fn prepare_shadow_bind_groups(
             if far.is_some_and(|map| !map.redraw) {
                 continue;
             }
-            cull.insert(light, (cull_group(res, camera, light_view), slot, shadow_ranges(res, camera_pos, light_view)));
+            let blocks = shadow_blocks(res, camera_pos, light_view);
+            cull.insert(light, (cull_group(res, camera, light_view, &blocks), slot, blocks));
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
@@ -2691,7 +2775,8 @@ pub(crate) fn prepare_shadow_bind_groups(
     let camera = lod_camera(view, pixel_error.0);
     let camera_pos = view.world_from_view.translation();
     for (light, light_view) in shared {
-        let cull = HashMap::from([(light, (cull_group(res, camera, light_view), next_slot, shadow_ranges(res, camera_pos, light_view)))]);
+        let blocks = shadow_blocks(res, camera_pos, light_view);
+        let cull = HashMap::from([(light, (cull_group(res, camera, light_view, &blocks), next_slot, blocks))]);
         next_slot += 1;
         commands.entity(light).insert(groups(res, cull));
     }
@@ -2810,9 +2895,8 @@ impl ShadowContext<'_> {
                 copy_far_shadow(ctx, far_copy, far, shadow_view);
                 continue;
             }
-            let Some((g, slot, ranges)) = groups.cull.get(&light) else { continue };
-            let casters: u32 = ranges.iter().map(|(_, count)| count).sum();
-            let resolve = resolve.filter(|_| self.options.raster != SHADOW_RASTER_BY_CONTENT || casters > MANY_CASTERS);
+            let Some((g, slot, blocks)) = groups.cull.get(&light) else { continue };
+            let resolve = resolve.filter(|_| self.options.raster != SHADOW_RASTER_BY_CONTENT || blocks.instances > MANY_CASTERS);
             let raster_choice = match (resolve.is_some(), self.options.raster) {
                 (false, _) => 2,
                 (true, SHADOW_RASTER_BY_CONTENT) => 0,
@@ -2828,7 +2912,7 @@ impl ShadowContext<'_> {
                 None => shadow_view.depth_attachment.get_attachment(StoreOp::Store),
             };
             ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
-            cull_all_instances(ctx, g, offset, p.cull_instances, ranges);
+            cull_all_instances(ctx, g, offset, p.cull_instances, blocks);
             for level in 0..levels {
                 sync(ctx);
                 cull_dispatch(ctx, g, offset, p.cull_nodes, [level, 0], |pass| {

@@ -129,6 +129,9 @@ pub struct FacetStats {
     pub views: u32,
     pub clusters: u64,
     pub triangles: u64,
+    /// Instances the first view examines, and the blocks they come in.
+    pub instances: u32,
+    pub blocks: u32,
 }
 
 impl Plugin for FacetPlugin {
@@ -324,7 +327,7 @@ fn screenshot_and_exit(
     }
 }
 
-/// `--facet-stats`: writes the GPU counters to the log every two seconds.
+/// `r.facet.stats` or `--facet-stats`: writes the GPU counters to the log every two seconds.
 #[derive(Resource, Clone, Copy, Default)]
 pub(crate) struct LogCounters(pub bool);
 
