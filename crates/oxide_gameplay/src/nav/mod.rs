@@ -25,7 +25,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_axes::{UP, facing, ground, over_ground};
-use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, RigidBody, Sensor};
+use oxide_physics::{CharacterController, CharacterInput, Collider, HeightfieldCollider, ModelCollider, NoCollision, RigidBody, Sensor};
 
 pub use build::{NavCache, NavGeometry, NavShape};
 use build::Grid;
@@ -291,17 +291,33 @@ type StaticColliders<'w, 's> = Query<
 
 type Heightfields<'w, 's> = Query<'w, 's, (&'static HeightfieldCollider, &'static GlobalTransform), (Without<NavMeshIgnore>, Without<Sensor>)>;
 
+/// The models that bring their own collision.
+type Models<'w, 's> = Query<
+    'w,
+    's,
+    (&'static ModelCollider, Option<&'static RigidBody>, &'static GlobalTransform),
+    (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>, Without<Collider>, Without<NoCollision>),
+>;
+
 fn is_static(body: Option<&RigidBody>) -> bool {
     matches!(body, None | Some(RigidBody::Static))
 }
 
 /// Copies the geometry of the static colliders (main thread).
-pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
+pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields, models: &Models, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
     // Pieces of terrain are shared, not copied.
     let mut shapes: Vec<NavShape> = heightfields
         .iter()
         .filter_map(|(collider, global)| NavShape::heightfield(collider.field.clone(), global.affine()))
         .collect();
+    for (model, body, global) in models.iter() {
+        if is_static(body) && !model.0.is_empty() {
+            // A mirrored model keeps its outside outside.
+            let mirrored = global.affine().matrix3.determinant() < 0.0;
+            let place = |[a, b, c]: &[Vec3; 3]| if mirrored { [*a, *c, *b] } else { [*a, *b, *c] }.map(|point| global.transform_point(point));
+            shapes.push(NavShape::Triangles(model.0.faces().iter().map(place).collect()));
+        }
+    }
     for (collider, body, global, mesh) in colliders.iter() {
         if !is_static(body) {
             continue;
@@ -359,6 +375,8 @@ fn mark_dirty(
     settings: Res<NavMeshSettings>,
     changed: Query<Option<&RigidBody>, (With<Collider>, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     terrain: Query<(), Or<(Changed<HeightfieldCollider>, (With<HeightfieldCollider>, Changed<GlobalTransform>))>>,
+    models: Query<Option<&RigidBody>, (With<ModelCollider>, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    mut removed_models: RemovedComponents<ModelCollider>,
     mut removed: RemovedComponents<Collider>,
     mut removed_terrain: RemovedComponents<HeightfieldCollider>,
     mut requests: MessageReader<RebuildNavMesh>,
@@ -368,6 +386,8 @@ fn mark_dirty(
     let auto = settings.auto_rebuild
         && (settings.is_changed()
             || changed.iter().any(is_static)
+            || models.iter().any(is_static)
+            || removed_models.read().count() > 0
             || !terrain.is_empty()
             || removed.read().count() + removed_terrain.read().count() > 0);
     if explicit || auto {
@@ -388,6 +408,7 @@ fn start_build(
     settings: Res<NavMeshSettings>,
     colliders: StaticColliders,
     heightfields: Heightfields,
+    models: Models,
     meshes: Option<Res<Assets<Mesh>>>,
     mut build: ResMut<NavBuild>,
     mut status: ResMut<NavMeshStatus>,
@@ -397,7 +418,7 @@ fn start_build(
         return;
     }
     build.dirty_since = None;
-    let geometry = gather_geometry(&colliders, &heightfields, meshes.as_deref());
+    let geometry = gather_geometry(&colliders, &heightfields, &models, meshes.as_deref());
     build.shapes = geometry.shapes.len();
     let settings = settings.clone();
     let mut cache = std::mem::take(&mut build.cache);
@@ -565,11 +586,19 @@ mod tests {
         let mut world = World::new();
         world.spawn((Collider::Cuboid { size: Vec3::new(20.0, 20.0, 1.0) }, GlobalTransform::from_xyz(0.0, 0.0, -0.5)));
         world.spawn((Collider::Cylinder { radius: 1.0, height: 3.0 }, GlobalTransform::from_xyz(0.0, 0.0, 1.5)));
+        // A model with its own collision, away from the path, is a wall too.
+        let wall = oxide_physics::ModelShape::Box { half: Vec3::new(0.5, 0.5, 1.5) };
+        let wall = oxide_physics::ModelCollision::new(vec![(Vec3::Z * 1.5, Quat::IDENTITY, wall)]);
+        world.spawn((ModelCollider(Arc::new(wall)), GlobalTransform::from_xyz(7.0, 7.0, 0.0)));
         let geometry = world
-            .run_system_once(|colliders: StaticColliders, terrain: Heightfields| gather_geometry(&colliders, &terrain, None))
+            .run_system_once(|colliders: StaticColliders, terrain: Heightfields, models: Models| gather_geometry(&colliders, &terrain, &models, None))
             .unwrap();
         let mesh = build::build(&geometry, &NavMeshSettings::default());
         assert!(!mesh.is_on_mesh(Vec3::new(0.0, 1.2, 0.0)) && mesh.is_on_mesh(Vec3::new(0.0, 1.8, 0.0)));
+
+        // As far from its side (at 6.5) as the first point is from the cylinder.
+        assert!(!mesh.is_on_mesh(Vec3::new(7.0, 6.3, 0.0)), "next to the model");
+        assert!(mesh.is_on_mesh(Vec3::new(7.0, 5.5, 0.0)), "a metre away from the model");
 
         let goal = Vec3::new(0.0, 5.0, 0.0);
         let points = mesh.find_path(Vec3::new(0.0, -5.0, 0.0), goal).expect("a path");

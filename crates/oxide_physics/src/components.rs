@@ -213,6 +213,7 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<Sensor>()
         .register_type::<CollisionLayers>()
         .register_type::<Velocity>()
+        .register_type::<crate::model::NoCollision>()
         .add_message::<TriggerEntered>()
         .add_message::<TriggerExited>()
         .add_systems(
@@ -221,6 +222,7 @@ pub(crate) fn plugin(app: &mut App) {
                 sync_bodies,
                 (sync_colliders, scale_cylinders).chain(),
                 crate::heightfield::sync_heightfields,
+                crate::model::sync_models,
                 sync_materials,
                 sync_mass,
                 sync_damping,
@@ -418,9 +420,17 @@ fn pull_velocity(mut bodies: Query<(&mut Velocity, &rp::Velocity)>) {
 }
 
 /// Translates the engine's collision events that concern a [`Sensor`].
+///
+/// A model or a terrain has several colliders: it enters with the first one that
+/// touches and leaves with the last one, and the messages name the entity
+/// the game knows.
 fn trigger_messages(
     mut events: MessageReader<rp::CollisionEvent>,
     sensors: Query<(), With<Sensor>>,
+    owners: Query<&crate::heightfield::ColliderOf>,
+    // The owner of the colliders that touch: when they go away it cannot be asked.
+    mut known: Local<bevy::ecs::entity::EntityHashMap<Entity>>,
+    mut touching: Local<bevy::platform::collections::HashMap<(Entity, Entity), u32>>,
     mut entered: MessageWriter<TriggerEntered>,
     mut exited: MessageWriter<TriggerExited>,
 ) {
@@ -429,16 +439,34 @@ fn trigger_messages(
             rp::CollisionEvent::Started(a, b, _) => (a, b, true),
             rp::CollisionEvent::Stopped(a, b, _) => (a, b, false),
         };
+        let [a, b] = [a, b].map(|collider| match owners.get(collider) {
+            Ok(owner) => {
+                known.insert(collider, owner.0);
+                owner.0
+            }
+            Err(_) => known.get(&collider).copied().unwrap_or(collider),
+        });
         for (sensor, other) in [(a, b), (b, a)] {
             if !sensors.contains(sensor) {
                 continue;
             }
+            let count = touching.entry((sensor, other)).or_default();
             if started {
-                entered.write(TriggerEntered { sensor, other });
+                *count += 1;
+                if *count == 1 {
+                    entered.write(TriggerEntered { sensor, other });
+                }
             } else {
-                exited.write(TriggerExited { sensor, other });
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    touching.remove(&(sensor, other));
+                    exited.write(TriggerExited { sensor, other });
+                }
             }
         }
+    }
+    if touching.is_empty() {
+        known.clear();
     }
 }
 

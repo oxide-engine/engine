@@ -281,6 +281,15 @@ impl ProjectAssets {
         *self.versions.write().unwrap().entry(logical.to_owned()).or_default() += 1;
     }
 
+    /// The processed file behind a logical path: another name means other
+    /// bytes. In an archive, which does not change, it is the path itself.
+    pub fn blob(&self, logical: &str) -> Option<String> {
+        match &self.backend {
+            Backend::Loose { manifest, .. } => manifest.read().unwrap().get(logical).map(|entry| entry.blob.clone()),
+            Backend::Pack(pack) => pack.get(logical).map(|_| logical.to_owned()),
+        }
+    }
+
     /// The logical paths of the assets that begin with `prefix`.
     pub fn list(&self, prefix: &str) -> Vec<String> {
         match &self.backend {

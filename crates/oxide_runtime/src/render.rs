@@ -515,7 +515,9 @@ fn settings_on_editor_camera(
 /// planet) do not belong to the game: no Outliner, no saved scenes.
 fn hide_internal_entities(
     mut commands: Commands,
-    internal: Query<Entity, (Or<(With<PatinaInternal>, With<RenderInternal>)>, Without<EditorOnly>)>,
+    // The lower levels of detail are the model's own: only the renderer's
+    // extras leave them out.
+    internal: Query<Entity, (Or<(With<PatinaInternal>, With<RenderInternal>)>, Without<EditorOnly>, Without<crate::lods::LowerLod>)>,
 ) {
     for entity in &internal {
         commands.entity(entity).insert(EditorOnly);

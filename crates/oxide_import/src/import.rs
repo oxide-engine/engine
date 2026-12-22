@@ -1309,6 +1309,22 @@ mod tests {
         let shapes = CollisionAsset::from_bytes(&blob(&after, &collision_path("face.glb"))).unwrap().shapes;
         assert!(matches!(shapes[0].geometry, CollisionGeometry::Sphere { .. }));
 
+        // The exact triangles look outwards: the navigation mesh tells floors by that.
+        AssetRegistry::update(&content, "face.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).collision.get_or_insert_default().mode = Some(CollisionMode::Mesh);
+        })
+        .unwrap();
+        let shapes = CollisionAsset::from_bytes(&blob(&run().1, &collision_path("face.glb"))).unwrap().shapes;
+        let CollisionGeometry::Mesh { vertices, indices } = &shapes[0].geometry else { panic!("{shapes:?}") };
+        let corner = |index: u32| oxide_axes::glam::Vec3::from(vertices[index as usize]);
+        let volume: f32 = indices.iter().map(|[a, b, c]| corner(*a).dot(corner(*b).cross(corner(*c))) / 6.0).sum();
+        assert!((volume - 1.0).abs() < 1e-3, "the first level, a cube of one metre: {volume}");
+
+        AssetRegistry::update(&content, "face.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).collision.get_or_insert_default().mode = Some(CollisionMode::Sphere);
+        })
+        .unwrap();
+
         // Twice the size, without animations; the file changes and the settings stay.
         AssetRegistry::update(&content, "face.glb", |meta| {
             let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);

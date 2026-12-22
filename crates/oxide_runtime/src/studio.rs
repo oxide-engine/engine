@@ -85,6 +85,9 @@ pub struct ModelInfo {
     pub meshes: u32,
     pub triangles: u64,
     pub materials: u32,
+    /// Meshes of the levels of detail after the first: the numbers above are
+    /// those of the first.
+    pub lower_levels: u32,
 }
 
 impl ModelInfo {
@@ -112,6 +115,7 @@ pub struct ModelParts<'w, 's> {
             Option<&'static FacetMesh3d>,
             Option<&'static MeshMaterial3d<StandardMaterial>>,
             Option<&'static oxide_render::material_graph::GraphMaterial>,
+            Has<crate::lods::LowerLod>,
         ),
     >,
     meshes: Res<'w, Assets<Mesh>>,
@@ -125,7 +129,11 @@ impl ModelParts<'_, '_> {
         let mut info = ModelInfo { min: Vec3::INFINITY, max: Vec3::NEG_INFINITY, ..default() };
         let mut materials: Vec<String> = Vec::new();
         for part in self.children.iter_descendants(model) {
-            let Ok((transform, aabb, mesh, facet, standard, graph)) = self.parts.get(part) else { continue };
+            let Ok((transform, aabb, mesh, facet, standard, graph, lower)) = self.parts.get(part) else { continue };
+            if lower {
+                info.lower_levels += 1;
+                continue;
+            }
             let local = match (aabb, facet) {
                 (Some(aabb), _) => Some((Vec3::from(aabb.center - aabb.half_extents), Vec3::from(aabb.center + aabb.half_extents))),
                 (None, Some(facet)) => self
