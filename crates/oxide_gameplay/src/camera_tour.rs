@@ -6,14 +6,16 @@
 //! itself. Meanwhile the player's controls are off and the mouse is free;
 //! Space holds the run and lets it go on, and the same key (or the end of the
 //! rail) goes back to the player along `blend_out`, for example through black.
+//! Any moment of the run can be reached by moving the bar, and the places worth
+//! seeing ([`TourStop`]) with a click or with the arrows.
 //!
 //! What the screen shows is a document of the game UI: it reads
-//! [`CameraTourState`] and presses the two input actions
+//! [`CameraTourState`], writes its `time` and presses the input actions
 //! ([`actions`]), so a game draws its own by copying the file.
 
 use bevy::prelude::*;
 
-use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailPlayer};
+use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailEnd, RailPlayer};
 use crate::character::game_running;
 use crate::flow::GameState;
 use crate::input::{ActionDef, ActionKind, ActionState, InputActionSystems, InputAppExt, InputMap};
@@ -25,10 +27,21 @@ pub mod actions {
     pub const TOGGLE: &str = "camera_tour";
     /// Holds the run, lets it go on.
     pub const PLAY_PAUSE: &str = "camera_tour_play";
+    /// To the next stop.
+    pub const NEXT: &str = "camera_tour_next";
+    /// To the start of this stop, or to the one before when it has just begun.
+    pub const PREVIOUS: &str = "camera_tour_previous";
 }
 
 const CONTEXT: &str = "camera_tour";
 const RUNNING_CONTEXT: &str = "camera_tour_running";
+
+/// Moving the bar never gets closer to the end than this, in seconds: the end
+/// is the way out, and nobody wants to leave by dragging a little too far.
+const BEFORE_THE_END: f32 = 0.25;
+/// "Previous" goes to the start of the stop one is at, unless it began less
+/// than this ago.
+const JUST_BEGUN: f32 = 2.0;
 
 /// Lets the player go into this Camera Rail and out of it. One per level: with
 /// more, the first one counts.
@@ -40,6 +53,18 @@ pub struct CameraTour {
     pub title: String,
     /// The UI document with the invitation and the controls (`.oxui`); empty: none.
     pub document: String,
+    /// The places the player can go straight to, in the order of the run.
+    pub stops: Vec<TourStop>,
+}
+
+/// A place of a tour with a name.
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+pub struct TourStop {
+    /// What the screen calls it (`@key`: a string of the game).
+    pub title: String,
+    /// When the run gets there, in seconds from its start.
+    pub seconds: f32,
 }
 
 /// The document that comes with the engine.
@@ -47,7 +72,7 @@ pub const DOCUMENT: &str = "ui/screens/camera_tour.oxui";
 
 impl Default for CameraTour {
     fn default() -> Self {
-        Self { title: "@camera_tour.enter".into(), document: DOCUMENT.into() }
+        Self { title: "@camera_tour.enter".into(), document: DOCUMENT.into(), stops: Vec::new() }
     }
 }
 
@@ -76,13 +101,33 @@ pub struct CameraTourState {
     /// The keys as they are bound now ("C", "Space").
     pub key: String,
     pub play_key: String,
-    /// Seconds from the start, and of the whole run.
+    /// Seconds from the start. Writing it goes to that moment: the bar does.
     pub time: f32,
+    /// Seconds of the whole run.
     pub seconds: f32,
     /// 0..1 of the way.
     pub progress: f32,
+    pub stops: Vec<TourStopState>,
     #[reflect(ignore)]
     stage: Stage,
+    /// The `time` written here: another value is somebody asking to go there.
+    #[reflect(ignore)]
+    shown: f32,
+    /// The run waits for the mouse to let go of the bar, then goes on.
+    #[reflect(ignore)]
+    held: bool,
+}
+
+/// A [`TourStop`], for the UI.
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
+pub struct TourStopState {
+    pub title: String,
+    pub seconds: f32,
+    /// 0..1 of the time of the run: where it goes on the bar.
+    pub place: f32,
+    /// The run is between this stop and the next.
+    pub here: bool,
 }
 
 /// The tours, in `Update`: after the input of the frame, before the rails move.
@@ -95,6 +140,8 @@ pub(crate) fn plugin(app: &mut App) {
         .add_input_context(RUNNING_CONTEXT, 21, false)
         .add_input_action(ActionDef::new(actions::TOGGLE, ActionKind::Button, CONTEXT).bind(KeyCode::KeyC).bind(GamepadButton::North))
         .add_input_action(ActionDef::new(actions::PLAY_PAUSE, ActionKind::Button, RUNNING_CONTEXT).bind(KeyCode::Space).bind(GamepadButton::South))
+        .add_input_action(ActionDef::new(actions::NEXT, ActionKind::Button, RUNNING_CONTEXT).bind(KeyCode::ArrowRight).bind(GamepadButton::RightTrigger))
+        .add_input_action(ActionDef::new(actions::PREVIOUS, ActionKind::Button, RUNNING_CONTEXT).bind(KeyCode::ArrowLeft).bind(GamepadButton::LeftTrigger))
         .register_type::<CameraTour>()
         .register_type::<CameraTourState>()
         .init_resource::<CameraTourState>()
@@ -113,8 +160,27 @@ fn activate_contexts(state: Res<CameraTourState>, map: Option<ResMut<InputMap>>)
     }
 }
 
+/// The stop the run is at: the last one that has begun.
+fn stop_at(stops: &[TourStopState], time: f32) -> Option<usize> {
+    stops.iter().rposition(|stop| stop.seconds <= time)
+}
+
+/// Where "next" and "previous" go from a moment of the run; `None`: nowhere.
+fn step(stops: &[TourStopState], time: f32, forward: bool) -> Option<f32> {
+    let here = stop_at(stops, time);
+    let to = match (here, forward) {
+        (here, true) => here.map_or(0, |here| here + 1),
+        (Some(here), false) if time - stops[here].seconds >= JUST_BEGUN => here,
+        (Some(here), false) => here.saturating_sub(1),
+        (None, false) => return (!stops.is_empty()).then_some(0.0),
+    };
+    stops.get(to).map(|stop| stop.seconds)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_tour(
     input: Res<ActionState>,
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
     view: Res<GameView>,
     tours: Query<(Entity, &RailPlayer), With<CameraTour>>,
     mut state: ResMut<CameraTourState>,
@@ -153,9 +219,32 @@ fn run_tour(
                 // At its end, or because the game went elsewhere.
                 Stage::Leaving(tour)
             } else {
+                let playing = tours.get(tour).is_ok_and(|(_, player)| player.is_playing());
+                let pressed = mouse.is_some_and(|mouse| mouse.pressed(MouseButton::Left));
+                // The bar, a stop on the screen or the arrows.
+                let mut to = (state.time != state.shown).then_some(state.time);
+                for (action, forward) in [(actions::NEXT, true), (actions::PREVIOUS, false)] {
+                    if input.just_pressed(action) {
+                        to = step(&state.stops, state.time, forward).or(to);
+                    }
+                }
+                if let Some(to) = to {
+                    let to = if to.is_finite() { to.clamp(0.0, (state.seconds - BEFORE_THE_END).max(0.0)) } else { 0.0 };
+                    rails.write(CameraRailCommand::new(tour, RailAction::Seek(to)));
+                    (state.time, state.shown) = (to, to);
+                    // Under the mouse the bar would run away from it.
+                    if pressed && playing {
+                        rails.write(CameraRailCommand::new(tour, RailAction::Pause));
+                        state.held = true;
+                    }
+                }
                 if input.just_pressed(actions::PLAY_PAUSE) {
-                    let playing = tours.get(tour).is_ok_and(|(_, player)| player.is_playing());
+                    let playing = playing || state.held;
+                    state.held = false;
                     rails.write(CameraRailCommand::new(tour, if playing { RailAction::Pause } else { RailAction::Play }));
+                } else if state.held && !pressed {
+                    state.held = false;
+                    rails.write(CameraRailCommand::play(tour));
                 }
                 Stage::In(tour)
             }
@@ -188,7 +277,7 @@ fn show_tour(
         let binding = map.as_ref().and_then(|map| map.action(action)?.bindings.first().map(|binding| binding.source.label()));
         binding.unwrap_or_default()
     };
-    let mut shown = CameraTourState { stage: state.stage, ..default() };
+    let mut shown = CameraTourState { stage: state.stage, held: state.held && matches!(state.stage, Stage::In(_)), ..default() };
     if let Some((_, tour, rail, player)) = current.or(next) {
         let run = player.run(rail);
         shown.available = state.stage == Stage::Out
@@ -200,12 +289,24 @@ fn show_tour(
         shown.key = key(actions::TOGGLE);
         shown.play_key = key(actions::PLAY_PAUSE);
         shown.seconds = run.seconds;
+        shown.stops = tour
+            .stops
+            .iter()
+            .filter(|stop| (0.0..run.seconds).contains(&stop.seconds))
+            .map(|stop| TourStopState { title: stop.title.clone(), seconds: stop.seconds, place: stop.seconds / run.seconds, here: false })
+            .collect();
+        shown.stops.sort_by(|a, b| a.seconds.total_cmp(&b.seconds));
     }
     if let Some((_, _, rail, player)) = current {
         let run = player.run(rail);
         shown.running = true;
-        shown.playing = player.is_playing();
-        shown.time = player.time();
+        shown.playing = player.is_playing() || shown.held;
+        let time = if rail.at_end == RailEnd::Loop && run.seconds > 0.0 { player.time().rem_euclid(run.seconds) } else { player.time() };
+        // Written since the tour last looked: it goes there at the next frame.
+        (shown.time, shown.shown) = if state.running && state.time != state.shown { (state.time, state.shown) } else { (time, time) };
+        if let Some(here) = stop_at(&shown.stops, shown.time) {
+            shown.stops[here].here = true;
+        }
         shown.progress = if run.length > 0.0 { (player.distance(rail) / run.length).clamp(0.0, 1.0) } else { 0.0 };
     }
     state.set_if_neq(shown);
@@ -358,6 +459,87 @@ mod tests {
         game.step(0.1);
         game.step(0.1);
         assert!(game.state().running && game.state().progress < 0.1);
+    }
+
+    /// What a UI does: it writes the time.
+    fn write_time(game: &mut Game, seconds: f32) {
+        game.app.world_mut().resource_mut::<CameraTourState>().time = seconds;
+        game.step(0.01);
+        game.step(0.01);
+    }
+
+    fn mouse(game: &mut Game, down: bool) {
+        let mut buttons = game.app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        if down { buttons.press(MouseButton::Left) } else { buttons.release(MouseButton::Left) }
+    }
+
+    #[test]
+    fn moving_the_bar_goes_there_and_the_run_waits_for_the_mouse() {
+        let mut game = Game::new(rail());
+        game.press(actions::TOGGLE);
+        for _ in 0..12 {
+            game.step(0.1);
+        }
+        write_time(&mut game, 6.0);
+        assert!((game.state().time - 6.0).abs() < 0.1, "{:?}", game.state());
+        assert!(game.state().playing && (game.picture().x - 12.0).abs() < 1.5, "{}", game.picture());
+
+        // Held under the mouse, and on again from there.
+        mouse(&mut game, true);
+        write_time(&mut game, 3.0);
+        for _ in 0..5 {
+            game.step(0.1);
+        }
+        assert!(game.state().playing && (game.state().time - 3.0).abs() < 1e-3, "{:?}", game.state());
+        write_time(&mut game, 4.0);
+        mouse(&mut game, false);
+        game.step(0.01);
+        game.step(0.5);
+        assert!(game.state().playing && game.state().time > 4.3, "{:?}", game.state());
+
+        // Held by Space before: it stays held.
+        game.press(actions::PLAY_PAUSE);
+        game.step(0.01);
+        mouse(&mut game, true);
+        write_time(&mut game, 7.0);
+        mouse(&mut game, false);
+        game.step(0.5);
+        assert!(!game.state().playing && (game.state().time - 7.0).abs() < 1e-3, "{:?}", game.state());
+
+        // All the way: still in the tour.
+        write_time(&mut game, 1000.0);
+        assert!(game.state().running && game.state().time < 10.0, "{:?}", game.state());
+    }
+
+    #[test]
+    fn the_stops_are_a_click_or_an_arrow_away() {
+        let mut game = Game::new(rail());
+        let stop = |title: &str, seconds: f32| TourStop { title: title.into(), seconds };
+        // Out of order, and one past the end.
+        game.app.world_mut().get_mut::<CameraTour>(game.tour).unwrap().stops = vec![stop("b", 5.0), stop("a", 0.0), stop("no", 30.0), stop("c", 8.0)];
+        game.press(actions::TOGGLE);
+        for _ in 0..12 {
+            game.step(0.1);
+        }
+        let here = |game: &Game| game.state().stops.iter().filter(|stop| stop.here).map(|stop| stop.title.clone()).collect::<Vec<_>>().join(",");
+        assert_eq!(game.state().stops.iter().map(|stop| (stop.title.as_str(), stop.place)).collect::<Vec<_>>(), [("a", 0.0), ("b", 0.5), ("c", 0.8)]);
+        assert_eq!(here(&game), "a");
+        game.press(actions::NEXT);
+        game.step(0.01);
+        assert!(here(&game) == "b" && (game.state().time - 5.0).abs() < 0.1, "{:?}", game.state());
+        game.press(actions::NEXT);
+        game.step(0.01);
+        assert_eq!(here(&game), "c");
+        game.press(actions::NEXT);
+        game.step(0.01);
+        assert_eq!(here(&game), "c", "there is no other");
+        game.press(actions::PREVIOUS);
+        game.step(0.01);
+        assert_eq!(here(&game), "b", "c had just begun");
+        write_time(&mut game, 7.5);
+        game.press(actions::PREVIOUS);
+        game.step(0.01);
+        assert!(here(&game) == "b" && game.state().time < 5.2, "back to its start: {:?}", game.state());
     }
 
     #[test]

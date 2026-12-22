@@ -24,8 +24,10 @@ All this is a preview: the level does not change.
 | `look_ahead` | 4 m | Along Path: how far ahead on the rail it looks |
 | `look_target`, `look_offset` | empty, 0 | Target: the name of the entity, and a point from its origin (world axes) |
 | `aim_spline` | empty | Aim Spline: the entity with a second spline; the camera looks at the point as far along it as it is along its own |
+| `turns` | none | From some point of the rail on, look somewhere else: see below |
 | `roll_degrees` | 0 | Leans the picture (positive: to the right), on top of the roll of the points of the spline |
 | `timing` | `Duration` | The whole rail in `seconds` (10), or `speed` metres per second (4) |
+| `paces` | none | From some point of the rail on, go faster or slower: see below |
 | `ease_in_seconds`, `ease_out_seconds` | 1, 1 | Getting up to speed and stopping; not in a loop |
 | `at_end` | `Stop` | `Stop`, `Loop` (no seam on a closed spline), `PingPong` |
 | `play_on_start` | on | Runs when the match starts: with a main menu, after it. A script can start a rail in the menu too |
@@ -36,9 +38,18 @@ All this is a preview: the level does not change.
 
 Details shows only the fields that count with the others as they are.
 
+## Looking elsewhere and changing pace on the way
+
+`turns` and `paces` are two lists that say what changes from some point of the rail on, in metres from its start. Each entry holds until the next one.
+
+- A **turn** (`from`, `over`, `target`) brings the look to the entity named `target` within `over` metres, and back to where the rail looks with an empty name. The horizon stays level, and the side it turns on is decided where the turn begins.
+- A **pace** (`from`, `over`, `speed`) multiplies the speed: 2 is twice as fast, 0.5 half, 1 back to normal. With `timing: Duration` the rail still takes `seconds` in all; with `Speed`, `speed` is that of the parts no pace changes.
+
+The flyover of the Landscape template ends with both: past the last ridge the camera turns to an empty entity in the middle of the valley and climbs, three times as fast, to a kilometre and a half.
+
 ## The pose depends only on the distance
 
-`rail_pose(rail, track, aim, target, distance)` is a pure function: any moment can be asked for directly, backwards or out of order, and gives the same picture. The track is a `MeasuredSpline` (`oxide_spline`): the spline as a line measured in metres, so equal times are equal distances whatever the spacing of the points.
+`rail_pose(rail, track, aim, target, turns, distance)` is a pure function: any moment can be asked for directly, backwards or out of order, and gives the same picture. The track is a `MeasuredSpline` (`oxide_spline`): the spline as a line measured in metres, so equal times are equal distances whatever the spacing of the points.
 
 What moves the distance is separate. The playback (`RailRun`) is one driver. Anything else that writes `distance` during play takes over: a script, an animation, a sequencer. That is the hook for timelines: animate `distance`.
 
@@ -48,14 +59,17 @@ Add **Camera Tour** to the camera of a rail (with `play_on_start` off) and the p
 
 - the screen says which key to press (**C**, or Y on a gamepad): the view goes to the rail along `blend_in`, and the run starts by itself;
 - during the shot the player stands still and the mouse is free. **Space** (A on a gamepad) holds the run and lets it go on, **C** goes back to the player; the same buttons are on the screen, for the mouse;
+- the **bar** goes to any moment of the run: click it or drag it. The run waits while the mouse button is down, then goes on as it was, running or held;
+- the **stops** are the places worth going straight to: a button each, a mark on the bar, and the left and right arrows (the triggers on a gamepad) go from one to the other;
 - the way back, also at the end of the rail, is `blend_out`: through black, for a shot that ends far from the player.
 
 | Field | Default | What it does |
 |---|---|---|
 | `title` | `@camera_tour.enter` | What the screen says next to the key (`@key`: a string of the game) |
 | `document` | `ui/screens/camera_tour.oxui` | The UI with the invitation and the controls; empty: none, the keys work all the same |
+| `stops` | none | A list of `title` and `seconds` (from the start of the run) |
 
-The document is an ordinary one ([ui.md](ui.md)): a file at the same path in the Content takes its place. It reads the resource `CameraTourState` (`available`, `running`, `playing`, `title`, `key`, `play_key`, `time`, `seconds`, `progress`) and presses the input actions `camera_tour` and `camera_tour_play`, which are rebound like all the others. One tour per level.
+The document is an ordinary one ([ui.md](ui.md)): a file at the same path in the Content takes its place. It reads the resource `CameraTourState` (`available`, `running`, `playing`, `title`, `key`, `play_key`, `time`, `seconds`, `progress`, `stops`) and presses the input actions `camera_tour`, `camera_tour_play`, `camera_tour_next` and `camera_tour_previous`, which are rebound like all the others. `time` can be written too: the run goes there. One tour per level.
 
 ## The player's controls and the mouse
 
@@ -76,7 +90,7 @@ A level can hold many cameras, but the game draws with **one**: its own (the Cam
 - Position goes straight, the view turns the short way by the angles of a camera (so the horizon stays level), the field of view changes with them, all along the curve. A curve that goes past the end (Back Out) goes past the other camera and returns.
 - With `FadeToBlack` nothing travels: the picture goes dark, changes camera while it is black and comes back. Use it when there is something in the way or the two cameras are far apart. The black covers the level, not the HUD and the menus.
 - A blend cut short by another starts from where the picture is, and as dark as it is.
-- The own camera is only borrowed: at the start of every frame it gets its `Transform` back, so controllers and game code never see the borrowed place. What is drawn is `GlobalTransform` and `GameView::pose`. All of it is written before Bevy makes the matrix of the picture (`CameraUpdateSystems`): with no order between the two, a frame now and then was drawn with the field of view of the own camera, and the picture jumped.
+- The own camera is only borrowed: at the start of every frame it gets its `Transform` back, so controllers and game code never see the borrowed place. What is drawn is `GlobalTransform` and `GameView::pose`. All of it is written before Bevy makes the matrix of the picture (`CameraUpdateSystems`): with no order between the two, a frame now and then was drawn with the field of view of the own camera, and the picture jumped. Between two pictures `GlobalTransform` stays that of the last one (`stay_where_drawn`): the physics propagates the transforms at each of its steps and took it back to the player, and whoever asks from where the game is seen (streaming, light, sound) got now one place and now the other.
 - At the start of a level there is nothing to come from: a rail with `play_on_start` begins with a cut.
 
 Length and curve come from the command; what it leaves out comes from the rail it goes to (`blend_in`) or comes back from (`blend_out`), else one second, Smooth.

@@ -15,8 +15,10 @@
 //! ends, with the transitions of [`crate::view`]. In the editor, outside Play,
 //! the camera sits at `distance` and the playback can be previewed.
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
-use oxide_axes::look;
+use oxide_axes::{angles_of, look, look_angles};
 use oxide_spline::{MeasuredSpline, Spline};
 
 use crate::camera_tour::CameraTour;
@@ -60,6 +62,44 @@ pub enum RailEnd {
     PingPong,
 }
 
+/// From a point of the rail on, the camera looks somewhere else: at the cliff it
+/// passes by, or back at the whole valley while it climbs at the end.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default)]
+pub struct RailTurn {
+    /// Where the turn begins, in metres from the start of the rail.
+    pub from: f32,
+    /// How many metres of rail it takes.
+    pub over: f32,
+    /// The name of the entity to look at; empty: back to where the rail looks.
+    pub target: String,
+}
+
+impl Default for RailTurn {
+    fn default() -> Self {
+        Self { from: 0.0, over: 20.0, target: String::new() }
+    }
+}
+
+/// From a point of the rail on, the camera goes faster or slower: calm by the
+/// waterfall, quick up to the sky.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq)]
+#[reflect(Default)]
+pub struct RailPace {
+    /// Where the change begins, in metres from the start of the rail.
+    pub from: f32,
+    /// How many metres of rail it takes.
+    pub over: f32,
+    /// How fast it goes from there, as a multiple of the pace of the rail (1: as fast).
+    pub speed: f32,
+}
+
+impl Default for RailPace {
+    fn default() -> Self {
+        Self { from: 0.0, over: 20.0, speed: 1.0 }
+    }
+}
+
 /// A camera on a rail. See the module and `docs/camera-rail.md`.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
@@ -78,6 +118,8 @@ pub struct CameraRail {
     pub look_offset: Vec3,
     /// Aim Spline: the name of the entity with the second spline.
     pub aim_spline: String,
+    /// Where it looks from some point on, one after the other.
+    pub turns: Vec<RailTurn>,
     /// Tilts the picture, on top of the roll of the points of the spline
     /// (positive: the camera leans to its right).
     pub roll_degrees: f32,
@@ -86,6 +128,9 @@ pub struct CameraRail {
     pub seconds: f32,
     /// Speed: in m/s, once it is up to it.
     pub speed: f32,
+    /// Where it goes faster or slower, one after the other. With a duration the
+    /// whole rail takes as long as before.
+    pub paces: Vec<RailPace>,
     /// How long it takes to get up to speed at the start (not in a loop).
     pub ease_in_seconds: f32,
     /// How long it takes to stop at the end (not in a loop).
@@ -117,10 +162,12 @@ impl Default for CameraRail {
             look_target: String::new(),
             look_offset: Vec3::ZERO,
             aim_spline: String::new(),
+            turns: Vec::new(),
             roll_degrees: 0.0,
             timing: RailTiming::Duration,
             seconds: 10.0,
             speed: 4.0,
+            paces: Vec::new(),
             ease_in_seconds: 1.0,
             ease_out_seconds: 1.0,
             at_end: RailEnd::Stop,
@@ -246,25 +293,82 @@ impl CameraRailCommand {
 
 // ---- pure math (tested on its own) ---------------------------------------------
 
+/// How far a change that begins at `from` and takes `over` metres is, 0 to 1.
+fn change(from: f32, over: f32, distance: f32) -> f32 {
+    let done = distance - from;
+    let part = if done <= 0.0 { 0.0 } else if over > done { done / over } else { 1.0 };
+    part * part * (3.0 - 2.0 * part)
+}
+
+/// The rail as long as it feels: a metre that is crossed twice as fast counts
+/// for half. Equal times are equal distances on it.
+#[derive(Clone, Debug, PartialEq)]
+struct Paced {
+    /// The felt distance at regular steps along the rail, from 0.
+    felt: Arc<[f32]>,
+    /// Metres of rail between two of them.
+    step: f32,
+}
+
+impl Paced {
+    const STEPS: usize = 1024;
+    /// No pace is slower than this: the camera would never get to the end.
+    const SLOWEST: f32 = 0.05;
+
+    fn new(paces: &[RailPace], length: f32) -> Option<Self> {
+        if paces.is_empty() || length <= 0.0 {
+            return None;
+        }
+        let step = length / Self::STEPS as f32;
+        let mut sum = 0.0;
+        let mut felt = vec![0.0];
+        felt.extend((0..Self::STEPS).map(|i| {
+            let at = (i as f32 + 0.5) * step;
+            let pace = paces.iter().filter(|pace| pace.speed.is_finite()).fold(1.0, |own, pace| {
+                own + (pace.speed.max(Self::SLOWEST) - own) * change(pace.from, pace.over, at)
+            });
+            sum += step / pace;
+            sum
+        }));
+        Some(Self { felt: felt.into(), step })
+    }
+
+    fn length(&self) -> f32 {
+        self.felt.last().copied().unwrap_or(0.0)
+    }
+
+    /// The metres of rail at a felt distance.
+    fn on_the_rail(&self, felt: f32) -> f32 {
+        let next = self.felt.partition_point(|at| *at <= felt).clamp(1, self.felt.len() - 1);
+        let (low, high) = (self.felt[next - 1], self.felt[next]);
+        let part = if high > low { ((felt - low) / (high - low)).clamp(0.0, 1.0) } else { 0.0 };
+        (next as f32 - 1.0 + part) * self.step
+    }
+}
+
 /// One run along a rail: the distance as a function of time. Constant speed,
-/// with a smooth start and stop.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// or that of its [`RailPace`]s, with a smooth start and stop.
+#[derive(Clone, Debug, PartialEq)]
 pub struct RailRun {
     /// In metres.
     pub length: f32,
     /// From one end to the other.
     pub seconds: f32,
-    /// Between the two easings, in m/s.
+    /// Between the two easings, in m/s, where no pace changes it.
     pub speed: f32,
     pub ease_in: f32,
     pub ease_out: f32,
     end: RailEnd,
+    paced: Option<Paced>,
 }
 
 impl RailRun {
     pub fn new(rail: &CameraRail, length: f32) -> Self {
         let clean = |value: f32| if value.is_finite() { value.max(0.0) } else { 0.0 };
-        let length = clean(length);
+        let whole = clean(length);
+        let paced = Paced::new(&rail.paces, whole);
+        // From here on in felt metres.
+        let length = paced.as_ref().map_or(whole, Paced::length);
         // A loop never stops, so it has nothing to ease.
         let easing = rail.at_end != RailEnd::Loop;
         let (mut ease_in, mut ease_out) = if easing { (clean(rail.ease_in_seconds), clean(rail.ease_out_seconds)) } else { (0.0, 0.0) };
@@ -282,7 +386,7 @@ impl RailRun {
             RailTiming::Speed => {
                 let speed = clean(rail.speed);
                 if speed <= 0.0 {
-                    return Self { length, seconds: 0.0, speed: 0.0, ease_in: 0.0, ease_out: 0.0, end: rail.at_end };
+                    return Self { length: whole, seconds: 0.0, speed: 0.0, ease_in: 0.0, ease_out: 0.0, end: rail.at_end, paced };
                 }
                 let easing = (ease_in + ease_out) * 0.5 * speed;
                 if easing > length {
@@ -292,7 +396,7 @@ impl RailRun {
                 (length / speed + (ease_in + ease_out) * 0.5, speed)
             }
         };
-        Self { length, seconds, speed, ease_in, ease_out, end: rail.at_end }
+        Self { length: whole, seconds, speed, ease_in, ease_out, end: rail.at_end, paced }
     }
 
     /// The distance `time` seconds into one run, end to end.
@@ -306,14 +410,16 @@ impl RailRun {
         // The speed rises along a smoothstep: this is its area up to `u`.
         let eased = |u: f32| u * u * u - 0.5 * u * u * u * u;
         let left = self.seconds - time;
+        let length = self.paced.as_ref().map_or(self.length, Paced::length);
         let distance = if time < self.ease_in {
             self.speed * self.ease_in * eased(time / self.ease_in)
         } else if left < self.ease_out {
-            self.length - self.speed * self.ease_out * eased(left / self.ease_out)
+            length - self.speed * self.ease_out * eased(left / self.ease_out)
         } else {
             self.speed * (time - self.ease_in * 0.5)
         };
-        distance.clamp(0.0, self.length)
+        let distance = distance.clamp(0.0, length);
+        self.paced.as_ref().map_or(distance, |paced| paced.on_the_rail(distance)).clamp(0.0, self.length)
     }
 
     /// The distance at a moment of the playback, over loops and returns.
@@ -348,29 +454,72 @@ impl RailRun {
     }
 }
 
+/// The short way round, from -180 to 180 degrees.
+fn around(angle: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+/// Part of the way from one look to another, by the angles of a camera: the
+/// horizon stays level. It goes round on the side of `side` (an angle): what was
+/// the short way when the turn began can become the long one while the camera
+/// travels, and the picture would jump to the other side.
+fn turned(from: Quat, to: Quat, side: f32, part: f32) -> Quat {
+    let ((yaw, pitch), (to_yaw, to_pitch)) = (angles_of(from), angles_of(to));
+    let yaw_change = side + around(to_yaw - yaw - side);
+    look_angles(yaw + yaw_change * part, pitch + (to_pitch - pitch) * part)
+}
+
 /// Where the camera of a rail is and how it is turned at a distance from the
 /// start: nothing else counts, no matter how it got there. `target` is the
 /// place to look at with [`RailLook::Target`]; without it (or without `aim`)
-/// the camera looks along the path.
-pub fn rail_pose(rail: &CameraRail, track: &MeasuredSpline, aim: Option<&MeasuredSpline>, target: Option<Vec3>, distance: f32) -> (Vec3, Quat) {
+/// the camera looks along the path. `turns` are the places of the targets of
+/// [`CameraRail::turns`], in their order.
+pub fn rail_pose(
+    rail: &CameraRail,
+    track: &MeasuredSpline,
+    aim: Option<&MeasuredSpline>,
+    target: Option<Vec3>,
+    turns: &[Option<Vec3>],
+    distance: f32,
+) -> (Vec3, Quat) {
     let distance = track.wrap(distance);
     let place = track.position(distance);
-    let towards = match rail.look {
-        RailLook::AlongPath => None,
-        RailLook::Target => target.map(|target| target + rail.look_offset - place),
-        RailLook::AimSpline => aim.map(|aim| {
-            let part = if track.length() > 0.0 { distance / track.length() } else { 0.0 };
-            aim.position(aim.length() * part) - place
-        }),
+    // Where the rail itself looks from a point of it.
+    let own = |distance: f32| {
+        let place = track.position(distance);
+        let towards = match rail.look {
+            RailLook::AlongPath => None,
+            RailLook::Target => target.map(|target| target + rail.look_offset - place),
+            RailLook::AimSpline => aim.map(|aim| {
+                let part = if track.length() > 0.0 { distance / track.length() } else { 0.0 };
+                aim.position(aim.length() * part) - place
+            }),
+        };
+        let ahead = || {
+            let ahead = if rail.look_ahead.is_finite() { rail.look_ahead.max(0.0) } else { 0.0 };
+            let seen = track.position(distance + ahead) - place;
+            // On a small loop the place ahead can be this very one.
+            if seen.length_squared() > 1e-6 { seen } else { track.direction(distance) }
+        };
+        look(towards.filter(|towards| towards.length_squared() > 1e-8).unwrap_or_else(ahead))
     };
-    let ahead = || {
-        let ahead = if rail.look_ahead.is_finite() { rail.look_ahead.max(0.0) } else { 0.0 };
-        let seen = track.position(distance + ahead) - place;
-        // On a small loop the place ahead can be this very one.
-        if seen.length_squared() > 1e-6 { seen } else { track.direction(distance) }
+    // From there to a target; without one, as the rail looks.
+    let seen = |target: Option<Vec3>, distance: f32| {
+        let towards = target.map(|target| target - track.position(distance)).filter(|towards| towards.length_squared() > 1e-8);
+        towards.map_or_else(|| own(distance), look)
     };
-    let towards = towards.filter(|towards| towards.length_squared() > 1e-8).unwrap_or_else(ahead);
-    let upright = look(towards);
+    let mut upright = own(distance);
+    let mut before = None;
+    for (turn, target) in rail.turns.iter().zip(turns) {
+        let part = change(turn.from, turn.over, distance);
+        if part > 0.0 {
+            let start = turn.from.max(0.0);
+            let side = around(angles_of(seen(*target, start)).0 - angles_of(seen(before, start)).0);
+            upright = turned(upright, seen(*target, distance), side, part);
+        }
+        before = *target;
+    }
     let roll = track.roll(distance) + if rail.roll_degrees.is_finite() { rail.roll_degrees } else { 0.0 };
     if roll == 0.0 {
         return (place, upright);
@@ -392,6 +541,8 @@ pub(crate) fn plugin(app: &mut App) {
         app.add_plugins(oxide_spline::SplinePlugin);
     }
     app.register_type::<CameraRail>()
+        .register_type::<RailTurn>()
+        .register_type::<RailPace>()
         .add_message::<CameraRailCommand>()
         .configure_sets(
             PostUpdate,
@@ -503,6 +654,10 @@ fn run_rails(
                 }
                 RailAction::Seek(seconds) => {
                     player.time = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
+                    // A rail that stops has nothing past its end.
+                    if rail.at_end == RailEnd::Stop && run.seconds > 0.0 {
+                        player.time = player.time.min(run.seconds);
+                    }
                     player.place = Some(run.distance_at(player.time));
                     player.preview = !in_game;
                 }
@@ -554,12 +709,13 @@ fn place_rails(
     let global = |entity: Entity| helper.compute_global_transform(entity).ok();
     for (camera, rail, player, parent) in &rails {
         let Some(track) = &player.track else { continue };
-        let target = (rail.look == RailLook::Target && !rail.look_target.is_empty())
-            .then(|| names.iter().find(|(_, name)| name.as_str() == rail.look_target))
-            .flatten()
-            .and_then(|(target, _)| global(target))
-            .map(|place| place.translation());
-        let (place, rotation) = rail_pose(rail, track, player.aim.as_ref(), target, player.distance(rail));
+        let place_of = |wanted: &str| {
+            let (target, _) = (!wanted.is_empty()).then(|| names.iter().find(|(_, name)| name.as_str() == wanted)).flatten()?;
+            global(target).map(|place| place.translation())
+        };
+        let target = if rail.look == RailLook::Target { place_of(&rail.look_target) } else { None };
+        let turns: Vec<Option<Vec3>> = rail.turns.iter().map(|turn| place_of(&turn.target)).collect();
+        let (place, rotation) = rail_pose(rail, track, player.aim.as_ref(), target, &turns, player.distance(rail));
         let parent = parent.and_then(|parent| global(parent.parent()));
         let (place, rotation) = local_place(parent.as_ref(), place, rotation);
         wanted.push((camera, place, rotation));
@@ -621,6 +777,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pace_changes_the_speed_and_not_the_duration() {
+        let pace = |from: f32, speed: f32| RailPace { from, over: 10.0, speed };
+        let rail = CameraRail { seconds: 20.0, ease_in_seconds: 2.0, ease_out_seconds: 2.0, paces: vec![pace(50.0, 4.0)], ..default() };
+        let run = RailRun::new(&rail, 200.0);
+        assert_eq!((run.one_way(0.0), run.one_way(20.0), run.seconds), (0.0, 200.0, 20.0));
+        let speed = |time: f32| (run.one_way(time + 0.02) - run.one_way(time - 0.02)) / 0.04;
+        let (slow, fast) = (run.time_at(30.0), run.time_at(120.0));
+        assert!((speed(slow) - run.speed).abs() < run.speed * 0.03, "{} {}", speed(slow), run.speed);
+        assert!((speed(fast) / speed(slow) - 4.0).abs() < 0.1, "{} {}", speed(fast), speed(slow));
+        assert!(speed(0.05) < run.speed * 0.2 && speed(19.95) < run.speed * 0.2, "it still eases at the ends");
+        // By speed: `speed` where nothing changes it, and less time in all.
+        let by_speed = RailRun::new(&CameraRail { timing: RailTiming::Speed, speed: 10.0, ..rail }, 200.0);
+        assert!(by_speed.speed == 10.0 && by_speed.seconds < 14.0, "{by_speed:?}");
+        // A pace of nothing does not stop it for ever.
+        let stuck = RailRun::new(&CameraRail { paces: vec![pace(0.0, 0.0), pace(5.0, f32::NAN)], ..default() }, 10.0);
+        assert!(stuck.speed.is_finite() && stuck.one_way(stuck.seconds * 0.5) > 5.0 && stuck.one_way(stuck.seconds) == 10.0);
+    }
+
+    #[test]
     fn easings_that_do_not_fit_and_empty_rails_are_fine() {
         let short = RailRun::new(&CameraRail { seconds: 1.0, ease_in_seconds: 3.0, ease_out_seconds: 1.0, ..default() }, 10.0);
         assert!((short.ease_in - 0.75).abs() < 1e-5 && (short.one_way(0.9999) - 10.0).abs() < 0.01);
@@ -656,26 +831,60 @@ mod tests {
     fn the_camera_looks_ahead_at_a_target_or_at_the_aim_spline() {
         let track = straight();
         let mut rail = CameraRail::default();
-        let (place, rotation) = rail_pose(&rail, &track, None, None, 5.0);
+        let (place, rotation) = rail_pose(&rail, &track, None, None, &[], 5.0);
         assert!(place.distance(Vec3::new(5.0, 0.0, 0.0)) < 1e-3 && look_direction(rotation).distance(Vec3::X) < 1e-4);
         // At the very end there is still an ahead.
-        assert!(look_direction(rail_pose(&rail, &track, None, None, 20.0).1).distance(Vec3::X) < 1e-4);
+        assert!(look_direction(rail_pose(&rail, &track, None, None, &[], 20.0).1).distance(Vec3::X) < 1e-4);
         rail.look = RailLook::Target;
         rail.look_offset = UP;
-        let (_, rotation) = rail_pose(&rail, &track, None, Some(Vec3::new(5.0, 10.0, -1.0)), 5.0);
+        let (_, rotation) = rail_pose(&rail, &track, None, Some(Vec3::new(5.0, 10.0, -1.0)), &[], 5.0);
         assert!(look_direction(rotation).distance(RIGHT) < 1e-3);
         rail.look = RailLook::AimSpline;
         let aim = MeasuredSpline::new(&Spline::path([Vec3::new(0.0, 5.0, 0.0), Vec3::new(40.0, 5.0, 0.0)]), Affine3A::IDENTITY);
-        let (_, rotation) = rail_pose(&rail, &track, Some(&aim), None, 5.0);
+        let (_, rotation) = rail_pose(&rail, &track, Some(&aim), None, &[], 5.0);
         assert!(look_direction(rotation).distance(Vec3::new(5.0, 5.0, 0.0).normalize()) < 1e-3, "a quarter of the way on both");
         // What it should look at is missing: ahead.
-        assert!(look_direction(rail_pose(&rail, &track, None, None, 5.0).1).distance(Vec3::X) < 1e-4);
+        assert!(look_direction(rail_pose(&rail, &track, None, None, &[], 5.0).1).distance(Vec3::X) < 1e-4);
+    }
+
+    #[test]
+    fn a_turn_brings_the_look_to_its_target_and_back() {
+        let turn = |from: f32, target: &str| RailTurn { from, over: 4.0, target: target.into() };
+        let rail = CameraRail { turns: vec![turn(4.0, "Peak"), turn(14.0, "")], ..default() };
+        // To the right and below: never out of level.
+        let peak = Vec3::new(10.0, 10.0, -5.0);
+        let at = |distance: f32| rail_pose(&rail, &straight(), None, None, &[Some(peak), None], distance);
+        let sees = |distance: f32| look_direction(at(distance).1);
+        assert!(sees(4.0).distance(Vec3::X) < 1e-4);
+        assert!(sees(8.0).distance((peak - at(8.0).0).normalize()) < 1e-4 && sees(12.0).distance((peak - at(12.0).0).normalize()) < 1e-4);
+        assert!(sees(18.0).distance(Vec3::X) < 1e-4, "ahead again");
+        let mut before = sees(3.9);
+        for step in 40..190 {
+            let distance = step as f32 * 0.1;
+            let now = sees(distance);
+            assert!(now.angle_between(before) < 0.12, "{distance}: a jump");
+            assert!(look_right(at(distance).1).z.abs() < 1e-4, "{distance}: out of level");
+            before = now;
+        }
+        // A target right behind: the side it turns on is decided at the start.
+        let behind = CameraRail { turns: vec![RailTurn { from: 2.0, over: 16.0, target: "Peak".into() }], ..default() };
+        let path = MeasuredSpline::new(&Spline::path([Vec3::ZERO, Vec3::new(10.0, 1.0, 0.0), Vec3::new(20.0, -2.0, 0.0)]), Affine3A::IDENTITY);
+        let mut before: Option<Vec3> = None;
+        for step in 0..195 {
+            let now = look_direction(rail_pose(&behind, &path, None, None, &[Some(Vec3::new(-30.0, 0.2, 0.0))], step as f32 * 0.1).1);
+            assert!(before.is_none_or(|before| now.angle_between(before) < 0.12), "{step}: a jump");
+            before = Some(now);
+        }
+        // All at once, and at a target that is not there.
+        let cut = CameraRail { turns: vec![RailTurn { from: 5.0, over: 0.0, target: "Peak".into() }], ..default() };
+        assert!(look_direction(rail_pose(&cut, &straight(), None, None, &[Some(peak)], 5.1).1).z < -0.1);
+        assert!(look_direction(rail_pose(&cut, &straight(), None, None, &[None], 5.1).1).distance(Vec3::X) < 1e-4);
     }
 
     #[test]
     fn a_positive_roll_leans_right_and_keeps_the_direction() {
         let rail = CameraRail { roll_degrees: 20.0, ..default() };
-        let (_, rotation) = rail_pose(&rail, &straight(), None, None, 5.0);
+        let (_, rotation) = rail_pose(&rail, &straight(), None, None, &[], 5.0);
         assert!(look_direction(rotation).distance(Vec3::X) < 1e-4);
         assert!((rotation * Vec3::Y).dot(RIGHT) > 0.3, "the top of the picture goes to the right");
         assert!(look_right(rotation).z < -0.3);
@@ -686,7 +895,7 @@ mod tests {
         let track = MeasuredSpline::new(&Spline::circle(10.0, 6), Affine3A::IDENTITY);
         let rail = CameraRail { at_end: RailEnd::Loop, seconds: 10.0, ..default() };
         let run = RailRun::new(&rail, track.length());
-        let at = |time: f32| rail_pose(&rail, &track, None, None, run.distance_at(time));
+        let at = |time: f32| rail_pose(&rail, &track, None, None, &[], run.distance_at(time));
         let (before, after) = (at(9.999), at(10.001));
         assert!(before.0.distance(after.0) < 0.03 && before.1.angle_between(after.1) < 0.01, "{before:?} {after:?}");
     }

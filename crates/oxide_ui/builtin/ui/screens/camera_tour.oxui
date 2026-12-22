@@ -1,6 +1,7 @@
 // A Camera Rail the player goes into with a key (CameraTour): the invitation
-// while playing, and the controls during the shot. Oxide's standard one: copy
-// it to the same path in the Content to change it.
+// while playing, and the controls during the shot: the stops, by name, and the
+// bar, which goes to any moment. Oxide's standard one: copy it to the same path
+// in the Content to change it.
 (
     styles: {
         "tour_bar": (
@@ -26,6 +27,16 @@
         "tour_text": (color: "text", font_size: 18),
         "tour_button": (min_width: "0px", gap: "10px", padding: "7px 12px", border: "0px"),
         "tour_time": (color: "text_dim", font_size: 16, min_width: "92px", text_align: Center),
+        "tour_panel": (direction: Column, align: Center, gap: "10px"),
+        "tour_stops": (direction: Row, justify: Center, align: Center, gap: "6px", overflow: Visible),
+        "tour_stop": (min_width: "0px", padding: "6px 14px", radius: "15px", border: "1px", border_color: "border", background: "#0d0f16c8", hover: (border_color: "accent")),
+        "tour_stop_text": (color: "text_dim", font_size: 16),
+        "tour_stop_here": (color: "accent", font_size: 16),
+        // The bar and, behind it, a mark where each stop begins.
+        "tour_bar_area": (position: Relative, width: "560px", height: "28px"),
+        "tour_marks": (position: Absolute, left: "9px", right: "9px", top: "0px", bottom: "0px", overflow: Visible),
+        "tour_mark": (position: Absolute, top: "5px", width: "3px", height: "18px", margin: "0px 0px 0px -1px", radius: "1px", background: "#ffffff90"),
+        "tour_slider": (position: Absolute, left: "0px", right: "0px", top: "0px", bottom: "0px", min_width: "0px", border: "0px", track: "#ffffff30"),
     },
     root: (
         id: "camera_tour",
@@ -42,41 +53,80 @@
             ),
             (
                 id: "tour_controls",
-                class: ["tour_bar"],
+                class: ["tour_panel"],
                 bind: [(to: Visible, path: "CameraTourState.running")],
                 children: [
                     (
-                        id: "tour_pause",
-                        kind: Button(),
-                        class: ["tour_button"],
-                        on_click: [Tap("camera_tour_play")],
-                        bind: [(to: Visible, path: "CameraTourState.playing")],
+                        id: "tour_stops",
+                        kind: List(source: "CameraTourState.stops"),
+                        class: ["tour_stops"],
+                        bind: [(to: Visible, path: "CameraTourState.stops")],
                         children: [
-                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
-                            (kind: Text(text: "@camera_tour.pause"), class: ["tour_text"]),
+                            (
+                                kind: Button(),
+                                class: ["tour_stop"],
+                                on_click: [Set(path: "CameraTourState.time", value: "{item.seconds}")],
+                                children: [
+                                    (kind: Text(), class: ["tour_stop_here"], bind: [(to: Text, path: "item.title"), (to: Visible, path: "item.here")]),
+                                    (kind: Text(), class: ["tour_stop_text"], bind: [(to: Text, path: "item.title"), (to: Visible, path: "item.here", not: true)]),
+                                ],
+                            ),
                         ],
                     ),
                     (
-                        id: "tour_play",
-                        kind: Button(),
-                        class: ["tour_button"],
-                        on_click: [Tap("camera_tour_play")],
-                        bind: [(to: Visible, path: "CameraTourState.playing", not: true)],
+                        id: "tour_bar",
+                        class: ["tour_bar"],
                         children: [
-                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
-                            (kind: Text(text: "@camera_tour.play"), class: ["tour_text"]),
-                        ],
-                    ),
-                    (id: "tour_progress", kind: ProgressBar(min: 0, max: 1), style: (width: "260px", height: "8px"), bind: [(path: "CameraTourState.progress")]),
-                    (kind: Text(), class: ["tour_time"], bind: [(to: Text, path: "CameraTourState.time", format: "{:time} / {CameraTourState.seconds:time}")]),
-                    (
-                        id: "tour_exit",
-                        kind: Button(),
-                        class: ["tour_button"],
-                        on_click: [Tap("camera_tour")],
-                        children: [
-                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.key")])]),
-                            (kind: Text(text: "@camera_tour.exit"), class: ["tour_text"]),
+                            (
+                                id: "tour_pause",
+                                kind: Button(),
+                                class: ["tour_button"],
+                                on_click: [Tap("camera_tour_play")],
+                                bind: [(to: Visible, path: "CameraTourState.playing")],
+                                children: [
+                                    (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
+                                    (kind: Text(text: "@camera_tour.pause"), class: ["tour_text"]),
+                                ],
+                            ),
+                            (
+                                id: "tour_play",
+                                kind: Button(),
+                                class: ["tour_button"],
+                                on_click: [Tap("camera_tour_play")],
+                                bind: [(to: Visible, path: "CameraTourState.playing", not: true)],
+                                children: [
+                                    (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
+                                    (kind: Text(text: "@camera_tour.play"), class: ["tour_text"]),
+                                ],
+                            ),
+                            (
+                                class: ["tour_bar_area"],
+                                children: [
+                                    (
+                                        id: "tour_marks",
+                                        kind: List(source: "CameraTourState.stops"),
+                                        class: ["tour_marks"],
+                                        children: [(class: ["tour_mark"], bind: [(to: Left, path: "item.place")])],
+                                    ),
+                                    (
+                                        id: "tour_time",
+                                        kind: Slider(min: 0, max: 1),
+                                        class: ["tour_slider"],
+                                        bind: [(to: Max, path: "CameraTourState.seconds"), (path: "CameraTourState.time", write: true)],
+                                    ),
+                                ],
+                            ),
+                            (kind: Text(), class: ["tour_time"], bind: [(to: Text, path: "CameraTourState.time", format: "{:time} / {CameraTourState.seconds:time}")]),
+                            (
+                                id: "tour_exit",
+                                kind: Button(),
+                                class: ["tour_button"],
+                                on_click: [Tap("camera_tour")],
+                                children: [
+                                    (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.key")])]),
+                                    (kind: Text(text: "@camera_tour.exit"), class: ["tour_text"]),
+                                ],
+                            ),
                         ],
                     ),
                 ],

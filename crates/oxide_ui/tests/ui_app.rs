@@ -304,14 +304,16 @@ fn language_changes_texts_and_hot_reload_rebuilds() {
 /// buttons press the same actions; the keys stay with the game.
 #[test]
 fn a_camera_tour_has_its_controls_on_the_screen() {
-    use oxide_gameplay::camera_tour::{CameraTour, CameraTourState};
+    use oxide_gameplay::camera_tour::{CameraTour, CameraTourState, TourStop};
     use oxide_gameplay::prelude::{CameraRail, FirstPersonCamera, GameState, Spline};
     use oxide_ui::UiMouseOnly;
 
     let mut app = app();
     app.world_mut().spawn((Camera3d::default(), FirstPersonCamera::default(), Transform::from_xyz(-50.0, 0.0, 0.0)));
     let path = app.world_mut().spawn((Spline::path([Vec3::ZERO, Vec3::X * 20.0]), Transform::default())).id();
-    app.world_mut().spawn((CameraTour::default(), CameraRail { play_on_start: false, ..default() }, ChildOf(path)));
+    let stop = |title: &str, seconds: f32| TourStop { title: title.into(), seconds };
+    let tour = CameraTour { stops: vec![stop("Pier", 0.0), stop("@camera_tour.exit", 6.0)], ..default() };
+    app.world_mut().spawn((tour, CameraRail { play_on_start: false, ..default() }, ChildOf(path)));
     let built = |app: &mut App| {
         let mut roots = app.world_mut().query_filtered::<&UiRootState, With<UiMouseOnly>>();
         roots.iter(app.world()).any(|state| state.tree.is_some())
@@ -342,6 +344,30 @@ fn a_camera_tour_has_its_controls_on_the_screen() {
     run(&mut app, 5);
     assert!(!app.world().resource::<CameraTourState>().playing);
     assert!(!shown(&mut app, "tour_pause") && shown(&mut app, "tour_play"));
+
+    // The bar goes to a moment; the stops have their names, and a mark on the bar.
+    assert!(shown(&mut app, "tour_stops"));
+    let time = |app: &App| app.world().resource::<CameraTourState>().time;
+    let slider = widget(&mut app, "tour_time");
+    let range = *app.world().get::<bevy::ui_widgets::SliderRange>(slider).unwrap();
+    assert_eq!((range.start(), range.end()), (0.0, 10.0));
+    app.world_mut().trigger(ValueChange { source: slider, value: 4.0f32, is_final: true });
+    run(&mut app, 5);
+    assert_eq!(time(&app), 4.0);
+    assert_eq!(value(&mut app, "tour_time"), UiValue::Number(4.0));
+    let children = |app: &mut App, name: &str| {
+        let list = widget(app, name);
+        app.world().get::<Children>(list).unwrap().iter().collect::<Vec<_>>()
+    };
+    let stops = children(&mut app, "tour_stops");
+    assert_eq!(stops.len(), 2);
+    app.world_mut().resource_mut::<UiActionQueue>().click(stops[1]);
+    run(&mut app, 5);
+    assert_eq!(time(&app), 6.0);
+    let marks = children(&mut app, "tour_marks");
+    let places: Vec<Val> = marks.iter().map(|mark| app.world().get::<Node>(*mark).unwrap().left).collect();
+    assert_eq!(places, [Val::Percent(0.0), Val::Percent(60.000004)]);
+
     let exit = widget(&mut app, "tour_exit");
     app.world_mut().resource_mut::<UiActionQueue>().click(exit);
     run(&mut app, 5);

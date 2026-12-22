@@ -37,6 +37,8 @@ pub struct UiWidgetStyle {
     /// Colours from the `Background`/`Color` bindings.
     pub background: Option<Color>,
     pub color: Option<Color>,
+    /// The place from the `Left` binding, 0 to 1 across the parent.
+    pub left: Option<f32>,
     /// To reapply.
     pub dirty: bool,
     /// Reshapes the `Node` after the style (scrolling lists, text fields).
@@ -54,6 +56,7 @@ impl UiWidgetStyle {
             disabled_by: 0,
             background: None,
             color: None,
+            left: None,
             dirty: true,
             kind,
         }
@@ -273,6 +276,9 @@ fn apply_styles(
         let theme = widget.theme.clone();
         let mut new_node = style::node(&style, &theme, widget.hidden);
         kind_node(widget.kind.as_ref(), &mut new_node);
+        if let Some(left) = widget.left {
+            new_node.left = Val::Percent(left * 100.0);
+        }
         if *node != new_node {
             *node = new_node;
         }
@@ -701,6 +707,11 @@ pub fn apply_value(world: &mut World, entity: Entity, target: BindTarget, value:
             } else {
                 style.color = color;
             }
+            style.dirty = true;
+        }
+        BindTarget::Left => {
+            let Some(mut style) = world.get_mut::<UiWidgetStyle>(entity) else { return };
+            style.left = value.as_f64().map(|left| left as f32);
             style.dirty = true;
         }
         BindTarget::Text => set_text(world, entity, value.to_text()),

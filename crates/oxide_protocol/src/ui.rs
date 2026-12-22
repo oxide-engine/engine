@@ -519,6 +519,8 @@ pub enum BindTarget {
     Background,
     /// Text color.
     Color,
+    /// Where it is across its parent, from 0 to 1 (`left`): a mark on a bar.
+    Left,
 }
 
 /// What happens on a click or a value change. In text parameters
