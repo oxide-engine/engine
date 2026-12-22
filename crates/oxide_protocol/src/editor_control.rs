@@ -1019,7 +1019,20 @@ pub mod methods {
     /// default) and imports them with their settings, as the Import dialog
     /// does. The settings: `"split"` (one model per object), `"pivot"`,
     /// `"virtual_geometry"`, `"alpha_blend_as_mask"`, `"ignore_vertex_colors"`
-    /// for models; `"role"`, `"max_size"` for textures. Given at the top
+    /// and the options of a model (below) for models; `"role"`, `"max_size"`
+    /// for textures.
+    ///
+    /// The options of a model, also in `content.settings`; `null` puts one
+    /// back to its default. `"scale"` (1) multiplies its size; `"axes"`
+    /// (`"y_up"`, `"z_up"`) says which axis of the file is up, for files that
+    /// declare a wrong one; `"turn"` (0, 90, 180, 270) turns it around the
+    /// vertical, clockwise from above; `"animations"` and `"materials"`
+    /// (true) leave them out when false; `"normals"` and `"tangents"`
+    /// (`"file"`, `"compute"`) say whether to make them again, keeping hard
+    /// the edges sharper than `"smoothing_angle"` (60); `"collision"` is how
+    /// the model collides (see `mesh.collision.set`) with at most
+    /// `"max_hulls"` (16) convex pieces.
+    /// Given at the top
     /// level they apply to every file they fit; inside a file's object, to
     /// that file. Answers `{ "assets", "missing_textures": [{ "file",
     /// "textures" }] }`: the textures an FBX names that were neither inside
@@ -1049,7 +1062,37 @@ pub mod methods {
     /// is longer than that for the Displacement of graph materials, and
     /// `facet_fallback_triangles` sets the triangle budget of the fallback mesh
     /// used by ray tracing, distance fields and GI cards (null = automatic 1/16).
+    /// It also takes the options of a model that `content.import` describes
+    /// (`scale`, `axes`, `turn`, `animations`, `materials`, `normals`,
+    /// `smoothing_angle`, `tangents`, `collision`, `max_hulls`).
     pub const CONTENT_SETTINGS: &str = "content.settings";
+    /// `{ "path": <model> }`: what a model collides with. Answers `{ "collision":
+    /// <mode>, "max_hulls", "shapes": [{ "name", "shape": "box" | "sphere" |
+    /// "capsule" | "hull" | "mesh", "position", "rotation" (quaternion),
+    /// "added", … }], "added", "removed", "importing", "shown" }`: `shapes` is
+    /// what the last import made, `importing` says that another one is running.
+    pub const MESH_COLLISION_GET: &str = "mesh.collision.get";
+    /// `{ "path", "collision"?: <mode> | null, "max_hulls"?: 1..128 | null }`:
+    /// how the collision of a model is made, then reimport. `auto`: the shapes
+    /// of the file (`UCX_`, `UBX_`, `USP_`, `UCP_`), else what suits the model;
+    /// `file`: only those of the file; `box`, `sphere`, `capsule`, `hull`: one
+    /// around the model; `hulls`: up to `max_hulls` convex pieces; `mesh`: its
+    /// triangles, for what stays still; `none`. Answers like `mesh.collision.get`.
+    pub const MESH_COLLISION_SET: &str = "mesh.collision.set";
+    /// `{ "path", "shape": "box" | "sphere" | "capsule", "name"?, "position"?:
+    /// [x, y, z], "rotation"?: [roll, pitch, yaw] in degrees, "size"?: [x, y, z] }`:
+    /// one more shape, in metres in the axes of the model; what is left out
+    /// fits the model. Answers like `mesh.collision.get`, with its `name`.
+    pub const MESH_COLLISION_ADD: &str = "mesh.collision.add";
+    /// `{ "path", "name" | "names": [..] }`: takes shapes away, also after the
+    /// next reimports.
+    pub const MESH_COLLISION_REMOVE: &str = "mesh.collision.remove";
+    /// `{ "path", "collision"?, "max_hulls"? }`: makes the shapes again from
+    /// the model: the removed ones come back, the added ones stay.
+    pub const MESH_COLLISION_REGENERATE: &str = "mesh.collision.regenerate";
+    /// `{ "path"?: <model to open>, "show"?: bool }`: draws the collision over
+    /// the models in their view. In the level: `viewport.show` of the colliders.
+    pub const MESH_COLLISION_VIEW: &str = "mesh.collision.view";
     /// `{ "path" }`: a GLB with several objects becomes one GLB per object, in
     /// a folder named after it next to it; the file itself stays. Answers
     /// `{ "folder", "paths" }`.
@@ -1441,11 +1484,17 @@ pub mod methods {
         (CONTENT_DELETE, r#"{ "path": <asset or folder> } | { "paths": [<asset or folder>] }"#),
         (CONTENT_CREATE_FOLDER, r#"{ "name": string, "folder"?: <parent folder> }"#),
         (CONTENT_SPLIT, r#"{ "path": <GLB> }"#),
+        (MESH_COLLISION_GET, r#"{ "path": <model> }"#),
+        (MESH_COLLISION_SET, r#"{ "path": <model>, "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none" | null, "max_hulls"?: 1..128 | null }"#),
+        (MESH_COLLISION_ADD, r#"{ "path": <model>, "shape": "box" | "sphere" | "capsule", "name"?: string, "position"?: [x, y, z], "rotation"?: [roll, pitch, yaw], "size"?: [x, y, z] }"#),
+        (MESH_COLLISION_REMOVE, r#"{ "path": <model>, "name": string } | { "path", "names": [string] }"#),
+        (MESH_COLLISION_REGENERATE, r#"{ "path": <model>, "collision"?: <mode>, "max_hulls"?: 1..128 }"#),
+        (MESH_COLLISION_VIEW, r#"{ "path"?: <model>, "show"?: bool }"#),
         (CONTENT_MOVE, r#"{ "paths": [<asset or folder>], "folder": <destination folder> }"#),
-        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
-        (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "role"?, "max_size"? }"#),
+        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "scale"?: number, "axes"?: "y_up" | "z_up", "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
+        (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "scale"?, "axes"?, "turn"?, "animations"?, "materials"?, "normals"?, "smoothing_angle"?, "tangents"?, "collision"?, "max_hulls"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "axes"?: "y_up" | "y_down" | null, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),

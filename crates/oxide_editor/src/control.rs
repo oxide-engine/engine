@@ -206,6 +206,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         return step;
     }
     // The Blender add-on: also from the Project Browser.
+    if let Some(result) = crate::control_collision::dispatch(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(step) = crate::control_blender::dispatch(method, &params, cx) {
         return step;
     }

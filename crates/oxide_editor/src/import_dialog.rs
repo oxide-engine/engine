@@ -1,8 +1,9 @@
 //! The Import dialog: files from outside (a drop from Explorer, the Import
 //! button) choose their import settings before they are copied in.
 //!
-//! - One file: its settings (pivot, one model per object, virtual geometry;
-//!   role and size of a texture) and Import.
+//! - One file: its settings (pivot, size, axes, what comes in, normals,
+//!   collision, one model per object, virtual geometry; role and size of a
+//!   texture) and Import.
 //! - Several files: Import with Defaults, or Advanced, which opens a table
 //!   with one row per file and one column per setting, plus a row that
 //!   sets a column for every file it fits.
@@ -12,6 +13,7 @@
 
 use crate::i18n::{tr, trf};
 use crate::import_files::{ImportItem, ItemSettings};
+use crate::model_options::{self, Apply, ModelChange, mode_label, mode_of};
 use crate::panels::content_browser::{kind_color, kind_icon_name};
 use crate::workspace::titlebar;
 use crate::{icons, ui};
@@ -23,7 +25,8 @@ use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{Root, Sizable as _};
-use oxide_project::{AssetKind, Pivot, TextureRole};
+use oxide_project::{AssetKind, CollisionMode, Pivot, TextureRole};
+use std::rc::Rc;
 
 /// What the dialog shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,9 +64,11 @@ pub fn open(items: Vec<ImportItem>, folder: String, cx: &mut App) {
 
 fn open_mode(items: Vec<ImportItem>, folder: String, mode: Mode, cx: &mut App) {
     let (width, height) = match mode {
+        // A model has many settings, a texture two.
+        Mode::Single if items.first().is_some_and(|item| item.kind() == Some(AssetKind::Gltf)) => (640., 720.),
         Mode::Single => (560., 430.),
         Mode::Bulk => (520., 300.),
-        Mode::Table => (1300., 620.),
+        Mode::Table => (1440., 620.),
     };
     let title = title(&items, mode);
     let options = WindowOptions {
@@ -152,6 +157,7 @@ pub fn control(action: Option<&str>, settings: Option<&ItemChange>, cx: &mut App
 /// A change of settings from the control API; each part applies where it fits.
 #[derive(Clone, Debug, Default)]
 pub struct ItemChange {
+    pub model: ModelChange,
     pub split: Option<bool>,
     pub pivot: Option<Pivot>,
     pub virtual_geometry: Option<bool>,
@@ -190,6 +196,7 @@ impl ItemChange {
             Some(size) => Some(Some(size.as_u64().and_then(|size| u32::try_from(size).ok()).context("max_size: a number of pixels or null")?)),
         };
         Ok(Self {
+            model: ModelChange::from_json(value)?,
             split: flag("split")?,
             pivot,
             virtual_geometry: flag("virtual_geometry")?,
@@ -206,6 +213,7 @@ impl ItemChange {
         let settings = &mut item.settings;
         match kind {
             Some(AssetKind::Gltf) => {
+                self.model.apply(&mut settings.gltf);
                 if let Some(split) = self.split.filter(|_| can_split) {
                     settings.split = split;
                 }
@@ -424,6 +432,16 @@ impl ImportView {
                         );
                     body = body.child(row("Foliage", switches.into_any_element()));
                 }
+                let this = cx.entity();
+                let apply: Apply = Rc::new(move |edit, cx| {
+                    this.update(cx, |view, cx| view.change(Target::One(0), AssetKind::Gltf, |item| edit(&mut item.settings.gltf), cx));
+                });
+                let line = |(label, control): (SharedString, gpui::AnyElement)| crate::panels::import_settings::row(label, control);
+                body = body
+                    .child(crate::panels::import_settings::section(tr("Geometry")))
+                    .children(model_options::rows("import", &settings.gltf, &apply).into_iter().map(line))
+                    .child(crate::panels::import_settings::section(tr("Collision")))
+                    .children(model_options::collision_rows("import", &settings.gltf, &apply).into_iter().map(line));
             }
             Some(AssetKind::Texture) => {
                 let mut roles = div().flex().flex_wrap().gap_1();
@@ -508,17 +526,18 @@ impl ImportView {
             .child(div().text_base().child(trf("Import {count} files into {folder}", &[("count", &self.items.len()), ("folder", &folder_label(&self.folder))])))
             .child(div().text_sm().text_color(rgb(ui::LABEL)).child(lines.join(" · ")))
             .child(div().pt_2().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(
-                "With the defaults each file comes in as it is: the role of a texture comes from its name and its materials. Advanced shows a table to set pivot, virtual geometry and texture settings for each file.",
+                "With the defaults each file comes in as it is: the role of a texture comes from its name and its materials. Advanced shows a table to set pivot, collision, virtual geometry and texture settings for each file.",
             )))
             .into_any_element()
     }
 
     // ------------------------------------------------------------------- table
 
-    const COLUMNS: [(&'static str, f32); 8] = [
+    const COLUMNS: [(&'static str, f32); 9] = [
         ("File", 0.),
         ("Type", 90.),
         ("Pivot", 150.),
+        ("Collision", 150.),
         ("Objects", 150.),
         ("Virtual Geometry", 170.),
         ("Foliage", 140.),
@@ -566,6 +585,29 @@ impl ImportView {
                         let this = this.clone();
                         menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                             this.update(cx, |view, cx| view.change(target, AssetKind::Gltf, |item| item.settings.gltf.pivot = (pivot != Pivot::File).then_some(pivot), cx))
+                        }));
+                    }
+                    menu
+                })
+                .into_any_element()
+        } else {
+            Self::none()
+        });
+
+        // Collision.
+        cells.push(if fits(AssetKind::Gltf) {
+            let label = shared(AssetKind::Gltf, &|item| mode_label(mode_of(&item.settings.gltf)).to_string()).map_or(mixed.clone(), SharedString::from);
+            let this = cx.entity();
+            Button::new(SharedString::from(format!("table-collision-{key}")))
+                .label(SharedString::from(format!("{label} ▾")))
+                .small()
+                .dropdown_menu(move |mut menu, _, _| {
+                    for mode in CollisionMode::ALL {
+                        let this = this.clone();
+                        menu = menu.item(PopupMenuItem::new(mode_label(mode)).on_click(move |_, _, cx| {
+                            this.update(cx, |view, cx| {
+                                view.change(target, AssetKind::Gltf, |item| item.settings.gltf.collision.get_or_insert_default().mode = Some(mode), cx)
+                            })
                         }));
                     }
                     menu

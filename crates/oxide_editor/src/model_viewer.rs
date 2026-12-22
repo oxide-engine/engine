@@ -4,6 +4,8 @@
 //! the middle, or with Shift) it pans it, the wheel zooms in; a double click
 //! returns to the starting view.
 //!
+//! Collision draws the shapes the model collides with on top of it.
+//!
 //! While the document is visible it is requested at intervals; when it is no longer visible
 //! it stops, and the game takes down the studio by itself.
 
@@ -12,7 +14,7 @@ use crate::session::Session;
 use crate::ui;
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, RenderImage, ScrollEvent, SharedString,
+    AnyElement, App, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels, Point, RenderImage, ScrollEvent, SharedString,
     Window, canvas, div, img, px, rgb,
 };
 use oxide_protocol::thumbnail::{ModelPreviewParams, ModelPreviewReply, methods};
@@ -65,6 +67,19 @@ pub struct ModelViewer {
     busy_until: Instant,
     asking: bool,
     drag: Option<Drag>,
+}
+
+/// Whether the viewers draw the collision: one switch for all the models.
+#[derive(Default)]
+struct CollisionShown(bool);
+impl gpui::Global for CollisionShown {}
+
+pub fn collision_shown(cx: &App) -> bool {
+    cx.try_global::<CollisionShown>().is_some_and(|shown| shown.0)
+}
+
+pub fn show_collision(on: bool, cx: &mut App) {
+    cx.set_global(CollisionShown(on));
 }
 
 /// Whoever hosts the viewer (the Preview panel of the document).
@@ -175,6 +190,7 @@ pub fn view<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Cont
             .child(counts)
     });
     let floor = viewer.floor;
+    let collision = collision_shown(cx);
     let me = cx.entity().downgrade();
     let toolbar = div()
         .absolute()
@@ -190,6 +206,14 @@ pub fn view<T: ModelViewerHost>(host: &mut T, window: &mut Window, cx: &mut Cont
                 cx.notify();
             }))
             .tooltip(ui::tooltip(tr("Show the floor under the model"))),
+        )
+        .child(
+            ui::icon_button("model-collision", "collision", Some(tr("Collision")), collision, cx.listener(|this: &mut T, _, _, cx| {
+                show_collision(!collision_shown(cx), cx);
+                this.viewer().touch();
+                cx.notify();
+            }))
+            .tooltip(ui::tooltip(tr("Show the shapes the model collides with"))),
         )
         .child(
             ui::tool_button("model-reset", tr("Reset View"), false, cx.listener(|this: &mut T, _, _, cx| {
@@ -380,7 +404,10 @@ fn next<T: ModelViewerHost>(host: &mut T, cx: &mut Context<T>) -> Step {
         viewer.resized = Some(Instant::now());
         viewer.touch();
     }
+    let collision = collision_shown(cx);
+    let viewer = host.viewer();
     let params = ModelPreviewParams {
+        collision,
         session: viewer.path.clone(),
         path: viewer.path.clone(),
         size: viewer.size,

@@ -20,14 +20,20 @@ use std::path::{Path, PathBuf};
 
 /// The settings a file gets on its way in: the Import dialog and
 /// `content.import` fill them. Each applies to the kinds it fits.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemSettings {
-    /// Models: pivot, virtual geometry (Facet) and the foliage switches.
+    /// Models: pivot, size, axes, virtual geometry (Facet), collision…
     pub gltf: GltfSettings,
     /// Models: one model per object.
     pub split: bool,
     /// Textures: role and maximum side.
     pub texture: TextureSettings,
+}
+
+impl Default for ItemSettings {
+    fn default() -> Self {
+        Self { gltf: GltfSettings::for_new_model(), split: false, texture: TextureSettings::default() }
+    }
 }
 
 /// A file or folder from outside, with its settings.
@@ -366,6 +372,15 @@ fn apply_settings(meta: &mut oxide_project::AssetMeta, asset: &str, settings: &I
                 gltf.alpha_blend_as_mask = wanted.alpha_blend_as_mask;
                 gltf.ignore_vertex_colors = wanted.ignore_vertex_colors;
             }
+            gltf.scale = wanted.scale.or(gltf.scale);
+            gltf.axes = wanted.axes.or(gltf.axes);
+            gltf.turn = wanted.turn.or(gltf.turn);
+            gltf.animations = wanted.animations.or(gltf.animations);
+            gltf.materials = wanted.materials.or(gltf.materials);
+            gltf.normals = wanted.normals.or(gltf.normals);
+            gltf.smoothing_angle = wanted.smoothing_angle.or(gltf.smoothing_angle);
+            gltf.tangents = wanted.tangents.or(gltf.tangents);
+            gltf.collision = wanted.collision.clone();
         }
         Some(AssetKind::Texture) => {
             let texture = meta.texture.get_or_insert_with(TextureSettings::default);

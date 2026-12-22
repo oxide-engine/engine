@@ -79,6 +79,10 @@ The add-on writes standard glTF (Y up) and converts nothing: the engine's import
 
 With *Export at Origin* (selection only), the roots of the export are moved so that the active object's origin is at the world origin during the export, then put back.
 
+## Collision and levels of detail
+
+They travel by name, as in Unreal: an object called `UCX_Crate_01` is a convex collision shape of what is sent with it (`UBX_` a box, `USP_` a sphere, `UCP_` a capsule), `Crate_LOD0`, `Crate_LOD1`… are its levels of detail. The add-on does nothing special: select them together with the model (or send their collection) and the engine's import reads the names ([physics.md](physics.md#collision-of-imported-models), [asset-pipeline.md](asset-pipeline.md)). Without collision objects the model gets an automatic one. A new send keeps the import settings chosen in the editor.
+
 ## Installing
 
 | Way | Who does it |
