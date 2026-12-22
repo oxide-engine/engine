@@ -130,21 +130,28 @@ fn framing(center: Vec3, radius: f32, camera: Transform, projection: &Projection
     camera.with_translation(center - camera.forward() * distance)
 }
 
-/// The editor camera starts from where the game camera looks, if there is one.
-pub fn spawn_editor_camera(
-    mut commands: Commands,
-    cameras: Query<(&Transform, Option<&bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>,
-) {
-    // Only the cameras that draw on the window: those on an image (for
-    // example the renderer's capture cameras) are not "the game's view".
-    let start = cameras
-        .iter()
-        .filter(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_))))
-        .map(|(transform, _)| *transform)
-        .next()
-        .unwrap_or_else(|| Transform::from_xyz(-6.0, -4.0, 3.0).looking_at(Vec3::ZERO, UP));
+/// The editor camera has not moved yet and there was no camera to start from:
+/// the level is still on its way. Holds the place it was put in meanwhile.
+#[derive(Component)]
+pub(super) struct WaitsForLevel(Transform);
+
+/// The cameras of the game. Those on an image (for example the renderer's
+/// capture cameras) are not "the game's view": see [`game_view`].
+type GameCameras<'w, 's, T> =
+    Query<'w, 's, (&'static T, Option<&'static bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>;
+
+/// Where the first camera that draws on the window is.
+fn game_view<T: Component + Copy>(cameras: &GameCameras<T>) -> Option<T> {
+    cameras.iter().find(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_)))).map(|(place, _)| *place)
+}
+
+/// The editor camera starts from where the game camera looks. A level comes
+/// later than this, and its camera with it: see [`start_from_the_level`].
+pub fn spawn_editor_camera(mut commands: Commands, cameras: GameCameras<Transform>) {
+    let found = game_view(&cameras);
+    let start = found.unwrap_or_else(|| Transform::from_xyz(-6.0, -4.0, 3.0).looking_at(Vec3::ZERO, UP));
     let (yaw, pitch) = angles_of(start.rotation);
-    commands.spawn((
+    let mut camera = commands.spawn((
         Name::new("Editor Camera"),
         EditorOnly,
         EditorCamera { yaw, pitch, speed: CameraSpeed::DEFAULT, speed_changed: false },
@@ -158,6 +165,29 @@ pub fn spawn_editor_camera(
         bevy::camera::visibility::RenderLayers::from_layers(&[0, super::EDITOR_RENDER_LAYER]),
         start,
     ));
+    if found.is_none() {
+        camera.insert(WaitsForLevel(start));
+    }
+}
+
+/// When the level arrives the editor camera goes to its camera, unless somebody
+/// (the user, or the editor that puts back the view of last time) already moved
+/// it. Near the origin a landscape can be anything, the inside of a mountain too.
+pub(super) fn start_from_the_level(
+    mut commands: Commands,
+    mut editor: Query<(Entity, &mut Transform, &mut EditorCamera, &WaitsForLevel)>,
+    cameras: GameCameras<GlobalTransform>,
+) {
+    for (entity, mut transform, mut camera, waits) in &mut editor {
+        let moved = *transform != waits.0;
+        let view = game_view(&cameras);
+        if !moved && let Some(view) = view {
+            camera.look_from(&mut transform, view.compute_transform());
+        }
+        if moved || view.is_some() {
+            commands.entity(entity).remove::<WaitsForLevel>();
+        }
+    }
 }
 
 /// A camera of the level the game is not drawn with right now: the game looks
@@ -786,6 +816,42 @@ mod tests {
         assert!(drag.gesture.is_none());
     }
 
+    /// The level of a game arrives after the editor camera.
+    #[test]
+    fn the_view_starts_from_the_camera_of_the_level() {
+        let level_camera = Transform::from_xyz(-566.0, -164.0, 28.0).with_rotation(look_angles(2.0, -0.1));
+        let arrives = |app: &mut App| {
+            app.world_mut().spawn((Camera::default(), bevy::camera::RenderTarget::Image(Handle::<Image>::default().into()), GlobalTransform::IDENTITY));
+            app.update();
+            app.world_mut().spawn((Camera::default(), GlobalTransform::from(level_camera)));
+            app.update();
+        };
+        let view = |app: &mut App| *app.world_mut().query_filtered::<&Transform, With<EditorCamera>>().single(app.world()).unwrap();
+        let new = || {
+            let mut app = App::new();
+            app.add_systems(PostStartup, spawn_editor_camera).add_systems(Update, start_from_the_level);
+            app.update();
+            app
+        };
+
+        let mut app = new();
+        arrives(&mut app);
+        let seen = view(&mut app);
+        assert!(seen.translation.abs_diff_eq(level_camera.translation, 0.01) && seen.rotation.angle_between(level_camera.rotation) < 0.01, "{seen:?}");
+        // Only once: from here on the view belongs to the user.
+        let mut camera = app.world_mut().query_filtered::<&mut Transform, With<EditorCamera>>();
+        camera.single_mut(app.world_mut()).unwrap().translation = Vec3::ONE;
+        app.update();
+        assert_eq!(view(&mut app).translation, Vec3::ONE);
+
+        // Who moved before the level came stays there.
+        let mut app = new();
+        let mut camera = app.world_mut().query_filtered::<&mut Transform, With<EditorCamera>>();
+        camera.single_mut(app.world_mut()).unwrap().translation = Vec3::X;
+        arrives(&mut app);
+        assert_eq!(view(&mut app).translation, Vec3::X);
+    }
+
     #[test]
     fn a_release_bevy_never_received_ends_the_drag() {
         let mut drag = Drag::default();
@@ -901,5 +967,6 @@ mod tests {
         IntoSystem::into_system(navigate).initialize(&mut world);
         IntoSystem::into_system(choose_active_camera).initialize(&mut world);
         IntoSystem::into_system(spawn_editor_camera).initialize(&mut world);
+        IntoSystem::into_system(start_from_the_level).initialize(&mut world);
     }
 }

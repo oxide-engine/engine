@@ -208,7 +208,7 @@ impl Plugin for EditorToolsPlugin {
                     track_world_revision,
                 ),
             )
-            .add_systems(PostUpdate, (gizmo::draw, gizmo::draw_grid).after(TransformSystems::Propagate));
+            .add_systems(PostUpdate, (camera::start_from_the_level, gizmo::draw, gizmo::draw_grid).after(TransformSystems::Propagate));
     }
 }
 
