@@ -21,7 +21,7 @@
 //! own place back, so the Cameraman, the controllers and the game's code never
 //! see the borrowed one in its `Transform`. `GlobalTransform` is what is drawn.
 
-use bevy::camera::RenderTarget;
+use bevy::camera::{CameraUpdateSystems, RenderTarget};
 use bevy::prelude::*;
 use bevy::window::WindowRef;
 use oxide_remote::EditorOnly;
@@ -252,7 +252,9 @@ impl GameView {
 }
 
 /// The view is decided and written here, in `PostUpdate`: after the cameras
-/// have their own place, before transforms propagate.
+/// have their own place, before transforms propagate and before Bevy turns the
+/// field of view into a matrix. Without the last one a frame now and then was
+/// drawn with the field of view of the own camera: the picture jumped.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GameViewSystems;
 
@@ -262,7 +264,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(First, give_back)
         .configure_sets(
             PostUpdate,
-            GameViewSystems.after(crate::cameraman::CameramanPoseSystems).before(TransformSystems::Propagate),
+            GameViewSystems.after(crate::cameraman::CameramanPoseSystems).before(TransformSystems::Propagate).before(CameraUpdateSystems),
         )
         .add_systems(PostUpdate, (direct_view.run_if(game_running), leave_view.run_if(not(game_running))).in_set(GameViewSystems))
         .add_systems(PostUpdate, draw_black.after(GameViewSystems).before(bevy::ui::UiSystems::Prepare));
@@ -674,6 +676,20 @@ mod tests {
             step(&mut app, 0.25);
         }
         assert_eq!(drawn(&app, player), (Vec3::ZERO, 1.0), "exactly as it was");
+    }
+
+    /// Between two systems without an order either may go first, and the wrong one did only
+    /// now and then: what is checked is that there is an order, not one lucky run.
+    #[test]
+    fn the_field_of_view_is_written_before_bevy_reads_it() {
+        fn matrix_of_the_picture(_: Query<&Projection>) {}
+        let mut app = app();
+        app.add_systems(PostUpdate, matrix_of_the_picture.in_set(CameraUpdateSystems));
+        step(&mut app, 0.1);
+        let schedule = app.get_schedule(PostUpdate).unwrap();
+        let (reader, _) = schedule.systems().unwrap().find(|(_, system)| system.name().to_string().contains("matrix_of_the_picture")).unwrap();
+        let unordered = &schedule.graph().conflicting_systems().0;
+        assert!(!unordered.iter().any(|(a, b, _)| [a, b].contains(&&reader)), "the view and Bevy's camera systems have no order");
     }
 
     #[test]
