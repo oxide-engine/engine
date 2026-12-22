@@ -76,12 +76,12 @@ pub mod prelude {
         AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
         Condition, StateChanged, StateMachine, StateMachineDef, StateMachines, Test,
     };
-    pub use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailEnd, RailLook, RailPlayer, RailRun, RailTiming};
+    pub use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailEnd, RailLook, RailPace, RailPlayer, RailRun, RailTiming, RailTurn};
     pub use crate::cameraman::{
         CameraMode, Cameraman, CameramanAction, CameramanCommand, CameramanPoseSystems, CameramanRig, CameramanSystems,
         PointAndClickSettings, ThirdPersonView, TopDownView,
     };
-    pub use crate::camera_tour::{CameraTour, CameraTourState, CameraTourSystems};
+    pub use crate::camera_tour::{CameraTour, CameraTourState, CameraTourSystems, TourStop};
     pub use crate::character::{
         CharacterControlSystems, FirstPersonCamera, FirstPersonController, PlayerControlSystems, PlayerControls, ThirdPersonController,
         game_running,

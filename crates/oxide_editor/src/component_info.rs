@@ -32,21 +32,32 @@ pub fn description(component: &str) -> Option<&'static str> {
             "A camera that travels along a spline: how long it takes, where it looks, and how the view gets to it from the player's camera and back.",
         ),
         CAMERA_TOUR => Some(
-            "On the camera of a Camera Rail: the player goes into the shot with C, holds it with Space and comes back with C, with the keys on the screen. Meanwhile the player stands still and the mouse is free.",
+            "On the camera of a Camera Rail: the player goes into the shot with C, holds it with Space, goes to any moment with the bar and comes back with C, with the keys on the screen. Meanwhile the player stands still and the mouse is free.",
         ),
         _ => None,
     }
 }
 
+/// `.stops[2].title` is a field like `.stops[0].title`.
+fn without_indices(path: &str) -> String {
+    let mut parts = path.split('[');
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |path, part| path + part.split_once(']').map_or("", |(_, rest)| rest))
+}
+
 /// The tooltip of a field; `path` is the reflection path of the field
 /// (`.third_person.arm_length`).
 pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
+    let path = &without_indices(path);
     match component {
         CAMERAMAN => cameraman_field(path),
         CAMERA_RAIL => camera_rail_field(path),
-        CAMERA_TOUR => match path {
+        CAMERA_TOUR => match path.as_str() {
             ".title" => Some("What the screen says next to the key to press. A text that starts with @ is a string of the game."),
             ".document" => Some("The UI with the invitation and the controls. Empty: nothing on the screen, the keys work all the same."),
+            ".stops" => Some("The places the player can go straight to: their names are on the screen, with a mark on the bar, and the arrow keys go from one to the other."),
+            ".stops.title" => Some("What the screen calls it. A text that starts with @ is a string of the game."),
+            ".stops.seconds" => Some("When the run gets there, in seconds from its start."),
             _ => None,
         },
         _ => None,
@@ -104,10 +115,18 @@ fn camera_rail_field(path: &str) -> Option<&'static str> {
         ".look_target" => "The name of the entity to look at.",
         ".look_offset" => "The point to look at, from the origin of that entity, in m.",
         ".aim_spline" => "The name of the entity with the spline to look at.",
+        ".turns" => "From some point of the rail on, the camera looks somewhere else: at what it passes by, or down at the whole level while it climbs.",
+        ".turns.from" => "Where the turn begins, in m from the start of the rail.",
+        ".turns.over" => "How many metres of rail the turn takes.",
+        ".turns.target" => "The name of the entity to look at from there. Empty: back to where the rail looks.",
         ".roll_degrees" => "Leans the picture, in degrees, positive to the right. Adds to the roll of the points of the spline.",
         ".timing" => "Duration: the whole rail in a number of seconds. Speed: so many metres per second.",
         ".seconds" => "How long the camera takes from one end to the other, in seconds.",
         ".speed" => "How fast the camera travels, in m/s.",
+        ".paces" => "From some point of the rail on, the camera goes faster or slower. With a duration, the whole rail still takes that long.",
+        ".paces.from" => "Where the change begins, in m from the start of the rail.",
+        ".paces.over" => "How many metres of rail the change takes.",
+        ".paces.speed" => "How fast the camera goes from there: 2 is twice the pace of the rail, 0.5 half of it, 1 back to it.",
         ".ease_in_seconds" => "How long the camera takes to get up to speed at the start, in seconds.",
         ".ease_out_seconds" => "How long the camera takes to stop at the end, in seconds.",
         ".at_end" => "At the end of the rail: stop, start again (without a seam on a closed spline), or go back the way it came.",
@@ -211,7 +230,7 @@ mod tests {
         assert_eq!(hidden, ["look_ahead", "aim_spline", "seconds", "ease_in_seconds", "ease_out_seconds"]);
         let hidden = hidden_groups(CAMERA_RAIL, &json!({ "look": "AlongPath", "timing": "Duration", "at_end": "Stop", "take_view": false }));
         assert_eq!(hidden, ["look_target", "look_offset", "aim_spline", "speed", "return_view", "lock_player", "show_mouse", "blend_in", "blend_out"]);
-        for path in [".distance", ".blend_in.curve", ".at_end"] {
+        for path in [".distance", ".blend_in.curve", ".at_end", ".turns", ".turns[12].over"] {
             assert!(field_tooltip(CAMERA_RAIL, path).is_some(), "{path}");
         }
     }
