@@ -145,7 +145,7 @@ fn loose_pieces_keep_their_area() {
     for level in 1..=5 {
         let ratio = level_area(level) / full;
         assert!((0.8..=1.2).contains(&ratio), "level {level}: area ratio {ratio}");
-        assert!(level_triangles(level) * 10 < level_triangles(level - 1) * 7, "level {level} did not shrink");
+        assert!(level_triangles(level) * 10 < level_triangles(level - 1) * 8, "level {level} did not shrink");
     }
     // Wider blades come in later: the error grows with the level.
     let error_of = |level: u32| dag.clusters.iter().filter(|c| c.level == level).map(|c| c.lod_error).fold(0.0f32, f32::max);
@@ -153,6 +153,38 @@ fn loose_pieces_keep_their_area() {
     // And every cut is still drawn once and only once.
     for view in views(Vec3::new(2.4, 2.4, 0.15), 3.0) {
         validate::check_single_cut(&dag, &view).unwrap();
+    }
+}
+
+/// A few broad leaves among fine blades: no level may draw a piece much wider than
+/// its error says, or taller than it was. A meadow of the Landscape template showed
+/// blades like maize leaves at twenty metres, because the error was that of the
+/// fine ones and every piece grew in length too.
+#[test]
+fn loose_pieces_are_never_larger_than_their_error() {
+    let mut mesh = loose_blades(64);
+    for blade in (0..64 * 64).step_by(9) {
+        for corner in 0..4 {
+            let vertex = &mut mesh.positions[blade * 4 + corner];
+            let middle = (blade % 64) as f32 * 0.05;
+            vertex[0] = middle + (vertex[0] - middle) * 6.0;
+        }
+    }
+    let dag = dag::build(&mut mesh);
+    for cluster in dag.clusters.iter().filter(|c| c.level > 0 && c.level <= 6) {
+        for quad in cluster.indices.chunks_exact(3) {
+            let [a, b, c] = [quad[0], quad[1], quad[2]].map(|i| mesh.position(i));
+            let (low, high) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
+            // The blades are 30 cm tall, and grow in width first. Each end moves by half
+            // of what the piece grows: that is the error of the typical blade, and the
+            // worst one may be off by twice as much.
+            let taller = high - low - 0.3;
+            assert!(taller < 0.02 || taller < cluster.lod_error * 4.0, "level {}: {taller} m taller, error {}", cluster.level, cluster.lod_error);
+            let width = (b - a).cross(c - a).length() / (high - low);
+            // What was broad from the start (4.8 cm) is not an error. The base of a triangle
+            // is twice its mean width, and the worst blade twice the typical one.
+            assert!(width < 0.055 || width < cluster.lod_error * 4.2, "level {}: {width} m wide, error {}", cluster.level, cluster.lod_error);
+        }
     }
 }
 

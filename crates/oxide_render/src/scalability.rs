@@ -6,6 +6,7 @@
 //! nothing. The editor view has its own limits on top (`editor_quality` in
 //! `oxide_runtime`): the lowest one always applies.
 //!
+//! - virtual geometry: in the extraction of Facet ([`FacetScalability`]);
 //! - clouds and height fog: in the extraction ([`RenderScalability::clouds`],
 //!   [`RenderScalability::height_fog`]);
 //! - SSR, contact shadows, motion blur, SSAO, Patina quality: on the cameras, before putting the
@@ -26,6 +27,7 @@ use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 #[reflect(Resource, Default, Clone)]
 pub struct RenderScalability {
     pub clouds: CloudsScalability,
+    pub facet: FacetScalability,
     pub height_fog: HeightFogScalability,
     pub ssr: ScreenSpaceReflectionsScalability,
     pub contact_shadows: ContactShadowsScalability,
@@ -96,6 +98,20 @@ impl Default for CloudsScalability {
     fn default() -> Self {
         // The maximum the clouds use anyway (`GpuClouds`).
         Self { max_steps: 256, shadows: true, max_distance: 0.0 }
+    }
+}
+
+/// `r.facet.*`: the detail of virtual geometry.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct FacetScalability {
+    #[reflect(@CvarRange::new(0.25, 8.0), @CvarHelp("Pixels the shape of a model may be off when it is simplified from afar: higher is faster, lower is finer."))]
+    pub pixel_error: f32,
+}
+
+impl Default for FacetScalability {
+    fn default() -> Self {
+        Self { pixel_error: 1.0 }
     }
 }
 

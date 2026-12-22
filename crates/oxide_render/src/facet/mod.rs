@@ -21,6 +21,8 @@ mod asset;
 #[cfg(feature = "bevy")]
 mod bulk;
 #[cfg(feature = "bevy")]
+mod far_shadows;
+#[cfg(feature = "bevy")]
 mod material;
 #[cfg(feature = "bevy")]
 pub(crate) use material::graph_layout_entries;

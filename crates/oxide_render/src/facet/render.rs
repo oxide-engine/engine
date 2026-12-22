@@ -44,6 +44,7 @@ use super::asset::{FacetAsset, FacetMesh3d};
 use super::core::cut::LodView;
 use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
+use super::far_shadows::{FarCascades, FarShadowMap, FarShadowMaps};
 use super::core::format::PAGE_BYTES;
 use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
@@ -153,6 +154,9 @@ pub(crate) struct FacetPipelines {
     /// The software raster's depth of a light view into its shadow map.
     shadow_resolve: CachedRenderPipelineId,
     shadow_resolve_layout: BindGroupLayoutDescriptor,
+    /// A far cascade drawn in an earlier frame, into the shadow map.
+    far_shadow: CachedRenderPipelineId,
+    far_shadow_layout: BindGroupLayoutDescriptor,
     cull_instances: CachedComputePipelineId,
     cull_post_instances: CachedComputePipelineId,
     cull_nodes: CachedComputePipelineId,
@@ -342,6 +346,18 @@ pub(crate) fn init_pipelines(
         fragment: Some(FragmentState { shader: shader.clone(), entry_point: Some("resolve_shadow".into()), ..default() }),
         ..default()
     });
+    let far_shadow_layout = BindGroupLayoutDescriptor::new(
+        "facet_far_shadow_layout",
+        &BindGroupLayoutEntries::with_indices(ShaderStages::FRAGMENT, ((36, texture_depth_2d()),)),
+    );
+    let far_shadow = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+        label: Some("facet_far_shadow".into()),
+        layout: vec![far_shadow_layout.clone()],
+        vertex: fullscreen.to_vertex_state(),
+        depth_stencil: Some(shadow_depth_state()),
+        fragment: Some(FragmentState { shader: shader.clone(), entry_point: Some("copy_far_shadow".into()), ..default() }),
+        ..default()
+    });
     let material_layout = super::material::material_layout();
     let alpha_layout = super::material::alpha_layout();
     let raster_layouts = vec![raster_layout.clone(), alpha_layout.clone()];
@@ -442,6 +458,8 @@ pub(crate) fn init_pipelines(
         }),
         shadow_resolve,
         shadow_resolve_layout,
+        far_shadow,
+        far_shadow_layout,
         cull_instances: cull("facet_cull_instances", "cull_instances"),
         cull_post_instances: cull("facet_cull_post_instances", "cull_post_instances"),
         cull_nodes: cull("facet_cull_nodes", "cull_nodes"),
@@ -703,7 +721,10 @@ pub(crate) fn prepare_meshes(
         }
     }
     let loader = if sync_streaming.0 { Loader::Sync } else { Loader::threads() };
-    let streaming = Streaming::new(sources, pool.slots(), loader);
+    // Never larger than one binding of this GPU, the root pages included.
+    let binding = device.limits().max_storage_buffer_binding_size as u64;
+    let slots = pool.slots().min((binding * 9 / 10 / PAGE_BYTES as u64) as u32);
+    let streaming = Streaming::new(sources, slots, loader);
     let pages = device.create_buffer(&BufferDescriptor {
         label: Some("facet_pages"),
         size: streaming.total_words().max(1) * 4,
@@ -755,14 +776,16 @@ pub(crate) fn prepare_meshes(
         gpu.meshes.len(),
         triangles as f64 / 1e6,
         streaming.page_count(),
-        pool.slots(),
-        pool.0,
+        streaming.stats.pool_slots,
+        streaming.stats.pool_slots as usize * PAGE_BYTES / (1024 * 1024),
         gpu.depth
     );
     gpu.streaming = Some(streaming);
 }
 
-/// Size of the streaming page pool in MiB (`--facet-pool-mib`).
+/// Largest size of the streaming page pool in MiB (`--facet-pool-mib`): a scene with
+/// less than that takes what it needs. When the pages in sight do not fit, what is
+/// near stays at its coarse levels: blades of grass a hand wide at the viewer's feet.
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct PoolSize(pub u32);
 
@@ -1080,7 +1103,7 @@ pub(crate) fn prepare_views(
     queue: Res<RenderQueue>,
     mut texture_cache: ResMut<TextureCache>,
     mut cache: ResMut<FacetViewBufferCache>,
-    (cpu_cut, no_occlusion, prefetch): (Res<CpuCut>, Res<NoOcclusion>, Res<Prefetch>),
+    (cpu_cut, no_occlusion, prefetch, pixel_error): (Res<CpuCut>, Res<NoOcclusion>, Res<Prefetch>, Res<PixelError>),
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
     extracted_materials: Res<super::material::ExtractedMaterials>,
@@ -1150,7 +1173,7 @@ pub(crate) fn prepare_views(
 
         let mut cpu_count = None;
         if cpu_cut.0 {
-            let lod_scale = 0.5 * view.clip_from_view.y_axis.y * size.y as f32;
+            let lod_scale = 0.5 * view.clip_from_view.y_axis.y * size.y as f32 / pixel_error.0;
             let camera = view.world_from_view.translation();
             let mut visible: Vec<[u32; 4]> = Vec::new();
             for &(instance, mesh, world_from_local) in &view_resolved {
@@ -1197,7 +1220,7 @@ pub(crate) fn prepare_views(
         }
         let hzb = buffers.hzb.as_ref().unwrap();
         let clip_from_world = view.clip_from_view * view.world_from_view.to_matrix().inverse();
-        let lod_camera = lod_camera(view);
+        let lod_camera = lod_camera(view, pixel_error.0);
         let occlusion = |clip: Mat4, enabled: bool, pass_index: u32| GpuOcclusion {
             clip_from_world: clip.to_cols_array_2d(),
             viewport: size.as_vec2().to_array(),
@@ -2302,10 +2325,25 @@ fn resolve_gbuffer(
     }
 }
 
-/// Camera position and LOD scale (`0.5 · P[1][1] · height`).
-fn lod_camera(view: &ExtractedView) -> [f32; 4] {
+/// Pixels of error the cameras allow: `r.facet.pixel_error`.
+#[derive(Resource, Clone, Copy)]
+pub(crate) struct PixelError(pub f32);
+
+impl Default for PixelError {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+pub(crate) fn extract_pixel_error(scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>, mut error: ResMut<PixelError>) {
+    error.0 = scalability.as_ref().map_or(1.0, |s| s.facet.pixel_error).clamp(0.1, 100.0);
+}
+
+/// Camera position and LOD scale (`0.5 · P[1][1] · height`), over the pixels of error
+/// allowed.
+fn lod_camera(view: &ExtractedView, pixel_error: f32) -> [f32; 4] {
     let camera = view.world_from_view.translation();
-    let lod_scale = 0.5 * view.clip_from_view.y_axis.y * view.viewport.w as f32;
+    let lod_scale = 0.5 * view.clip_from_view.y_axis.y * view.viewport.w as f32 / pixel_error;
     // Orthographic: negative scale, the shaders do not divide by distance.
     let orthographic = view.clip_from_view.w_axis.w == 1.0;
     [camera.x, camera.y, camera.z, if orthographic { -lod_scale } else { lod_scale }]
@@ -2335,7 +2373,7 @@ pub(crate) struct ShadowOptions {
     /// shadows had their own LOD).
     pub camera_lod: bool,
     /// As [`RasterChoice`]: 0 automatic, 1 software only (where possible), 2
-    /// hardware only (the default).
+    /// hardware only; [`SHADOW_RASTER_BY_CONTENT`] is the default.
     pub raster: u32,
     /// Largest error allowed in a shadow map, in its texels
     /// (`--facet-shadow-texel-error`).
@@ -2344,21 +2382,26 @@ pub(crate) struct ShadowOptions {
 
 impl Default for ShadowOptions {
     fn default() -> Self {
-        Self { camera_lod: false, raster: 2, texel_error: DEFAULT_SHADOW_TEXEL_ERROR }
+        Self { camera_lod: false, raster: SHADOW_RASTER_BY_CONTENT, texel_error: DEFAULT_SHADOW_TEXEL_ERROR }
     }
 }
 
 /// Default of [`ShadowOptions::texel_error`]. Shadows are filtered over a few
 /// texels: half a texel of error drew trees into the shadow maps at a detail no
 /// one can see, and in a wood that was the largest cost of the frame.
-pub(crate) const DEFAULT_SHADOW_TEXEL_ERROR: f32 = 1.5;
+pub(crate) const DEFAULT_SHADOW_TEXEL_ERROR: f32 = 2.5;
+
+/// Of [`ShadowOptions::raster`]: the software raster takes the small clusters of the
+/// light views with more than [`MANY_CASTERS`] instances. The hardware draws 128
+/// triangles for every cluster, those it does not have too, and the trees of a far slope
+/// have a dozen each; with few of them the full-screen copy costs more than it saves.
+pub(crate) const SHADOW_RASTER_BY_CONTENT: u32 = 3;
+const MANY_CASTERS: u32 = 20_000;
 
 /// LOD of a light view: as [`lod_camera`], with the scale divided by the
 /// error allowed in texels.
 fn lod_light(view: &ExtractedView, texel_error: f32) -> [f32; 4] {
-    let mut lod = lod_camera(view);
-    lod[3] /= texel_error.max(1e-3);
-    lod
+    lod_camera(view, texel_error.max(1e-3))
 }
 
 /// `RASTER_SHADOW_DEPTH` in `facet.wesl`: the software raster writes only the
@@ -2472,7 +2515,9 @@ pub(crate) fn prepare_shadow_bind_groups(
     gpu: Res<FacetGpuMeshes>,
     bulk: Res<super::bulk::BulkInstances>,
     shadow: Option<ResMut<FacetShadowBuffers>>,
-    options: Res<ShadowOptions>,
+    far_cascades: Res<FarCascades>,
+    mut far_maps: ResMut<FarShadowMaps>,
+    (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
@@ -2510,7 +2555,12 @@ pub(crate) fn prepare_shadow_bind_groups(
         return;
     }
     // Without the software raster the texture is only bound, never written.
-    shadow.ensure_depth(&device, if options.raster == 2 { UVec2::ONE } else { largest });
+    let software = match options.raster {
+        2 => false,
+        SHADOW_RASTER_BY_CONTENT => cameras.iter().any(|(_, _, res, _)| res.uses_bulk),
+        _ => true,
+    };
+    shadow.ensure_depth(&device, if software { largest } else { UVec2::ONE });
     let shadow = &*shadow;
     let Some((_, depth)) = shadow.depth.as_ref() else { return };
     let b = &shadow.buffers;
@@ -2609,27 +2659,36 @@ pub(crate) fn prepare_shadow_bind_groups(
         );
         FacetShadowBindGroups { cull, raster, bins, resolve }
     };
+    far_maps.begin();
+    let far_layout = layout(&pipelines.far_shadow_layout);
     // Counter slots: the cascades of the first camera, then the shared views.
     let mut next_slot = 0u32;
     for (index, (entity, view, res, lights_of)) in cameras.iter().enumerate() {
-        let camera = lod_camera(view);
+        let camera = lod_camera(view, pixel_error.0);
         let camera_pos = view.world_from_view.translation();
         let mut cull = HashMap::new();
         for (light, light_view) in shadow_light_views(&lights, *lights_of) {
             let slot = if index == 0 { next_slot } else { u32::MAX };
             next_slot += (index == 0) as u32;
+            let size = light_view.viewport.zw();
+            let far = far_maps.prepare(light_view.retained_view_entity, size, &far_cascades, &device, &far_layout);
+            if far.is_some_and(|map| !map.redraw) {
+                continue;
+            }
             cull.insert(light, (cull_group(res, camera, light_view), slot, shadow_ranges(res, camera_pos, light_view)));
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
-        if cull.is_empty() && (index > 0 || shared.is_empty()) {
+        let any = lights_of.is_some_and(|lights| !lights.lights.is_empty());
+        if !any && cull.is_empty() && (index > 0 || shared.is_empty()) {
             commands.entity(*entity).remove::<FacetShadowBindGroups>();
         } else {
             commands.entity(*entity).insert(groups(res, cull));
         }
     }
+    far_maps.finish();
     let Some((_, view, res, _)) = cameras.first() else { return };
-    let camera = lod_camera(view);
+    let camera = lod_camera(view, pixel_error.0);
     let camera_pos = view.world_from_view.translation();
     for (light, light_view) in shared {
         let cull = HashMap::from([(light, (cull_group(res, camera, light_view), next_slot, shadow_ranges(res, camera_pos, light_view)))]);
@@ -2649,6 +2708,7 @@ pub(crate) fn shadow_pass(
     shadow: Option<Res<FacetShadowBuffers>>,
     materials: Res<super::material::FacetMaterials>,
     options: Res<ShadowOptions>,
+    mut far_maps: ResMut<FarShadowMaps>,
     mut readbacks: ResMut<FacetReadbacks>,
     mut ctx: RenderContext,
 ) {
@@ -2663,7 +2723,7 @@ pub(crate) fn shadow_pass(
         })
         .collect();
     let s = ShadowContext { pipelines: &pipelines, cache: &pipeline_cache, gpu: &gpu, shadow: &shadow, materials: &materials, options: &options };
-    s.draw(&mut ctx, groups, &light_views, readbacks.shadows.is_some(), "facet_shadows");
+    s.draw(&mut ctx, groups, &light_views, Some(&mut far_maps), readbacks.shadows.is_some(), "facet_shadows");
     // The counters of this frame, once (the shared light views may come
     // later: theirs arrive a frame late).
     let readbacks = &mut *readbacks;
@@ -2693,7 +2753,7 @@ pub(crate) fn shared_shadow_pass(
     let (Some(pipelines), Some(shadow)) = (pipelines, shadow) else { return };
     let s = ShadowContext { pipelines: &pipelines, cache: &pipeline_cache, gpu: &gpu, shadow: &shadow, materials: &materials, options: &options };
     let views = [(entity, shadow_view, light_view, offset.offset)];
-    s.draw(&mut ctx, groups, &views, readbacks.shadows.is_some(), "facet_shadows_shared");
+    s.draw(&mut ctx, groups, &views, None, readbacks.shadows.is_some(), "facet_shadows_shared");
 }
 
 /// What drawing Facet into shadow maps needs.
@@ -2709,11 +2769,14 @@ struct ShadowContext<'a> {
 impl ShadowContext<'_> {
     /// Culling and raster of each light view, one after another (they share
     /// the buffers). With `record`, each view's arguments go to its counter slot.
+    /// The far cascades (`far_maps`) are drawn into their own depth when it is their
+    /// turn, and copied into the shadow map at every frame.
     fn draw(
         &self,
         ctx: &mut RenderContext,
         groups: &FacetShadowBindGroups,
         light_views: &[(Entity, &bevy::pbr::ShadowView, &ExtractedView, u32)],
+        mut far_maps: Option<&mut FarShadowMaps>,
         record: bool,
         span_name: &'static str,
     ) {
@@ -2728,7 +2791,7 @@ impl ShadowContext<'_> {
         // Software raster for the small clusters when asked for (and once its
         // resolve is compiled: until then everything goes to the hardware).
         let resolve = self.cache.get_render_pipeline(self.pipelines.shadow_resolve).filter(|_| self.options.raster != 2);
-        let raster_choice = if resolve.is_some() { self.options.raster } else { 2 };
+        let Some(far_copy) = self.cache.get_render_pipeline(self.pipelines.far_shadow) else { return };
         let shadow = self.shadow;
         let b = &shadow.buffers;
         let bins = bin_draws(self.materials, self.cache);
@@ -2740,8 +2803,30 @@ impl ShadowContext<'_> {
         let diagnostics = ctx.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
         let span = diagnostics.time_span(ctx.command_encoder(), span_name);
+        let mut drawn = Vec::new();
         for &(light, shadow_view, light_view, offset) in light_views {
+            let far = far_maps.as_deref().and_then(|maps| maps.get(&light_view.retained_view_entity));
+            if let Some(far) = far.filter(|far| !far.redraw) {
+                copy_far_shadow(ctx, far_copy, far, shadow_view);
+                continue;
+            }
             let Some((g, slot, ranges)) = groups.cull.get(&light) else { continue };
+            let casters: u32 = ranges.iter().map(|(_, count)| count).sum();
+            let resolve = resolve.filter(|_| self.options.raster != SHADOW_RASTER_BY_CONTENT || casters > MANY_CASTERS);
+            let raster_choice = match (resolve.is_some(), self.options.raster) {
+                (false, _) => 2,
+                (true, SHADOW_RASTER_BY_CONTENT) => 0,
+                (true, chosen) => chosen,
+            };
+            // Where it goes: the shadow map, or the depth that stays.
+            let target = |first: bool| match far {
+                Some(far) => RenderPassDepthStencilAttachment {
+                    view: &far.depth,
+                    depth_ops: Some(Operations { load: if first { LoadOp::Clear(0.0) } else { LoadOp::Load }, store: StoreOp::Store }),
+                    stencil_ops: None,
+                },
+                None => shadow_view.depth_attachment.get_attachment(StoreOp::Store),
+            };
             ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
             cull_all_instances(ctx, g, offset, p.cull_instances, ranges);
             for level in 0..levels {
@@ -2779,7 +2864,7 @@ impl ShadowContext<'_> {
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("facet_shadow"),
                 color_attachments: &[],
-                depth_stencil_attachment: Some(shadow_view.depth_attachment.get_attachment(StoreOp::Store)),
+                depth_stencil_attachment: Some(target(true)),
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -2802,7 +2887,7 @@ impl ShadowContext<'_> {
                 let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                     label: Some("facet_shadow_resolve"),
                     color_attachments: &[],
-                    depth_stencil_attachment: Some(shadow_view.depth_attachment.get_attachment(StoreOp::Store)),
+                    depth_stencil_attachment: Some(target(false)),
                     timestamp_writes: None,
                     occlusion_query_set: None,
                     multiview_mask: None,
@@ -2811,10 +2896,33 @@ impl ShadowContext<'_> {
                 pass.set_bind_group(0, &groups.resolve, &[]);
                 pass.draw(0..3, 0..1);
             }
+            if let Some(far) = far {
+                copy_far_shadow(ctx, far_copy, far, shadow_view);
+                drawn.push(light_view.retained_view_entity);
+            }
+        }
+        if let Some(maps) = far_maps.as_deref_mut() {
+            drawn.iter().for_each(|view| maps.mark_drawn(view));
         }
         span.end(ctx.command_encoder());
         ctx.command_encoder().pop_debug_group();
     }
+}
+
+/// The depth of a far cascade, drawn in this frame or in an earlier one, into the shadow
+/// map: what is nearer to the light stays.
+fn copy_far_shadow(ctx: &mut RenderContext, pipeline: &RenderPipeline, far: &FarShadowMap, shadow_view: &bevy::pbr::ShadowView) {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("facet_far_shadow_copy"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(shadow_view.depth_attachment.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_render_pipeline(pipeline);
+    pass.set_bind_group(0, &far.copy, &[]);
+    pass.draw(0..3, 0..1);
 }
 
 /// Counters of the light views of the first camera with Facet (`--facet-stats`).
