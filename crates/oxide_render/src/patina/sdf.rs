@@ -25,7 +25,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use super::core::cards::{self, Card, CardSettings};
 use super::core::chunks;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
-use super::facet_fallback::FacetFallbackMeshes;
+use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
 use super::settings::Patina;
 use super::surface_cache::PatinaCardProxy;
 use crate::facet::FacetMesh3d;
@@ -214,6 +214,12 @@ fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
     (indices.len() >= 3).then_some((positions, indices))
 }
 
+/// The distance field of a tree or a bush of the terrain. In pieces of four metres
+/// with voxels of ten centimetres, like a building, one pine took thousands of bricks:
+/// a wood of eleven kinds of trees filled the atlas, and the ones left out let the sky
+/// through. A crown is a cloud of leaves, finer voxels say nothing more about it.
+const FOLIAGE_SDF: MeshSdfSettings = MeshSdfSettings { voxels_per_meter: 4.0, max_voxels_per_axis: 72, min_voxels_per_axis: 8 };
+
 /// How big a mesh unit is in the scene, when it is much less than a metre.
 /// Megascans models are in centimetres, with scale 0.01: taken as metres,
 /// an aloe became a 100 m building and alone filled the atlases.
@@ -230,7 +236,7 @@ fn request_bakes(
     fallbacks: Res<FacetFallbackMeshes>,
     facet_sources: Option<Res<crate::facet::FacetSources>>,
     instances: Query<
-        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>),
+        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>, Has<PatinaFoliageProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<crate::settings::RenderInternal>,
@@ -268,8 +274,8 @@ fn request_bakes(
             .map(|m| m.id())
             .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
     };
-    let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool)> = Vec::new();
-    for (entity, mesh3d, facet) in &instances {
+    let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool, bool)> = Vec::new();
+    for (entity, mesh3d, facet, foliage) in &instances {
         let Some(id) = resolve(mesh3d, facet) else { continue };
         if library.entries.contains_key(&id)
             || pending.iter().any(|(p, ..)| *p == id)
@@ -284,11 +290,11 @@ fn request_bakes(
         };
         // Two-sided (vegetation): only the outer cards, as in the specification.
         let two_sided = scene_materials.is_two_sided(entity);
-        pending.push((id, positions, indices, two_sided));
+        pending.push((id, positions, indices, two_sided, foliage));
     }
     // Small meshes first: the large ones must not make the whole scene wait.
-    pending.sort_by_key(|(_, _, indices, _)| indices.len());
-    for (id, positions, indices, two_sided) in pending {
+    pending.sort_by_key(|(_, _, indices, ..)| indices.len());
+    for (id, positions, indices, two_sided, foliage) in pending {
         let unit = meters_per_unit(
             transforms
                 .iter()
@@ -300,13 +306,19 @@ fn request_bakes(
             let started = std::time::Instant::now();
             // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
             let mut positions = positions;
+            let settings = if foliage { FOLIAGE_SDF } else { MeshSdfSettings::default() };
             if unit != 1.0 {
                 positions.iter_mut().flatten().for_each(|x| *x *= unit);
             }
-            let parts = chunks::split(&positions, &indices);
+            // A tree is one piece: see `FOLIAGE_SDF`.
+            let parts = if foliage {
+                vec![chunks::Chunk { positions, indices: indices.clone() }]
+            } else {
+                chunks::split(&positions, &indices)
+            };
             let baked: Option<Vec<ChunkData>> = parts
                 .par_iter()
-                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1))
+                .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1, &settings))
                 .collect();
             let result = baked.filter(|c| !c.is_empty()).map(|mut chunks| {
                 if unit != 1.0 {
@@ -332,11 +344,16 @@ fn request_bakes(
 /// `split`: the chunk comes from a split mesh. Those chunks are dense (arches,
 /// columns and walls together in 4 m): 12 cards are not enough to cover them and the points
 /// stay outside the card boxes, so they take up to 32.
-fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: bool) -> Option<ChunkData> {
-    let sdf_settings = MeshSdfSettings::default();
+fn bake_chunk(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    two_sided: bool,
+    split: bool,
+    sdf_settings: &MeshSdfSettings,
+) -> Option<ChunkData> {
     let max_cards = if split { cards::MAX_CARDS } else { cards::DEFAULT_MAX_CARDS };
     let card_settings = CardSettings { two_sided, max_cards };
-    let key = mesh_sdf::content_key(positions, indices, &sdf_settings);
+    let key = mesh_sdf::content_key(positions, indices, sdf_settings);
     let card_key = key ^ ((cards::FORMAT_VERSION as u64) << 48) ^ ((max_cards as u64) << 40) ^ ((two_sided as u64) << 63);
     let dir = cache_dir();
     let sdf_path = dir.as_ref().map(|dir| dir.join(format!("{key:016x}.psdf")));
@@ -346,7 +363,7 @@ fn bake_chunk(positions: &[[f32; 3]], indices: &[u32], two_sided: bool, split: b
     let sdf = match cached_sdf {
         Some(sdf) => sdf,
         None => {
-            let sdf = mesh_sdf::bake(positions, indices, &sdf_settings)?;
+            let sdf = mesh_sdf::bake(positions, indices, sdf_settings)?;
             write_cache(sdf_path.as_deref(), &sdf.to_bytes());
             sdf
         }

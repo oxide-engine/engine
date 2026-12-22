@@ -31,7 +31,8 @@ struct GatherParams {
 struct Probe {
     // xyz: position; w: linear depth (≤ 0: invalid probe).
     position: vec4<f32>,
-    // xyz: normal; w: pixel of the probe (x + y · 65536).
+    // xyz: normal, zero on a leaf (its rays go all around); w: pixel of the probe
+    // (x + y · 65536).
     normal: vec4<f32>,
 };
 
@@ -100,6 +101,27 @@ fn gbuffer_normal(pixel: vec2<i32>) -> vec3<f32> {
     return octahedral_decode_unorm(vec2(f32(packed & 0xFFFu), f32((packed >> 12u) & 0xFFFu)) / 4095.0);
 }
 
+// How much light a leaf or a blade of grass lets through, 0 for everything else (see
+// `foliage_light.wesl`).
+//
+// Leaves point everywhere and are lit on both sides. A probe gathers over the
+// hemisphere of its own surface, and says nothing about light from behind it: a leaf
+// that faced the other way got none at all, and crowns and meadows were full of
+// black specks. On a leaf the rays of a probe go all around instead.
+fn leaf_transmission(pixel: vec2<i32>) -> f32 {
+    return f32(textureLoad(gbuffer, pixel, 0).w >> 28u) / 15.0;
+}
+
+fn on_leaf(probe: Probe) -> bool {
+    return dot(probe.normal.xyz, probe.normal.xyz) < 0.5;
+}
+
+// Weight of two points of foliage at these depths: there is no plane to stay on.
+fn foliage_weight(depth: f32, other: f32) -> f32 {
+    let relative = abs(depth - other) / depth;
+    return exp2(-300.0 * relative * relative);
+}
+
 fn world_position(pixel: vec2<i32>, depth: f32) -> vec3<f32> {
     let size = vec2<f32>(textureDimensions(depth_buffer));
     let uv = (vec2<f32>(pixel) + 0.5) / size;
@@ -134,7 +156,7 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = world_position(vec2<i32>(pixel), depth);
-    let n = gbuffer_normal(vec2<i32>(pixel));
+    let n = select(gbuffer_normal(vec2<i32>(pixel)), vec3(0.0), leaf_transmission(vec2<i32>(pixel)) > 0.0);
     let linear_depth = view.clip_from_view[3][2] / depth;
     probes[index] = Probe(vec4(p, linear_depth), vec4(n, bitcast<f32>(pixel.x + pixel.y * 65536u)));
 }
@@ -146,7 +168,13 @@ fn place(@builtin(global_invocation_id) id: vec3<u32>) {
 fn trace_radiance(probe: Probe, dir: vec3<f32>) -> vec4<f32> {
     let packed = bitcast<u32>(probe.normal.w);
     let pixel = vec2(packed & 0xFFFFu, packed >> 16u);
-    let origin = probe.position.xyz + probe.normal.xyz * 0.05;
+    var origin = probe.position.xyz + probe.normal.xyz * 0.05;
+    if on_leaf(probe) {
+        // The distance field of a crown is a cloud with voxels of half a metre: a
+        // ray that starts inside it would stop at once. What is nearer than this
+        // is in the occlusion of the plant. Downwards the ground may be close.
+        origin += dir * mix(0.1, 1.0, smoothstep(-0.4, 0.1, dir.z));
+    }
     // With the radiance cache the ray stops at about two cells (§2.4):
     // the cache covers the rest. Same clipmap chosen by the marking.
     let level = radiance_cache_level(probe.position.xyz);
@@ -240,7 +268,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         dir = rc_square_to_sphere((vec2<f32>(local.xy) + jitter) / 8.0);
         let n = probe.normal.xyz;
         let below = dot(dir, n);
-        if below < 0.0 {
+        if below < 0.0 && !on_leaf(probe) {
             dir = dir - 2.0 * below * n;
         }
         let traced = trace_radiance(probe, dir);
@@ -251,8 +279,9 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     }
     textureStore(probe_radiance, vec2<i32>(group.xy * 8u + local.xy), vec4(radiance, 1.0));
-    // Projection onto SH L1: uniform samples on the hemisphere, weight 2π/64.
-    let weight = 2.0 * PI / 64.0;
+    // Projection onto SH L1: uniform samples on the hemisphere, weight 2π/64, or on
+    // the whole sphere.
+    let weight = select(2.0, 4.0, on_leaf(probe)) * PI / 64.0;
     let basis = vec4(0.282095, 0.488603 * dir.y, 0.488603 * dir.z, 0.488603 * dir.x) * weight;
     sh_r[thread] = basis * radiance.r;
     sh_g[thread] = basis * radiance.g;
@@ -309,8 +338,12 @@ fn filter_probes(@builtin(global_invocation_id) id: vec3<u32>) {
             // around it, and on rock or foliage the normals of nearby probes
             // rarely agree, so a narrow cone would leave them unfiltered.
             let facing = smoothstep(0.0, 0.75, dot(center.normal.xyz, neighbor.normal.xyz));
-            let weight = facing
+            var weight = facing
                 * plane_weight_with(center.position.xyz, center.normal.xyz, center.position.w, neighbor.position.xyz, PROBE_FILTER_PLANE_WEIGHT);
+            // A hemisphere and a sphere of rays do not mix.
+            if on_leaf(center) || on_leaf(neighbor) {
+                weight = select(0.0, foliage_weight(center.position.w, neighbor.position.w), on_leaf(center) && on_leaf(neighbor));
+            }
             r += probe_sh[neighbor_index * SH_STRIDE] * weight;
             g += probe_sh[neighbor_index * SH_STRIDE + 1u] * weight;
             b += probe_sh[neighbor_index * SH_STRIDE + 2u] * weight;
@@ -343,8 +376,24 @@ fn sh_irradiance(probe: u32, n: vec3<f32>) -> vec3<f32> {
 fn sky_visibility(probe: u32, n: vec3<f32>, probe_normal: vec3<f32>) -> f32 {
     let basis = vec4(0.282095 * PI, 0.488603 * n.y * 2.0 * PI / 3.0, 0.488603 * n.z * 2.0 * PI / 3.0, 0.488603 * n.x * 2.0 * PI / 3.0);
     let seen = dot(probe_sh[probe * SH_STRIDE + 3u], basis);
-    let open = 0.5 * PI * (1.0 + dot(n, probe_normal));
+    let open = PI * coverage(n, probe_normal);
     return saturate(seen / max(open, 0.25 * PI));
+}
+
+// How much of what a surface with normal `n` sees is among the rays of a probe.
+fn coverage(n: vec3<f32>, probe_normal: vec3<f32>) -> f32 {
+    return select(0.5 * (1.0 + dot(n, probe_normal)), 1.0, dot(probe_normal, probe_normal) < 0.5);
+}
+
+// Irradiance of one side of a leaf from a probe. Where the probe did not look, the
+// mean of what it saw stands in.
+fn leaf_side(probe: u32, n: vec3<f32>, probe_normal: vec3<f32>) -> vec3<f32> {
+    let covered = coverage(n, probe_normal);
+    if covered > 0.99 {
+        return sh_irradiance(probe, n);
+    }
+    let mean = 2.0 * 0.282095 * PI * vec3(probe_sh[probe * SH_STRIDE].x, probe_sh[probe * SH_STRIDE + 1u].x, probe_sh[probe * SH_STRIDE + 2u].x);
+    return mix(max(mean, vec3(0.0)), sh_irradiance(probe, n) / max(covered, 0.25), smoothstep(0.1, 0.5, covered));
 }
 
 
@@ -375,6 +424,7 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
     var fallback_weight = 0.0;
     var sky = 0.0;
     var fallback_sky = 0.0;
+    let through = leaf_transmission(pixel);
     for (var k = 0u; k < 4u; k++) {
         let o = vec2<i32>(i32(k & 1u), i32(k >> 1u));
         let t = clamp(base + o, vec2(0), vec2<i32>(params.size.xy) - 1);
@@ -384,8 +434,13 @@ fn integrate(@builtin(global_invocation_id) id: vec3<u32>) {
             continue;
         }
         let bilinear = select(1.0 - frac.x, frac.x, o.x == 1) * select(1.0 - frac.y, frac.y, o.y == 1) + 1e-4;
-        let plane = plane_weight(p, n, linear_depth, probe.position.xyz);
-        let e = sh_irradiance(index, n);
+        var plane = plane_weight(p, n, linear_depth, probe.position.xyz);
+        var e = sh_irradiance(index, n);
+        if through > 0.0 {
+            // Both sides of a leaf are lit, and part of the light goes through.
+            plane = foliage_weight(linear_depth, probe.position.w) * select(0.1, 1.0, on_leaf(probe));
+            e = leaf_side(index, n, probe.normal.xyz) + leaf_side(index, -n, probe.normal.xyz) * through;
+        }
         let open = sky_visibility(index, n, probe.normal.xyz);
         irradiance += e * bilinear * plane;
         sky += open * bilinear * plane;
@@ -509,6 +564,7 @@ fn denoise(id: vec2<u32>, axis: vec2<i32>, from_history: bool) {
     let linear_depth = center.a;
     let frames = max(textureLoad(frames_in, pixel, 0).r, 1.0);
     let strength = params.denoise.x / sqrt(frames);
+    let leaf = leaf_transmission(pixel) > 0.0;
     var sum = center.rgb;
     var total = 1.0;
     for (var i = -4; i <= 4; i++) {
@@ -524,8 +580,12 @@ fn denoise(id: vec2<u32>, axis: vec2<i32>, from_history: bool) {
             continue;
         }
         let tap = select(textureLoad(denoise_in, t, 0), textureLoad(history_in, t, 0), from_history);
-        let facing = pow(saturate(dot(n, gbuffer_normal(t))), 4.0);
-        let plane = plane_weight_with(p, n, linear_depth, world_position(t, tap_depth), DENOISE_PLANE_WEIGHT);
+        var facing = pow(saturate(dot(n, gbuffer_normal(t))), 4.0);
+        var plane = plane_weight_with(p, n, linear_depth, world_position(t, tap_depth), DENOISE_PLANE_WEIGHT);
+        if leaf && leaf_transmission(t) > 0.0 {
+            facing = max(facing, 0.3);
+            plane = foliage_weight(linear_depth, view.clip_from_view[3][2] / tap_depth);
+        }
         let weight = strength * exp2(-f32(i * i) / 8.0) * facing * plane;
         sum += tap.rgb * weight;
         total += weight;
