@@ -11,6 +11,8 @@
 //!   [`RenderScalability::height_fog`]);
 //! - SSR, contact shadows, motion blur, SSAO, Patina quality: on the cameras, before putting the
 //!   Bevy components ([`RenderScalability::limit_camera`]);
+//! - the resolution the game is drawn in: on the cameras that draw in a window
+//!   ([`view_resolution`](crate::view_resolution));
 //! - shadow maps: the `DirectionalLightShadowMap` and
 //!   `PointLightShadowMap` resources ([`apply_shadow_maps`]);
 //! - water: read by the water's drawing, wakes and spray, and by Patina for
@@ -23,9 +25,11 @@ use bevy::prelude::*;
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 
 /// The rendering quality limits, registered as `r.*`.
-#[derive(Resource, Reflect, Clone, Debug, PartialEq, Default)]
+#[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default, Clone)]
 pub struct RenderScalability {
+    #[reflect(@CvarRange::new(25.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side. Below 100, with temporal antialiasing, the frames before fill in the rest: 67 is much faster and almost as sharp."))]
+    pub screen_percentage: f32,
     pub clouds: CloudsScalability,
     pub facet: FacetScalability,
     pub height_fog: HeightFogScalability,
@@ -37,6 +41,25 @@ pub struct RenderScalability {
     pub patina: PatinaScalability,
     pub weather: WeatherScalability,
     pub water: WaterScalability,
+}
+
+impl Default for RenderScalability {
+    fn default() -> Self {
+        Self {
+            screen_percentage: 100.0,
+            clouds: default(),
+            facet: default(),
+            height_fog: default(),
+            ssr: default(),
+            contact_shadows: default(),
+            motion_blur: default(),
+            shadows: default(),
+            ssao: default(),
+            patina: default(),
+            weather: default(),
+            water: default(),
+        }
+    }
 }
 
 /// `r.water.*`: what the water draws and simulates around the camera. The

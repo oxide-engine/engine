@@ -17,6 +17,9 @@ struct Outline {
     hover_width: f32,
     hidden: f32,
     reach: i32,
+    /// Pixels of the mask for each one of the picture: less than one when the picture
+    /// was made larger before (temporal upscaling).
+    mask_scale: vec2<f32>,
 }
 
 @group(0) @binding(0) var mask: texture_2d<u32>;
@@ -51,8 +54,8 @@ fn coverage(distance: f32, width: f32) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let pixel = vec2<i32>(in.position.xy);
     let size = vec2<i32>(textureDimensions(mask));
+    let pixel = vec2<i32>(in.position.xy * outline.mask_scale);
     if textureLoad(scene_depth, pixel, 0) > GIZMO_DEPTH {
         discard;
     }

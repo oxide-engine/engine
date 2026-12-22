@@ -1,0 +1,148 @@
+// Temporal upscaling: a picture drawn in few pixels, shaken by less than a pixel in
+// every frame, adds up over the frames to one with all the pixels of the window.
+//
+// References:
+// - "A Survey of Temporal Antialiasing Techniques", Yang et al., 2020
+// - "High Quality Temporal Supersampling", Karis, 2014
+// - "Dynamic Temporal Antialiasing and Upsampling in Call of Duty", Jimenez, 2020
+
+struct Params {
+    /// Where in its pixel the scene was sampled, from the centre, in pixels drawn.
+    jitter: vec2<f32>,
+    /// 1: nothing of the frames before can be used.
+    reset: u32,
+    /// 1: the colours go beyond 1.
+    hdr: u32,
+}
+
+@group(0) @binding(0) var current: texture_2d<f32>;
+/// The picture so far, and in the alpha how much it weighs.
+@group(0) @binding(1) var history: texture_2d<f32>;
+@group(0) @binding(2) var motion_vectors: texture_2d<f32>;
+@group(0) @binding(3) var depth: texture_depth_2d;
+@group(0) @binding(4) var linear_sampler: sampler;
+@group(0) @binding(5) var<uniform> params: Params;
+
+/// How much the frames before weigh at most, against the 1 of a sample that falls right
+/// on the pixel: where the picture moves, and where it stands still.
+const MOST_MOVING: f32 = 4.0;
+const MOST_STILL: f32 = 20.0;
+/// How far from the colours around, in standard deviations, the history can be.
+const SPREAD_MOVING: f32 = 1.0;
+const SPREAD_STILL: f32 = 1.5;
+
+struct FullscreenInput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+struct Output {
+    @location(0) picture: vec4<f32>,
+    @location(1) history: vec4<f32>,
+};
+
+fn largest(x: vec3<f32>) -> f32 { return max(x.r, max(x.g, x.b)); }
+
+/// Bright samples must not win over all the others.
+fn compress(color: vec3<f32>) -> vec3<f32> {
+    let c = max(color, vec3(0.0));
+    return select(c, c / (largest(c) + 1.0), params.hdr == 1u);
+}
+
+fn expand(color: vec3<f32>) -> vec3<f32> {
+    return select(color, color / (1.0 - min(largest(color), 0.9998)), params.hdr == 1u);
+}
+
+fn to_ycocg(c: vec3<f32>) -> vec3<f32> {
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
+}
+
+fn from_ycocg(c: vec3<f32>) -> vec3<f32> {
+    return saturate(vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z));
+}
+
+/// Catmull-Rom in five samples: the corners weigh almost nothing.
+fn sample_history(uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
+    let p = uv * size;
+    let center = floor(p - 0.5) + 0.5;
+    let f = p - center;
+    let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+    let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    let w3 = f * f * (-0.5 + 0.5 * f);
+    let w12 = w1 + w2;
+    let p0 = (center - 1.0) / size;
+    let p12 = (center + w2 / w12) / size;
+    let p3 = (center + 2.0) / size;
+    var sum = textureSampleLevel(history, linear_sampler, p12, 0.0).rgb * w12.x * w12.y;
+    sum += textureSampleLevel(history, linear_sampler, vec2(p12.x, p0.y), 0.0).rgb * w12.x * w0.y;
+    sum += textureSampleLevel(history, linear_sampler, vec2(p0.x, p12.y), 0.0).rgb * w0.x * w12.y;
+    sum += textureSampleLevel(history, linear_sampler, vec2(p3.x, p12.y), 0.0).rgb * w3.x * w12.y;
+    sum += textureSampleLevel(history, linear_sampler, vec2(p12.x, p3.y), 0.0).rgb * w12.x * w3.y;
+    return sum / (w12.x * w12.y + w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y);
+}
+
+@fragment
+fn fragment(in: FullscreenInput) -> Output {
+    let drawn = vec2<f32>(textureDimensions(current));
+    let wanted = vec2<f32>(textureDimensions(history));
+    let last = vec2<i32>(drawn) - 1;
+    // The pixel in the picture that was drawn, and the sample nearest to it.
+    let place = in.uv * drawn;
+    let nearest = vec2<i32>(floor(place - params.jitter));
+
+    var color = vec3(0.0);
+    var weight = 0.0;
+    var best = 0.0;
+    var mean = vec3(0.0);
+    var squares = vec3(0.0);
+    var around = 0.0;
+    var front = -1.0;
+    var front_texel = clamp(nearest, vec2(0), last);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let texel = clamp(nearest + vec2(x, y), vec2(0), last);
+            let sample = to_ycocg(compress(textureLoad(current, texel, 0).rgb));
+            let away = vec2<f32>(nearest + vec2(x, y)) + 0.5 + params.jitter - place;
+            // In pixels of the window: a sample far from the pixel says little about it.
+            let away_out = away * wanted / drawn;
+            let w = exp(-2.29 * dot(away_out, away_out));
+            color += sample * w;
+            weight += w;
+            best = max(best, w);
+            let g = exp(-0.5 * dot(away, away));
+            mean += sample * g;
+            squares += sample * sample * g;
+            around += g;
+            // What moves in front carries its edge along (reversed depth: larger is nearer).
+            let d = textureLoad(depth, texel, 0);
+            if d > front {
+                front = d;
+                front_texel = texel;
+            }
+        }
+    }
+    color /= max(weight, 1e-6);
+    mean /= around;
+    let deviation = sqrt(max(squares / around - mean * mean, vec3(0.0)));
+
+    let motion = textureLoad(motion_vectors, front_texel, 0).rg;
+    let before = in.uv - motion;
+    let moving = saturate(length(motion * wanted) * 4.0);
+    var kept = 0.0;
+    if params.reset == 0u && all(saturate(before) == before) {
+        kept = min(textureSampleLevel(history, linear_sampler, before, 0.0).a, mix(MOST_STILL, MOST_MOVING, moving));
+        // The history cannot have a colour that nothing around has any more.
+        var old = to_ycocg(sample_history(before, wanted));
+        let reach = deviation * mix(SPREAD_STILL, SPREAD_MOVING, moving) + 1e-5;
+        let off = (old - mean) / reach;
+        old = mean + (old - mean) / max(1.0, largest(abs(off)));
+        color = mix(old, color, best / (best + kept));
+    }
+
+    var out: Output;
+    let picture = from_ycocg(color);
+    out.picture = vec4(expand(picture), 1.0);
+    out.history = vec4(picture, kept + best);
+    return out;
+}

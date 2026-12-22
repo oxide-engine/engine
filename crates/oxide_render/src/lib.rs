@@ -79,6 +79,8 @@ pub mod weather;
 #[path = "weather/shader.rs"]
 pub mod weather_shader;
 #[cfg(feature = "bevy")]
+mod temporal_upscale;
+#[cfg(feature = "bevy")]
 pub mod vfx;
 #[cfg(feature = "bevy")]
 pub mod view_resolution;
@@ -116,7 +118,7 @@ mod plugin {
             app.add_plugins((
                 crate::axes::AxesPlugin,
                 crate::visualize::VisualizePlugin,
-                (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin),
+                (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin, crate::temporal_upscale::TemporalUpscalePlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),

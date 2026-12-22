@@ -22,6 +22,7 @@ quality limits, the lowest always applies.
 
 | Name | Default | What it limits |
 |---|---|---|
+| `r.screen_percentage` | 100 | resolution the game is drawn in, per side, in percent of the window (25–100). With temporal antialiasing the frames before fill in the rest ([rendering.md](rendering.md)); the editor view has its own, in the quality menu of the viewport |
 | `r.clouds.max_steps` | 256 | steps of the volumetric clouds (8–256) |
 | `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
 | `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |

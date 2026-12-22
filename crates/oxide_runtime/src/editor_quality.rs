@@ -36,7 +36,8 @@ fn apply_to_camera(
         Wanted::Taa => Some(AntiAliasing::Taa),
     }
     .map(ViewAntiAliasing);
-    let resolution = (quality.resolution < 100).then_some(ViewResolution(quality.resolution as f32 / 100.0));
+    // Also at 100: `r.screen_percentage` is for the cameras that do not say it.
+    let resolution = ViewResolution(quality.resolution as f32 / 100.0);
     let blur = match quality.textures {
         QualityLevel::High => 0.0,
         QualityLevel::Medium => 1.0,
@@ -50,11 +51,8 @@ fn apply_to_camera(
                 None => camera.remove::<ViewAntiAliasing>(),
             };
         }
-        if current_resolution.copied() != resolution {
-            match resolution {
-                Some(wanted) => camera.insert(wanted),
-                None => camera.remove::<ViewResolution>(),
-            };
+        if current_resolution != Some(&resolution) {
+            camera.insert(resolution);
         }
         // TAA wants sharper textures: its correction is Bevy's.
         let bias = blur + if taa { MipBias::default().0 } else { 0.0 };
