@@ -146,6 +146,10 @@ impl Accessors<'_> {
         if mode != 4 {
             bail!("mode {mode} is not triangles");
         }
+        // Clusters do not move: a face that changes expression stays a mesh.
+        if primitive["targets"].as_array().is_some_and(|targets| !targets.is_empty()) {
+            bail!("it has morph targets");
+        }
         // Facet draws opaque and alpha-masked materials (the raster discards the
         // pixels below the threshold); transparency stays a normal mesh.
         if let Some(material) = primitive["material"].as_u64() {

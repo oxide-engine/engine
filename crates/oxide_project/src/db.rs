@@ -354,7 +354,7 @@ impl AssetDatabase {
                         }
                         None => {
                             report.added.push(path.clone());
-                            AssetMeta::new(AssetGuid::new())
+                            AssetMeta::new_file(AssetGuid::new(), Some(*kind))
                         }
                     };
                     seen_guids.insert(meta.guid);

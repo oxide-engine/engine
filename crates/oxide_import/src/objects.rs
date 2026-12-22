@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The local transform of a node.
-fn local(node: &Value) -> Mat4 {
+pub(crate) fn local(node: &Value) -> Mat4 {
     if let Some(matrix) = floats::<16>(&node["matrix"]) {
         return Mat4::from_cols_array(&matrix);
     }
@@ -28,51 +28,65 @@ fn scene_roots(doc: &Value) -> Vec<usize> {
     array(&doc["scenes"][scene]["nodes"]).iter().filter_map(index).collect()
 }
 
-/// The bounds of the meshes under `roots`, in the space of the file.
-fn bounds(doc: &Value, roots: &[(usize, Mat4)]) -> Option<(Vec3, Vec3)> {
-    let mut found: Option<(Vec3, Vec3)> = None;
-    let mut stack: Vec<(usize, Mat4)> = roots.to_vec();
+/// The nodes under `roots` with their place, parents before children.
+pub(crate) fn placed(doc: &Value, roots: &[(usize, Mat4)]) -> Vec<(usize, Mat4)> {
+    let mut stack: Vec<(usize, Mat4)> = roots.iter().rev().copied().collect();
     let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
     while let Some((node, parent)) = stack.pop() {
         if !seen.insert(node) {
             continue;
         }
         let entry = &doc["nodes"][node];
         let world = parent * local(entry);
-        if let Some(mesh) = index(&entry["mesh"]) {
-            for primitive in array(&doc["meshes"][mesh]["primitives"]) {
-                let Some(accessor) = index(&primitive["attributes"]["POSITION"]) else { continue };
-                let accessor = &doc["accessors"][accessor];
-                let (Some(low), Some(high)) = (floats::<3>(&accessor["min"]), floats::<3>(&accessor["max"])) else { continue };
-                for corner in 0..8 {
-                    let pick = |bit: usize, axis: usize| if corner & bit == 0 { low[axis] } else { high[axis] };
-                    let point = world.transform_point3(Vec3::new(pick(1, 0), pick(2, 1), pick(4, 2)));
-                    found = Some(match found {
-                        Some((min, max)) => (min.min(point), max.max(point)),
-                        None => (point, point),
-                    });
-                }
+        out.push((node, world));
+        stack.extend(array(&entry["children"]).iter().rev().filter_map(index).map(|child| (child, world)));
+    }
+    out
+}
+
+/// The nodes of the scene the file shows, with their place in it.
+pub(crate) fn scene_nodes(doc: &Value) -> Vec<(usize, Mat4)> {
+    placed(doc, &scene_roots(doc).into_iter().map(|root| (root, Mat4::IDENTITY)).collect::<Vec<_>>())
+}
+
+/// The bounds of the meshes under `roots`, in the space of the file.
+pub(crate) fn bounds(doc: &Value, roots: &[(usize, Mat4)]) -> Option<(Vec3, Vec3)> {
+    let mut found: Option<(Vec3, Vec3)> = None;
+    for (node, world) in placed(doc, roots) {
+        let Some(mesh) = index(&doc["nodes"][node]["mesh"]) else { continue };
+        for primitive in array(&doc["meshes"][mesh]["primitives"]) {
+            let Some(accessor) = index(&primitive["attributes"]["POSITION"]) else { continue };
+            let accessor = &doc["accessors"][accessor];
+            let (Some(low), Some(high)) = (floats::<3>(&accessor["min"]), floats::<3>(&accessor["max"])) else { continue };
+            for corner in 0..8 {
+                let pick = |bit: usize, axis: usize| if corner & bit == 0 { low[axis] } else { high[axis] };
+                let point = world.transform_point3(Vec3::new(pick(1, 0), pick(2, 1), pick(4, 2)));
+                found = Some(match found {
+                    Some((min, max)) => (min.min(point), max.max(point)),
+                    None => (point, point),
+                });
             }
         }
-        stack.extend(array(&entry["children"]).iter().filter_map(index).map(|child| (child, world)));
     }
     found
 }
 
 /// Moves the origin of a model already in the engine's axes (Z up): a new
 /// root node carries the scene so that the chosen point lands on the origin.
-/// `offset` moves the pivot further, in the model's axes.
-pub fn apply_pivot(doc: &mut Value, pivot: Pivot, offset: [f32; 3]) -> anyhow::Result<()> {
+/// `offset` moves the pivot further, in the model's axes. Answers how far the
+/// model has moved.
+pub fn apply_pivot(doc: &mut Value, pivot: Pivot, offset: [f32; 3]) -> anyhow::Result<Vec3> {
     let offset = Vec3::from_array(offset);
     if pivot == Pivot::File && offset == Vec3::ZERO {
-        return Ok(());
+        return Ok(Vec3::ZERO);
     }
     let roots = scene_roots(doc);
     let base = match pivot {
         Pivot::File => Vec3::ZERO,
         Pivot::Center | Pivot::BottomCenter => {
             let Some((min, max)) = bounds(doc, &roots.iter().map(|root| (*root, Mat4::IDENTITY)).collect::<Vec<_>>()) else {
-                return Ok(());
+                return Ok(Vec3::ZERO);
             };
             let center = (min + max) / 2.0;
             if pivot == Pivot::Center { center } else { Vec3::new(center.x, center.y, min.z) }
@@ -80,14 +94,14 @@ pub fn apply_pivot(doc: &mut Value, pivot: Pivot, offset: [f32; 3]) -> anyhow::R
     };
     let point = base + offset;
     if point == Vec3::ZERO {
-        return Ok(());
+        return Ok(Vec3::ZERO);
     }
     let nodes = doc["nodes"].as_array_mut().context("a model without nodes")?;
     nodes.push(json!({ "name": "Pivot", "translation": (-point).to_array(), "children": roots }));
     let pivot_node = nodes.len() - 1;
     let scene = index(&doc["scene"]).unwrap_or(0);
     doc["scenes"][scene]["nodes"] = json!([pivot_node]);
-    Ok(())
+    Ok(-point)
 }
 
 /// One object of a file: its top nodes, with the transform of the nodes
@@ -95,10 +109,12 @@ pub fn apply_pivot(doc: &mut Value, pivot: Pivot, offset: [f32; 3]) -> anyhow::R
 struct Object {
     roots: Vec<(usize, Mat4)>,
     nodes: BTreeSet<usize>,
+    /// Several objects held together by a skeleton: they keep their places.
+    joined: bool,
 }
 
 /// The nodes under `node`, itself included.
-fn subtree(doc: &Value, node: usize, into: &mut BTreeSet<usize>) {
+pub(crate) fn subtree(doc: &Value, node: usize, into: &mut BTreeSet<usize>) {
     if into.insert(node) {
         for child in array(&doc["nodes"][node]["children"]).iter().filter_map(index) {
             subtree(doc, child, into);
@@ -125,7 +141,7 @@ fn objects(doc: &Value) -> Vec<Object> {
         .map(|root| {
             let mut nodes = BTreeSet::new();
             subtree(doc, root.0, &mut nodes);
-            Object { roots: vec![root], nodes }
+            Object { roots: vec![root], nodes, joined: false }
         })
         .collect();
     // A skinned mesh goes with the object that holds its bones.
@@ -149,14 +165,73 @@ fn objects(doc: &Value) -> Vec<Object> {
         let merged = objects.remove(merged);
         objects[keep].roots.extend(merged.roots);
         objects[keep].nodes.extend(merged.nodes);
+        objects[keep].joined = true;
+    }
+    // The collision shapes and the lower levels of detail of an object
+    // (`UCX_Crate_01`, `Crate_LOD1`) go with it.
+    let name = |object: &Object| node_name(doc, object.roots[0].0).to_owned();
+    let mut at = 0;
+    while at < objects.len() {
+        let owner = owner_name(&name(&objects[at])).and_then(|owner| {
+            let find = |numbered: bool| (0..objects.len()).find(|other| *other != at && owner.matches(&name(&objects[*other]), numbered));
+            find(false).or_else(|| find(true))
+        });
+        match owner {
+            Some(owner) => {
+                let part = objects.remove(at);
+                let owner = &mut objects[if owner > at { owner - 1 } else { owner }];
+                owner.roots.extend(part.roots);
+                owner.nodes.extend(part.nodes);
+            }
+            None => at += 1,
+        }
     }
     objects
 }
 
+/// The name of a node, else of its mesh.
+pub(crate) fn node_name(doc: &Value, node: usize) -> &str {
+    let node = &doc["nodes"][node];
+    node["name"].as_str().or_else(|| index(&node["mesh"]).and_then(|mesh| doc["meshes"][mesh]["name"].as_str())).unwrap_or("")
+}
+
+/// The object a collision shape or a level of detail belongs to.
+struct OwnerName {
+    /// Without the prefix and the level.
+    base: String,
+    /// The number at the end may be the count of a shape (`UCX_Crate_01`), or
+    /// part of the name of the object.
+    counted: bool,
+}
+
+impl OwnerName {
+    /// `without_count` also tries the name without the number at the end.
+    fn matches(&self, name: &str, without_count: bool) -> bool {
+        let (name, level) = match crate::lods::level_of(name) {
+            Some((base, level)) => (base, level),
+            None => (name, 0),
+        };
+        if level != 0 || crate::collision::prefix(name).is_some() {
+            return false;
+        }
+        let name = name.to_lowercase();
+        name == self.base || without_count && self.counted && self.base.strip_prefix(&name).is_some_and(|rest| rest.starts_with(['_', '.']) && rest[1..].chars().all(|c| c.is_ascii_digit()))
+    }
+}
+
+fn owner_name(name: &str) -> Option<OwnerName> {
+    if let Some((_, rest)) = crate::collision::prefix(name) {
+        let rest = crate::lods::level_of(rest).map_or(rest, |(base, _)| base);
+        return Some(OwnerName { base: rest.to_lowercase(), counted: true });
+    }
+    let (base, level) = crate::lods::level_of(name)?;
+    (level > 0).then(|| OwnerName { base: base.to_lowercase(), counted: false })
+}
+
 /// The name of an object: its node, else its mesh.
 fn object_name(doc: &Value, object: &Object, at: usize) -> String {
-    let node = &doc["nodes"][object.roots[0].0];
-    let name = node["name"].as_str().or_else(|| index(&node["mesh"]).and_then(|mesh| doc["meshes"][mesh]["name"].as_str())).unwrap_or("");
+    let name = node_name(doc, object.roots[0].0);
+    let name = crate::lods::level_of(name).map_or(name, |(base, _)| base);
     let clean: String = name.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     let clean = clean.trim_matches('_');
     if clean.is_empty() { format!("Object{}", at + 1) } else { clean.to_owned() }
@@ -218,14 +293,18 @@ fn image_links(texture: &mut Value, visit: &mut dyn FnMut(&mut Value)) {
 }
 
 /// The file with only this object.
-fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result<Vec<u8>> {
+fn only(doc: &Value, bin: &[u8], object: &Object) -> anyhow::Result<Vec<u8>> {
     let mut doc = doc.clone();
     // The top of the object: the transform of the nodes above it is kept; a
     // single object stands on its own origin, as in the file it was drawn.
+    let origin = match object.roots.first() {
+        Some((root, parent)) if !object.joined => (*parent * local(&doc["nodes"][*root])).w_axis.truncate(),
+        _ => Vec3::ZERO,
+    };
     for (root, parent) in &object.roots {
         let world = *parent * local(&doc["nodes"][*root]);
         let (scale, rotation, translation) = world.to_scale_rotation_translation();
-        let translation = if alone { Vec3::ZERO } else { translation };
+        let translation = translation - origin;
         let node = doc["nodes"][*root].as_object_mut().context("a node that is not an object")?;
         node.remove("matrix");
         node.insert("translation".into(), json!(translation.to_array()));
@@ -236,16 +315,28 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
     doc["scenes"] = json!([{ "nodes": roots }]);
     doc["scene"] = json!(0);
 
-    // Nodes.
-    let places = keep_entries(&mut doc, "nodes", &object.nodes);
+    keep_nodes(&mut doc, &object.nodes);
+    let bin = crate::axes::prune(&mut doc, bin)?;
+    crate::axes::write_glb(&doc, &bin)
+}
+
+/// Keeps only these nodes and what they use: the meshes, skins, animation
+/// tracks, materials and textures of the others go. The data in the buffer
+/// stays until [`crate::axes::prune`].
+pub(crate) fn keep_nodes(doc: &mut Value, nodes: &BTreeSet<usize>) {
+    let places = keep_entries(doc, "nodes", nodes);
     for scene in doc["scenes"].as_array_mut().into_iter().flatten() {
-        for node in scene["nodes"].as_array_mut().into_iter().flatten() {
-            relink(node, &places);
+        if let Some(nodes) = scene.get_mut("nodes").and_then(Value::as_array_mut) {
+            nodes.retain_mut(|node| relink(node, &places));
         }
     }
     for node in doc["nodes"].as_array_mut().into_iter().flatten() {
         if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
             children.retain_mut(|child| relink(child, &places));
+            // An empty list is not valid glTF.
+            if children.is_empty() {
+                node.as_object_mut().unwrap().remove("children");
+            }
         }
     }
     for skin in doc.get_mut("skins").and_then(Value::as_array_mut).into_iter().flatten() {
@@ -277,7 +368,7 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
     // Meshes, skins, cameras and lights of the nodes left.
     for (list, key) in [("meshes", "/mesh"), ("skins", "/skin"), ("cameras", "/camera")] {
         let used: BTreeSet<usize> = array(&doc["nodes"]).iter().filter_map(|node| node.pointer(key).and_then(index)).collect();
-        let places = keep_entries(&mut doc, list, &used);
+        let places = keep_entries(doc, list, &used);
         for node in doc["nodes"].as_array_mut().into_iter().flatten() {
             if let Some(link) = node.pointer_mut(key) {
                 relink(link, &places);
@@ -296,7 +387,7 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
     }
     // Materials, textures, images and samplers of those meshes.
     let used: BTreeSet<usize> = array(&doc["meshes"]).iter().flat_map(|mesh| array(&mesh["primitives"])).filter_map(|primitive| index(&primitive["material"])).collect();
-    let places = keep_entries(&mut doc, "materials", &used);
+    let places = keep_entries(doc, "materials", &used);
     for mesh in doc["meshes"].as_array_mut().into_iter().flatten() {
         for primitive in mesh["primitives"].as_array_mut().into_iter().flatten() {
             if let Some(material) = primitive.get_mut("material") {
@@ -310,7 +401,7 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
             used.extend(index(link));
         });
     }
-    let places = keep_entries(&mut doc, "textures", &used);
+    let places = keep_entries(doc, "textures", &used);
     for material in doc["materials"].as_array_mut().into_iter().flatten() {
         texture_links(material, &mut |link| {
             relink(link, &places);
@@ -323,7 +414,7 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
         });
         samplers.extend(index(&texture["sampler"]));
     }
-    let (images, samplers) = (keep_entries(&mut doc, "images", &images), keep_entries(&mut doc, "samplers", &samplers));
+    let (images, samplers) = (keep_entries(doc, "images", &images), keep_entries(doc, "samplers", &samplers));
     for texture in doc["textures"].as_array_mut().into_iter().flatten() {
         image_links(texture, &mut |link| {
             relink(link, &images);
@@ -332,8 +423,6 @@ fn only(doc: &Value, bin: &[u8], object: &Object, alone: bool) -> anyhow::Result
             relink(sampler, &samplers);
         }
     }
-    let bin = crate::axes::prune(&mut doc, bin)?;
-    crate::axes::write_glb(&doc, &bin)
 }
 
 /// One GLB per object of a GLB: the names (from the file's objects, made
@@ -359,8 +448,7 @@ pub fn split_glb(bytes: &[u8]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
         let base = object_name(&doc, object, at);
         let name = (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") }).find(|name| !taken.contains(&name.to_lowercase())).unwrap();
         taken.insert(name.to_lowercase());
-        let alone = object.roots.len() == 1;
-        out.push((name, only(&doc, bin, object, alone).with_context(|| format!("object {}", at + 1))?));
+        out.push((name, only(&doc, bin, object).with_context(|| format!("object {}", at + 1))?));
     }
     Ok(out)
 }
@@ -411,6 +499,28 @@ mod tests {
         assert_eq!(chair["meshes"][0]["primitives"][0]["material"], json!(0));
         assert_eq!(chair["images"][0]["uri"], json!("wood.png"));
         assert_eq!(chair["scenes"][0]["nodes"], json!([0]));
+    }
+
+    #[test]
+    fn collision_shapes_and_levels_stay_with_their_object() {
+        let mut doc = oxide_project::gltf::parse_document(&two_boxes()).unwrap();
+        let bin = crate::axes::glb_bin(&two_boxes()).unwrap().to_vec();
+        doc["nodes"] = json!([
+            { "name": "RootNode", "children": [1, 2, 3, 4, 5] },
+            { "name": "UCX_Table_01", "mesh": 0, "translation": [5.0, 1.0, 0.0] },
+            { "name": "Table", "mesh": 0, "translation": [5.0, 0.0, 0.0] },
+            { "name": "Lamp_LOD0", "mesh": 1 },
+            { "name": "Lamp_LOD1", "mesh": 0 },
+            { "name": "UBX_Lamp", "mesh": 0 }
+        ]);
+        let parts = split_glb(&crate::axes::write_glb(&doc, &bin).unwrap()).unwrap();
+        let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["Table", "Lamp"]);
+        let table = oxide_project::gltf::parse_document(&parts[0].1).unwrap();
+        let places: BTreeMap<&str, &Value> = array(&table["nodes"]).iter().map(|node| (node["name"].as_str().unwrap(), &node["translation"])).collect();
+        assert_eq!(places["Table"], &json!([0.0, 0.0, 0.0]));
+        assert_eq!(places["UCX_Table_01"], &json!([0.0, 1.0, 0.0]), "the shape keeps its place on the table");
+        assert_eq!(array(&oxide_project::gltf::parse_document(&parts[1].1).unwrap()["nodes"]).len(), 3);
     }
 
     #[test]

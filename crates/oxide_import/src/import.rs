@@ -102,6 +102,8 @@ pub struct ImportReport {
     /// Errors of the Tarsia scripts (`path:line: [code] message`), also among the
     /// warnings. The import goes on without them; packaging stops on them.
     pub script_errors: Vec<String>,
+    /// Models whose collision was made in this import.
+    pub collisions_processed: usize,
     /// glTF files converted to virtualized geometry (Facet) and taken from the cache.
     pub facet_processed: usize,
     pub facet_cached: usize,
@@ -150,7 +152,10 @@ pub fn import(
             glbs.push(record);
             continue;
         }
-        let doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+        let mut doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+        if record.gltf.as_ref().is_some_and(|settings| settings.materials == Some(false)) {
+            drop_materials(&mut doc);
+        }
         for (image, role) in gltf::image_roles(&doc) {
             let Some(uri) = doc["images"][image]["uri"].as_str() else { continue };
             let target = gltf::resolve_uri(&record.path, uri);
@@ -252,6 +257,7 @@ pub fn import(
 
     // 3. Rewritten glTF files and their buffers.
     let mut virtualized: Vec<(&AssetRecord, Value, FacetBuffer)> = Vec::new();
+    let mut models: Vec<(&AssetRecord, ConvertedModel)> = Vec::new();
     for (record, mut doc) in documents {
         // Displacement from Blender: a material graph per material that has it,
         // before the images point to their KTX2.
@@ -281,6 +287,9 @@ pub fn import(
             }
         };
         report.gltf_processed += 1;
+        if let Some(entry) = manifest.entries.get(&record.path) {
+            models.push((record, ConvertedModel { file: imported.join(&entry.blob), buffer: Some(bin_blob.clone()) }));
+        }
 
         if settings.virtual_geometry == Some(true) {
             // The converted glTF has one buffer, the one written next to it.
@@ -310,10 +319,25 @@ pub fn import(
                         Err(error) => report.warnings.push(format!("{}: Facet: {error:#}; the model stays a normal mesh", record.path)),
                     }
                 }
+                models.push((record, ConvertedModel { file: imported.join(&entry.blob), buffer: None }));
                 manifest.entries.insert(record.path.clone(), entry);
                 report.gltf_processed += 1;
             }
             Err(error) => report.warnings.push(format!("{}: {error:#}", record.path)),
+        }
+    }
+
+    // 3a. Collision: a small file next to each model that has some.
+    let collisions: Vec<(&AssetRecord, anyhow::Result<Option<(ManifestEntry, bool)>>)> =
+        models.par_iter().map(|(record, model)| (*record, import_collision(&imported, record, model, options.force))).collect();
+    for (record, result) in collisions {
+        match result {
+            Ok(Some((entry, made))) => {
+                manifest.entries.insert(oxide_project::collision::collision_path(&record.path), entry);
+                report.collisions_processed += made as usize;
+            }
+            Ok(None) => {}
+            Err(error) => report.warnings.push(format!("{}: collision: {error:#}; the model collides with nothing", record.path)),
         }
     }
 
@@ -533,6 +557,20 @@ fn import_facet(
             parts.push(dep.hash.clone());
         }
     }
+    // Only for the models it concerns, so the others keep their place in the cache.
+    let geometry = record.gltf.as_ref().map(|settings| settings.geometry_key()).unwrap_or_default();
+    if !geometry.is_empty() {
+        parts.push(geometry);
+    }
+    if crate::collision::has_shapes(doc) {
+        parts.push("collision nodes taken out".into());
+    }
+    if doc.pointer("/asset/extras/oxide_lower_levels").is_some() {
+        parts.push("first level only".into());
+    }
+    if doc["meshes"].as_array().into_iter().flatten().flat_map(|mesh| mesh["primitives"].as_array().into_iter().flatten()).any(|p| p.get("targets").is_some()) {
+        parts.push("without morph targets".into());
+    }
     let key = cache_key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
     let imported = project.imported_dir();
     let (meta_blob, pages_blob) = (format!("{key}.facet"), format!("{key}.facet_pages"));
@@ -587,22 +625,23 @@ fn convert_gltf(
 ) -> anyhow::Result<(Value, std::path::PathBuf)> {
     let source = serde_json::to_vec(&doc)?;
     let settings = record.gltf.clone().unwrap_or_default();
-    let mut parts = vec!["gltf".to_owned(), crate::axes::GLTF_PIPELINE_VERSION.to_string(), record.path.clone(), blake3::hash(&source).to_hex().to_string(), settings.pivot_key()];
+    let mut parts = vec!["gltf".to_owned(), crate::axes::GLTF_PIPELINE_VERSION.to_string(), record.path.clone(), blake3::hash(&source).to_hex().to_string(), settings.convert_key()];
     let buffers = record.dependencies.iter().filter_map(|guid| db.get(*guid)).filter(|dep| dep.kind == AssetKind::Buffer);
     parts.extend(buffers.map(|buffer| buffer.hash.clone()));
     let key = cache_key(&parts.iter().map(String::as_str).collect::<Vec<_>>());
     let (blob, bin_blob) = (format!("{key}.gltf"), format!("{key}.bin"));
     let (out, bin_out) = (imported.join(&blob), imported.join(&bin_blob));
     if force || !out.is_file() || !bin_out.is_file() {
-        let bin = crate::axes::convert(&mut doc, None, &|uri| {
+        let frame = crate::axes::Frame::of(&doc, &settings);
+        let bin = crate::axes::convert(&mut doc, None, frame, &|uri| {
             let path = gltf::resolve_uri(&record.path, uri);
             let bytes = std::fs::read(content.join(&path)).with_context(|| format!("buffer {path}"))?;
             Ok(bytes)
         })?;
+        let bin = apply_settings(&mut doc, bin, &settings)?;
         if !bin.is_empty() {
             doc["buffers"][0]["uri"] = Value::String(buffer_uri(bin_path));
         }
-        crate::objects::apply_pivot(&mut doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
         report.source_bytes += bin.len() as u64;
         // The buffer first: who finds the document finds the buffer too.
         write_atomic(&bin_out, &bin)?;
@@ -618,6 +657,105 @@ fn convert_gltf(
         manifest.entries.insert(path, ManifestEntry { source: record.guid, blob, size });
     }
     Ok((doc, bin_out))
+}
+
+/// Keeps the names of the materials and nothing else: every slot is there, for
+/// the materials of the project to fill.
+fn drop_materials(doc: &mut Value) {
+    for material in doc.get_mut("materials").and_then(Value::as_array_mut).into_iter().flatten() {
+        *material = match material.get("name") {
+            Some(name) => serde_json::json!({ "name": name }),
+            None => serde_json::json!({}),
+        };
+    }
+    if let Some(doc) = doc.as_object_mut() {
+        for list in ["textures", "images", "samplers"] {
+            doc.remove(list);
+        }
+    }
+}
+
+/// What the import settings do to a model already in the axes of the engine:
+/// `bin` is its only buffer, and so is the answer.
+fn apply_settings(doc: &mut Value, bin: Vec<u8>, settings: &oxide_project::GltfSettings) -> anyhow::Result<Vec<u8>> {
+    use oxide_project::VectorSource;
+    if settings.animations == Some(false)
+        && let Some(doc) = doc.as_object_mut()
+    {
+        doc.remove("animations");
+    }
+    crate::collision::extract(doc, &bin).context("the collision shapes of the file")?;
+    let first_only = settings.virtual_geometry == Some(true);
+    let levels = crate::lods::apply(doc, settings.scale.filter(|scale| *scale > 0.0).unwrap_or(1.0), first_only);
+    if first_only && levels > 0 {
+        if !doc["asset"]["extras"].is_object() {
+            doc["asset"]["extras"] = serde_json::json!({});
+        }
+        doc["asset"]["extras"]["oxide_lower_levels"] = Value::from("dropped");
+    }
+    if settings.tangents == Some(VectorSource::Compute) {
+        crate::normals::drop_tangents(doc);
+    }
+    let bin = if settings.normals == Some(VectorSource::Compute) {
+        let mut document = crate::axes::Document::open(doc, &bin);
+        crate::normals::compute(&mut document, settings.smoothing_angle.unwrap_or(oxide_project::registry::DEFAULT_SMOOTHING_ANGLE)).context("computing the normals")?;
+        document.pack()?
+    } else {
+        crate::axes::prune(doc, &bin)?
+    };
+    let moved = crate::objects::apply_pivot(doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
+    crate::collision::shift(doc, moved);
+    Ok(bin)
+}
+
+/// A model already converted, on disk.
+struct ConvertedModel {
+    file: std::path::PathBuf,
+    /// The buffer next to a `.gltf`; a GLB has it inside.
+    buffer: Option<std::path::PathBuf>,
+}
+
+impl ConvertedModel {
+    fn read(&self) -> anyhow::Result<(Value, Vec<u8>)> {
+        let bytes = std::fs::read(&self.file)?;
+        let doc = gltf::parse_document(&bytes)?;
+        let bin = match &self.buffer {
+            Some(buffer) => std::fs::read(buffer)?,
+            None => crate::axes::glb_bin(&bytes).unwrap_or_default().to_vec(),
+        };
+        Ok((doc, bin))
+    }
+}
+
+/// The collision file of a model, and whether it was made now; nothing for a
+/// model that has no collision.
+fn import_collision(imported: &Path, record: &AssetRecord, model: &ConvertedModel, force: bool) -> anyhow::Result<Option<(ManifestEntry, bool)>> {
+    use oxide_project::collision::{COLLISION_EXTENSION, CollisionAsset};
+    let settings = record.gltf.as_ref().and_then(|settings| settings.collision.clone()).unwrap_or_default();
+    let key = cache_key(&[
+        "collision",
+        &crate::collision::COLLISION_PIPELINE_VERSION.to_string(),
+        &model.file.file_name().unwrap_or_default().to_string_lossy(),
+        &serde_json::to_string(&settings)?,
+    ]);
+    let blob = format!("{key}.{COLLISION_EXTENSION}");
+    let out = imported.join(&blob);
+    let cached = std::fs::read(&out).ok().filter(|_| !force).and_then(|bytes| CollisionAsset::from_bytes(&bytes).ok());
+    let made = cached.is_none();
+    let asset = match cached {
+        Some(asset) => asset,
+        None => {
+            let (mut doc, bin) = model.read()?;
+            let asset = crate::collision::build(&mut doc, &bin, &settings)?;
+            write_atomic(&out, &asset.to_bytes())?;
+            asset
+        }
+    };
+    if asset.shapes.is_empty() {
+        return Ok(None);
+    }
+    let size = std::fs::metadata(&out)?.len();
+    Ok(Some((ManifestEntry { source: record.guid, blob, size }, made)))
 }
 
 /// Changes with what [`compress_embedded`] writes: invalidates the processed GLBs.
@@ -639,7 +777,7 @@ fn convert_glb(
         &EMBEDDED_TEXTURES_VERSION.to_string(),
         &format!("{max_size:?} {:?}", options.quality),
         &record.hash,
-        &settings.pivot_key(),
+        &settings.convert_key(),
     ]);
     let blob = format!("{key}.glb");
     let out = imported.join(&blob);
@@ -647,6 +785,9 @@ fn convert_glb(
     if options.force || !out.is_file() {
         let bytes = std::fs::read(content.join(&record.path))?;
         let mut doc = gltf::parse_document(&bytes)?;
+        if settings.materials == Some(false) {
+            drop_materials(&mut doc);
+        }
         let bin = match crate::axes::glb_bin(&bytes) {
             Some(bin) => {
                 let (bin, failed) = compress_embedded(&mut doc, bin, max_size, options.quality);
@@ -655,8 +796,9 @@ fn convert_glb(
             }
             None => None,
         };
-        let bin = crate::axes::convert(&mut doc, bin.as_deref(), &|uri| bail!("a GLB with the external buffer {uri}"))?;
-        crate::objects::apply_pivot(&mut doc, settings.pivot.unwrap_or_default(), settings.pivot_offset.unwrap_or_default())?;
+        let frame = crate::axes::Frame::of(&doc, &settings);
+        let bin = crate::axes::convert(&mut doc, bin.as_deref(), frame, &|uri| bail!("a GLB with the external buffer {uri}"))?;
+        let bin = apply_settings(&mut doc, bin, &settings)?;
         write_atomic(&out, &crate::axes::write_glb(&doc, &bin)?)?;
     }
     let size = std::fs::metadata(&out)?.len();
@@ -1040,7 +1182,7 @@ mod tests {
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert_eq!(doc["images"][1]["mimeType"], "image/png");
         assert_eq!(doc["images"][0]["mimeType"], "image/ktx2");
-        let bin = crate::axes::convert(&mut doc, Some(&bin), &|uri| bail!("{uri}")).unwrap();
+        let bin = crate::axes::convert(&mut doc, Some(&bin), Default::default(), &|uri| bail!("{uri}")).unwrap();
         let view = &doc["bufferViews"][doc["images"][0]["bufferView"].as_u64().unwrap() as usize];
         let ktx2 = &bin[view["byteOffset"].as_u64().unwrap() as usize..][..view["byteLength"].as_u64().unwrap() as usize];
         assert_eq!(&ktx2[1..7], b"KTX 20");
@@ -1112,5 +1254,85 @@ mod tests {
         assert_eq!(&ktx2[..12], b"\xABKTX 20\xBB\r\n\x1A\n");
         // vkFormat right after the identifier: BC5 UNORM.
         assert_eq!(u32::from_le_bytes(ktx2[12..16].try_into().unwrap()), 141);
+    }
+    #[test]
+    fn the_settings_of_a_model_reach_its_files_and_stay_after_a_reimport() {
+        use super::*;
+        use oxide_project::collision::{CollisionAsset, CollisionGeometry, collision_path};
+        use oxide_project::{AssetRegistry, CollisionMode, GltfSettings};
+        let root = std::env::temp_dir().join(format!("oxide-import-model-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        let project = Project::create(&root, "Models").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(&content).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/face.fbx");
+        std::fs::write(content.join("face.glb"), crate::fbx::to_glb(&source).unwrap().glb).unwrap();
+
+        let options = ImportOptions { quality: Quality::UltraFast, force: false };
+        let run = || {
+            let (db, _) = AssetDatabase::scan(&project).unwrap();
+            let report = import(&project, &db, &options).unwrap();
+            let manifest = Manifest::read(&project.imported_dir().join(oxide_project::manifest::MANIFEST_FILE)).unwrap();
+            (report, manifest)
+        };
+        let blob = |manifest: &Manifest, path: &str| std::fs::read(project.imported_dir().join(&manifest.entries[path].blob)).unwrap();
+        let size = |glb: &[u8]| {
+            let gltf = ::gltf::Gltf::from_slice(glb).unwrap();
+            let head = gltf.nodes().find(|node| node.name() == Some("Head_LOD0")).unwrap();
+            let bounds = head.mesh().unwrap().primitives().next().unwrap().bounding_box();
+            (bounds.max[2] - bounds.min[2]) * head.transform().decomposed().2[2]
+        };
+
+        // New to the project: the hull drawn in the file is its collision, and
+        // is not among the things to draw.
+        let (first, manifest) = run();
+        assert_eq!(first.collisions_processed, 1);
+        let shapes = CollisionAsset::from_bytes(&blob(&manifest, &collision_path("face.glb"))).unwrap().shapes;
+        assert_eq!(shapes.len(), 1);
+        assert_eq!(shapes[0].name, "UCX_Head_01");
+        assert!(matches!(&shapes[0].geometry, CollisionGeometry::Hull { points } if points.len() == 8), "{shapes:?}");
+        let glb = blob(&manifest, "face.glb");
+        let gltf = ::gltf::Gltf::from_slice(&glb).unwrap();
+        assert!(gltf.nodes().all(|node| !node.name().unwrap_or_default().starts_with("UCX")), "the hull is not drawn");
+        assert!(gltf.nodes().find(|node| node.name() == Some("Head_LOD1")).unwrap().extras().is_some(), "the far level says so");
+        assert_eq!(gltf.animations().count(), 1);
+        let before = size(&glb);
+
+        // Another collision: the model itself does not change.
+        AssetRegistry::update(&content, "face.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).collision.get_or_insert_default().mode = Some(CollisionMode::Sphere);
+        })
+        .unwrap();
+        let (_, after) = run();
+        assert_eq!(after.entries["face.glb"].blob, manifest.entries["face.glb"].blob);
+        let shapes = CollisionAsset::from_bytes(&blob(&after, &collision_path("face.glb"))).unwrap().shapes;
+        assert!(matches!(shapes[0].geometry, CollisionGeometry::Sphere { .. }));
+
+        // Twice the size, without animations; the file changes and the settings stay.
+        AssetRegistry::update(&content, "face.glb", |meta| {
+            let gltf = meta.gltf.get_or_insert_with(GltfSettings::default);
+            (gltf.scale, gltf.animations) = (Some(2.0), Some(false));
+        })
+        .unwrap();
+        let mut glb = crate::fbx::to_glb(&source).unwrap().glb;
+        let at = glb.windows(18).position(|bytes| bytes == b"OxideEngine FBX im").unwrap();
+        glb[at] = b'o';
+        std::fs::write(content.join("face.glb"), glb).unwrap();
+        let (_, after) = run();
+        let glb = blob(&after, "face.glb");
+        assert!((size(&glb) - 2.0 * before).abs() < 1e-3, "{} {before}", size(&glb));
+        assert_eq!(::gltf::Gltf::from_slice(&glb).unwrap().animations().count(), 0);
+        let shapes = CollisionAsset::from_bytes(&blob(&after, &collision_path("face.glb"))).unwrap().shapes;
+        assert!(matches!(shapes[0].geometry, CollisionGeometry::Sphere { radius } if (0.9..=2.6).contains(&radius)), "{shapes:?}");
+
+        // No collision: no file.
+        AssetRegistry::update(&content, "face.glb", |meta| {
+            meta.gltf.get_or_insert_with(GltfSettings::default).collision.get_or_insert_default().mode = Some(CollisionMode::None);
+        })
+        .unwrap();
+        let (_, after) = run();
+        assert!(!after.entries.contains_key(&collision_path("face.glb")));
+        std::fs::remove_dir_all(&root).ok();
     }
 }

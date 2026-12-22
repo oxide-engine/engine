@@ -17,6 +17,7 @@
 //!   Build/              packaging output
 //! ```
 
+pub mod collision;
 pub mod cvars;
 #[cfg(feature = "index")]
 pub mod db;
@@ -30,10 +31,11 @@ pub mod registry;
 
 #[cfg(feature = "index")]
 pub use db::{AssetDatabase, AssetRecord, ScanReport, SearchHit};
+pub use collision::{CollisionMode, CollisionSettings};
 pub use guid::AssetGuid;
 pub use kind::{AssetKind, companions};
 pub use manifest::{Manifest, ManifestEntry};
-pub use registry::{AssetMeta, AssetRegistry, GltfSettings, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings};
+pub use registry::{AssetMeta, AssetRegistry, GltfSettings, ModelAxes, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings, VectorSource};
 pub use project::{BuildConfiguration, Project, ProjectConfig};
 
 /// Path of an asset relative to the `Content` folder, always with `/`.

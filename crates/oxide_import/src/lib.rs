@@ -6,11 +6,14 @@
 
 pub mod assembly;
 pub mod axes;
+pub mod collision;
 pub mod displacement;
 pub mod facet;
 pub mod fbx;
 pub mod import;
 pub mod lights;
+pub mod lods;
+mod normals;
 pub mod objects;
 pub mod package;
 mod sound;
