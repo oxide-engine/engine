@@ -192,15 +192,16 @@ impl Profiler {
 fn finish_frame(world: &mut World) {
     let now = Instant::now();
     #[cfg(feature = "render")]
-    let (render, gpu_ms, gpu_last) = {
+    let (render, gpu_ms, gpu_last, views, command_buffers) = {
         let render = world.get_resource::<oxide_render::profiler::RenderProfileShared>().map(|shared| shared.read());
         let gpu = world.get_resource::<oxide_render::profiler::GpuTimings>();
-        let gpu_ms = gpu.and_then(|g| g.last_total_ms).unwrap_or(0.0) as f32;
+        let gpu_ms = gpu.and_then(|g| g.last_frame_ms.or(g.last_total_ms)).unwrap_or(0.0) as f32;
+        let (views, command_buffers) = gpu.map_or((0, 0), |g| (g.views, g.command_buffers));
         let gpu_last = gpu.map(|g| g.last.clone()).unwrap_or_default();
-        (render.map(|r| r.phases.to_vec()).unwrap_or_default(), gpu_ms, gpu_last)
+        (render.map(|r| r.phases.to_vec()).unwrap_or_default(), gpu_ms, gpu_last, views, command_buffers)
     };
     #[cfg(not(feature = "render"))]
-    let (render, gpu_ms, gpu_last): (Vec<f32>, f32, Vec<oxide_protocol::profiler::PassTiming>) = (Vec::new(), 0.0, Vec::new());
+    let (render, gpu_ms, gpu_last, views, command_buffers): (Vec<f32>, f32, Vec<oxide_protocol::profiler::PassTiming>, u32, u32) = (Vec::new(), 0.0, Vec::new(), 0, 0);
 
     let mut profiler = world.resource_mut::<Profiler>();
     let marks = std::mem::take(&mut profiler.marks);
@@ -232,6 +233,8 @@ fn finish_frame(world: &mut World) {
         game_ms: main.iter().sum(),
         render_ms: render.iter().sum(),
         gpu_ms,
+        views,
+        command_buffers,
     };
     if profiler.capture.requested > 0 && !profiler.capture.done() {
         let cpu: Vec<f32> = main.iter().chain(&render).copied().collect();
@@ -290,6 +293,9 @@ fn snapshot_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         if let Some(gpu) = world.get_resource::<oxide_render::profiler::GpuTimings>() {
             snapshot.gpu = gpu.passes.clone();
             snapshot.gpu_total_ms = gpu.total_ms;
+            snapshot.gpu_frame_ms = gpu.frame_ms;
+            snapshot.counts.views = gpu.views;
+            snapshot.counts.command_buffers = gpu.command_buffers;
         }
         if let Some(shared) = world.get_resource::<oxide_render::profiler::RenderProfileShared>() {
             let render = shared.read();
@@ -515,7 +521,7 @@ fn overlay_text(world: &World, mode: OverlayMode) -> String {
         OverlayMode::Gpu => {
             #[cfg(feature = "render")]
             {
-                out.push_str(&format!("GPU {:.2} ms   Frame {frame_ms:.2} ms\n", gpu.total_ms.unwrap_or(0.0)));
+                out.push_str(&format!("GPU {:.2} ms   Frame {frame_ms:.2} ms\n", gpu.frame_ms.or(gpu.total_ms).unwrap_or(0.0)));
                 for pass in gpu.passes.iter().filter(|p| !p.name.contains('/')).take(14) {
                     match pass.gpu_ms {
                         Some(ms) => out.push_str(&format!("{ms:6.2}  {}\n", pass.name)),

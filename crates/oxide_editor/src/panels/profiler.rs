@@ -425,7 +425,7 @@ impl ProfilerPanel {
             .child(div().text_sm().child(trf("Frame {ms}", &[("ms", &ms(frame_ms))])))
             .child(div().text_sm().text_color(rgb(0x4fc3f7)).child(trf("Game {ms}", &[("ms", &ms(game))])))
             .child(div().text_sm().child(trf("Render {ms}", &[("ms", &ms(render))])))
-            .child(div().text_sm().text_color(rgb(0xff9f43)).child(match s.gpu_total_ms {
+            .child(div().text_sm().text_color(rgb(0xff9f43)).child(match s.gpu_frame_ms.or(s.gpu_total_ms) {
                 Some(gpu) => trf("GPU {ms}", &[("ms", &ms(gpu))]),
                 None => tr("GPU n/a").to_string(),
             }));
@@ -555,6 +555,8 @@ impl ProfilerPanel {
             (tr("Particle effects"), c.particle_effects.to_string()),
         ];
         kv.push((tr("Game cameras"), c.cameras.to_string()));
+        kv.push((tr("Views drawn"), c.views.to_string()));
+        kv.push((tr("Command buffers"), c.command_buffers.to_string()));
         // The Facet rows carry its mark, ice blue when Facet draws something.
         let facet = [tr("Facet meshes"), tr("Facet clusters drawn")];
         let facet_color = if c.facet_meshes > 0 { ui::FACET_ICE } else { 0x8c8c8c };

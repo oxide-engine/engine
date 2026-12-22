@@ -121,6 +121,10 @@ pub struct Counts {
     /// Particle emitters.
     pub particle_effects: u64,
     pub cameras: u64,
+    /// Views drawn in the last frame, those of the captures of Patina included.
+    pub views: u32,
+    /// Command buffers handed to the GPU in the last frame.
+    pub command_buffers: u32,
 }
 
 /// The times of the system groups and of the passes, with memory and counts.
@@ -140,6 +144,9 @@ pub struct ProfilerSnapshot {
     pub gpu: Vec<PassTiming>,
     /// Sum of the top-level GPU passes, ms.
     pub gpu_total_ms: Option<f64>,
+    /// The whole frame on the GPU, from its first command to its last, ms:
+    /// more than the sum of the passes.
+    pub gpu_frame_ms: Option<f64>,
     /// The GPU supports timestamp queries: without them, `gpu_ms` stays empty.
     pub gpu_timestamps: bool,
     pub memory: MemoryStats,
@@ -159,8 +166,10 @@ pub struct FrameSample {
     pub game_ms: f32,
     /// CPU of the render world, ms.
     pub render_ms: f32,
-    /// GPU (sum of the passes), ms; 0 if not measured.
+    /// GPU (the whole frame), ms; 0 if not measured.
     pub gpu_ms: f32,
+    pub views: u32,
+    pub command_buffers: u32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
@@ -207,17 +216,17 @@ impl CaptureState {
 
     /// The capture as CSV: one row per frame, one column per time (ms).
     pub fn to_csv(&self) -> String {
-        let mut out = String::from("frame,frame_ms,game_cpu_ms,render_cpu_ms,gpu_ms");
+        let mut out = String::from("frame,frame_ms,game_cpu_ms,render_cpu_ms,gpu_ms,views,command_buffers");
         for name in &self.cpu_columns {
-            out.push_str(&format!(",cpu:{}", csv_field(name)));
+            out.push_str(&format!(",{}", csv_field(&format!("cpu:{name}"))));
         }
         for name in &self.gpu_columns {
-            out.push_str(&format!(",gpu:{}", csv_field(name)));
+            out.push_str(&format!(",{}", csv_field(&format!("gpu:{name}"))));
         }
         out.push('\n');
         for frame in &self.frames {
             let s = frame.sample;
-            out.push_str(&format!("{},{:.4},{:.4},{:.4},{:.4}", s.frame, s.frame_ms, s.game_ms, s.render_ms, s.gpu_ms));
+            out.push_str(&format!("{},{:.4},{:.4},{:.4},{:.4},{},{}", s.frame, s.frame_ms, s.game_ms, s.render_ms, s.gpu_ms, s.views, s.command_buffers));
             for value in frame.cpu.iter().chain(&frame.gpu) {
                 if value.is_finite() {
                     out.push_str(&format!(",{value:.4}"));
@@ -303,7 +312,7 @@ mod tests {
             gpu_columns: vec!["facet".into(), "a,b".into()],
             frames: vec![
                 CapturedFrame {
-                    sample: FrameSample { frame: 7, frame_ms: 16.5, game_ms: 2.0, render_ms: 3.0, gpu_ms: 8.0 },
+                    sample: FrameSample { frame: 7, frame_ms: 16.5, game_ms: 2.0, render_ms: 3.0, gpu_ms: 8.0, views: 2, command_buffers: 90 },
                     cpu: vec![1.5],
                     gpu: vec![4.0, f32::NAN],
                 },
@@ -313,8 +322,8 @@ mod tests {
         assert!(state.done());
         let csv = state.to_csv();
         let lines: Vec<&str> = csv.lines().collect();
-        assert_eq!(lines[0], "frame,frame_ms,game_cpu_ms,render_cpu_ms,gpu_ms,cpu:Update,gpu:facet,gpu:\"a,b\"");
-        assert_eq!(lines[1], "7,16.5000,2.0000,3.0000,8.0000,1.5000,4.0000,");
+        assert_eq!(lines[0], "frame,frame_ms,game_cpu_ms,render_cpu_ms,gpu_ms,views,command_buffers,cpu:Update,gpu:facet,\"gpu:a,b\"");
+        assert_eq!(lines[1], "7,16.5000,2.0000,3.0000,8.0000,2,90,1.5000,4.0000,");
         assert_eq!(lines.len(), 3);
     }
 
