@@ -1,6 +1,7 @@
 //! Vegetation in the scene.
 //!
-//! Plants sit in blocks ([`CELL`] metres per side): around the camera the
+//! Plants sit in blocks (one or more cells of [`CELL`] metres per side, see
+//! `block_cells`): around the camera the
 //! missing ones are prepared, the nearest first and a few per frame; those
 //! left behind are removed. Every piece of a plant's mesh is a group of
 //! Facet instances, so tens of thousands of plants cost few entities.
@@ -11,7 +12,7 @@
 //! material, which Facet does not draw, become normal meshes.
 
 use crate::core::data::PaintedPlant;
-use crate::core::foliage::{CELL, cell_of, grow, grow_distance, transform};
+use crate::core::foliage::{CELL, block_cells, cell_of, grow, grow_distance, transform};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::ecs::entity::EntityHashMap;
@@ -100,7 +101,18 @@ pub(crate) struct PrototypeRoot;
 struct CellKey {
     terrain: Entity,
     kind: usize,
-    cell: IVec2,
+    /// In blocks, not in cells.
+    block: IVec2,
+    /// Cells per side of the block.
+    size: i32,
+}
+
+impl CellKey {
+    /// The cells of the block.
+    fn cells(self) -> impl Iterator<Item = IVec2> {
+        let first = self.block * self.size;
+        (0..self.size * self.size).map(move |i| first + IVec2::new(i % self.size, i / self.size))
+    }
 }
 
 #[derive(Default)]
@@ -459,7 +471,7 @@ fn update_cells(
             let old = painted.insert(entity, new).unwrap_or_default();
             let new = &painted[&entity];
             for (key, cell) in cells.iter_mut().filter(|(key, _)| key.terrain == entity) {
-                cell.stale |= fresh || current.def || old.at(key.kind, key.cell) != new.at(key.kind, key.cell);
+                cell.stale |= fresh || current.def || key.cells().any(|at| old.at(key.kind, at) != new.at(key.kind, at));
             }
         }
         if at.is_changed() {
@@ -470,7 +482,8 @@ fn update_cells(
             let min = cell_of(state.scale().to_local(rect.min.as_vec2() - 1.0));
             let max = cell_of(state.scale().to_local(rect.max.as_vec2() + 1.0));
             for (key, cell) in cells.iter_mut() {
-                cell.stale |= key.terrain == entity && key.cell.cmpge(min).all() && key.cell.cmple(max).all();
+                let first = key.block * key.size;
+                cell.stale |= key.terrain == entity && (first + key.size - 1).cmpge(min).all() && first.cmple(max).all();
             }
         }
     }
@@ -485,9 +498,10 @@ fn update_cells(
         }
         let eye = at.affine().inverse().transform_point3(camera);
         let eye = ground(eye);
-        let distance = |cell: IVec2| {
-            let min = cell.as_vec2() * CELL;
-            eye.distance(eye.clamp(min, min + CELL))
+        let distance = |block: IVec2, size: i32| {
+            let side = CELL * size as f32;
+            let min = block.as_vec2() * side;
+            eye.distance(eye.clamp(min, min + side))
         };
         let half = Vec2::from(state.def().extent()) * 0.5;
         for (kind, def) in state.def().foliage.iter().enumerate() {
@@ -502,23 +516,26 @@ fn update_cells(
             {
                 continue;
             }
+            let size = block_cells(def);
+            let block_of = |cell: IVec2| cell.div_euclid(IVec2::splat(size));
             for &cell in own.bins[kind].keys() {
-                let d = distance(cell);
+                let block = block_of(cell);
+                let d = distance(block, size);
                 if def.draw_distance <= 0.0 || d < def.draw_distance {
-                    wanted.insert(CellKey { terrain: entity, kind, cell }, d);
+                    wanted.insert(CellKey { terrain: entity, kind, block, size }, d);
                 }
             }
             if def.layer.is_empty() {
                 continue;
             }
             let reach = grow_distance(def);
-            let (min, max) = (cell_of((eye - reach).max(-half)), cell_of((eye + reach).min(half)));
+            let (min, max) = (block_of(cell_of((eye - reach).max(-half))), block_of(cell_of((eye + reach).min(half))));
             for y in min.y..=max.y {
                 for x in min.x..=max.x {
-                    let cell = IVec2::new(x, y);
-                    let d = distance(cell);
+                    let block = IVec2::new(x, y);
+                    let d = distance(block, size);
                     if d < reach {
-                        wanted.insert(CellKey { terrain: entity, kind, cell }, d);
+                        wanted.insert(CellKey { terrain: entity, kind, block, size }, d);
                     }
                 }
             }
@@ -544,8 +561,9 @@ fn update_cells(
     missing.retain(|(key, _)| {
         let Some(state) = state_of(key.terrain).filter(|_| budget > 0.0) else { return false };
         let kind = &state.def().foliage[key.kind];
-        let grown = if kind.layer.is_empty() { 0.0 } else { CELL * CELL / 100.0 * kind.density };
-        budget -= painted[&key.terrain].at(key.kind, key.cell).len() as f32 + grown + 50.0;
+        let grown = if kind.layer.is_empty() { 0.0 } else { (CELL * key.size as f32).powi(2) / 100.0 * kind.density };
+        let painted = &painted[&key.terrain];
+        budget -= key.cells().map(|cell| painted.at(key.kind, cell).len()).sum::<usize>() as f32 + grown + 50.0;
         true
     });
     let painted = &*painted;
@@ -556,11 +574,15 @@ fn update_cells(
             scope.spawn(async move {
                 let (def, data, scale) = (state.def(), &**state.data(), state.scale());
                 let kind = &def.foliage[key.kind];
-                let grown = if kind.layer.is_empty() { Vec::new() } else { grow(data, scale, def, key.kind, key.cell) };
-                let grown = grown.iter().map(|p| (p, grow_distance(kind)));
-                let plants = painted[&key.terrain].at(key.kind, key.cell).iter().map(|p| (p, kind.draw_distance)).chain(grown);
-                let plants = plants.filter_map(|(p, reach)| transform(data, scale, kind, p, reach));
-                (key, plants.map(|(local, distance)| (world * local, distance)).collect())
+                let mut plants = Vec::new();
+                for cell in key.cells() {
+                    let grown = if kind.layer.is_empty() { Vec::new() } else { grow(data, scale, def, key.kind, cell) };
+                    let grown = grown.iter().map(|p| (p, grow_distance(kind)));
+                    let here = painted[&key.terrain].at(key.kind, cell).iter().map(|p| (p, kind.draw_distance)).chain(grown);
+                    let here = here.filter_map(|(p, reach)| transform(data, scale, kind, p, reach));
+                    plants.extend(here.map(|(local, distance)| (world * local, distance)));
+                }
+                (key, plants)
             });
         }
     });

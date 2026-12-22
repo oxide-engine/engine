@@ -204,6 +204,11 @@ pub struct TerrainLayer {
     pub triplanar: bool,
     /// Multi-scale rotated sampling and world-space macro breakup to hide distant tiling.
     pub anti_tiling: bool,
+    /// Linear colour of the layer from afar: the crowns of a wood whose trees are
+    /// too far to be drawn.
+    pub canopy_color: [f32; 3],
+    /// Metres from the camera where that colour has taken over (0: never).
+    pub canopy_distance: f32,
 }
 
 impl Default for TerrainLayer {
@@ -223,6 +228,8 @@ impl Default for TerrainLayer {
             normal_strength: 1.0,
             triplanar: false,
             anti_tiling: true,
+            canopy_color: [0.03, 0.05, 0.018],
+            canopy_distance: 0.0,
         }
     }
 }

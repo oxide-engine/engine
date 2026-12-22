@@ -55,6 +55,7 @@ pub struct LayerUniform {
     color: Vec4,
     params: Vec4,
     textures: UVec4,
+    canopy: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -734,7 +735,7 @@ CASES
     }
     let base = saturate(s.base_color);
     let height = saturate(0.55 * s.ambient_occlusion + 0.45 * saturate(dot(base, vec3<f32>(0.299, 0.587, 0.114)) * 1.35));
-    return Surface(base, s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive, height);
+    return Surface(base, s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive, height, 0.5);
 }
 "#;
 
@@ -780,6 +781,7 @@ fn shader(
             color: Vec3::from(layer.color).extend(layer.roughness),
             params: Vec4::new(1.0 / layer.tiling, layer.normal_strength, layer.metallic, flags as f32),
             textures: UVec4::new(at(&layer.albedo), at(&layer.normal), at(&layer.surface), at(&layer.height)),
+            canopy: Vec3::from(layer.canopy_color).extend(layer.canopy_distance.max(0.0)),
         };
     }
     let textures: [Option<Handle<Image>>; MAX_TEXTURES] = textures.try_into().unwrap_or_default();
