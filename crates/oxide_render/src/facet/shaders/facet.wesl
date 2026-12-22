@@ -555,6 +555,18 @@ fn resolve_shadow(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
     return bitcast<f32>(bits);
 }
 
+// A far cascade drawn in an earlier frame (`far_shadows.rs`), into the shadow map.
+@group(0) @binding(36) var far_shadow: texture_depth_2d;
+
+@fragment
+fn copy_far_shadow(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
+    let depth = textureLoad(far_shadow, vec2<u32>(in.position.xy), 0);
+    if depth == 0.0 {
+        discard;
+    }
+    return depth;
+}
+
 // ---------------------------------------------------------------------------
 // Resolve: depth into the view's depth buffer and color (debug views or
 // provisional shading). immediates.a = mode.

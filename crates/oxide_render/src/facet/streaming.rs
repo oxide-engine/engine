@@ -154,7 +154,8 @@ pub(crate) struct Streaming {
 pub(crate) type PageUpload<'a> = (u32, std::borrow::Cow<'a, [u32]>);
 
 impl Streaming {
-    /// Initial state: only the root pages. Also returns where to write them.
+    /// Initial state: only the root pages. The pool holds `pool_slots` pages, or
+    /// all of them when they are fewer.
     pub(crate) fn new(meshes: Vec<(FacetAsset, u32)>, pool_slots: u32, loader: Loader) -> Self {
         let mut residency = Vec::new();
         let mut page_table = Vec::new();
@@ -196,6 +197,8 @@ impl Streaming {
             });
             group_bits_len += groups.div_ceil(32);
         }
+        let streamed = residency.iter().flat_map(|m| &m.resident).filter(|&&resident| !resident).count() as u32;
+        let pool_slots = pool_slots.min(streamed);
         let mut streaming = Self {
             meshes: residency,
             root_words,

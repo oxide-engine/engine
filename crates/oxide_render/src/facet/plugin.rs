@@ -1,6 +1,8 @@
 //! Facet Bevy plugin.
 
+use bevy::light::SimulationLightSystems;
 use bevy::prelude::*;
+use bevy::render::extract_resource::ExtractResourcePlugin;
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::render::settings::WgpuFeatures;
 use bevy::render::view::prepare_view_targets;
@@ -143,6 +145,17 @@ impl Plugin for FacetPlugin {
             .register_type::<FacetDebugView>()
             .init_resource::<FacetDebugView>()
             .init_resource::<PendingReplacements>()
+            .init_resource::<super::far_shadows::FarCascades>()
+            .insert_resource(super::far_shadows::HoldFarCascades(
+                !std::env::args().any(|a| a == "--facet-shadow-every-frame"),
+            ))
+            .add_plugins(ExtractResourcePlugin::<super::far_shadows::FarCascades>::default())
+            .add_systems(
+                PostUpdate,
+                super::far_shadows::hold_far_cascades
+                    .after(SimulationLightSystems::UpdateDirectionalLightCascades)
+                    .before(SimulationLightSystems::UpdateLightFrusta),
+            )
             .add_observer(render::depth_texture_binding)
             .add_systems(Update, (replace_gltf_meshes, follow_visualization, update_labels));
         register_visualizations(app);
@@ -166,10 +179,12 @@ impl Plugin for FacetPlugin {
             .init_resource::<super::bulk::BulkInstances>()
             .init_resource::<super::bulk::ExtractedFacetWind>()
             .init_resource::<render::FacetViewBufferCache>()
+            .init_resource::<render::PixelError>()
+            .init_resource::<super::far_shadows::FarShadowMaps>()
             .init_resource::<render::FacetReadbacks>()
             .init_resource::<render::StreamingFeedback>()
             .insert_resource(render::PoolSize(
-                arg_value("--facet-pool-mib").and_then(|v| v.parse().ok()).unwrap_or(256),
+                arg_value("--facet-pool-mib").and_then(|v| v.parse().ok()).unwrap_or(768),
             ))
             .init_resource::<render::FacetCounters>()
             .init_resource::<render::FacetShadowCounters>()
@@ -178,7 +193,8 @@ impl Plugin for FacetPlugin {
                 raster: match arg_value("--facet-shadow-raster").as_deref() {
                     Some("auto") => 0,
                     Some("sw") => 1,
-                    _ => 2,
+                    Some("hw") => 2,
+                    _ => render::SHADOW_RASTER_BY_CONTENT,
                 },
                 texel_error: arg_value("--facet-shadow-texel-error")
                     .and_then(|v| v.parse().ok())
@@ -204,6 +220,7 @@ impl Plugin for FacetPlugin {
                 (
                     render::extract_assets,
                     render::extract_instances,
+                    render::extract_pixel_error,
                     super::bulk::extract_bulk,
                     super::bulk::extract_wind,
                     material::extract_materials,
