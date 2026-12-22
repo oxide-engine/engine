@@ -8259,6 +8259,7 @@ dependencies = [
  "oxide_render",
  "oxide_tarsia",
  "oxide_wave",
+ "parry3d",
  "rayon",
  "serde",
  "serde_json",

@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn copies_are_placed_in_the_axes_of_the_engine() {
         let (mut doc, bin) = sample();
-        let bin = crate::axes::convert(&mut doc, Some(&bin), &|uri| bail!("{uri}")).unwrap();
+        let bin = crate::axes::convert(&mut doc, Some(&bin), Default::default(), &|uri| bail!("{uri}")).unwrap();
         let mesh = crate::facet::source_mesh(&doc, vec![bin], 0, 0).unwrap();
         assert_eq!((mesh.positions.len(), mesh.indices.len(), mesh.colors.len()), (9, 9, 9));
         let near = |a: [f32; 3], b: Vec3| assert!(Vec3::from_array(a).distance(y_up::point(b)) < 1e-5, "{a:?} is not {b}");

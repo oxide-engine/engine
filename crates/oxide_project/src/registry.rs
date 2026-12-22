@@ -24,7 +24,8 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
-use crate::{AssetGuid, ContentPath};
+use crate::collision::CollisionSettings;
+use crate::{AssetGuid, AssetKind, ContentPath};
 
 /// The registry file, relative to the Content folder. The leading dot keeps
 /// it out of the asset scan.
@@ -51,10 +52,21 @@ impl AssetMeta {
         Self { guid, texture: None, gltf: None, splat: None }
     }
 
+    /// The entry of a file that is new to the project. Models start with
+    /// automatic collision; those already in a registry keep what they have.
+    pub fn new_file(guid: AssetGuid, kind: Option<AssetKind>) -> Self {
+        Self { gltf: (kind == Some(AssetKind::Gltf)).then(GltfSettings::for_new_model), ..Self::new(guid) }
+    }
+
     /// Empty settings are dropped, so a line stays as small as a new one.
     fn normalize(&mut self) {
         if self.texture.as_ref().is_some_and(TextureSettings::is_empty) {
             self.texture = None;
+        }
+        if let Some(gltf) = &mut self.gltf
+            && gltf.collision.as_ref().is_some_and(CollisionSettings::is_empty)
+        {
+            gltf.collision = None;
         }
         if self.gltf.as_ref().is_some_and(GltfSettings::is_empty) {
             self.gltf = None;
@@ -164,7 +176,8 @@ impl AssetRegistry {
     /// import dialog uses it to give a file its settings before the first import.
     pub fn preset(content: &Path, path: &str, change: impl FnOnce(&mut AssetMeta)) -> anyhow::Result<AssetMeta> {
         let mut registry = Self::load(content)?;
-        let meta = registry.assets.entry(path.to_owned()).or_insert_with(|| AssetMeta::new(AssetGuid::new()));
+        let kind = AssetKind::from_path(path);
+        let meta = registry.assets.entry(path.to_owned()).or_insert_with(|| AssetMeta::new_file(AssetGuid::new(), kind));
         change(meta);
         meta.normalize();
         let meta = meta.clone();
@@ -279,9 +292,48 @@ pub struct GltfSettings {
     /// forward, Y right, Z up): what Edit Pivot in the level writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot_offset: Option<[f32; 3]>,
+    /// Size of the model compared with the file (`None`: 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f32>,
+    /// The axis that is up in the file, for files that declare a wrong one
+    /// (`None`: what the file says; glTF is always Y up).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<ModelAxes>,
+    /// Turns the model around the vertical, in steps of 90 degrees (seen from
+    /// above, clockwise), for models whose front is not where it should be.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u32>,
+    /// `false` leaves the animations out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animations: Option<bool>,
+    /// `false` keeps only the names of the materials (the slots), without
+    /// their colours and textures: for models that get materials of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub materials: Option<bool>,
+    /// Where the normals come from (`None`: the file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normals: Option<VectorSource>,
+    /// With computed normals: edges sharper than this many degrees stay hard
+    /// (`None`: 60).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smoothing_angle: Option<f32>,
+    /// Where the tangents of normal maps come from (`None`: the file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangents: Option<VectorSource>,
+    /// What the model collides with (docs/physics.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collision: Option<CollisionSettings>,
 }
 
+/// Edges sharper than this stay hard when the normals are computed.
+pub const DEFAULT_SMOOTHING_ANGLE: f32 = 60.0;
+
 impl GltfSettings {
+    /// The settings of a model that is new to a project: it collides.
+    pub fn for_new_model() -> Self {
+        Self { collision: Some(CollisionSettings::for_new_model()), ..Self::default() }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.merge_point_lights.is_none()
             && self.max_point_lights.is_none()
@@ -292,11 +344,98 @@ impl GltfSettings {
             && self.facet_fallback_triangles.is_none()
             && self.pivot.is_none()
             && self.pivot_offset.is_none()
+            && self.scale.is_none()
+            && self.axes.is_none()
+            && self.turn.is_none()
+            && self.animations.is_none()
+            && self.materials.is_none()
+            && self.normals.is_none()
+            && self.smoothing_angle.is_none()
+            && self.tangents.is_none()
+            && self.collision.as_ref().is_none_or(CollisionSettings::is_empty)
     }
 
-    /// The pivot settings in words, for the cache key of the converted file.
-    pub fn pivot_key(&self) -> String {
-        format!("{:?}{:?}", self.pivot.unwrap_or_default(), self.pivot_offset.unwrap_or_default())
+    /// The settings that change the converted file, for its cache key.
+    /// Collision is not among them: it has a file of its own.
+    pub fn convert_key(&self) -> String {
+        format!(
+            "{:?}{:?} {} {:?} {:?} levels={}",
+            self.pivot.unwrap_or_default(),
+            self.pivot_offset.unwrap_or_default(),
+            self.geometry_key(),
+            self.animations,
+            self.materials,
+            self.virtual_geometry != Some(true),
+        )
+    }
+
+    /// The settings that change the vertices, empty when they stay as they
+    /// are in the file.
+    pub fn geometry_key(&self) -> String {
+        let mut key = String::new();
+        let mut add = |name: &str, value: Option<String>| {
+            if let Some(value) = value {
+                key.push_str(&format!("{name}={value};"));
+            }
+        };
+        add("scale", self.scale.map(|v| v.to_string()));
+        add("axes", self.axes.map(|v| v.key().to_owned()));
+        add("turn", self.turn.map(|v| v.to_string()));
+        add("normals", self.normals.map(|v| v.key().to_owned()));
+        add("smoothing", self.smoothing_angle.map(|v| v.to_string()));
+        add("tangents", self.tangents.map(|v| v.key().to_owned()));
+        key
+    }
+}
+
+/// The axis that is up in the file of a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelAxes {
+    YUp,
+    ZUp,
+}
+
+impl ModelAxes {
+    pub const ALL: [Self; 2] = [Self::YUp, Self::ZUp];
+
+    /// The name in the registry and the control API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::YUp => "y_up",
+            Self::ZUp => "z_up",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|axes| axes.key() == key)
+    }
+}
+
+/// Where the normals or the tangents of a model come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VectorSource {
+    /// Those of the file, computed only where it has none.
+    #[default]
+    File,
+    /// Computed again from the triangles.
+    Compute,
+}
+
+impl VectorSource {
+    pub const ALL: [Self; 2] = [Self::File, Self::Compute];
+
+    /// The name in the registry and the control API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Compute => "compute",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|source| source.key() == key)
     }
 }
 

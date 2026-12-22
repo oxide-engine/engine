@@ -23,7 +23,10 @@ blake3 = "1"
 # FBX files are turned into glTF when they come into a project.
 ufbx = "0.11"
 oxide_render.workspace = true
+# Convex hulls and convex decomposition (V-HACD) for the collision of models:
+# the version that the physics engine of the game (rapier3d) uses. Apache-2.0.
+parry3d = "=0.31.1"
 
 [dev-dependencies]
 # The loader the game uses: the converted files have to pass its checks.
-gltf = { version = "1.4", default-features = false, features = ["KHR_lights_punctual", "extensions", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["KHR_lights_punctual", "KHR_materials_emissive_strength", "extensions", "extras", "names"] }

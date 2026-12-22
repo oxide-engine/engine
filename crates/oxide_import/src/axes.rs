@@ -15,11 +15,12 @@ use std::collections::HashMap;
 
 use anyhow::{Context, bail};
 use oxide_axes::y_up;
-use oxide_axes::glam::{Mat4, Quat, Vec3, Vec4};
+use oxide_axes::glam::{Mat3, Mat4, Quat, Vec3, Vec4};
+use oxide_project::{GltfSettings, ModelAxes};
 use serde_json::{Value, json};
 
 /// Changes with the conversion: invalidates the processed glTF.
-pub const GLTF_PIPELINE_VERSION: u32 = 4;
+pub const GLTF_PIPELINE_VERSION: u32 = 5;
 
 const FLOAT: u64 = 5126;
 const UNSIGNED_INT: u64 = 5125;
@@ -31,8 +32,10 @@ const BYTE: u64 = 5120;
 /// What the numbers of an accessor are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Role {
-    /// Positions, directions, displacements.
+    /// Positions and displacements: they follow the scale of the import.
     Point,
+    /// Normals and other vectors that only turn.
+    Direction,
     /// Tangents with their sign.
     Tangent,
     Rotation,
@@ -40,9 +43,88 @@ enum Role {
     Matrix,
 }
 
+/// What the import settings do to the space of a model, on top of the change
+/// of axes: it goes into the vertices like the axes do, so nothing in the
+/// converted file carries a scale or a turn of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    /// A turn by right angles, in the axes of the engine.
+    turn: Quat,
+    turned: Mat3,
+    scale: f32,
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self { turn: Quat::IDENTITY, turned: Mat3::IDENTITY, scale: 1.0 }
+    }
+}
+
+/// The key in `asset.extras` with the axis that was up in the file a GLB was
+/// made from (the FBX import writes it).
+pub const SOURCE_AXES: &str = "oxide_source_axes";
+
+impl Frame {
+    /// The frame the settings ask for `doc`, before its conversion.
+    pub fn of(doc: &Value, settings: &GltfSettings) -> Self {
+        let scale = settings.scale.filter(|scale| scale.is_finite() && *scale > 0.0).unwrap_or(1.0);
+        // The pieces of an assembly keep the axes of their file.
+        let assembled = array(&doc["meshes"]).iter().flat_map(|mesh| array(&mesh["primitives"])).any(|p| p.pointer(crate::assembly::PARTS).is_some());
+        if assembled {
+            return Self { scale, ..Self::default() };
+        }
+        let declared = doc.pointer(&format!("/asset/extras/{SOURCE_AXES}")).and_then(Value::as_str).and_then(ModelAxes::from_key).unwrap_or(ModelAxes::YUp);
+        // The file has already been turned from the axes it declares: this
+        // undoes that turn, or does the one that was missing.
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let up = match (declared, settings.axes.unwrap_or(declared)) {
+            (ModelAxes::YUp, ModelAxes::ZUp) => Quat::from_rotation_x(-quarter),
+            (ModelAxes::ZUp, ModelAxes::YUp) => Quat::from_rotation_x(quarter),
+            _ => Quat::IDENTITY,
+        };
+        let steps = settings.turn.unwrap_or(0) / 90 % 4;
+        let turn = Quat::from_rotation_z(steps as f32 * quarter) * y_up::rotation(up);
+        if up == Quat::IDENTITY && steps == 0 {
+            return Self { scale, ..Self::default() };
+        }
+        let exact = Mat3::from_quat(turn).to_cols_array().map(f32::round);
+        Self { turn, turned: Mat3::from_cols_array(&exact), scale }
+    }
+
+    fn point(&self, v: Vec3) -> Vec3 {
+        self.direction(v) * self.scale
+    }
+
+    fn direction(&self, v: Vec3) -> Vec3 {
+        self.turned * y_up::point(v)
+    }
+
+    fn size(&self, v: Vec3) -> Vec3 {
+        // A right angle only swaps the axes; a mirror keeps its sign.
+        self.turned.abs() * y_up::size(v)
+    }
+
+    fn rotation(&self, q: Quat) -> Quat {
+        if self.turned == Mat3::IDENTITY { y_up::rotation(q) } else { (self.turn * y_up::rotation(q) * self.turn.inverse()).normalize() }
+    }
+
+    fn matrix(&self, m: Mat4) -> Mat4 {
+        let turned = Mat4::from_mat3(self.turned);
+        let mut out = turned * y_up::matrix(m) * turned.transpose();
+        out.w_axis = (out.w_axis.truncate() * self.scale).extend(out.w_axis.w);
+        out
+    }
+
+    /// The rotation of a camera or a light inside the node it hangs from.
+    fn look(&self) -> Quat {
+        if self.turned == Mat3::IDENTITY { y_up::LOOK } else { (self.turn * y_up::LOOK).normalize() }
+    }
+}
+
 /// A glTF with its data in memory.
-struct Document<'a> {
-    doc: &'a mut Value,
+pub(crate) struct Document<'a> {
+    pub(crate) doc: &'a mut Value,
+    frame: Frame,
     buffers: Vec<Vec<u8>>,
     /// The converted data, after the buffers of the source.
     added: Vec<u8>,
@@ -53,8 +135,8 @@ struct Document<'a> {
 
 /// Converts `doc` and returns its only buffer, which the caller writes and
 /// links (`buffers[0]` has no `uri`). `buffer` reads the external buffers; `bin`
-/// is the binary chunk of a GLB.
-pub fn convert(doc: &mut Value, bin: Option<&[u8]>, buffer: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
+/// is the binary chunk of a GLB. `frame` is what the import settings add.
+pub fn convert(doc: &mut Value, bin: Option<&[u8]>, frame: Frame, buffer: &dyn Fn(&str) -> anyhow::Result<Vec<u8>>) -> anyhow::Result<Vec<u8>> {
     for name in array(&doc["extensionsRequired"]).iter().filter_map(Value::as_str) {
         if name.contains("draco") || name.contains("meshopt") {
             bail!("{name} is not supported: export the file without compression");
@@ -70,7 +152,7 @@ pub fn convert(doc: &mut Value, bin: Option<&[u8]>, buffer: &dyn Fn(&str) -> any
             None => bail!("buffer {index} without data"),
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let mut document = Document { doc, buffers, added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() };
+    let mut document = Document { doc, frame, buffers, added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() };
     document.meshes()?;
     document.skins()?;
     document.animations()?;
@@ -89,8 +171,7 @@ pub fn convert(doc: &mut Value, bin: Option<&[u8]>, buffer: &dyn Fn(&str) -> any
 /// the rest in one buffer, which it returns (as [`convert`] does, without
 /// converting anything). `bin` is the GLB's binary chunk.
 pub fn prune(doc: &mut Value, bin: &[u8]) -> anyhow::Result<Vec<u8>> {
-    let document = Document { doc, buffers: vec![bin.to_vec()], added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() };
-    document.pack()
+    Document::open(doc, bin).pack()
 }
 
 /// The binary chunk of a GLB, if it has one.
@@ -165,7 +246,12 @@ fn data_uri(uri: &str) -> anyhow::Result<Vec<u8>> {
     Ok(out)
 }
 
-impl Document<'_> {
+impl<'a> Document<'a> {
+    /// A document with one buffer, `bin`: what the conversion leaves.
+    pub(crate) fn open(doc: &'a mut Value, bin: &[u8]) -> Self {
+        Self { doc, frame: Frame::default(), buffers: vec![bin.to_vec()], added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() }
+    }
+
     fn meshes(&mut self) -> anyhow::Result<()> {
         for mesh in 0..array(&self.doc["meshes"]).len() {
             for part in 0..array(&self.doc["meshes"][mesh]["primitives"]).len() {
@@ -174,8 +260,8 @@ impl Document<'_> {
                 self.attributes(&mut primitive["attributes"])?;
                 if let Some(targets) = primitive.get_mut("targets").and_then(Value::as_array_mut) {
                     for target in targets {
-                        for name in ["POSITION", "NORMAL", "TANGENT"] {
-                            self.replace(target, name, Role::Point)?;
+                        for (name, role) in [("POSITION", Role::Point), ("NORMAL", Role::Direction), ("TANGENT", Role::Direction)] {
+                            self.replace(target, name, role)?;
                         }
                     }
                 }
@@ -199,8 +285,8 @@ impl Document<'_> {
             self.attributes(&mut part["attributes"])?;
             let indices = index(&part["indices"]).context("a part of an assembly without indices")?;
             part["indices"] = json!(self.turn(Some(indices), 0, 4)?);
-            for name in ["TRANSLATION", "X", "Y", "Z", "LEAN"] {
-                self.replace(&mut part["instances"], name, Role::Point)?;
+            for (name, role) in [("TRANSLATION", Role::Point), ("X", Role::Direction), ("Y", Role::Direction), ("Z", Role::Direction), ("LEAN", Role::Direction)] {
+                self.replace(&mut part["instances"], name, role)?;
             }
         }
         Ok(())
@@ -208,7 +294,7 @@ impl Document<'_> {
 
     fn attributes(&mut self, attributes: &mut Value) -> anyhow::Result<()> {
         self.replace(attributes, "POSITION", Role::Point)?;
-        self.replace(attributes, "NORMAL", Role::Point)?;
+        self.replace(attributes, "NORMAL", Role::Direction)?;
         self.replace(attributes, "TANGENT", Role::Tangent)?;
         // Quantized texture coordinates (KHR_mesh_quantization) become float:
         // Bevy reads only float or normalized unsigned ones.
@@ -272,16 +358,16 @@ impl Document<'_> {
         for node in 0..count {
             let mut entry = self.doc["nodes"][node].take();
             if let Some(v) = floats(&entry["translation"]) {
-                entry["translation"] = json!(y_up::point(Vec3::from_array(v)).to_array());
+                entry["translation"] = json!(self.frame.point(Vec3::from_array(v)).to_array());
             }
             if let Some(v) = floats(&entry["rotation"]) {
-                entry["rotation"] = json!(y_up::rotation(Quat::from_array(v)).to_array());
+                entry["rotation"] = json!(self.frame.rotation(Quat::from_array(v)).to_array());
             }
             if let Some(v) = floats(&entry["scale"]) {
-                entry["scale"] = json!(y_up::size(Vec3::from_array(v)).to_array());
+                entry["scale"] = json!(self.frame.size(Vec3::from_array(v)).to_array());
             }
             if let Some(v) = floats::<16>(&entry["matrix"]) {
-                entry["matrix"] = json!(y_up::matrix(Mat4::from_cols_array(&v)).to_cols_array());
+                entry["matrix"] = json!(self.frame.matrix(Mat4::from_cols_array(&v)).to_cols_array());
             }
             let instancing = "/extensions/EXT_mesh_gpu_instancing/attributes";
             if let Some(mut attributes) = entry.pointer_mut(instancing).map(Value::take) {
@@ -308,7 +394,7 @@ impl Document<'_> {
                 if looker != json!({}) {
                     let name = object.get("name").and_then(Value::as_str).unwrap_or("Node");
                     looker["name"] = json!(format!("{name} View"));
-                    looker["rotation"] = json!(y_up::LOOK.to_array());
+                    looker["rotation"] = json!(self.frame.look().to_array());
                     let children = object.entry("children").or_insert_with(|| json!([]));
                     children.as_array_mut().context("children of a node")?.push(json!(count + lookers.len()));
                     lookers.push(looker);
@@ -341,23 +427,25 @@ impl Document<'_> {
         };
         let mut values = self.read(accessor, components)?;
         let expected = match role {
-            Role::Point | Role::Scale => 3,
+            Role::Point | Role::Direction | Role::Scale => 3,
             Role::Tangent | Role::Rotation => 4,
             Role::Matrix => 16,
         };
         if components != expected {
             bail!("accessor {accessor}: {kind} is not a {role:?}");
         }
+        let frame = self.frame;
         for value in values.chunks_exact_mut(components) {
             match role {
-                Role::Point => value.copy_from_slice(&y_up::point(Vec3::from_slice(value)).to_array()),
-                Role::Scale => value.copy_from_slice(&y_up::size(Vec3::from_slice(value)).to_array()),
+                Role::Point => value.copy_from_slice(&frame.point(Vec3::from_slice(value)).to_array()),
+                Role::Direction => value.copy_from_slice(&frame.direction(Vec3::from_slice(value)).to_array()),
+                Role::Scale => value.copy_from_slice(&frame.size(Vec3::from_slice(value)).to_array()),
                 Role::Tangent => {
                     let tangent = Vec4::from_slice(value);
-                    value.copy_from_slice(&y_up::point(tangent.truncate()).extend(-tangent.w).to_array());
+                    value.copy_from_slice(&frame.direction(tangent.truncate()).extend(-tangent.w).to_array());
                 }
-                Role::Rotation => value.copy_from_slice(&y_up::rotation(Quat::from_slice(value)).to_array()),
-                Role::Matrix => value.copy_from_slice(&y_up::matrix(Mat4::from_cols_slice(value)).to_cols_array()),
+                Role::Rotation => value.copy_from_slice(&frame.rotation(Quat::from_slice(value)).to_array()),
+                Role::Matrix => value.copy_from_slice(&frame.matrix(Mat4::from_cols_slice(value)).to_cols_array()),
             }
         }
         let mut entry = json!({ "componentType": FLOAT, "count": values.len() / components, "type": kind });
@@ -400,7 +488,7 @@ impl Document<'_> {
     }
 
     /// A new accessor with its own data.
-    fn add(&mut self, mut accessor: Value, bytes: &[u8]) -> usize {
+    pub(crate) fn add(&mut self, mut accessor: Value, bytes: &[u8]) -> usize {
         self.added.resize(self.added.len().next_multiple_of(4), 0);
         let offset = self.added.len();
         self.added.extend_from_slice(bytes);
@@ -432,7 +520,7 @@ impl Document<'_> {
 
     /// All the numbers of an accessor as `f32`: strides, normalized integers and
     /// sparse accessors included.
-    fn read(&self, accessor: usize, components: usize) -> anyhow::Result<Vec<f32>> {
+    pub(crate) fn read(&self, accessor: usize, components: usize) -> anyhow::Result<Vec<f32>> {
         let entry = &self.doc["accessors"][accessor];
         let component = entry["componentType"].as_u64().context("accessor without componentType")?;
         let normalized = entry["normalized"].as_bool().unwrap_or(false);
@@ -465,7 +553,56 @@ impl Document<'_> {
         Ok(out)
     }
 
-    fn read_indices(&self, accessor: usize) -> anyhow::Result<Vec<u32>> {
+    /// A new accessor with the elements `from` of another, in its own type.
+    /// `bounds` gives it the limits the vertices of a mesh must have.
+    pub(crate) fn gather(&mut self, accessor: usize, from: &[usize], bounds: bool) -> anyhow::Result<usize> {
+        let entry = self.doc["accessors"][accessor].clone();
+        let components = match entry["type"].as_str() {
+            Some("SCALAR") => 1,
+            Some("VEC2") => 2,
+            Some("VEC3") => 3,
+            Some("VEC4") => 4,
+            other => bail!("accessor {accessor}: unexpected type {other:?}"),
+        };
+        let mut new = json!({ "componentType": entry["componentType"], "count": from.len(), "type": entry["type"] });
+        if entry.get("sparse").is_some() {
+            // Written out in full, as float.
+            let values = self.read(accessor, components)?;
+            let bytes: Vec<u8> = from.iter().flat_map(|at| &values[at * components..(at + 1) * components]).flat_map(|v| v.to_le_bytes()).collect();
+            new["componentType"] = json!(FLOAT);
+            return Ok(self.add(new, &bytes));
+        }
+        if entry["normalized"] == true {
+            new["normalized"] = json!(true);
+        }
+        let size = component_size(entry["componentType"].as_u64().context("accessor without componentType")?)? * components;
+        let (data, stride) = self.view(&entry["bufferView"], &entry["byteOffset"])?;
+        let stride = stride.unwrap_or(size);
+        // Vertex data starts on four bytes.
+        let padded = size.next_multiple_of(4);
+        let mut bytes = Vec::with_capacity(from.len() * padded);
+        for at in from {
+            bytes.extend_from_slice(data.get(at * stride..at * stride + size).context("accessor past the end of the view")?);
+            bytes.resize(bytes.len().next_multiple_of(4), 0);
+        }
+        if bounds {
+            let values = self.read(accessor, components)?;
+            let (low, high) = from.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), at| {
+                let point = Vec3::from_slice(&values[at * 3..at * 3 + 3]);
+                (low.min(point), high.max(point))
+            });
+            new["min"] = json!(low.to_array());
+            new["max"] = json!(high.to_array());
+        }
+        let place = self.add(new, &bytes);
+        if padded != size {
+            let view = self.doc["accessors"][place]["bufferView"].as_u64().unwrap_or(0) as usize;
+            self.doc["bufferViews"][view]["byteStride"] = json!(padded);
+        }
+        Ok(place)
+    }
+
+    pub(crate) fn read_indices(&self, accessor: usize) -> anyhow::Result<Vec<u32>> {
         let entry = &self.doc["accessors"][accessor];
         if !entry["sparse"].is_null() {
             bail!("sparse indices are not supported");
@@ -476,7 +613,7 @@ impl Document<'_> {
 
     /// Everything still in use in one buffer; what is not stays as an empty
     /// entry, so no number in the document changes.
-    fn pack(mut self) -> anyhow::Result<Vec<u8>> {
+    pub(crate) fn pack(mut self) -> anyhow::Result<Vec<u8>> {
         // What nothing uses any more goes away for real: the loader refuses an
         // accessor without data.
         let mut used = vec![false; array(&self.doc["accessors"]).len()];
@@ -628,16 +765,17 @@ fn integers(data: &[u8], stride: Option<usize>, component: u64, count: usize) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_axes::{DOWN, FORWARD, LEFT, UP};
+    use oxide_axes::{DOWN, FORWARD, LEFT, RIGHT, UP};
 
     struct Source {
         doc: Value,
         bin: Vec<u8>,
+        frame: Frame,
     }
 
     impl Source {
         fn new() -> Self {
-            Self { doc: json!({ "asset": { "version": "2.0" }, "bufferViews": [], "accessors": [] }), bin: Vec::new() }
+            Self { doc: json!({ "asset": { "version": "2.0" }, "bufferViews": [], "accessors": [] }), bin: Vec::new(), frame: Frame::default() }
         }
 
         fn push(&mut self, bytes: &[u8]) -> usize {
@@ -662,7 +800,7 @@ mod tests {
 
         fn convert(mut self) -> Converted {
             self.doc["buffers"] = json!([{ "byteLength": self.bin.len() }]);
-            let bin = convert(&mut self.doc, Some(&self.bin), &|uri| bail!("{uri}")).unwrap();
+            let bin = convert(&mut self.doc, Some(&self.bin), self.frame, &|uri| bail!("{uri}")).unwrap();
             // The loader of the game has to take every converted file.
             gltf::Gltf::from_slice(&write_glb(&self.doc, &bin).unwrap()).unwrap();
             Converted { doc: self.doc, bin }
@@ -677,7 +815,7 @@ mod tests {
     impl Converted {
         fn reader<R>(&self, read: impl FnOnce(&Document) -> R) -> R {
             let mut doc = self.doc.clone();
-            read(&Document { doc: &mut doc, buffers: vec![self.bin.clone()], added: Vec::new(), converted: HashMap::new(), turned: HashMap::new() })
+            read(&Document::open(&mut doc, &self.bin))
         }
 
         fn vectors(&self, accessor: &Value) -> Vec<Vec3> {
@@ -770,10 +908,36 @@ mod tests {
     /// lands, converted.
     #[test]
     fn skin_and_animation_agree_with_the_mesh() {
+        let settings = |scale, axes, turn| GltfSettings { scale, axes, turn, ..Default::default() };
+        for settings in [settings(None, None, None), settings(Some(0.5), None, Some(90)), settings(Some(3.0), Some(ModelAxes::ZUp), Some(180)), settings(None, Some(ModelAxes::ZUp), None)] {
+            skin_and_animation_agree(Frame::of(&json!({}), &settings));
+        }
+    }
+
+    #[test]
+    fn the_settings_turn_and_scale_a_model() {
+        let frame = |axes, turn, declared: &str| Frame::of(&json!({ "asset": { "extras": { SOURCE_AXES: declared } } }), &GltfSettings { axes, turn, ..Default::default() });
+        // The front of a glTF is +Z; turned once it looks right.
+        assert_eq!(frame(None, None, "y_up").point(Vec3::Z), FORWARD);
+        assert_eq!(frame(None, Some(90), "y_up").point(Vec3::Z), RIGHT);
+        assert_eq!(frame(None, Some(270), "y_up").point(Vec3::Z), LEFT);
+        // Drawn with Z up and -Y in front, as Blender does, but not declared.
+        assert_eq!(frame(Some(ModelAxes::ZUp), None, "y_up").point(Vec3::Z), UP);
+        assert_eq!(frame(Some(ModelAxes::ZUp), None, "y_up").point(Vec3::NEG_Y), FORWARD);
+        // An FBX that says Z up and has been turned for it, but was Y up.
+        assert_eq!(frame(Some(ModelAxes::YUp), None, "z_up").point(Vec3::NEG_Z), UP);
+        assert_eq!(frame(Some(ModelAxes::ZUp), None, "z_up"), Frame::default());
+        let big = Frame::of(&json!({}), &GltfSettings { scale: Some(2.0), ..Default::default() });
+        assert_eq!((big.point(Vec3::Y), big.direction(Vec3::Y)), (UP * 2.0, UP));
+        assert_eq!(frame(None, Some(90), "y_up").size(Vec3::new(1.0, 2.0, -3.0)), Vec3::new(1.0, -3.0, 2.0));
+    }
+
+    fn skin_and_animation_agree(frame: Frame) {
         let turn = Quat::from_euler(oxide_axes::glam::EulerRot::XYZ, 0.3, 0.8, -0.5);
         let (at, scale, vertex) = (Vec3::new(0.2, 1.5, -0.4), Vec3::new(1.0, 2.0, 0.5), Vec3::new(0.7, 1.9, 0.1));
         let bind = Mat4::from_translation(Vec3::new(0.0, 1.0, 0.3)).inverse();
         let mut source = Source::new();
+        source.frame = frame;
         let ibm = source.floats("MAT4", &[&bind.to_cols_array()]);
         let time = source.floats("SCALAR", &[&[0.0]]);
         let outputs = [source.floats("VEC3", &[&at.to_array()]), source.floats("VEC4", &[&turn.to_array()]), source.floats("VEC3", &[&scale.to_array()])];
@@ -784,18 +948,18 @@ mod tests {
         let samplers = outputs.map(|output| json!({ "input": time, "output": output }));
         let channels = [(0, "translation"), (1, "rotation"), (2, "scale")].map(|(i, path)| json!({ "sampler": i, "target": { "node": 0, "path": path } }));
         source.doc["animations"] = json!([{ "samplers": samplers, "channels": channels }]);
-        let expected = y_up::point((Mat4::from_scale_rotation_translation(scale, turn, at) * bind).transform_point3(vertex));
+        let expected = frame.point((Mat4::from_scale_rotation_translation(scale, turn, at) * bind).transform_point3(vertex));
         let out = source.convert();
         let output = |i: usize, n: usize| out.reader(|d| d.read(index(&out.doc["animations"][0]["samplers"][i]["output"]).unwrap(), n).unwrap());
         let joint = Mat4::from_scale_rotation_translation(Vec3::from_slice(&output(2, 3)), Quat::from_slice(&output(1, 4)), Vec3::from_slice(&output(0, 3)));
         let bind = Mat4::from_cols_slice(&out.reader(|d| d.read(index(&out.doc["skins"][0]["inverseBindMatrices"]).unwrap(), 16).unwrap()));
         let vertex = out.vectors(&out.doc["meshes"][0]["primitives"][0]["attributes"]["POSITION"])[0];
-        assert!((joint * bind).transform_point3(vertex).abs_diff_eq(expected, 1e-5));
+        assert!((joint * bind).transform_point3(vertex).abs_diff_eq(expected, 2e-5));
         // Times do not move, and the node carries the same pose.
         let input = index(&out.doc["animations"][0]["samplers"][0]["input"]).unwrap();
         assert_eq!(out.reader(|d| d.read(input, 1).unwrap()), [0.0]);
         let node = Mat4::from_cols_array(&floats(&out.doc["nodes"][0]["matrix"]).unwrap());
-        assert!(node.transform_point3(Vec3::ZERO).abs_diff_eq(y_up::point(at), 1e-6));
+        assert!(node.transform_point3(Vec3::ZERO).abs_diff_eq(frame.point(at), 1e-5));
     }
 
     #[test]
