@@ -25,6 +25,9 @@ pub const GROUP: &str = "oxide_lod_group";
 
 /// In the extras of a node of the converted model: `{"level", "start", "end"}`,
 /// distances in metres for the model at its own size; no `end` for the last level.
+/// `size` is the scale of the node in the model, if it is not one (Blender
+/// gives 100 to the objects of an FBX): the game takes it out of the scale it
+/// finds, to know how large the instance is.
 pub const LEVEL: &str = "oxide_lod";
 
 /// `Crate_LOD2` is the level 2 of `Crate`.
@@ -156,11 +159,16 @@ pub(crate) fn apply(doc: &mut Value, scale: f32, first_only: bool) -> usize {
                 value["end"] = json!(start(level + 1));
             }
             for node in nodes {
+                let mut value = value.clone();
+                let size = world.get(node).map_or(1.0, |world| world.to_scale_rotation_translation().0.abs().max_element());
+                if (size - 1.0).abs() > 1e-4 {
+                    value["size"] = json!(size);
+                }
                 let entry = &mut doc["nodes"][*node];
                 if !entry["extras"].is_object() {
                     entry["extras"] = json!({});
                 }
-                entry["extras"][LEVEL] = value.clone();
+                entry["extras"][LEVEL] = value;
             }
         }
         found += group.levels.len() - 1;
@@ -204,6 +212,14 @@ mod tests {
         assert_eq!(model["nodes"][1]["extras"][LEVEL], json!({ "level": 1, "start": 75.0, "end": 200.0 }));
         assert_eq!(model["nodes"][2]["extras"][LEVEL], json!({ "level": 2, "start": 200.0 }));
         assert!(model["nodes"][3].get("extras").is_none());
+    }
+
+    #[test]
+    fn the_scale_of_a_node_is_not_the_one_of_the_instance() {
+        let mut model = doc(json!([{ "name": "A_LOD0", "mesh": 0, "scale": [100.0, 100.0, 100.0] }, { "name": "A_LOD1", "mesh": 1 }]), json!([0, 1]));
+        apply(&mut model, 1.0, false);
+        assert!((model["nodes"][0]["extras"][LEVEL]["size"].as_f64().unwrap() - 100.0).abs() < 1e-3);
+        assert!(model["nodes"][1]["extras"][LEVEL].get("size").is_none());
     }
 
     #[test]

@@ -353,11 +353,16 @@ fn draw_collision(commands: &mut Commands, server: &AssetServer, assets: &crate:
     let Some(collision) = crate::collision::load(assets, model) else { return };
     let faces = collision.faces();
     let points: Vec<Vec3> = faces.iter().flatten().copied().collect();
+    // A hair larger than the shapes, so they stay in front of the surfaces they
+    // lie on. Lines cannot have a depth bias: the GPU refuses the whole frame.
+    let (low, high) = points.iter().fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(low, high), p| (low.min(*p), high.max(*p)));
+    let middle = (low + high) / 2.0;
     let normals: Vec<Vec3> = faces.iter().flat_map(|[a, b, c]| [(b - a).cross(c - a).normalize_or(Vec3::Z); 3]).collect();
-    let sides = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    let edges = Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, visible_edges(faces));
+    let sides = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.into_iter().map(|p| middle + (p - middle) * 1.001).collect::<Vec<_>>()).with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    let edges: Vec<Vec3> = visible_edges(faces).into_iter().map(|p| middle + (p - middle) * 1.002).collect();
+    let edges = Mesh::new(PrimitiveTopology::LineList, RenderAssetUsages::RENDER_WORLD).with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, edges);
     let paint = |color: Color, bias: f32| StandardMaterial { base_color: color, unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, depth_bias: bias, ..default() };
-    for (mesh, material) in [(sides, paint(Color::srgba(0.25, 0.9, 0.45, 0.16), 10.0)), (edges, paint(Color::srgba(0.35, 1.0, 0.55, 0.9), 20.0))] {
+    for (mesh, material) in [(sides, paint(Color::srgba(0.25, 0.9, 0.45, 0.16), 10.0)), (edges, paint(Color::srgba(0.35, 1.0, 0.55, 0.9), 0.0))] {
         commands.spawn((
             Name::new("Collision Shapes"),
             Mesh3d(server.add(mesh)),
