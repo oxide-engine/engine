@@ -305,6 +305,15 @@ impl ProjectAssets {
         self.start_level.as_deref()
     }
 
+    /// The project's console variables, if the assets come from an archive: a shipped game
+    /// has no project file.
+    pub(crate) fn packed_cvars(&self) -> Vec<(String, String)> {
+        match &self.backend {
+            Backend::Loose { .. } => Vec::new(),
+            Backend::Pack(pack) => pack.index().cvars.clone(),
+        }
+    }
+
     /// The processed bytes of an asset, right away (without the `AssetServer`).
     pub fn read(&self, logical: &str) -> anyhow::Result<Vec<u8>> {
         ManifestReader { backend: self.backend.clone() }.bytes(Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))

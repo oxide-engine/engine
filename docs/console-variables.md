@@ -197,6 +197,9 @@ In the project, the `.oxideprj` file:
 radiance_cache = true
 ```
 
+Packaging writes them in the archive of the game, so a shipped game starts with the same
+values; `--set` still wins over them.
+
 `Saved/cvars.toml` has the same format without the `[cvars]` section; the
 `.gitignore` of new projects excludes it. A broken file, an unknown name
 or a wrong value end up in the game log: startup never stops.

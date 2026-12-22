@@ -32,6 +32,9 @@ pub struct PackIndex {
     /// The level the game starts with (`[game] start_level`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_level: Option<ContentPath>,
+    /// The console variables of the project (`[cvars]`), names and values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cvars: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,12 +65,13 @@ pub fn write_pack<'a>(
     out: &Path,
     inputs: impl IntoIterator<Item = PackInput<'a>>,
     start_level: Option<&str>,
+    cvars: Vec<(String, String)>,
 ) -> anyhow::Result<PackStats> {
     let tmp = out.with_extension("oxpak.tmp");
     let mut writer = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
     writer.write_all(&[0; HEADER_SIZE as usize])?;
     let mut position = HEADER_SIZE;
-    let mut index = PackIndex { start_level: start_level.map(str::to_owned), ..Default::default() };
+    let mut index = PackIndex { start_level: start_level.map(str::to_owned), cvars, ..Default::default() };
     let mut stats = PackStats::default();
 
     for input in inputs {
@@ -191,6 +195,7 @@ mod tests {
                 PackInput { path: "x/b.ktx2", source: gb, file: &b },
             ],
             Some("x/a.gltf"),
+            vec![("r.screen_percentage".to_owned(), "67".to_owned())],
         )
         .unwrap();
         assert_eq!(stats.entries, 2);
@@ -199,6 +204,7 @@ mod tests {
 
         let pack = PackReader::open(&out).unwrap();
         assert_eq!(pack.index().start_level.as_deref(), Some("x/a.gltf"));
+        assert_eq!(pack.index().cvars, [("r.screen_percentage".to_owned(), "67".to_owned())]);
         let ea = pack.get("x/a.gltf").unwrap();
         let eb = pack.get("x/b.ktx2").unwrap();
         assert_eq!(ea.offset % PACK_ALIGN, 0);

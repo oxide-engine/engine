@@ -213,7 +213,7 @@ TOC      manifest: logical path → (offset, size, compression, hash)
   1. finds the project by walking up from the game folder (`Source/<game>/`) to the `.oxideprj` file;
   2. scans and imports, so the manifest is up to date;
   3. takes `AssetDatabase::closure` of the roots of `[package] roots`, plus the start level, and keeps the manifest entries whose `source` is in the closure;
-  4. writes `<executable>.oxpak` in the distribution folder, with the start level in the TOC.
+  4. writes `<executable>.oxpak` in the distribution folder, with the start level and the project's console variables (`[cvars]`) in the TOC.
 - **Start level** (`[game] start_level`): a game running on its own (shipped, or launched outside the editor) loads it in `PostStartup`, in place of what its code created in `Startup`, as happens when you open it in the editor. Inside the editor, the editor opens levels. The first level saved in Content becomes the start level. You change it from the Content Browser (right-click a level, **Set as Start Level**) or with `project.start_level`. The tile of the start level has a start mark. Renaming or deleting it updates the project file. Without a start level, packaging reports it. When the project opens, with no recent level, the editor opens the start level.
 - Runtime: `ProjectAssetsPlugin::from_env` uses, in order, `--oxide-pack <file>`, `--oxide-project`, `OXIDE_PROJECT`, then `<executable>.oxpak` next to the exe. So the shipped game needs no arguments.
 - CLI: `oxide pack` writes only the archive in `Build/`; `oxide package` does the full Phase 4 packaging with this packager.

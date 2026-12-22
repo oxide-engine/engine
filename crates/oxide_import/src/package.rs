@@ -98,6 +98,7 @@ pub fn pack_project(
         out,
         files.iter().map(|(path, file, source)| PackInput { path, source: *source, file }),
         start_level.as_deref(),
+        oxide_project::cvars::flatten(&project.config.cvars),
     )?;
     summary.write_time = started.elapsed();
     Ok(summary)
