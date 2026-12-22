@@ -8,7 +8,7 @@ from Poly Haven). These scripts are how: run them again to change a model, or
 to convert another plant of the pack. The pack itself is not in this repository.
 
 ```powershell
-python trees.py   <pack folder> <output folder> [pine maple young_tree]
+python trees.py   <pack folder> <output folder> [pine_a maple_b ash ...]
 ```
 
 ```powershell
@@ -25,7 +25,12 @@ What they do, and why:
   thousands of places where a twig goes. Every leaf is simplified on its own
   (never merged with its neighbours); the needles of the pine stay needles, one
   tapered triangle each: a share of them, wider and a little longer, because a
-  model with all 1.7 million would not fit the template.
+  model with all 1.7 million would not fit the template. The result is a `.gltf`
+  with a `.bin`, in which every twig is there once with the list of its places
+  (`OXIDE_assembly`, `docs/asset-pipeline.md`): eleven trees in 25 MB, where three
+  of them written out took 112. Specimens of a species share their pictures
+  (`textures/`). Dead needles and twigs are darkened in the picture of the pine:
+  they are lighter than the green ones, and turned a wood brown from afar.
 - **Ground cover and rocks** (`scatter.py`) come from the pack's glTF files; the
   meadow is a square metre composed from the fine tufts of one of its patches
   (`compose_tile`): every blade becomes a strip of its own vertices, and each
@@ -52,8 +57,16 @@ What they do, and why:
 The pack has no flowers: `flowers.py` generates two small ones (`python flowers.py
 <output folder>`), a handful of stems with a head of petals, coloured by vertex.
 
-`ground.py <pack zip> <output folder>` converts a ground layer of the pack (the scree
-of the template) to the four pictures a terrain layer reads.
+`ground.py <pack zip> <output folder> [layer]` converts a ground layer of the pack
+(the scree and the limestone of the template) to the four pictures a terrain layer
+reads.
+
+`valley.py <maps folder> <output folder>` makes the valley: the heights of the pack
+at two metres a sample, and the weights of seven layers from its masks, the slopes
+and the streams (what is steep is rock, limestone where it lies in beds; young woods
+on every slope that can hold them, tall ones in stands; gravel where flat ground
+would be rock). `cargo run -p oxide_terrain --example from_rasters` writes them into
+a terrain.
 
 Coarser levels are not made here: Facet builds them at import, and keeps the
 area of loose pieces while it does (`docs/facet.md`, "Loose pieces").
