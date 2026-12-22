@@ -190,11 +190,80 @@ The components are `Reflect`: they show up in the inspector and are saved in sce
 | `Sensor` | Trigger: does not block. Events arrive as `TriggerEntered { sensor, other }` and `TriggerExited` messages. |
 | `CollisionLayers` | 32-bit `memberships` and `filters`. Two colliders touch if each belongs to a layer that the other filters in. |
 | `Velocity` | `linear`, `angular`. Reports the velocity after every step; when the game writes it, it takes effect from the next step. |
+| `NoCollision` | The model of this entity brings no collision of its own (see below). |
 
 The physics step is the `PhysicsSystems` set in `FixedUpdate`. Fixed-step
 gameplay that moves bodies goes `.before(PhysicsSystems)`, and whatever reads the results goes
 `.after(PhysicsSystems)`. The global settings are in the
 `PhysicsSettings` resource: `gravity`, `solver_iterations`, `debug_draw`.
+
+### Collision of imported models
+
+A model (glTF, GLB, FBX) can carry its own collision. The import writes it in
+`<model>.collision` (`oxide_project::collision`, made by
+`oxide_import::collision`), and every instance of the model in a level gets it:
+nothing to add by hand.
+
+**Where the shapes come from** (`gltf.collision.mode` in the asset registry):
+
+| mode | shapes |
+|---|---|
+| `auto` | those drawn in the file; without any, what suits the model (below) |
+| `file` | only those drawn in the file |
+| `box`, `sphere`, `capsule` | one around the model |
+| `hull` | one convex hull |
+| `hulls` | convex decomposition (V-HACD of parry, the library under Rapier), at most `max_hulls` pieces (16; up to 128) |
+| `mesh` | the triangles of the model ("complex as simple"), for what stays still |
+| `none` | nothing |
+
+**Shapes drawn in the file**: nodes with Unreal's prefixes, any case. `UCX_`
+is a convex hull, `UBX_` a box, `USP_` a sphere, `UCP_` a capsule; what follows
+the prefix is free (`UCX_Crate_01`). They work the same in glTF, FBX and in what
+the Blender add-on sends, they are taken out of the converted model and never
+drawn.
+
+**The default.** A model that is new to the project gets `auto`; one that was
+already in the registry without a mode counts as `file`, so the models of
+existing projects and templates did not gain any collider. Without shapes in
+the file, `auto` gives:
+
+- nothing to a skinned model: a character has its controller;
+- the exact triangles to a model longer than 4 m: a building or a piece of the
+  level, where a hull would close doors and rooms;
+- to the others a box or a sphere if the model is nearly one, else convex
+  pieces, merged as long as they follow the shape;
+- nothing to parts with a cut-out or transparent material: leaves and glass do
+  not stop anyone.
+
+**Which entity collides.** The level wins: an entity with its own `Collider`,
+with a `CharacterController` or with `NoCollision` gets nothing from the model,
+and neither does a model that hangs from a moving body that already has a
+collider (the look of a player or of a car). Without a `RigidBody` the model is
+still; with `RigidBody::Dynamic` its pieces weigh by their volume and triangles
+are replaced by their convex hull, since a moving body cannot be made of
+triangles. The scale of the entity applies. `Sensor`, `CollisionLayers`,
+`PhysicsMaterial` and `Mass` on the entity hold for all its pieces; queries and
+triggers answer with the entity of the model, once.
+
+The navigation mesh sees the collision of still models. The first physics steps
+wait for the collision of the still models of the level, so nothing falls
+through a floor that is loading.
+
+**Editing it.** *Collision* in Import Settings (and in Details of the model's
+document): the mode, the most pieces, the list of the shapes with *Remove*, *Add
+Box / Sphere / Capsule*, *Regenerate* (makes the shapes again: the removed ones
+come back, the added ones stay). The choices are import settings: a reimport of
+the file keeps them. The **Collision** button of the model view draws the shapes
+over the model; in the level it is Show > Colliders. From the control API:
+
+```powershell
+oxide editor mesh.collision.get path=props/crate.glb
+oxide editor mesh.collision.set path=props/crate.glb collision=hulls max_hulls=8
+oxide editor mesh.collision.add path=props/crate.glb shape=box position=[0,0,1] size=[1,1,2]
+oxide editor mesh.collision.remove path=props/crate.glb name=Hull
+oxide editor mesh.collision.regenerate path=props/crate.glb
+oxide editor mesh.collision.view path=props/crate.glb show=true
+```
 
 ### Queries
 

@@ -8,6 +8,7 @@
 //!   [`Damping`], [`Sensor`], [`CollisionLayers`], [`Velocity`];
 //! - forces and impulses: [`Forces`];
 //! - sensor messages: [`TriggerEntered`], [`TriggerExited`];
+//! - the collision of imported models: [`ModelCollider`], [`NoCollision`];
 //! - queries: the `SystemParam` [`PhysicsQuery`];
 //! - kinematic character controller: [`CharacterController`];
 //! - global settings: the [`PhysicsSettings`] resource.
@@ -21,6 +22,7 @@ pub mod character;
 pub mod components;
 pub mod forces;
 pub mod heightfield;
+pub mod model;
 pub mod query;
 #[cfg(test)]
 mod tests;
@@ -43,6 +45,7 @@ pub use components::{
 };
 pub use forces::Forces;
 pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
+pub use model::{ModelCollider, ModelCollision, ModelShape, NoCollision};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
 
 /// Prefixes of the type paths of the engine's internal types. They must not be saved
@@ -86,25 +89,34 @@ pub struct PhysicsSystems;
 /// A terrain comes from its file in its own time. Whoever stood on it was already
 /// falling, was under it when it arrived and fell for ever.
 #[derive(Resource, Default, Debug)]
-pub struct PhysicsWaits(EntityHashSet);
+pub struct PhysicsWaits {
+    entities: EntityHashSet,
+    models: usize,
+}
 
 impl PhysicsWaits {
     /// Nothing moves until [`PhysicsWaits::arrived`] is called for the same entity.
     pub fn wait_for(&mut self, entity: Entity) {
-        self.0.insert(entity);
+        self.entities.insert(entity);
     }
 
     pub fn arrived(&mut self, entity: Entity) {
-        self.0.remove(&entity);
+        self.entities.remove(&entity);
     }
 
     /// Forgets the entities that `keep` refuses (those no longer in the level).
     pub fn retain(&mut self, keep: impl Fn(Entity) -> bool) {
-        self.0.retain(|&entity| keep(entity));
+        self.entities.retain(|&entity| keep(entity));
+    }
+
+    /// How many models of the level still have to get their collision: apart
+    /// from the entities, which whoever waits for them prunes.
+    pub fn models_missing(&mut self, count: usize) {
+        self.models = count;
     }
 
     pub fn is_waiting(&self) -> bool {
-        !self.0.is_empty()
+        self.models > 0 || !self.entities.is_empty()
     }
 }
 

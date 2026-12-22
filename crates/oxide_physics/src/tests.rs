@@ -4,6 +4,7 @@
 use crate::*;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::time::TimeUpdateStrategy;
+use bevy_rapier3d::prelude as rp;
 use oxide_axes::{FORWARD, RIGHT, UP};
 use std::time::Duration;
 
@@ -615,4 +616,87 @@ fn rays_see_colliders_spawned_while_time_is_paused() {
     app.world_mut().resource_mut::<Time<Virtual>>().unpause();
     steps(&mut app, 30);
     assert!(app.world().get::<Transform>(ball).unwrap().translation.z < 4.0, "it falls once time runs");
+}
+
+/// A model whose collision is two boxes of half a metre, one above the other.
+fn tower() -> ModelCollider {
+    let cube = |z: f32| (Vec3::Z * z, Quat::IDENTITY, ModelShape::Box { half: Vec3::splat(0.25) });
+    ModelCollider(std::sync::Arc::new(ModelCollision::new(vec![cube(0.25), cube(0.75)])))
+}
+
+fn shapes_of(app: &mut App, entity: Entity) -> usize {
+    app.world_mut().query::<(&ColliderOf, &rp::Collider)>().iter(app.world()).filter(|(of, _)| of.0 == entity).count()
+}
+
+#[test]
+fn a_model_brings_its_collision() {
+    let mut app = app();
+    let model = app.world_mut().spawn((tower(), Transform::from_xyz(3.0, 0.0, 0.0).with_scale(Vec3::splat(2.0)))).id();
+    let ball = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.25 }, Transform::from_xyz(3.0, 0.0, 4.0))).id();
+    steps(&mut app, 180);
+    assert_eq!(shapes_of(&mut app, model), 2);
+    let z = app.world().get::<Transform>(ball).unwrap().translation.z;
+    assert!((z - 2.25).abs() < 0.02, "the ball stands on the model, twice as large: {z}");
+    // Rays answer with the model, once, and can leave it out.
+    let hits = app.world_mut().run_system_once(move |query: PhysicsQuery| {
+        let all = query.raycast_all(Vec3::new(0.0, 0.0, 0.2), Dir3::X, 10.0, 9, &QueryFilter::default());
+        let up = query.raycast_all(Vec3::new(3.0, 0.0, -1.0), Dir3::Z, 10.0, 9, &QueryFilter::excluding([ball]));
+        let none = query.raycast(Vec3::new(0.0, 0.0, 0.2), Dir3::X, 10.0, &QueryFilter::excluding([model]));
+        (all.len(), all[0].entity, up.len(), none)
+    });
+    assert_eq!(hits.unwrap(), (1, model, 1, None));
+}
+
+#[test]
+fn a_collider_placed_by_hand_wins() {
+    let mut app = app();
+    let own = app.world_mut().spawn((tower(), Collider::Sphere { radius: 1.0 }, Transform::default())).id();
+    let off = app.world_mut().spawn((tower(), NoCollision, Transform::default())).id();
+    let hero = app.world_mut().spawn((RigidBody::Kinematic, Collider::Sphere { radius: 1.0 }, Transform::default())).id();
+    let sword = app.world_mut().spawn((tower(), Transform::default(), ChildOf(hero))).id();
+    // Under a floor only for order: it keeps its own shapes.
+    let ground = floor(&mut app);
+    let crate_ = app.world_mut().spawn((tower(), Transform::default(), ChildOf(ground))).id();
+    steps(&mut app, 2);
+    let count = |app: &mut App| [own, off, sword, crate_].map(|entity| shapes_of(app, entity));
+    assert_eq!(count(&mut app), [0, 0, 0, 2]);
+    app.world_mut().entity_mut(own).remove::<Collider>();
+    app.world_mut().entity_mut(off).remove::<NoCollision>();
+    app.world_mut().entity_mut(sword).remove::<ChildOf>();
+    app.world_mut().entity_mut(crate_).remove::<ModelCollider>();
+    steps(&mut app, 2);
+    assert_eq!(count(&mut app), [2, 2, 2, 0]);
+}
+
+#[test]
+fn a_dynamic_model_falls_with_its_mass() {
+    let mut app = app();
+    floor(&mut app);
+    let model = app.world_mut().spawn((tower(), RigidBody::Dynamic, Mass(12.0), Transform::from_xyz(0.0, 0.0, 1.0))).id();
+    steps(&mut app, 180);
+    let z = app.world().get::<Transform>(model).unwrap().translation.z;
+    assert!(z.abs() < 0.02, "it stands on the floor: {z}");
+    let mass = app.world().get::<rp::ReadMassProperties>(model).map(|mass| mass.mass);
+    if let Some(mass) = mass {
+        assert!((mass - 12.0).abs() < 0.01, "{mass}");
+    }
+}
+
+#[derive(Resource, Default)]
+struct Seen(Vec<(bool, Entity, Entity)>);
+
+#[test]
+fn a_model_enters_a_trigger_once() {
+    let mut app = app();
+    app.init_resource::<Seen>().add_systems(
+        Update,
+        |mut seen: ResMut<Seen>, mut entered: MessageReader<TriggerEntered>, mut exited: MessageReader<TriggerExited>| {
+            seen.0.extend(entered.read().map(|m| (true, m.sensor, m.other)));
+            seen.0.extend(exited.read().map(|m| (false, m.sensor, m.other)));
+        },
+    );
+    let zone = app.world_mut().spawn((Sensor, Collider::Cuboid { size: Vec3::new(4.0, 4.0, 2.0) }, Transform::from_xyz(0.0, 0.0, 0.0))).id();
+    let model = app.world_mut().spawn((tower(), RigidBody::Dynamic, Transform::from_xyz(0.0, 0.0, 3.0))).id();
+    steps(&mut app, 150);
+    assert_eq!(app.world().resource::<Seen>().0, [(true, zone, model), (false, zone, model)]);
 }

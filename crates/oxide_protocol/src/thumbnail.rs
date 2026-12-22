@@ -103,6 +103,9 @@ pub struct ModelPreviewParams {
     /// Displacement of the looked-at point from the centre of the model, in radii.
     pub pan: [f32; 3],
     pub floor: bool,
+    /// Draws the collision shapes over the model.
+    #[serde(default)]
+    pub collision: bool,
     /// When it changes, the model reloads.
     #[serde(default)]
     pub reload: u32,
@@ -126,6 +129,9 @@ pub struct ModelPreviewReply {
     pub meshes: u32,
     pub triangles: u64,
     pub materials: u32,
+    /// Levels of detail after the first (their triangles are not counted).
+    #[serde(default)]
+    pub lower_levels: u32,
 }
 
 #[cfg(test)]

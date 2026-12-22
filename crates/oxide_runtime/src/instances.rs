@@ -358,8 +358,20 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         request.paths = with_facet_models(std::mem::take(&mut request.paths), &toggled);
         world.insert_resource(fresh);
     }
+    // The collision has a file of its own: it changes without the model.
+    #[cfg(feature = "physics")]
+    if manifest {
+        crate::collision::recheck(world);
+    }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();
+    request.paths.retain(|path| {
+        let collision = path.ends_with(".collision");
+        if collision {
+            reloaded.push(path.clone());
+        }
+        !collision
+    });
     #[cfg(feature = "tarsia")]
     if crate::tarsia::reload_changed_scripts(world, &request.paths) {
         reloaded.push("tarsia.oxbc".to_owned());

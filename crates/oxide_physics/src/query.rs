@@ -9,6 +9,7 @@
 
 use crate::components::{Collider, CollisionLayers};
 use crate::heightfield::ColliderOf;
+use crate::model::ModelPart;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
@@ -50,8 +51,9 @@ impl QueryFilter {
     }
 
     /// The engine's filter; the predicate for exclusions lives as long as `predicate`.
-    fn with_engine<T>(&self, run: impl FnOnce(rp::QueryFilter) -> T) -> T {
-        let exclude = |entity: Entity, _: &RapierCollider| !self.exclude.contains(&entity);
+    /// `owner` tells the entity the game knows a collider by.
+    fn with_engine<T>(&self, owner: &dyn Fn(Entity) -> Entity, run: impl FnOnce(rp::QueryFilter) -> T) -> T {
+        let exclude = |entity: Entity, _: &RapierCollider| !self.exclude.contains(&entity) && !self.exclude.contains(&owner(entity));
         let mut filter = rp::QueryFilter::default();
         if let Some(layers) = self.layers {
             filter = filter.groups(CollisionLayers::new(u32::MAX, layers).to_engine());
@@ -97,6 +99,7 @@ pub struct ShapeHit {
 pub struct PhysicsQuery<'w, 's> {
     context: rp::ReadRapierContext<'w, 's>,
     owners: Query<'w, 's, &'static ColliderOf>,
+    parts: Query<'w, 's, (), With<ModelPart>>,
 }
 
 impl PhysicsQuery<'_, '_> {
@@ -110,7 +113,7 @@ impl PhysicsQuery<'_, '_> {
     pub fn raycast(&self, origin: Vec3, direction: Dir3, max_distance: f32, filter: &QueryFilter) -> Option<RayHit> {
         let context = self.context.single().ok()?;
         let (entity, hit) = filter
-            .with_engine(|f| context.cast_ray_and_get_normal(origin, *direction, max_distance, true, f))?;
+            .with_engine(&|entity| self.owner(entity), |f| context.cast_ray_and_get_normal(origin, *direction, max_distance, true, f))?;
         Some(RayHit { entity: self.owner(entity), distance: hit.time_of_impact, point: hit.point, normal: hit.normal })
     }
 
@@ -127,13 +130,20 @@ impl PhysicsQuery<'_, '_> {
             return Vec::new();
         };
         let mut hits = Vec::new();
-        filter.with_engine(|f| {
+        let mut model_hits = bevy::ecs::entity::EntityHashSet::default();
+        filter.with_engine(&|entity| self.owner(entity), |f| {
             context.intersect_ray(origin, *direction, max_distance, true, f, |entity, _, hit| {
+                if self.parts.contains(entity) {
+                    model_hits.insert(self.owner(entity));
+                }
                 hits.push(RayHit { entity: self.owner(entity), distance: hit.time_of_impact, point: hit.point, normal: hit.normal });
                 true
             })
         });
         hits.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        // A model with several shapes is hit once, where the ray enters it.
+        let mut models = bevy::ecs::entity::EntityHashSet::default();
+        hits.retain(|hit| !model_hits.contains(&hit.entity) || models.insert(hit.entity));
         hits.truncate(max_hits);
         hits
     }
@@ -159,7 +169,7 @@ impl PhysicsQuery<'_, '_> {
             compute_impact_geometry_on_penetration: true,
         };
         let (entity, hit) =
-            filter.with_engine(|f| context.cast_shape(origin, rotation, *direction, &shape, options, f))?;
+            filter.with_engine(&|entity| self.owner(entity), |f| context.cast_shape(origin, rotation, *direction, &shape, options, f))?;
         let details = hit.details?;
         Some(ShapeHit { entity: self.owner(entity), distance: hit.time_of_impact, point: details.witness1, normal: details.normal1 })
     }
@@ -170,9 +180,12 @@ impl PhysicsQuery<'_, '_> {
             return Vec::new();
         };
         let mut found = Vec::new();
-        filter.with_engine(|f| {
+        filter.with_engine(&|entity| self.owner(entity), |f| {
             context.intersect_shape(position, rotation, &shape, f, |entity, _| {
-                found.push(self.owner(entity));
+                let owner = self.owner(entity);
+                if !found.contains(&owner) {
+                    found.push(owner);
+                }
                 true
             })
         });
@@ -185,9 +198,12 @@ impl PhysicsQuery<'_, '_> {
             return Vec::new();
         };
         let mut found = Vec::new();
-        filter.with_engine(|f| {
+        filter.with_engine(&|entity| self.owner(entity), |f| {
             context.intersect_point(point, f, |entity, _| {
-                found.push(self.owner(entity));
+                let owner = self.owner(entity);
+                if !found.contains(&owner) {
+                    found.push(owner);
+                }
                 true
             })
         });

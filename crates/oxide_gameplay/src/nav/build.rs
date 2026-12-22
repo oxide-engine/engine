@@ -337,6 +337,36 @@ fn triangle_hit(tri: &[Vec3; 3], p: Vec2) -> Option<(f32, Vec3)> {
     Some((z, normal))
 }
 
+/// The spans of a mesh along a vertical, from its hits. Between a face that looks
+/// down and the one above it that looks up there is matter: nobody walks inside
+/// a wall. A face on its own is a thin surface, as thick as a cell.
+fn mesh_spans(hits: &mut [(f32, Vec3)], thickness: f32, spans: &mut Vec<Span>) {
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The two sides of a sheet are at the same height: the lower one comes first,
+    // or the sheet would open a solid that ends at the next floor.
+    for i in 1..hits.len() {
+        if hits[i - 1].1.z > 0.0 && hits[i].1.z < 0.0 && hits[i].0 - hits[i - 1].0 < 1e-3 {
+            hits.swap(i - 1, i);
+        }
+    }
+    let (mut depth, mut bottom) = (0, 0.0);
+    for &(z, normal) in hits.iter() {
+        // Alone until something closes it.
+        spans.push(Span { bottom: z - thickness, top: z, normal });
+        if normal.z < 0.0 {
+            if depth == 0 {
+                bottom = z;
+            }
+            depth += 1;
+        } else if depth > 0 {
+            depth -= 1;
+            if depth == 0 {
+                spans.push(Span { bottom, top: z, normal });
+            }
+        }
+    }
+}
+
 /// The navmesh grid: origin and size in cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Grid {
@@ -508,12 +538,13 @@ fn column_surfaces(
     for &shape in &buckets.shapes[bucket] {
         shape_spans(&geometry.shapes[shape as usize], p.x, p.y, z_range, spans);
     }
-    for &(s, t) in &buckets.triangles[bucket] {
-        let NavShape::Triangles(triangles) = &geometry.shapes[s as usize] else { continue };
-        if let Some((z, normal)) = triangle_hit(&triangles[t as usize], p) {
-            // A triangle is a thin surface: the span has the thickness of one cell.
-            spans.push(Span { bottom: z - settings.cell_size, top: z, normal });
-        }
+    // The triangles of a shape are together in the bucket.
+    let mut hits: Vec<(f32, Vec3)> = Vec::new();
+    for triangles_of_one in buckets.triangles[bucket].chunk_by(|a, b| a.0 == b.0) {
+        let NavShape::Triangles(triangles) = &geometry.shapes[triangles_of_one[0].0 as usize] else { continue };
+        hits.clear();
+        hits.extend(triangles_of_one.iter().filter_map(|&(_, t)| triangle_hit(&triangles[t as usize], p)));
+        mesh_spans(&mut hits, settings.cell_size, spans);
     }
     if spans.is_empty() {
         return;
@@ -840,5 +871,21 @@ mod tests {
         // Tolerance plus half a cell of slope: the corners sit at the centre of the cells.
         assert!(worst < 0.4, "the drawing lifts off the terrain by {worst} m");
         assert!(mesh.polygons.len() < mesh.walkable_nodes() / 4, "{} polygons", mesh.polygons.len());
+    }
+
+    #[test]
+    fn a_mesh_is_solid_between_its_faces() {
+        let (up, down) = (Vec3::Z, Vec3::NEG_Z);
+        let solid = |hits: &[(f32, Vec3)]| {
+            let mut spans = Vec::new();
+            mesh_spans(&mut hits.to_vec(), 0.25, &mut spans);
+            spans.into_iter().map(|span| (span.bottom, span.top)).filter(|(bottom, top)| top - bottom > 0.3).collect::<Vec<_>>()
+        };
+        // A wall on a slab, whichever of the two faces at zero comes first.
+        assert_eq!(solid(&[(3.0, up), (0.0, up), (0.0, down), (-0.5, down)]), [(-0.5, 3.0)]);
+        // A sheet with two sides under a roof leaves the room between them free.
+        assert_eq!(solid(&[(0.0, up), (0.0, down), (3.0, down), (3.5, up)]), [(3.0, 3.5)]);
+        // Open surfaces.
+        assert!(solid(&[(0.0, up), (4.0, up)]).is_empty() && solid(&[(0.0, up), (3.0, down)]).is_empty());
     }
 }

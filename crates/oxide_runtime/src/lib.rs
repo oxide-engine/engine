@@ -22,8 +22,12 @@ mod recover;
 pub mod primitives;
 pub mod profiler;
 mod unit_graph;
+#[cfg(feature = "physics")]
+mod collision;
 #[cfg(feature = "render")]
 mod gltf_lights;
+#[cfg(feature = "render")]
+mod lods;
 #[cfg(feature = "render")]
 pub mod material;
 #[cfg(feature = "render")]
@@ -347,6 +351,10 @@ pub struct OxideCorePlugin;
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((primitives::plugin, instances::plugin, folders::plugin, level::plugin));
+        #[cfg(feature = "physics")]
+        app.add_plugins(collision::plugin);
+        #[cfg(feature = "render")]
+        app.add_plugins(lods::plugin);
         // Alt + gizmo drag in the editor copies through the scene format.
         app.insert_resource(oxide_remote::editor::DuplicateHook(editing::duplicate));
     }
