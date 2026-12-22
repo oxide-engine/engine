@@ -25,6 +25,7 @@ pub mod query;
 #[cfg(test)]
 mod tests;
 
+use bevy::ecs::entity::EntityHashSet;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::TransformInterpolationPlugin;
@@ -79,6 +80,39 @@ impl Default for PhysicsSettings {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhysicsSystems;
 
+/// What the simulation waits for: until all of it has arrived bodies and characters stay
+/// where they are, as in a paused game.
+///
+/// A terrain comes from its file in its own time. Whoever stood on it was already
+/// falling, was under it when it arrived and fell for ever.
+#[derive(Resource, Default, Debug)]
+pub struct PhysicsWaits(EntityHashSet);
+
+impl PhysicsWaits {
+    /// Nothing moves until [`PhysicsWaits::arrived`] is called for the same entity.
+    pub fn wait_for(&mut self, entity: Entity) {
+        self.0.insert(entity);
+    }
+
+    pub fn arrived(&mut self, entity: Entity) {
+        self.0.remove(&entity);
+    }
+
+    /// Forgets the entities that `keep` refuses (those no longer in the level).
+    pub fn retain(&mut self, keep: impl Fn(Entity) -> bool) {
+        self.0.retain(|&entity| keep(entity));
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        !self.0.is_empty()
+    }
+}
+
+/// Run condition: nothing is missing, bodies may move.
+pub(crate) fn everything_arrived(waits: Res<PhysicsWaits>) -> bool {
+    !waits.is_waiting()
+}
+
 impl Plugin for OxidePhysicsPlugin {
     fn build(&self, app: &mut App) {
         configure_rayon();
@@ -98,12 +132,14 @@ impl Plugin for OxidePhysicsPlugin {
                 (rp::PhysicsSet::SyncBackend, rp::PhysicsSet::StepSimulation, rp::PhysicsSet::Writeback)
                     .in_set(PhysicsSystems),
             )
+            .init_resource::<PhysicsWaits>()
+            .configure_sets(FixedUpdate, PhysicsSystems.run_if(everything_arrived))
             .add_systems(FixedUpdate, prune_stale_mass_events.before(rp::PhysicsSet::Writeback).in_set(PhysicsSystems))
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
             .add_plugins((components::plugin, character::plugin, forces::plugin))
             .add_systems(PreUpdate, apply_settings)
-            // While the game is stopped (the editor between two Plays),
+            // While the game is stopped (the editor between two Plays) or waits,
             // colliders still reach Rapier and the queries see them.
             .add_systems(
                 PostUpdate,
@@ -115,7 +151,7 @@ impl Plugin for OxidePhysicsPlugin {
                     full_simulation,
                 )
                     .chain()
-                    .run_if(virtual_time_paused)
+                    .run_if(nothing_moves)
                     .before(bevy::transform::TransformSystems::Propagate),
             )
             // Teleports: see `reset_easing_on_teleport`.
@@ -169,8 +205,8 @@ fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut bevy_transform_i
     }
 }
 
-fn virtual_time_paused(time: Res<Time<Virtual>>) -> bool {
-    time.is_paused()
+fn nothing_moves(time: Res<Time<Virtual>>, waits: Res<PhysicsWaits>) -> bool {
+    time.is_paused() || waits.is_waiting()
 }
 
 /// While time is paused the fixed step does not run, so new colliders would

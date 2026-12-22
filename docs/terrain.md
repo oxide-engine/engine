@@ -163,7 +163,10 @@ terrain grid.
   shadow, Patina SDF/RT or Outliner cost).
 - **Collisions**: one heightfield per chunk. At load they are prepared on all
   threads; during an edit they are redone on a worker thread. The navmesh
-  follows them like any other collider.
+  follows them like any other collider. While the file of a terrain
+  is still being read the simulation waits (`PhysicsWaits` in `oxide_physics`): bodies
+  and characters stay where the level put them instead of falling through the ground
+  that is not there yet.
 - **Foliage**: painted plants are saved; those that grow on their own on a
   layer are computed near the camera, always the same. Facet draws them as
   bulk instances (`facet/bulk.rs`): no entity per plant, one per block and piece

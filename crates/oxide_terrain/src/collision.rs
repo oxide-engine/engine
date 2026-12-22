@@ -1,7 +1,8 @@
 //! The terrain colliders: one heightfield per chunk.
 //!
 //! At load they are all prepared together, on all threads, so nothing
-//! falls through a terrain that is not ready yet. During an edit the touched
+//! falls through a terrain that is not ready yet, and until the file of the terrain
+//! has arrived the simulation waits (`PhysicsWaits`). During an edit the touched
 //! chunks are redone on a worker thread, one round at a time: until the
 //! new one is ready the old one stands. The navmesh follows by itself.
 
@@ -13,7 +14,7 @@ use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_axes::over_ground;
-use oxide_physics::{ColliderOf, Heightfield, HeightfieldCollider};
+use oxide_physics::{ColliderOf, Heightfield, HeightfieldCollider, PhysicsWaits};
 use oxide_protocol::terrain::CHUNK_QUADS;
 use oxide_remote::EditorOnly;
 
@@ -72,7 +73,21 @@ pub(crate) fn update_colliders(
     terrains: Res<Terrains>,
     mut colliders: ResMut<TerrainColliders>,
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>)>,
+    waits: Option<ResMut<PhysicsWaits>>,
 ) {
+    if let Some(mut waits) = waits {
+        waits.bypass_change_detection().retain(|entity| scene.contains(entity));
+        for (entity, terrain, _) in &scene {
+            // Colliders of this frame are not in the simulation yet: `colliders` is still
+            // the one of the previous frame here.
+            let missing = terrain.collision && !terrain.asset.is_empty() && !terrains.failed(&terrain.asset) && !colliders.0.contains_key(&entity);
+            if missing {
+                waits.wait_for(entity);
+            } else {
+                waits.arrived(entity);
+            }
+        }
+    }
     colliders.0.retain(|entity, own| {
         let keep = scene.get(*entity).is_ok_and(|(_, terrain, _)| {
             let path = normalize(&terrain.asset);
@@ -142,6 +157,41 @@ mod tests {
     #[test]
     fn systems_have_no_access_conflicts() {
         IntoSystem::into_system(update_colliders).initialize(&mut World::new());
+    }
+
+    /// A big terrain arrives when the level has been running for a while: the player and
+    /// the bodies on it wait, instead of being under it by then.
+    #[test]
+    fn nothing_falls_before_the_ground_arrives() {
+        use bevy::time::TimeUpdateStrategy;
+        use oxide_physics::{Collider, RigidBody};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, OxidePhysicsPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)))
+            .init_resource::<Terrains>()
+            .init_resource::<TerrainColliders>()
+            .add_systems(PostUpdate, update_colliders.after(TransformSystems::Propagate));
+        app.finish();
+        app.cleanup();
+        app.world_mut().spawn((Terrain::new("t.oxterrain"), Transform::default()));
+        let (def, data) = hills([3, 2]);
+        let ground = {
+            let mut terrains = Terrains::default();
+            terrains.insert("t.oxterrain", def.clone(), Some(data.clone())).height_at(Vec2::new(3.0, 4.0)).unwrap()
+        };
+        let start = Vec3::new(3.0, 4.0, ground + 1.5);
+        let ball = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_translation(start))).id();
+        let at = |app: &App| app.world().get::<Transform>(ball).unwrap().translation;
+        for _ in 0..120 {
+            app.update();
+        }
+        assert!(at(&app).distance(start) < 0.05, "it waits, it is at {}", at(&app));
+        app.world_mut().resource_mut::<Terrains>().insert("t.oxterrain", def, Some(data));
+        for _ in 0..45 {
+            app.update();
+        }
+        let landed = at(&app);
+        assert!(landed.z < start.z - 0.3 && landed.z > ground - 1.0, "it lands, from {start} to {landed}");
     }
 
     /// What one touches is what one asks about: on every chunk, also of a

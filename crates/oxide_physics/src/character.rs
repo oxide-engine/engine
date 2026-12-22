@@ -92,7 +92,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.register_type::<CharacterController>()
         .register_type::<CharacterInput>()
         .register_type::<CharacterState>()
-        .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend))
+        .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend).run_if(crate::everything_arrived))
         .add_systems(PreUpdate, configure_controllers)
         .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
         .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback))
