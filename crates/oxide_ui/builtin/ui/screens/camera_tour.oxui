@@ -1,0 +1,86 @@
+// A Camera Rail the player goes into with a key (CameraTour): the invitation
+// while playing, and the controls during the shot. Oxide's standard one: copy
+// it to the same path in the Content to change it.
+(
+    styles: {
+        "tour_bar": (
+            direction: Row,
+            align: Center,
+            gap: "14px",
+            padding: "10px 14px",
+            radius: "10px",
+            background: "#0d0f16c8",
+            border: "1px",
+            border_color: "border",
+        ),
+        "tour_key": (
+            justify: Center,
+            align: Center,
+            padding: "3px 9px",
+            radius: "5px",
+            background: "#ffffff1c",
+            border: "1px",
+            border_color: "#ffffff40",
+        ),
+        "tour_key_text": (color: "text", font: "bold", font_size: 16),
+        "tour_text": (color: "text", font_size: 18),
+        "tour_button": (min_width: "0px", gap: "10px", padding: "7px 12px", border: "0px"),
+        "tour_time": (color: "text_dim", font_size: 16, min_width: "92px", text_align: Center),
+    },
+    root: (
+        id: "camera_tour",
+        style: (position: Absolute, width: "100%", height: "100%", direction: Column, justify: End, align: Center, padding: "0px 0px 36px 0px"),
+        children: [
+            (
+                id: "tour_invitation",
+                class: ["tour_bar"],
+                bind: [(to: Visible, path: "CameraTourState.available")],
+                children: [
+                    (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.key")])]),
+                    (kind: Text(), class: ["tour_text"], bind: [(to: Text, path: "CameraTourState.title")]),
+                ],
+            ),
+            (
+                id: "tour_controls",
+                class: ["tour_bar"],
+                bind: [(to: Visible, path: "CameraTourState.running")],
+                children: [
+                    (
+                        id: "tour_pause",
+                        kind: Button(),
+                        class: ["tour_button"],
+                        on_click: [Tap("camera_tour_play")],
+                        bind: [(to: Visible, path: "CameraTourState.playing")],
+                        children: [
+                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
+                            (kind: Text(text: "@camera_tour.pause"), class: ["tour_text"]),
+                        ],
+                    ),
+                    (
+                        id: "tour_play",
+                        kind: Button(),
+                        class: ["tour_button"],
+                        on_click: [Tap("camera_tour_play")],
+                        bind: [(to: Visible, path: "CameraTourState.playing", not: true)],
+                        children: [
+                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.play_key")])]),
+                            (kind: Text(text: "@camera_tour.play"), class: ["tour_text"]),
+                        ],
+                    ),
+                    (id: "tour_progress", kind: ProgressBar(min: 0, max: 1), style: (width: "260px", height: "8px"), bind: [(path: "CameraTourState.progress")]),
+                    (kind: Text(), class: ["tour_time"], bind: [(to: Text, path: "CameraTourState.time", format: "{:time} / {CameraTourState.seconds:time}")]),
+                    (
+                        id: "tour_exit",
+                        kind: Button(),
+                        class: ["tour_button"],
+                        on_click: [Tap("camera_tour")],
+                        children: [
+                            (class: ["tour_key"], children: [(kind: Text(), class: ["tour_key_text"], bind: [(to: Text, path: "CameraTourState.key")])]),
+                            (kind: Text(text: "@camera_tour.exit"), class: ["tour_text"]),
+                        ],
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

@@ -11,12 +11,13 @@ use serde_json::Value;
 pub const CAMERAMAN: &str = "oxide_gameplay::cameraman::Cameraman";
 /// A camera on a rail (`docs/camera-rail.md`).
 pub const CAMERA_RAIL: &str = "oxide_gameplay::camera_rail::CameraRail";
+pub const CAMERA_TOUR: &str = "oxide_gameplay::camera_tour::CameraTour";
 
 /// The icon of a component in Add Component (a name of `icons::ICONS`).
 pub fn icon(component: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => Some("cameraman"),
-        CAMERA_RAIL => Some("camera-rail"),
+        CAMERA_RAIL | CAMERA_TOUR => Some("camera-rail"),
         _ => None,
     }
 }
@@ -30,6 +31,9 @@ pub fn description(component: &str) -> Option<&'static str> {
         CAMERA_RAIL => Some(
             "A camera that travels along a spline: how long it takes, where it looks, and how the view gets to it from the player's camera and back.",
         ),
+        CAMERA_TOUR => Some(
+            "On the camera of a Camera Rail: the player goes into the shot with C, holds it with Space and comes back with C, with the keys on the screen. Meanwhile the player stands still and the mouse is free.",
+        ),
         _ => None,
     }
 }
@@ -40,6 +44,11 @@ pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => cameraman_field(path),
         CAMERA_RAIL => camera_rail_field(path),
+        CAMERA_TOUR => match path {
+            ".title" => Some("What the screen says next to the key to press. A text that starts with @ is a string of the game."),
+            ".document" => Some("The UI with the invitation and the controls. Empty: nothing on the screen, the keys work all the same."),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -81,7 +90,7 @@ fn camera_rail_hidden(value: &Value) -> Vec<&'static str> {
         hidden.extend(["ease_in_seconds", "ease_out_seconds"]);
     }
     if off("take_view") {
-        hidden.extend(["return_view", "blend_in", "blend_out"]);
+        hidden.extend(["return_view", "lock_player", "show_mouse", "blend_in", "blend_out"]);
     }
     hidden
 }
@@ -105,8 +114,11 @@ fn camera_rail_field(path: &str) -> Option<&'static str> {
         ".play_on_start" => "Runs by itself when the match starts (with a main menu, after it). Off: a script starts it, also behind the menu.",
         ".take_view" => "The game is seen through this camera while the rail runs.",
         ".return_view" => "At the end the view goes back to the player's camera.",
+        ".lock_player" => "The player stands still while the game is seen through this camera.",
+        ".show_mouse" => "The mouse is free and visible while the game is seen through this camera, for the buttons of a UI.",
         ".blend_in" => "How the view gets from the player's camera to this one. At the start of a level there is nothing to come from: it is a cut.",
         ".blend_out" => "How the view gets from this camera back to the player's.",
+        ".blend_in.transition" | ".blend_out.transition" => "Glide: the picture travels from one camera to the other. Fade To Black: it goes dark, changes camera and comes back.",
         ".blend_in.seconds" | ".blend_out.seconds" => "How long the transition takes, in seconds (0: a cut).",
         ".transition_curve" => "How the camera moves during that time: gently, late, past the end and back.",
         ".blend_in.curve" | ".blend_out.curve" => "How the transition moves: gently, late, past the end and back.",
@@ -198,7 +210,7 @@ mod tests {
         let hidden = hidden_groups(CAMERA_RAIL, &json!({ "look": "Target", "timing": "Speed", "at_end": "Loop", "take_view": true }));
         assert_eq!(hidden, ["look_ahead", "aim_spline", "seconds", "ease_in_seconds", "ease_out_seconds"]);
         let hidden = hidden_groups(CAMERA_RAIL, &json!({ "look": "AlongPath", "timing": "Duration", "at_end": "Stop", "take_view": false }));
-        assert_eq!(hidden, ["look_target", "look_offset", "aim_spline", "speed", "return_view", "blend_in", "blend_out"]);
+        assert_eq!(hidden, ["look_target", "look_offset", "aim_spline", "speed", "return_view", "lock_player", "show_mouse", "blend_in", "blend_out"]);
         for path in [".distance", ".blend_in.curve", ".at_end"] {
             assert!(field_tooltip(CAMERA_RAIL, path).is_some(), "{path}");
         }

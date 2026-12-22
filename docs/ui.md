@@ -191,6 +191,8 @@ Navigation uses the input actions of the gameplay framework, in the `ui` context
 - The focus belongs to `oxide_ui` (`UiFocus`), not to Bevy's `InputFocus`, so the `bevy_ui_widgets` widgets do not react twice. `InputFocus` is used only while typing.
 - The focus ring is visible after keyboard or gamepad input; a mouse click hides it.
 
+- A root with `UiMouseOnly` never takes the keys: its buttons are for the mouse, and Space and the arrows stay with the game (the controls of a [Camera Tour](camera-rail.md)).
+
 ## Scale, resolution, DPI
 
 `UiScaling` (resource): documents are written for 1920 × 1080 and the UI follows the window (`Fit`: the smaller of the two ratios), regardless of DPI. Other modes: `MatchHeight`, `MatchWidth`, `None` (logical pixels, DPI only). The player multiplies it with `GameSettings.video.ui_scale`.

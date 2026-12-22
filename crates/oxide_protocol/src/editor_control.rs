@@ -659,9 +659,10 @@ pub mod methods {
     pub const CAMERA_RAIL_STOP: &str = "camera_rail.stop";
     /// `{ "seconds", "entity"? | "name"? }`: to that moment of the run.
     pub const CAMERA_RAIL_SEEK: &str = "camera_rail.seek";
-    /// During Play: `{ "camera": <id> | "name": string, "seconds"?, "curve"? }`
-    /// takes the view of the game to that camera with a smooth transition;
-    /// without `camera` and `name` back to the player's. `curve`: a preset of
+    /// During Play: `{ "camera": <id> | "name": string, "transition"?, "seconds"?, "curve"? }`
+    /// takes the view of the game to that camera with a smooth transition
+    /// (`glide`) or through black (`fade_to_black`); without `camera` and
+    /// `name` back to the player's. `curve`: a preset of
     /// `curve.presets` or four numbers as in CSS.
     pub const CAMERA_VIEW: &str = "camera.view";
     /// `{ "entity", "field", "value"? }`: makes a zone override a field of
@@ -1388,7 +1389,7 @@ pub mod methods {
         (CAMERA_RAIL_PAUSE, r#"{ "entity"?: <id> | "name"?: string }"#),
         (CAMERA_RAIL_STOP, r#"{ "entity"?: <id> | "name"?: string }"#),
         (CAMERA_RAIL_SEEK, r#"{ "seconds": s, "entity"?: <id> | "name"?: string }"#),
-        (CAMERA_VIEW, r#"{ "camera"?: <id> | "name"?: string, "seconds"?: s, "curve"?: <preset> | "x1, y1, x2, y2" }"#),
+        (CAMERA_VIEW, r#"{ "camera"?: <id> | "name"?: string, "transition"?: "glide" | "fade_to_black", "seconds"?: s, "curve"?: <preset> | "x1, y1, x2, y2" }"#),
         (ZONE_STATE, r#"{ "position"?: [x, y, z] }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),

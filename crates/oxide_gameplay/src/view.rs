@@ -13,6 +13,10 @@
 //! [`EaseCurve`]. Both cameras stay alive during the blend: a player who walks
 //! or a rail that runs keep moving under it.
 //!
+//! When there is no good way through (a wall, a valley), a [`ViewTransition`]
+//! through black hides the change instead of travelling: the picture darkens,
+//! changes camera while it is black, and comes back.
+//!
 //! The own camera is only borrowed: at the start of every frame it gets its
 //! own place back, so the Cameraman, the controllers and the game's code never
 //! see the borrowed one in its `Transform`. `GlobalTransform` is what is drawn.
@@ -28,10 +32,34 @@ use crate::camera_rail::CameraRail;
 use crate::cameraman::{BlendTurn, Cameraman, Pose, blend_pose};
 use crate::character::{FirstPersonCamera, game_running};
 
+/// What is seen between one camera and the other.
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Default)]
+pub enum ViewTransition {
+    /// The picture travels there.
+    #[default]
+    Glide,
+    /// The picture goes black, and comes back from the other camera.
+    FadeToBlack,
+}
+
+impl ViewTransition {
+    /// By name, however it is written: `Glide`, `fade_to_black`, `fade`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let plain: String = text.chars().filter(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        match plain.as_str() {
+            "glide" => Some(Self::Glide),
+            "fadetoblack" | "fade" | "black" => Some(Self::FadeToBlack),
+            _ => None,
+        }
+    }
+}
+
 /// How the view goes from one camera to another.
 #[derive(Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Default)]
 pub struct ViewBlend {
+    pub transition: ViewTransition,
     /// 0: a cut.
     pub seconds: f32,
     pub curve: EaseCurve,
@@ -39,15 +67,20 @@ pub struct ViewBlend {
 
 impl Default for ViewBlend {
     fn default() -> Self {
-        Self { seconds: 1.0, curve: EaseCurve::SMOOTH }
+        Self { transition: ViewTransition::Glide, seconds: 1.0, curve: EaseCurve::SMOOTH }
     }
 }
 
 impl ViewBlend {
-    pub const CUT: Self = Self { seconds: 0.0, curve: EaseCurve::LINEAR };
+    pub const CUT: Self = Self { transition: ViewTransition::Glide, seconds: 0.0, curve: EaseCurve::LINEAR };
 
     pub fn new(seconds: f32, curve: EaseCurve) -> Self {
-        Self { seconds, curve }
+        Self { transition: ViewTransition::Glide, seconds, curve }
+    }
+
+    /// Through black, there and back in `seconds`.
+    pub fn fade_to_black(seconds: f32) -> Self {
+        Self { transition: ViewTransition::FadeToBlack, seconds, curve: EaseCurve::SMOOTH }
     }
 }
 
@@ -61,19 +94,20 @@ pub enum ViewChoice {
     Named(String),
 }
 
-/// Looks through another camera. What it leaves out (`seconds`, `curve`) comes
+/// Looks through another camera. What it leaves out (`transition`, `seconds`, `curve`) comes
 /// from the [`CameraRail`] it goes to or comes back from, else from
 /// [`ViewBlend::default`].
 #[derive(Message, Clone, Debug, PartialEq)]
 pub struct ViewCommand {
     pub to: ViewChoice,
+    pub transition: Option<ViewTransition>,
     pub seconds: Option<f32>,
     pub curve: Option<EaseCurve>,
 }
 
 impl ViewCommand {
     pub fn to(choice: ViewChoice) -> Self {
-        Self { to: choice, seconds: None, curve: None }
+        Self { to: choice, transition: None, seconds: None, curve: None }
     }
 
     pub fn through(camera: Entity) -> Self {
@@ -92,6 +126,12 @@ impl ViewCommand {
     /// The length of the way there (0: a cut).
     pub fn over(mut self, seconds: f32) -> Self {
         self.seconds = Some(seconds);
+        self
+    }
+
+    /// Travelling there, or through black.
+    pub fn by(mut self, transition: ViewTransition) -> Self {
+        self.transition = Some(transition);
         self
     }
 
@@ -114,10 +154,41 @@ enum From {
 #[derive(Clone, Copy, Debug)]
 struct Blend {
     from: From,
+    transition: ViewTransition,
     elapsed: f32,
     seconds: f32,
     curve: EaseCurve,
     turn: BlendTurn,
+    /// How dark the picture was when this started (a fade cut short).
+    black: f32,
+}
+
+/// The parts of a fade: the picture is all black between these two moments.
+/// The camera changes in the middle, and what the renderer gathers over the
+/// frames has the rest of the black to settle.
+const BLACK: (f32, f32) = (0.4, 0.6);
+
+impl Blend {
+    /// 0..1 of its time.
+    fn moment(&self) -> f32 {
+        self.elapsed / self.seconds.max(1e-6)
+    }
+
+    /// The picture is still that of the camera it comes from.
+    fn shows_from(&self) -> bool {
+        self.transition == ViewTransition::FadeToBlack && self.moment() < 0.5
+    }
+
+    /// How dark the picture is.
+    fn darkness(&self) -> f32 {
+        let time = self.moment();
+        let along = |time: f32| self.curve.at(time.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        match self.transition {
+            ViewTransition::Glide => self.black * (1.0 - along(time)),
+            ViewTransition::FadeToBlack if time < 0.5 => self.black + (1.0 - self.black) * along(time / BLACK.0),
+            ViewTransition::FadeToBlack => 1.0 - along((time - BLACK.1) / (1.0 - BLACK.1)),
+        }
+    }
 }
 
 /// What the own camera had before the view moved it, and what was written.
@@ -138,6 +209,7 @@ pub struct GameView {
     blend: Option<Blend>,
     borrowed: Option<Borrowed>,
     pose: Option<Pose>,
+    black: f32,
 }
 
 impl GameView {
@@ -161,6 +233,18 @@ impl GameView {
         self.blend.map(|blend| (blend.elapsed / blend.seconds.max(1e-6)).clamp(0.0, 1.0))
     }
 
+    /// The picture is of this camera, or on its way there. When the view leaves
+    /// it, that is from the moment it moves off, or from the black of a fade.
+    pub fn is_on(&self, camera: Entity) -> bool {
+        self.camera() == Some(camera)
+            || self.blend.is_some_and(|blend| blend.shows_from() && matches!(blend.from, From::Camera(from) if from.or(self.own) == Some(camera)))
+    }
+
+    /// How dark the picture is, 0..1 (1: all black, in the middle of a fade).
+    pub fn black(&self) -> f32 {
+        self.black
+    }
+
     /// What is drawn.
     pub fn pose(&self) -> Option<Pose> {
         self.pose
@@ -180,7 +264,39 @@ pub(crate) fn plugin(app: &mut App) {
             PostUpdate,
             GameViewSystems.after(crate::cameraman::CameramanPoseSystems).before(TransformSystems::Propagate),
         )
-        .add_systems(PostUpdate, (direct_view.run_if(game_running), leave_view.run_if(not(game_running))).in_set(GameViewSystems));
+        .add_systems(PostUpdate, (direct_view.run_if(game_running), leave_view.run_if(not(game_running))).in_set(GameViewSystems))
+        .add_systems(PostUpdate, draw_black.after(GameViewSystems).before(bevy::ui::UiSystems::Prepare));
+}
+
+/// The black of a fade: over the level, under the HUD and the menus.
+#[derive(Component)]
+struct ViewBlack;
+
+const BLACK_LAYER: i32 = -1;
+
+fn draw_black(view: Res<GameView>, mut black: Query<(Entity, &mut BackgroundColor, &mut UiTargetCamera), With<ViewBlack>>, mut commands: Commands) {
+    let shown = view.own.filter(|_| view.black > 0.0);
+    let Some(camera) = shown else {
+        for (entity, ..) in &black {
+            commands.entity(entity).despawn();
+        }
+        return;
+    };
+    let color = Color::BLACK.with_alpha(view.black);
+    if let Ok((_, mut background, mut target)) = black.single_mut() {
+        background.0 = color;
+        target.set_if_neq(UiTargetCamera(camera));
+        return;
+    }
+    commands.spawn((
+        ViewBlack,
+        EditorOnly,
+        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), ..default() },
+        BackgroundColor(color),
+        GlobalZIndex(BLACK_LAYER),
+        UiTargetCamera(camera),
+        Pickable::IGNORE,
+    ));
 }
 
 fn fov_of(projection: Option<&Projection>) -> Option<f32> {
@@ -314,7 +430,9 @@ fn direct_view(
         && !cameras.contains(through)
     {
         view.through = None;
-        view.blend = last.map(|pose| Blend { from: From::Place(pose), elapsed: 0.0, seconds: ViewBlend::default().seconds, curve: EaseCurve::SMOOTH, turn: BlendTurn::default() });
+        let ViewBlend { transition, seconds, curve } = ViewBlend::default();
+        let black = view.black;
+        view.blend = last.map(|pose| Blend { from: From::Place(pose), transition, elapsed: 0.0, seconds, curve, turn: BlendTurn::default(), black });
     }
     for command in asked.read() {
         let to = match &command.to {
@@ -348,7 +466,15 @@ fn direct_view(
             _ => From::Camera(view.through),
         };
         view.through = to;
-        view.blend = (seconds > 0.0 && !fresh).then_some(Blend { from, elapsed: 0.0, seconds, curve: command.curve.unwrap_or(planned.curve), turn: BlendTurn::default() });
+        view.blend = (seconds > 0.0 && !fresh).then_some(Blend {
+            from,
+            transition: command.transition.unwrap_or(planned.transition),
+            elapsed: 0.0,
+            seconds,
+            curve: command.curve.unwrap_or(planned.curve),
+            turn: BlendTurn::default(),
+            black: view.black,
+        });
     }
 
     let helper = places.p0();
@@ -358,17 +484,23 @@ fn direct_view(
         Some(Pose { translation: place.translation(), rotation: place.rotation(), fov })
     };
     let Some(mut pose) = pose_of(view.through.unwrap_or(own)) else { return };
+    view.black = 0.0;
     if let Some(mut blend) = view.blend {
         blend.elapsed += time.delta_secs();
-        let time = blend.elapsed / blend.seconds.max(1e-6);
+        let time = blend.moment();
         let from = match blend.from {
             From::Place(pose) => Some(pose),
             From::Camera(camera) => pose_of(camera.unwrap_or(own)),
         };
         match from.filter(|_| time < 1.0) {
             Some(from) => {
-                pose = blend_pose(from, pose, blend.curve.at(time), &mut blend.turn);
+                match blend.transition {
+                    ViewTransition::Glide => pose = blend_pose(from, pose, blend.curve.at(time), &mut blend.turn),
+                    ViewTransition::FadeToBlack if blend.shows_from() => pose = from,
+                    ViewTransition::FadeToBlack => {}
+                }
                 pose.fov = pose.fov.clamp(0.01, 3.1);
+                view.black = blend.darkness();
                 view.blend = Some(blend);
             }
             None => view.blend = None,
@@ -421,6 +553,65 @@ mod tests {
         IntoSystem::into_system(give_back).initialize(&mut world);
         IntoSystem::into_system(leave_view).initialize(&mut world);
         IntoSystem::into_system(direct_view).initialize(&mut world);
+        IntoSystem::into_system(draw_black).initialize(&mut world);
+    }
+
+    #[test]
+    fn a_fade_changes_camera_in_the_black() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::Y, 0.5);
+        step(&mut app, 0.1);
+        let blend = ViewCommand::through(shot).by(ViewTransition::FadeToBlack).over(1.0).along(EaseCurve::LINEAR);
+        app.world_mut().write_message(blend);
+        let mut seen = Vec::new();
+        for _ in 0..10 {
+            step(&mut app, 0.0999);
+            let view = app.world().resource::<GameView>();
+            seen.push((view.black(), view.is_on(player), drawn(&app, player).0.z));
+        }
+        // Never halfway between the two: there or here, and changed in the black.
+        assert!(seen.iter().all(|(_, _, height)| *height == 0.0 || (*height - 10.0).abs() < 1e-4), "{seen:?}");
+        assert!((seen[1].0 - 0.5).abs() < 0.01 && seen[1].2 == 0.0, "{seen:?}");
+        assert!(seen[4].0 == 1.0 && seen[4].2 == 0.0 && seen[5].0 > 0.99 && seen[5].2 > 9.9, "{seen:?}");
+        assert!((seen[7].0 - 0.5).abs() < 0.01, "{seen:?}");
+        let mut black = app.world_mut().query_filtered::<&UiTargetCamera, With<ViewBlack>>();
+        assert_eq!(black.single(app.world()).unwrap().0, player, "on the camera that draws");
+        step(&mut app, 0.1);
+        step(&mut app, 0.1);
+        assert_eq!(app.world().resource::<GameView>().black(), 0.0);
+        assert_eq!(app.world_mut().query_filtered::<(), With<ViewBlack>>().iter(app.world()).count(), 0);
+        // Leaving a camera, the picture is still its own until the black.
+        app.world_mut().write_message(ViewCommand::back().by(ViewTransition::FadeToBlack).over(1.0));
+        step(&mut app, 0.1);
+        assert!(app.world().resource::<GameView>().is_on(shot) && app.world().resource::<GameView>().camera() == Some(player));
+        step(&mut app, 0.5);
+        assert!(!app.world().resource::<GameView>().is_on(shot) && drawn(&app, player).0 == Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_fade_cut_short_comes_back_from_where_it_was() {
+        let mut app = app();
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::Y, 0.5);
+        step(&mut app, 0.1);
+        app.world_mut().write_message(ViewCommand::through(shot).by(ViewTransition::FadeToBlack).over(1.0).along(EaseCurve::LINEAR));
+        step(&mut app, 0.2);
+        let before = app.world().resource::<GameView>().black();
+        app.world_mut().write_message(ViewCommand::back().over(1.0).along(EaseCurve::LINEAR));
+        step(&mut app, 0.01);
+        let after = app.world().resource::<GameView>().black();
+        assert!((before - 0.5).abs() < 0.01 && (after - before).abs() < 0.02, "{before} {after}");
+    }
+
+    #[test]
+    fn transitions_by_name() {
+        for name in ["Fade", "FadeToBlack", "fade_to_black", "Fade To Black"] {
+            assert_eq!(ViewTransition::parse(name), Some(ViewTransition::FadeToBlack), "{name}");
+        }
+        assert_eq!((ViewTransition::parse("glide"), ViewTransition::parse("wipe")), (Some(ViewTransition::Glide), None));
     }
 
     fn app() -> App {

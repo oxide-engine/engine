@@ -81,5 +81,12 @@
         "action.interact": "Interact",
         "action.quick_save": "Quick save",
         "action.quick_load": "Quick load",
+        "action.camera_tour": "Flyover",
+        "action.camera_tour_play": "Hold the flyover",
+
+        "camera_tour.enter": "Flyover",
+        "camera_tour.play": "Play",
+        "camera_tour.pause": "Pause",
+        "camera_tour.exit": "Back to the player",
     },
 )

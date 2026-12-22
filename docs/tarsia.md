@@ -292,6 +292,8 @@ The `camera` namespace drives the Cameraman, the camera rig of the gameplay fram
 | `camera.move_to(point)` | Point and Click: walks the followed character to `point`, as a click on the ground |
 | `camera.view(name, seconds, curve)` | looks through another camera of the level, gliding there over `seconds` (0: a cut) along a curve: `"Ease Out"`, `"Back Out"`, `"0.4, 0, 0.2, 1"` ([curves.md](curves.md)) |
 | `camera.view_player(seconds, curve)` | back to the player's camera |
+| `camera.fade_to(name, seconds)` | goes there through black; `""`: back to the player's camera |
+| `controls.player(on)`, `controls.show_mouse(on)` | the player's keys and mouse on or off (a dialog, an inventory); the mouse free and visible |
 | `camera.play_rail(name)`, `camera.pause_rail(name)`, `camera.stop_rail(name)` | runs, holds or stops the [Camera Rail](camera-rail.md) of that camera |
 | `camera.seek_rail(name, seconds)` | takes it to a moment of its run |
 

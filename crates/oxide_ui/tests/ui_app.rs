@@ -9,10 +9,11 @@ use bevy::ui_widgets::{Activate, SliderValue, ValueChange};
 use bevy::window::ExitCondition;
 use oxide_gameplay::OxideGameplayPlugin;
 use oxide_protocol::ui::{UiNavigate, WidgetKind};
-use oxide_ui::nav::InjectedNav;
+use oxide_gameplay::input::{InjectedInput, InputMap};
+use oxide_ui::nav::{self, InjectedNav};
 use oxide_ui::prelude::*;
 use oxide_ui::root::{UiCovered, UiRootState, UiWidget};
-use oxide_ui::{UiDocumentAsset, UiValue};
+use oxide_ui::{UiActionQueue, UiDocumentAsset, UiValue};
 
 #[derive(Resource, Reflect, Default)]
 #[reflect(Resource)]
@@ -297,4 +298,52 @@ fn language_changes_texts_and_hot_reload_rebuilds() {
     run(&mut app, 3);
     assert!(app.world().get::<UiRootState>(root).unwrap().error.is_some());
     assert_eq!(value(&mut app, "added"), UiValue::Text("new".into()));
+}
+
+/// A level with a Camera Tour shows the key to press, then its controls, whose
+/// buttons press the same actions; the keys stay with the game.
+#[test]
+fn a_camera_tour_has_its_controls_on_the_screen() {
+    use oxide_gameplay::camera_tour::{CameraTour, CameraTourState};
+    use oxide_gameplay::prelude::{CameraRail, FirstPersonCamera, GameState, Spline};
+    use oxide_ui::UiMouseOnly;
+
+    let mut app = app();
+    app.world_mut().spawn((Camera3d::default(), FirstPersonCamera::default(), Transform::from_xyz(-50.0, 0.0, 0.0)));
+    let path = app.world_mut().spawn((Spline::path([Vec3::ZERO, Vec3::X * 20.0]), Transform::default())).id();
+    app.world_mut().spawn((CameraTour::default(), CameraRail { play_on_start: false, ..default() }, ChildOf(path)));
+    let built = |app: &mut App| {
+        let mut roots = app.world_mut().query_filtered::<&UiRootState, With<UiMouseOnly>>();
+        roots.iter(app.world()).any(|state| state.tree.is_some())
+    };
+    for _ in 0..200 {
+        app.update();
+        if built(&mut app) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    app.world_mut().resource_mut::<NextState<GameState>>().set(GameState::Playing);
+    run(&mut app, 5);
+    let shown = |app: &mut App, id: &str| {
+        let entity = widget(app, id);
+        app.world().get::<Node>(entity).unwrap().display != Display::None
+    };
+    let state = app.world().resource::<CameraTourState>().clone();
+    assert!(shown(&mut app, "tour_invitation") && !shown(&mut app, "tour_controls"), "{state:?}");
+    assert!(!app.world().resource::<InputMap>().is_context_active(nav::UI_CONTEXT), "Space is still the game's");
+
+    app.world_mut().resource_mut::<InjectedInput>().tap("camera_tour");
+    run(&mut app, 5);
+    assert!(!shown(&mut app, "tour_invitation") && shown(&mut app, "tour_controls"));
+    assert!(shown(&mut app, "tour_pause") && !shown(&mut app, "tour_play"));
+    let pause = widget(&mut app, "tour_pause");
+    app.world_mut().resource_mut::<UiActionQueue>().click(pause);
+    run(&mut app, 5);
+    assert!(!app.world().resource::<CameraTourState>().playing);
+    assert!(!shown(&mut app, "tour_pause") && shown(&mut app, "tour_play"));
+    let exit = widget(&mut app, "tour_exit");
+    app.world_mut().resource_mut::<UiActionQueue>().click(exit);
+    run(&mut app, 5);
+    assert!(!app.world().resource::<CameraTourState>().running);
 }

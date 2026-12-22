@@ -601,10 +601,23 @@ impl WorldSchema {
                     Type::Void,
                     "Goes back to the player's camera, over `seconds` along a curve.",
                 ),
+                live(
+                    "fade_to",
+                    &[("camera", Type::String), ("seconds", Type::Float)],
+                    Type::Void,
+                    "Goes to the camera with this name through black, in `seconds` there and back; `\"\"`: the player's.",
+                ),
                 live("play_rail", &[("name", Type::String)], Type::Void, "Runs the Camera Rail with this name (its camera's); `\"\"`: all of them."),
                 live("pause_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name where it is."),
                 live("stop_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name and gives the view back to the player."),
                 live("seek_rail", &[("name", Type::String), ("seconds", Type::Float)], Type::Void, "Takes the Camera Rail with this name to a moment of its run."),
+            ],
+        );
+        s.namespaces.insert(
+            "controls".into(),
+            vec![
+                live("player", &[("on", Type::Bool)], Type::Void, "The player's keys and mouse on or off: during a dialog, an inventory, a shot."),
+                live("show_mouse", &[("on", Type::Bool)], Type::Void, "The mouse free and visible, instead of turning the camera."),
             ],
         );
         s.namespaces.insert(

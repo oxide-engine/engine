@@ -12,6 +12,7 @@ ledge over the mist.
 | Shift | run |
 | Space | jump |
 | Mouse | look around |
+| C | fly over the valley: Space pauses, C comes back to the player |
 | Shift+F1 (editor), Esc (game) | free the mouse; click to capture it again |
 
 - `Content/terrains/valley.oxterrain`: the terrain, with seven ground layers
@@ -28,6 +29,10 @@ ledge over the mist.
 - `Content/levels/main.scn.ron`: the level: the terrain, sky and weather, sun,
   **Player** (`FirstPersonController`) and **Camera** (`FirstPersonCamera`) with
   Patina global illumination enabled.
+- **Valley Flyover** (a spline) and **Flyover Camera** in the same level: a
+  `CameraRail` of 75 seconds along the gorge and the cliffs, with a `CameraTour`
+  that lets the player go into it with C. Select the camera and press Play in
+  Details to see it without starting the game.
 - `Content/weather/valley_mist.oxweather`: the weather of the level, a few clouds
   and mist in the lower part of the valley. Double click on it to change it, or
   pick another one in the Sky.
