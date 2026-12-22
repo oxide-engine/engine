@@ -181,6 +181,11 @@ fn world_bounds<'a>(boxes: impl Iterator<Item = Option<(&'a Aabb, &'a GlobalTran
     union
 }
 
+fn texture_size(texture: &Texture) -> UVec2 {
+    let size = texture.size();
+    UVec2::new(size.width, size.height)
+}
+
 /// The rectangle of the view, in pixels, that the box covers, grown by
 /// `margin`; None when it cannot be told (a corner behind the eye) and an
 /// empty one when the box is outside the view.
@@ -228,6 +233,9 @@ struct GpuOutline {
     hidden: f32,
     /// How far around a pixel the pass looks, in whole pixels.
     reach: i32,
+    /// Pixels of the mask for each one of the picture (set by the pass).
+    mask_scale: Vec2,
+    _pad: Vec2,
 }
 
 impl GpuOutline {
@@ -244,6 +252,8 @@ impl GpuOutline {
             hover_width,
             hidden: 0.4,
             reach: width.ceil() as i32 + 1,
+            mask_scale: Vec2::ONE,
+            _pad: Vec2::ZERO,
         }
     }
 }
@@ -470,7 +480,7 @@ fn mask_pass(
     let device = ctx.render_device().clone();
     let scene_depth = &depth.attachment.texture.default_view;
 
-    let facet_draw = facet.filter(|facet| facet.size() == extracted.viewport.zw()).and_then(|facet| {
+    let facet_draw = facet.filter(|facet| facet.size() == texture_size(&textures.mask.texture)).and_then(|facet| {
         let classes = facet_classes(facet, &targets)?;
         let id = *pipelines.facet.get(&multisampled)?;
         let pipeline = pipeline_cache.get_render_pipeline(id)?;
@@ -547,13 +557,16 @@ fn outline_pass(
     let (extracted, target, outline, textures, depth, msaa) = view.into_inner();
     // Only the pixels near the outlined meshes: the search around each pixel
     // costs, the rest of the view has nothing to find.
+    // The picture can be larger than the mask: the temporal upscaling comes before.
     let size = extracted.viewport.zw().max(UVec2::ONE);
+    let mask_scale = texture_size(&textures.mask.texture).as_vec2() / size.as_vec2();
+    let reach = outline.params.reach as f32 / mask_scale.min_element();
     let clip_from_world = extracted
         .clip_from_world
         .unwrap_or_else(|| extracted.clip_from_view * extracted.world_from_view.to_matrix().inverse());
     let scissor = bounds
         .0
-        .and_then(|bounds| screen_rect(clip_from_world, bounds, size, outline.params.reach as f32 + 2.0))
+        .and_then(|bounds| screen_rect(clip_from_world, bounds, size, reach + 2.0))
         .unwrap_or(URect::from_corners(UVec2::ZERO, size));
     if scissor.is_empty() {
         return;
@@ -566,7 +579,7 @@ fn outline_pass(
     let device = ctx.render_device().clone();
     let params = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("outline_params"),
-        contents: bytemuck::bytes_of(&outline.params),
+        contents: bytemuck::bytes_of(&GpuOutline { mask_scale, ..outline.params }),
         usage: BufferUsages::UNIFORM,
     });
     let bind_group = device.create_bind_group(
@@ -623,7 +636,7 @@ mod tests {
         assert_eq!(gpu.reach, 4);
         // Never thinner than a pixel, even at a reduced resolution.
         assert_eq!(GpuOutline::new(&outline, 0.25).width, 1.0);
-        assert_eq!(size_of::<GpuOutline>(), 64);
+        assert_eq!(size_of::<GpuOutline>(), 80);
     }
 
     #[test]

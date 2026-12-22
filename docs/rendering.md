@@ -47,6 +47,7 @@ Notes:
 - Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass). Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
+  - Resolution: `r.screen_percentage` (100 = that of the window), see temporal upscaling below.
   - Clouds: `r.clouds.max_steps` (steps), `r.clouds.shadows` (0 = no ground shadows, the pass does not run).
   - Height fog: `r.height_fog.max_steps`.
   - Screen-space reflections: `r.ssr.enabled`.
@@ -171,6 +172,21 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
   translucent layers added up: see [shader-complexity.md](shader-complexity.md).
 
 `view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
+In the game `r.screen_percentage` puts it on the cameras that draw in a window (67: two thirds of the pixels per side).
+
+**Temporal upscaling** (`temporal_upscale.rs`). When such a camera has temporal antialiasing, the frames before fill in the
+pixels that are not drawn, and what comes after (bloom, tone mapping, sharpening, grain, the interface of the game) works on a
+picture as large as the window:
+
+- every frame samples the scene in another place of the pixel, with a sequence of Halton that is longer the fewer the pixels
+  drawn; the textures are read as sharp as the window wants them (`MipBias` + log2 of the scale);
+- `temporal_upscale` takes the place of Bevy's `taa`: each pixel of the window takes the samples around it by how near they
+  fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now;
+- Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
+  window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
+- the camera must be alone on the window and fill it. Otherwise, and with the other kinds of antialiasing, the picture stays
+  small to the end and is enlarged with a bicubic filter.
+
 `settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them.
 
 ## In the editor
