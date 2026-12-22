@@ -208,6 +208,8 @@ pub struct GameView {
     through: Option<Entity>,
     blend: Option<Blend>,
     borrowed: Option<Borrowed>,
+    /// The camera that drew the last picture from somewhere else, and where that was.
+    drawn: Option<(Entity, GlobalTransform)>,
     pose: Option<Pose>,
     black: f32,
 }
@@ -262,6 +264,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GameView>()
         .add_message::<ViewCommand>()
         .add_systems(First, give_back)
+        .add_systems(RunFixedMainLoop, stay_where_drawn.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop))
         .configure_sets(
             PostUpdate,
             GameViewSystems.after(crate::cameraman::CameramanPoseSystems).before(TransformSystems::Propagate).before(CameraUpdateSystems),
@@ -333,6 +336,23 @@ fn give_back(mut view: ResMut<GameView>, mut cameras: Query<(&mut Transform, Opt
         && fov_of(projection.as_deref()) == Some(written)
     {
         set_fov(projection, own);
+    }
+}
+
+/// Until the next picture the `GlobalTransform` of the own camera is that of the last
+/// one. The physics propagates transforms at each of its steps, and by then
+/// [`give_back`] has put the camera back: whoever asks where the game is seen from
+/// (what streams in, the light, the sound) found the player in the frames with a step
+/// and the shot in the others. In the flyover of a valley the indirect light threw the
+/// trees around away and photographed them again, every second, all the way.
+fn stay_where_drawn(mut view: ResMut<GameView>, mut places: Query<&mut GlobalTransform>) {
+    if view.drawn.is_none() {
+        return;
+    }
+    if let Some((camera, drawn)) = view.drawn.take()
+        && let Ok(mut place) = places.get_mut(camera)
+    {
+        place.set_if_neq(drawn);
     }
 }
 
@@ -532,6 +552,8 @@ fn direct_view(
             fov.1 = fov_of(projection);
         }
     }
+    let there = Transform { translation: pose.translation, rotation: pose.rotation, ..transform };
+    view.drawn = Some((own, there.into()));
     view.borrowed = Some(Borrowed { camera: own, own: kept, own_fov: fov.0, written: transform, written_fov: fov.1 });
 }
 
@@ -553,6 +575,7 @@ mod tests {
     fn systems_have_no_access_conflicts() {
         let mut world = World::new();
         IntoSystem::into_system(give_back).initialize(&mut world);
+        IntoSystem::into_system(stay_where_drawn).initialize(&mut world);
         IntoSystem::into_system(leave_view).initialize(&mut world);
         IntoSystem::into_system(direct_view).initialize(&mut world);
         IntoSystem::into_system(draw_black).initialize(&mut world);
@@ -640,6 +663,37 @@ mod tests {
     fn drawn(app: &App, camera: Entity) -> (Vec3, f32) {
         let fov = fov_of(app.world().get::<Projection>(camera)).unwrap();
         (app.world().get::<GlobalTransform>(camera).unwrap().translation(), fov)
+    }
+
+    #[test]
+    fn a_step_of_the_physics_does_not_take_the_view_back_to_the_player() {
+        #[derive(Resource, Default)]
+        struct Asked(Vec<Vec3>);
+        let mut app = app();
+        // What the physics does at each step, and somebody who asks where the view is.
+        let step_of_physics = bevy::transform::systems::sync_simple_transforms.in_set(RunFixedMainLoopSystems::FixedMainLoop);
+        app.init_resource::<Asked>().add_systems(RunFixedMainLoop, step_of_physics);
+        app.add_systems(Update, |view: Res<GameView>, places: Query<&GlobalTransform>, mut asked: ResMut<Asked>| {
+            asked.0.extend(view.own_camera().and_then(|own| places.get(own).ok()).map(GlobalTransform::translation));
+        });
+        let player = camera(&mut app, Vec3::ZERO, Vec3::X, 1.0);
+        app.world_mut().entity_mut(player).insert(FirstPersonCamera::default());
+        let shot = camera(&mut app, Vec3::new(0.0, 0.0, 10.0), Vec3::Y, 0.5);
+        step(&mut app, 0.1);
+        app.world_mut().write_message(ViewCommand::through(shot).over(0.0));
+        step(&mut app, 0.1);
+        app.world_mut().resource_mut::<Asked>().0.clear();
+        for _ in 0..4 {
+            step(&mut app, 0.1);
+        }
+        assert!(app.world().resource::<Asked>().0.iter().all(|place| place.z == 10.0), "{:?}", app.world().resource::<Asked>().0);
+        // Back to the player, and there it stays.
+        app.world_mut().write_message(ViewCommand::back().over(0.0));
+        step(&mut app, 0.1);
+        assert_eq!(drawn(&app, player).0, Vec3::ZERO);
+        step(&mut app, 0.1);
+        step(&mut app, 0.1);
+        assert_eq!(app.world().resource::<Asked>().0.last(), Some(&Vec3::ZERO));
     }
 
     #[test]

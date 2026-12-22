@@ -38,8 +38,14 @@ use crate::materials::CustomMaterial;
 pub const ATLAS_SIZE: u32 = 2048;
 /// Capture cameras: each one costs a whole view of CPU while it is on.
 pub const CAPTURE_CAMERAS: usize = 16;
-/// Cameras used when the cards to capture are few: spread over the frames, they go unnoticed.
-const CAPTURE_CAMERAS_STEADY: usize = 4;
+/// Cameras used while a card that counts has no capture yet, or has one to redo
+/// (see [`capture_budget`]).
+const CAPTURE_CAMERAS_URGENT: usize = 4;
+/// A card without a capture cannot wait when it wants at least this many texels:
+/// it is large or near, and the light it gives is seen to be missing.
+const URGENT_RESOLUTION: u32 = 32;
+/// Up to this speed the camera counts as still, in m/s.
+const STILL_SPEED: f32 = 0.5;
 /// Pending cards beyond which all the cameras are used, while fewer than
 /// `OPENING_CARDS` are captured: when a scene opens the indirect light is
 /// missing until the cards are captured.
@@ -116,6 +122,35 @@ pub struct SurfaceCacheSnapshot {
     pub revision: u64,
 }
 
+/// How many cameras can capture in this frame.
+///
+/// Each one is a whole view: a quarter of the commands of the frame, and its
+/// share of culling, lights and bind groups. In a wood there is always a card that
+/// would like more texels (every tree that comes nearer), and four cameras never
+/// stopped: five views drawn for one seen. A card that has light already, only
+/// coarser, waits for one camera: always when the camera is still, once in
+/// [`REFRESH_INTERVAL`] frames while it moves, when nobody could tell.
+fn capture_budget(opening: bool, urgent: bool, still: bool, frame: u64) -> usize {
+    if opening {
+        CAPTURE_CAMERAS
+    } else if urgent {
+        CAPTURE_CAMERAS_URGENT
+    } else {
+        usize::from(still || frame.is_multiple_of(REFRESH_INTERVAL))
+    }
+}
+
+/// The size to ask for a card that has a capture of `current` texels: it grows as
+/// soon as it can, and shrinks only when it is four times too large. A capture
+/// that is too sharp costs its texels, a smaller one costs a view.
+fn settled_size(current: (u32, u32), wanted: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    let side = |size: (u32, u32)| size.0.max(size.1);
+    match wanted {
+        Some(wanted) if side(wanted) < side(current) && side(wanted) * 4 > side(current) => Some(current),
+        wanted => wanted,
+    }
+}
+
 #[derive(Resource)]
 pub struct SurfaceCache {
     allocator: PageAllocator,
@@ -134,6 +169,8 @@ pub struct SurfaceCache {
     revision: u64,
     frame: u64,
     pub captured_total: u64,
+    /// Where the viewer was, and when, to tell whether it moves.
+    viewer: Option<(Vec3, Instant)>,
     log_timer: Instant,
 }
 
@@ -149,6 +186,7 @@ impl Default for SurfaceCache {
             revision: 0,
             frame: 0,
             captured_total: 0,
+            viewer: None,
             log_timer: Instant::now(),
         }
     }
@@ -390,12 +428,16 @@ fn update_surface_cache(
         }
         cache.dirty = true;
     }
-    // (priority, entity, card, wanted size)
+    // (priority, entity, card, wanted size, it cannot wait)
     // While a level opens every card is captured twice anyway (3b).
     let now = Instant::now();
     let settled = cache.captured_total as usize > 2 * cache.cards.values().map(|(_, states)| states.len()).sum::<usize>();
     cache.recapture_due(now);
-    let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>)> = Vec::new();
+    let still = cache.viewer.replace((camera, now)).is_none_or(|(was, at)| {
+        let seconds = now.saturating_duration_since(at).as_secs_f32();
+        camera.distance(was) <= STILL_SPEED * seconds.max(1e-3)
+    });
+    let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>, bool)> = Vec::new();
     for instance in &scene.instances {
         let Some(data) = library.get(instance.mesh) else { continue };
         let mesh_changed = cache.cards.get(&instance.entity).is_some_and(|(mesh_id, _)| *mesh_id != instance.mesh);
@@ -433,10 +475,15 @@ fn update_surface_cache(
             let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
             let current = state.rect.map(|r| (r.w, r.h));
             let pending = state.pending.map(|r| (r.w, r.h));
+            let wanted = match current {
+                Some(current) if state.captured => settled_size(current, wanted),
+                _ => wanted,
+            };
             if wanted != current || pending.is_some() || (wanted.is_some() && !state.captured) {
                 // First those that matter most for the light: large and near.
                 let priority = distance * distance / (extent.x * extent.y).max(1e-4);
-                requests.push((priority, instance.entity, index as u32, wanted));
+                let urgent = !state.captured && wanted.is_some_and(|(w, h)| w.max(h) >= URGENT_RESOLUTION);
+                requests.push((priority, instance.entity, index as u32, wanted, urgent));
             }
         }
     }
@@ -450,12 +497,17 @@ fn update_surface_cache(
     // waiting all the time (every tree that comes near wants larger ones): with
     // sixteen more views each frame the game ran at half its speed for as long as
     // one walked, for a light that is already there at a coarser size.
-    let captured: usize = cache.cards.values().map(|(_, states)| states.iter().filter(|(_, state)| state.captured).count()).sum();
+    let taken = || cache.cards.values().flat_map(|(_, states)| states).filter(|(_, state)| state.captured);
+    let captured = taken().count();
     let opening = requests.len() > CAPTURE_BACKLOG && captured < OPENING_CARDS;
-    let cameras = if opening { CAPTURE_CAMERAS } else { CAPTURE_CAMERAS_STEADY };
+    // The captures of the first round (3b) and those of a changed material.
+    let to_redo = taken().any(|(_, state)| state.captured_at <= captured as u64);
+    let urgent = to_redo || requests.iter().any(|request| request.4);
+    cache.frame = cache.frame.wrapping_add(1);
+    let cameras = capture_budget(opening, urgent, still, cache.frame);
     let mut free_cameras: Vec<usize> = (0..cameras).filter(|i| !busy.contains(i)).collect();
     let mut jobs: Vec<CaptureJob> = Vec::new();
-    for (_, entity, card, wanted) in requests {
+    for (_, entity, card, wanted, _) in requests {
         let Some((_, states)) = cache.cards.get_mut(&entity) else { continue };
         let (card_data, state) = &mut states[card as usize];
         let current = state.rect.map(|r| (r.w, r.h));
@@ -511,7 +563,6 @@ fn update_surface_cache(
     //     of CPU, so every frame only while needed: the cards of the first
     //     round (when the capture pipelines were not yet compiled) and those
     //     with a changed material. The others every `REFRESH_INTERVAL` frames.
-    cache.frame = cache.frame.wrapping_add(1);
     if !free_cameras.is_empty() {
         let mut captured = 0u64;
         let oldest = cache
@@ -740,6 +791,23 @@ mod tests {
         for index in 0..CAPTURE_CAMERAS {
             assert!(!taken.intersects(&RenderLayers::none().with(CAPTURE_LAYER_BASE + index)), "camera {index}");
         }
+    }
+
+    #[test]
+    fn a_card_that_has_light_waits_for_one_camera() {
+        let average = |urgent, still| (0..80).map(|frame| capture_budget(false, urgent, still, frame)).sum::<usize>() as f32 / 80.0;
+        assert_eq!(capture_budget(true, false, false, 3), CAPTURE_CAMERAS);
+        assert_eq!(average(true, false), CAPTURE_CAMERAS_URGENT as f32);
+        assert_eq!(average(false, true), 1.0);
+        assert_eq!(average(false, false), 1.0 / REFRESH_INTERVAL as f32);
+    }
+
+    #[test]
+    fn a_card_does_not_go_back_and_forth_between_two_sizes() {
+        assert_eq!(settled_size((32, 16), Some((64, 32))), Some((64, 32)));
+        assert_eq!(settled_size((64, 32), Some((32, 16))), Some((64, 32)));
+        assert_eq!(settled_size((64, 32), Some((16, 8))), Some((16, 8)));
+        assert_eq!(settled_size((64, 32), None), None);
     }
 
     #[test]
