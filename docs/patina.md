@@ -103,7 +103,8 @@ while the cards are being captured, the frame stays longer.
 **In a wood the captures never ended.** While the player walks, trees come and go around
 the camera and every one of them asks for its cards, so four capture cameras drew in every
 frame: 5 views and 95–99 command buffers, of which some 56 for the captures. How many run
-is now `capture_budget`: 16 while the level opens, 4 for an object that has no light yet,
+is now `capture_budget`: 16 while the level opens (few cards captured and the camera still:
+in a flight over a far wood few are captured too), 4 for an object that has no light yet,
 1 to sharpen the others when the camera stands still, 1 every 8 frames while it moves. A
 card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
 back and forth asked for the same picture again and again.
