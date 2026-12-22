@@ -18,6 +18,8 @@ use bevy::light::AmbientLight;
 use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::pbr::ScreenSpaceAmbientOcclusionResources;
+use bevy::pbr::deferred::DeferredLightingPipeline;
 use bevy::pbr::generate::RenderEnvironmentMap;
 use bevy::render::render_resource::binding_types::{
     sampler, storage_buffer_sized, texture_2d, texture_cube, texture_depth_2d, texture_storage_2d, uniform_buffer,
@@ -434,6 +436,8 @@ fn init_gather(
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 texture_cube(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
+                // Screen-space ambient occlusion.
+                texture_2d(TextureSampleType::Float { filterable: false }),
             ),
         ),
     );
@@ -972,7 +976,16 @@ pub(crate) fn patina_gather(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn patina_composite(
-    view: ViewQuery<(&ViewTarget, &ViewPrepassTextures, &ViewUniformOffset, &GatherTextures, &Patina, Option<&RenderEnvironmentMap>)>,
+    view: ViewQuery<(
+        &ViewTarget,
+        &ViewPrepassTextures,
+        &ViewUniformOffset,
+        &GatherTextures,
+        &Patina,
+        Option<&RenderEnvironmentMap>,
+        Option<&DeferredLightingPipeline>,
+        Option<&ScreenSpaceAmbientOcclusionResources>,
+    )>,
     pipelines: Option<Res<GatherPipelines>>,
     mut composite_pipelines: ResMut<CompositePipelines>,
     pipeline_cache: Res<PipelineCache>,
@@ -981,7 +994,7 @@ pub(crate) fn patina_composite(
     settings: Option<Res<PatinaSettings>>,
     mut ctx: RenderContext,
 ) {
-    let (target, prepass, view_offset, gather, patina, environment) = view.into_inner();
+    let (target, prepass, view_offset, gather, patina, environment, bevy_lighting, screen_occlusion) = view.into_inner();
     // Without reflection rays (Medium, Low) the specular is all rough.
     let max_roughness = if patina.quality >= PatinaQuality::High { MAX_ROUGHNESS_TO_TRACE } else { 0.0 };
     let Some(pipelines) = pipelines else { return };
@@ -1016,9 +1029,15 @@ pub(crate) fn patina_composite(
     let pre_exposure = settings.as_ref().map(|s| s.cached_lighting_pre_exposure()).unwrap_or(1.0 / 16.0);
     let sky_occlusion = settings.as_ref().map(|s| s.sky_occlusion).unwrap_or(0.0).clamp(0.0, 1.0);
     let compare = active.0 == Some(Visualization::PatinaCompare);
+    // The composite takes away the hidden share of the sky that Bevy added. The first
+    // time that a setting asks for another variant of Bevy's lighting, its pipeline
+    // compiles for a second or two and Bevy lights nothing: there is nothing to take
+    // away, or the light goes below zero and the colors come out inverted.
+    let bevy_lights = bevy_lighting.is_some_and(|lighting| pipeline_cache.get_render_pipeline(lighting.pipeline_id).is_some());
+    let sky_intensity = environment.filter(|_| bevy_lights).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
-        flags: [compare as u32, 0, 0, 0],
-        values: [pre_exposure, max_roughness, environment.map(|env| env.intensity).unwrap_or(0.0), sky_occlusion],
+        flags: [compare as u32, screen_occlusion.is_some() as u32, 0, 0],
+        values: [pre_exposure, max_roughness, sky_intensity, sky_occlusion],
         environment_rotation: environment.map(|env| env.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
     };
     // The gather of this frame wrote the history at this index (see `patina_gather`).
@@ -1043,6 +1062,8 @@ pub(crate) fn patina_composite(
             environment.map(|env| &env.diffuse_map.texture_view).unwrap_or(&pipelines.no_environment),
             environment.map(|env| &env.environment_map.texture_view).unwrap_or(&pipelines.no_environment),
             &pipelines.environment_sampler,
+            // Any texture will do without the occlusion: `flags.y` says not to read it.
+            screen_occlusion.map(|o| &o.screen_space_ambient_occlusion_texture.default_view).unwrap_or(&gather.history_frames[written].1),
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();

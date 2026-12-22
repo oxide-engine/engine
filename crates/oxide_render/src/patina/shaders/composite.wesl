@@ -2,13 +2,16 @@
 // multiplied by the diffuse colour of the G-buffer, is added to the scene after the
 // direct light (`final = sceneColour + indirect`, R01-23).
 
+import bevy_pbr::ssao::utils::ssao_multibounce;
 import bevy_render::view::View;
 
 struct CompositeParams {
-    // x: 1 = split screen (left half without Patina).
+    // x: 1 = split screen (left half without Patina); y: 1 = the view has
+    // screen-space ambient occlusion.
     flags: vec4<u32>,
     // x: pre-exposure of the cache; y: maximum roughness with traced
-    // reflections; z: intensity of the view's environment map (0: none);
+    // reflections; z: intensity of the view's environment map (0: none, or
+    // Bevy did not light this frame);
     // w: how much the scene hides the sky (0..1).
     values: vec4<f32>,
     // Rotation of the environment map (quaternion, world to cubemap).
@@ -27,6 +30,8 @@ struct CompositeParams {
 @group(0) @binding(7) var sky_irradiance: texture_cube<f32>;
 @group(0) @binding(8) var sky_radiance: texture_cube<f32>;
 @group(0) @binding(9) var sky_sampler: sampler;
+// Screen-space ambient occlusion, as Bevy lights with it (see `flags.y`).
+@group(0) @binding(10) var screen_occlusion: texture_2d<f32>;
 
 // A direction as Bevy reads its environment map (rotation, then the axes of its
 // cubemaps: see `axes.rs`).
@@ -108,12 +113,25 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     // is taken away here (this pass adds to Bevy's light, so it is a negative
     // term). It is always a share of an estimate that stays below what Bevy
     // really added, or leaves seen edge on would go below zero.
-    let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w;
+    let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w * 0.9;
     if params.values.z > 0.0 && hidden > 0.0 {
+        // How much of the sky Bevy added (as in its deferred lighting), and how
+        // much has to stay. The occlusion of the screen and the gather see the
+        // same leaves: the darker of the two counts, not their product.
+        var added_diffuse = vec3(occlusion);
+        var added_specular = occlusion;
+        if params.flags.y == 1u {
+            let visible = textureLoad(screen_occlusion, vec2<i32>(in.position.xy - view.viewport.xy), 0).r;
+            added_diffuse = min(added_diffuse, ssao_multibounce(visible, base));
+            added_specular = saturate(pow(max(n_dot_v, 0.0001) + visible, exp2(-16.0 * roughness * roughness - 1.0)) - 1.0 + visible);
+        }
+        let stays = occlusion * (1.0 - hidden);
+        let taken_diffuse = max(added_diffuse - stays, vec3(0.0));
+        let taken_specular = max(added_specular - stays, 0.0);
         // Diffuse: the irradiance map along the normal, less what the surface
         // mirrors (at a grazing angle that is most of it).
         let scattered = saturate(1.0 - max(reflectance_now.r, max(reflectance_now.g, reflectance_now.b)));
-        let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * diffuse * scattered * occlusion;
+        let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * diffuse * scattered * taken_diffuse;
         // Specular: the radiance map along the reflection, blurred by the
         // roughness, where no reflection ray was traced (those replace the sky
         // by themselves where they hit).
@@ -122,8 +140,8 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         let smoothness = saturate(1.0 - alpha);
         let towards = normalize(mix(n, r, smoothness * (sqrt(smoothness) + alpha)));
         let level = roughness * f32(textureNumLevels(sky_radiance) - 1u);
-        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * reflectance_now * occlusion * (1.0 - traced);
-        radiance -= hidden * 0.9 * (sky_diffuse + sky_specular) * params.values.z * view.exposure;
+        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * reflectance_now * taken_specular * (1.0 - traced);
+        radiance -= (sky_diffuse + sky_specular) * params.values.z * view.exposure;
     }
     return vec4(radiance, 0.0);
 }

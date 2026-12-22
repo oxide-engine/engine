@@ -1,6 +1,6 @@
 //! Lens and screen effects of the [`RenderSettings`](super::RenderSettings):
 //! depth of field, motion blur, chromatic aberration, vignette,
-//! lens distortion, film grain, screen-space reflections and
+//! lens distortion, sharpening, film grain, screen-space reflections and
 //! contact shadows.
 //!
 //! Each one is a group of plain data, saveable in the scene (no `Range` or
@@ -8,6 +8,7 @@
 //! Scenes saved before these groups take them off
 //! (`#[reflect(default)]` in `RenderSettings`).
 
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::pbr::{ContactShadows, ScreenSpaceReflections};
 use bevy::post_process::dof::{DepthOfField, DepthOfFieldMode};
 use bevy::post_process::effect_stack::{ChromaticAberration, LensDistortion, Vignette};
@@ -129,6 +130,23 @@ impl Default for VignetteSettings {
     }
 }
 
+/// Gives back the fine detail that antialiasing softens, TAA above all: leaves, grass,
+/// gravel. It follows the local contrast, so edges that are already sharp stay as they
+/// are (contrast-adaptive sharpening).
+#[derive(Reflect, Clone, PartialEq, Debug)]
+#[reflect(Default, Clone, PartialEq)]
+pub struct SharpeningSettings {
+    pub enabled: bool,
+    /// 0 none, 1 the most. Past 0.5 leaves from afar turn into noise.
+    pub strength: f32,
+}
+
+impl Default for SharpeningSettings {
+    fn default() -> Self {
+        Self { enabled: false, strength: 0.3 }
+    }
+}
+
 /// Film grain: fine noise that changes on every frame (Oxide pass,
 /// `film_grain.rs`).
 #[derive(Reflect, Clone, PartialEq, Debug)]
@@ -219,12 +237,15 @@ impl Default for ContactShadowsSettings {
 /// Removes all the effects of this module (the added prepasses stay).
 pub(super) fn clear(camera: &mut EntityCommands) {
     camera.remove::<(DepthOfField, MotionBlur, ChromaticAberration, Vignette, LensDistortion)>();
-    camera.remove::<(ScreenSpaceReflections, ContactShadows)>();
+    camera.remove::<(ScreenSpaceReflections, ContactShadows, ContrastAdaptiveSharpening)>();
 }
 
 /// Puts the enabled effects on the camera. `deferred`: the camera has the deferred
 /// prepass (screen-space reflections want it).
 pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, deferred: bool) {
+    if s.sharpening.enabled {
+        camera.insert(ContrastAdaptiveSharpening { enabled: true, sharpening_strength: s.sharpening.strength.clamp(0.0, 1.0), denoise: false });
+    }
     let d = &s.depth_of_field;
     if d.enabled {
         camera.insert(DepthOfField {
@@ -307,6 +328,7 @@ mod tests {
         assert!(!s.chromatic_aberration.enabled);
         assert!(!s.vignette.enabled);
         assert!(!s.lens_distortion.enabled);
+        assert!(!s.sharpening.enabled);
         assert!(!s.film_grain.enabled);
         assert!(!s.screen_space_reflections.enabled);
         // On, but only the lights with `contact_shadows_enabled` cast them.
