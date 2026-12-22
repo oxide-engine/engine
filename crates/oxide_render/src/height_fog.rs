@@ -2,7 +2,7 @@
 //! Fog on.
 //!
 //! The density falls with height: `density * exp(-falloff * (z - base_height))`
-//! (below the base it grows, up to [`MAX_GROWTH`] times). A fullscreen pass,
+//! (below the base it grows, up to `max_growth` times). A fullscreen pass,
 //! after lighting and before post-processing, follows each pixel's ray all the
 //! way to the surface, or out of the fog on the sky, so distant terrain and
 //! the horizon fade with no edge:
@@ -50,9 +50,6 @@ use bytemuck::{Pod, Zeroable};
 use crate::settings::{HeightFogSettings, RenderInternal, ResolvedRenderSettings};
 use crate::weather::overcast::{overcast_amount, overcast_luminance};
 
-/// Below the base height the density grows by at most this much.
-pub const MAX_GROWTH: f32 = 8.0;
-
 pub struct HeightFogPlugin;
 
 impl Plugin for HeightFogPlugin {
@@ -97,7 +94,7 @@ impl GpuHeightFog {
             color: [color.red, color.green, color.blue, 0.0],
             ambient: [ambient.red * lux, ambient.green * lux, ambient.blue * lux, 0.0],
             shape: [s.density.max(0.0), s.base_height, s.falloff.max(1e-4), 0.0],
-            lighting: [s.anisotropy.clamp(-0.95, 0.95), s.sun_intensity.max(0.0), s.steps.clamp(4, 128) as f32, MAX_GROWTH],
+            lighting: [s.anisotropy.clamp(-0.95, 0.95), s.sun_intensity.max(0.0), s.steps.clamp(4, 128) as f32, s.max_growth.max(1.0)],
             local: [s.local_lights_intensity.max(0.0), 0.0, 0.0, 0.0],
         }
     }

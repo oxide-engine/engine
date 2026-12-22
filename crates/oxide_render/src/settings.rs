@@ -31,7 +31,8 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, AtmosphereEnvironmentMapLight, SunDisk, VolumetricFog, VolumetricLight};
 use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion, ScreenSpaceAmbientOcclusionQualityLevel};
-use bevy::post_process::auto_exposure::{AutoExposure, AutoExposurePlugin};
+use bevy::curve::cubic_splines::LinearSpline;
+use bevy::post_process::auto_exposure::{AutoExposure, AutoExposureCompensationCurve, AutoExposurePlugin};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
@@ -158,7 +159,8 @@ impl Default for RenderSettings {
 pub enum ExposureMode {
     #[default]
     Manual,
-    /// Automatic adaptation to the luminance histogram (`AutoExposure`).
+    /// Automatic adaptation to the luminance histogram (`AutoExposure`), on top of the
+    /// exposure of the Sky when it sets one: the light of the day, then the eye.
     Auto,
 }
 
@@ -171,9 +173,21 @@ pub struct ExposureSettings {
     /// Range of the automatic exposure, in EV.
     pub auto_min_ev: f32,
     pub auto_max_ev: f32,
+    /// How much of the difference in light the camera makes up for: with 1 every
+    /// picture is as bright as any other, with 0.5 a wood stays darker than a meadow,
+    /// as for an eye.
+    pub auto_strength: f32,
     /// Adaptation speed (EV per second) towards light and towards dark.
     pub auto_speed_brighten: f32,
     pub auto_speed_darken: f32,
+}
+
+impl ExposureSettings {
+    /// The range of the automatic exposure, in order and never empty.
+    fn auto_range(&self) -> (f32, f32) {
+        let min = self.auto_min_ev.min(self.auto_max_ev);
+        (min, self.auto_max_ev.max(self.auto_min_ev).max(min + 0.01))
+    }
 }
 
 impl Default for ExposureSettings {
@@ -183,6 +197,7 @@ impl Default for ExposureSettings {
             ev100: Exposure::default().ev100,
             auto_min_ev: -8.0,
             auto_max_ev: 8.0,
+            auto_strength: 1.0,
             auto_speed_brighten: 3.0,
             auto_speed_darken: 1.0,
         }
@@ -455,6 +470,9 @@ pub struct HeightFogSettings {
     /// How fast the fog thins going up (1/m): with 0.2 the density
     /// halves every 3.5 m.
     pub falloff: f32,
+    /// How many times denser than `density` the fog may get below the base height. 1
+    /// keeps it even: a mist that fills a valley up to the base height.
+    pub max_growth: f32,
     /// Color of the fog (how much it scatters the light it receives).
     pub color: Color,
     /// Sky light on the fog: color and illuminance in lux. With a Sky in the level
@@ -482,6 +500,7 @@ impl Default for HeightFogSettings {
             density: 0.02,
             base_height: 0.0,
             falloff: 0.2,
+            max_growth: 8.0,
             color: Color::srgb(0.85, 0.88, 0.92),
             ambient_color: Color::srgb(0.55, 0.65, 0.8),
             ambient_intensity: 4000.0,
@@ -613,6 +632,36 @@ struct Managed {
     sun: Option<Entity>,
     /// The light that was given the `VolumetricLight`.
     volumetric_light: Option<Entity>,
+    /// The last curve of the automatic exposure, with what it was made from.
+    adaptation: Option<([f32; 3], Handle<AutoExposureCompensationCurve>)>,
+}
+
+impl Managed {
+    /// The curve that makes the automatic exposure stop at `auto_strength` of the way.
+    fn adaptation(
+        &mut self,
+        s: &ExposureSettings,
+        curves: Option<&mut Assets<AutoExposureCompensationCurve>>,
+    ) -> Handle<AutoExposureCompensationCurve> {
+        let (Some(curves), true) = (curves, s.mode == ExposureMode::Auto && s.auto_strength < 1.0) else { return default() };
+        let wanted = [s.auto_min_ev, s.auto_max_ev, s.auto_strength];
+        if let Some((made_from, curve)) = &self.adaptation
+            && *made_from == wanted
+        {
+            return curve.clone();
+        }
+        let curve = curves.add(adaptation_curve(s));
+        self.adaptation = Some((wanted, curve.clone()));
+        curve
+    }
+}
+
+/// The compensation, by brightness of the picture in EV: what is left out of the
+/// adaptation.
+fn adaptation_curve(s: &ExposureSettings) -> AutoExposureCompensationCurve {
+    let left = 1.0 - s.auto_strength.clamp(0.0, 1.0);
+    let (min, max) = s.auto_range();
+    AutoExposureCompensationCurve::from_curve(LinearSpline::new([min, max].map(|ev| Vec2::new(ev, ev * left)))).unwrap_or_default()
 }
 
 /// The medium of the Earth's atmosphere (Mars would want a dust phase
@@ -752,6 +801,7 @@ fn apply_to_cameras(
     deferred: Query<(), With<DeferredPrepass>>,
     scalability: Option<Res<crate::scalability::RenderScalability>>,
     exposures: Query<&Exposure>,
+    mut curves: Option<ResMut<Assets<AutoExposureCompensationCurve>>>,
     mut managed: ResMut<Managed>,
 ) {
     let planet_ready = !planets.is_empty();
@@ -784,11 +834,9 @@ fn apply_to_cameras(
                 let mut key = wanted.clone();
                 key.clouds = CloudsSettings { enabled: key.clouds.enabled, ..default() };
                 key.height_fog = HeightFogSettings { enabled: key.height_fog.enabled, ..default() };
-                // The same for the manual exposure, which with the sky follows the
-                // sun: only the `Exposure` component changes.
-                if key.exposure.mode == ExposureMode::Manual {
-                    key.exposure.ev100 = 0.0;
-                }
+                // The same for the exposure, which with the sky follows the sun: only
+                // the `Exposure` component changes.
+                key.exposure.ev100 = 0.0;
                 let sky = sky_ready || wanted.sky.mode != SkyMode::Atmosphere;
                 let applied = managed.applied.get(&camera);
                 if applied.is_none_or(|applied| applied.key != key || applied.sky != sky) {
@@ -797,11 +845,10 @@ fn apply_to_cameras(
                     // values. Anything else rebuilds them.
                     let structure = crate::resolved::structure(&key);
                     let rebuild = applied.is_none_or(|applied| applied.structure != structure || applied.sky != sky);
-                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild);
+                    let adaptation = managed.adaptation(&wanted.exposure, curves.as_deref_mut());
+                    apply(&mut commands.entity(camera), &wanted, msaa, sky_ready, deferred.contains(camera), rebuild, adaptation);
                     managed.applied.insert(camera, Applied { key, structure, sky });
-                } else if wanted.exposure.mode == ExposureMode::Manual
-                    && exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4)
-                {
+                } else if exposures.get(camera).is_ok_and(|exposure| (exposure.ev100 - wanted.exposure.ev100).abs() > 1e-4) {
                     commands.entity(camera).insert(Exposure { ev100: wanted.exposure.ev100 });
                 }
                 if sky_ready && wanted.sky.mode == SkyMode::Atmosphere {
@@ -845,7 +892,15 @@ fn clear(camera: &mut EntityCommands) {
 /// changed ([`crate::resolved::structure`]). Without it the same components
 /// only take their new values, and the antialiasing, with its history, is not
 /// touched.
-fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, sky_ready: bool, deferred: bool, rebuild: bool) {
+fn apply(
+    camera: &mut EntityCommands,
+    s: &RenderSettings,
+    msaa: Option<&Msaa>,
+    sky_ready: bool,
+    deferred: bool,
+    rebuild: bool,
+    adaptation: Handle<AutoExposureCompensationCurve>,
+) {
     let atmosphere = s.sky.mode == SkyMode::Atmosphere;
     if rebuild {
         clear(camera);
@@ -877,11 +932,12 @@ fn apply(camera: &mut EntityCommands, s: &RenderSettings, msaa: Option<&Msaa>, s
         }
     }
     if s.exposure.mode == ExposureMode::Auto {
-        let (min, max) = (s.exposure.auto_min_ev.min(s.exposure.auto_max_ev), s.exposure.auto_max_ev.max(s.exposure.auto_min_ev));
+        let (min, max) = s.exposure.auto_range();
         camera.insert(AutoExposure {
             range: min..=max,
             speed_brighten: s.exposure.auto_speed_brighten,
             speed_darken: s.exposure.auto_speed_darken,
+            compensation_curve: adaptation,
             ..default()
         });
     }
@@ -1034,6 +1090,25 @@ mod tests {
         assert_eq!(a, b);
         b.bloom.enabled = true;
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn cameras_have_compatible_access() {
+        let mut world = World::new();
+        let mut system = IntoSystem::into_system(apply_to_cameras);
+        system.initialize(&mut world);
+    }
+
+    #[test]
+    fn an_eye_adapts_part_of_the_way() {
+        use bevy::reflect::structs::GetField;
+        let half = ExposureSettings { mode: ExposureMode::Auto, auto_strength: 0.5, ..default() };
+        let curve = adaptation_curve(&half);
+        // Four stops down, the picture comes up by two: two are left out.
+        assert_eq!(curve.get_field::<f32>("min_compensation"), Some(&-4.0));
+        assert_eq!(curve.get_field::<f32>("max_compensation"), Some(&4.0));
+        // An empty range does not break the curve.
+        adaptation_curve(&ExposureSettings { auto_min_ev: 1.0, auto_max_ev: 1.0, ..half });
     }
 
     #[test]

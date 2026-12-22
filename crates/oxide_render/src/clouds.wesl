@@ -202,9 +202,17 @@ fn shadow_map(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return vec4(exp(-tau * clouds.color.w));
 }
 
+/// The clouds of a pixel: premultiplied color, coverage. Where something stands in
+/// front of the sky the coverage `c` is written as `-1 - c`: `cloud_resolve.wesl` does
+/// not compare those pixels with the sky beside them.
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let frag = in.position;
+    let depth = textureLoad(depth_texture, vec2<i32>(in.position.xy), 0);
+    let result = march(in.position, depth);
+    return select(result, vec4(result.rgb, -1.0 - result.a), depth > 0.0);
+}
+
+fn march(frag: vec4<f32>, depth: f32) -> vec4<f32> {
     let camera = view.world_position;
     let ndc = frag_coord_to_ndc(vec4(frag.xy, 1.0, 1.0)).xy;
     let direction = normalize(position_ndc_to_world(vec3(ndc, 1.0)) - camera);
@@ -228,7 +236,6 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     t_start = max(t_start, 0.0);
     // In front of nearby geometry there are no clouds.
-    let depth = textureLoad(depth_texture, vec2<i32>(frag.xy), 0);
     if depth > 0.0 {
         t_end = min(t_end, distance(position_ndc_to_world(vec3(ndc, depth)), camera));
     }
