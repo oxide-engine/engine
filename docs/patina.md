@@ -100,6 +100,23 @@ a whole view: immediately for the cards of the first round and for those with a
 modified material, the others one every 8 frames. In the first seconds after loading,
 while the cards are being captured, the frame stays longer.
 
+**In a wood the captures never ended.** While the player walks, trees come and go around
+the camera and every one of them asks for its cards, so four capture cameras drew in every
+frame: 5 views and 95–99 command buffers, of which some 56 for the captures. How many run
+is now `capture_budget`: 16 while the level opens, 4 for an object that has no light yet,
+1 to sharpen the others when the camera stands still, 1 every 8 frames while it moves. A
+card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
+back and forth asked for the same picture again and again.
+
+The flyover of the Landscape template had a second cause: the place the cards are made
+around jumped between the flight and the player at every step of the physics (see
+`stay_where_drawn` in `oxide_gameplay::view`), so all the trees near the camera were thrown
+away and photographed again every second or two. In flight 16 views and 260 command
+buffers a frame became 5 and 96.
+
+A finished capture also makes `prepare_sdf_scene` write the tables of the objects and of
+the cards again, whole: with four captures at any time that was every frame.
+
 **Dark at opening.** Indirect light is missing until the cards are captured,
 and on Sponza it took 22–28 s. Now there are 16 capture cameras instead of 4
 when the queue is long, and it starts from the large and near cards: 10–12 s in all,
@@ -365,7 +382,7 @@ What exists:
   size class, and the card's desired resolution (R03-07).
 - **`patina::surface_cache`** (main world): per-entity card state,
   resolution by distance, allocation, requests in distance order,
-  4 capture cameras, periodic recapture of the oldest card (R03-20).
+  a budget of capture cameras (`capture_budget`), periodic recapture of the oldest card (R03-20).
 - **`patina::surface_cache_gpu`**: 2048² atlas (albedo RGBA8, normal RGBA8,
   emissive RGBA16F, depth R32F) and copy of the capture camera's G-buffer
   into the card's rectangle.
