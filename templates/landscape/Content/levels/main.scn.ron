@@ -257,9 +257,9 @@
           ),
           height_fog: (
             enabled: false,
-            density: 0.02,
-            base_height: -60.0,
-            falloff: 0.07,
+            density: 0.016,
+            base_height: -85.0,
+            falloff: 0.035,
             max_growth: 1.0,
             color: Srgba((
               red: 0.85,
@@ -545,6 +545,55 @@
               width: 1.0,
               roll: 0,
             ),
+            (
+              position: (758.5, 318.32, 155.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (548.5, 430.32, 238.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (308.5, 568.32, 380.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (28.5, 728.32, 580.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (-291.5, 910.32, 840.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (-621.5, 1093.32, 1130.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
+            (
+              position: (-951.5, 1273.32, 1420.07),
+              mode: Auto,
+              tangent: (0.0, 0.0, 0.0),
+              width: 1.0,
+              roll: 0,
+            ),
           ],
           closed: false,
         ),
@@ -579,12 +628,26 @@
           look_target: "",
           look_offset: (0.0, 0.0, 0.0),
           aim_spline: "",
+          turns: [
+            (
+              from: 2790.0,
+              over: 520.0,
+              target: "Valley View",
+            ),
+          ],
           roll_degrees: 0.0,
           timing: Duration,
-          seconds: 75.0,
+          seconds: 98.0,
           speed: 30.0,
+          paces: [
+            (
+              from: 3000.0,
+              over: 900.0,
+              speed: 3.2,
+            ),
+          ],
           ease_in_seconds: 6.0,
-          ease_out_seconds: 5.0,
+          ease_out_seconds: 7.0,
           at_end: Stop,
           play_on_start: false,
           take_view: true,
@@ -611,6 +674,47 @@
         "oxide_gameplay::camera_tour::CameraTour": (
           title: "Fly over the valley",
           document: "ui/screens/camera_tour.oxui",
+          stops: [
+            (
+              title: "Lookout",
+              seconds: 0.0,
+            ),
+            (
+              title: "Sea of mist",
+              seconds: 13.0,
+            ),
+            (
+              title: "The peak",
+              seconds: 28.0,
+            ),
+            (
+              title: "The cliff",
+              seconds: 45.0,
+            ),
+            (
+              title: "Far ridge",
+              seconds: 57.0,
+            ),
+            (
+              title: "The climb",
+              seconds: 70.0,
+            ),
+            (
+              title: "The whole valley",
+              seconds: 90.0,
+            ),
+          ],
+        ),
+      },
+    ),
+    4294966458: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Valley View",
+        "bevy_transform::components::transform::Transform": (
+          translation: (330.0, -420.0, -40.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
         ),
       },
     ),
