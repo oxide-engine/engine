@@ -28,7 +28,7 @@ use oxide_axes::{UP, angles_of, facing, ground, look_angles, look_direction, loo
 use oxide_spline::EaseCurve;
 use oxide_physics::{CharacterInput, CharacterPresentationSystems, CharacterState, Collider, PhysicsQuery, QueryFilter};
 
-use crate::character::{CharacterControlSystems, FirstPersonController, FreedCursor, ThirdPersonController, game_running};
+use crate::character::{CharacterControlSystems, FirstPersonController, FreedCursor, PlayerControlSystems, PlayerControls, ThirdPersonController, game_running};
 use crate::flow::{GameState, PlayerPawn};
 use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputActionSystems, InputAppExt, InputMap, InputSource};
 use crate::nav::{CurrentNavMesh, NavMeshIgnore};
@@ -523,7 +523,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_input_action(ActionDef::new(actions::DRAG, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion))
         .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)))
         .add_input_action(ActionDef::new(actions::CLICK, ActionKind::Button, CONTEXT).bind(MouseButton::Left))
-        .add_systems(PreUpdate, activate_contexts.before(InputActionSystems))
+        .add_systems(PreUpdate, activate_contexts.in_set(PlayerControlSystems).before(InputActionSystems))
         .configure_sets(Update, CameramanSystems.in_set(CharacterControlSystems))
         .add_systems(
             Update,
@@ -675,10 +675,11 @@ fn ground_axes(yaw_degrees: f32) -> (Vec3, Vec3) {
 
 // ---- systems ------------------------------------------------------------------
 
-/// The top-down contexts are on only while a camera needs them.
-fn activate_contexts(cameras: Query<(&Cameraman, &Camera)>, map: Option<ResMut<InputMap>>) {
+/// The top-down contexts are on only while a camera needs them and the
+/// player's controls are on.
+fn activate_contexts(controls: Res<PlayerControls>, cameras: Query<(&Cameraman, &Camera)>, map: Option<ResMut<InputMap>>) {
     let Some(mut map) = map else { return };
-    let active: Vec<&Cameraman> = cameras.iter().filter(|(_, camera)| camera.is_active).map(|(cameraman, _)| cameraman).collect();
+    let active: Vec<&Cameraman> = cameras.iter().filter(|(_, camera)| camera.is_active && controls.active()).map(|(cameraman, _)| cameraman).collect();
     let top_down = active.iter().any(|cameraman| cameraman.mode.is_top_down());
     let pan = active.iter().any(|cameraman| cameraman.pans());
     if map.is_context_active(CONTEXT) != top_down {
@@ -704,6 +705,7 @@ fn camera_input(
     time: Res<Time>,
     input: Res<ActionState>,
     freed: Res<FreedCursor>,
+    controls: Res<PlayerControls>,
     window: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<(&mut Cameraman, &Camera)>,
 ) {
@@ -750,7 +752,7 @@ fn camera_input(
         }
         if pans {
             let mut wish = input.axis2d(actions::PAN);
-            if let Some(window) = window.filter(|_| cameraman.top_down.edge_scroll)
+            if let Some(window) = window.filter(|_| cameraman.top_down.edge_scroll && controls.active())
                 && let Some(cursor) = window.cursor_position()
             {
                 wish += edge_scroll(cursor, window.size(), cameraman.top_down.edge_size);

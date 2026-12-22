@@ -15,6 +15,7 @@ pub(crate) const TEXT_FILES: &[(&str, &str)] = &[
     ("ui/screens/settings.oxui", include_str!("../builtin/ui/screens/settings.oxui")),
     ("ui/screens/save_load.oxui", include_str!("../builtin/ui/screens/save_load.oxui")),
     ("ui/screens/match_over.oxui", include_str!("../builtin/ui/screens/match_over.oxui")),
+    ("ui/screens/camera_tour.oxui", include_str!("../builtin/ui/screens/camera_tour.oxui")),
     ("ui/screens/hud.oxui", include_str!("../builtin/ui/screens/hud.oxui")),
 ];
 

@@ -45,7 +45,7 @@ pub use brp::register_methods;
 pub use locale::Localization;
 pub use nav::UiFocus;
 pub use oxide_protocol::ui as model;
-pub use root::{UiCommandsExt, UiRoot, UiRootState, UiScreen, UiTree, UiWidget};
+pub use root::{UiCommandsExt, UiMouseOnly, UiRoot, UiRootState, UiScreen, UiTree, UiWidget};
 pub use settings::{GameSettings, GraphicsQuality, SettingsFile};
 pub use world::{UiScaling, UiWorldAnchor};
 
@@ -116,7 +116,7 @@ impl Plugin for OxideUiPlugin {
 pub mod prelude {
     pub use crate::assets::UiAppExt;
     pub use crate::model::{UiAction, UiDocument, Widget, WidgetKind};
-    pub use crate::root::{UiCommandsExt, UiRoot, UiScreen};
+    pub use crate::root::{UiCommandsExt, UiMouseOnly, UiRoot, UiScreen};
     pub use crate::screens::StandardScreens;
     pub use crate::settings::{GameSettings, GraphicsQuality};
     pub use crate::world::{UiScaling, UiWorldAnchor};

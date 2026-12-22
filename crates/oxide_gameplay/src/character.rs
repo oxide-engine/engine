@@ -116,6 +116,54 @@ impl Default for ThirdPersonController {
 #[derive(Resource, Default)]
 pub(crate) struct FreedCursor(pub(crate) bool);
 
+/// Whether the keys and the mouse play, or are for something else: a dialog,
+/// an inventory, a shot. For the game's code and its scripts; the engine's
+/// controllers and the Cameraman follow it, in the editor as in the packaged
+/// game. Stopping Play and going back to the main menu reset it.
+#[derive(Resource, Reflect, Clone, Copy, Debug, PartialEq, Eq)]
+#[reflect(Resource, Default)]
+pub struct PlayerControls {
+    /// Off: the player stands still and the camera does not turn.
+    pub enabled: bool,
+    /// The mouse is free and visible, instead of turning the camera.
+    pub show_mouse: bool,
+    /// What a Camera Rail wants while the game is seen through it.
+    #[reflect(ignore)]
+    held: (bool, bool),
+}
+
+impl Default for PlayerControls {
+    fn default() -> Self {
+        Self { enabled: true, show_mouse: false, held: (false, false) }
+    }
+}
+
+impl PlayerControls {
+    /// The player's keys and mouse move the player.
+    pub fn active(&self) -> bool {
+        self.enabled && !self.held.0
+    }
+
+    /// The mouse is free and visible.
+    pub fn mouse_shown(&self) -> bool {
+        self.show_mouse || self.held.1
+    }
+
+    pub(crate) fn held(&self) -> (bool, bool) {
+        self.held
+    }
+
+    /// Locks the player and shows the mouse on top of what the game asks.
+    pub(crate) fn hold(&mut self, lock: bool, mouse: bool) {
+        self.held = (lock, mouse);
+    }
+}
+
+/// Where [`PlayerControls`] turns the players' input on and off, in
+/// `PreUpdate`: write it before for it to count in the same frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PlayerControlSystems;
+
 /// The controllers' systems, in [`GameplaySystems`].
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CharacterControlSystems;
@@ -133,7 +181,11 @@ pub(crate) fn plugin(app: &mut App) {
         .add_input_action(ActionDef::new(actions::JUMP, ActionKind::Button, CONTEXT).bind(KeyCode::Space).bind(GamepadButton::South))
         .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)))
         .init_resource::<FreedCursor>()
-        .add_systems(PreUpdate, activate_context.before(crate::input::InputActionSystems))
+        .register_type::<PlayerControls>()
+        .init_resource::<PlayerControls>()
+        .configure_sets(PreUpdate, PlayerControlSystems.before(crate::input::InputActionSystems))
+        .add_systems(PreUpdate, (reset_controls.run_if(not(game_running)), activate_context).chain().in_set(PlayerControlSystems))
+        .add_systems(OnEnter(GameState::MainMenu), reset_controls)
         .configure_sets(Update, CharacterControlSystems.in_set(GameplaySystems).run_if(game_running))
         .add_systems(
             Update,
@@ -152,13 +204,19 @@ pub fn game_running(editor: Option<Res<EditorState>>) -> bool {
     editor.is_none_or(|editor| editor.playing)
 }
 
-/// The controllers' input context is on only while a level has one.
+fn reset_controls(mut controls: ResMut<PlayerControls>) {
+    controls.set_if_neq(PlayerControls::default());
+}
+
+/// The controllers' input context is on only while a level has one and the
+/// player's controls are.
 fn activate_context(
+    controls: Res<PlayerControls>,
     controllers: Query<(), Or<(With<FirstPersonController>, With<ThirdPersonController>)>>,
     map: Option<ResMut<InputMap>>,
 ) {
     let Some(mut map) = map else { return };
-    let wanted = !controllers.is_empty();
+    let wanted = !controllers.is_empty() && controls.active();
     if map.is_context_active(CONTEXT) != wanted {
         map.set_context_active(CONTEXT, wanted);
     }
@@ -248,11 +306,13 @@ pub(crate) fn third_person_move(
 
 /// While a first-person controller plays, or a Cameraman orbits in third
 /// person, the mouse is captured (hidden and kept in the window); otherwise,
-/// and when the editor or Esc frees it, it is left alone.
+/// and when the game ([`PlayerControls`]), the editor or Esc frees it, it is
+/// left alone.
 #[allow(clippy::too_many_arguments)]
 fn capture_cursor(
     editor: Option<Res<EditorState>>,
     state: Option<Res<State<GameState>>>,
+    controls: Res<PlayerControls>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
     first_person: Query<(), With<FirstPersonController>>,
@@ -276,7 +336,7 @@ fn capture_cursor(
         }
     };
     let orbiting = cameras.iter().any(|(cameraman, camera)| camera.is_active && cameraman.mode == CameraMode::ThirdPerson);
-    let wanted = wanted && playing && window.focused && (!first_person.is_empty() || orbiting);
+    let wanted = wanted && playing && !controls.mouse_shown() && window.focused && (!first_person.is_empty() || orbiting);
     if wanted {
         if cursor.grab_mode != CursorGrabMode::Locked || cursor.visible {
             cursor.grab_mode = CursorGrabMode::Locked;
@@ -307,6 +367,7 @@ mod tests {
         initializes(third_person_move);
         initializes(capture_cursor);
         initializes(activate_context);
+        initializes(reset_controls);
         let mut world = World::new();
         IntoSystem::into_system(game_running).initialize(&mut world);
     }
@@ -342,6 +403,33 @@ mod tests {
         assert_eq!(input.jump_speed, 6.0);
         let eyes = app.world().get::<Transform>(camera).unwrap().translation;
         assert!((eyes - Vec3::new(1.0, 2.0, 3.7)).length() < 1e-4, "{eyes}");
+    }
+
+    #[test]
+    fn the_game_takes_the_controls_and_the_mouse() {
+        let mut app = app();
+        app.world_mut().spawn((FirstPersonController::default(), CharacterInput::default(), CharacterState::default(), Transform::default()));
+        let window = app.world_mut().spawn((Window { focused: true, ..default() }, PrimaryWindow)).id();
+        app.update();
+        app.update();
+        let cursor = |app: &App| {
+            let cursor = app.world().get::<CursorOptions>(window).unwrap();
+            (cursor.grab_mode, cursor.visible)
+        };
+        assert_eq!(cursor(&app), (CursorGrabMode::Locked, false));
+        *app.world_mut().resource_mut::<PlayerControls>() = PlayerControls { enabled: false, show_mouse: true, ..default() };
+        app.update();
+        assert!(!app.world().resource::<InputMap>().is_context_active(CONTEXT));
+        assert_eq!(cursor(&app), (CursorGrabMode::None, true));
+        *app.world_mut().resource_mut::<PlayerControls>() = PlayerControls::default();
+        app.update();
+        assert!(app.world().resource::<InputMap>().is_context_active(CONTEXT));
+        assert_eq!(cursor(&app), (CursorGrabMode::Locked, false));
+        // Back in the editor nothing stays of what the game asked.
+        app.world_mut().resource_mut::<PlayerControls>().enabled = false;
+        app.insert_resource(EditorState::default());
+        app.update();
+        assert!(app.world().resource::<PlayerControls>().enabled);
     }
 
     #[test]

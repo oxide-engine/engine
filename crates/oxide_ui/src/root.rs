@@ -63,6 +63,12 @@ pub struct UiScreen {
     pub opened_by: Option<Entity>,
 }
 
+/// A root whose buttons are only for the mouse: it never takes the keys, which
+/// stay with the game (Space, the arrows). For controls drawn over the game
+/// that have keys of their own.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct UiMouseOnly;
+
 /// A screen covered by another opened on top.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct UiCovered;
@@ -308,9 +314,9 @@ fn target_camera(
 }
 
 /// The screen that receives navigation input: visible, not covered, with
-/// activatable widgets, topmost layer (then the most recent).
+/// activatable widgets, topmost layer (then the most recent), not [`UiMouseOnly`].
 pub fn active_screen(world: &mut World) -> Option<Entity> {
-    let mut query = world.query::<(Entity, &UiRoot, &UiRootState, Has<UiCovered>)>();
+    let mut query = world.query_filtered::<(Entity, &UiRoot, &UiRootState, Has<UiCovered>), Without<UiMouseOnly>>();
     query
         .iter(world)
         .filter(|(_, root, state, covered)| {

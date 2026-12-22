@@ -19,6 +19,8 @@ use bevy::prelude::*;
 use oxide_axes::look;
 use oxide_spline::{MeasuredSpline, Spline};
 
+use crate::camera_tour::CameraTour;
+use crate::character::{PlayerControls, game_running};
 use crate::flow::GameState;
 use crate::view::{GameView, GameViewSystems, ViewBlend, ViewCommand, local_place};
 
@@ -95,6 +97,10 @@ pub struct CameraRail {
     pub take_view: bool,
     /// At the end the view goes back to the player's camera.
     pub return_view: bool,
+    /// While the game is seen through this camera the player's controls are off.
+    pub lock_player: bool,
+    /// Meanwhile the mouse is free and visible, for the buttons of a UI.
+    pub show_mouse: bool,
     /// How the view gets to this camera.
     pub blend_in: ViewBlend,
     /// How the view goes back.
@@ -121,6 +127,8 @@ impl Default for CameraRail {
             play_on_start: true,
             take_view: true,
             return_view: true,
+            lock_player: true,
+            show_mouse: false,
             blend_in: default(),
             blend_out: default(),
         }
@@ -392,7 +400,24 @@ pub(crate) fn plugin(app: &mut App) {
                 .before(GameViewSystems)
                 .before(oxide_remote::editor::LookThroughSystems),
         )
+        .add_systems(
+            PreUpdate,
+            hold_player.run_if(game_running).before(crate::character::PlayerControlSystems).before(crate::input::InputActionSystems),
+        )
         .add_systems(PostUpdate, (measure_rails, run_rails, place_rails).chain().in_set(CameraRailSystems));
+}
+
+/// The rail being looked through keeps the player still and frees the mouse.
+fn hold_player(view: Option<Res<GameView>>, controls: Option<ResMut<PlayerControls>>, rails: Query<(Entity, &CameraRail, Has<CameraTour>)>) {
+    let (Some(view), Some(mut controls)) = (view, controls) else { return };
+    let mut held = (false, false);
+    for (_, rail, tour) in rails.iter().filter(|(entity, ..)| view.is_on(*entity)) {
+        held.0 |= rail.lock_player || tour;
+        held.1 |= rail.show_mouse || tour;
+    }
+    if controls.held() != held {
+        controls.hold(held.0, held.1);
+    }
 }
 
 /// The spline of each rail, measured where it is now.
@@ -560,6 +585,7 @@ mod tests {
     #[test]
     fn systems_have_no_access_conflicts() {
         let mut world = World::new();
+        IntoSystem::into_system(hold_player).initialize(&mut world);
         IntoSystem::into_system(measure_rails).initialize(&mut world);
         IntoSystem::into_system(run_rails).initialize(&mut world);
         IntoSystem::into_system(place_rails).initialize(&mut world);

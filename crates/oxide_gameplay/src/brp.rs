@@ -8,7 +8,7 @@ use bevy::remote::BrpResult;
 use oxide_protocol::gameplay::{
     AiDefinition, AiDefinitionKind, AiEntity, CameraClickParams, CameraModeName, CameraModeParams, CameraRailAction, CameraRailParams, CameraRailState,
     CameraRailStates, CameraTargetParams, CameraViewParams, DebugDraw,
-    GameCommand, GameStateParams, InputInject, InputRebind, NavInfo, NavPathQuery, SaveSlot, methods,
+    GameCommand, GameStateParams, InputControls, InputInject, InputRebind, NavInfo, NavPathQuery, SaveSlot, methods,
 };
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
@@ -17,10 +17,11 @@ use crate::camera_rail::{CameraRail, CameraRailCommand, RailAction, RailPlayer};
 use crate::cameraman::{CameraMode, Cameraman, CameramanAction, CameramanRig, apply_action};
 use crate::ai::{BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, StateMachine, StateMachineDef, StateMachines};
 use crate::flow::{GameFlow, GameMode, GameState, MatchState};
+use crate::character::PlayerControls;
 use crate::input::{ActionState, InjectedInput, InputMap, InputSource, Rebinding};
 use crate::nav::{CurrentNavMesh, NavMeshSettings, NavMeshStatus, RebuildNavMesh};
 use crate::save::{SaveRequest, SaveStatus};
-use crate::view::{GameView, ViewChoice, ViewCommand};
+use crate::view::{GameView, ViewChoice, ViewCommand, ViewTransition};
 
 /// Adds the `oxide.gameplay.*`, `oxide.input.*`, `oxide.nav.*`, `oxide.ai.*`, `oxide.camera.*` and
 /// `oxide.camera_rail.*` methods.
@@ -33,6 +34,7 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::INPUT_ACTIONS, input_actions)
         .with_method(methods::INPUT_REBIND, input_rebind)
         .with_method(methods::INPUT_INJECT, input_inject)
+        .with_method(methods::INPUT_CONTROLS, input_controls)
         .with_method(methods::NAV_DEBUG_DRAW, nav_debug_draw)
         .with_method(methods::NAV_INFO, nav_info)
         .with_method(methods::NAV_PATH, nav_path)
@@ -180,6 +182,23 @@ fn input_inject(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         None => {}
     }
     Ok(json!({ "held": injected.held.len() }))
+}
+
+fn input_controls(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: InputControls = optional(params)?;
+    let mut controls = world.get_resource_mut::<PlayerControls>().ok_or_else(not_enabled)?;
+    if let Some(enabled) = params.enabled {
+        controls.enabled = enabled;
+    }
+    if let Some(show_mouse) = params.show_mouse {
+        controls.show_mouse = show_mouse;
+    }
+    Ok(json!({
+        "enabled": controls.enabled,
+        "show_mouse": controls.show_mouse,
+        "active": controls.active(),
+        "mouse_shown": controls.mouse_shown(),
+    }))
 }
 
 fn nav_debug_draw(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -362,6 +381,7 @@ fn camera_state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             "name": names(world, camera),
             "own": view.is_own(),
             "blending": view.blending(),
+            "black": view.black(),
             "position": view.pose().map(|pose| pose.translation.to_array()),
             "rotation": view.pose().map(|pose| pose.rotation.to_array()),
             "fov_degrees": view.pose().map(|pose| pose.fov.to_degrees()),
@@ -387,11 +407,15 @@ fn camera_view(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
         (None, None) => ViewChoice::Own,
     };
+    let transition = match &params.transition {
+        Some(text) => Some(ViewTransition::parse(text).ok_or_else(|| invalid_params(format!("\"{text}\" is not a transition: `glide` or `fade_to_black`")))?),
+        None => None,
+    };
     let curve = match &params.curve {
         Some(text) => Some(oxide_spline::EaseCurve::parse(text).ok_or_else(|| invalid_params(format!("\"{text}\" is not a curve: a preset or `x1, y1, x2, y2`")))?),
         None => None,
     };
-    world.write_message(ViewCommand { to, seconds: params.seconds, curve });
+    world.write_message(ViewCommand { to, transition, seconds: params.seconds, curve });
     Ok(json!({ "queued": true }))
 }
 

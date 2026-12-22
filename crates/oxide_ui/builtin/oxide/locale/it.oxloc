@@ -79,5 +79,12 @@
         "action.interact": "Interagisci",
         "action.quick_save": "Salvataggio rapido",
         "action.quick_load": "Caricamento rapido",
+        "action.camera_tour": "Sorvolo",
+        "action.camera_tour_play": "Pausa del sorvolo",
+
+        "camera_tour.enter": "Sorvolo",
+        "camera_tour.play": "Riprendi",
+        "camera_tour.pause": "Pausa",
+        "camera_tour.exit": "Torna al giocatore",
     },
 )

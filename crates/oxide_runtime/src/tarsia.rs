@@ -461,6 +461,10 @@ mod natives {
         View(oxide_gameplay::view::ViewCommand),
         #[cfg(feature = "gameplay")]
         Rail(oxide_gameplay::camera_rail::CameraRailCommand),
+        #[cfg(feature = "gameplay")]
+        PlayerControls(bool),
+        #[cfg(feature = "gameplay")]
+        ShowMouse(bool),
     }
 
     #[derive(Resource, Clone, Default)]
@@ -517,6 +521,8 @@ mod natives {
         hooks.natives.insert("level".into(), level);
         #[cfg(feature = "gameplay")]
         hooks.natives.insert("camera".into(), camera_hook(&requests));
+        #[cfg(feature = "gameplay")]
+        hooks.natives.insert("controls".into(), controls_hook(&requests));
         #[cfg(feature = "audio")]
         {
             let music: NativeHook = {
@@ -634,9 +640,23 @@ mod natives {
     /// `camera.*`: requests to the Cameraman (`docs/cameraman.md`), the camera to
     /// look through and the Camera Rails (`docs/camera-rail.md`).
     #[cfg(feature = "gameplay")]
+    fn controls_hook(requests: &NativeRequests) -> NativeHook {
+        let requests = requests.clone();
+        Arc::new(move |name: &str, args: &[Value]| {
+            let on = !matches!(args.first(), Some(Value::Bool(false)));
+            requests.push(match name {
+                "controls.player" => NativeRequest::PlayerControls(on),
+                "controls.show_mouse" => NativeRequest::ShowMouse(on),
+                _ => return None,
+            });
+            Some(Value::Void)
+        })
+    }
+
+    #[cfg(feature = "gameplay")]
     fn camera_hook(requests: &NativeRequests) -> NativeHook {
         use oxide_gameplay::cameraman::{CameraMode, CameramanCommand};
-        use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand};
+        use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand, ViewTransition};
         let requests = requests.clone();
         let travel = |mut command: ViewCommand, args: &[Value], first: usize| {
             command.seconds = number(args, first).map(|seconds| seconds.max(0.0));
@@ -661,6 +681,14 @@ mod natives {
                         None => ViewCommand::back(),
                     };
                     requests.push(NativeRequest::View(travel(command, args, 1)));
+                    return Some(Value::Void);
+                }
+                "camera.fade_to" => {
+                    let command = match text(args, 0).filter(|name| !name.is_empty()) {
+                        Some(name) => ViewCommand::named(name),
+                        None => ViewCommand::back(),
+                    };
+                    requests.push(NativeRequest::View(travel(command.by(ViewTransition::FadeToBlack), args, 1)));
                     return Some(Value::Void);
                 }
                 "camera.view_player" => {
@@ -704,6 +732,7 @@ mod natives {
         #[cfg(feature = "gameplay")] mut cameras: Option<ResMut<Messages<oxide_gameplay::cameraman::CameramanCommand>>>,
         #[cfg(feature = "gameplay")] mut views: Option<ResMut<Messages<oxide_gameplay::view::ViewCommand>>>,
         #[cfg(feature = "gameplay")] mut rails: Option<ResMut<Messages<oxide_gameplay::camera_rail::CameraRailCommand>>>,
+        #[cfg(feature = "gameplay")] mut controls: Option<ResMut<oxide_gameplay::character::PlayerControls>>,
         mut levels: Option<ResMut<LevelRequests>>,
         #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
     ) {
@@ -743,6 +772,18 @@ mod natives {
                 NativeRequest::Rail(command) => {
                     if let Some(rails) = rails.as_mut() {
                         rails.write(command);
+                    }
+                }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::PlayerControls(on) => {
+                    if let Some(controls) = controls.as_mut() {
+                        controls.enabled = on;
+                    }
+                }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::ShowMouse(on) => {
+                    if let Some(controls) = controls.as_mut() {
+                        controls.show_mouse = on;
                     }
                 }
             }
@@ -786,7 +827,7 @@ mod natives {
         #[cfg(feature = "gameplay")]
         #[test]
         fn view_and_rail_natives_become_commands() {
-            use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand};
+            use oxide_gameplay::prelude::{CameraRailCommand, EaseCurve, RailAction, ViewCommand, ViewTransition};
             let requests = NativeRequests::default();
             let hook = camera_hook(&requests);
             let text = |text: &str| Value::String(text.into());
@@ -794,12 +835,18 @@ mod natives {
             hook("camera.view_player", &[Value::Float(0.5)]);
             hook("camera.play_rail", &[text("Intro")]);
             hook("camera.seek_rail", &[text(""), Value::Float(3.0)]);
+            hook("camera.fade_to", &[text(""), Value::Float(1.5)]);
+            controls_hook(&requests)("controls.player", &[Value::Bool(false)]);
+            controls_hook(&requests)("controls.show_mouse", &[Value::Bool(true)]);
             let pending = std::mem::take(&mut *requests.0.lock().unwrap());
-            let [NativeRequest::View(view), NativeRequest::View(back), NativeRequest::Rail(play), NativeRequest::Rail(seek)] = &pending[..] else {
+            let [NativeRequest::View(view), NativeRequest::View(back), NativeRequest::Rail(play), NativeRequest::Rail(seek), NativeRequest::View(fade), NativeRequest::PlayerControls(false), NativeRequest::ShowMouse(true)] =
+                &pending[..]
+            else {
                 panic!("{} requests", pending.len());
             };
             assert_eq!(*view, ViewCommand::named("Shot").over(2.0).along(EaseCurve::named("Ease Out").unwrap()));
             assert_eq!(*back, ViewCommand::back().over(0.5));
+            assert_eq!(*fade, ViewCommand::back().by(ViewTransition::FadeToBlack).over(1.5));
             assert_eq!(*play, CameraRailCommand::named("Intro", RailAction::Play));
             assert_eq!(*seek, CameraRailCommand { rail: None, name: None, action: RailAction::Seek(3.0) });
         }

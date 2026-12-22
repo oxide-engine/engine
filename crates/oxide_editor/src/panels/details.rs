@@ -1483,7 +1483,7 @@ impl Render for DetailsPanel {
                 let rank = |name: &str| match name {
                     brp::NAME => 0,
                     brp::TRANSFORM => 1,
-                    component_info::CAMERA_RAIL | component_info::CAMERAMAN => 2,
+                    component_info::CAMERA_RAIL | component_info::CAMERA_TOUR | component_info::CAMERAMAN => 2,
                     _ => 3,
                 };
                 values.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| short(&a.0).cmp(short(&b.0))));

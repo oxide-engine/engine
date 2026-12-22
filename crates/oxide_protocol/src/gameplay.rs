@@ -23,6 +23,9 @@ pub mod methods {
     pub const INPUT_REBIND: &str = "oxide.input.rebind";
     /// Parameters: [`super::InputInject`]. Simulated input.
     pub const INPUT_INJECT: &str = "oxide.input.inject";
+    /// Optional parameters: [`super::InputControls`]. Whether the player's
+    /// keys and mouse play; replies with how they are.
+    pub const INPUT_CONTROLS: &str = "oxide.input.controls";
     /// Optional parameters: [`super::DebugDraw`]; without parameters it toggles.
     pub const NAV_DEBUG_DRAW: &str = "oxide.nav.debug_draw";
     /// Optional parameters: [`super::NavInfo`]. State of the navmesh and, if
@@ -111,6 +114,15 @@ pub struct InputInject {
     pub value: Option<[f32; 2]>,
     #[serde(default)]
     pub tap: bool,
+}
+
+/// `PlayerControls` of the game: what is left out stays as it is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct InputControls {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[serde(default)]
+    pub show_mouse: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -206,6 +218,10 @@ pub struct CameraViewParams {
     /// Or its name in the level. Neither: back to the player's camera.
     #[serde(default)]
     pub name: Option<String>,
+    /// `glide` (the picture travels there) or `fade_to_black`; without it, as
+    /// the Camera Rail wants, or a glide.
+    #[serde(default)]
+    pub transition: Option<String>,
     /// Length of the transition (0: a cut); without it, that of the Camera
     /// Rail it goes to or comes back from, or one second.
     #[serde(default)]
