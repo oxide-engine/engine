@@ -350,7 +350,7 @@ mod tests {
     use super::*;
 
     fn sample(frame: f32, game: f32, render: f32, gpu: f32) -> FrameSample {
-        FrameSample { frame: 0, frame_ms: frame, game_ms: game, render_ms: render, gpu_ms: gpu }
+        FrameSample { frame: 0, frame_ms: frame, game_ms: game, render_ms: render, gpu_ms: gpu, ..Default::default() }
     }
 
     #[test]

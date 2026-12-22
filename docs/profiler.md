@@ -47,6 +47,9 @@ The panel reads the game four times a second, and only while it is visible.
     `patina_reflections` and `patina_translucency_volume`.
   - VFX adds `vfx_simulate`, `vfx_sort` (Alpha emitters only) and `vfx_draw`.
   - Without timestamp queries on the GPU, only the CPU time remains.
+  - The GPU time of the frame is measured from its first command to its last, not
+    summed from the passes: the difference is work that no pass declares, and the
+    waits between them.
 - **Memory**:
   - process RAM (working set and private);
   - VRAM allocated and reserved according to the wgpu allocator, split by group
@@ -61,7 +64,9 @@ The panel reads the game four times a second, and only while it is visible.
   - Facet meshes and clusters drawn by Facet in the last frame read;
   - lights (and how many with shadows);
   - particle effects;
-  - game cameras.
+  - game cameras;
+  - views drawn (the camera, and the ones Patina photographs the objects with) and
+    command buffers handed to the GPU: each costs the CPU, whatever is in it.
 
 Commands at the top:
 
@@ -72,8 +77,8 @@ Commands at the top:
   average and the worst frame.
 - **Export CSV** writes the capture to `Saved/Profiling/capture-<date>.csv` of
   the project: one row per frame, one column per time in milliseconds
-  (`frame_ms`, `game_cpu_ms`, `render_cpu_ms`, `gpu_ms`, then `cpu:<schedule>` and
-  `gpu:<pass>`). The path ends up in the Output Log.
+  (`frame_ms`, `game_cpu_ms`, `render_cpu_ms`, `gpu_ms`), `views` and `command_buffers`, then `cpu:<schedule>` and
+  `gpu:<pass>`. The path ends up in the Output Log.
 - **Viewport stats Off / Unit / GPU**: the overlay in the viewport.
 
 If the game is slow to respond, the panel keeps the last state and shows

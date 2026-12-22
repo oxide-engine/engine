@@ -16,13 +16,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bevy::diagnostic::DiagnosticsStore;
+use bevy::diagnostic::{Diagnostic, DiagnosticPath, Diagnostics, DiagnosticsStore, RegisterDiagnostic};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use oxide_protocol::profiler::{MemoryGroup, PassTiming};
+
+use crate::gpu_frame::GpuFrameShared;
 
 /// Turns on the timestamp queries of the passes (just once, whoever
 /// calls it). With `log`, also prints the diagnostics to the log once a
@@ -35,6 +37,12 @@ pub fn enable_gpu_timings(app: &mut App, log: bool) {
         app.add_plugins(bevy::diagnostic::LogDiagnosticsPlugin::default());
     }
 }
+
+/// The whole frame on the GPU, the command buffers and the views, among the
+/// diagnostics (`--oxide-timing` prints them).
+const GPU_FRAME: DiagnosticPath = DiagnosticPath::const_new("gpu_frame");
+const COMMAND_BUFFERS: DiagnosticPath = DiagnosticPath::const_new("command_buffers");
+const VIEWS: DiagnosticPath = DiagnosticPath::const_new("views");
 
 /// The measured phases of the render world, in order.
 pub const RENDER_PHASES: [&str; 5] = ["Extract commands & views", "Queue", "Prepare", "Render graph", "Cleanup"];
@@ -76,6 +84,13 @@ pub struct GpuTimings {
     pub total_ms: Option<f64>,
     /// Sum of the top-level passes in the last frame, ms.
     pub last_total_ms: Option<f64>,
+    /// The whole frame, from its first command to its last (average), ms.
+    pub frame_ms: Option<f64>,
+    /// The same in the last frame read, ms.
+    pub last_frame_ms: Option<f64>,
+    pub command_buffers: u32,
+    /// Cameras drawn, those of the captures of Patina included.
+    pub views: u32,
 }
 
 /// Collects GPU times, render phases, memory and counters. `oxide_runtime`
@@ -89,6 +104,10 @@ impl Plugin for RenderProfilerPlugin {
             return;
         }
         enable_gpu_timings(app, std::env::args().any(|arg| arg == "--oxide-timing"));
+        app.add_plugins(crate::gpu_frame::plugin)
+            .register_diagnostic(Diagnostic::new(GPU_FRAME).with_suffix("ms"))
+            .register_diagnostic(Diagnostic::new(COMMAND_BUFFERS))
+            .register_diagnostic(Diagnostic::new(VIEWS));
         let shared = RenderProfileShared::default();
         app.insert_resource(shared.clone())
             .init_resource::<GpuTimings>()
@@ -239,7 +258,17 @@ pub fn group_allocations<'a>(allocations: impl Iterator<Item = (&'a str, u64)>) 
 }
 
 /// The passes from the diagnostics: `render/<span…>/elapsed_gpu` and `elapsed_cpu`.
-fn collect_gpu_timings(store: Res<DiagnosticsStore>, mut timings: ResMut<GpuTimings>) {
+fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>, mut diagnostics: Diagnostics, mut timings: ResMut<GpuTimings>) {
+    let frame = whole.read();
+    if let Some(ms) = frame.ms {
+        diagnostics.add_measurement(&GPU_FRAME, || f64::from(ms));
+    }
+    diagnostics.add_measurement(&COMMAND_BUFFERS, || f64::from(frame.command_buffers));
+    diagnostics.add_measurement(&VIEWS, || f64::from(frame.views));
+    timings.frame_ms = store.get(&GPU_FRAME).and_then(Diagnostic::average);
+    timings.last_frame_ms = frame.ms.map(f64::from);
+    timings.command_buffers = frame.command_buffers;
+    timings.views = frame.views;
     let mut average: Vec<PassTiming> = Vec::new();
     let mut last: Vec<PassTiming> = Vec::new();
     for diagnostic in store.iter() {

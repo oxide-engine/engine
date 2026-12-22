@@ -50,6 +50,8 @@ pub mod outline;
 #[cfg(feature = "bevy")]
 pub mod probes;
 #[cfg(feature = "bevy")]
+mod gpu_frame;
+#[cfg(feature = "bevy")]
 pub mod profiler;
 #[cfg(feature = "bevy")]
 pub mod scalability;
