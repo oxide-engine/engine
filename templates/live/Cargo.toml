@@ -22,6 +22,11 @@ oxide_runtime = { path = "{{oxide_runtime_path}}", features = ["live"] }
 # `bevy` crate among the game's direct dependencies.
 bevy = "{{bevy_version}}"
 
+# The engine's own copy, which does not hold on to the memory of the graphics driver
+# (third_party/wgpu-hal/OXIDE.md in the engine).
+[patch.crates-io]
+wgpu-hal = { path = "{{engine_path}}/third_party/wgpu-hal" }
+
 # As in the engine: the game's code rebuilds quickly, dependencies run
 # optimized.
 [profile.dev]
