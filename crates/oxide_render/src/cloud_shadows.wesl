@@ -11,6 +11,12 @@ import package::sun_light::sun_index;
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_pbr::render::mesh_view_bindings::{view, lights, deferred_prepass_texture};
 import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT;
+@if(CONTACT_SHADOWS && DEPTH_PREPASS)
+import bevy_pbr::render::{
+    mesh_view_bindings::contact_shadows_settings,
+    mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_CONTACT_SHADOWS_ENABLED_BIT,
+    pbr_functions::calculate_contact_shadow,
+};
 import bevy_pbr::render::mesh_types::MESH_FLAGS_SHADOW_RECEIVER_BIT;
 import bevy_pbr::render::pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
 import bevy_pbr::render::pbr_lighting as lighting;
@@ -99,6 +105,18 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     if receives_shadows
         && ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_SHADOWS_ENABLED_BIT) != 0u {
         shadow = fetch_directional_shadow(sun_index(), pbr.world_position, pbr.world_normal, view_z, in.position.xy);
+    }
+    // Where a contact shadow already took the sun away there is none left to take: without
+    // this the leaves were full of black dots under the clouds.
+    @if(CONTACT_SHADOWS && DEPTH_PREPASS)
+    if receives_shadows && shadow > 0.0 && contact_shadows_settings.linear_steps > 0u
+        && ((*light).flags & DIRECTIONAL_LIGHT_FLAGS_CONTACT_SHADOWS_ENABLED_BIT) != 0u {
+        shadow *= calculate_contact_shadow(
+            pbr.world_position.xyz,
+            in.position.xy,
+            (*light).direction_to_light,
+            contact_shadows_settings.linear_steps,
+        );
     }
     var sun = lighting::directional_light(sun_index(), &input, true) * shadow * view.exposure;
     // And the sun that comes through the leaves (`foliage_sss.wesl`).

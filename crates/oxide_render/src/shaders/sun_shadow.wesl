@@ -3,6 +3,8 @@
 const SUN_REACH: f32 = 45.0;
 /// The widest penumbra, in texels of the shadow map: a wider one would show its samples.
 const SUN_WIDEST: f32 = 16.0;
+/// The same where every pixel takes the same samples.
+const SUN_WIDEST_STILL: f32 = 8.0;
 /// Up to here, in texels, Bevy's even filter is as wide: it has no grain, and below it the
 /// texels themselves would show.
 const SUN_NARROWEST: f32 = 2.0;
@@ -24,14 +26,19 @@ fn sun_disc(index: u32, count: u32, random: f32) -> vec3<f32> {
 fn sample_shadow_map_sun(place: vec3<f32>, layer: i32, metres: f32, texel: f32, slope: f32, frag_coord_xy: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(view_bindings::directional_shadow_textures).xy);
     let map_per_metre = 1.0 / (texel * size);
-    // Another pattern at every frame only for who puts the frames together (temporal
-    // anti-aliasing, which asks for sharper mips).
-    let frame = select(0u, view_bindings::globals.frame_count, view_bindings::view.mip_bias < 0.0);
-    let random = utils::interleaved_gradient_noise(frag_coord_xy, frame);
+    // Every pixel and every frame takes samples of its own only for who puts the frames
+    // together (temporal anti-aliasing, which asks for sharper mips). The others would see dots:
+    // for them the samples are the same everywhere, and closer to one another.
+    let temporal = view_bindings::view.mip_bias < 0.0;
+    var random = 0.0;
+    if temporal {
+        random = utils::interleaved_gradient_noise(frag_coord_xy, view_bindings::globals.frame_count);
+    }
+    let widest = select(SUN_WIDEST_STILL, SUN_WIDEST, temporal);
 
     // Where the texels are large the whole penumbra is narrower than they are.
     let narrow = SUN_NARROWEST * texel;
-    let reach = min(slope * SUN_REACH, SUN_WIDEST * texel);
+    let reach = min(slope * SUN_REACH, widest * texel);
     if reach < narrow * 1.75 {
         return sample_shadow_map_castano_thirteen(place.xy, place.z, layer);
     }
@@ -42,7 +49,9 @@ fn sample_shadow_map_sun(place: vec3<f32>, layer: i32, metres: f32, texel: f32, 
     var above = 0.0;
     var found = 0.0;
     for (var i = 0u; i < SUN_SEARCH; i++) {
-        let p = sun_disc(i, SUN_SEARCH, random) * reach;
+        // The same places for every pixel: found by chance, a gap or a leaf changed the
+        // softness of single pixels, and left dots that the frames together did not hide.
+        let p = sun_disc(i, SUN_SEARCH, 0.0) * reach;
         let at = clamp((place.xy + p.xy * map_per_metre) * size, vec2(0.0), size - 1.0);
         let height = (textureLoad(view_bindings::directional_shadow_textures, vec2<i32>(at), layer, 0) - place.z) * metres;
         if height > 0.0 && height * slope >= p.z - narrow {

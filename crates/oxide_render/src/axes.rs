@@ -154,7 +154,29 @@ const PATCHES: &[Patch] = &[
     // in a mirrored view `front_facing` says the opposite.
     Patch {
         file: "bevy_pbr/render/pbr_functions.wesl",
-        edits: &[("return is_front == positive_determinant;", "let mirrored = view_bindings::view.clip_from_view[0][0] < 0.0;\n    return (is_front != mirrored) == positive_determinant;")],
+        edits: &[
+            ("return is_front == positive_determinant;", "let mirrored = view_bindings::view.clip_from_view[0][0] < 0.0;\n    return (is_front != mirrored) == positive_determinant;"),
+            // Not about the mirror: the noise of the contact shadows changes at every frame only
+            // for who puts the frames together, as that of the sun's (`shaders/sun_shadow.wesl`).
+            // For the others it would flicker.
+            ("i32(view_bindings::globals.frame_count % noise_layers),", "i32(select(0u, view_bindings::globals.frame_count % noise_layers, view_bindings::view.mip_bias < 0.0)),"),
+            (
+                "utils::interleaved_gradient_noise(frag_coord, view_bindings::globals.frame_count)",
+                "utils::interleaved_gradient_noise(frag_coord, select(0u, view_bindings::globals.frame_count, view_bindings::view.mip_bias < 0.0))",
+            ),
+        ],
+    },
+    // Not about the mirror: sharpening looks for the room left before black and white in the
+    // four neighbours of a pixel and not in the pixel. One darker than all of them, a leaf in
+    // front of the sky, went below zero and came out black, and white had no limit at all.
+    // Temporal antialiasing leaves no pixel alone and hid it.
+    Patch {
+        file: "bevy_anti_alias/contrast_adaptive_sharpening/robust_contrast_adaptive_sharpening.wesl",
+        edits: &[
+            ("const peakC = vec2<f32>(10.0, -40.0);", "const peakC = vec2<f32>(1.0, -4.0);"),
+            ("let mn4 = min(min(b, d), min(f, h));", "let mn4 = clamp(min(e.rgb, min(min(b, d), min(f, h))), vec3(0.0), vec3(0.999));"),
+            ("let mx4 = max(max(b, d), max(f, h));", "let mx4 = clamp(max(e.rgb, max(max(b, d), max(f, h))), vec3(0.0001), vec3(1.0));"),
+        ],
     },
     // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
     // slides over a landscape with the camera. They fade out over its last part instead.
@@ -172,6 +194,19 @@ const PATCHES: &[Patch] = &[
             (
             "    return shadow;\n}\n\nfn cascade_debug_visualization(",
             "    let end = (*light).cascades[(*light).num_cascades - 1u].far_bound;\n    let fade = saturate((-view_z / end - 0.8) / 0.2);\n    return mix(shadow, 1.0, fade * fade * (3.0 - 2.0 * fade));\n}\n\nfn cascade_debug_visualization(",
+            ),
+        ],
+    },
+    // Not about the mirror: what hides the ambient light from a surface (the occlusion of its
+    // material, the inside of a crown) hides the sky it mirrors too, as the occlusion on the
+    // screen does. Without it leaves in the shade were grey and blue.
+    Patch {
+        file: "bevy_pbr/deferred/deferred_lighting.wesl",
+        edits: &[
+            ("@if(SCREEN_SPACE_AMBIENT_OCCLUSION) {\n        let ssao_tex_pos", "    let own_occlusion = pbr_input.diffuse_occlusion.r;\n@if(SCREEN_SPACE_AMBIENT_OCCLUSION) {\n        let ssao_tex_pos"),
+            (
+                "        output_color = pbr_functions::apply_pbr_lighting(pbr_input);",
+                "        let own_facing = max(dot(pbr_input.N, pbr_input.V), 0.0001);\n        let own_roughness = pbr_input.material.perceptual_roughness * pbr_input.material.perceptual_roughness;\n        pbr_input.specular_occlusion = min(pbr_input.specular_occlusion, saturate(pow(own_facing + own_occlusion, exp2(-16.0 * own_roughness - 1.0)) - 1.0 + own_occlusion));\n        output_color = pbr_functions::apply_pbr_lighting(pbr_input);",
             ),
         ],
     },

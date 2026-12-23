@@ -707,8 +707,16 @@ fn cloud_shadows(
         // table the glancing highlight of a low sun comes out stronger than the one to take
         // away, and what is left is the blue of the sky.
         let mut defs: Vec<ShaderDefVal> = vec![filter.into(), "DEFERRED_PREPASS".into(), "DFG_LUT".into()];
-        if view_key.contains(MeshPipelineViewLayoutKey::ATMOSPHERE) {
-            defs.push("ATMOSPHERE".into());
+        for (key, def) in [
+            (MeshPipelineViewLayoutKey::ATMOSPHERE, "ATMOSPHERE"),
+            // The contact shadows, with the same noise.
+            (MeshPipelineViewLayoutKey::DEPTH_PREPASS, "DEPTH_PREPASS"),
+            (MeshPipelineViewLayoutKey::CONTACT_SHADOWS, "CONTACT_SHADOWS"),
+            (MeshPipelineViewLayoutKey::STBN, "BLUE_NOISE_TEXTURE"),
+        ] {
+            if view_key.contains(key) {
+                defs.push(def.into());
+            }
         }
         let view_layout = shader.mesh_view_layouts.get_view_layout(view_key);
         let fullscreen = shader.fullscreen.to_vertex_state();
