@@ -165,6 +165,25 @@ A game outside the editor is built with Tracy like this:
 cargo run -p gameplay_demo --profile development --features oxide_runtime/tracy
 ```
 
+**From the command line**, without the window: `tracy-capture` records and `tracy-csvexport` turns a recording into a
+table (both are next to `tracy-profiler`). Start the game, bring it where it is slow (`oxide game run`,
+`oxide.camera_rail.control`…), then
+
+```powershell
+tracy-capture.exe -f -o flight.tracy -a 127.0.0.1 -s 5
+```
+
+```powershell
+tracy-csvexport.exe -u -f finish_command_buffer flight.tracy
+```
+
+- `-s` is in seconds from when it connects; the recording also holds everything since the game started, so look at the
+  last seconds only. Without `-u` the table has one line per zone (total, mean, longest; `-e` for the time of the zone
+  alone), with `-u` one per event, with its start and its thread.
+- What wgpu costs the CPU is in `finish_command_buffer{system=…}`, one per command buffer with the system that recorded
+  it (they run on several threads at once), and in `queue_submit`. `camera_schedule{camera=…}` is what each view costs the
+  render thread: a view that nobody looks at costs as much as the one on the screen.
+
 Notes:
 
 - Tracy adds a zone for every system: the frame costs a little more.
