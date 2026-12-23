@@ -1,7 +1,9 @@
 """Shared pieces of the plant converters: mesh helpers, crown occlusion, GLB writer."""
 import numpy as np, struct, json, io, os, subprocess, tempfile
-from PIL import Image
+from PIL import Image, ImageFile
 import meshutil as mu
+# Pillow writes a JPEG in one piece, and a large one full of grain does not fit in its own.
+ImageFile.MAXBLOCK = 1 << 27
 BLENDER = r"C:/Program Files/Blender Foundation/Blender 5.1/blender.exe"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -164,6 +166,12 @@ class Glb:
             f.write(struct.pack("<II", len(j), 0x4E4F534A)); f.write(j); f.write(struct.pack("<II", len(self.bin), 0x004E4942)); f.write(self.bin)
         return os.path.getsize(path)
 
+def matt(im, least=0.7):
+    """Leaves are matt from where one usually looks at a plant: every pixel is another
+    leaf at another angle, and a glossy one mirrors the sky as a grey sparkle all over
+    a crown in the shade. `least`: the roughness of the glossiest spot."""
+    a = np.asarray(im).astype(np.float32) / 255; a[..., 1] = least + (1 - least) * a[..., 1]
+    return Image.fromarray((a * 255 + 0.5).astype(np.uint8))
 def tex(path, size, gain=1.0, saturation=1.0, zero_blue=False, gamma=1.0, tint=None):
     im = Image.open(path).convert("RGB")
     # A bark is a strip, eight or sixteen times as long as it is wide: it keeps its shape.

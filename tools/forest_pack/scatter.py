@@ -1,4 +1,5 @@
-"""Ground cover, shrubs, rocks and dead wood of the forest pack -> one GLB each.
+"""Ground cover, shrubs, rocks and dead wood of the forest pack -> one glTF each,
+with its pictures by the side.
 python scatter.py <pack folder> <out folder> [name ...]"""
 import sys, os, numpy as np, collections
 from PIL import Image
@@ -64,15 +65,31 @@ def compose_tile(parts, cfg, rng):
                 out.append(dict(name=k, co=(co @ m.T + at).astype(np.float32), n=None, uv=uv, tris=tr, material=parts[0]["material"], tint=tone))
     return out
 
+def round_pieces(co, tris, comp, count):
+    """Two flags per vertex: it is on a round piece (a stem: the sides of a tube face every
+    way and cancel out, those of a leaf add up), and that piece is wound inside out."""
+    p = co[tris].astype(np.float64); area = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]); size = np.linalg.norm(area, axis=1)
+    total = np.bincount(comp, size, count) + 1e-15; per_piece = lambda v: np.stack([np.bincount(comp, v[:, i], count) for i in range(3)], 1)
+    centre = per_piece(p.mean(1) * size[:, None]) / total[:, None]
+    round_ = np.linalg.norm(per_piece(area), axis=1) / total < 0.35
+    inside_out = round_ & (np.bincount(comp, np.sum(area * (p.mean(1) - centre[comp]), axis=1), count) < 0)
+    stem, turned = np.zeros(len(co), bool), np.zeros(len(co), bool)
+    stem[tris.ravel()] = np.repeat(round_[comp], 3); turned[tris.ravel()] = np.repeat(inside_out[comp], 3)
+    return stem, turned
+
 def convert(pack, out, cfg):
     name = cfg["name"]; path = os.path.join(pack, "scatter", cfg["src"]); folder = os.path.dirname(path)
     parts, g = gltfin.load(path); rng = np.random.default_rng(cfg.get("seed", 3))
+    # The pictures of one plant of the pack are upside down for its file: its triangles fall
+    # between the leaves of the picture instead of on them.
+    if cfg.get("flip_v"):
+        for p in parts: p["uv"] = np.column_stack([p["uv"][:, 0], 1 - p["uv"][:, 1]])
     if "filter" in cfg: parts = [p for p in parts if cfg["filter"](p["name"])]
     if "tile" in cfg: parts = compose_tile(parts, cfg, rng)
     by_mat = collections.defaultdict(list)
     for p in parts: by_mat[p["material"]].append((p["co"], p["uv"], p["tris"]))
     tints = {m: np.vstack([np.tile(np.asarray(p.get("tint", (1, 1, 1)), np.float32), (len(p["co"]), 1)) for p in parts if p["material"] == m]) for m in by_mat}
-    glb = F.Glb(); stats = {}; built = []
+    glb = F.Glb(out); stats = {}; built = []
     lo = np.min([p["co"].min(0) for p in parts], axis=0); hi = np.max([p["co"].max(0) for p in parts], axis=0)
     centre = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + cfg.get("sink", 0.0)]); scale = cfg.get("scale", 1.0)
     if "height" in cfg: scale = cfg["height"] / (hi[2] - lo[2])
@@ -126,22 +143,27 @@ def convert(pack, out, cfg):
             vshade = np.ones(len(co)); vshade[tr.ravel()] = np.repeat(per[comp], 3)
             shade = (vshade * (0.8 + 0.2 * foot)).astype(np.float32)
             # Leaves show both faces: the normal follows the face that looks up, so a
-            # meadow takes the light of the sky and not of the ground.
-            n = np.where((n[:, 2] < 0)[:, None], -n, n)
-            up = np.array([0, 0, 1.0]); n = n + up * cfg.get("up_normals", 0.35); n = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
+            # meadow takes the light of the sky and not of the ground. A stem is round
+            # and keeps its own, outwards.
+            stem, turned = round_pieces(co, tr, comp, k); n = np.where(turned[:, None], -n, n)
+            n = np.where((~stem & (n[:, 2] < 0))[:, None], -n, n)
+            up = np.array([0, 0, 1.0]); n = n + up * np.where(stem, 0.0, cfg.get("up_normals", 0.35))[:, None]; n = (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32)
             # ...and the triangle agrees with it, or the renderer would turn it back.
             fn = np.cross(co[tr[:, 1]] - co[tr[:, 0]], co[tr[:, 2]] - co[tr[:, 0]]); wrong = np.sum(fn * n[tr].mean(1), axis=1) < 0
             tr = tr.copy(); tr[wrong] = tr[wrong][:, ::-1]
         else: ao = np.ones(len(co), np.float32)
         tint = tints[mat] if len(tints[mat]) == len(co) else np.ones((len(co), 3), np.float32)
         color = np.column_stack([tint * shade[:, None], ao]).astype(np.float32)
-        size = cfg.get("tex", 1024)
-        alb = glb.image(alb_file, F.tex(os.path.join(folder, alb_file), size, gain=cfg.get("gain", 1.0), saturation=cfg.get("saturation", 1.0), tint=cfg.get("tint")))
-        nrm = glb.image(nrm_file, F.tex(os.path.join(folder, nrm_file), size), quality=92) if nrm_file else None
-        orm = glb.image(orm_file + "#orm", F.tex(os.path.join(folder, orm_file), size, zero_blue=True)) if orm_file else None
+        size = cfg.get("tex", 4096); key = cfg.get("textures", name) + (f"_{mat}" if len({b[4] for b in built}) > 1 else "")
+        def picture(file, kind, **change): 
+            def make(): im = F.tex(os.path.join(folder, file), size, **change); return F.matt(im, cfg["matt"]) if kind == "orm" and "matt" in cfg else im
+            return glb.file(f"textures/{key}_{kind}.jpg", make) if file else None
+        alb = picture(alb_file, "albedo", gain=cfg.get("gain", 1.0), saturation=cfg.get("saturation", 1.0), tint=cfg.get("tint"))
+        nrm = picture(nrm_file, "normal")
+        orm = picture(orm_file, "orm", zero_blue=True)
         mi = glb.material(name, alb, nrm, orm, roughness=cfg.get("roughness", 1.0), double_sided=foliage, occlusion=not foliage)
         glb.primitive(co, n, uv, tr, mi, color); stats[mat] = len(tr)
-    size = glb.save(os.path.join(out, name + ".glb"), name)
+    size = glb.save(os.path.join(out, name + ".gltf"), name)
     print(name, stats, f"{size/1e6:.1f} MB", "height", round(float(top), 2)); sys.stdout.flush()
 
 CONFIGS = {
@@ -150,20 +172,20 @@ CONFIGS = {
     # (saturation 0.25, about 0.59 sRGB = 0.31 linear); the tone of each tuft gives
     # the colour, in linear values so that the albedo comes out real: fresh green
     # (0.06, 0.11, 0.025), olive, straw (0.26, 0.21, 0.07), dry.
-    "lawn": dict(name="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", roughness=0.7, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.22, foot=0.5, foot_height=0.6, variation=0.12, up_normals=0.45,
+    "lawn": dict(name="grass", textures="grass", src="WildGrass/SM_WildGrass_Patch01_01.gltf", roughness=0.7, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.22, foot=0.5, foot_height=0.6, variation=0.12, up_normals=0.45,
                  tones=[((0.19, 0.35, 0.08), 4.5), ((0.29, 0.33, 0.09), 2.5), ((0.85, 0.69, 0.24), 2.0), ((0.48, 0.35, 0.15), 1.0)],
-                 tile=dict(Tuft_A05=dict(count=240, scale=(1.6, 2.6), tall=(1.0, 1.8)),
-                           Tuft_E05=dict(count=5, scale=(1.0, 1.4), tall=(1.4, 2.0), keep=0.5, tones=[((1.0, 0.95, 0.7), 1), ((1.0, 0.8, 0.25), 1)]))),
-    "lawn_tall": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", roughness=0.72, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.2, foot=0.5, foot_height=0.6, variation=0.14, up_normals=0.4, seed=5,
+                 tile=dict(Tuft_A05=dict(count=240, rings=4, scale=(1.6, 2.6), tall=(1.0, 1.8)),
+                           Tuft_E05=dict(count=5, rings=4, scale=(1.0, 1.4), tall=(1.4, 2.0), keep=0.5, tones=[((1.0, 0.95, 0.7), 1), ((1.0, 0.8, 0.25), 1)]))),
+    "lawn_tall": dict(name="grass_b", textures="grass", src="WildGrass/SM_WildGrass_Patch03_01.gltf", roughness=0.72, gain=1.9, saturation=0.25, voxel=0.03, extinction=0.2, foot=0.5, foot_height=0.6, variation=0.14, up_normals=0.4, seed=5,
                  tones=[((0.85, 0.69, 0.24), 5), ((0.48, 0.35, 0.15), 2.5), ((0.29, 0.33, 0.09), 2.5)],
-                 tile=dict(Tuft_A05=dict(count=160, scale=(2.2, 3.4), tall=(1.4, 2.6)),
-                           Tuft_E05=dict(count=10, scale=(1.0, 1.5), tall=(1.8, 2.8), keep=0.6, tones=[((1.0, 0.95, 0.7), 2), ((1.0, 0.8, 0.25), 1)]))),
+                 tile=dict(Tuft_A05=dict(count=160, rings=4, scale=(2.2, 3.4), tall=(1.4, 2.6)),
+                           Tuft_E05=dict(count=10, rings=4, scale=(1.0, 1.5), tall=(1.8, 2.8), keep=0.6, tones=[((1.0, 0.95, 0.7), 2), ((1.0, 0.8, 0.25), 1)]))),
     "grass_b": dict(name="grass_b", src="WildGrass/SM_WildGrass_Patch03_01.gltf", ratio=0.045, min_tris=4, roughness=0.55, gain=1.1, saturation=1.1, scale=1.0, voxel=0.03, extinction=0.3, foot=0.55, variation=0.08, seed=5),
-    "fern": dict(name="fern", src="Fern_B/SM_Fern_BPatch01_1.gltf", ratio=0.12, min_tris=8, roughness=0.5, gain=1.15, voxel=0.04, extinction=0.4, up_normals=0.25),
-    "nettles": dict(name="nettles", src="Nettles_A/SM_Nettles_APatch01_1.gltf", ratio=0.015, min_tris=6, roughness=0.55, gain=1.15, voxel=0.05, extinction=0.4, up_normals=0.2),
-    "shrub": dict(name="shrub", src="Tree_A_Sprout/SM_Tree_A_SproutPatch01_1.gltf", ratio=0.3, min_tris=6, roughness=0.55, gain=1.1, voxel=0.05, extinction=0.4, up_normals=0.2, scale=1.5),
-    "moss_rock_a": dict(name="moss_rock_a", src="rock_moss_set_01/sm_rock_moss_set_01_a.gltf", foliage=False, sink=0.5, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
-    "moss_rock_b": dict(name="moss_rock_b", src="rock_moss_set_01/sm_rock_moss_set_01_d.gltf", foliage=False, sink=0.3, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
+    "fern": dict(name="fern", src="Fern_B/SM_Fern_BPatch01_1.gltf", ratio=0.6, min_tris=24, matt=0.55, gain=1.15, voxel=0.04, extinction=0.4, up_normals=0.25),
+    "nettles": dict(name="nettles", src="Nettles_A/SM_Nettles_APatch01_1.gltf", ratio=0.25, min_tris=10, matt=0.55, gain=1.15, voxel=0.05, extinction=0.4, up_normals=0.2),
+    "shrub": dict(name="shrub", src="Tree_A_Sprout/SM_Tree_A_SproutPatch01_1.gltf", flip_v=True, matt=0.7, gain=1.1, voxel=0.05, extinction=0.4, up_normals=0.2, scale=1.5),
+    "moss_rock_a": dict(name="moss_rock_a", textures="moss_rock", src="rock_moss_set_01/sm_rock_moss_set_01_a.gltf", foliage=False, sink=0.5, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
+    "moss_rock_b": dict(name="moss_rock_b", textures="moss_rock", src="rock_moss_set_01/sm_rock_moss_set_01_d.gltf", foliage=False, sink=0.3, gain=1.0, saturation=0.75, tint=(1.0, 1.02, 1.0)),
     "cliff_boulder": dict(name="cliff_boulder", src="cliff_boulders/cliff_boulder_b.gltf", foliage=False, ratio=0.3, sink=0.3),
     "fallen_log": dict(name="fallen_log", src="dead_tree_trunk_02/sm_dead_tree_trunk_02.gltf", foliage=False, ratio=0.3, sink=0.1),
     "fallen_branch": dict(name="fallen_branch", src="Dead_Branch_A/SM_Dead_Branch_A7_01.gltf", foliage=False, sink=0.0),
