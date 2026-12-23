@@ -47,7 +47,7 @@ impl Plugin for CvarGluePlugin {
                 None
             }
         });
-        app.world_mut().get_resource_or_init::<oxide_cvar::CvarRegistry>().allow_dev = dev_allowed(option_env!("OXIDE_PROFILE"));
+        app.world_mut().get_resource_or_init::<oxide_cvar::CvarRegistry>().allow_dev = !shipping();
         // `ProjectAssetsPlugin` comes before Bevy's `AssetPlugin`, so before this one.
         let packed = app.world().get_resource::<ProjectAssets>().map(ProjectAssets::packed_cvars).unwrap_or_default();
         load_startup_values(app.world_mut(), project.as_ref(), packed, args);
@@ -66,10 +66,15 @@ impl Plugin for CvarGluePlugin {
     }
 }
 
-/// DEV variables apply everywhere except in Shipping builds (profile
-/// `dist`, which `oxide_build` passes as `OXIDE_PROFILE`).
-fn dev_allowed(profile: Option<&str>) -> bool {
-    profile != Some("dist")
+/// Whether this is a Shipping build (profile `dist`, which `oxide_build` passes as
+/// `OXIDE_PROFILE`): the DEV variables are refused, and the game listens to `oxide game`
+/// only when it is started with `--oxide-brp-port`.
+pub(crate) fn shipping() -> bool {
+    is_shipping(option_env!("OXIDE_PROFILE"))
+}
+
+fn is_shipping(profile: Option<&str>) -> bool {
+    profile == Some("dist")
 }
 
 /// Startup values: `[cvars]` of the project or `packed` in the archive of a shipped game,
@@ -205,10 +210,10 @@ mod tests {
 
     #[test]
     fn dev_variables_are_refused_only_in_shipping() {
-        assert!(dev_allowed(None));
-        assert!(dev_allowed(Some("development")));
-        assert!(dev_allowed(Some("dev")));
-        assert!(!dev_allowed(Some("dist")));
+        assert!(!is_shipping(None));
+        assert!(!is_shipping(Some("development")));
+        assert!(!is_shipping(Some("dev")));
+        assert!(is_shipping(Some("dist")));
     }
 
     #[derive(Resource, Reflect, Clone, Debug, PartialEq)]

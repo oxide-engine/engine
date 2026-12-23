@@ -29,7 +29,8 @@ impl BrpClient {
         let mut response = self.agent.post(&self.url).send_json(&request)?;
         let reply: Value = response.body_mut().read_json()?;
         if let Some(error) = reply.get("error") {
-            return Err(anyhow!("{method}: {error}"));
+            let message = error.get("message").and_then(Value::as_str).map_or_else(|| error.to_string(), str::to_owned);
+            return Err(anyhow!("{method}: {message}"));
         }
         Ok(reply.get("result").cloned().unwrap_or(Value::Null))
     }

@@ -14,6 +14,7 @@ pub mod cvars;
 pub mod diagnostics;
 pub mod editing;
 pub mod folders;
+mod game_window;
 pub mod hot_restart;
 pub mod instances;
 pub mod level;
@@ -115,11 +116,12 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
-        let remote = change_mesh::register(used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch))))))));
+        let remote = change_mesh::register(used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch).closed_by_default(cvars::shipping()))))))));
         let remote = level::register(remote);
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
         let remote = console_commands::register(remote);
+        let remote = game_window::register(remote);
         #[cfg(feature = "physics")]
         let remote = oxide_physics::register_methods(remote);
         #[cfg(feature = "gameplay")]
@@ -166,7 +168,8 @@ impl PluginGroup for OxidePlugins {
             .add(HotRestartPlugin)
             .add(scene::StartLevelPlugin { hosted })
             .add(profiler::ProfilerPlugin { hosted })
-            .add(console_commands::ConsoleCommandsPlugin { hosted });
+            .add(console_commands::ConsoleCommandsPlugin { hosted })
+            .add(game_window::GameWindowPlugin { hosted });
         #[cfg(feature = "physics")]
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })

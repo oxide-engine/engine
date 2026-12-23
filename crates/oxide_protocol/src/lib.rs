@@ -33,12 +33,14 @@ pub mod vfx;
 pub mod visualization;
 pub mod wave;
 pub mod weather;
+pub mod window;
 
 /// The editor ⇄ game protocol version: the fingerprint of this crate's
 /// sources, computed at build time ([`fingerprint`]). Never bumped by hand.
 pub const PROTOCOL_VERSION: u32 = fingerprint::parse_u32(env!("OXIDE_PROTOCOL_FINGERPRINT"));
 
-/// BRP port (HTTP on localhost) used when the editor does not name one.
+/// BRP port (HTTP on localhost) of a game that nobody gave another one. A Shipping game
+/// opens a port only when it is started with `--oxide-brp-port`.
 pub const DEFAULT_BRP_PORT: u16 = 15702;
 
 /// BRP methods added by Oxide to the standard ones of `bevy_remote`.

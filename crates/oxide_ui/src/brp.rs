@@ -205,7 +205,15 @@ fn navigate(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "focus": world.resource::<crate::UiFocus>().entity.map(Entity::to_bits) }))
 }
 
-fn settings(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+fn settings(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params = params.unwrap_or(Value::Null);
+    if let Some(change) = params.get("set") {
+        let changed = crate::settings::with_changes(world.resource::<GameSettings>(), change).map_err(invalid_params)?;
+        world.resource_mut::<GameSettings>().set_if_neq(changed);
+    }
+    if params.get("save").and_then(Value::as_bool) == Some(true) {
+        world.write_message(crate::settings::SaveSettingsRequest);
+    }
     let settings = world.resource::<GameSettings>().clone();
     let registry = world.resource::<AppTypeRegistry>().read();
     serde_json::to_value(bevy::reflect::serde::TypedReflectSerializer::new(&settings, &registry))

@@ -60,4 +60,14 @@ Editor
   oxide editor help
   oxide editor <method> [<json> | key=value ...] [--port <n>]
 
+A game on its own (packaged too)
+  oxide game launch <game.exe> [--port <n>] [<arguments of the game> ...]   starts it so that it can be driven
+  oxide game status
+  oxide game window [mode=fullscreen|windowed|toggle | width=1920 height=1080]
+  oxide game settings [video.fullscreen=true audio.music=0.5 ...] [save=true]   the player's settings
+  oxide game run <console line>               e.g. r.screen_percentage 80 · stat fps · help
+  oxide game <method> [<json> | key=value ...]
+  (the port: --port, else OXIDE_GAME_PORT, else 15702; a Shipping game listens only when it is
+  started with launch or with --oxide-brp-port <n>)
+
   oxide --help, oxide --version

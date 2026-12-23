@@ -45,6 +45,8 @@ impl CurrentLevel {
 
 pub struct OxideRemotePlugin {
     launch: LaunchArgs,
+    /// Whether the game listens on the default port when it was given none.
+    open: bool,
     /// `oxide.*` methods added by other crates of the runtime (for example scenes).
     extra_methods: std::sync::Mutex<Vec<MethodRegistration>>,
 }
@@ -53,8 +55,21 @@ impl OxideRemotePlugin {
     pub fn new(launch: LaunchArgs) -> Self {
         Self {
             launch,
+            open: true,
             extra_methods: std::sync::Mutex::new(Vec::new()),
         }
+    }
+
+    /// For a game that goes to the players: it can be driven only when it is started with
+    /// `--oxide-brp-port`. Whoever reaches the port may read and change anything in the game.
+    pub fn closed_by_default(mut self, closed: bool) -> Self {
+        self.open = !closed;
+        self
+    }
+
+    /// The port to listen on, if any.
+    fn port(&self) -> Option<u16> {
+        self.launch.brp_port.or(self.open.then_some(DEFAULT_BRP_PORT))
     }
 
     /// Adds a BRP method run on the main world.
@@ -102,9 +117,10 @@ impl Plugin for OxideRemotePlugin {
         for register in self.extra_methods.lock().unwrap().drain(..) {
             remote = register(remote);
         }
-        app.add_plugins(remote).add_plugins(
-            RemoteHttpPlugin::default().with_port(self.launch.brp_port.unwrap_or(DEFAULT_BRP_PORT)),
-        );
+        app.add_plugins(remote);
+        if let Some(port) = self.port() {
+            app.add_plugins(RemoteHttpPlugin::default().with_port(port));
+        }
 
         if let Some(parent_hwnd) = self.launch.parent_hwnd {
             app.insert_resource(EditorHost {
@@ -251,5 +267,18 @@ fn sync_host_window(
     }
     if window.visible {
         host_window::ensure_shown(hwnd);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shipped_game_listens_only_when_asked() {
+        let launch = |brp_port| LaunchArgs { brp_port, ..default() };
+        assert_eq!(OxideRemotePlugin::new(launch(None)).port(), Some(DEFAULT_BRP_PORT));
+        assert_eq!(OxideRemotePlugin::new(launch(None)).closed_by_default(true).port(), None);
+        assert_eq!(OxideRemotePlugin::new(launch(Some(4242))).closed_by_default(true).port(), Some(4242));
     }
 }
