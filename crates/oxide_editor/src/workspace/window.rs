@@ -286,6 +286,8 @@ impl EditorWindow {
         game.push(command("game.reload", !state.playing));
         let help = vec![
             command("help.shortcuts", true),
+            MenuEntry::Separator,
+            command("help.project_readme", crate::readme::file(cx).is_some()),
             command("help.open_logs_folder", crate::log_files::folder(cx).is_some()),
             MenuEntry::Separator,
             command("help.check_updates", true),
@@ -996,6 +998,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "game.restart" => "compile",
         "game.reload" => "restart",
         "help.shortcuts" => "keyboard",
+        "help.project_readme" => "readme",
         "help.open_logs_folder" => "logs-folder",
         "help.check_updates" => "update",
         "help.about" => "info",

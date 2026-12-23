@@ -21,6 +21,7 @@ MyGame/
 [project]
 name = "Sponza"
 format = 1                    # version of the project file format
+show_readme_on_open = true    # the editor shows README.md when the project opens
 
 [content]
 dir = "Content"

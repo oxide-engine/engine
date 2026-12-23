@@ -137,6 +137,10 @@ pub struct ProjectSection {
     /// Version of the project file format.
     #[serde(default = "default_format")]
     pub format: u32,
+    /// The editor shows the `README.md` of the project when it opens. Projects
+    /// made from a template have it on; missing means off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_readme_on_open: Option<bool>,
 }
 
 fn default_format() -> u32 {
@@ -213,7 +217,7 @@ impl Project {
         let file = root.join(project_file_name(name));
         std::fs::create_dir_all(root)?;
         let config = ProjectConfig {
-            project: ProjectSection { name: name.to_owned(), format: default_format() },
+            project: ProjectSection { name: name.to_owned(), format: default_format(), show_readme_on_open: None },
             content: ContentSection::default(),
             import: ImportSection::default(),
             package: PackageSection::default(),

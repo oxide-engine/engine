@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "preferences" | "readme" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -944,6 +944,16 @@ pub mod methods {
     /// `{ "path"?: <.scn.ron in the Content> | null }`: the level the game starts
     /// with outside the editor (`[game] start_level`); without `path` it reads it.
     pub const PROJECT_START_LEVEL: &str = "project.start_level";
+    /// `{}`: the `README.md` of the open project: `{ "path", "text",
+    /// "show_on_open": bool, "open": bool }`; `path` and `text` are null
+    /// when it has none.
+    pub const PROJECT_README: &str = "project.readme";
+    /// `{ "open"?: bool }`: opens the Project README window, whatever the
+    /// setting of the project (`false` closes it).
+    pub const PROJECT_README_OPEN: &str = "project.readme.open";
+    /// `{ "show_readme_on_open": bool }`: changes a setting of the project
+    /// file (`[project]`); answers with the project status.
+    pub const PROJECT_SET: &str = "project.set";
     /// `{ "name", "location"?, "template"?: id, "force"? }`: creates a project
     /// from a template (like `oxide new`; the default template without
     /// `template`) in `location/name` and opens it.
@@ -1176,7 +1186,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "readme" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1470,6 +1480,9 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or .oxideprj file>, "game"?: <exe>, "force"?: bool }"#),
         (PROJECT_UPDATE, "{}"),
         (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
+        (PROJECT_README, "{}"),
+        (PROJECT_README_OPEN, r#"{ "open"?: bool }"#),
+        (PROJECT_SET, r#"{ "show_readme_on_open": bool }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "template"?: <id from project.templates>, "force"?: bool }"#),
         (PROJECT_TEMPLATES, "{}"),
         (PROJECT_BROWSER, r#"{ "template"?: <id>, "name"?: string, "location"?: <folder> }"#),

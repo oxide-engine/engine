@@ -16,6 +16,12 @@ The editor opens on the **Project Browser** (recent projects, Open Project, New 
 
 With `--game <exe>` (or the executable as the first argument) the editor starts that game without compiling; together with `--project` it uses that executable for the project. While a project opens, the splash shows its name in bold over the loading status (`editor.screenshot window=splash` captures it). The splash is turned off in **Edit › Editor Preferences › Startup** or, for one start, with `--nosplash` (also `oxide editor launch --nosplash`).
 
+### The project's README
+
+A project whose `README.md` is worth reading first says so in its project file, `[project] show_readme_on_open = true`: when it opens, the editor shows the file in a window, drawn from its Markdown (headings, lists, tables, code, images, links). Projects made from a template start this way. **Don't show this again** writes `false` in the project file, for everyone who works on it; the same setting is under **Project Settings** in the Import Settings panel with no asset selected, and **Help › Project README** opens the window at any time. A project without the line, or without the file, shows nothing.
+
+Paths of links and images are relative to the project, as on GitHub: an asset opens in its editor, a folder of `Content` in the Content Browser, a text or a picture in the program Windows has for it, the web in the browser. Nothing outside the project folder opens, and a program is only shown in Explorer. The README stays a normal file: **Edit** opens it in your text editor, and the window shows the changes when you come back to it. From the control API: `project.readme`, `project.readme.open`, `project.set show_readme_on_open=false`. The code is `crates/oxide_editor/src/readme.rs`.
+
 ## Layout
 
 The layout is made of dockable tabs:

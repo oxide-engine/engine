@@ -63,6 +63,7 @@ mod packaging;
 mod preferences;
 mod project;
 mod project_browser;
+mod readme;
 mod references;
 mod reflect;
 mod session;
@@ -216,5 +217,6 @@ pub fn enter_project(path: &Path, game: Option<PathBuf>, cx: &mut App) -> Result
     } else {
         open_workspace(cx).context("cannot open the editor window")?;
     }
+    readme::project_opened(cx);
     Ok(())
 }

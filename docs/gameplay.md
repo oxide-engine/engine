@@ -57,6 +57,9 @@ start_level = "levels/main.scn.ron"
 "r.screen_percentage" = 67
 ```
 
+The `README.md` is the first thing the editor shows of a new project: link the
+files it talks about with paths relative to the project.
+
 The rest of the folder (`Cargo.toml`, `src/`, `Content/`, `README.md`,
 `.gitignore`, `rust-toolchain.toml`) is copied into the project. In text files
 the placeholders `{{name}}` (crate name), `{{title}}` (project name),

@@ -23,7 +23,7 @@ impl Global for OpenShortcuts {}
 struct OpenAbout(WindowHandle<Root>);
 impl Global for OpenAbout {}
 
-fn window_options(title: SharedString, width: f32, height: f32, cx: &App) -> WindowOptions {
+pub(crate) fn window_options(title: SharedString, width: f32, height: f32, cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))),
         titlebar: Some(TitlebarOptions { title: Some(title), appears_transparent: true, ..Default::default() }),
@@ -32,7 +32,7 @@ fn window_options(title: SharedString, width: f32, height: f32, cx: &App) -> Win
 }
 
 /// The header of the Help windows: icon, title, dragging, buttons.
-fn header(icon: &'static str, title: SharedString, id: &'static str, window: &Window) -> impl IntoElement {
+pub(crate) fn header(icon: &'static str, title: SharedString, id: &'static str, window: &Window) -> impl IntoElement {
     div()
         .flex()
         .flex_shrink_0()
