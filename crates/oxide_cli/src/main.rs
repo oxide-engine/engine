@@ -15,6 +15,7 @@
 //! oxide blender list|install|zip …                   (see `blender.rs`)
 //! oxide skills  list|install|update|status …         (see `skills.rs`)
 //! oxide editor  <method> [<json> | key=value …]       (see `editor.rs`)
+//! oxide game    launch|window|settings|run|<method> … (see `game.rs`)
 //! ```
 
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ use oxide_project::{AssetDatabase, Project, ScanReport};
 
 mod blender;
 mod editor;
+mod game;
 mod material;
 mod skills;
 mod tarsia;
@@ -92,9 +94,11 @@ fn engine_root(args: &Args) -> anyhow::Result<PathBuf> {
 fn run() -> anyhow::Result<()> {
     let mut raw = std::env::args().skip(1);
     let command = raw.next().unwrap_or_else(|| "help".to_owned());
-    // The parameters of `editor` are JSON or key=value: no flag parsing.
-    if command == "editor" {
-        return editor::run(raw.collect());
+    // The parameters of `editor` and `game` are JSON or key=value: no flag parsing.
+    match command.as_str() {
+        "editor" => return editor::run(raw.collect()),
+        "game" => return game::run(raw.collect()),
+        _ => {}
     }
     let args = Args::parse(raw);
     match command.as_str() {

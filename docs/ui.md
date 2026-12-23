@@ -232,6 +232,8 @@ Control API (`strings.*`): `state` and `view` (filter, search, selection), `set`
 
 - It is saved in `%LOCALAPPDATA%\<title>\settings.ron` with the `SaveSettings` action, in the IO pool; it is read back at startup.
 - `oxide_ui` applies language, window and scale. Inside the editor the window is the viewport: resolution and full screen are left alone.
+- **Alt+Enter** switches `video.fullscreen` in a game started on its own, and saves it.
+- BRP: `oxide.ui.settings` gives them all; with `{ "set": { "video": { "quality": "Low" } }, "save": true }` it changes what `set` names. From the command line: `oxide game settings video.quality=Low save=true`.
 - Volumes go to the mixer buses (`AudioMixer::user_volumes`): they are multiplied by the bus's project volume, which stays in the `.oxmixer`.
 - Quality goes to Patina (`RenderSettings.global_illumination.quality` and `Patina` components), except in the editor outside Play, where the scene's value applies.
 - The gameplay framework saves the key bindings (`input.ron`).

@@ -173,6 +173,29 @@ in `Startup`) is overwritten by the one from the snapshot: state wins over
 code. To see a new initial value, change the system, exclude the
 type from the policy or run `oxide-dev run --no-restore`.
 
+## Driving a game on its own
+
+A game started on its own, a packaged one too, is driven with `oxide game`, without the editor.
+The replies are JSON.
+
+```powershell
+oxide game launch Build\valley-0.1.0-win64\valley.exe --port 4242   # starts it and waits until it answers
+oxide game status --port 4242
+oxide game window mode=fullscreen --port 4242     # windowed, toggle, or width=1920 height=1080
+oxide game settings video.quality=Low audio.music=0.5 save=true --port 4242
+oxide game run r.screen_percentage 80 --port 4242 # any line of the console
+oxide game world.query '{"data": {"components": ["bevy_transform::components::transform::Transform"]}}' --port 4242
+```
+
+Without `--port` it is `OXIDE_GAME_PORT`, then 15702, the port of a game that was given none.
+
+**A Shipping game does not listen**: whoever reaches the port may read and change anything in the
+game. It opens one only when it is started with `--oxide-brp-port <n>`, which is what `launch` does.
+The port is only on `127.0.0.1` in every case.
+
+In a game started on its own **Alt+Enter** goes to full screen (borderless, on the monitor the window
+is on) and back. With the UI (`oxide_ui`) the choice is saved with the player's settings.
+
 ## Structured diagnostics
 
 `oxide_devloop::Diagnostic` (serializable): `level` (`error`, `warning`,

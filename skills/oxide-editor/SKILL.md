@@ -96,6 +96,20 @@ oxide editor game.brp method=world.get_components params='{"entity": 42, "compon
 oxide editor game.brp method=world.mutate_components params='{"entity": 42, "component": "…", "path": ".translation.x", "value": 3.0}'
 ```
 
+## A game without the editor
+
+A game that runs on its own, a packaged one too, is driven with `oxide game` (JSON replies,
+except for `run`, which prints the text of the console):
+
+```powershell
+oxide game launch <game.exe> --port 4242
+oxide game window mode=fullscreen --port 4242
+oxide game run r.screen_percentage 80 --port 4242
+oxide game world.query '{"data": {"components": ["bevy_transform::components::transform::Transform"]}}' --port 4242
+```
+
+A packaged game (Shipping) listens only when it is started this way.
+
 ## Axes and units
 
 OxideEngine uses Unreal's axes everywhere a number is seen or written: **X forward, Y

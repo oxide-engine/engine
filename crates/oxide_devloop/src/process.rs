@@ -236,3 +236,19 @@ impl Drop for KillOnCloseJob {
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
+
+/// The programs started from now on do not keep our own input and output open. Without
+/// this, a program that goes on after us holds the pipe we write to, and whoever reads it
+/// (a script, an agent) waits for that program to close.
+pub fn keep_own_streams() {
+    use windows::Win32::Foundation::{HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+    use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // Without a console there is no handle, and nothing to do.
+        unsafe {
+            if let Ok(handle) = GetStdHandle(stream) {
+                let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+            }
+        }
+    }
+}

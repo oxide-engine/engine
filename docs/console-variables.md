@@ -338,6 +338,7 @@ line. The game runs the whole line with `run_console_line`: a command,
 | `stat none` | removes the statistics |
 | `screenshot [file]` | saves an image of the game in the project's `Saved/Screenshots` (without a name: `screenshot-YYYY-MM-DD-hhmmss.png`, UTC time) |
 | `cvars [prefix]` | text list of the variables |
+| `window [fullscreen \| windowed \| toggle \| 1920x1080]` | the window of a game started on its own (Alt+Enter toggles it); without an argument, how it is now |
 | `quit` | closes a game started on its own; in the editor it answers that you must stop Play or close the editor |
 
 `stat unit`, `stat unitgraph` and `stat gpu` read the profiler: in the editor it is always on, a
@@ -357,6 +358,9 @@ oxide editor console.run line=help
 
 It is `console.run` and not `command.run`: the latter runs the editor commands (the
 command palette).
+
+A game started on its own has the same console through [`oxide game`](gameplay.md#driving-a-game-on-its-own):
+`oxide game run stat fps`.
 
 ### Registering a command
 

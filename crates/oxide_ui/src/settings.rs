@@ -181,6 +181,27 @@ fn apply_window(
     }
 }
 
+/// The settings with only what `change` names changed. A name that does not exist is an
+/// error, not a setting that silently does nothing.
+pub fn with_changes(settings: &GameSettings, change: &serde_json::Value) -> Result<GameSettings, String> {
+    use serde_json::Value;
+    fn merge(into: &mut Value, change: &Value, path: &str) -> Result<(), String> {
+        let (Value::Object(into), Value::Object(change)) = (&mut *into, change) else {
+            *into = change.clone();
+            return Ok(());
+        };
+        for (key, value) in change {
+            let path = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+            let Some(slot) = into.get_mut(key) else { return Err(format!("no setting is called {path}")) };
+            merge(slot, value, &path)?;
+        }
+        Ok(())
+    }
+    let mut value = serde_json::to_value(settings).map_err(|err| err.to_string())?;
+    merge(&mut value, change, "")?;
+    serde_json::from_value(value).map_err(|err| err.to_string())
+}
+
 /// `"1920x1080"` → `(1920, 1080)`.
 pub fn parse_resolution(text: &str) -> Option<(u32, u32)> {
     let (w, h) = text.trim().split_once(['x', 'X', '×'])?;
@@ -218,5 +239,16 @@ mod tests {
         assert!(partial.video.vsync);
         assert_eq!(parse_resolution("1920x1080"), Some((1920, 1080)));
         assert_eq!(parse_resolution("bad"), None);
+    }
+
+    #[test]
+    fn changes_touch_only_what_they_name() {
+        let settings = GameSettings { language: "it".into(), ..default() };
+        let changed = with_changes(&settings, &serde_json::json!({ "video": { "fullscreen": true, "quality": "Low" }, "audio": { "music": 0.25 } })).unwrap();
+        assert!(changed.video.fullscreen && changed.video.vsync);
+        assert_eq!((changed.video.quality, changed.audio.music, changed.language.as_str()), (GraphicsQuality::Low, 0.25, "it"));
+        assert!(with_changes(&settings, &serde_json::json!({ "video": { "fulscreen": true } })).unwrap_err().contains("video.fulscreen"));
+        assert!(with_changes(&settings, &serde_json::json!({ "video": { "quality": "Banana" } })).is_err());
+        assert!(with_changes(&settings, &serde_json::json!(3)).is_err());
     }
 }

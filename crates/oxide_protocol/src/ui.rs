@@ -897,7 +897,9 @@ pub mod methods {
     pub const UI_CLICK: &str = "oxide.ui.click";
     /// Parameters: [`super::UiNavigate`]. Simulated navigation input.
     pub const UI_NAVIGATE: &str = "oxide.ui.navigate";
-    /// No parameters. The player's settings (`GameSettings`).
+    /// The player's settings (`GameSettings`). Optional parameters: `{ "set"?: { … }, "save"?: bool }`,
+    /// where `set` holds only what changes, for example `{ "video": { "fullscreen": true } }`, and
+    /// `save` keeps it for the next start. Replies with all the settings.
     pub const UI_SETTINGS: &str = "oxide.ui.settings";
 }
 

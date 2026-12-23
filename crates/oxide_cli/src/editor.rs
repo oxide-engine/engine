@@ -64,7 +64,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
-fn params(args: &[String]) -> Result<Value> {
+pub(crate) fn params(args: &[String]) -> Result<Value> {
     match args {
         [] => Ok(json!({})),
         [single] if single.trim_start().starts_with('{') => {
