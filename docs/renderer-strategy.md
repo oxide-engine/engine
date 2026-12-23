@@ -234,8 +234,11 @@ those cards come before any new system.
 | **DLSS, FSR 4, XeSS** | Per vendor | No | No |
 | **Temporal upscaling of ours** | Yes | Expected | Expected |
 
-**Without Facet** the engine starts, says so in the log and draws normal meshes (`facet/plugin.rs`). That is enough for
-the small templates and not for a forest: plants then become ordinary entities, at most 2,000 for each cell
+**Without Facet the models disappear** (read in the code, not tried). `facet/plugin.rs` says that on a GPU without the
+features the meshes stay normal, but `replace_gltf_meshes` (`facet/asset.rs`) and the foliage of the terrain look only at
+the `--facet-off` argument, never at the GPU: they hand the models to Facet, whose passes then do not start
+(`init_pipelines` in `facet/render.rs`). It concerns old cards on Windows too, today. Once corrected, normal meshes are
+enough for the small templates and not for a forest: plants then become ordinary entities, at most 2,000 for each cell
 (`MAX_PLAIN` in `oxide_terrain/src/foliage.rs`).
 
 **Facet on the web is not excluded for ever.** Chrome's notes of 15 December 2026 describe `atomic-vec2u-min-max`, 64-bit
@@ -278,13 +281,15 @@ Small, each on its own, each easy to undo.
    published upstream for now.
 3. **Rehearse the update to Bevy 0.21**: a throwaway branch with Bevy's main, compile `oxide_render` alone, count the
    errors, delete the branch. It replaces the largest unknown of this page with a number.
-4. **Keep the door open for Linux and the web**: `windows` only under `cfg(windows)`, and a check in CI that the runtime
+4. **Models that stay on screen without Facet**: the replacement asks the GPU first, with a switch to try it on a card that
+   has the features, like `OXIDE_DISABLE_RAY_QUERY`. It is a correction, whatever is decided here.
+5. **Keep the door open for Linux and the web**: `windows` only under `cfg(windows)`, and a check in CI that the runtime
    compiles for Linux, then for the web (phase 0 of #10). Until it exists every new feature can close the door unseen.
-5. **Guard the boundary with a test**: outside `oxide_render`, 22 files name Bevy's renderer or wgpu; the test
+6. **Guard the boundary with a test**: outside `oxide_render`, 22 files name Bevy's renderer or wgpu; the test
    lists them and fails when one is added.
-6. **After the update, our own deferred lighting** behind a console variable, off by default: first the same picture as
+7. **After the update, our own deferred lighting** behind a console variable, off by default: first the same picture as
    Bevy's, then the occlusion of the sky inside it. If it is not better and faster to compile, it is deleted.
-7. **Then hit lighting** with ray tracing pipelines, on Vulkan, as an option of Patina Ultra.
+8. **Then hit lighting** with ray tracing pipelines, on Vulkan, as an option of Patina Ultra.
 
 To propose upstream when we decide to: the numbers for #10880, the public sky pass, the culling of the prepass and the
 `unwrap` on the cascades. Each one accepted removes a workaround.
