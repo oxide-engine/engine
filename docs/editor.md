@@ -115,6 +115,10 @@ The **Output Log** button at the end of the status bar opens the log as a drawer
 
 At the top left you choose the log to look at, **Editor** or **Package**: the second has all the output of File › Package Project, with a clear line at the beginning and one at the end. When a project opens, the editor log writes a separator line with its name.
 
+Every session is also a file, `.oxide/logs/Editor-<date>_<time>.log` in the project: the lines of the editor, of the game and of the packaging, each with its time, level and source (`[Editor]`, `[Game]`, `[Package]`), written one by one as they arrive. After a crash the file is complete up to the last line; a panic of the editor is written there with its backtrace, and a session that ended well finishes with "Editor closed". The **Timestamps** button of the Output Log shows or hides the time of each line in the panel (also in Editor Preferences › Appearance); the file always has it. Clear empties the panel, not the file. When a project opens, the logs of the last three sessions are kept beside the new one and the older ones are deleted; **Editor Preferences › Startup › Logs to keep** goes up to ten. **Help › Open Logs Folder**, or the folder button of the Output Log, shows them in Explorer.
+
+From the command line: `log.files` answers with the folder, the file of this session and those kept, the most recent first; `command.run command=help.open_logs_folder` opens the folder. The code is in `crates/oxide_editor/src/log_files.rs`. The folder is not a cache: whatever clears `.oxide/` must leave it alone.
+
 ## Notifications
 
 Outcomes you would not see elsewhere (a failed save, build or import, packaging) appear at the bottom right, also over the game. They close with the ✕ and stay in the **bell** next to Output Log, where you also find an activity still in progress.

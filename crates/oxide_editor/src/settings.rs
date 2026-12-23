@@ -102,6 +102,11 @@ pub struct Settings {
     pub show_splash: bool,
     /// Look for a new version when the editor opens and then every hour.
     pub check_updates: bool,
+    /// How many logs of previous sessions each project keeps in
+    /// `.oxide/logs/` (`log_files::MIN_KEPT` to `MAX_KEPT`).
+    pub kept_logs: u32,
+    /// The Output Log shows the time of each line.
+    pub log_timestamps: bool,
     /// The dock layout of the asset documents, per type (`texture`,
     /// `gltf`…), as saved by `gpui-component`.
     pub document_layouts: std::collections::BTreeMap<String, serde_json::Value>,
@@ -180,6 +185,8 @@ impl Settings {
         self.keybindings = default.keybindings;
         self.show_splash = default.show_splash;
         self.check_updates = default.check_updates;
+        self.kept_logs = default.kept_logs;
+        self.log_timestamps = default.log_timestamps;
         self.game_build = default.game_build;
         self.game_tracy = default.game_tracy;
         self.wrap_tabs = default.wrap_tabs;
@@ -208,6 +215,8 @@ impl Default for Settings {
             animation_panel_added: false,
             show_splash: true,
             check_updates: true,
+            kept_logs: crate::log_files::MIN_KEPT,
+            log_timestamps: true,
             document_layouts: Default::default(),
             game_build: oxide_project::BuildConfiguration::default(),
             material_node_previews: false,

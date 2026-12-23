@@ -25,6 +25,10 @@ pub enum Source {
 pub struct LogEntry {
     pub level: Level,
     pub source: Source,
+    /// Local date and time, `2026-12-02 13:37:20.040`: when the game wrote the
+    /// line, or when it arrived if the line does not say.
+    pub time: String,
+    /// The line without its time.
     pub text: String,
 }
 
@@ -46,6 +50,9 @@ pub struct LogBuffer {
     muting: bool,
     /// Known messages already hidden, for the note shown only once.
     muted: u64,
+    /// Its lines also go in the log file of the session (`log_files`), those
+    /// of the editor under this name.
+    file_source: Option<&'static str>,
 }
 
 /// Known Vulkan validation layer warnings that do not depend on the game:
@@ -61,16 +68,73 @@ fn starts_with_timestamp(text: &str) -> bool {
     bytes.len() > 11 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b'-' && bytes[10] == b'T'
 }
 
-/// `2026-12-02T13:37:20Z ERROR module::sub: text` → `text`.
+/// `ERROR module::sub: text` → `text`.
 fn message(text: &str) -> &str {
-    if !starts_with_timestamp(text) {
-        return text;
+    match without_level(text) {
+        Some(rest) => rest.split_once(": ").map_or(rest, |(_, message)| message),
+        None => text,
     }
-    text.split_once(": ").map_or(text, |(_, message)| message)
+}
+
+/// `WARN module: text` → `module: text`; `None` without a level.
+pub fn without_level(text: &str) -> Option<&str> {
+    let (word, rest) = text.split_once(' ')?;
+    matches!(word, "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR").then(|| rest.trim_start())
+}
+
+/// Takes the time off a Bevy log line: the time as local time, and the rest.
+fn split_time(text: &str, offset_minutes: i64) -> Option<(String, &str)> {
+    if !starts_with_timestamp(text) {
+        return None;
+    }
+    let (stamp, rest) = text.split_once(' ')?;
+    Some((utc_to_local(stamp, offset_minutes)?, rest.trim_start()))
+}
+
+/// `2026-12-02T13:37:20.040375Z` → `2026-12-02 14:37:20.040` an hour ahead of UTC.
+fn utc_to_local(stamp: &str, offset_minutes: i64) -> Option<String> {
+    let (date, time) = stamp.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let (clock, fraction) = time.split_once('.').unwrap_or((time, ""));
+    let mut clock = clock.splitn(3, ':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
+    let millis = format!("{:0<3}", fraction.get(..3).unwrap_or(fraction));
+    let minutes = days_from_civil(year, month, day) * 1440 + hour * 60 + minute + offset_minutes;
+    let (year, month, day) = civil_from_days(minutes.div_euclid(1440));
+    let of_day = minutes.rem_euclid(1440);
+    Some(format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{second:02}.{millis}", of_day / 60, of_day % 60))
+}
+
+/// Days since 1970-01-01 of a date, with the year that starts in March so
+/// that the leap day comes last (Howard Hinnant's algorithms).
+pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let of_era = days.rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    (year + era * 400 + i64::from(month <= 2), month, of_year - (153 * shifted + 2) / 5 + 1)
 }
 
 impl LogBuffer {
+    /// A log whose lines are also written on disk while a project is open.
+    pub fn on_disk(source: &'static str) -> Self {
+        Self { file_source: Some(source), ..Self::default() }
+    }
+
     pub fn push(&mut self, entry: LogEntry) {
+        let written = self.file_source.map_or(Ok(()), |source| crate::log_files::write(source, &entry));
         match entry.level {
             Level::Warn => self.warnings += 1,
             Level::Error => self.errors += 1,
@@ -81,6 +145,10 @@ impl LogBuffer {
         }
         self.entries.push_back(entry);
         self.revision += 1;
+        // The file is closed by now: this line is only in the Output Log.
+        if let Err(error) = written {
+            self.editor(Level::Warn, crate::i18n::trf("The log file stops here: {error}", &[("error", &error)]));
+        }
     }
 
     /// The last game errors, without time and module.
@@ -130,24 +198,25 @@ impl LogBuffer {
             // On stderr also end up panics and Windows messages.
             Stream::Stderr => Level::Warn,
         });
-        self.push(LogEntry {
-            level,
-            source: Source::Game,
-            text,
-        });
+        let (time, text) = match split_time(&text, crate::win32::local_offset_minutes()) {
+            Some((time, rest)) => (time, rest.to_owned()),
+            None => (crate::win32::local_time_text(), text),
+        };
+        self.push(LogEntry { level, source: Source::Game, time, text });
     }
 
     pub fn editor(&mut self, level: Level, text: impl Into<String>) {
         self.push(LogEntry {
             level,
             source: Source::Editor,
+            time: crate::win32::local_time_text(),
             text: text.into(),
         });
     }
 
     /// A separator line, of the color of `level`.
     pub fn divider(&mut self, level: Level, text: impl Into<String>) {
-        self.push(LogEntry { level, source: Source::Divider, text: text.into() });
+        self.push(LogEntry { level, source: Source::Divider, time: crate::win32::local_time_text(), text: text.into() });
     }
 
     pub fn clear(&mut self) {
@@ -157,6 +226,10 @@ impl LogBuffer {
 
     pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = &LogEntry> {
+        self.entries.iter()
     }
 
     pub fn get(&self, index: usize) -> Option<&LogEntry> {
@@ -220,6 +293,25 @@ mod tests {
     #[test]
     fn strips_ansi_colors() {
         assert_eq!(strip_ansi("\u{1b}[2mnow\u{1b}[0m \u{1b}[33m WARN\u{1b}[0m x"), "now  WARN x");
+    }
+
+    #[test]
+    fn the_time_of_the_game_becomes_local() {
+        let local = |stamp, offset| utc_to_local(stamp, offset);
+        assert_eq!(local("2026-12-02T13:37:20.040375Z", 60).as_deref(), Some("2026-12-02 14:37:20.040"));
+        assert_eq!(local("2026-12-31T23:50:00Z", 330).as_deref(), Some("2027-01-01 05:20:00.000"));
+        assert_eq!(local("2028-03-01T00:10:00.5Z", -60).as_deref(), Some("2028-02-29 23:10:00.500"));
+        assert_eq!(local("2026-12-02Tnoon", 0), None);
+    }
+
+    #[test]
+    fn a_line_has_its_time_once() {
+        let mut log = LogBuffer::default();
+        log.push_game_line(Stream::Stdout, "2026-12-01T19:19:55.123456Z ERROR bevy_ecs::system: gone: x");
+        let entry = log.get(0).unwrap();
+        assert_eq!(entry.text, "ERROR bevy_ecs::system: gone: x");
+        assert!(entry.time.ends_with(":55.123"), "{}", entry.time);
+        assert_eq!(log.last_problems(1), ["gone: x"]);
     }
 
     #[test]

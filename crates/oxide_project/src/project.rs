@@ -290,6 +290,11 @@ impl Project {
         self.cache_dir().join("imported")
     }
 
+    /// The logs of the last editor sessions. Not a cache: nothing makes them again.
+    pub fn logs_dir(&self) -> PathBuf {
+        self.cache_dir().join("logs")
+    }
+
     pub fn output_dir(&self) -> PathBuf {
         self.root.join(&self.config.package.output)
     }

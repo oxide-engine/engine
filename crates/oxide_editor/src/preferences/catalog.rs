@@ -5,6 +5,7 @@
 
 use crate::actions;
 use crate::i18n;
+use crate::log_files::{MAX_KEPT, MIN_KEPT};
 use crate::settings::{self, MAX_FONT_SIZE, MIN_FONT_SIZE, Settings, TextAntialiasing, UiFont};
 use anyhow::{Context as _, Result, bail};
 use gpui::App;
@@ -127,6 +128,13 @@ pub const SETTINGS: &[Setting] = &[
         kind: Kind::Toggle,
     },
     Setting {
+        key: "appearance.log_timestamps",
+        section: "appearance",
+        title: "Output Log timestamps",
+        description: "The Output Log shows the time of each line. The log files always have it.",
+        kind: Kind::Toggle,
+    },
+    Setting {
         key: "viewport.selection_color",
         section: "viewport",
         title: "Selection outline colour",
@@ -188,6 +196,13 @@ pub const SETTINGS: &[Setting] = &[
         title: "Check for updates",
         description: "Looks for a new version when the editor opens and then every hour.",
         kind: Kind::Toggle,
+    },
+    Setting {
+        key: "startup.kept_logs",
+        section: "startup",
+        title: "Logs to keep",
+        description: "How many logs of previous sessions stay in the logs folder of a project. Older ones are deleted when it opens.",
+        kind: Kind::Range { min: MIN_KEPT as f32, max: MAX_KEPT as f32, step: 1.0, unit: "" },
     },
     Setting {
         key: "startup.project_files",
@@ -300,6 +315,7 @@ pub fn value_in(key: &str, settings: &Settings) -> Result<Value> {
         "appearance.wrap_tabs" => json!(settings.wrap_tabs),
         "appearance.outliner_tree_lines" => json!(settings.outliner_tree_lines),
         "appearance.outliner_sticky_parents" => json!(settings.outliner_sticky_parents),
+        "appearance.log_timestamps" => json!(settings.log_timestamps),
         "viewport.selection_color" => json!(hex(settings.selection_style.color)),
         "viewport.selection_width" => json!(settings.selection_style.width),
         "viewport.hover_highlight" => json!(settings.selection_style.hover),
@@ -309,6 +325,7 @@ pub fn value_in(key: &str, settings: &Settings) -> Result<Value> {
         "build.tracy" => json!(settings.game_tracy),
         "startup.splash" => json!(settings.show_splash),
         "startup.check_updates" => json!(settings.check_updates),
+        "startup.kept_logs" => json!(settings.kept_logs),
         "startup.project_files" => json!(project_files_state()),
         "language.editor_language" => json!(settings.language),
         other => match find(other) {
@@ -377,6 +394,10 @@ pub fn set(key: &str, value: &Value, cx: &mut App) -> Result<Value> {
             let on = flag(&value)?;
             settings::update(cx, |settings| settings.outliner_sticky_parents = on);
         }
+        "appearance.log_timestamps" => {
+            let on = flag(&value)?;
+            settings::update(cx, |settings| settings.log_timestamps = on);
+        }
         "viewport.selection_color" => {
             let text = value.as_str().context("`viewport.selection_color` takes \"#rrggbb\"")?;
             let color = crate::control::parse_hex_color(text).with_context(|| format!("`viewport.selection_color`: \"#rrggbb\", not `{text}`"))?;
@@ -418,6 +439,16 @@ pub fn set(key: &str, value: &Value, cx: &mut App) -> Result<Value> {
         "startup.check_updates" => {
             let on = flag(&value)?;
             settings::update(cx, |settings| settings.check_updates = on);
+        }
+        "startup.kept_logs" => {
+            let kept = value.as_f64().context("`startup.kept_logs` takes a number of sessions")?.round();
+            if !(MIN_KEPT as f64..=MAX_KEPT as f64).contains(&kept) {
+                bail!("`startup.kept_logs`: {MIN_KEPT} to {MAX_KEPT}");
+            }
+            settings::update(cx, |settings| settings.kept_logs = kept as u32);
+            if let Some(folder) = crate::log_files::folder(cx) {
+                crate::log_files::prune(&folder, kept as u32, crate::log_files::current().as_deref());
+            }
         }
         "startup.project_files" => {
             if value.as_str() != Some("this_editor") {

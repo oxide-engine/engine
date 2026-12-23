@@ -435,6 +435,32 @@ pub fn local_timestamp() -> String {
     format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
+/// Local date and time in a name that sorts by date (`2026-12-02_23-15-00`).
+pub fn local_time_for_file_name() -> String {
+    // SAFETY: GetLocalTime fills the structure and does not fail.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
+/// Local date and time for a line of text (`2026-12-02 23:15:00.250`).
+pub fn local_time_text() -> String {
+    // SAFETY: GetLocalTime fills the structure and does not fail.
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds)
+}
+
+/// How far the local time is ahead of UTC, in minutes.
+pub fn local_offset_minutes() -> i64 {
+    use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    let minutes = |t: windows::Win32::Foundation::SYSTEMTIME| {
+        crate::log::days_from_civil(t.wYear.into(), t.wMonth.into(), t.wDay.into()) * 1440 + i64::from(t.wHour) * 60 + i64::from(t.wMinute)
+    };
+    // SAFETY: both fill the structure and do not fail.
+    let (utc, local) = unsafe { (GetSystemTime(), GetLocalTime()) };
+    // Time zones move by quarters of an hour: a minute may pass between the calls.
+    ((minutes(local) - minutes(utc)) as f64 / 15.).round() as i64 * 15
+}
+
 /// The other editors running from the same executable: an update replaces it,
 /// so they have to close. They are asked through a named event, not killed:
 /// each one can still ask about its unsaved changes.

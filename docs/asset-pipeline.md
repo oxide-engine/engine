@@ -12,6 +12,7 @@ MyGame/
   .oxide/           local cache, never in git
     index.db        asset index (SQLite, regenerable)
     imported/       processed blobs + manifest.json
+    logs/           Output Log of the last editor sessions, not a cache: never cleared with it
     state.toml      what the editor reopens on this machine: last level, last game build
   Build/            output of `oxide package`
 ```
