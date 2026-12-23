@@ -83,6 +83,8 @@ The editor's menus open over the game, which stays visible around them. The game
 
 The game lives in a process of its own, but you do not need to know: if it closes because of an error it restarts on its own with the scene as it was (unsaved changes, selection and undo included). While the code compiles you keep working, and a compile error leaves the previous level in place. After three errors in ninety seconds the editor stops retrying and shows the reason. A copy of the scene is kept in `.oxide/recovery/`: if the editor itself closes badly, it offers that copy when you reopen the project.
 
+Reopening a project shows the level you had open last, at once: the executable of the last build starts while the current code compiles. The editor remembers both for this machine only, in `.oxide/state.toml` (`last_level`, `last_game_build`). Paths inside the project are relative to it, with `/`, so a project folder that was moved or renamed opens the same way; deleting the file just forgets them.
+
 ## Play-In-Editor
 
 Play saves the scene in memory and starts the simulation; the viewport gets a green border and the PLAYING badge. Pause stops and resumes, Stop puts the scene back as it was before Play. During Play you see the game from its own cameras, without gizmos or selection in the viewport.
