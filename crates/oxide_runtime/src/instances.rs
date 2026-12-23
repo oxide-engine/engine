@@ -423,6 +423,11 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             }
         }
     }
+    #[cfg(feature = "render")]
+    if let Some(streamed) = world.get_resource::<oxide_render::texture_streaming::StreamedTextures>() {
+        let names = ProjectAssets::streamed_names(streamed, &request.paths);
+        request.paths.extend(names);
+    }
     for path in request.paths {
         if reloaded.contains(&path) || path.ends_with(".oxbc") {
             continue;

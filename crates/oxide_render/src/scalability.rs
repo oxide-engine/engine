@@ -38,6 +38,7 @@ pub struct RenderScalability {
     pub motion_blur: MotionBlurScalability,
     pub shadows: ShadowsScalability,
     pub ssao: AmbientOcclusionScalability,
+    pub streaming: StreamingScalability,
     pub patina: PatinaScalability,
     pub weather: WeatherScalability,
     pub water: WaterScalability,
@@ -55,6 +56,7 @@ impl Default for RenderScalability {
             motion_blur: default(),
             shadows: default(),
             ssao: default(),
+            streaming: default(),
             patina: default(),
             weather: default(),
             water: default(),
@@ -201,6 +203,8 @@ pub struct ShadowsScalability {
     pub directional_map_size: u32,
     #[reflect(@CvarRange::new(64.0, 8192.0), @CvarHelp("Shadow map size of point and spot lights, rounded to a power of two."))]
     pub point_map_size: u32,
+    #[reflect(@CvarHelp("Shadows of the sun as soft as its size makes them: sharp next to what casts them, softer farther away. Off: the same edge everywhere."))]
+    pub soft_sun: bool,
 }
 
 impl Default for ShadowsScalability {
@@ -208,6 +212,7 @@ impl Default for ShadowsScalability {
         Self {
             directional_map_size: DirectionalLightShadowMap::default().size as u32,
             point_map_size: PointLightShadowMap::default().size as u32,
+            soft_sun: true,
         }
     }
 }
@@ -216,6 +221,25 @@ impl ShadowsScalability {
     /// The sizes to give to the shadow maps: powers of two.
     pub fn sizes(&self) -> (usize, usize) {
         (power_of_two(self.directional_map_size), power_of_two(self.point_map_size))
+    }
+}
+
+/// `r.streaming.*`: the mips of the textures of the models that stay on the GPU
+/// (`texture_streaming`).
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct StreamingScalability {
+    #[reflect(@CvarHelp("Loads the large mips of the textures of the models only while they are seen. Off: all of them are always loaded."))]
+    pub enabled: bool,
+    #[reflect(@CvarRange::new(64.0, 32768.0), @CvarHelp("Memory for the textures of the models, in MiB. When what is seen does not fit, the largest textures lose a mip first."))]
+    pub pool_mib: u32,
+    #[reflect(@CvarRange::new(1.0, 1024.0), @CvarHelp("How much of the textures on their way is copied to the GPU in a frame, in MiB."))]
+    pub upload_mib: u32,
+}
+
+impl Default for StreamingScalability {
+    fn default() -> Self {
+        Self { enabled: true, pool_mib: 3072, upload_mib: 16 }
     }
 }
 
@@ -403,7 +427,7 @@ mod tests {
         assert_eq!(power_of_two(3000), 2048);
         assert_eq!(power_of_two(3072), 4096);
         assert_eq!(power_of_two(1), 1);
-        let shadows = ShadowsScalability { directional_map_size: 1000, point_map_size: 500 };
+        let shadows = ShadowsScalability { directional_map_size: 1000, point_map_size: 500, ..default() };
         assert_eq!(shadows.sizes(), (1024, 512));
     }
 
@@ -424,6 +448,7 @@ mod tests {
             "r.contact_shadows.enabled",
             "r.motion_blur.max_samples",
             "r.shadows.directional_map_size",
+            "r.shadows.soft_sun",
             "r.shadows.point_map_size",
             "r.ssao.max_quality",
             "r.patina.max_quality",

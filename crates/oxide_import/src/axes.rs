@@ -20,7 +20,7 @@ use oxide_project::{GltfSettings, ModelAxes};
 use serde_json::{Value, json};
 
 /// Changes with the conversion: invalidates the processed glTF.
-pub const GLTF_PIPELINE_VERSION: u32 = 5;
+pub const GLTF_PIPELINE_VERSION: u32 = 6;
 
 const FLOAT: u64 = 5126;
 const UNSIGNED_INT: u64 = 5125;

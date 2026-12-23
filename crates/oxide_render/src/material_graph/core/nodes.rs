@@ -1205,7 +1205,7 @@ fn sample(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
     let uv = ctx.input_as("uv", PinType::Vec2)?;
     // There are no derivatives in the vertex: mip 0 is read.
     let expr = match ctx.stage() {
-        Stage::Fragment => format!("textureSample({texture}, {sampler}, {uv})"),
+        Stage::Fragment => format!("textureSampleBias({texture}, {sampler}, {uv}, in.mip_bias)"),
         Stage::Vertex => format!("textureSampleLevel({texture}, {sampler}, {uv}, 0.0)"),
     };
     Ok(ctx.bind(PinType::Color, &expr))
@@ -1242,7 +1242,7 @@ fn emit_triplanar(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     ctx.helper("triplanar");
     let texel = ctx.bind(
         PinType::Color,
-        &format!("oxmat_triplanar({texture}, oxmat_sampler_repeat, {position} * {scale}, normalize({normal}), {sharpness})"),
+        &format!("oxmat_triplanar({texture}, oxmat_sampler_repeat, {position} * {scale}, normalize({normal}), {sharpness}, in.mip_bias)"),
     );
     Ok(vec![
         out("rgba", texel.clone(), PinType::Color),
@@ -1265,7 +1265,7 @@ fn emit_triplanar_normal(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     ctx.helper("triplanar_normal");
     let tbn = ctx.tbn();
     let expr = format!(
-        "(oxmat_triplanar_normal({texture}, oxmat_sampler_repeat, {position} * {scale}, normalize({normal}), {sharpness}, {strength}) * {tbn})"
+        "(oxmat_triplanar_normal({texture}, oxmat_sampler_repeat, {position} * {scale}, normalize({normal}), {sharpness}, {strength}, in.mip_bias) * {tbn})"
     );
     Ok(vec![out("normal", expr, PinType::Vec3)])
 }

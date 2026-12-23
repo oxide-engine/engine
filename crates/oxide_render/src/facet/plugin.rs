@@ -157,6 +157,7 @@ impl Plugin for FacetPlugin {
                 PostUpdate,
                 super::far_shadows::hold_far_cascades
                     .after(SimulationLightSystems::UpdateDirectionalLightCascades)
+                    .before(crate::sun_shadows::raise_cascades)
                     .before(SimulationLightSystems::UpdateLightFrusta),
             )
             .add_observer(render::depth_texture_binding)
@@ -186,6 +187,7 @@ impl Plugin for FacetPlugin {
             .init_resource::<super::far_shadows::FarShadowMaps>()
             .init_resource::<render::FacetReadbacks>()
             .init_resource::<render::StreamingFeedback>()
+            .init_resource::<super::texture_feedback::TextureFeedback>()
             .insert_resource(render::PoolSize(
                 arg_value("--facet-pool-mib").and_then(|v| v.parse().ok()).unwrap_or(768),
             ))
@@ -246,6 +248,8 @@ impl Plugin for FacetPlugin {
                     render::prepare_shadow_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                     render::prepare_readbacks.in_set(RenderSystems::PrepareResources),
                     render::read_counters.in_set(RenderSystems::Cleanup),
+                    super::texture_feedback::prepare.in_set(RenderSystems::PrepareBindGroups),
+                    super::texture_feedback::read.in_set(RenderSystems::Cleanup),
                 ),
             )
             .add_systems(

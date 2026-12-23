@@ -22,6 +22,8 @@ use bevy::prelude::*;
 use oxide_project::manifest::MANIFEST_FILE;
 use oxide_project::pack::PackReader;
 use oxide_project::{Manifest, Project};
+#[cfg(feature = "render")]
+use oxide_render::texture_streaming::StreamedTextures;
 
 /// Command-line argument with the project folder. Alternatively
 /// the environment variable `OXIDE_PROJECT` is used.
@@ -137,9 +139,20 @@ impl ProjectAssetsPlugin {
 impl Plugin for ProjectAssetsPlugin {
     fn build(&self, app: &mut App) {
         let backend = self.backend.clone();
+        #[cfg(feature = "render")]
+        let streamed = {
+            app.init_resource::<StreamedTextures>();
+            app.world().resource::<StreamedTextures>().clone()
+        };
         app.register_asset_source(
             AssetSourceId::Default,
-            AssetSourceBuilder::new(move || Box::new(ManifestReader { backend: backend.clone() })),
+            AssetSourceBuilder::new(move || {
+                Box::new(ManifestReader {
+                    backend: backend.clone(),
+                    #[cfg(feature = "render")]
+                    streamed: streamed.clone(),
+                })
+            }),
         );
         app.insert_resource(ProjectAssets {
             backend: self.backend.clone(),
@@ -165,6 +178,8 @@ struct ProjectPageReader {
 impl oxide_render::facet::FacetPageReader for ProjectPageReader {
     fn read_range(&self, path: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
         let logical = strip_version(path);
+        let texture = oxide_project::streamed_texture(logical);
+        let logical = texture.as_deref().unwrap_or(logical);
         let not_found = || std::io::Error::new(std::io::ErrorKind::NotFound, logical.to_owned());
         match &self.backend {
             Backend::Loose { imported, manifest } => {
@@ -290,6 +305,13 @@ impl ProjectAssets {
         }
     }
 
+    /// The names under which the textures in `paths` are loaded by the models that use
+    /// them: a texture that changed is to be loaded again under those too.
+    #[cfg(feature = "render")]
+    pub(crate) fn streamed_names(streamed: &StreamedTextures, paths: &[String]) -> Vec<String> {
+        streamed.paths().into_iter().filter(|name| paths.contains(&logical(Path::new(name)))).collect()
+    }
+
     /// The logical paths of the assets that begin with `prefix`.
     pub fn list(&self, prefix: &str) -> Vec<String> {
         match &self.backend {
@@ -316,7 +338,7 @@ impl ProjectAssets {
 
     /// The processed bytes of an asset, right away (without the `AssetServer`).
     pub fn read(&self, logical: &str) -> anyhow::Result<Vec<u8>> {
-        ManifestReader { backend: self.backend.clone() }.bytes(Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
+        read_whole(&self.backend, Path::new(logical)).map_err(|error| anyhow::anyhow!("{logical}: {error}"))
     }
 
     /// `true` if the logical path is among the project's assets.
@@ -332,23 +354,58 @@ impl ProjectAssets {
 /// of the archive (shipped game).
 struct ManifestReader {
     backend: Backend,
+    /// The textures that load with their small mips alone.
+    #[cfg(feature = "render")]
+    streamed: StreamedTextures,
+}
+
+/// The logical path of an asset, whatever version of it is asked for.
+fn logical(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let path = strip_version(&path);
+    oxide_project::streamed_texture(path).unwrap_or_else(|| path.to_owned())
+}
+
+fn read_whole(backend: &Backend, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
+    let logical = logical(path);
+    let not_found = || AssetReaderError::NotFound(path.into());
+    let io = |error: std::io::Error| AssetReaderError::Io(Arc::new(error));
+    match backend {
+        Backend::Loose { imported, manifest } => {
+            let blob = manifest.read().unwrap().get(&logical).ok_or_else(not_found)?.blob.clone();
+            std::fs::read(imported.join(blob)).map_err(io)
+        }
+        Backend::Pack(pack) => pack.read(pack.get(&logical).ok_or_else(not_found)?).map_err(io),
+    }
 }
 
 impl ManifestReader {
-    fn logical(path: &Path) -> String {
-        strip_version(&path.to_string_lossy().replace('\\', "/")).to_owned()
+    fn bytes(&self, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
+        #[cfg(feature = "render")]
+        if let Some(bytes) = self.small_mips(path) {
+            return Ok(bytes);
+        }
+        read_whole(&self.backend, path)
     }
 
-    fn bytes(&self, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
-        let logical = Self::logical(path);
-        let not_found = || AssetReaderError::NotFound(path.into());
-        let io = |error: std::io::Error| AssetReaderError::Io(Arc::new(error));
-        match &self.backend {
-            Backend::Loose { imported, manifest } => {
-                let blob = manifest.read().unwrap().get(&logical).ok_or_else(not_found)?.blob.clone();
-                std::fs::read(imported.join(blob)).map_err(io)
+    /// The small mips of a texture that streams. `None` for any other file, and for a
+    /// texture that cannot stream.
+    #[cfg(feature = "render")]
+    fn small_mips(&self, path: &Path) -> Option<Vec<u8>> {
+        use oxide_render::facet::FacetPageReader;
+        let name = path.to_string_lossy().replace('\\', "/");
+        let texture = oxide_project::streamed_texture(strip_version(&name))?;
+        let size = match &self.backend {
+            Backend::Loose { manifest, .. } => manifest.read().unwrap().get(&texture)?.size,
+            Backend::Pack(pack) => pack.get(&texture)?.size,
+        };
+        let reader = ProjectPageReader { backend: self.backend.clone() };
+        match self.streamed.open(&name, size, |offset, bytes| reader.read_range(&texture, offset, bytes)) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                warn!("{texture} is loaded whole: {error}");
+                None
             }
-            Backend::Pack(pack) => pack.read(pack.get(&logical).ok_or_else(not_found)?).map_err(io),
         }
     }
 }
@@ -378,6 +435,41 @@ impl AssetReader for ManifestReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn a_texture_that_changed_is_loaded_again_for_its_models() {
+        let streamed = StreamedTextures::default();
+        let file = streamed_sample();
+        let read = |offset: u64, bytes: u64| Ok(file[offset as usize..(offset + bytes) as usize].to_vec());
+        for name in ["oak.stream.ktx2", "@2/oak.stream.ktx2", "pine.stream.ktx2"] {
+            let small = streamed.open(name, file.len() as u64, read).unwrap().expect("large enough to stream");
+            assert!(small.len() < file.len());
+        }
+        let mut names = ProjectAssets::streamed_names(&streamed, &["oak.ktx2".to_owned()]);
+        names.sort();
+        assert_eq!(names, ["@2/oak.stream.ktx2", "oak.stream.ktx2"]);
+    }
+
+    /// A KTX2 of 512 texels a side without compression, BC7.
+    #[cfg(feature = "render")]
+    fn streamed_sample() -> Vec<u8> {
+        let bytes = |level: u32| u64::from((512u32 >> level).max(1).div_ceil(4)).pow(2) * 16;
+        let mut out = b"\xABKTX 20\xBB\r\n\x1A\n".to_vec();
+        [145u32, 1, 512, 512, 0, 0, 1, 10, 0, 320, 0, 0, 0, 0, 0, 0, 0].iter().for_each(|word| out.extend_from_slice(&word.to_le_bytes()));
+        for level in 0..10 {
+            let offset = 320 + (level + 1..10).map(bytes).sum::<u64>();
+            [offset, bytes(level), bytes(level)].iter().for_each(|word| out.extend_from_slice(&word.to_le_bytes()));
+        }
+        out.resize(320 + (0..10).map(bytes).sum::<u64>() as usize, 0);
+        out
+    }
+
+    #[test]
+    fn the_textures_of_a_model_are_the_assets_they_come_from() {
+        assert_eq!(logical(Path::new("@3/props/oak.stream.ktx2")), "props/oak.ktx2");
+        assert_eq!(logical(Path::new("props\\oak.ktx2")), "props/oak.ktx2");
+    }
 
     #[test]
     fn versions_are_stripped() {

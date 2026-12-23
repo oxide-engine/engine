@@ -494,8 +494,11 @@ fn eval_layer(
 }
 
 fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
-    let dx = dpdx(position);
-    let dy = dpdy(position);
+    // The textures as sharp as the view wants them: more so with an upscaler, which draws
+    // fewer pixels than it shows.
+    let bias = exp2(view.mip_bias);
+    let dx = dpdx(position) * bias;
+    let dy = dpdy(position) * bias;
     let dist = length(position - view.world_position);
     let macro_v = macro_noise(position.xy);
 @if(TERRAIN_HORIZON)

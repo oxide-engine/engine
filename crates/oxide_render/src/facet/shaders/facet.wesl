@@ -905,6 +905,91 @@ fn barycentrics(ndc: vec2<f32>, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>) -> 
     return vec3(1.0 - v - w, v, w);
 }
 
+/// Where a pixel is on its triangle, and its UVs with how much they change in a pixel.
+struct UvInPixel {
+    b: vec3<f32>,
+    uv: vec2<f32>,
+    ddx: vec2<f32>,
+    ddy: vec2<f32>,
+}
+
+/// The barycentrics in the pixel and in its neighbors: the differences give the UV
+/// derivatives for the mip level.
+fn uv_in_pixel(position: vec2<f32>, page: u32, c: u32, tri: vec3<u32>, p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>) -> UvInPixel {
+    let size = view.viewport.zw;
+    let ndc = vec2(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
+    let step = vec2(2.0 / size.x, -2.0 / size.y);
+    let bx = barycentrics(ndc + vec2(step.x, 0.0), p0, p1, p2);
+    let by = barycentrics(ndc + vec2(0.0, step.y), p0, p1, p2);
+    let uv0 = decode_uv(page, c, tri.x);
+    let uv1 = decode_uv(page, c, tri.y);
+    let uv2 = decode_uv(page, c, tri.z);
+    var out: UvInPixel;
+    out.b = barycentrics(ndc, p0, p1, p2);
+    out.uv = uv0 * out.b.x + uv1 * out.b.y + uv2 * out.b.z;
+    // `MipBias`: sharper textures when the picture is put together over several frames
+    // (more so with an upscaler, which draws fewer pixels than it shows), lighter ones in
+    // the editor view.
+    let bias = exp2(view.mip_bias);
+    out.ddx = (uv0 * bx.x + uv1 * bx.y + uv2 * bx.z - out.uv) * bias;
+    out.ddy = (uv0 * by.x + uv1 * by.y + uv2 * by.z - out.uv) * bias;
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Which mip each material needs (`texture_feedback.rs`).
+
+/// The UV matrix of a material, scaled by the shape of its texture.
+struct FeedbackMaterial {
+    uv_x: vec2<f32>,
+    uv_y: vec2<f32>,
+}
+
+@group(1) @binding(40) var<storage, read> feedback_materials: array<FeedbackMaterial>;
+@group(1) @binding(41) var<storage, read_write> texture_needs: array<atomic<u32>>;
+
+const FEEDBACK_STEP: u32 = 8u;
+/// `anisotropy_clamp` of the sampler of the materials.
+const MATERIAL_ANISOTROPY: f32 = 8.0;
+
+/// One pixel out of 8×8, `immediates` says which.
+@compute @workgroup_size(8, 8)
+fn texture_feedback(@builtin(global_invocation_id) id: vec3<u32>) {
+    let pixel = id.xy * FEEDBACK_STEP + vec2(immediates.a, immediates.b);
+    if any(pixel >= vec2<u32>(view.viewport.zw)) {
+        return;
+    }
+    let vis = textureLoad(visbuffer_read, pixel).r;
+    if vis == 0lu {
+        return;
+    }
+    let packed = u32(vis & 0xfffffffflu);
+    let item = visible[packed >> 7u];
+    let instance = instances[item.x];
+    let slot = instance._pad0;
+    if slot >= arrayLength(&feedback_materials) {
+        return;
+    }
+    let page = item.y;
+    let c = cluster_base(page, item.z);
+    let grid = meshes[instance.mesh].grid;
+    let tri = triangle_indices(page, c, packed & 127u);
+    let p0 = place(instance, decode_position(page, c, tri.x, grid), wind_phase());
+    let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_phase());
+    let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_phase());
+    let at = uv_in_pixel(vec2<f32>(pixel) + 0.5, page, c, tri, p0, p1, p2);
+    let uv_matrix = mat2x2<f32>(feedback_materials[slot].uv_x, feedback_materials[slot].uv_y);
+    let across = length(uv_matrix * at.ddx);
+    let down = length(uv_matrix * at.ddy);
+    // An anisotropic sampler looks at the short side of the pixel, up to a limit.
+    let part = max(min(across, down), max(across, down) / MATERIAL_ANISOTROPY);
+    // No UVs, or a triangle seen from its edge: nothing to say.
+    if !(part > 0.0) {
+        return;
+    }
+    atomicMax(&texture_needs[slot], u32(clamp(64.0 - log2(part), 0.1, 128.0) * 256.0));
+}
+
 @fragment
 fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let pixel = vec2<u32>(in.position.xy);
@@ -925,26 +1010,12 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     let p1 = place(instance, l1, wind_phase());
     let p2 = place(instance, l2, wind_phase());
 
-    // Barycentrics in the pixel and in the neighbors: the differences give the UV
-    // derivatives for the mip level.
-    let size = view.viewport.zw;
-    let ndc = vec2(in.position.x / size.x * 2.0 - 1.0, 1.0 - in.position.y / size.y * 2.0);
-    let step = vec2(2.0 / size.x, -2.0 / size.y);
-    let b = barycentrics(ndc, p0, p1, p2);
-    let bx = barycentrics(ndc + vec2(step.x, 0.0), p0, p1, p2);
-    let by = barycentrics(ndc + vec2(0.0, step.y), p0, p1, p2);
-    let uv0 = decode_uv(page, c, tri.x);
-    let uv1 = decode_uv(page, c, tri.y);
-    let uv2 = decode_uv(page, c, tri.z);
-    let raw_uv = uv0 * b.x + uv1 * b.y + uv2 * b.z;
-    let raw_ddx = uv0 * bx.x + uv1 * bx.y + uv2 * bx.z - raw_uv;
-    let raw_ddy = uv0 * by.x + uv1 * by.y + uv2 * by.z - raw_uv;
+    let at = uv_in_pixel(in.position.xy, page, c, tri, p0, p1, p2);
+    let b = at.b;
     let uv_matrix = mat2x2<f32>(material.uv_x, material.uv_y);
-    let uv = uv_matrix * raw_uv + material.uv_offset;
-    // Lighter textures in the editor view (positive `MipBias`).
-    let blur = exp2(max(view.mip_bias, 0.0));
-    let ddx = uv_matrix * raw_ddx * blur;
-    let ddy = uv_matrix * raw_ddy * blur;
+    let uv = uv_matrix * at.uv + material.uv_offset;
+    let ddx = uv_matrix * at.ddx;
+    let ddy = uv_matrix * at.ddy;
 
     var base_color = material.base_color;
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {
@@ -993,8 +1064,9 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     if (material.flags & MATERIAL_NORMAL_TEXTURE) != 0u {
         let e1 = p1 - p0;
         let e2 = p2 - p0;
-        let duv1 = uv1 - uv0;
-        let duv2 = uv2 - uv0;
+        let uv0 = decode_uv(page, c, tri.x);
+        let duv1 = decode_uv(page, c, tri.y) - uv0;
+        let duv2 = decode_uv(page, c, tri.z) - uv0;
         let r = duv1.x * duv2.y - duv2.x * duv1.y;
         if abs(r) > 1e-12 {
             var t = (e1 * duv2.y - e2 * duv1.y) / r;

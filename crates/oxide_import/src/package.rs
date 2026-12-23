@@ -205,7 +205,7 @@ mod tests {
         paths.sort();
         assert_eq!(paths, ["color.ktx2", "scene.gltf", "scene.gltf.buffer.bin"]);
         let gltf = pack.read(pack.get("scene.gltf").unwrap()).unwrap();
-        assert!(String::from_utf8(gltf).unwrap().contains("color.ktx2"));
+        assert!(String::from_utf8(gltf).unwrap().contains("color.stream.ktx2"));
         // In the engine's axes: the +Z of glTF is the front, its +X the left.
         assert_eq!(pack.read(pack.get("scene.gltf.buffer.bin").unwrap()).unwrap(), point([3.0, -1.0, 2.0]));
         std::fs::remove_dir_all(&root).unwrap();

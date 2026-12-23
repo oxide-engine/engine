@@ -54,7 +54,7 @@ Notes:
   - Contact shadows: `r.contact_shadows.enabled`.
   - Motion blur: `r.motion_blur.max_samples` (0 turns it off).
   - SSAO: `r.ssao.max_quality` (`Low`, `Medium`, `High`, `Ultra`).
-  - Shadows: `r.shadows.directional_map_size`, `r.shadows.point_map_size` (powers of two; they are also the base of the Medium and Low levels of the editor view).
+  - Shadows: `r.shadows.soft_sun` (0 = narrow edges), `r.shadows.directional_map_size`, `r.shadows.point_map_size` (powers of two; they are also the base of the Medium and Low levels of the editor view).
   - GI: `r.patina.*`.
 
 ### Physical sky
@@ -156,6 +156,35 @@ A WESL or WGSL shader from Content that extends `StandardMaterial` (`crates/oxid
 
 The Third Person template (`oxide new --template third_person`) has the example `Content/shaders/pulse.wesl` (glowing stripes going up), used by the Cube of its level.
 
+## Texture streaming
+
+The textures of the models load with their small mips alone (up to 128 texels), so a level opens without waiting for the
+large ones. From then on the engine (`oxide_render::texture_streaming`) keeps on the GPU only the mips that are seen, and
+reads the others from the project's files, or from the `.oxpak`, when something gets near. A mip that is not there yet is
+seen as blur for a few frames, never as a hole.
+
+**What streams.** The textures in files of their own that a glTF or an FBX uses, if they are larger than 128 texels and
+their sides are multiples of four. Everything else is loaded whole: the images inside a `.glb`, the layers of a terrain,
+decals, the UI, material graphs, cubemaps, whatever a script loads by its name. In a processed glTF the name of a texture
+that streams ends in `.stream.ktx2`; the asset behind it is the usual `.ktx2`.
+
+**Which mip.** For the meshes Facet draws the GPU measures it, on a pixel out of 64 of what is really in view: hidden
+surfaces ask for nothing. For the others the CPU works it out from the distance of the mesh and from how much of the
+texture there is in a metre of it. The mip a texture needs is brought at once; one it no longer needs goes away only
+when the pool is full, after a second and a half without being seen. A texture of a material nobody measures (custom
+shaders, graphs) keeps all its mips.
+
+**The pool** (`r.streaming.pool_mib`, from the quality `sg.textures`: 512 MiB at Low, 3 GiB at Ultra) is the most those
+textures may take together. When what is seen does not fit, the largest textures give up a mip first, so a small card
+gets a softer picture instead of running out of memory.
+
+**No hitches.** Reading and decompressing happen on two threads; the frame only copies up to `r.streaming.upload_mib`,
+then exchanges the texture when it is whole.
+
+`r.streaming.list` in the console says how much memory the textures take, how much they would take whole, and which are
+the largest: `oxide editor game.brp method=oxide.command.run params='{"line": "r.streaming.list"}'`, or the same line in
+the console. `r.streaming.enabled 0` loads everything, for comparison.
+
 ## How a camera shows the scene (`ViewStyle`)
 
 `oxide_render::view_style::ViewStyle` is a camera component: `Lit`, `Unlit`, `Wireframe`. It applies only to that camera. The
@@ -200,6 +229,17 @@ picture as large as the window:
 **Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight` and the cascades. *+ Directional*, *+ Point*, *+ Spot* add them.
 
 **Lights cast shadows by default**, as in Unreal: a directional, point or spot light made in the editor (Add menu, the Lights panel, `entity.create`, Add Component) has `shadow_maps_enabled` on, and Reset to Default goes back to on (`oxide_runtime::editing::{point_light, spot_light, directional_light}`). Bevy's own default is off, so lights spawned from game code keep it off unless they ask for it, and level files keep the value they were saved with. Cost: a point light's shadow is a cube map, six shadow passes of `r.shadows.point_map_size` per light per frame; a spot light is one pass, the sun is its cascades. Turn shadows off on small fill lights in a scene with many of them.
+
+### The shadows of the sun
+
+A directional light has the size of its `SunDisk` (`angular_size`; without one, the 0.53° of the sun seen from the Earth), and its shadows are as soft as that makes them: sharp where a foot touches the ground, about 9 cm wide under a branch 10 m up, wider under a crown at 25 m. `shaders/sun_shadow.wesl`, put into Bevy's `shadows.wesl` (`axes.rs`):
+
+- **Search**: 16 taps of the shadow map around the point tell how far above it is what hides the sun. A tap counts only when it really stands before the disc of the sun, or a surface that leans would hide itself.
+- **Filter**: 32 comparisons on a disc as wide as the penumbra at that height, in metres: the same width in every cascade, so where one ends is not seen. Between 2 and 16 texels; a narrower one goes to Bevy's even filter, which has no grain.
+- The pattern turns from frame to frame only with a temporal anti-aliasing (TAA or the upscaling below 100%), which puts the frames together; otherwise it stays still.
+- The cascades reach 60 m further towards the sun than what is in view (`sun_shadows.rs`): what stands higher keeps its height in the map, and with it the width of its shadow.
+
+`r.shadows.soft_sun 0` (Low quality) goes back to one narrow edge everywhere. A bigger `angular_size` gives the light of a hazy day.
 
 Both read `oxide.render.state` at intervals. The "pinned" inspector is the `DetailsPanel` in `pinned` mode: one entity and a component filter, read by itself via BRP.
 

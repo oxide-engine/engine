@@ -41,3 +41,14 @@ pub use project::{BuildConfiguration, Project, ProjectConfig};
 /// Path of an asset relative to the `Content` folder, always with `/`.
 /// It is also the logical path the game uses to load the processed asset.
 pub type ContentPath = String;
+
+/// How the name of a texture ends in a processed glTF. It is the texture whose name ends in
+/// `.ktx2` instead, and says that it may load with its small mips alone: the renderer
+/// brings the large ones when they are seen (`oxide_render::texture_streaming`).
+pub const STREAMED_TEXTURE: &str = ".stream.ktx2";
+
+/// The asset behind the name a texture has in a processed glTF
+/// (`a.stream.ktx2` → `a.ktx2`). `None` for any other asset.
+pub fn streamed_texture(path: &str) -> Option<ContentPath> {
+    path.strip_suffix(STREAMED_TEXTURE).map(|stem| format!("{stem}.ktx2"))
+}

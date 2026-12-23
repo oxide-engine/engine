@@ -50,6 +50,8 @@ pub struct ScalabilityGroups {
     pub volumetrics: ScalabilityLevel,
     #[reflect(@CvarHelp("Global illumination quality: Patina detail and ray distance."))]
     pub gi: ScalabilityLevel,
+    #[reflect(@CvarHelp("Texture quality: how much memory the textures of the models may take."))]
+    pub textures: ScalabilityLevel,
     #[reflect(@CvarHelp("Water quality: wave detail, reflections, caustics, spray and wakes."))]
     pub water: ScalabilityLevel,
 }
@@ -61,11 +63,13 @@ pub enum Group {
     Effects,
     Volumetrics,
     Gi,
+    Textures,
     Water,
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi, Self::Water];
+    pub const ALL: [Group; 6] =
+        [Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi, Self::Textures, Self::Water];
 
     pub fn cvar(self) -> &'static str {
         match self {
@@ -73,6 +77,7 @@ impl Group {
             Self::Effects => "sg.effects",
             Self::Volumetrics => "sg.volumetrics",
             Self::Gi => "sg.gi",
+            Self::Textures => "sg.textures",
             Self::Water => "sg.water",
         }
     }
@@ -83,6 +88,7 @@ impl Group {
             Self::Effects => groups.effects,
             Self::Volumetrics => groups.volumetrics,
             Self::Gi => groups.gi,
+            Self::Textures => groups.textures,
             Self::Water => groups.water,
         }
     }
@@ -94,6 +100,7 @@ impl Group {
 pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Shadows, "r.shadows.directional_map_size", ["512", "1024", "2048", "2048"]),
     (Group::Shadows, "r.shadows.point_map_size", ["256", "512", "512", "1024"]),
+    (Group::Shadows, "r.shadows.soft_sun", ["0", "1", "1", "1"]),
     (Group::Shadows, "r.contact_shadows.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.ssr.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.motion_blur.max_samples", ["1", "1", "16", "32"]),
@@ -106,6 +113,7 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Volumetrics, "r.height_fog.max_steps", ["12", "24", "64", "128"]),
     (Group::Gi, "r.patina.max_quality", ["Low", "Medium", "High", "Ultra"]),
     (Group::Gi, "r.patina.trace_distance_scale", ["0.5", "0.75", "1", "1"]),
+    (Group::Textures, "r.streaming.pool_mib", ["512", "1024", "2048", "3072"]),
     (Group::Water, "r.water.max_cascades", ["3", "4", "4", "4"]),
     (Group::Water, "r.water.screen_reflections", ["0", "1", "1", "1"]),
     (Group::Water, "r.water.traced_reflections", ["0", "0", "1", "1"]),
@@ -195,7 +203,7 @@ mod tests {
     #[test]
     fn groups_are_registered() {
         let app = app();
-        for name in ["sg.overall", "sg.shadows", "sg.effects", "sg.volumetrics", "sg.gi"] {
+        for name in ["sg.overall", "sg.shadows", "sg.effects", "sg.volumetrics", "sg.gi", "sg.textures"] {
             assert_eq!(info(&app, name).value.as_deref(), Some("Ultra"), "{name}");
         }
     }

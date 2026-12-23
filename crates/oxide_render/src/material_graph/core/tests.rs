@@ -474,7 +474,7 @@ fn dead_code_is_not_emitted() {
     assert_eq!(compiled.params.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Used"]);
     assert!(compiled.textures.is_empty());
     assert!(!compiled.body.contains("oxmat_noise_fbm"));
-    assert!(!compiled.body.contains("textureSample("));
+    assert!(!compiled.body.contains("textureSample"));
     naga_check(&compiled.validation_wgsl());
 }
 
@@ -733,7 +733,7 @@ fn displacement_moves_the_vertices_and_bends_the_normal() {
     assert!(wpo.contains("in.world_normal * ((saturate(") && wpo.contains("textureSampleLevel(") && !wpo.contains("dpdx"), "{wpo}");
     assert!(wpo.contains("- f32(0.25))") && wpo.contains("* f32(0.2))"), "{wpo}");
     let height_fn = compiled.body.split("fn oxmat_height").nth(1).unwrap().split("fn oxmat_displaced").next().unwrap();
-    assert!(height_fn.contains("textureSample(") && !height_fn.contains("oxmat_unpack_normal"), "{height_fn}");
+    assert!(height_fn.contains("textureSampleBias(") && !height_fn.contains("oxmat_unpack_normal"), "{height_fn}");
     assert!(compiled.body.contains("return oxmat_surface_at(oxmat_displaced(in));"));
     // UV-only heights are read where the pixel is.
     assert!(!compiled.body.contains("let back = "));
@@ -1246,7 +1246,7 @@ fn a_procedural_texture_plugs_into_a_texture_sample() {
         let compiled = compile_ok(&graph);
         // No texture binding: the pattern is computed at the sample's UVs.
         assert!(compiled.textures.is_empty(), "{kind}");
-        assert!(!compiled.body.contains("textureSample("), "{kind}");
+        assert!(!compiled.body.contains("textureSample"), "{kind}");
         assert!(compiled.body.contains("oxmat_proc_domain"), "{kind}");
         naga_check(&compiled.validation_wgsl());
         // Editing its numbers does not change the shader in the editor.

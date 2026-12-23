@@ -35,6 +35,10 @@ quality limits, the lowest always applies.
 | `r.ssao.max_quality` | `Ultra` | highest SSAO quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
 | `r.shadows.point_map_size` | 1024 | side of the shadow map of point lights and spot lights, power of two |
+| `r.shadows.soft_sun` | 1 | shadows of the sun as soft as its size makes them ([the shadows of the sun](rendering.md#the-shadows-of-the-sun)); 0: the same narrow edge everywhere |
+| `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
+| `r.streaming.pool_mib` | 3072 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
+| `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
 | `r.patina.max_quality` | `Ultra` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
 | `r.water.screen_reflections` | 1 | 0: the water does not reflect what is on screen |
@@ -70,6 +74,7 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
+| `sg.textures` | `r.streaming.pool_mib` |
 | `sg.water` | `r.water.*` |
 
 The values of each level (the `TABLE` in the code). Low and Medium come
@@ -80,6 +85,7 @@ changes (a test checks it, variable by variable).
 |---|---|---|---|---|
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
+| `r.shadows.soft_sun` | 0 | 1 | 1 | 1 |
 | `r.contact_shadows.enabled` | 0 | 1 | 1 | 1 |
 | `r.ssr.enabled` | 0 | 1 | 1 | 1 |
 | `r.motion_blur.max_samples` | 1 | 1 | 16 | 32 |
@@ -90,6 +96,7 @@ changes (a test checks it, variable by variable).
 | `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
 | `r.patina.max_quality` | Low | Medium | High | Ultra |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
+| `r.streaming.pool_mib` | 512 | 1024 | 2048 | 3072 |
 | `r.water.max_cascades` | 3 | 4 | 4 | 4 |
 | `r.water.screen_reflections` | 0 | 1 | 1 | 1 |
 | `r.water.traced_reflections` | 0 | 0 | 1 | 1 |

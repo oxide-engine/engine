@@ -158,12 +158,22 @@ const PATCHES: &[Patch] = &[
     },
     // Not about the mirror: the shadows of the sun end at the last cascade with a cut that
     // slides over a landscape with the camera. They fade out over its last part instead.
+    // And they are as soft as the size of the sun makes them (`sun_shadows`).
     Patch {
         file: "bevy_pbr/render/shadows.wesl",
-        edits: &[(
+        edits: &[
+            ("    mesh_view_bindings as view_bindings,\n", "    mesh_view_bindings as view_bindings,\n    utils,\n"),
+            ("        sample_shadow_map, sample_shadow_map_pcss,\n", "        sample_shadow_map, sample_shadow_map_pcss, sample_shadow_map_castano_thirteen,\n"),
+            ("fn sample_directional_cascade(\n", concat!(include_str!("shaders/sun_shadow.wesl"), "fn sample_directional_cascade(\n")),
+            (
+                "        return sample_shadow_map_pcss(\n            light_local.xy,\n            light_local.z,\n            array_index,\n            frag_coord_xy,\n            texel_size,\n            (*light).soft_shadow_size,\n        );",
+                "        let towards = (*cascade).clip_from_world;\n        let metres = 1.0 / length(vec3(towards[0].z, towards[1].z, towards[2].z));\n        return sample_shadow_map_sun(light_local.xyz, array_index, metres, texel_size, (*light).soft_shadow_size, frag_coord_xy);",
+            ),
+            (
             "    return shadow;\n}\n\nfn cascade_debug_visualization(",
             "    let end = (*light).cascades[(*light).num_cascades - 1u].far_bound;\n    let fade = saturate((-view_z / end - 0.8) / 0.2);\n    return mix(shadow, 1.0, fade * fade * (3.0 - 2.0 * fade));\n}\n\nfn cascade_debug_visualization(",
-        )],
+            ),
+        ],
     },
     // Ambient occlusion walks on the screen along directions of the view.
     Patch {
