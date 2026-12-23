@@ -1,18 +1,43 @@
 # Renderer strategy: Bevy and wgpu, forks, or a renderer of our own
 
 Analysis for [issue #59](https://gitlab.altercode.dev/altercode/oxideengine/-/issues/59), 2026-12-23, on `dev` at
-`4853555`. Status: proposal. Nothing here changes the renderer.
+`4853555`. Status: **decided on 2026-12-23**. The line below holds until 1.0, or until one of the conditions at the end
+is met.
 
 Each statement about cost says where it comes from: **measured** (run or counted for this page), **reported** (written in
 a document, a commit or by another session, not repeated here) or **estimate**.
 
-## Recommendation
+## Decision
 
-**Stay on Bevy and wgpu. Replace Bevy's passes one at a time where they hurt, starting from the deferred lighting. Keep
-forks as small and as short-lived as the one of `wgpu-hal`. Do not write a renderer from zero and do not change the
-graphics API now.**
+**Bevy and wgpu are the base. Where they are not enough we put a pass of our own in the place of one of Bevy's. Under wgpu
+we go straight to Vulkan, only for extras. No renderer from zero, and no second graphics API.**
 
-Four reasons:
+### The four levels
+
+Always the first one that is enough:
+
+| | What | When | Example |
+|---|---|---|---|
+| 1 | Bevy's pass as it is | It does what we need | Bloom, tone mapping |
+| 2 | **A pass of ours in the place of Bevy's**, on wgpu | The normal way to have something different. It stays portable | `temporal_upscale` instead of `taa`; perhaps the lighting (#66) |
+| 3 | Vulkan under wgpu (`wgpu_hal`, `ash`), on the device that wgpu opened | wgpu does not offer it | A second queue (#62), the upscalers of the makers (#39), acceleration structures of clusters |
+| 4 | A small fork | Only to correct a defect that cannot be avoided from outside | `third_party/wgpu-hal` |
+
+Rules for level 3:
+
+- the gain is measured before it stays, and a console variable turns it off;
+- it is off where it is not supported, and the picture is right without it;
+- it lives in a module of its own, with shaders in WGSL like all the others;
+- it goes away when wgpu offers the same thing.
+
+A fork (level 4) has a written condition for its end, and holds no features.
+
+**Why Vulkan and not DX12 too.** The game runs on one API at a time, and on Windows it is Vulkan. Everything at level 3
+would have to be written and tried twice. Vulkan is also what Linux uses. On DX12 we would lose the ray tracing pipelines
+(not there in wgpu 31) and Bevy's DLSS, which asks for Vulkan. We think about it again for something important that exists
+only there, such as acceleration structures of clusters for every vendor, now in preview.
+
+### Why
 
 1. **What hurts today is in `bevy_pbr`, not in wgpu.** Six of the eleven limits below are in Bevy's lighting, sky and
    shadow code. A new graphics API would fix none of them. A pass of our own fixes them without a fork, and we have
@@ -161,7 +186,8 @@ The issue estimates 6–12 months or more for D. I found nothing to base a numbe
 
 The render graph of Bevy 0.20 is a schedule of systems: a pass of ours can take the place of one of Bevy's with the rest
 untouched. Facet, Patina, clouds, fog, water and the temporal upscaling already live there. The natural next one is
-`deferred_lighting`: it is where limits 1 and 2 meet. If this goes on, we end up near C by steps, and each step ships.
+`deferred_lighting`: it is where limits 1 and 2 meet, and Bevy has a component to leave its own out
+(`SkipDeferredLighting`). Whether it pays is being discussed in #66. If this goes on, we end up near C by steps, and each step ships.
 
 **What an update costs.** Bevy published 0.19 on 18 June and 0.20 on 8 October; at that pace 0.21 comes around the end of
 January or February (**estimate**; its milestone has 31 issues open and 59 closed). I compared our shaders with Bevy's
@@ -269,44 +295,41 @@ its WebGPU support experimental. The part about Linux is in #10, and so is the h
 | Consoles become a goal, with a game, an approval and a development kit | Reopen D for that console, in a private repository |
 | Bevy or wgpu stop publishing for a year | Reopen C |
 
-The thresholds are proposals.
+The thresholds are a first guess, to correct when there are numbers.
 
 ## First steps
 
 Small, each on its own, each easy to undo.
 
 1. **Measure the CPU in flight**, with Tracy, on `dev` as it is: how much is Bevy's systems, how much wgpu, how much the
-   driver. It decides the first condition. No code to keep.
-2. **Try the approach of #10880 in the game** in place of our change, and write the result in `OXIDE.md`. Nothing is
-   published upstream for now.
-3. **Rehearse the update to Bevy 0.21**: a throwaway branch with Bevy's main, compile `oxide_render` alone, count the
+   driver. It decides the first condition. No code to keep. With the work on the forest.
+2. **Rehearse the update to Bevy 0.21** (#65): a throwaway branch with Bevy's main, compile `oxide_render` alone, count the
    errors, delete the branch. It replaces the largest unknown of this page with a number.
-4. **Models that stay on screen without Facet**: the replacement asks the GPU first, with a switch to try it on a card that
-   has the features, like `OXIDE_DISABLE_RAY_QUERY`. It is a correction, whatever is decided here.
-5. **Keep the door open for Linux and the web**: `windows` only under `cfg(windows)`, and a check in CI that the runtime
-   compiles for Linux, then for the web (phase 0 of #10). Until it exists every new feature can close the door unseen.
-6. **Guard the boundary with a test**: outside `oxide_render`, 22 files name Bevy's renderer or wgpu; the test
-   lists them and fails when one is added.
-7. **After the update, our own deferred lighting** behind a console variable, off by default: first the same picture as
-   Bevy's, then the occlusion of the sky inside it. If it is not better and faster to compile, it is deleted.
-8. **Then hit lighting** with ray tracing pipelines, on Vulkan, as an option of Patina Ultra.
+3. **Models that stay on screen without Facet** (#63): the replacement asks the GPU first, with a switch to try it on a
+   card that has the features.
+4. **Keep the door open for Linux and the web** (#10, #64): `windows` only under `cfg(windows)`, and a check in CI that the
+   runtime compiles for Linux, then for the web. Until it exists every new feature can close the door unseen.
+5. **Analyse a lighting pass of our own** (#66), before writing any of it.
+6. **Try the approach of wgpu's #10880 in the game** in place of our change, and write the result in `OXIDE.md`. At the
+   latest with the update, when the change has to be made again. Nothing is published upstream for now.
+7. **Guard the boundary with a test**: outside `oxide_render`, 22 files name Bevy's renderer or wgpu; the test lists them
+   and fails when one is added.
+8. **After the update, hit lighting** with ray tracing pipelines, on Vulkan, as an option of Patina Ultra.
 
 To propose upstream when we decide to: the numbers for #10880, the public sky pass, the culling of the prepass and the
 `unwrap` on the cascades. Each one accepted removes a workaround.
 
-## Decisions
+## What was decided
 
-Taken by the user on 2026-12-23:
+By the user, on 2026-12-23:
 
+- **The four levels above, until 1.0.** Vulkan for the extras, DX12 not as a second way.
+- **We update to Bevy 0.21 when it comes out** (#65).
+- **Ray tracing of clusters waits for a version for every vendor.** With Linux, macOS and the web in sight, effort spent on
+  one vendor would be the first to be thrown away.
 - **Nothing is proposed upstream for now**, neither to wgpu nor to Bevy.
-- **We update to Bevy 0.21 when it comes out.**
 - **Consoles are not a goal.** Linux and macOS may become necessary in a while, and packages for the web too.
-
-Still open:
-
-1. **Do we fix this line until 1.0**: Bevy and wgpu, passes replaced one at a time, no renderer from zero?
-2. **Ray tracing of clusters on NVIDIA only**: I recommend waiting for a version for every vendor. With Linux, macOS and the
-   web in sight, effort spent on one vendor is the first to be thrown away. Nothing depends on it today.
+- **A lighting pass of our own is only under discussion** (#66).
 
 ## Sources
 
