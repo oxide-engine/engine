@@ -7,6 +7,7 @@
 //! is also on disk (`.oxide/recovery/`), for when it is the editor that closes.
 
 use super::*;
+use crate::local_state::{LocalState, StoredPath};
 use oxide_protocol::editing::SceneCopy;
 use std::path::Path;
 
@@ -77,7 +78,8 @@ pub struct Level {
     built: Option<std::time::SystemTime>,
     /// The executable of the last time the project was opened.
     previous: Option<PathBuf>,
-    last_build_file: Option<PathBuf>,
+    /// The project whose [`LocalState`] remembers level and executable.
+    root: Option<PathBuf>,
     compiling_since: Option<Instant>,
     watcher: Option<oxide_devloop::watch::SourceWatcher>,
     found: Option<Saved>,
@@ -129,25 +131,18 @@ impl Session {
     pub(super) fn reset_level(&mut self, cx: &mut Context<Self>) {
         let state = ProjectState::global(cx).read(cx);
         let sources = state.current.as_ref().and_then(|open| open.game_dir.as_ref().ok());
-        let last = state.root().map(last_build_file);
+        let root = state.root().map(Path::to_path_buf);
+        let remembered = root.as_deref().map(LocalState::read).unwrap_or_default();
+        let resolve = |path: Option<StoredPath>| Some(path?.resolve(root.as_deref()?)).filter(|path| path.is_file());
         self.level = Level {
             watcher: sources.and_then(|dir| oxide_devloop::watch::SourceWatcher::new(dir, &[]).ok()),
-            previous: last
-                .as_ref()
-                .and_then(|file| std::fs::read_to_string(file).ok())
-                .map(PathBuf::from)
-                .filter(|executable| executable.is_file() && self.game_override.is_none()),
-            last_build_file: last,
+            previous: resolve(remembered.last_game_build).filter(|_| self.game_override.is_none()),
             // The last level opened, or the one the game starts with.
-            reopen: state
-                .root()
-                .and_then(|root| std::fs::read_to_string(last_scene_file(root)).ok())
-                .map(PathBuf::from)
-                .filter(|scene| scene.is_file())
-                .or_else(|| {
-                    let open = state.current.as_ref()?;
-                    Some(open.content_dir().join(state.start_level()?)).filter(|scene| scene.is_file())
-                }),
+            reopen: resolve(remembered.last_level).or_else(|| {
+                let open = state.current.as_ref()?;
+                Some(open.content_dir().join(state.start_level()?)).filter(|scene| scene.is_file())
+            }),
+            root,
             ..Default::default()
         };
         self.scene_path = None;
@@ -180,9 +175,8 @@ impl Session {
                     return;
                 };
                 self.level.built = Some(built.time);
-                if let Some(file) = &self.level.last_build_file {
-                    let _ = std::fs::create_dir_all(file.parent().unwrap_or(file));
-                    let _ = std::fs::write(file, built.executable.to_string_lossy().as_bytes());
+                if let Some(root) = &self.level.root {
+                    LocalState::update(root, |state| state.last_game_build = Some(StoredPath::new(root, &built.executable)));
                 }
                 self.pending_launch = Some(built.executable);
                 let imported = ProjectState::global(cx).read(cx).current.as_ref().is_none_or(|open| open.imported);
@@ -460,11 +454,7 @@ impl Session {
     /// The open level is this file: next time it is reopened.
     pub fn scene_is_file(&mut self, path: PathBuf, cx: &App) {
         if let Some(root) = ProjectState::global(cx).read(cx).root() {
-            let file = last_scene_file(root);
-            let written = std::fs::create_dir_all(root.join(".oxide")).and_then(|()| std::fs::write(&file, path.to_string_lossy().as_bytes()));
-            if let Err(err) = written {
-                eprintln!("cannot write {}: {err}", file.display());
-            }
+            LocalState::update(root, |state| state.last_level = Some(StoredPath::new(root, &path)));
         }
         self.level.reopen = None;
         self.scene_path = Some(path);
@@ -533,14 +523,6 @@ impl Session {
             },
         );
     }
-}
-
-fn last_build_file(project: &Path) -> PathBuf {
-    project.join(".oxide").join("last_level.txt")
-}
-
-fn last_scene_file(project: &Path) -> PathBuf {
-    project.join(".oxide").join("last_scene.txt")
 }
 
 fn write_saved(file: &Path, saved: &Saved) -> Result<()> {

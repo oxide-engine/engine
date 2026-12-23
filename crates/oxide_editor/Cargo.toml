@@ -37,6 +37,8 @@ kira.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
 serde.workspace = true
 serde_json.workspace = true
+# The local state of the project (`.oxide/state.toml`).
+toml = "0.9"
 # The game UI documents (`.oxui`), the RON fields of the UI Editor and the
 # drafts of the animation editor's `.oxanim`.
 ron = "0.12"

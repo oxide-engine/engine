@@ -51,6 +51,7 @@ mod import_files;
 mod i18n;
 mod icons;
 mod level_scripts;
+mod local_state;
 mod live_motion;
 mod log;
 mod effect;
