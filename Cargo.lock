@@ -8429,6 +8429,7 @@ name = "oxide_terrain"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "bytemuck",
  "half",
  "image",
  "oxide_axes",

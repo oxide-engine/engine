@@ -40,7 +40,7 @@ pub use streaming::StreamingStats;
 #[cfg(feature = "bevy")]
 pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, PageData};
 #[cfg(feature = "bevy")]
-pub use bulk::{BulkInstance, FacetInstances};
+pub use bulk::{BulkInstance, FacetInstances, Foot, OnGround};
 #[cfg(feature = "bevy")]
 pub use plugin::{FacetDebugView, FacetPlugin, FacetStats, FacetSupport};
 #[cfg(feature = "bevy")]

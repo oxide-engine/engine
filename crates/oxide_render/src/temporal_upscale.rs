@@ -1,15 +1,17 @@
-//! Temporal upscaling: with [`ViewResolution`](crate::view_resolution::ViewResolution) and
-//! temporal antialiasing on the same camera, the frames that were drawn before fill in the
-//! pixels that this one leaves out.
+//! Temporal antialiasing and upscaling: the frames that were drawn before smooth the edges
+//! of this one and, with a [`ViewResolution`](crate::view_resolution::ViewResolution) on the
+//! same camera, fill in the pixels that it leaves out.
 //!
-//! It takes the place of Bevy's `taa`. Up to there the camera draws in few pixels; from
+//! It takes the place of Bevy's `taa`, which lets woods in the wind flicker. When it
+//! upscales, up to there the camera draws in few pixels; from
 //! there on (bloom, tone mapping, sharpening, grain, the interface of the game) it works on
 //! a picture as large as the window. Bevy prepares one picture per camera, as large as the
 //! camera: [`prepare_output`] has it prepare a second one, of the size of the window, and
 //! [`temporal_upscale`] puts it in the place of the first halfway through the frame.
 //!
-//! It needs the camera to be alone on its target and to fill it. Otherwise the picture is
-//! drawn in few pixels up to its end and enlarged (`view_resolution`).
+//! It needs the camera to be alone on its target and to fill it. Otherwise Bevy's `taa`
+//! stays, and the picture is drawn in few pixels up to its end and enlarged
+//! (`view_resolution`).
 
 use bevy::anti_alias::taa::temporal_anti_alias;
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -54,7 +56,7 @@ impl Plugin for TemporalUpscalePlugin {
     }
 }
 
-/// On the renderer's copy of a camera that is upscaled over time.
+/// On the renderer's copy of a camera whose frames add up over time.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TemporalUpscale {
     /// The size of the window.
@@ -96,14 +98,19 @@ pub(crate) fn jitter(frame: u32, scale: f32) -> Vec2 {
 /// makes those they are drawn in.
 fn prepare_output(world: &mut World, mut cameras: Local<Option<QueryState<(Entity, &'static mut ExtractedCamera, Option<&'static TemporalUpscale>)>>>) {
     let cameras = cameras.get_or_insert_with(|| world.query());
-    if !cameras.iter(world).any(|(_, _, upscale)| upscale.is_some()) {
+    // Drawn as large as the window, one picture is enough.
+    let enlarged = |camera: &ExtractedCamera, upscale: Option<&TemporalUpscale>| {
+        upscale.map(|upscale| upscale.output).filter(|output| camera.physical_target_size != Some(*output))
+    };
+    if !cameras.iter(world).any(|(_, camera, upscale)| enlarged(camera, upscale).is_some()) {
         return;
     }
     // Without a size a camera is skipped.
     let sizes: Vec<(Entity, Option<UVec2>, bool)> = cameras
         .iter_mut(world)
         .map(|(entity, mut camera, upscale)| {
-            (entity, std::mem::replace(&mut camera.physical_target_size, upscale.map(|upscale| upscale.output)), upscale.is_some())
+            let output = enlarged(&camera, upscale);
+            (entity, std::mem::replace(&mut camera.physical_target_size, output), output.is_some())
         })
         .collect();
     if let Err(error) = world.run_system_cached(prepare_view_targets) {
@@ -202,7 +209,7 @@ fn temporal_upscale(
     view: ViewQuery<(
         &mut ViewTarget,
         &mut ExtractedView,
-        &OutputTarget,
+        Option<&OutputTarget>,
         &UpscaleHistory,
         &TemporalUpscale,
         &ExtractedCamera,
@@ -234,11 +241,15 @@ fn temporal_upscale(
     // Until the shader is ready the picture stays small, and is enlarged at the end.
     let Some(pipeline) = cache.get_render_pipeline(id) else { return };
 
-    let drawn = target.main_texture_view().clone();
-    *target = output.0.clone();
-    // Who comes after measures the picture with this (automatic exposure).
-    extracted.viewport = UVec4::from((UVec2::ZERO, upscale.output));
+    let small = output.map(|output| {
+        let drawn = target.main_texture_view().clone();
+        *target = output.0.clone();
+        // Who comes after measures the picture with this (automatic exposure).
+        extracted.viewport = UVec4::from((UVec2::ZERO, upscale.output));
+        drawn
+    });
     let post = target.post_process_write();
+    let drawn = small.as_ref().unwrap_or(post.source);
 
     let device = ctx.render_device().clone();
     let params = GpuParams {
@@ -255,7 +266,7 @@ fn temporal_upscale(
         "temporal_upscale",
         &cache.get_bind_group_layout(&shader.layout),
         &BindGroupEntries::sequential((
-            &drawn,
+            drawn,
             &history.read.default_view,
             &motion.texture.default_view,
             &depth.texture.default_view,

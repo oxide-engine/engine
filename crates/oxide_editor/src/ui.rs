@@ -335,6 +335,9 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool) -> Stateful<Div> {
 /// → "Overlap Proportion", `CascadeShadowConfig` → "Cascade Shadow Config".
 /// Acronyms stay whole (`FXAA`, `Ssao`), generic parameters too.
 pub fn pretty_name(name: &str) -> String {
+    if let "Fxaa" | "Smaa" | "Taa" | "Tsr" = name {
+        return name.to_uppercase();
+    }
     let (base, generic) = match name.find('<') {
         Some(at) => name.split_at(at),
         None => (name, ""),

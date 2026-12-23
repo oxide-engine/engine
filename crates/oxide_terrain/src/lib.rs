@@ -10,6 +10,7 @@ pub mod remote;
 pub mod render;
 pub mod store;
 pub mod tool;
+mod virtual_texture;
 
 pub use query::{TerrainPoint, TerrainQuery};
 pub use render::{TerrainChunk, TerrainSystems};
@@ -46,7 +47,7 @@ impl Plugin for OxideTerrainPlugin {
             .add_systems(PostUpdate, gi::update_proxies.after(TerrainSystems::Render))
             .init_resource::<horizon::TerrainHorizons>()
             .add_systems(PostUpdate, horizon::update_horizons.after(TerrainSystems::Render))
-            .add_plugins((render::TerrainRenderPlugin, foliage::plugin, tool::plugin));
+            .add_plugins((render::TerrainRenderPlugin, virtual_texture::VirtualTexturePlugin, foliage::plugin, tool::plugin));
     }
 }
 

@@ -12,7 +12,7 @@ use oxide_remote::editor::{EditorCamera, EditorState};
 use oxide_render::patina::PatinaQuality;
 use oxide_render::scalability::{RenderScalability, ScalabilitySystems};
 use oxide_render::settings::{AmbientOcclusionQuality, AntiAliasing, ExposureMode, RenderSettings, ViewAntiAliasing};
-use oxide_render::view_resolution::ViewResolution;
+use oxide_render::view_resolution::{SuperResolution, ViewResolution, drawn_part};
 
 pub fn plugin(app: &mut App) {
     app.add_systems(PostUpdate, (apply_to_camera, apply_to_shadows.after(ScalabilitySystems)));
@@ -21,8 +21,9 @@ pub fn plugin(app: &mut App) {
 fn apply_to_camera(
     mut commands: Commands,
     state: Option<Res<EditorState>>,
+    scalability: Option<Res<RenderScalability>>,
     cameras: Query<
-        (Entity, Option<&ViewAntiAliasing>, Option<&ViewResolution>, Option<&MipBias>, Has<TemporalAntiAliasing>),
+        (Entity, Option<&ViewAntiAliasing>, Option<&ViewResolution>, Option<&MipBias>, Has<TemporalAntiAliasing>, Has<SuperResolution>),
         With<EditorCamera>,
     >,
 ) {
@@ -34,17 +35,18 @@ fn apply_to_camera(
         Wanted::Fxaa => Some(AntiAliasing::Fxaa),
         Wanted::Smaa => Some(AntiAliasing::Smaa),
         Wanted::Taa => Some(AntiAliasing::Taa),
+        Wanted::Tsr => Some(AntiAliasing::Tsr),
     }
     .map(ViewAntiAliasing);
-    // Also at 100: `r.screen_percentage` is for the cameras that do not say it.
-    let resolution = ViewResolution(quality.resolution as f32 / 100.0);
+    let percentage = scalability.map_or(0.0, |limits| limits.screen_percentage);
     let blur = match quality.textures {
         QualityLevel::High => 0.0,
         QualityLevel::Medium => 1.0,
         QualityLevel::Low => 2.5,
     };
-    for (camera, current_aa, current_resolution, current_bias, taa) in &cameras {
+    for (camera, current_aa, current_resolution, current_bias, taa, super_resolution) in &cameras {
         let mut camera = commands.entity(camera);
+        let resolution = resolution(quality.resolution, percentage, taa, super_resolution);
         if current_aa.copied() != anti_aliasing {
             match anti_aliasing {
                 Some(wanted) => camera.insert(wanted),
@@ -60,6 +62,19 @@ fn apply_to_camera(
             camera.insert(MipBias(bias));
         }
     }
+}
+
+/// The resolution of the view: the `asked` one or, by itself, that of the game
+/// (`r.screen_percentage`), which only the temporal antialiasings can rebuild: with the
+/// others the view shows every pixel. Also when it is 1: without a [`ViewResolution`] the
+/// camera would follow `r.screen_percentage`.
+fn resolution(asked: u32, percentage: f32, temporal: bool, super_resolution: bool) -> ViewResolution {
+    let percentage = match asked {
+        ViewQuality::AUTOMATIC if temporal => percentage,
+        ViewQuality::AUTOMATIC => 0.0,
+        asked => asked as f32,
+    };
+    ViewResolution(drawn_part(percentage, super_resolution))
 }
 
 /// Shadows belong to the whole scene: they are shrunk only while looking
@@ -150,6 +165,17 @@ pub fn patina_limit(effects: QualityLevel) -> Option<PatinaQuality> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_view_is_drawn_as_the_game_unless_a_resolution_is_chosen() {
+        let automatic = ViewQuality::AUTOMATIC;
+        assert_eq!(resolution(automatic, 0.0, true, true).0, 0.67, "TSR by itself");
+        assert_eq!(resolution(automatic, 80.0, true, true).0, 0.8, "as in the game");
+        assert_eq!(resolution(automatic, 0.0, true, false).0, 1.0, "TAA");
+        assert_eq!(resolution(automatic, 80.0, false, false).0, 1.0, "nothing would rebuild it");
+        assert_eq!(resolution(100, 80.0, true, true).0, 1.0, "chosen in the menu");
+        assert_eq!(resolution(50, 0.0, false, false).0, 0.5);
+    }
 
     #[test]
     fn high_effects_leave_the_scene_alone() {

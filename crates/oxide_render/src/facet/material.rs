@@ -232,10 +232,9 @@ impl ExtractedMaterials {
     /// Bits 16–30 of the `flags` of an instance with material `material`: by
     /// how much the culling widens its clusters (World Position Offset), in
     /// centimeters (at most 327 m).
-    pub(crate) fn margin_flags(&self, material: &InstanceMaterial) -> u32 {
-        let InstanceMaterial::Graph(id) = material else { return 0 };
-        let margin = self.graph.get(id).map_or(0.0, |graph| graph.margin);
-        ((margin * 100.0).ceil().clamp(0.0, 32767.0) as u32) << 16
+    pub(crate) fn margin(&self, material: &InstanceMaterial) -> f32 {
+        let InstanceMaterial::Graph(id) = material else { return 0.0 };
+        self.graph.get(id).map_or(0.0, |graph| graph.margin)
     }
 }
 

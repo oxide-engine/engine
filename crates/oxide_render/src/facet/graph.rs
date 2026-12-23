@@ -195,8 +195,10 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
 
     // As the graph wrapper for Bevy: Base Color up to 1, the surface's own
     // light goes into Emissive; unlit shows both.
-    let base_color = saturate(surface.base_color * instance_tint(instance));
-    let roughness = clamp(surface.roughness, 0.045, 1.0);
+    // Next to the ground it stands on it takes the look of the ground.
+    let ground = ground_look(instance, world, n);
+    let base_color = mix(saturate(surface.base_color * instance_tint(instance)), ground.color, ground.weight);
+    let roughness = clamp(mix(surface.roughness, ground.roughness, ground.weight), 0.045, 1.0);
     var emissive = surface.emissive;
     var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
     if (immediates.b & OXMAT_FACET_FOG) != 0u {
@@ -210,8 +212,10 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     }
     flags |= OXMAT_FACET_WEATHER;
     flags |= (u32(round(saturate(surface.subsurface) * 15.0)) & 0x0fu) << 4u;
-    let normal = normalize(surface.normal);
-    let props = pack_unorm4x8_(vec4(saturate(surface.specular), saturate(surface.metallic), saturate(surface.ambient_occlusion), 0.0));
+    let normal = normalize(mix(normalize(surface.normal), ground.normal, ground.weight * ground.weight));
+    let metallic = mix(saturate(surface.metallic), ground.metallic, ground.weight);
+    let occlusion = mix(saturate(surface.ambient_occlusion), ground.occlusion, ground.weight);
+    let props = pack_unorm4x8_(vec4(saturate(surface.specular), metallic, occlusion, 0.0));
     let deferred = vec4(
         color_word,
         vec3_to_rgb9e5_(max(emissive, vec3(0.0))),

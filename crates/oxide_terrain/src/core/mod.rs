@@ -13,6 +13,7 @@ pub mod foliage;
 pub mod heightmap;
 pub mod journal;
 pub mod lod;
+pub mod near;
 pub mod raycast;
 
 pub use data::{PaintedPlant, Scale, TerrainData};

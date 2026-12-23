@@ -18,5 +18,7 @@ serde_json.workspace = true
 zstd = "0.13"
 # 16-bit PNG heightmaps. Same version Bevy uses for images.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# What the virtual texture of the ground sends to the GPU.
+bytemuck = { version = "1", features = ["derive"] }
 # Terrain normals in Rg16Float.
 half = "2"

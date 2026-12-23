@@ -129,17 +129,31 @@ pub fn block_cells(kind: &FoliageType) -> i32 {
     }
 }
 
-/// The plant in terrain space, and the distance at which it disappears: each one has
-/// its own, so the wood does not end on a line.
-pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &PaintedPlant, reach: f32) -> Option<(Affine3A, f32)> {
+/// A plant on its ground.
+#[derive(Clone, Copy, Debug)]
+pub struct Standing {
+    /// In terrain space.
+    pub at: Affine3A,
+    /// The distance at which it disappears: each one has its own, so the wood does not
+    /// end on a line.
+    pub reach: f32,
+    /// How much longer the vertical is than the shortest way out of the ground, as a
+    /// fraction: 0 on flat ground.
+    pub steep: f32,
+}
+
+/// Puts a plant on the ground.
+pub fn transform(data: &TerrainData, scale: &Scale, kind: &FoliageType, plant: &PaintedPlant, reach: f32) -> Option<Standing> {
     let grid = scale.to_grid(plant.position);
     let height = data.height_at(scale, grid)?;
-    let up = UP.lerp(data.normal_at(scale, grid)?, kind.align.clamp(0.0, 1.0)).normalize_or(UP);
+    let normal = data.normal_at(scale, grid)?;
+    let up = UP.lerp(normal, kind.align.clamp(0.0, 1.0)).normalize_or(UP);
     let rotation = Quat::from_rotation_arc(UP, up) * Quat::from_rotation_z(plant.yaw);
     let position = over_ground(plant.position, height) + up * kind.offset * plant.scale;
     let (x, y) = bits(plant.position);
-    let distance = if reach > 0.0 { reach * (0.7 + 0.3 * unit(x, y)) } else { 0.0 };
-    Some((Affine3A::from_scale_rotation_translation(Vec3::splat(plant.scale), rotation, position), distance))
+    let reach = if reach > 0.0 { reach * (0.7 + 0.3 * unit(x, y)) } else { 0.0 };
+    let at = Affine3A::from_scale_rotation_translation(Vec3::splat(plant.scale), rotation, position);
+    Some(Standing { at, reach, steep: 1.0 / normal.z.max(0.3) - 1.0 })
 }
 
 /// A vegetation stroke: what it has added and removed so far.
@@ -349,7 +363,7 @@ mod tests {
     fn plants_stand_on_the_ground() {
         let (def, data) = flat();
         let plant = PaintedPlant { position: Vec2::new(4.0, -7.0), scale: 2.0, yaw: std::f32::consts::FRAC_PI_2 };
-        let (at, _) = transform(&data, &Scale::new(&def), &def.foliage[0], &plant, 0.0).unwrap();
+        let Standing { at, .. } = transform(&data, &Scale::new(&def), &def.foliage[0], &plant, 0.0).unwrap();
         assert!(at.transform_point3(Vec3::Z).abs_diff_eq(Vec3::new(4.0, -7.0, 2.0), 0.02));
         assert!(at.transform_vector3(Vec3::X).abs_diff_eq(Vec3::Y * 2.0, 1e-4));
     }

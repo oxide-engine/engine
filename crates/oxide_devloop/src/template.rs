@@ -396,12 +396,20 @@ mod tests {
     #[test]
     fn a_project_starts_with_the_console_variables_of_its_template() {
         let dir = scratch("cvars");
+        let template = dir.join("Engine/templates/slow");
+        std::fs::create_dir_all(template.join("Content/levels")).unwrap();
+        std::fs::write(template.join("Content/levels/main.scn.ron"), "()").unwrap();
+        let runtime = dir.join("Engine/crates/oxide_runtime");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::write(runtime.join("Cargo.toml"), "").unwrap();
+        let info = "id = \"slow\"\nname = \"Slow\"\ndescription = \"\"\nstart_level = \"levels/main.scn.ron\"\n[cvars]\n\"r.screen_percentage\" = 67\n";
+        std::fs::write(template.join(TEMPLATE_FILE), info).unwrap();
         let project = create_project(&NewGame {
             dir: dir.join("Valley"),
             name: None,
             title: None,
-            engine_root: engine(),
-            template: Some("landscape".into()),
+            engine_root: dir.join("Engine"),
+            template: Some("slow".into()),
         })
         .unwrap();
         let saved = oxide_project::Project::open(&project.root).unwrap();

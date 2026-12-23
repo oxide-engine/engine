@@ -29,6 +29,9 @@ pub mod shader_cost;
 pub mod splat;
 #[cfg(feature = "bevy")]
 pub mod decals;
+/// The runtime virtual texture of the ground.
+#[cfg(feature = "bevy")]
+pub mod ground;
 #[cfg(feature = "bevy")]
 pub mod height_fog;
 #[cfg(feature = "bevy")]
@@ -124,7 +127,7 @@ mod plugin {
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),
-                crate::decals::DecalPlugin,
+                (crate::decals::DecalPlugin, crate::ground::GroundPlugin),
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,

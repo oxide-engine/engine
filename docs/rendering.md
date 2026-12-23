@@ -21,7 +21,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 | `exposure` | `mode` `Manual`/`Auto`, `ev100`, range, strength (1 = every picture equally bright, 0.5 = a wood stays darker than a meadow) and speed of the automatic one; with a Sky the automatic exposure starts from the light of the day | `Exposure`, `AutoExposure` |
 | `bloom` | `enabled`, `intensity`, `low_frequency_boost`, `threshold`, `threshold_softness`, `mode` | `Bloom` |
 | `ambient_occlusion` | `enabled`, `quality`, `radius`, `thickness` | `ScreenSpaceAmbientOcclusion` |
-| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa` | `Fxaa`, `Smaa`, `TemporalAntiAliasing` |
+| `anti_aliasing` | `None`, `Fxaa`, `Smaa` (default), `Taa`, `Tsr` (temporal super resolution: fewer pixels, and the frames before fill in the rest) | `Fxaa`, `Smaa`, `TemporalAntiAliasing`; `Tsr` adds `view_resolution::SuperResolution` |
 | `color_grading` | exposure, temperature, tint, hue, saturation; saturation, contrast, gamma, gain and lift for shadows, midtones and highlights | `ColorGrading` |
 | `sky` | `mode` `None`/`Atmosphere`, ground color, sun disk, ambient light from the sky | `Atmosphere`, `AtmosphereSettings`, `AtmosphereEnvironmentMapLight`, `SunDisk` |
 | `fog` | `enabled`, color, color toward the sun, `falloff` `Linear`/`Exponential`/`ExponentialSquared`/`Atmospheric`, `start`, `end`, `density`, `visibility` | `DistanceFog` |
@@ -33,7 +33,7 @@ When the resolved settings of a camera change only in their numbers (an intensit
 | `chromatic_aberration` | `enabled`, `intensity` (fraction of the screen), `max_samples` | `ChromaticAberration` |
 | `vignette` | `enabled`, `intensity`, `radius`, `smoothness`, `roundness`, `center`, `edge_compensation`, `color` | `Vignette` |
 | `lens_distortion` | `enabled`, `intensity` (+ barrel, − pincushion), `scale`, `multiplier`, `center`, `edge_curvature` | `LensDistortion` |
-| `sharpening` | `enabled`, `strength` (0–1): gives back the fine detail that antialiasing softens, TAA above all | `ContrastAdaptiveSharpening`, before the film grain |
+| `sharpening` | `enabled`, `strength` (0–1): gives back the fine detail that antialiasing softens, TAA above all | `ContrastAdaptiveSharpening`, before the film grain; corrected so that a pixel alone never goes black (`axes::PATCHES`) |
 | `film_grain` | `enabled`, `intensity`, `size` (px), `highlights` (how much grain stays in the highlights) | Oxide pass (`film_grain.rs`), after tonemapping and antialiasing |
 | `lens_flare` | `enabled`, `intensity`, `glare` and `glare_size` (ray glare around the sun), `ghosts` and `ghost_count` (lens reflections, up to 8), `halo`, `threshold`, `tint` | Oxide pass (`lens_flare.rs`), in HDR after bloom, like Unreal's Lens Flares: whatever is brighter than `threshold` after exposure (lamps, emissive surfaces, the sun, glints) is shrunk to an eighth of the screen, blurred, and sampled again through the screen centre as round ghosts and on a ring as the halo. The sun also gets a ray glare whose strength is the brightness of the scene around it, so a sun covered by a wall or by clouds has none; off in the Unlit and Wireframe views |
 | `screen_space_reflections` | `enabled`, `thickness`, `steps`, `refine_steps`, `max_roughness` (full reflection below), `fade_roughness` (none beyond) | `ScreenSpaceReflections`, only on deferred cameras |
@@ -47,7 +47,7 @@ Notes:
 - Lens and screen effects (`settings/post.rs`) are off by default and scenes saved before them load with them off. Screen-space reflections need the G-buffer: they do not turn on for forward cameras (adding them would move the camera to the deferred prepass). Contact shadows apply only to lights that ask for them (`contact_shadows_enabled`, in the Lights panel).
 - The editor view in Unlit and Wireframe turns off fogs and lens effects; with lower effects quality it reduces the steps of height fog, SSR and motion blur, and in Low it turns off SSR and contact shadows.
 - **Game scalability** (console variables `r.*`, `crates/oxide_render/src/scalability.rs`): limits that apply to all cameras and never change the look chosen in the scene, only the cost ceiling. By default they remove nothing. With the editor view's limits, the lowest always applies. List and usage in [console-variables.md](console-variables.md).
-  - Resolution: `r.screen_percentage` (100 = that of the window), see temporal upscaling below.
+  - Resolution: `r.screen_percentage` (100 = that of the window, 0 = what the antialiasing wants: 67 with TSR), see temporal upscaling below.
   - Clouds: `r.clouds.max_steps` (steps), `r.clouds.shadows` (0 = no ground shadows, the pass does not run).
   - Height fog: `r.height_fog.max_steps`.
   - Screen-space reflections: `r.ssr.enabled`.
@@ -201,22 +201,25 @@ commands.entity(preview_camera).insert(ViewStyle::Unlit);
   translucent layers added up: see [shader-complexity.md](shader-complexity.md).
 
 `view_resolution::ViewResolution(0.5)` draws the camera in fewer pixels and enlarges the image; picking and gizmos do not change.
-In the game `r.screen_percentage` puts it on the cameras that draw in a window (67: two thirds of the pixels per side).
+In the game `r.screen_percentage` puts it on the cameras that draw in a window (67: two thirds of the pixels per side). At 0,
+the default, the antialiasing decides: two thirds with `Tsr`, every pixel with the others.
 
-**Temporal upscaling** (`temporal_upscale.rs`). When such a camera has temporal antialiasing, the frames before fill in the
-pixels that are not drawn, and what comes after (bloom, tone mapping, sharpening, grain, the interface of the game) works on a
-picture as large as the window:
+**Temporal antialiasing and upscaling** (`temporal_upscale.rs`), what the menus call TAA and TSR. The frames that were drawn
+before smooth the edges of this one and, when the camera draws fewer pixels than the window has (`Tsr`, or `Taa` with a lower
+`r.screen_percentage`), fill in the rest. What comes after (bloom, tone mapping, sharpening, grain, the interface of the game)
+works on a picture as large as the window:
 
 - every frame samples the scene in another place of the pixel, with a sequence of Halton that is longer the fewer the pixels
   drawn; the textures are read as sharp as the window wants them (`MipBias` + log2 of the scale);
-- `temporal_upscale` takes the place of Bevy's `taa`: each pixel of the window takes the samples around it by how near they
+- `temporal_upscale` takes the place of Bevy's `taa`, at full resolution too, where Bevy's lets woods in the wind flicker: each pixel of the window takes the samples around it by how near they
   fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
-- the camera must be alone on the window and fill it. Otherwise, and with the other kinds of antialiasing, the picture stays
-  small to the end and is enlarged with a bicubic filter.
+- the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
+  antialiasing, a picture drawn in fewer pixels stays small to the end and is enlarged with a bicubic filter.
 
-`settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them.
+`settings::ViewAntiAliasing` gives it its own antialiasing. The viewport quality menu (`viewport.quality`) uses them: with the
+resolution on Automatic (0) the view is drawn as the game is.
 
 ## In the editor
 
@@ -234,7 +237,7 @@ picture as large as the window:
 
 A directional light has the size of its `SunDisk` (`angular_size`; without one, the 0.53° of the sun seen from the Earth), and its shadows are as soft as that makes them: sharp where a foot touches the ground, about 9 cm wide under a branch 10 m up, wider under a crown at 25 m. `shaders/sun_shadow.wesl`, put into Bevy's `shadows.wesl` (`axes.rs`):
 
-- **Search**: 16 taps of the shadow map around the point tell how far above it is what hides the sun. A tap counts only when it really stands before the disc of the sun, or a surface that leans would hide itself.
+- **Search**: 16 taps of the shadow map around the point tell how far above it is what hides the sun. A tap counts only when it really stands before the disc of the sun, or a surface that leans would hide itself. The taps are at the same places for every pixel: with places of its own, one pixel found the leaf above it and the next one did not, and the shade under a crown was full of dots that no filter took away.
 - **Filter**: 32 comparisons on a disc as wide as the penumbra at that height, in metres: the same width in every cascade, so where one ends is not seen. Between 2 and 16 texels; a narrower one goes to Bevy's even filter, which has no grain.
 - The pattern turns from frame to frame only with a temporal anti-aliasing (TAA or the upscaling below 100%), which puts the frames together; otherwise it stays still.
 - The cascades reach 60 m further towards the sun than what is in view (`sun_shadows.rs`): what stands higher keeps its height in the map, and with it the width of its shadow.

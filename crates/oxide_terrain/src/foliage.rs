@@ -12,7 +12,7 @@
 //! material, which Facet does not draw, become normal meshes.
 
 use crate::core::data::PaintedPlant;
-use crate::core::foliage::{CELL, block_cells, cell_of, grow, grow_distance, transform};
+use crate::core::foliage::{CELL, Standing, block_cells, cell_of, grow, grow_distance, transform};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::ecs::entity::EntityHashMap;
@@ -25,7 +25,7 @@ use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::ground;
 use oxide_remote::EditorOnly;
 use oxide_render::facet::core::{dag, encode, hierarchy};
-use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetSources};
+use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetSources, Foot, OnGround};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
 use std::sync::Arc;
 
@@ -76,6 +76,8 @@ pub(crate) struct FoliageMaterialCarrier;
 #[derive(Clone)]
 struct Part {
     local: Affine3A,
+    /// Its highest point above the foot of the plant, in metres (Facet only).
+    top: f32,
     geometry: Geometry,
 }
 
@@ -388,7 +390,7 @@ fn update_prototypes(
             }
             let mut facet_part = |asset: Handle<FacetAsset>, mesh: u32, graph: Option<Handle<GraphMaterialAsset>>| {
                 let material = material.map_or_else(|| standard_materials.add(StandardMaterial::default()), |m| m.0.clone());
-                Part { local, geometry: Geometry::Facet { asset, mesh, material, graph } }
+                Part { local, top: 0.0, geometry: Geometry::Facet { asset, mesh, material, graph } }
             };
             if let Some(facet) = facet
                 && !graph_plain_only
@@ -397,7 +399,7 @@ fn update_prototypes(
                 continue;
             }
             let Some(mesh) = mesh else { continue };
-            let plain = Part { local, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned() } };
+            let plain = Part { local, top: 0.0, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned() } };
             let Some(facets) = facets.as_mut().filter(|_| !graph_plain_only && !off) else {
                 out.push(plain);
                 continue;
@@ -427,6 +429,14 @@ fn update_prototypes(
                 None => plain,
             });
         }
+        // The wind bends all the pieces of a plant by how high the plant is.
+        for part in &mut out {
+            let Geometry::Facet { asset, mesh, .. } = &part.geometry else { continue };
+            match facets.as_ref().and_then(|facets| facets.get(asset)).and_then(|asset| asset.meshes.get(*mesh as usize)) {
+                Some(data) => part.top = top_of(part.local, data.aabb_min.into(), data.aabb_max.into()),
+                None => waiting |= recent,
+            }
+        }
         if !waiting {
             if out.is_empty() {
                 warn!("foliage: {path} has nothing to draw");
@@ -434,6 +444,12 @@ fn update_prototypes(
             *prototype = Prototype::Ready(out);
         }
     }
+}
+
+/// The highest point of a box after `local`.
+fn top_of(local: Affine3A, min: Vec3, max: Vec3) -> f32 {
+    let row = Vec3::new(local.x_axis.z, local.y_axis.z, local.z_axis.z);
+    local.translation.z + (row * min).max(row * max).element_sum()
 }
 
 /// The virtualized geometry of a mesh that does not have it from the import.
@@ -604,7 +620,7 @@ fn update_cells(
     });
     search.unfinished = missing.len() < all;
     let painted = &*painted;
-    let results: Vec<(CellKey, Vec<(Affine3A, f32)>)> = ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
+    let results: Vec<(CellKey, Vec<Standing>)> = ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
         for &(key, _) in &missing {
             let (Some(state), Ok((_, _, at, _))) = (state_of(key.terrain), scene.get(key.terrain)) else { continue };
             let world = at.affine();
@@ -617,7 +633,7 @@ fn update_cells(
                     let grown = grown.iter().map(|p| (p, grow_distance(kind)));
                     let here = painted[&key.terrain].at(key.kind, cell).iter().map(|p| (p, kind.draw_distance)).chain(grown);
                     let here = here.filter_map(|(p, reach)| transform(data, scale, kind, p, reach));
-                    plants.extend(here.map(|(local, distance)| (world * local, distance)));
+                    plants.extend(here.map(|plant| Standing { at: world * plant.at, ..plant }));
                 }
                 (key, plants)
             });
@@ -631,12 +647,16 @@ fn update_cells(
         let cell = cells.entry(key).or_default();
         cell.stale = false;
         cell.plants = plants.len();
+        // They stand on what is seen, not on the ground of the physics.
+        let relief = state.def().relief();
+        let on_ground = OnGround { relief, blend: kind.ground_blend };
         let mut old = std::mem::take(&mut cell.parts).into_iter();
         let override_state = (!kind.material.is_empty())
             .then(|| material_carriers.get(&normalize(&kind.material)).map(|c| c.state.clone()))
             .flatten();
         let all_facet = parts.iter().all(|p| matches!(p.geometry, Geometry::Facet { .. }))
             && !matches!(override_state, Some(OverrideState::Plain));
+        let top = parts.iter().fold(0.0f32, |top, part| top.max(part.top));
         for part in parts.iter().filter(|_| !plants.is_empty()) {
             let Geometry::Facet { asset, mesh, material, graph } = &part.geometry else {
                 let override_graph = (!kind.material.is_empty()).then(|| GraphMaterial::new(kind.material.clone()));
@@ -650,7 +670,11 @@ fn update_cells(
             };
             let instances = plants
                 .iter()
-                .map(|(at, draw_distance)| BulkInstance { world_from_local: *at * part.local, draw_distance: *draw_distance })
+                .map(|plant| {
+                    let world_from_local = plant.at * part.local;
+                    let offset = Vec3::from(plant.at.translation - world_from_local.translation).truncate();
+                    BulkInstance { world_from_local, draw_distance: plant.reach, foot: Foot { offset, steep: plant.steep, tall: top * plant.at.z_axis.length() } }
+                })
                 .collect();
             let instances = FacetInstances {
                 asset: asset.clone(),
@@ -662,6 +686,7 @@ fn update_cells(
                 wind: kind.wind.max(0.0),
                 color_variation: kind.color_variation.clamp(0.0, 0.5),
                 subsurface: kind.subsurface.clamp(0.0, 1.0),
+                on_ground,
             };
             // With only Facet pieces the previous entities are reused: the block does not
             // disappear even for a frame while the terrain is edited.
@@ -677,10 +702,10 @@ fn update_cells(
 }
 
 /// The plants of a block as normal meshes, for translucent graph materials or `--facet-off`.
-fn spawn_plain(commands: &mut Commands, part: &Part, override_graph: Option<&GraphMaterial>, plants: &[(Affine3A, f32)], shadows: bool) -> Entity {
+fn spawn_plain(commands: &mut Commands, part: &Part, override_graph: Option<&GraphMaterial>, plants: &[Standing], shadows: bool) -> Entity {
     let root = commands.spawn((EditorOnly, Transform::default(), Visibility::default())).id();
     let Geometry::Plain { mesh, material, graph } = &part.geometry else { return root };
-    for (at, distance) in plants.iter().take(MAX_PLAIN) {
+    for Standing { at, reach: distance, .. } in plants.iter().take(MAX_PLAIN) {
         let at = Transform::from_matrix(Mat4::from(*at * part.local));
         let mut plant = commands.spawn((EditorOnly, ChildOf(root), mesh.clone(), at, bevy::picking::Pickable::IGNORE));
         if let Some(graph) = override_graph.or(graph.as_ref()) {
@@ -706,6 +731,17 @@ mod tests {
     fn foliage_systems_have_no_access_conflicts() {
         IntoSystem::into_system(update_prototypes).initialize(&mut World::new());
         IntoSystem::into_system(update_cells).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn a_plant_is_as_high_as_its_highest_piece() {
+        let (min, max) = (Vec3::new(-1.0, -2.0, -0.5), Vec3::new(1.0, 2.0, 6.0));
+        assert_eq!(top_of(Affine3A::IDENTITY, min, max), 6.0);
+        // On its side the width is what counts, upside down the foot.
+        let on_its_side = Affine3A::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        assert!((top_of(on_its_side, min, max) - 2.0).abs() < 1e-5);
+        let upside_down = Affine3A::from_scale_rotation_translation(Vec3::splat(2.0), Quat::from_rotation_x(std::f32::consts::PI), Vec3::Z * 3.0);
+        assert!((top_of(upside_down, min, max) - 4.0).abs() < 1e-5);
     }
 
     #[test]

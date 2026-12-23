@@ -13,6 +13,7 @@
 //!   Bevy components ([`RenderScalability::limit_camera`]);
 //! - the resolution the game is drawn in: on the cameras that draw in a window
 //!   ([`view_resolution`](crate::view_resolution));
+//! - the relief of the ground: read by the terrain ([`TerrainScalability`]);
 //! - shadow maps: the `DirectionalLightShadowMap` and
 //!   `PointLightShadowMap` resources ([`apply_shadow_maps`]);
 //! - water: read by the water's drawing, wakes and spray, and by Patina for
@@ -28,7 +29,7 @@ use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 #[derive(Resource, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Resource, Default, Clone)]
 pub struct RenderScalability {
-    #[reflect(@CvarRange::new(25.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side. Below 100, with temporal antialiasing, the frames before fill in the rest: 67 is much faster and almost as sharp."))]
+    #[reflect(@CvarRange::new(0.0, 100.0), @CvarHelp("How much of the resolution of the window the game is drawn in, per side (25 to 100). 0 is what the antialiasing wants: 67 with TSR, 100 with the others. Below 100, with TSR or TAA, the frames before fill in the rest."))]
     pub screen_percentage: f32,
     pub clouds: CloudsScalability,
     pub facet: FacetScalability,
@@ -40,6 +41,7 @@ pub struct RenderScalability {
     pub ssao: AmbientOcclusionScalability,
     pub streaming: StreamingScalability,
     pub patina: PatinaScalability,
+    pub terrain: TerrainScalability,
     pub weather: WeatherScalability,
     pub water: WaterScalability,
 }
@@ -47,7 +49,7 @@ pub struct RenderScalability {
 impl Default for RenderScalability {
     fn default() -> Self {
         Self {
-            screen_percentage: 100.0,
+            screen_percentage: 0.0,
             clouds: default(),
             facet: default(),
             height_fog: default(),
@@ -58,6 +60,7 @@ impl Default for RenderScalability {
             ssao: default(),
             streaming: default(),
             patina: default(),
+            terrain: default(),
             weather: default(),
             water: default(),
         }
@@ -240,6 +243,24 @@ pub struct StreamingScalability {
 impl Default for StreamingScalability {
     fn default() -> Self {
         Self { enabled: true, pool_mib: 3072, upload_mib: 16 }
+    }
+}
+
+/// `r.terrain.*`: the shape of the ground near the camera ([`ground`](crate::ground)).
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct TerrainScalability {
+    #[reflect(@CvarHelp("Gives the ground near the camera the relief of its layers (their Displacement). Off: the ground is as smooth as its samples."))]
+    pub displacement: bool,
+    #[reflect(@CvarRange::new(8.0, 512.0), @CvarHelp("Metres from the camera where the relief of the ground has gone flat."))]
+    pub displacement_distance: f32,
+    #[reflect(@CvarRange::new(256.0, 4096.0), @CvarHelp("Texels per side of each level of the virtual texture of the ground, rounded to a power of two: 1024 is a centimetre near the camera and 117 MB."))]
+    pub virtual_texture_size: u32,
+}
+
+impl Default for TerrainScalability {
+    fn default() -> Self {
+        Self { displacement: true, displacement_distance: 64.0, virtual_texture_size: 1024 }
     }
 }
 

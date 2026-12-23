@@ -38,6 +38,17 @@ pub struct FacetInstances {
     pub color_variation: f32,
     /// Two-sided light transmission through thin foliage (0 = off, up to 1.0).
     pub subsurface: f32,
+    pub on_ground: OnGround,
+}
+
+/// How the copies meet the ground of the terrain they stand on (`crate::ground`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OnGround {
+    /// They rise and sink with the relief of the ground under their [`Foot`]: how many
+    /// metres at most. 0: they stay where they are.
+    pub relief: f32,
+    /// Metres above the ground within which they take its look, up to 1.5 (0 = not at all).
+    pub blend: f32,
 }
 
 impl FacetInstances {
@@ -69,8 +80,37 @@ pub struct BulkInstance {
     pub world_from_local: Affine3A,
     /// Distance from the camera beyond which it is not drawn (0 = always).
     pub draw_distance: f32,
+    pub foot: Foot,
 }
 
+/// Where a copy that follows the relief of the ground stands ([`OnGround::relief`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Foot {
+    /// From the origin of the copy, in metres along the ground: the pieces of a plant
+    /// have origins of their own, and rise together.
+    pub offset: Vec2,
+    /// How much more than on flat ground the relief raises it, as a fraction: on a slope
+    /// the relief is measured along the slant.
+    pub steep: f32,
+    /// How high the whole plant is, in metres: the wind bends all its pieces as one.
+    /// 0: each vertex as if the plant ended there.
+    pub tall: f32,
+}
+
+/// Bits 16–25 of the instances' `flags`: by how much the vertices can move, in tenths of
+/// a metre, rounded up (`wpo_growth` in `cull.wesl`).
+pub(crate) fn margin_flags(metres: f32) -> u32 {
+    ((metres * 10.0).ceil().clamp(0.0, 1023.0) as u32) << 16
+}
+
+/// Bits 26–30: how many tenths of a metre above the ground the blend with it goes, and
+/// whether the instance follows its relief (`facet.wesl`).
+fn ground_flags(on_ground: OnGround) -> u32 {
+    let blend = ((on_ground.blend.clamp(0.0, 1.5) * 10.0).round() as u32).min(0x0f) << 26;
+    blend | if on_ground.relief > 0.0 { ON_RELIEF } else { 0 }
+}
+
+const ON_RELIEF: u32 = 1 << 30;
 /// In the instances' `flags`: no shadow.
 const NO_SHADOW: u32 = 1 << 31;
 
@@ -82,8 +122,8 @@ struct Batch {
     bounds: Option<(Vec3, Vec3)>,
     /// Maximum draw distance across instances (`0.0` = at least one has no limit).
     max_draw_distance: f32,
-    /// Last encoded WPO margin flags (bits 16..30), to detect live material edits.
-    margin_flags: u32,
+    /// The World Position Offset margin of the material, to detect live edits.
+    margin: f32,
 }
 
 #[derive(Resource)]
@@ -147,7 +187,7 @@ pub(crate) fn extract_bulk(
                 range,
                 bounds: None,
                 max_draw_distance: 0.0,
-                margin_flags: 0,
+                margin: 0.0,
             },
         );
         bulk.changed.push(entity);
@@ -200,11 +240,11 @@ impl BulkInstances {
             self.revision = gpu.revision();
             self.changed = self.batches.keys().copied().collect();
         }
-        // Detect live edits to a graph material's WPO margin so bounds and flags stay in sync.
+        // Detect live edits to a graph material's margin so bounds and flags stay in sync.
         for (&id, batch) in &self.batches {
             if !batch.range.is_empty() {
                 let mat = batch.source.instance_material();
-                if extracted_materials.margin_flags(&mat) != batch.margin_flags {
+                if extracted_materials.margin(&mat) != batch.margin {
                     self.changed.push(id);
                 }
             }
@@ -258,12 +298,14 @@ impl BulkInstances {
             };
             let mat = source.instance_material();
             let material = materials.slot(mat);
-            let margin_flags = extracted_materials.margin_flags(&mat);
+            let material_margin = extracted_materials.margin(&mat);
+            let relief = source.on_ground.relief.max(0.0);
+            let margin = margin_flags(material_margin + relief);
             let wind_bits = ((source.wind.clamp(0.0, 7.96875) * 32.0).round() as u32).min(0x00ff);
             let subsurface_bits = ((source.subsurface.clamp(0.0, 1.0) * 15.0).round() as u32).min(0x0f) << 8;
             let variation_bits = ((source.color_variation.clamp(0.0, 0.5) * 30.0).round() as u32).min(0x0f) << 12;
-            let flags = wind_bits | subsurface_bits | variation_bits | margin_flags | if source.cast_shadows { 0 } else { NO_SHADOW };
-            let wpo_margin = ((margin_flags >> 16) & 0x7fff) as f32 * 0.01;
+            let flags = wind_bits | subsurface_bits | variation_bits | margin | ground_flags(source.on_ground) | if source.cast_shadows { 0 } else { NO_SHADOW };
+            let moved = material_margin + relief;
             let wind_margin = if source.wind > 0.0 { (source.wind * 2.0).clamp(0.5, 4.0) } else { 0.0 };
             let mesh_aabb = mesh.and_then(|idx| gpu.mesh_aabb(idx));
             let mut bmin = Vec3::splat(f32::INFINITY);
@@ -290,21 +332,28 @@ impl BulkInstances {
                     bmin = bmin.min(center - extent);
                     bmax = bmax.max(center + extent);
                 }
+                let mut world_from_local = Mat4::from(instance.world_from_local).to_cols_array_2d();
+                // The places of a matrix that are always zero.
+                world_from_local[0][3] = instance.foot.offset.x;
+                world_from_local[1][3] = instance.foot.offset.y;
+                world_from_local[2][3] = instance.foot.steep;
+                let mut local_from_world = Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d();
+                local_from_world[0][3] = instance.foot.tall;
                 *row = GpuInstance {
-                    world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
-                    local_from_world: Mat4::from(instance.world_from_local.inverse()).to_cols_array_2d(),
+                    world_from_local,
+                    local_from_world,
                     mesh: mesh.unwrap_or(NO_MESH),
                     _pad: [material, instance.draw_distance.to_bits(), flags],
                 };
             }
-            let expand = Vec3::splat(wpo_margin + wind_margin);
+            let expand = Vec3::splat(moved + wind_margin);
             let bounds = bmin.is_finite().then_some((bmin - expand, bmax + expand));
             self.dirty.push(range.clone());
             if let Some(batch) = self.batches.get_mut(&id) {
                 batch.range = range;
                 batch.bounds = bounds;
                 batch.max_draw_distance = if unlimited { 0.0 } else { max_draw };
-                batch.margin_flags = margin_flags;
+                batch.margin = material_margin;
             }
         }
 
@@ -479,6 +528,23 @@ mod tests {
     use super::*;
     use bevy::camera::CameraProjection;
 
+    /// The fields of `flags` never touch one another, however large what they are given.
+    #[test]
+    fn the_flags_of_an_instance_do_not_overlap() {
+        assert_eq!(ground_flags(OnGround::default()), 0);
+        let margin = margin_flags(1e9);
+        let blend = ground_flags(OnGround { relief: 0.0, blend: 99.0 });
+        let relief = ground_flags(OnGround { relief: 0.2, blend: 0.0 });
+        assert_eq!((margin, relief), (0x03ff_0000, ON_RELIEF));
+        // Tenths of a metre, up to a metre and a half.
+        assert_eq!(blend, 15 << 26);
+        assert_eq!(ground_flags(OnGround { relief: 0.0, blend: 0.35 }) >> 26, 4);
+        assert_eq!(margin & blend | margin & relief | blend & relief | (margin | blend | relief) & NO_SHADOW, 0);
+        assert_eq!((margin | blend | relief) & 0xffff, 0, "wind, subsurface and colour are below");
+        // Rounded up: what moves by less than a step still moves.
+        assert_eq!(margin_flags(0.01) >> 16, 1);
+    }
+
     #[test]
     fn freed_ranges_are_reused_and_merged() {
         let mut a = RangeAllocator::default();
@@ -534,12 +600,13 @@ mod tests {
                 wind: 0.0,
                 color_variation: 0.0,
                 subsurface: 0.0,
+                on_ground: OnGround::default(),
             },
             visible: true,
             range,
             bounds: Some((min, max)),
             max_draw_distance,
-            margin_flags: 0,
+            margin: 0.0,
         };
 
         let mut bulk = BulkInstances::default();
@@ -558,6 +625,29 @@ mod tests {
         assert_eq!(bulk.visible_ranges(clip_from_world, 4, Vec3::ZERO, true), vec![(101, 20)]);
     }
 
+    /// How fast each wave of `bend` in the shader goes.
+    fn paces() -> Vec<f32> {
+        let shader = include_str!("shaders/facet.wesl");
+        let bend = &shader[shader.find("fn bend(").unwrap()..shader.find("fn place(").unwrap()];
+        let mut paces: Vec<f32> = bend
+            .split("sin(sway * ")
+            .skip(1)
+            .filter_map(|rest| rest.split([' ', ')']).next()?.parse().ok())
+            .collect();
+        let choice = bend.split("let pace = select(").nth(1).unwrap().split(", tall").next().unwrap();
+        paces.extend(choice.split(", ").map(|pace| pace.parse::<f32>().unwrap()));
+        paces
+    }
+
+    #[test]
+    fn every_wave_of_the_wind_starts_again_with_its_phase() {
+        let paces = paces();
+        assert!(paces.len() >= 7, "{paces:?}");
+        for pace in paces {
+            assert!((pace * 10.0 - (pace * 10.0).round()).abs() < 1e-4, "{pace}: the plants would jump every minute");
+        }
+    }
+
     #[test]
     fn gusts_do_not_shake_the_plants_after_hours_of_play() {
         let mut phase = 0.0;
@@ -570,7 +660,7 @@ mod tests {
             assert!(now - before > dt * 0.99 && now - before <= dt * 2.21, "{} at {time} s", now - before);
             if let Some(last) = last {
                 // The same pose as the one drawn in the previous frame.
-                for pace in [0.8f32, 2.0, 4.8, 1.7] {
+                for pace in paces() {
                     let (a, b): (f32, f32) = ((before * pace).sin(), (last * pace).sin());
                     assert!((a - b).abs() < 1e-3, "{pace}: {a} {b}");
                 }

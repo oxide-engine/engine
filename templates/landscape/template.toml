@@ -7,8 +7,3 @@ description = "A wooded mountain valley to explore on foot, ready to sculpt and 
 order = 30
 preview = "preview.webp"
 start_level = "levels/main.scn.ron"
-
-# Two thirds of the pixels per side, and the frames before fill in the rest: the woods look
-# almost the same and are drawn almost half as fast again. 100 draws all of them.
-[cvars]
-"r.screen_percentage" = 67

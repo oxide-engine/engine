@@ -44,7 +44,7 @@ pub struct ScalabilityGroups {
     pub overall: ScalabilityLevel,
     #[reflect(@CvarHelp("Shadow quality: shadow map sizes and contact shadows."))]
     pub shadows: ScalabilityLevel,
-    #[reflect(@CvarHelp("Effects quality: reflections, motion blur and ambient occlusion."))]
+    #[reflect(@CvarHelp("Effects quality: reflections, motion blur, ambient occlusion and the relief of the ground."))]
     pub effects: ScalabilityLevel,
     #[reflect(@CvarHelp("Volumetrics quality: clouds, cloud shadows and height fog."))]
     pub volumetrics: ScalabilityLevel,
@@ -105,6 +105,9 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Effects, "r.ssr.enabled", ["0", "1", "1", "1"]),
     (Group::Effects, "r.motion_blur.max_samples", ["1", "1", "16", "32"]),
     (Group::Effects, "r.ssao.max_quality", ["Low", "Low", "High", "Ultra"]),
+    (Group::Effects, "r.terrain.displacement", ["0", "1", "1", "1"]),
+    (Group::Effects, "r.terrain.displacement_distance", ["16", "32", "64", "64"]),
+    (Group::Effects, "r.terrain.virtual_texture_size", ["512", "512", "1024", "1024"]),
     (Group::Effects, "r.weather.precipitation_density", ["0.35", "0.6", "1", "1"]),
     (Group::Effects, "r.weather.far_rain", ["0", "1", "1", "1"]),
     (Group::Volumetrics, "r.clouds.max_steps", ["24", "48", "128", "256"]),
