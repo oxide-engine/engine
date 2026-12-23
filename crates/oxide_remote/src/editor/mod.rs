@@ -94,6 +94,8 @@ pub struct EditorState {
     pub pending_duplicates: Vec<Vec<u64>>,
     /// A mouse button went down in the viewport since the editor last asked.
     pub viewport_pressed: bool,
+    /// A right click on an entity that the editor has not read yet.
+    pub context_click: Option<oxide_protocol::ContextClick>,
     pub world_revision: u64,
     /// Play-In-Editor in progress.
     pub playing: bool,
@@ -203,6 +205,7 @@ impl Plugin for EditorToolsPlugin {
                         .after(camera::navigate),
                     // Before the radius handles: an Esc that cancels their drag is theirs.
                     keystrokes::collect.after(gizmo::interact).before(EditorHandles),
+                    picking::context_click.after(gizmo::interact),
                     vertex_snap::snap_drag.after(gizmo::interact).before(picking::click_to_select),
                     drop_dead_selection,
                     track_world_revision,
@@ -358,6 +361,7 @@ fn poll(
         camera_speed: camera.as_mut().and_then(|(_, camera, ..)| camera.take_changed_speed()),
         duplicated: std::mem::take(&mut state.pending_duplicates),
         viewport_pressed: std::mem::take(&mut state.viewport_pressed),
+        context_click: state.context_click.take(),
         selected_on_screen: on_screen,
         terrain_edits: std::mem::take(&mut state.terrain_edits),
         ready: ready.is_none_or(|ready| ready.get()),
@@ -455,6 +459,7 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(note_viewport_press).initialize(&mut world);
         IntoSystem::into_system(picking::click_to_select).initialize(&mut world);
+        IntoSystem::into_system(picking::context_click).initialize(&mut world);
         IntoSystem::into_system(picking::track_hover).initialize(&mut world);
     }
 }

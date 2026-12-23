@@ -10,12 +10,13 @@
 use super::{PanelKind, Panels, bounds_tracker, panel_presentation};
 use crate::actions;
 use crate::brp::{EntityRow, entity_label};
+use crate::context_menu::{self, ContextMenu};
 use crate::i18n::{tr, trf};
 use crate::session::Session;
 use crate::ui;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, MouseButton, MouseDownEvent, Pixels, Point,
-    Render, ScrollHandle, SharedString, Subscription, Window, WindowId, anchored, deferred, div, prelude::*, px, rgb,
+    Render, ScrollHandle, SharedString, Subscription, Window, WindowId, div, prelude::*, px, rgb,
 };
 use gpui_component::Sizable as _;
 use gpui_component::dock::BasePanel;
@@ -39,6 +40,10 @@ enum MenuTarget {
     Entity(u64),
     Folder(String),
 }
+
+type MenuRun = Rc<dyn Fn(&mut OutlinerPanel, &mut Window, &mut Context<OutlinerPanel>)>;
+/// (icon, item, enabled, action, hint); `None` in its place is a separator.
+type MenuItem = (&'static str, SharedString, bool, MenuRun, Option<SharedString>);
 
 /// The color of folders, as in Unreal.
 const FOLDER_COLOR: u32 = 0xc9a45c;
@@ -73,8 +78,8 @@ pub struct OutlinerPanel {
     rename_request: Option<u64>,
     /// Starting point of Shift+click.
     anchor: Option<u64>,
-    /// Open context menu: position and the row that was clicked.
-    menu: Option<(Point<Pixels>, MenuTarget)>,
+    /// Open context menu.
+    menu: Option<ContextMenu>,
     /// The chosen folder (folders are not entities: they are selected here).
     selected_folder: Option<String>,
     /// Rename of a folder requested but not started yet.
@@ -509,7 +514,7 @@ impl OutlinerPanel {
         cx.notify();
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, position: Point<Pixels>, target: MenuTarget, window: &mut Window, cx: &mut Context<Self>) {
         match &target {
             MenuTarget::Entity(row) => {
                 self.selected_folder = None;
@@ -521,21 +526,38 @@ impl OutlinerPanel {
             MenuTarget::Folder(path) => self.select_folder(Some(path.clone()), cx),
             MenuTarget::Empty => {}
         }
-        self.menu = Some((position, target));
+        let items = self.menu_items(&target, cx);
+        let panel = cx.weak_entity();
+        self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |mut menu, window, cx| {
+            if let MenuTarget::Entity(entity) = target {
+                menu = crate::change_mesh::submenu(menu, entity, window, cx);
+            }
+            for item in items {
+                let Some((icon, label, enabled, run, tip)) = item else {
+                    menu = menu.separator();
+                    continue;
+                };
+                let panel = panel.clone();
+                let mut entry = context_menu::item(icon, label, tip).disabled(!enabled).on_click(move |_, window, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        run(this, window, cx);
+                        cx.notify();
+                    });
+                });
+                if icon == "trash" {
+                    entry = entry.danger();
+                }
+                menu = menu.item(entry);
+            }
+            menu
+        }));
         cx.notify();
     }
 
-    fn close_menu(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    fn render_menu(&mut self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) -> AnyElement {
-        type Run = Rc<dyn Fn(&mut OutlinerPanel, &mut Window, &mut Context<OutlinerPanel>)>;
-        // (icon, item, enabled, action, hint); `None` is a separator.
-        let mut items: Vec<Option<(&'static str, SharedString, bool, Run, Option<SharedString>)>> = Vec::new();
-        let command = |id: &'static str| -> Run {
+    /// The entries of the menu of `target`.
+    fn menu_items(&self, target: &MenuTarget, cx: &mut Context<Self>) -> Vec<Option<MenuItem>> {
+        let mut items: Vec<Option<MenuItem>> = Vec::new();
+        let command = |id: &'static str| -> MenuRun {
             Rc::new(move |_, _, cx| {
                 actions::run(id, cx);
             })
@@ -543,7 +565,7 @@ impl OutlinerPanel {
         let session = Session::global(cx).read(cx);
         let has_selection = !session.selection.is_empty();
         let can_paste = session.clipboard.is_some();
-        match &target {
+        match target {
             MenuTarget::Entity(entity) => {
                 let entity = *entity;
                 let name = session.entities.iter().find(|other| other.id == entity).and_then(|other| other.name.clone()).unwrap_or_else(|| entity_label(entity));
@@ -653,51 +675,7 @@ impl OutlinerPanel {
             }
         }
 
-        let mut list = div()
-            .id("outliner-menu")
-            .occlude()
-            .min_w(px(200.))
-            .py_1()
-            .bg(rgb(0x262626))
-            .border_1()
-            .border_color(rgb(0x4a4a4a))
-            .rounded(px(4.))
-            .shadow_lg()
-            .text_sm()
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)));
-        for (index, item) in items.into_iter().enumerate() {
-            let Some((icon, label, enabled, run, tip)) = item else {
-                list = list.child(div().my_1().h(px(1.)).bg(rgb(0x3a3a3a)));
-                continue;
-            };
-            let danger = icon == "trash";
-            let color = if !enabled { 0x666666 } else if danger { ui::ERROR } else { ui::TEXT };
-            list = list.child(
-                div()
-                    .id(("outliner-menu-item", index))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py(px(4.))
-                    .text_color(rgb(color))
-                    .when(enabled, |this| {
-                        this.cursor_pointer().hover(|this| this.bg(rgb(if danger { 0x5a2626 } else { ui::SELECTED })).text_color(rgb(0xffffff)))
-                    })
-                    .child(crate::icons::icon(icon, color, 13.))
-                    .child(label)
-                    .when_some(tip, |this, tip| this.tooltip(ui::tooltip(tip)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !enabled {
-                            return;
-                        }
-                        this.close_menu(cx);
-                        run(this, window, cx);
-                        cx.notify();
-                    })),
-            );
-        }
-        deferred(anchored().position(position).snap_to_window_with_margin(px(6.)).child(list)).into_any_element()
+        items
     }
 }
 
@@ -950,9 +928,9 @@ impl Render for OutlinerPanel {
                                 Some(path) => MenuTarget::Folder(path.clone()),
                                 None => MenuTarget::Entity(id),
                             };
-                            move |this, event: &MouseDownEvent, _, cx| {
+                            move |this, event: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
-                                this.open_menu(event.position, target.clone(), cx);
+                                this.open_menu(event.position, target.clone(), window, cx);
                             }
                         }),
                     )
@@ -974,7 +952,7 @@ impl Render for OutlinerPanel {
             .collect();
 
         let search = self.search.as_ref().map(|(input, _)| input.clone()).expect("created above");
-        let menu = self.menu.clone().map(|(position, target)| self.render_menu(position, target, cx));
+        let menu = self.menu.as_ref().map(ContextMenu::render);
 
         div()
             .track_focus(&self.focus)
@@ -1033,7 +1011,7 @@ impl Render for OutlinerPanel {
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| this.open_menu(event.position, MenuTarget::Empty, cx)),
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| this.open_menu(event.position, MenuTarget::Empty, window, cx)),
                     )))
                 .when(!sticky.is_empty(), |this| this.child(sticky_rows(sticky, cx))),
             )

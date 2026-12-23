@@ -47,6 +47,16 @@ impl Shape {
     }
 }
 
+/// The mesh made for a [`Shape`]: it goes away with it (`change_mesh`), one that
+/// someone else gave to the entity does not.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct BuiltMesh(pub AssetId<Mesh>);
+
+/// The material made for a [`BaseColor`], likewise: a mesh that comes back
+/// to an entity needs it inserted again to be drawn.
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct BuiltMaterial(pub AssetId<StandardMaterial>);
+
 /// Base colour of the standard material.
 #[derive(Component, Reflect, Clone, Copy, Debug, PartialEq)]
 #[reflect(Component, Default)]
@@ -106,14 +116,14 @@ fn build_meshes(
             Shape::Cylinder { radius, height } => meshes.add(from_y_up(Cylinder::new(radius, height).into())),
             Shape::Capsule { radius, length } => meshes.add(from_y_up(Capsule3d::new(radius, length).into())),
         };
-        commands.entity(entity).insert(Mesh3d(mesh));
+        commands.entity(entity).insert((BuiltMesh(mesh.id()), Mesh3d(mesh)));
     }
 }
 
 fn build_materials(
     mut commands: Commands,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    colors: Query<(Entity, &BaseColor, Option<&MeshMaterial3d<StandardMaterial>>), Changed<BaseColor>>,
+    colors: Query<(Entity, &BaseColor, Option<&MeshMaterial3d<StandardMaterial>>), Or<(Changed<BaseColor>, Added<Shape>)>>,
 ) {
     for (entity, color, existing) in &colors {
         // The existing material is updated instead of creating a new one on every
@@ -123,7 +133,7 @@ fn build_materials(
             continue;
         }
         let handle = materials.add(StandardMaterial::from(color.0));
-        commands.entity(entity).insert(MeshMaterial3d(handle));
+        commands.entity(entity).insert((BuiltMaterial(handle.id()), MeshMaterial3d(handle)));
     }
 }
 

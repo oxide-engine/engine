@@ -6,6 +6,7 @@
 //! during a tab drag or with a menu open, the game window is hidden and a
 //! placeholder stays in its place.
 
+use crate::context_menu::{self, ContextMenu};
 use crate::i18n::tr;
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::session::{GameState, Session, SnapKind};
@@ -34,7 +35,14 @@ pub struct ViewportPanel {
     speed_open: bool,
     /// Intensity and colour of the selected light, next to it.
     light_controls: super::light_controls::LightControls,
+    /// The menu of a right click on an object.
+    menu: Option<ContextMenu>,
+    /// The window takes a moment to become active after that click.
+    menu_opened: std::time::Instant,
 }
+
+/// How long a menu just opened waits for the window to become active.
+const MENU_ACTIVATION: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The bar always stays on one row: the less room there is, the more it compresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,11 +86,41 @@ impl ViewportPanel {
             speed_slider,
             speed_open: false,
             light_controls: Default::default(),
+            menu: None,
+            menu_opened: std::time::Instant::now(),
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
             density: Rc::new(Cell::new(Density::Icons)),
         }
+    }
+
+    /// The menu of the object under a right click, which is already selected:
+    /// what it does is for the whole selection.
+    fn open_menu(&mut self, click: oxide_protocol::ContextClick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(bounds) = self.game_bounds.get() else { return };
+        let position = bounds.origin + gpui::point(px(click.at[0]), px(click.at[1]));
+        // The game has the keyboard: a menu needs it, for its arrows and Escape.
+        window.activate_window();
+        let paste = Session::global(cx).read(cx).clipboard.is_some();
+        self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |mut menu, window, cx| {
+            menu = crate::change_mesh::submenu(menu, click.entity, window, cx);
+            if !menu.is_empty() {
+                menu = menu.separator();
+            }
+            let command = |icon: &str, label: &'static str, id: &'static str| {
+                context_menu::item(icon, tr(label), None).on_click(move |_, _, cx| {
+                    crate::actions::run(id, cx);
+                })
+            };
+            menu.item(command("duplicate", "Duplicate", "edit.duplicate"))
+                .item(command("document", "Copy", "edit.copy"))
+                .item(command("open", "Paste", "edit.paste").disabled(!paste))
+                .separator()
+                .item(command("trash", "Delete", "edit.delete").danger())
+        }));
+        self.menu_opened = std::time::Instant::now();
+        cx.notify();
     }
 
     /// The camera speed: the value in the bar, the slider in the menu. The
@@ -606,7 +644,14 @@ impl Render for ViewportPanel {
         let session = Session::global(cx);
         // A click in the game does not go through the editor, but takes the keyboard from it:
         // open menus close as with a click outside.
-        if !window.is_window_active() {
+        if let Some(click) = session.update(cx, |session, _| session.context_click.take()) {
+            let panel = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.open_menu(click, window, cx));
+            });
+        }
+        let opening = self.menu.is_some() && self.menu_opened.elapsed() < MENU_ACTIVATION;
+        if !window.is_window_active() && !opening {
             self.speed_open = false;
             // After drawing: the key re-reads the panel, and at the first paint
             // of a window GPUI has no contexts yet and panics.
@@ -765,7 +810,8 @@ impl Render for ViewportPanel {
                         .size_full(),
                     )
                     // Over the game: after the canvas, which marks the viewport.
-                    .children(self.light_controls.render(cx).filter(|_| connected && !blocked)),
+                    .children(self.light_controls.render(cx).filter(|_| connected && !blocked))
+                    .children(self.menu.as_ref().map(ContextMenu::render)),
             )
     }
 }

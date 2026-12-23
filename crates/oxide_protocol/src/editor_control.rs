@@ -159,6 +159,12 @@ pub mod methods {
     pub const ENTITY_RENAME: &str = "entity.rename";
     /// `{ "entities": [id], "parent": id | null }`.
     pub const ENTITY_REPARENT: &str = "entity.reparent";
+    /// `{ "entities"?: [ids], "to": shape | model | id }`: other mesh, same
+    /// objects (name, place, children, components), in one undo step; by
+    /// default the selection. `to` is `"cube"`, `"sphere"`, `"plane"`,
+    /// `"cylinder"`, `"capsule"`, the Content path of a glTF model or the id
+    /// of an object whose mesh to take. Answers with the components changed.
+    pub const ENTITY_CHANGE_MESH: &str = "entity.change_mesh";
     /// `{}`: the Outliner folders (also the empty ones) and the folder of
     /// each root entity that has one.
     pub const FOLDER_LIST: &str = "folder.list";
@@ -1300,6 +1306,7 @@ pub mod methods {
         (ENTITY_PASTE, "{}"),
         (ENTITY_RENAME, r#"{ "entity": <id>, "name": string }"#),
         (ENTITY_REPARENT, r#"{ "entities": [<id>], "parent": <id> | null }"#),
+        (ENTITY_CHANGE_MESH, r#"{ "entities"?: [<id>], "to": "cube" | "sphere" | "plane" | "cylinder" | "capsule" | <glTF content path> | <id> }"#),
         (FOLDER_LIST, "{}"),
         (FOLDER_CREATE, r#"{ "parent"?: "A/B", "entities"?: [<id>] }"#),
         (FOLDER_MOVE_ENTITIES, r#"{ "entities": [<id>], "folder": "A/B" | null }"#),

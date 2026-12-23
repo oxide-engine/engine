@@ -46,6 +46,9 @@ pub mod methods {
     /// Parameters: [`super::Reparent`]. Replies with [`super::EntityList`]: the
     /// entities that really changed parent.
     pub const ENTITY_REPARENT: &str = "oxide.entity.reparent";
+    /// Parameters: [`super::ChangeMesh`]. Replies with [`super::ChangedMeshes`]:
+    /// the components that changed, to undo it.
+    pub const ENTITY_CHANGE_MESH: &str = "oxide.entity.change_mesh";
     /// Parameters: [`super::EntityId`]. Replies with [`super::EntityAssets`].
     pub const ENTITY_ASSETS: &str = "oxide.entity.assets";
     /// No parameters. Replies with [`super::LevelAssets`]: for each entity
@@ -532,6 +535,72 @@ pub struct CreateEntity {
     /// Parent; without it, the entity is a root in front of the editor camera.
     #[serde(default)]
     pub parent: Option<u64>,
+}
+
+/// The shapes an object can take with Change Mesh.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Primitive {
+    Cube,
+    Sphere,
+    Plane,
+    Cylinder,
+    Capsule,
+}
+
+impl Primitive {
+    pub const ALL: [Self; 5] = [Self::Cube, Self::Sphere, Self::Plane, Self::Cylinder, Self::Capsule];
+
+    /// The name in the control API.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Cube => "cube",
+            Self::Sphere => "sphere",
+            Self::Plane => "plane",
+            Self::Cylinder => "cylinder",
+            Self::Capsule => "capsule",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|primitive| primitive.key() == key)
+    }
+}
+
+/// What the objects show from now on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshTarget {
+    /// A basic shape, as large as the one it replaces.
+    Primitive(Primitive),
+    /// A model of the Content (`.gltf`, `.glb`).
+    Model(String),
+    /// The mesh of another object of the level.
+    Entity(u64),
+}
+
+/// Another mesh for these entities, which stay the same: place, name, children,
+/// components. Those without a mesh are left alone.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChangeMesh {
+    pub entities: Vec<u64>,
+    pub to: MeshTarget,
+}
+
+/// A component written, added (`before` missing) or removed (`after` missing).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ComponentChange {
+    pub entity: u64,
+    /// Type path of the component.
+    pub component: String,
+    pub before: Option<serde_json::Value>,
+    pub after: Option<serde_json::Value>,
+}
+
+/// In the order in which they were made.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ChangedMeshes {
+    pub changes: Vec<ComponentChange>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

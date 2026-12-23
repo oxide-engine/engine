@@ -273,6 +273,9 @@ pub struct EditorPoll {
     /// the editor is typing in keeps its value, as after a click outside it.
     #[serde(default)]
     pub viewport_pressed: bool,
+    /// A right click on an object since the last poll: the editor opens its menu.
+    #[serde(default)]
+    pub context_click: Option<ContextClick>,
     /// Where the main selected entity is in the viewport (logical pixels
     /// from the top left), when it is in front of the camera.
     #[serde(default)]
@@ -280,6 +283,14 @@ pub struct EditorPoll {
     /// Fields changed with handles in the viewport since the last poll.
     #[serde(default)]
     pub field_edits: Vec<FieldEdit>,
+}
+
+/// A right click in the viewport on an object of the level.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ContextClick {
+    pub entity: u64,
+    /// Logical pixels from the top left of the viewport.
+    pub at: [f32; 2],
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
