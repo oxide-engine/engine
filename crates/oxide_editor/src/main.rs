@@ -54,6 +54,7 @@ mod level_scripts;
 mod local_state;
 mod live_motion;
 mod log;
+mod log_files;
 mod effect;
 mod material;
 mod tarsia_editor;
@@ -102,6 +103,7 @@ fn main() {
     // the setup's PATH: the user's tools (cargo) may be missing from it.
     oxide_devloop::cargo::complete_path_from_windows();
     let args = cli::get().clone();
+    log_files::install_panic_hook();
     gpui_platform::application().with_assets(icons::EditorAssets).run(move |cx: &mut App| {
         gpui_component::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
@@ -115,7 +117,11 @@ fn main() {
         // Closed by the user, who has already decided about the changes: there is nothing
         // to recover at the next opening.
         cx.on_app_quit(|cx| {
-            Session::global(cx).read(cx).forget_saved_copy(cx);
+            Session::global(cx).update(cx, |session, cx| {
+                session.forget_saved_copy(cx);
+                // The last line of a session that ended well: without it, a crash.
+                session.log.editor(log::Level::Info, i18n::tr("Editor closed"));
+            });
             async {}
         })
         .detach();

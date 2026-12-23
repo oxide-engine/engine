@@ -190,6 +190,8 @@ $icons += $StageIcons
 $icons += $OutputIcons
 . "$here\icons-find.ps1"
 $icons += $FindIcons
+. "$here\icons-project.ps1"
+$icons += $ProjectIcons
 . "$here\icons-content-view.ps1"
 $icons += $ContentViewIcons
 . "$here\icons-particles.ps1"

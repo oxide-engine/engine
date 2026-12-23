@@ -284,7 +284,13 @@ impl EditorWindow {
         game.push(MenuEntry::Separator);
         game.push(command("game.restart", !state.is_building()));
         game.push(command("game.reload", !state.playing));
-        let help = vec![command("help.shortcuts", true), MenuEntry::Separator, command("help.check_updates", true), command("help.about", true)];
+        let help = vec![
+            command("help.shortcuts", true),
+            command("help.open_logs_folder", crate::log_files::folder(cx).is_some()),
+            MenuEntry::Separator,
+            command("help.check_updates", true),
+            command("help.about", true),
+        ];
         vec![
             (tr("File"), file),
             (tr("Edit"), edit),
@@ -990,6 +996,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "game.restart" => "compile",
         "game.reload" => "restart",
         "help.shortcuts" => "keyboard",
+        "help.open_logs_folder" => "logs-folder",
         "help.check_updates" => "update",
         "help.about" => "info",
         _ => return None,

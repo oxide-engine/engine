@@ -400,7 +400,12 @@ impl ProjectState {
         self.generation += 1;
         // From here the log speaks about this project.
         let name = project.config.project.name.clone();
+        let kept = crate::settings::Settings::global(cx).kept_logs;
         Session::global(cx).update(cx, |session, cx| {
+            let header = format!("OxideEngine {}, {name} ({}), process {}", crate::help::version_label(), project.root.display(), std::process::id());
+            if let Err(error) = crate::log_files::open(&project.logs_dir(), &header, kept, session.log.entries()) {
+                session.log.editor(Level::Warn, trf("The log of this session is not saved: {error}", &[("error", &error)]));
+            }
             session.log.divider(Level::Info, name);
             cx.notify();
         });

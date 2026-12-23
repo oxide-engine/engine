@@ -122,6 +122,9 @@ pub mod methods {
     ///   "log"?: "editor" | "package" }`.
     pub const LOG: &str = "log.read";
     pub const LOG_CLEAR: &str = "log.clear";
+    /// The log files of the open project (`.oxide/logs/`), the one of this
+    /// session and those kept of the previous ones, the most recent first.
+    pub const LOG_FILES: &str = "log.files";
 
     /// The editor's notices, oldest first: also the ones already closed, which
     /// stay in the bell. The other methods answer the same way.
@@ -1271,6 +1274,7 @@ pub mod methods {
         (SCENE_LOAD, r#"{ "path": string }"#),
         (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
         (LOG_CLEAR, "{}"),
+        (LOG_FILES, "{}"),
         (TOAST_LIST, "{}"),
         (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
         (TOAST_DISMISS, r#"{ "id": <toast> }"#),

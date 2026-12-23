@@ -34,6 +34,7 @@ actions!(
         ReleaseMouse,
         OpenPreferences,
         ShowShortcuts,
+        OpenLogsFolder,
         CheckForUpdates,
         ShowAbout,
         Quit,
@@ -165,6 +166,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
     command!("help.shortcuts", "Keyboard Shortcuts", "Help", None, ShowShortcuts),
+    command!("help.open_logs_folder", "Open Logs Folder", "Help", None, OpenLogsFolder),
     command!("help.check_updates", "Check for Updates", "Help", None, CheckForUpdates),
     command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
     command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
@@ -454,6 +456,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &InstallBlenderAddon, cx| crate::control_blender::install_command(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
+    cx.on_action(|_: &OpenLogsFolder, cx| crate::log_files::open_folder(cx));
     cx.on_action(|_: &CheckForUpdates, cx| crate::updates::check(true, cx));
     cx.on_action(|_: &ShowAbout, cx| crate::help::open_about(cx));
     cx.on_action(|_: &SaveScene, cx| save_scene(|_| {}, cx));

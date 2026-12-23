@@ -209,7 +209,7 @@ impl Packaging {
         if let Some(packaging) = cx.try_global::<GlobalPackaging>() {
             return packaging.0.clone();
         }
-        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::default(), name: String::new(), toast: 0, cancel: Cancel::default(), timing: None });
+        let packaging = cx.new(|_| Packaging { status: Status::Idle, log: LogBuffer::on_disk("Package"), name: String::new(), toast: 0, cancel: Cancel::default(), timing: None });
         cx.set_global(GlobalPackaging(packaging.clone()));
         packaging
     }

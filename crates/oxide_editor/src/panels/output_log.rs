@@ -6,6 +6,7 @@ use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::log::{Level, LogBuffer, LogEntry, Source};
 use crate::packaging::Packaging;
 use crate::session::Session;
+use crate::settings::Settings;
 use crate::ui;
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Div, Entity, FocusHandle, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -340,8 +341,11 @@ fn line_color(level: Level) -> u32 {
     }
 }
 
+/// The time of a line, quieter than anything else in it.
+const TIME_COLOR: u32 = 0x666666;
+
 /// One log line; divider lines run from edge to edge.
-fn line(entry: &LogEntry, view: LogView) -> Div {
+fn line(entry: &LogEntry, view: LogView, timestamps: bool) -> Div {
     let row = div().px_2().text_xs().font_family(crate::settings::MONO_FONT).text_color(rgb(line_color(entry.level)));
     if entry.source == Source::Divider {
         let color = if entry.level == Level::Info { ui::ACCENT } else { line_color(entry.level) };
@@ -360,7 +364,14 @@ fn line(entry: &LogEntry, view: LogView) -> Div {
             .child(rule().flex_none().w(px(6000.)));
     }
     let prefix = if entry.source == Source::Editor && view == LogView::Editor { "[Editor] " } else { "" };
-    row.child(format!("{prefix}{}", entry.text))
+    // The time of day: the date is in the log file.
+    let time = entry.time.split_once(' ').map_or("", |(_, time)| time);
+    if !timestamps || time.is_empty() {
+        return row.child(format!("{prefix}{}", entry.text));
+    }
+    let quiet = gpui::HighlightStyle { color: Some(rgb(TIME_COLOR).into()), ..Default::default() };
+    // One text, so that a wrapped line goes on under its time.
+    row.child(gpui::StyledText::new(format!("{time}  {prefix}{}", entry.text)).with_highlights([(0..time.len(), quiet)]))
 }
 
 impl OutputLogPanel {
@@ -475,6 +486,7 @@ impl OutputLogPanel {
     /// scrolls horizontally (Shift+wheel or trackpad).
     fn scrolling_list(&self, rows: Vec<usize>, cx: &mut Context<Self>) -> AnyElement {
         let count = rows.len();
+        let timestamps = Settings::global(cx).log_timestamps;
         let widest = {
             let log = self.log(cx);
             rows.iter()
@@ -490,7 +502,7 @@ impl OutputLogPanel {
                 range
                     .filter_map(|visible| rows.get(visible).and_then(|index| log.get(*index)).cloned())
                     .enumerate()
-                    .map(|(offset, entry)| line(&entry, this.view).id(("log-line", offset)).h(gpui::rems(1.15)).whitespace_nowrap())
+                    .map(|(offset, entry)| line(&entry, this.view, timestamps).id(("log-line", offset)).h(gpui::rems(1.15)).whitespace_nowrap())
                     .collect::<Vec<_>>()
             }),
         )
@@ -503,9 +515,10 @@ impl OutputLogPanel {
 
     /// Wrapped rows: different heights, so a normal list of the last lines.
     fn wrapped_list(&self, rows: &[usize], cx: &mut Context<Self>) -> AnyElement {
+        let timestamps = Settings::global(cx).log_timestamps;
         let log = self.log(cx);
         let skip = rows.len().saturating_sub(WRAP_MAX_LINES);
-        let lines = rows[skip..].iter().filter_map(|index| log.get(*index)).map(|entry| line(entry, self.view).py(px(1.)));
+        let lines = rows[skip..].iter().filter_map(|index| log.get(*index)).map(|entry| line(entry, self.view, timestamps).py(px(1.)));
         div()
             .size_full()
             .flex()
@@ -616,8 +629,20 @@ impl Render for OutputLogPanel {
                             cx.notify();
                         })
                     }))
+                    .child(
+                        ui::tool_button("log-timestamps", tr("Timestamps"), Settings::global(cx).log_timestamps, |_, _, cx| {
+                            crate::settings::update(cx, |settings| settings.log_timestamps = !settings.log_timestamps);
+                            cx.refresh_windows();
+                        })
+                        .tooltip(ui::tooltip(tr("Show the time of each line"))),
+                    )
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(trf("{count} lines", &[("count", &count)])))
+                    .child(
+                        ui::icon_button("log-folder", "logs-folder", None, false, |_, _, cx| crate::log_files::open_folder(cx))
+                            .h(px(22.))
+                            .tooltip(ui::tooltip(tr("Open Logs Folder: the log of this session and of the last ones, as files"))),
+                    )
                     .child(ui::tool_button("log-clear", tr("Clear"), false, {
                         let this = cx.entity();
                         move |_, _, cx| match this.read(cx).view {

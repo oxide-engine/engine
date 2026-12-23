@@ -674,6 +674,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 .collect();
             done(json!({ "next": total, "lines": lines }))
         }
+        methods::LOG_FILES => done(crate::log_files::to_json(cx)),
         methods::LOG_CLEAR => {
             session.update(cx, |session, cx| session.clear_log(cx));
             done(json!("cleared"))
@@ -1771,6 +1772,7 @@ fn log_json(index: usize, entry: &LogEntry) -> Value {
         "index": index,
         "level": format!("{:?}", entry.level).to_lowercase(),
         "source": match entry.source { Source::Game => "game", Source::Editor => "editor", Source::Divider => "divider" },
+        "time": entry.time,
         "text": entry.text,
     })
 }

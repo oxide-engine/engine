@@ -478,7 +478,7 @@ impl Session {
                 client: None,
                 generation: 0,
                 output: None,
-                log: LogBuffer::default(),
+                log: LogBuffer::on_disk("Editor"),
                 entities: Vec::new(),
                 pivot_edit: None,
                 compile_toast: None,
