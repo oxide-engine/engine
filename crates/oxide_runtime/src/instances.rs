@@ -164,7 +164,8 @@ fn instantiate(
 }
 
 /// The glTF scene has appeared (also again, after a reload): its
-/// nodes become pieces of the instance.
+/// nodes become pieces of the instance. The objects of the level that hang
+/// from it do not: they are listed and saved on their own.
 fn mark_parts(
     ready: On<WorldInstanceReady>,
     instances: Query<(), With<AssetInstance>>,
@@ -181,7 +182,8 @@ fn mark_parts(
         }
         return;
     }
-    for part in children.iter_descendants(instance) {
+    let nodes: EntityHashSet = spawner.iter_instance_entities(ready.instance_id).collect();
+    for part in children.iter_descendants(instance).filter(|part| nodes.contains(part)) {
         commands.entity(part).insert(AssetPart { instance });
     }
 }
@@ -513,6 +515,30 @@ mod tests {
         crate::scene::replace_scene(world, &text).unwrap();
         let children: Vec<usize> = world.query_filtered::<&Children, With<AssetInstance>>().iter(world).map(|c| c.len()).collect();
         assert_eq!(children, [1], "{text}");
+    }
+
+    /// Only what the model brought is a piece of it, not the objects under it.
+    #[test]
+    fn objects_under_a_model_are_not_its_pieces() {
+        use bevy::world_serialization::{WorldAsset, WorldSerializationPlugin};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin, WorldSerializationPlugin));
+        app.register_type::<Name>().add_observer(mark_parts);
+        let mut model = World::new();
+        let node = model.spawn((Name::new("Node"), Transform::default())).id();
+        model.spawn((Name::new("Mesh"), Transform::default(), ChildOf(node)));
+        let model = app.world_mut().resource_mut::<Assets<WorldAsset>>().add(WorldAsset::new(model));
+        let world = app.world_mut();
+        let table = world.spawn((Name::new("Table"), Transform::default(), AssetInstance { path: "props/table.glb".into() }, WorldAssetRoot(model))).id();
+        let lamp = world.spawn((Name::new("Lamp"), Transform::default(), ChildOf(table))).id();
+        world.spawn((Name::new("Bulb"), Transform::default(), ChildOf(lamp)));
+        for _ in 0..3 {
+            app.update();
+        }
+        let world = app.world_mut();
+        let mut parts: Vec<String> = world.query_filtered::<&Name, With<AssetPart>>().iter(world).map(ToString::to_string).collect();
+        parts.sort();
+        assert_eq!(parts, ["Mesh", "Node"]);
     }
 
     /// A game glTF saved while loading is instantiated again; a scene
