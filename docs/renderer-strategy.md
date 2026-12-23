@@ -12,7 +12,7 @@ a document, a commit or by another session, not repeated here) or **estimate**.
 forks as small and as short-lived as the one of `wgpu-hal`. Do not write a renderer from zero and do not change the
 graphics API now.**
 
-Three reasons:
+Four reasons:
 
 1. **What hurts today is in `bevy_pbr`, not in wgpu.** Six of the eleven limits below are in Bevy's lighting, sky and
    shadow code. A new graphics API would fix none of them. A pass of our own fixes them without a fork, and we have
@@ -22,6 +22,8 @@ Three reasons:
    Bevy's main branch already uses wgpu 31, so both arrive with the next Bevy.
 3. **The most expensive work of a frame is our own.** The shadows and the trees of the Landscape template are Facet's
    compute and raster, in our WGSL. They cost the same on any API that runs the same shaders.
+4. **Linux, macOS and the web may be needed in a while.** wgpu is the only one of the choices below that covers all three
+   together with Windows, with one set of shaders.
 
 What would change this answer is in [Conditions](#conditions-that-would-change-the-answer).
 
@@ -150,7 +152,8 @@ foot; in flight it depends on the measurement above.
 | **Windows today** | No change | Patch in every project | Regressions everywhere at first | As C |
 | **Linux** | Same Vulkan path (#7, #10) | Same | Same | Vulkan: same |
 | **macOS** | Metal through wgpu | Same | Same | Lost with Vulkan alone |
-| **Consoles** | No public support found in Bevy or wgpu | Same | Same, but less code to adapt | Only with an API that covers them |
+| **Web** | WebGPU through wgpu | Same | Same | Lost: none of those below has WebGPU |
+| **Consoles** (not a goal) | No public support found in Bevy or wgpu | Same | Same, but less code to adapt | Only with an API that covers them |
 
 The issue estimates 6–12 months or more for D. I found nothing to base a number of months on, so this page gives sizes.
 
@@ -191,7 +194,7 @@ option A.
 | | Backends | State | For us |
 |---|---|---|---|
 | `ash` | Vulkan | 0.38.0, April 2024, Vulkan 1.3.281 | No bindings for the cluster extensions or `VK_EXT_descriptor_heap`: ours to write |
-| `blade-graphics` | Vulkan, Metal, GLES | 0.9.0, September 2026 | Rust and WGSL; no DX12 |
+| `blade-graphics` | Vulkan, Metal, GLES, WebGL2 | 0.9.0, September 2026 | Rust and WGSL; no DX12 |
 | NVRHI | DX12, Vulkan | MIT, active | C++; several queues, ray tracing and mesh shaders; no Metal, no consoles |
 | Diligent Engine | not checked again | Apache-2.0, active | C++ |
 | The Forge | DX12, Vulkan, Metal, consoles | Apache-2.0, active; commercial license for consoles | C++; the only one here with consoles |
@@ -212,6 +215,46 @@ The state changed since `docs/mega-geometry.md` (19 December), but its conclusio
   micromaps, instead, are now a ratified `VK_KHR_opacity_micromap`; wgpu does not have them yet.
 - On DirectX, Shader Model 6.10 left the preview on 2 December; clusters and partitioned TLAS did not.
 
+**The forest does not use any of this.** It is drawn by Facet, whose clusters go through our own culling and raster and
+need no ray tracing. No acceleration structure of clusters exists in the code. Patina lights it with distance fields, or
+with ordinary ray queries where a level asks for them, and neither is tied to a vendor. It would be an improvement for
+ray traced shadows and reflections of dense geometry, later.
+
+## Linux, macOS and the web
+
+Read in the sources, nothing built or run there. I found no measurement on AMD or Intel in our documents either, and
+those cards come before any new system.
+
+| | Windows and Linux (Vulkan) | macOS (Metal) | Web (WebGPU) |
+|---|---|---|---|
+| **Facet** | Yes, if the driver has 64-bit atomics on textures | Metal 3.1 and a chip with 64-bit atomics | **No, as it is**: six of its eight features are native only in wgpu 30 |
+| **Patina, distance fields** | Yes | Expected | To try: it asks for no special feature, but some of the texture formats it writes may be optional in WebGPU |
+| **Patina, ray queries** | Yes | wgpu offers them; `bevy_solari` not tried | No, only a proposal in WebGPU |
+| **Ray tracing pipelines** (wgpu 31) | Yes | No | No |
+| **DLSS, FSR 4, XeSS** | Per vendor | No | No |
+| **Temporal upscaling of ours** | Yes | Expected | Expected |
+
+**Without Facet** the engine starts, says so in the log and draws normal meshes (`facet/plugin.rs`). That is enough for
+the small templates and not for a forest: plants then become ordinary entities, at most 2,000 for each cell
+(`MAX_PLAIN` in `oxide_terrain/src/foliage.rs`).
+
+**Facet on the web is not excluded for ever.** Chrome's notes of 15 December 2026 describe `atomic-vec2u-min-max`, 64-bit
+minimum and maximum on storage buffers, meant for the visibility buffer of a software raster. Facet would need its
+visibility buffer in a buffer instead of a texture, and masks without arrays of textures. Not checked: whether wgpu has
+it, and the other browsers.
+
+**The rest of the web is not graphics.** Today nothing in the repository targets it: `windows` is a dependency without
+conditions in five crates that a game links or can link (`oxide_runtime`, `oxide_remote`, `oxide_physics`,
+`oxide_protocol`, `oxide_live`), and 36 files of the runtime crates name `std::thread` or `std::fs`. Bevy itself calls
+its WebGPU support experimental. The part about Linux is in #10, and so is the hard point of the editor, the viewport.
+
+**What follows for the renderer**
+
+- A feature that exists only on Vulkan, or only on one vendor, is an extra. The picture has to hold without it: Patina with
+  distance fields is the base, ray tracing the option. This goes for hit lighting too.
+- New passes ask for native-only features only when there is no other way, and say what happens without them.
+- A project for the web is a separate target with its own look, not the Landscape template in a browser.
+
 ## Conditions that would change the answer
 
 | If this happens | Then |
@@ -220,7 +263,7 @@ The state changed since `docs/mega-geometry.md` (19 December), but its conclusio
 | A prototype shows that asynchronous compute would save over 2 ms, and wgpu still has one queue two Bevy releases from now | Help with wgpu #8844, or a fork of wgpu |
 | The update to the next Bevy breaks more than a third of the corrections, or the same internal has to be patched for the third time | Fork `bevy_pbr` and `bevy_render` |
 | Clusters come out of preview on DirectX, or Vulkan gets an extension for all vendors | Prototype through `wgpu_hal`; it is not a reason to leave wgpu |
-| There is a game, an approval and a development kit for a console | Reopen D for that console, in a private repository |
+| Consoles become a goal, with a game, an approval and a development kit | Reopen D for that console, in a private repository |
 | Bevy or wgpu stop publishing for a year | Reopen C |
 
 The thresholds are proposals.
@@ -231,26 +274,34 @@ Small, each on its own, each easy to undo.
 
 1. **Measure the CPU in flight**, with Tracy, on `dev` as it is: how much is Bevy's systems, how much wgpu, how much the
    driver. It decides the first condition. No code to keep.
-2. **Try the approach of #10880 in the game** in place of our change; write the result in `OXIDE.md`; with your approval,
-   comment upstream and propose the small fix.
-3. **Rehearse the update**: a throwaway branch with Bevy's main, compile `oxide_render` alone, count the errors, delete
-   the branch. It replaces the largest unknown of this page with a number.
-4. **Propose upstream** the public sky pass, the culling of the prepass and the `unwrap` on the cascades, with your
-   approval. Each one accepted removes a workaround.
+2. **Try the approach of #10880 in the game** in place of our change, and write the result in `OXIDE.md`. Nothing is
+   published upstream for now.
+3. **Rehearse the update to Bevy 0.21**: a throwaway branch with Bevy's main, compile `oxide_render` alone, count the
+   errors, delete the branch. It replaces the largest unknown of this page with a number.
+4. **Keep the door open for Linux and the web**: `windows` only under `cfg(windows)`, and a check in CI that the runtime
+   compiles for Linux, then for the web (phase 0 of #10). Until it exists every new feature can close the door unseen.
 5. **Guard the boundary with a test**: outside `oxide_render`, 22 files name Bevy's renderer or wgpu; the test
    lists them and fails when one is added.
 6. **After the update, our own deferred lighting** behind a console variable, off by default: first the same picture as
    Bevy's, then the occlusion of the sky inside it. If it is not better and faster to compile, it is deleted.
 7. **Then hit lighting** with ray tracing pipelines, on Vulkan, as an option of Patina Ultra.
 
-## Questions for you
+To propose upstream when we decide to: the numbers for #10880, the public sky pass, the culling of the prepass and the
+`unwrap` on the cascades. Each one accepted removes a workaround.
+
+## Decisions
+
+Taken by the user on 2026-12-23:
+
+- **Nothing is proposed upstream for now**, neither to wgpu nor to Bevy.
+- **We update to Bevy 0.21 when it comes out.**
+- **Consoles are not a goal.** Linux and macOS may become necessary in a while, and packages for the web too.
+
+Still open:
 
 1. **Do we fix this line until 1.0**: Bevy and wgpu, passes replaced one at a time, no renderer from zero?
-2. **May we write upstream** (wgpu #10880, and the three fixes for Bevy)? It is public and in the name of the project.
-3. **Do we update to Bevy 0.21 when it comes out?** I recommend yes, soon: it brings ray tracing pipelines.
-4. **Is a console a goal with a date?** If not, it should not weigh on the choice of the graphics API.
-5. **Can the ray tracing of clusters stay NVIDIA only for a while?** If yes, a prototype on Vulkan is possible after the
-   update. If not, we wait for DirectX or Vulkan to have it for everyone.
+2. **Ray tracing of clusters on NVIDIA only**: I recommend waiting for a version for every vendor. With Linux, macOS and the
+   web in sight, effort spent on one vendor is the first to be thrown away. Nothing depends on it today.
 
 ## Sources
 
@@ -264,6 +315,8 @@ Read on 2026-12-23.
 - Vulkan: the [registry](https://github.com/KhronosGroup/Vulkan-Docs)
 - DirectX: [clusters and partitioned TLAS, preview](https://devblogs.microsoft.com/directx/clas-ptlas-preview/),
   [Agility SDK](https://devblogs.microsoft.com/directx/directx12agility) (through search results)
+- WebGPU: [Chrome 157–160](https://developer.chrome.com/blog/new-in-webgpu-157-160), the
+  [working group](https://www.w3.org/groups/wg/gpu/activity/2026/) (through search results)
 - [AMD FSR SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK),
   [Intel XeSS](https://github.com/intel/xess)
 - [ash](https://crates.io/crates/ash), [blade](https://github.com/kvark/blade),
