@@ -18,7 +18,7 @@ use crate::workspace::{self, OutputDrawer, Workspace};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui::{App, Bounds, Pixels, WindowId, point, px};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
-use oxide_protocol::editing::{EntityKind, ViewMode};
+use oxide_protocol::editing::{ChangeMesh, EntityKind, ViewMode};
 use oxide_protocol::{GizmoMode, PROTOCOL_VERSION, animation, audio};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -726,6 +726,18 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let parent = params.get("parent").and_then(Value::as_u64);
             session.update(cx, |session, cx| session.reparent(entities, parent, cx));
             done(json!("reparenting"))
+        }
+        methods::ENTITY_CHANGE_MESH => {
+            let request = ChangeMesh { entities: entities_param(&params, cx)?, to: crate::change_mesh::target(params.get("to"))? };
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || Ok(serde_json::to_value(client.change_mesh(&request)?)?)),
+                after: Some(Box::new(|value: &Value, cx: &mut App| {
+                    if let Ok(changed) = serde_json::from_value(value.clone()) {
+                        Session::global(cx).update(cx, |session, cx| session.mesh_changed(changed, cx));
+                    }
+                })),
+            })
         }
         methods::SELECT_MANY => {
             let entities = entities_param(&params, cx)?;

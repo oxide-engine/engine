@@ -8,6 +8,7 @@
 //! ```
 
 pub mod assets;
+mod change_mesh;
 pub mod console_commands;
 pub mod cvars;
 pub mod diagnostics;
@@ -114,7 +115,7 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
-        let remote = used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch)))))));
+        let remote = change_mesh::register(used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch))))))));
         let remote = level::register(remote);
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
@@ -350,7 +351,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((primitives::plugin, instances::plugin, folders::plugin, level::plugin));
+        app.add_plugins((change_mesh::plugin, primitives::plugin, instances::plugin, folders::plugin, level::plugin));
         #[cfg(feature = "physics")]
         app.add_plugins(collision::plugin);
         #[cfg(feature = "render")]

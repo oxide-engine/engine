@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>change-mesh</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M10 33 L26 33 C28.761 33 31 35.239 31 38 L31 54 C31 56.761 28.761 59 26 59 L10 59 C7.239 59 5 56.761 5 54 L5 38 C5 35.239 7.239 33 10 33 Z" fill="#ffffff"/>
+    <circle cx="46" cy="18" r="14" fill="#ffffff"/>
+    <path d="M7 26 L7 20 C7 13 12 8 19 8 L21 8 L21 3.5 C21 2.2 22.5 1.5 23.5 2.4 L31 9.4 C31.8 10.1 31.8 11.4 31 12.1 L23.5 19.1 C22.5 20 21 19.3 21 18 L21 14 L19 14 C15.5 14 13 16.5 13 20 L13 26 Z" fill="#ffffff"/>
+    <path d="M59 38 L59 44 C59 51 54 56 47 56 L45 56 L45 60.5 C45 61.8 43.5 62.5 42.5 61.6 L35 54.6 C34.2 53.9 34.2 52.6 35 51.9 L42.5 44.9 C43.5 44 45 44.7 45 46 L45 50 L47 50 C50.5 50 53 47.5 53 44 L53 38 Z" fill="#ffffff"/>
+  </g>
+</svg>

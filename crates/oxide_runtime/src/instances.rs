@@ -168,11 +168,17 @@ fn instantiate(
 fn mark_parts(
     ready: On<WorldInstanceReady>,
     instances: Query<(), With<AssetInstance>>,
+    roots: Query<(), With<WorldAssetRoot>>,
     children: Query<&Children>,
+    mut spawner: ResMut<WorldInstanceSpawner>,
     mut commands: Commands,
 ) {
     let instance = ready.entity;
     if instances.get(instance).is_err() {
+        // The model was taken away (Change Mesh) while it was still loading.
+        if roots.get(instance).is_err() && children.contains(instance) {
+            spawner.despawn_instance(ready.instance_id);
+        }
         return;
     }
     for part in children.iter_descendants(instance) {

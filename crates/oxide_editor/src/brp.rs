@@ -422,6 +422,10 @@ impl BrpClient {
         Ok(created.entity)
     }
 
+    pub fn change_mesh(&self, request: &editing::ChangeMesh) -> Result<editing::ChangedMeshes> {
+        self.call_typed(editing::methods::ENTITY_CHANGE_MESH, request)
+    }
+
     pub fn spawn_asset(&self, request: &editing::SpawnAsset) -> Result<u64> {
         let created: editing::EntityId = self.call_typed(editing::methods::ASSET_SPAWN, request)?;
         Ok(created.entity)

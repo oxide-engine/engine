@@ -115,6 +115,30 @@ pub fn click_to_select(
     });
 }
 
+/// A right click in the viewport without flying: what is under the cursor is
+/// selected, unless it is already part of the selection, and the editor opens
+/// its menu there. On nothing, nothing happens.
+pub fn context_click(
+    mut navigation: ResMut<super::camera::Navigation>,
+    state: Res<EditorState>,
+    icons: Res<super::icons::IconHits>,
+    mut commands: Commands,
+) {
+    let Some(at) = navigation.context.take() else { return };
+    if state.viewing_game() {
+        return;
+    }
+    let icon = icons.at(at);
+    commands.queue(move |world: &mut World| {
+        let Some(hit) = icon.or_else(|| pick(world, at)) else { return };
+        let mut state = world.resource_mut::<EditorState>();
+        if !state.selection.contains(&hit) {
+            state.click(Some(hit), super::camera::Combine::Replace);
+        }
+        state.context_click = Some(oxide_protocol::ContextClick { entity: hit.to_bits(), at: at.to_array() });
+    });
+}
+
 /// Where a material dragged in the editor would be dropped, in physical pixels
 /// from the corner of the viewport: the mesh under it is outlined, whatever the
 /// Hover Highlight preference, so the target shows before the drop.

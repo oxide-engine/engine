@@ -119,6 +119,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("content-browser", include_bytes!("../assets/icons/content-browser.svg")),
     ("output-log", include_bytes!("../assets/icons/output-log.svg")),
     // The files of a project beside its assets (icons-project.ps1).
+    ("change-mesh", include_bytes!("../assets/icons/change-mesh.svg")),
     ("readme", include_bytes!("../assets/icons/readme.svg")),
     ("logs-folder", include_bytes!("../assets/icons/logs-folder.svg")),
     ("console-variables", include_bytes!("../assets/icons/console-variables.svg")),

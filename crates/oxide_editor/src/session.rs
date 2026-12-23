@@ -17,7 +17,7 @@ use crate::undo::{Command, Edit, Group, UndoLog};
 use crate::viewport::ViewportSync;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
-use oxide_protocol::editing::{EntityKind, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode, ViewQuality};
+use oxide_protocol::editing::{ChangeMesh, ChangedMeshes, EntityKind, MeshTarget, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode, ViewQuality};
 use oxide_protocol::terrain;
 use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
 use std::collections::HashMap;
@@ -279,6 +279,8 @@ pub struct Session {
     /// Where the main selection is in the viewport (logical pixels from its
     /// top left), when it is in front of the camera: the light controls sit there.
     pub selected_on_screen: Option<[f32; 2]>,
+    /// A right click on an object of the viewport, which opens its menu.
+    pub context_click: Option<oxide_protocol::ContextClick>,
     /// Console variables to pass to the game at every start (`--set`): those
     /// of the editor command line plus those set from the control
     /// API without saving them. So they stay after `game.restart`.
@@ -515,6 +517,7 @@ impl Session {
                 stats_overlay: Default::default(),
                 show: ShowItem::restored(crate::settings::Settings::global(cx).viewport_show.as_deref()),
                 selected_on_screen: None,
+                context_click: None,
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
@@ -928,6 +931,10 @@ impl Session {
                 }
             });
         }
+        if poll.context_click.is_some() {
+            self.context_click = poll.context_click;
+            changed = true;
+        }
         if self.selected_on_screen != poll.selected_on_screen {
             self.selected_on_screen = poll.selected_on_screen;
             changed = true;
@@ -1145,7 +1152,7 @@ impl Session {
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
                         // The others are visible by themselves: the command had no effect.
-                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Play" | "Add Terrain" | "Import Heightmap") {
+                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Change Mesh" | "Play" | "Add Terrain" | "Import Heightmap") {
                             Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
                         }
                         cx.notify();
@@ -1752,6 +1759,20 @@ impl Session {
                 }
             },
         );
+    }
+
+    /// Another mesh for these objects, in one undo step.
+    pub fn change_mesh(&mut self, entities: Vec<u64>, to: MeshTarget, cx: &mut Context<Self>) {
+        let request = ChangeMesh { entities, to };
+        self.run_brp("Change Mesh", cx, move |client| client.change_mesh(&request), |this, changed, cx| this.mesh_changed(changed, cx));
+    }
+
+    pub fn mesh_changed(&mut self, changed: ChangedMeshes, cx: &mut Context<Self>) {
+        if let Some(step) = crate::change_mesh::undo_step(changed) {
+            self.undo.record(step);
+            self.refresh_details(cx);
+            self.refresh_entities(cx);
+        }
     }
 
     pub fn duplicate(&mut self, entities: Vec<u64>, cx: &mut Context<Self>) {

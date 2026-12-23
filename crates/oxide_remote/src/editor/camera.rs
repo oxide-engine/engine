@@ -293,6 +293,9 @@ pub struct Navigation {
     pub gesture: Option<Gesture>,
     /// A left click to turn into a selection (taken by whoever selects).
     pub click: Option<Click>,
+    /// A right click without flying: where, in logical pixels. It asks for the
+    /// menu of what is there.
+    pub context: Option<Vec2>,
     /// The left button went down on the camera's behalf (empty space, or
     /// with Alt): the gizmo leaves it alone until it goes up.
     pub left_is_camera: bool,
@@ -338,6 +341,13 @@ pub struct Drag {
     pivot: Vec3,
     /// A left press that may still be a click.
     press: Option<Press>,
+    /// The right press that started this flight, a click until the camera moves.
+    right: Option<Press>,
+}
+
+/// What a right button released leaves behind: a click, unless it was a flight.
+fn right_click(press: Option<Press>) -> Option<Vec2> {
+    press.filter(|press| press.moved < CLICK_SLOP).map(|press| press.at)
 }
 
 #[derive(Debug, PartialEq)]
@@ -468,6 +478,7 @@ pub fn navigate(
     if state.viewing_game() {
         drag.end();
         drag.press = None;
+        drag.right = None;
         *navigation = Navigation::default();
         return;
     }
@@ -534,6 +545,7 @@ pub fn navigate(
         return;
     };
     let physical_down = physical::button_down(gesture.button()).map(|down| down && in_front);
+    let just_started;
     match drag.step(gesture, buttons.pressed(gesture.button()), physical_down) {
         DragStep::Idle => {
             navigation.gesture = None;
@@ -545,6 +557,7 @@ pub fn navigate(
                 buttons.release(gesture.button());
                 release_stale_keys(keys);
             }
+            navigation.context = right_click(drag.right.take()).filter(|_| gesture == Gesture::Fly && !state.brush_active);
             if gesture == Gesture::Slide || gesture == Gesture::Orbit {
                 navigation.left_is_camera = false;
             }
@@ -557,8 +570,10 @@ pub fn navigate(
             return;
         }
         DragStep::Dragging { started } => {
+            just_started = started;
             if started {
                 drag.press = None;
+                drag.right = pointer.filter(|_| gesture == Gesture::Fly).map(|at| Press { at, combine: Combine::Replace, moved: 0.0 });
                 // Keys left pressed in Bevy from before (lost releases): start clean again.
                 if drag.physical && gesture.uses_keys() {
                     release_stale_keys(keys);
@@ -583,6 +598,15 @@ pub fn navigate(
         drag.cursor = hwnd.and_then(crate::host_window::CapturedCursor::take);
     }
     let delta = pixel_delta(&mut drag);
+    if let Some(press) = &mut drag.right {
+        // The first frame may hold the way the mouse made to get here.
+        if !just_started {
+            press.moved += delta.length();
+        }
+        if scroll.y != 0.0 {
+            press.moved = f32::INFINITY;
+        }
+    }
     let place = Place { translation: transform.translation, yaw: camera.yaw, pitch: camera.pitch };
     let moved = match gesture {
         Gesture::Fly => {
@@ -608,8 +632,13 @@ pub fn navigate(
                     direction += axis;
                 }
             }
+            // Flying with the keys alone is not a click either.
+            let flown = direction != Vec3::ZERO;
             let boost = if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) { 3.0 } else { 1.0 };
             place.translation += direction.normalize_or_zero() * camera.speed * boost * time.delta_secs();
+            if flown && let Some(press) = &mut drag.right {
+                press.moved = f32::INFINITY;
+            }
             place
         }
         Gesture::Slide => slide(place, delta, camera.speed * SLIDE_PER_PIXEL),
@@ -850,6 +879,16 @@ mod tests {
         camera.single_mut(app.world_mut()).unwrap().translation = Vec3::X;
         arrives(&mut app);
         assert_eq!(view(&mut app).translation, Vec3::X);
+    }
+
+    #[test]
+    fn a_right_press_is_a_click_until_the_camera_moves() {
+        let press = |moved| Some(Press { at: Vec2::new(10.0, 20.0), combine: Combine::Replace, moved });
+        assert_eq!(right_click(press(0.0)), Some(Vec2::new(10.0, 20.0)));
+        assert_eq!(right_click(press(CLICK_SLOP - 1.0)), Some(Vec2::new(10.0, 20.0)), "a hand is never still");
+        assert_eq!(right_click(press(CLICK_SLOP)), None);
+        assert_eq!(right_click(press(f32::INFINITY)), None, "flown with the keys");
+        assert_eq!(right_click(None), None);
     }
 
     #[test]
