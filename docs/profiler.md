@@ -141,15 +141,23 @@ statistics.
    `bevy/trace_tracy`) and restarts it; the Output Log says when Tracy is active. The first time it recompiles all of Bevy with
    tracing, like a new configuration: about 10 minutes and 25 GB in the
    build dir.
-2. Download the **Tracy profiler** for Windows from the GitHub releases. The
-   version must be the one of the client that Bevy uses: you can read it in
-   `tracy/common/TracyVersion.hpp` in the `tracy-client-sys` crate named by
-   `Cargo.lock`. The protocol
-   changes between minor versions: with the wrong version Tracy refuses the
-   connection.
-3. Start `tracy-profiler.exe` and press **Connect** on `127.0.0.1`. The game
-   streams from startup. The first client that connects also receives the
-   data of the previous seconds.
+2. Open the **Tracy profiler**. The setup installs it (the task *Install Oxide Profiler
+   (Tracy)*): type "oxide" in the Start menu and choose **Oxide Profiler (Tracy)**, or start
+   `Tracy\tracy-profiler.exe` in the folder of the engine. Who works from the repository gets
+   the same programs with
+
+   ```powershell
+   pwsh tools/release/tracy.ps1 -Out <folder>
+   ```
+
+3. Press **Connect** on `127.0.0.1`. The game streams from startup: the first client that
+   connects also receives the data of the previous seconds.
+
+**The version** must be the one of the client that games link: the protocol changes between minor
+versions, and Tracy refuses a game with another one. The engine pins the client (`tracy-client` and
+`tracy-client-sys` in the root `Cargo.toml`), so every project has the same. `tools/release/tracy/tracy.json` says which
+program goes with which client. When Bevy brings another client a test of `oxide_devloop` fails, and
+the top of `tools/release/tracy.ps1` says how to bring the file up to date.
 
 A game outside the editor is built with Tracy like this:
 

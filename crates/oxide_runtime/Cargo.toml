@@ -47,13 +47,18 @@ hotpatching = ["bevy/hotpatching"]
 # Tracy: CPU zones of Bevy and of the systems, to see in the Tracy profiler
 # attached to the game. The editor turns it on with "Enable Tracy" (Editor
 # Preferences › Game) or `game.tracy`. See docs/profiler.md.
-tracy = ["bevy/trace_tracy"]
+tracy = ["bevy/trace_tracy", "dep:tracy-client", "dep:tracy-client-sys"]
 
 [dependencies]
 oxide_render = { workspace = true, optional = true, features = ["bevy"] }
 # The weather's presets and functions of time (no Bevy), for `oxide.weather.*`.
 oxide_weather_core.workspace = true
 bevy = { workspace = true, features = ["bevy_remote"] }
+# Not used by themselves: they keep every game on the client of the Tracy program that comes with
+# the engine (tools/release/tracy/tracy.json). The lock file of a project does not hold what is
+# off, so turning Tracy on took the latest client, which the program refuses.
+tracy-client = { workspace = true, optional = true }
+tracy-client-sys = { workspace = true, optional = true }
 oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
