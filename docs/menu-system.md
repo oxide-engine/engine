@@ -284,7 +284,7 @@ the focused setting, Apply, Defaults, Back prompts). A developer can:
 | category | settings |
 |---|---|
 | Display | window mode (Windowed, Borderless, Fullscreen exclusive), monitor, resolution (list from the chosen monitor), refresh rate (exclusive only), vsync, frame rate limit (Off, 30, 60, 120, 144, custom; separate limit in menus and when unfocused), render scale / upscaler, brightness (with a calibration image), HDR when available |
-| Graphics | overall quality (`sg.overall`: Low, Medium, High, Ultra, Custom) and each group (`sg.shadows`, `sg.effects`, `sg.volumetrics`, `sg.gi`, `sg.water`, textures, view distance, foliage), anti-aliasing, motion blur, film grain, depth of field; changing one group turns overall into Custom; a performance hint per level |
+| Graphics | overall quality (`sg.overall`: Low, Medium, High, Ultra, Custom) and each group (`sg.shadows`, `sg.effects`, `sg.volumetrics`, `sg.gi`, `sg.water`, `sg.textures`, view distance, foliage), anti-aliasing, motion blur, film grain, depth of field; changing one group turns overall into Custom; a performance hint per level |
 | Audio | master, music, effects, voice, UI volumes; output device; mute when unfocused; dynamic range (Full, Night) |
 | Controls | remapping (existing `KeyBinding`), mouse sensitivity and per-axis invert, gamepad sensitivity, dead zones, vibration, aim assist hook for games, hold vs toggle for actions that declare it |
 | Language | text language, voice language when the game has several, subtitles (on, size, background, speaker names) |

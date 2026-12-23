@@ -119,6 +119,7 @@ fn oxmat_inputs(in: VertexOutput, world_normal: vec3<f32>) -> OxIn {
     o.object_position = world_from_local[3].xyz;
     o.local_position = (mesh_functions::get_local_from_world(in.instance_index) * vec4<f32>(in.world_position.xyz, 1.0)).xyz;
     o.time = oxmat_time();
+    o.mip_bias = view.mip_bias;
     return o;
 }
 
@@ -286,6 +287,7 @@ fn oxmat_vertex_inputs(
     o.object_position = world_from_local[3].xyz;
     o.local_position = local_position;
     o.time = oxmat_time();
+    o.mip_bias = view.mip_bias;
     return o;
 }
 

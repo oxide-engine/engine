@@ -345,6 +345,21 @@ impl FacetMaterials {
         self.index.clear();
     }
 
+    /// The UV matrix and the textures of each slot; nothing for a graph material, whose
+    /// textures do not stream.
+    pub(crate) fn standard_textures<'a>(
+        &'a self,
+        extracted: &'a ExtractedMaterials,
+    ) -> impl Iterator<Item = (Mat2, Vec<AssetId<Image>>)> + 'a {
+        self.slots.iter().map(|slot| match slot {
+            InstanceMaterial::Standard(id) => extracted.standard.get(id).map_or_else(Default::default, |material| {
+                let matrix = Mat2::from_cols(material.params.uv_x.into(), material.params.uv_y.into());
+                (matrix, material.textures.iter().flatten().copied().collect())
+            }),
+            _ => Default::default(),
+        })
+    }
+
     /// Index of the material, assigned at the first instance that uses it.
     pub(crate) fn slot(&mut self, material: InstanceMaterial) -> u32 {
         *self.index.entry(material).or_insert_with(|| {

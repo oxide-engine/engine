@@ -1030,6 +1030,8 @@ struct OxIn {
     object_position: vec3<f32>,
     local_position: vec3<f32>,
     time: f32,
+    // How much sharper (negative) the view wants its textures.
+    mip_bias: f32,
     world_from_local: mat4x4<f32>,
     view_from_world: mat4x4<f32>,
 }
@@ -1173,7 +1175,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
                             continue;
                         }
                     },
-                    PinType::Texture2d => format!("textureSample({expr}, oxmat_sampler_repeat, in.uv0).rgb"),
+                    PinType::Texture2d => format!("textureSampleBias({expr}, oxmat_sampler_repeat, in.uv0, in.mip_bias).rgb"),
                     PinType::Sampler => "vec3<f32>(0.0)".to_owned(),
                 };
                 em.lines.push(format!("    if u32(oxmat.v[0].x + 0.5) == {cell}u {{ oxmat_cell = {color}; }}"));

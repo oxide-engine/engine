@@ -102,6 +102,7 @@ fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local:
     o.object_position = m[3].xyz;
     o.local_position = local;
     o.time = time;
+    o.mip_bias = view.mip_bias;
     return oxmat_wpo(o);
 }
 
@@ -189,6 +190,7 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     o.object_position = m[3].xyz;
     o.local_position = local;
     o.time = time;
+    o.mip_bias = view.mip_bias;
     let surface = oxmat_surface(o);
 
     // As the graph wrapper for Bevy: Base Color up to 1, the surface's own
@@ -335,6 +337,7 @@ fn oxmat_facet_raster_inputs(in: OxFacetRaster, front: bool) -> OxIn {
     o.object_position = m[3].xyz;
     o.local_position = in.local;
     o.time = wind_time();
+    o.mip_bias = view.mip_bias;
     return o;
 }
 

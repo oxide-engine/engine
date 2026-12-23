@@ -129,11 +129,11 @@ fn oxmat_triplanar_weights(normal: vec3<f32>, sharpness: f32) -> vec3<f32> {
     return w / max(w.x + w.y + w.z, 1e-5);
 }
 
-fn oxmat_triplanar(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32) -> vec4<f32> {
+fn oxmat_triplanar(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32, bias: f32) -> vec4<f32> {
     let w = oxmat_triplanar_weights(normal, sharpness);
-    let x = textureSample(t, s, vec2<f32>(position.y, -position.z));
-    let y = textureSample(t, s, vec2<f32>(position.x, -position.z));
-    let z = textureSample(t, s, vec2<f32>(position.y, -position.x));
+    let x = textureSampleBias(t, s, vec2<f32>(position.y, -position.z), bias);
+    let y = textureSampleBias(t, s, vec2<f32>(position.x, -position.z), bias);
+    let z = textureSampleBias(t, s, vec2<f32>(position.y, -position.x), bias);
     return x * w.x + y * w.y + z * w.z;
 }"#,
     },
@@ -143,11 +143,11 @@ fn oxmat_triplanar(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: 
         source: r#"
 // Triplanar normal map (whiteout blending per axis), in world space. Same
 // projections as `oxmat_triplanar`: X of the map goes with U, Y against V.
-fn oxmat_triplanar_normal(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32, strength: f32) -> vec3<f32> {
+fn oxmat_triplanar_normal(t: texture_2d<f32>, s: sampler, position: vec3<f32>, normal: vec3<f32>, sharpness: f32, strength: f32, bias: f32) -> vec3<f32> {
     let w = oxmat_triplanar_weights(normal, sharpness);
-    var nx = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.y, -position.z)), strength);
-    var ny = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.x, -position.z)), strength);
-    var nz = oxmat_unpack_normal(textureSample(t, s, vec2<f32>(position.y, -position.x)), strength);
+    var nx = oxmat_unpack_normal(textureSampleBias(t, s, vec2<f32>(position.y, -position.z), bias), strength);
+    var ny = oxmat_unpack_normal(textureSampleBias(t, s, vec2<f32>(position.x, -position.z), bias), strength);
+    var nz = oxmat_unpack_normal(textureSampleBias(t, s, vec2<f32>(position.y, -position.x), bias), strength);
     nx = vec3<f32>(nx.xy + normal.yz, abs(nx.z) * normal.x);
     ny = vec3<f32>(ny.xy + normal.xz, abs(ny.z) * normal.y);
     nz = vec3<f32>(nz.xy + normal.yx, abs(nz.z) * normal.z);

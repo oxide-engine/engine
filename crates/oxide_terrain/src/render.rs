@@ -720,6 +720,7 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
     in.object_position = vec3<f32>(0.0);
     in.local_position = position;
     in.time = terrain_time();
+    in.mip_bias = view.mip_bias;
     in.world_from_local = mat4x4<f32>(
         vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0),
     );

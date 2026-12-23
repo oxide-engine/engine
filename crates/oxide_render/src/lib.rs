@@ -83,6 +83,8 @@ mod temporal_upscale;
 #[cfg(feature = "bevy")]
 pub mod vfx;
 #[cfg(feature = "bevy")]
+pub mod texture_streaming;
+#[cfg(feature = "bevy")]
 pub mod view_resolution;
 #[cfg(feature = "bevy")]
 pub mod view_style;
@@ -128,7 +130,7 @@ mod plugin {
                 crate::vfx::VfxPlugin,
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
-                (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin),
+                (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
                 (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));

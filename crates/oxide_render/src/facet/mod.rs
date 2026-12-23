@@ -33,6 +33,8 @@ pub(crate) mod render;
 #[cfg(feature = "bevy")]
 mod streaming;
 #[cfg(feature = "bevy")]
+mod texture_feedback;
+#[cfg(feature = "bevy")]
 pub use streaming::StreamingStats;
 
 #[cfg(feature = "bevy")]

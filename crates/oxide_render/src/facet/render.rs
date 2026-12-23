@@ -173,6 +173,8 @@ pub(crate) struct FacetPipelines {
     /// group 0, which has the view uniform at a dynamic offset).
     alpha_layout: BindGroupLayoutDescriptor,
     deferred_layout: BindGroupLayoutDescriptor,
+    /// Which mips the materials need (`texture_feedback.rs`).
+    texture_feedback: CachedComputePipelineId,
     resolve_depth: CachedRenderPipelineId,
     resolve_material: CachedRenderPipelineId,
     /// One variant per G-buffer: bit 0 normal prepass, bit 1 motion vector.
@@ -474,6 +476,14 @@ pub(crate) fn init_pipelines(
         bin_offsets: bin("facet_bin_offsets", "bin_offsets"),
         bin_scatter: bin("facet_bin_scatter", "bin_scatter"),
         bins_layout,
+        texture_feedback: pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+            label: Some("facet_texture_feedback".into()),
+            layout: vec![resolve_layout.clone(), super::texture_feedback::layout()],
+            immediate_size: 8,
+            shader: shader.clone(),
+            entry_point: Some("texture_feedback".into()),
+            ..default()
+        }),
         resolve_depth,
         resolve_material,
         material,
@@ -1636,6 +1646,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     raster_choice: Res<RasterChoice>,
     mut readbacks: ResMut<FacetReadbacks>,
     materials: Res<super::material::FacetMaterials>,
+    mut feedback: ResMut<super::texture_feedback::TextureFeedback>,
     mut ctx: RenderContext,
 ) {
     let (camera, target, depth, view_offset, res, groups, prepass) = view.into_inner();
@@ -1726,6 +1737,23 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
         sync(&mut ctx, 1);
         timed.end(ctx.command_encoder());
         raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 1);
+    }
+
+    if let Some(group) = feedback.bind_group.clone()
+        && let Some(pipeline) = pipeline_cache.get_compute_pipeline(pipelines.texture_feedback)
+    {
+        feedback.clear(&mut ctx);
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("facet_texture_feedback"), timestamp_writes: None });
+        pass.set_pipeline(pipeline);
+        pass.set_immediates(0, bytemuck::bytes_of(&feedback.pixel()));
+        pass.set_bind_group(0, &groups.resolve, &[offset]);
+        pass.set_bind_group(1, &group, &[]);
+        let square = crate::texture_streaming::FEEDBACK_STEP * 8;
+        pass.dispatch_workgroups(res.size.x.div_ceil(square), res.size.y.div_ceil(square), 1);
+        drop(pass);
+        feedback.copy(&mut ctx);
     }
 
     let timed = stage(&mut ctx, "materials");

@@ -938,7 +938,7 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
             if uri.starts_with("data:") {
                 continue;
             }
-            image["uri"] = Value::String(with_extension(uri, "ktx2"));
+            image["uri"] = Value::String(with_extension(uri, oxide_project::STREAMED_TEXTURE.trim_start_matches('.')));
             if let Some(object) = image.as_object_mut() {
                 object.remove("mimeType");
             }
@@ -1227,7 +1227,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(rewrite_gltf(&mut doc), 1);
-        assert_eq!(doc["images"][0]["uri"], "textures/a.ktx2");
+        assert_eq!(doc["images"][0]["uri"], "textures/a.stream.ktx2");
         assert!(doc["images"][0].get("mimeType").is_none());
         assert_eq!(doc["images"][1]["uri"], "data:x");
         assert!(doc["nodes"][0]["extensions"].get("KHR_lights_punctual").is_none());
