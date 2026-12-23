@@ -11,6 +11,7 @@ import bevy_pbr::deferred::types::{
 };
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
+import oxide_render::ground::{Ground, GroundPlace, ground_place};
 
 // The alpha mask textures are a binding array.
 enable wgpu_binding_array;
@@ -23,8 +24,10 @@ struct Instance {
     _pad0: u32,
     /// Distance from the camera beyond which it is not drawn (0 = always).
     draw_distance: f32,
-    /// Low 12 bits: wind (scaled by 64), bits 12–15: color variation,
-    /// bits 16–30: World Position Offset margin in centimeters, bit 31: casts no shadows.
+    /// Bits 0–7: wind (scaled by 32), 8–11: subsurface, 12–15: color variation, 16–25: by
+    /// how much the vertices can move, in tenths of a metre, 26–29: how far above the
+    /// ground the blend with it goes, in tenths of a metre, 30: follows the relief of the
+    /// ground, 31: casts no shadows.
     flags: u32,
 }
 
@@ -64,6 +67,15 @@ struct Immediates {
 /// Arguments of pass 1 (in pass 1: zeros): where the
 /// halves of the visible list continue in pass 2.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
+
+/// The ground around the camera (`ground.rs`), for what stands on it: relief, height,
+/// colour with the roughness, normal with occlusion and metallic.
+@group(0) @binding(50) var<storage, read> facet_ground: Ground;
+@group(0) @binding(51) var facet_ground_sampler: sampler;
+@group(0) @binding(52) var facet_ground_relief: texture_2d_array<f32>;
+@group(0) @binding(53) var facet_ground_height: texture_2d_array<f32>;
+@group(0) @binding(54) var facet_ground_color: texture_2d_array<f32>;
+@group(0) @binding(55) var facet_ground_normal: texture_2d_array<f32>;
 
 var<immediate> immediates: Immediates;
 
@@ -272,11 +284,58 @@ fn bayer4(pixel: vec2<u32>) -> f32 {
     return (f32(idx) + 0.5) / 16.0;
 }
 
+const ON_RELIEF: u32 = 0x40000000u;
+
+/// How much of the relief of the ground is left at a distance from its camera.
+fn ground_relief_left(distance: f32) -> f32 {
+    return 1.0 - smoothstep(facet_ground.relief.x, facet_ground.relief.y, distance);
+}
+
+fn ground_relief_at(place: GroundPlace) -> f32 {
+    let fine = textureSampleLevel(facet_ground_relief, facet_ground_sampler, place.uv, place.level, 0.0).r;
+    let coarse = textureSampleLevel(facet_ground_relief, facet_ground_sampler, place.coarse_uv, place.coarse_level, 0.0).r;
+    return mix(fine, coarse, place.blend) * place.inside;
+}
+
+/// The last instance this invocation raised (its origin, and 1), and by how much.
+var<private> ground_lifted: vec4<f32>;
+var<private> ground_lift_kept: vec3<f32>;
+
+/// By how much the relief of the ground moves an instance that follows it: as much as the
+/// terrain raises its own vertices at the foot (`near_relief` in `terrain.wesl`).
+fn ground_lift(instance: Instance) -> vec3<f32> {
+    if (instance.flags & ON_RELIEF) == 0u || facet_ground.levels < 0.5 {
+        return vec3(0.0);
+    }
+    let m = instance.world_from_local;
+    let origin = vec4(m[3].xyz, 1.0);
+    if all(ground_lifted == origin) {
+        return ground_lift_kept;
+    }
+    // Columns 0 and 1 of the matrix end with the way to the foot, column 2 with the slope.
+    let foot = (facet_ground.local_from_world * vec4(origin.xy + vec2(m[0].w, m[1].w), origin.z, 1.0)).xyz;
+    let distance = distance(foot, facet_ground.eye);
+    let left = ground_relief_left(distance);
+    var lift = vec3(0.0);
+    if left > 0.0 {
+        let place = ground_place(foot.xy, distance / 160.0, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
+        let up = ground_relief_at(place) * left * (1.0 + m[2].w);
+        lift = (facet_ground.world_from_local * vec4(0.0, 0.0, up, 0.0)).xyz;
+    }
+    ground_lifted = origin;
+    ground_lift_kept = lift;
+    return lift;
+}
+
 /// A point of the mesh in the world (Z up), bent by the weather wind when the
-/// instance asks for it. What is higher bends more; gusts travel along the wind
+/// instance asks for it: the whole plant, its limbs, its leaves. Gusts travel along the wind
 /// direction so nearby plants sway out of phase. `sway` is the phase of the
 /// swaying (`wind_phase`), not the time.
 fn place_with(instance: Instance, local: vec3<f32>, sway: f32, weather_wind: vec4<f32>) -> vec3<f32> {
+    return bend(instance, local, sway, weather_wind) + ground_lift(instance);
+}
+
+fn bend(instance: Instance, local: vec3<f32>, sway: f32, weather_wind: vec4<f32>) -> vec3<f32> {
     var world = (instance.world_from_local * vec4(local, 1.0)).xyz;
     let wind = f32(instance.flags & 0x00ffu) / 32.0;
     if wind == 0.0 {
@@ -298,19 +357,36 @@ fn place_with(instance: Instance, local: vec3<f32>, sway: f32, weather_wind: vec
     }
     let origin = instance.world_from_local[3].xyz;
     let height = max(world.z - origin.z, 0.0);
-    let along = dot(origin.xy, dir);
-    let across = dot(origin.xy, vec2(-dir.y, dir.x));
-    let phase = along * 0.14 + across * 0.07;
-    let strength = sqrt(speed * 0.35) * (0.7 + 0.3 * clamp(gust_level, 0.0, 2.5));
-    let gust_wave = 0.65 + 0.35 * sin(sway * 0.8 - phase);
-    let primary = sin(sway * 2.0 + dot(origin.xy, vec2(0.31, -0.23)));
-    let flutter = 0.35 * sin(sway * 4.8 + phase * 3.1 + dot(local, vec3(1.7, 0.9, 1.3)));
-    let raw_bend = wind * 0.11 * strength * height * height / (1.0 + height) * (gust_wave + 0.4 * (primary + flutter) * gust_wave);
-    let bend = clamp(raw_bend, -height * 0.6, height * 0.6);
-    let cross_sway = bend * 0.18 * sin(sway * 1.7 + dot(origin.xy, vec2(-0.17, 0.43)));
-    world.x += dir.x * bend - dir.y * cross_sway;
-    world.y += dir.y * bend + dir.x * cross_sway;
-    world.z -= min((bend * bend + cross_sway * cross_sway) / max(2.0 * height, 0.01), height * 0.45);
+    // The whole plant, of which this may be one piece (`Foot::tall`).
+    let tall = max(instance.local_from_world[0].w, height);
+    let strength = wind * 0.11 * sqrt(speed * 0.35) * (0.7 + 0.3 * clamp(gust_level, 0.0, 2.5));
+    let gust_wave = 0.65 + 0.35 * sin(sway * 0.8 - dot(origin.xy, dir) * 0.14 - dot(origin.xy, vec2(-dir.y, dir.x)) * 0.07);
+
+    // The plant bends as one pole held at the foot: along a trunk everything moves together.
+    // What is tall takes its time.
+    let pace = select(2.0, 1.4, tall > 3.0);
+    let primary = sin(sway * pace + dot(origin.xy, vec2(0.31, -0.23)));
+    let whole = min(strength * height * height / (1.0 + tall) * gust_wave * (1.0 + 0.4 * primary), height * 0.6);
+    let cross_sway = whole * 0.18 * sin(sway * 1.7 + dot(origin.xy, vec2(-0.17, 0.43)));
+
+    // The limbs swing on it, each side of the plant in its own time, and more the farther
+    // they reach. Nothing for the trunk, that is never exactly above the foot.
+    let out = world.xy - origin.xy;
+    let away = length(out);
+    let limb = max(away - min(0.1, 0.1 * tall) - 0.07 * height, 0.0);
+    let own = dot(origin.xy, vec2(0.7, 1.1));
+    let side = dot(out, vec2(1.3, 0.9)) / max(away, 0.001);
+    let bob = sin(sway * 2.3 + own + 2.0 * side + 0.3 * height) + 0.5 * sin(sway * 3.9 + 1.7 * own - 3.0 * side - 0.2 * height);
+    let lift = saturate(height / max(0.3 * tall, 0.05));
+    let limbs = strength * limb * lift * gust_wave * bob;
+
+    // And every leaf trembles by itself, by less than a centimetre.
+    let tremble = strength * 0.35 * min(height, 1.0) * saturate(limb * 3.0) * gust_wave * sin(sway * 6.1 + own + dot(local, vec3(3.7, 2.9, 3.3)));
+
+    let along = whole + 0.5 * limbs + 0.7 * tremble;
+    world.x += dir.x * along - dir.y * (cross_sway + 0.6 * tremble);
+    world.y += dir.y * along + dir.x * (cross_sway + 0.6 * tremble);
+    world.z += limbs + tremble - min((whole * whole + cross_sway * cross_sway) / max(2.0 * height, 0.01), height * 0.45);
     return world;
 }
 
@@ -803,6 +879,111 @@ fn instance_tint(instance: Instance) -> vec3<f32> {
     return max(shift * brightness, vec3(0.25));
 }
 
+/// What the ground looks like next to a point that stands on it.
+struct GroundLook {
+    color: vec3<f32>,
+    roughness: f32,
+    normal: vec3<f32>,
+    occlusion: f32,
+    metallic: f32,
+    /// How much of it the surface takes.
+    weight: f32,
+}
+
+/// The height of the ground in a level: the four texels around, not every GPU filters
+/// this format.
+fn ground_height_in(uv: vec2<f32>, level: i32) -> f32 {
+    let size = i32(facet_ground.size);
+    let at = uv * facet_ground.size - 0.5;
+    let first = vec2<i32>(floor(at));
+    let part = at - floor(at);
+    let a = ((first % size) + size) % size;
+    let b = (a + 1) % size;
+    let low = mix(textureLoad(facet_ground_height, a, level, 0).r, textureLoad(facet_ground_height, vec2(b.x, a.y), level, 0).r, part.x);
+    let high = mix(textureLoad(facet_ground_height, vec2(a.x, b.y), level, 0).r, textureLoad(facet_ground_height, b, level, 0).r, part.x);
+    return mix(low, high, part.y);
+}
+
+fn ground_hash(cell: vec3<i32>) -> f32 {
+    var h = bitcast<u32>(cell.x * 374761393 + cell.y * 668265263 + cell.z * 1440662683);
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    return f32((h ^ (h >> 16u)) & 0xffffu) / 65535.0;
+}
+
+/// Smooth noise from 0 to 1, one lump per unit.
+fn ground_noise(p: vec3<f32>) -> f32 {
+    let cell = vec3<i32>(floor(p));
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    var around = array<f32, 4>();
+    for (var i = 0; i < 4; i++) {
+        let corner = cell + vec3(0, i & 1, i >> 1);
+        around[i] = mix(ground_hash(corner), ground_hash(corner + vec3(1, 0, 0)), s.x);
+    }
+    return mix(mix(around[0], around[1], s.y), mix(around[2], around[3], s.y), s.z);
+}
+
+/// The ground under a point of an instance, and how much of it the point takes: all where
+/// they touch, none at the height the instance asks for, along a ragged edge. What faces up
+/// gathers more of it.
+fn ground_look(instance: Instance, world: vec3<f32>, normal: vec3<f32>) -> GroundLook {
+    var look: GroundLook;
+    let reach = f32((instance.flags >> 26u) & 0x0fu) * 0.1;
+    if reach <= 0.0 || facet_ground.levels < 0.5 {
+        return look;
+    }
+    let p = (facet_ground.local_from_world * vec4(world, 1.0)).xyz;
+    let distance = distance(p, facet_ground.eye);
+    let pixel = distance * 2.0 / (abs(view.clip_from_view[1][1]) * view.viewport.w) * exp2(view.mip_bias);
+    var place = ground_place(p.xy, pixel, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
+    if place.inside <= 0.0 {
+        return look;
+    }
+    var height = ground_height_in(place.uv, place.level);
+    if place.blend > 0.0 {
+        height = mix(height, ground_height_in(place.coarse_uv, place.coarse_level), place.blend);
+    }
+    // The height is with the whole relief: far away the ground is flat.
+    let left = ground_relief_left(distance);
+    if left < 1.0 {
+        height -= ground_relief_at(place) * (1.0 - left);
+    }
+    let metres = p.z - height;
+    let above = metres / (reach * mix(0.7, 1.3, saturate(normal.z)));
+    if above >= 1.0 {
+        return look;
+    }
+    let ragged = ground_noise(p * 7.0) * 0.6 + ground_noise(p * 23.0) * 0.4;
+    look.weight = (1.0 - smoothstep(0.0, 0.7, above - (ragged - 0.35) * 0.7)) * place.inside;
+    if look.weight <= 0.0 {
+        return look;
+    }
+    // Up a wall the ground would be drawn out into streaks: it is unfolded instead, as if
+    // what is a hand above were a hand away.
+    let unfolded = p.xy + (vec4(normal, 0.0) * facet_ground.world_from_local).xy * max(metres, 0.0);
+    place = ground_place(unfolded, pixel, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
+    let color = mix(
+        textureSampleLevel(facet_ground_color, facet_ground_sampler, place.uv, place.level, 0.0),
+        textureSampleLevel(facet_ground_color, facet_ground_sampler, place.coarse_uv, place.coarse_level, 0.0),
+        place.blend,
+    );
+    let packed = mix(
+        textureSampleLevel(facet_ground_normal, facet_ground_sampler, place.uv, place.level, 0.0),
+        textureSampleLevel(facet_ground_normal, facet_ground_sampler, place.coarse_uv, place.coarse_level, 0.0),
+        place.blend,
+    );
+    let across = packed.xy * 2.0 - 1.0;
+    let local_normal = vec3(across, sqrt(max(1.0 - dot(across, across), 0.0)));
+    look.color = color.rgb;
+    look.roughness = color.a;
+    // Normals go with the inverse transpose.
+    look.normal = normalize((vec4(local_normal, 0.0) * facet_ground.local_from_world).xyz);
+    // The ground and what stands in it hide the sky from one another where they meet.
+    look.occlusion = packed.z * mix(0.45, 1.0, saturate(metres / reach));
+    look.metallic = packed.w;
+    return look;
+}
+
 /// `GpuMaterial` in `material.rs`.
 struct Material {
     base_color: vec4<f32>,
@@ -872,6 +1053,9 @@ fn material_vertex(@builtin(vertex_index) vertex: u32) -> MaterialVertexOutput {
     let z = f32(immediates.a + 1u) / 65535.0;
     return MaterialVertexOutput(vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), z, 1.0));
 }
+
+/// The cosine between the normal of a surface and the way to the eye, at least.
+const LEAST_FACING: f32 = 0.1;
 
 /// The outputs of Bevy's deferred prepass: normal and motion vector go only
 /// where the view has the textures (pipeline variants in `render.rs`).
@@ -1085,6 +1269,20 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
             n = normalize(t * tn.x + bt * tn.y + n * tn.z);
         }
     }
+
+    let ground = ground_look(instance, world, n);
+    if ground.weight > 0.0 {
+        base_color = vec4(mix(base_color.rgb, ground.color, ground.weight), base_color.a);
+        roughness = mix(roughness, ground.roughness, ground.weight);
+        metallic = mix(metallic, ground.metallic, ground.weight);
+        occlusion = mix(occlusion, ground.occlusion, ground.weight);
+        // The shape stays its own up to the soil.
+        n = normalize(mix(n, ground.normal, ground.weight * ground.weight));
+    }
+    // What the eye sees faces the eye. A normal that a crown or a normal map bent past the
+    // edge has no light to give back, and left black stains on the leaves.
+    let to_eye = normalize(view.world_position - world);
+    n = normalize(n + to_eye * max(LEAST_FACING - dot(n, to_eye), 0.0));
 
     var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
     if (material.flags & MATERIAL_FOG) != 0u {

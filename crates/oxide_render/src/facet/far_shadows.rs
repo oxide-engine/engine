@@ -275,6 +275,7 @@ mod tests {
             cast_shadows: true,
             wind: 0.0,
             color_variation: 0.0,
+            on_ground: default(),
             subsurface: 0.0,
         });
         schedule.run(&mut world);

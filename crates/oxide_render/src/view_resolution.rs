@@ -5,7 +5,7 @@
 //! antialiasing, else at the end, with a bicubic filter. Only
 //! the renderer's copy of the camera is shrunk: in the game world
 //! the camera stays as big as the window, so picking, gizmos and projections
-//! do not notice. At 1 nothing changes, not even a pixel.
+//! do not notice. At 1 the picture is not enlarged.
 
 use bevy::anti_alias::taa::{TemporalAntiAliasHistoryTextures, TemporalAntiAliasPipelineId, TemporalAntiAliasing};
 use bevy::asset::{embedded_asset, load_embedded_asset};
@@ -37,6 +37,24 @@ use crate::temporal_upscale::{OutputTarget, TemporalUpscale, jitter};
 #[extract_app(RenderApp)]
 pub struct ViewResolution(pub f32);
 
+/// The antialiasing of this camera rebuilds the picture from fewer pixels (TSR).
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct SuperResolution;
+
+/// How much of the window [`SuperResolution`] draws, per side, when nobody says it: less than
+/// half the pixels.
+const SUPER_RESOLUTION: f32 = 0.67;
+
+/// How much of the window a camera draws, per side: what is asked for, in percent, or with 0
+/// what its antialiasing wants.
+pub fn drawn_part(percentage: f32, super_resolution: bool) -> f32 {
+    match percentage {
+        asked if asked > 0.0 => (asked / 100.0).clamp(0.25, 1.0),
+        _ if super_resolution => SUPER_RESOLUTION,
+        _ => 1.0,
+    }
+}
+
 pub struct ViewResolutionPlugin;
 
 impl Plugin for ViewResolutionPlugin {
@@ -65,16 +83,17 @@ struct FollowsScreenPercentage;
 type WindowCameras<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static bevy::camera::RenderTarget, Option<&'static ViewResolution>, Has<FollowsScreenPercentage>),
+    (Entity, &'static bevy::camera::RenderTarget, Option<&'static ViewResolution>, Has<FollowsScreenPercentage>, Has<SuperResolution>),
     (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>),
 >;
 
-/// `r.screen_percentage` is for the cameras that draw in a window and have no
-/// [`ViewResolution`] of their own.
+/// `r.screen_percentage`, and what TSR wants without it, are for the cameras that draw in a
+/// window and have no [`ViewResolution`] of their own.
 fn follow_screen_percentage(mut commands: Commands, limits: Option<Res<RenderScalability>>, cameras: WindowCameras) {
-    let scale = limits.map_or(1.0, |limits| limits.screen_percentage / 100.0);
-    let wanted = (scale < 1.0).then_some(ViewResolution(scale));
-    for (camera, target, current, follows) in &cameras {
+    let percentage = limits.map_or(0.0, |limits| limits.screen_percentage);
+    for (camera, target, current, follows, super_resolution) in &cameras {
+        let scale = drawn_part(percentage, super_resolution);
+        let wanted = (scale < 1.0).then_some(ViewResolution(scale));
         if !matches!(target, bevy::camera::RenderTarget::Window(_)) || current.is_some() != follows || current.copied() == wanted {
             continue;
         }
@@ -119,23 +138,22 @@ type Shrunk = (
 
 fn shrink(mut commands: Commands, mut cameras: Query<Shrunk>, scales: Res<TargetScales>, frame: Res<FrameCount>) {
     let mut on_target: HashMap<NormalizedRenderTarget, u32> = HashMap::default();
-    if !scales.0.is_empty() {
-        for target in cameras.iter().filter_map(|camera| camera.1.target.clone()) {
-            *on_target.entry(target).or_default() += 1;
-        }
+    for target in cameras.iter().filter_map(|camera| camera.1.target.clone()) {
+        *on_target.entry(target).or_default() += 1;
     }
     for (entity, mut camera, mut view, sampled, textures, taa, upscaled) in &mut cameras {
         let scale = camera.target.as_ref().and_then(|target| scales.0.get(target)).copied();
         // Alone on its target and as large as it, with what was drawn before to use.
         let alone = camera.viewport.is_none() && camera.target.as_ref().is_some_and(|target| on_target.get(target) == Some(&1));
-        let over_time = scale.zip(taa).zip(camera.physical_target_size).filter(|_| alone);
+        let over_time = taa.zip(camera.physical_target_size).filter(|_| alone);
         // The picture of the window must be let go before the window changes size.
         let mut commands = commands.entity(entity);
         if upscaled.is_some() {
             commands.remove::<OutputTarget>();
         }
         match over_time {
-            Some(((scale, taa), output)) => {
+            Some((taa, output)) => {
+                let scale = scale.unwrap_or(1.0);
                 let goes_on = upscaled.is_some_and(|last| last.output == output && last.frame.wrapping_add(1) == frame.0);
                 commands
                     .insert(TemporalUpscale { output, frame: frame.0, reset: taa.reset || !goes_on })
@@ -285,6 +303,23 @@ mod tests {
     }
 
     #[test]
+    fn tsr_draws_two_thirds_unless_it_is_told_how_much() {
+        let mut app = App::new();
+        app.init_resource::<RenderScalability>().add_systems(Update, follow_screen_percentage);
+        let camera = app.world_mut().spawn((Camera3d::default(), SuperResolution)).id();
+        let mut drawn = |percentage: f32| {
+            app.world_mut().resource_mut::<RenderScalability>().screen_percentage = percentage;
+            app.update();
+            app.world().get::<ViewResolution>(camera).map(|resolution| resolution.0)
+        };
+        let nobody_says = RenderScalability::default().screen_percentage;
+        assert_eq!([drawn(nobody_says), drawn(50.0), drawn(100.0), drawn(0.0)], [Some(0.67), Some(0.5), None, Some(0.67)]);
+        app.world_mut().entity_mut(camera).remove::<SuperResolution>();
+        app.update();
+        assert!(app.world().get::<ViewResolution>(camera).is_none(), "the others draw every pixel");
+    }
+
+    #[test]
     fn the_frames_before_are_used_only_with_temporal_antialiasing_and_one_camera() {
         let window = NormalizedRenderTarget::None { width: 1500, height: 900 };
         let mut app = App::new();
@@ -339,8 +374,15 @@ mod tests {
         assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "Bevy's stays out");
         assert_eq!(frame(&mut app, 9), Some(TemporalUpscale { output, frame: 9, reset: false }));
         assert_eq!(frame(&mut app, 20), Some(TemporalUpscale { output, frame: 20, reset: true }), "after a pause");
+
+        // Drawn as large as the window, the frames before still smooth it.
+        app.insert_resource(TargetScales::default());
+        assert_eq!(frame(&mut app, 21), Some(TemporalUpscale { output, frame: 21, reset: false }));
+        assert_eq!(size(&app), Some(output));
+        assert_eq!(app.world().get::<MipBias>(first).unwrap().0, -1.0);
+        assert!(app.world().get::<TemporalAntiAliasing>(first).is_none(), "ours at every resolution");
         camera(&mut app);
-        assert_eq!(frame(&mut app, 21), None, "two cameras on the window");
+        assert_eq!(frame(&mut app, 22), None, "two cameras on the window");
     }
 
     #[test]

@@ -123,6 +123,8 @@ impl TerrainDef {
             finite(&mut layer.roughness, 1.0);
             finite(&mut layer.metallic, 0.0);
             finite(&mut layer.normal_strength, 1.0);
+            finite(&mut layer.displacement, 0.0);
+            layer.displacement = layer.displacement.clamp(0.0, 2.0);
             for c in &mut layer.color {
                 finite(c, 1.0);
             }
@@ -146,6 +148,7 @@ impl TerrainDef {
                 (&mut kind.wind, 0.0),
                 (&mut kind.color_variation, 0.15),
                 (&mut kind.subsurface, 0.0),
+                (&mut kind.ground_blend, 0.0),
                 (&mut kind.layer_threshold, 0.5),
             ] {
                 finite(v, default);
@@ -153,6 +156,7 @@ impl TerrainDef {
             kind.draw_distance = kind.draw_distance.max(0.0);
             kind.color_variation = kind.color_variation.clamp(0.0, 0.5);
             kind.subsurface = kind.subsurface.clamp(0.0, 1.0);
+            kind.ground_blend = kind.ground_blend.clamp(0.0, 1.5);
             finite(&mut kind.patches, 0.0);
             kind.patches = kind.patches.clamp(0.0, 1.0);
             finite(&mut kind.patch_size, 30.0);
@@ -200,6 +204,10 @@ pub struct TerrainLayer {
     /// Metres covered by one repetition of the texture.
     pub tiling: f32,
     pub normal_strength: f32,
+    /// Metres between the lowest and the highest point of the relief that the height
+    /// texture gives to the ground near the camera (0: none). It is only seen: who walks
+    /// and what falls touch the ground without it.
+    pub displacement: f32,
     /// Projection from three sides on slopes: textures do not stretch.
     pub triplanar: bool,
     /// Multi-scale rotated sampling and world-space macro breakup to hide distant tiling.
@@ -209,6 +217,9 @@ pub struct TerrainLayer {
     pub canopy_color: [f32; 3],
     /// Metres from the camera where that colour has taken over (0: never).
     pub canopy_distance: f32,
+    /// Metres the crowns stand above the ground: where the trees that grow on the layer
+    /// have disappeared, the ground rises by as much in their place.
+    pub canopy_height: f32,
 }
 
 impl Default for TerrainLayer {
@@ -226,10 +237,12 @@ impl Default for TerrainLayer {
             metallic: 0.0,
             tiling: 4.0,
             normal_strength: 1.0,
+            displacement: 0.0,
             triplanar: false,
             anti_tiling: true,
             canopy_color: [0.03, 0.05, 0.018],
             canopy_distance: 0.0,
+            canopy_height: 10.0,
         }
     }
 }
@@ -279,6 +292,9 @@ pub struct FoliageType {
     /// How much the plant gathers in patches where it grows by itself: 0 is
     /// even, 1 leaves the ground between one patch and the next bare of it.
     pub patches: f32,
+    /// How far above the ground it takes the look of the ground, in metres (0 = not at
+    /// all, up to 1.5): soil and moss climb a rock, a trunk grows out of the forest floor.
+    pub ground_blend: f32,
     /// Width of a patch and of the gap to the next, in metres. Plants with the
     /// same width share the same patches.
     pub patch_size: f32,
@@ -288,6 +304,11 @@ pub struct FoliageType {
 }
 
 impl TerrainDef {
+    /// How far the layers raise or sink the ground at most, in metres.
+    pub fn relief(&self) -> f32 {
+        self.layers.iter().map(|layer| layer.displacement).fold(0.0, f32::max) * 0.5
+    }
+
     /// Adds a plant with an id of its own (one more than the highest in use),
     /// whatever `kind.id` says. Returns its place in the list.
     pub fn add_foliage(&mut self, mut kind: FoliageType) -> usize {
@@ -318,6 +339,7 @@ impl Default for FoliageType {
             wind: 0.3,
             color_variation: 0.15,
             subsurface: 0.0,
+            ground_blend: 0.0,
             patches: 0.0,
             patch_size: 30.0,
             patch_gaps: false,

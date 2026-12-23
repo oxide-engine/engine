@@ -171,6 +171,8 @@ pub enum ViewAntiAliasing {
     Fxaa,
     Smaa,
     Taa,
+    /// Fewer pixels, and the frames before fill in the rest.
+    Tsr,
 }
 
 /// How much the editor view gives up compared to the scene.
@@ -194,17 +196,29 @@ pub struct ViewQuality {
     pub shadows: QualityLevel,
     /// Global illumination, reflections, ambient occlusion, volumetric fog.
     pub effects: QualityLevel,
-    /// Internal resolution, as a percentage per side.
+    /// Internal resolution, as a percentage per side, or [`AUTOMATIC`](Self::AUTOMATIC).
     pub resolution: u32,
 }
 
 impl ViewQuality {
-    pub const RESOLUTIONS: [u32; 3] = [50, 75, 100];
+    /// The resolution the antialiasing wants: that of the game with TSR, every pixel with
+    /// those that cannot rebuild them.
+    pub const AUTOMATIC: u32 = 0;
+    pub const RESOLUTIONS: [u32; 4] = [Self::AUTOMATIC, 50, 75, 100];
 
-    /// An unexpected resolution goes back to 100%.
+    /// An unexpected resolution goes back to the automatic one.
     pub fn sanitized(mut self) -> Self {
         if !Self::RESOLUTIONS.contains(&self.resolution) {
-            self.resolution = 100;
+            self.resolution = Self::AUTOMATIC;
+        }
+        self
+    }
+
+    /// With another antialiasing. TSR, and that of the game, bring their resolution with them.
+    pub fn with_anti_aliasing(mut self, wanted: ViewAntiAliasing) -> Self {
+        self.anti_aliasing = wanted;
+        if matches!(wanted, ViewAntiAliasing::Tsr | ViewAntiAliasing::Scene) {
+            self.resolution = Self::AUTOMATIC;
         }
         self
     }
@@ -217,7 +231,7 @@ impl Default for ViewQuality {
             textures: QualityLevel::default(),
             shadows: QualityLevel::default(),
             effects: QualityLevel::default(),
-            resolution: 100,
+            resolution: Self::AUTOMATIC,
         }
     }
 }

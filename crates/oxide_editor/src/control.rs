@@ -936,10 +936,14 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
                 for (key, value) in fields {
                     *current.get_mut(key).with_context(|| format!("unknown setting `{key}`"))? = value.clone();
                 }
-                let wanted: oxide_protocol::editing::ViewQuality = serde_json::from_value(quality.clone())?;
-                if wanted != wanted.sanitized() {
-                    bail!("`resolution`: 50, 75 or 100");
+                let mut wanted: oxide_protocol::editing::ViewQuality = serde_json::from_value(quality.clone())?;
+                if fields.contains_key("anti_aliasing") && !fields.contains_key("resolution") {
+                    wanted = wanted.with_anti_aliasing(wanted.anti_aliasing);
                 }
+                if wanted != wanted.sanitized() {
+                    bail!("`resolution`: 0 (what the antialiasing wants), 50, 75 or 100");
+                }
+                quality = serde_json::to_value(wanted)?;
                 session.update(cx, |session, cx| session.set_view_quality(wanted, cx));
             }
             done(quality)

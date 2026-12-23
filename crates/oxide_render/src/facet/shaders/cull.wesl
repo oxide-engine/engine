@@ -211,14 +211,18 @@ fn in_frustum(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4
     return true;
 }
 
-/// By how much World Position Offset and weather wind can move the vertices
-/// of the instance, per local axis: bits 16–30 of `flags` are the WPO margin
-/// in centimeters in the world, plus a conservative margin when wind is active.
-fn wpo_growth(instance: Instance) -> vec3<f32> {
-    let wpo_margin = f32((instance.flags >> 16u) & 0x7fffu) * 0.01;
+/// By how many metres World Position Offset, the relief of the ground and the weather wind
+/// can move the vertices of the instance: bits 16–25 of `flags` are the margin of the first
+/// two in tenths of a metre, bits 0–7 the wind.
+fn moved(instance: Instance) -> f32 {
+    let margin = f32((instance.flags >> 16u) & 0x3ffu) * 0.1;
     let wind = f32(instance.flags & 0x00ffu) / 32.0;
-    let wind_margin = select(0.0, clamp(wind * 2.0, 0.5, 4.0), wind > 0.0);
-    let margin = wpo_margin + wind_margin;
+    return margin + select(0.0, clamp(wind * 2.0, 0.5, 4.0), wind > 0.0);
+}
+
+/// [`moved`] per local axis.
+fn wpo_growth(instance: Instance) -> vec3<f32> {
+    let margin = moved(instance);
     if margin <= 0.0 {
         return vec3(0.0);
     }
@@ -253,7 +257,7 @@ fn occluded(aabb_min: vec3<f32>, aabb_max: vec3<f32>, world_from_local: mat4x4<f
     var nearest = 0.0;
     for (var i = 0u; i < 8u; i++) {
         let corner = select(aabb_min, aabb_max, vec3((i & 1u) != 0u, (i & 2u) != 0u, (i & 4u) != 0u));
-        let clip = occlusion.clip_from_world * (world_from_local * vec4(corner, 1.0));
+        let clip = occlusion.clip_from_world * vec4((world_from_local * vec4(corner, 1.0)).xyz, 1.0);
         if clip.w <= 1e-5 {
             return false;
         }
@@ -513,8 +517,9 @@ fn use_software(aabb_min: vec3<f32>, aabb_max: vec3<f32>, instance: Instance) ->
     let forward = -view.world_from_view[2].xyz;
     let orthographic = view.clip_from_view[3][3] == 1.0;
     let depth = dot(center - view.world_position, forward) - radius;
+    let nearest = depth - moved(instance);
     let near = view.clip_from_view[3][2];
-    if !orthographic && depth <= near * 2.0 {
+    if !orthographic && nearest <= near * 2.0 {
         return false;
     }
     if immediates.count == 1u {

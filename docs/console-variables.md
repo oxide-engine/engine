@@ -22,7 +22,7 @@ quality limits, the lowest always applies.
 
 | Name | Default | What it limits |
 |---|---|---|
-| `r.screen_percentage` | 100 | resolution the game is drawn in, per side, in percent of the window (25–100). With temporal antialiasing the frames before fill in the rest ([rendering.md](rendering.md)); the editor view has its own, in the quality menu of the viewport |
+| `r.screen_percentage` | 0 | resolution the game is drawn in, per side, in percent of the window (25–100); 0 is what the antialiasing wants, 67 with TSR and 100 with the others. With TSR or TAA the frames before fill in the rest ([rendering.md](rendering.md)); the editor view has its own, in the quality menu of the viewport |
 | `r.clouds.max_steps` | 256 | steps of the volumetric clouds (8–256) |
 | `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
 | `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |
@@ -39,6 +39,9 @@ quality limits, the lowest always applies.
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
 | `r.streaming.pool_mib` | 3072 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
 | `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
+| `r.terrain.displacement` | 1 | gives the ground near the camera the relief of its layers ([the relief of the ground](terrain.md#the-relief-of-the-ground)); 0: as smooth as its samples |
+| `r.terrain.displacement_distance` | 64 | metres from the camera where the relief has gone flat |
+| `r.terrain.virtual_texture_size` | 1024 | texels per side of each level of the virtual texture of the ground, rounded to a power of two (1024: a centimetre near the camera, 117 MB) |
 | `r.patina.max_quality` | `Ultra` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
 | `r.water.screen_reflections` | 1 | 0: the water does not reflect what is on screen |
@@ -71,7 +74,7 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 |---|---|
 | `sg.overall` | sets all the groups below |
 | `sg.shadows` | `r.shadows.*`, `r.contact_shadows.enabled` |
-| `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality` |
+| `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
 | `sg.textures` | `r.streaming.pool_mib` |
@@ -90,6 +93,9 @@ changes (a test checks it, variable by variable).
 | `r.ssr.enabled` | 0 | 1 | 1 | 1 |
 | `r.motion_blur.max_samples` | 1 | 1 | 16 | 32 |
 | `r.ssao.max_quality` | Low | Low | High | Ultra |
+| `r.terrain.displacement` | 0 | 1 | 1 | 1 |
+| `r.terrain.displacement_distance` | 16 | 32 | 64 | 64 |
+| `r.terrain.virtual_texture_size` | 512 | 512 | 1024 | 1024 |
 | `r.clouds.max_steps` | 24 | 48 | 128 | 256 |
 | `r.clouds.shadows` | 0 | 1 | 1 | 1 |
 | `r.clouds.max_distance` | 15000 | 25000 | 0 | 0 |

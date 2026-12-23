@@ -178,7 +178,8 @@ fn pixel_of(frame: u32) -> [u32; 2] {
 mod tests {
     use super::*;
 
-    /// What the shaders of Facet take from Bevy, enough to check them without a GPU.
+    /// What the shaders of Facet take from Bevy, enough to check them without a GPU. What
+    /// they take from the ground comes as it is.
     const FROM_BEVY: &str = "
         struct View {
             clip_from_world: mat4x4<f32>, unjittered_clip_from_world: mat4x4<f32>, world_from_clip: mat4x4<f32>,
@@ -208,7 +209,8 @@ mod tests {
                 to.push('\n');
                 importing &= !line.ends_with(';');
             }
-            let source = format!("{enable}{FROM_BEVY}{body}");
+            let ground = include_str!("../ground.wesl");
+            let source = format!("{enable}{FROM_BEVY}{ground}{body}");
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
             let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
             validator.validate(&module).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));

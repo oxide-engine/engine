@@ -36,6 +36,7 @@ use bevy::post_process::auto_exposure::{AutoExposure, AutoExposureCompensationCu
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::render::RenderApp;
+use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::extract_component::ExtractComponent;
 use bevy::render::view::{ColorGrading, Msaa};
 
@@ -43,6 +44,7 @@ mod post;
 pub use post::*;
 
 pub use crate::resolved::{LevelRenderSettings, ResolvedRenderSettings};
+use crate::view_resolution::SuperResolution;
 
 /// The entities created by the renderer on behalf of the scene (atmosphere
 /// planet): they are not the game's, the runtime hides them from the editor and
@@ -277,6 +279,16 @@ pub enum AntiAliasing {
     Smaa,
     /// Temporal: uses the motion vectors (Facet's too).
     Taa,
+    /// Temporal super resolution: draws fewer pixels than the window has (two thirds per
+    /// side, or `r.screen_percentage`) and the frames before fill in the rest.
+    Tsr,
+}
+
+impl AntiAliasing {
+    /// It puts the frames together: motion vectors, jitter, no MSAA.
+    pub fn is_temporal(self) -> bool {
+        matches!(self, Self::Taa | Self::Tsr)
+    }
 }
 
 /// Color correction, like Bevy's `ColorGrading` (which cannot be saved:
@@ -764,12 +776,16 @@ fn default_anti_aliasing(
 fn forget_view_anti_aliasing(removed: On<Remove<ViewAntiAliasing>>, mut commands: Commands, mut managed: ResMut<Managed>) {
     managed.applied.remove(&removed.entity);
     if let Ok(mut camera) = commands.get_entity(removed.entity) {
-        camera.remove::<(Fxaa, Smaa, TemporalAntiAliasing)>();
+        camera.remove::<AnyAntiAliasing>();
     }
 }
 
+/// Everything an antialiasing puts on the camera. The temporal one brings a jitter and
+/// sharper textures with it: left behind, they fill the picture of the others with grain.
+type AnyAntiAliasing = (Fxaa, Smaa, TemporalAntiAliasing, SuperResolution, TemporalJitter, MipBias);
+
 fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
-    camera.remove::<(Fxaa, Smaa, TemporalAntiAliasing)>();
+    camera.remove::<AnyAntiAliasing>();
     match wanted {
         AntiAliasing::None => {}
         AntiAliasing::Fxaa => {
@@ -780,6 +796,9 @@ fn set_anti_aliasing(camera: &mut EntityCommands, wanted: AntiAliasing) {
         }
         AntiAliasing::Taa => {
             camera.insert(TemporalAntiAliasing::default());
+        }
+        AntiAliasing::Tsr => {
+            camera.insert((TemporalAntiAliasing::default(), SuperResolution));
         }
     }
 }
@@ -884,7 +903,7 @@ fn environment_light(s: &RenderSettings) -> AtmosphereEnvironmentMapLight {
 
 /// Removes everything [`apply`] can add (Hdr, Msaa and the prepasses stay).
 fn clear(camera: &mut EntityCommands) {
-    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, Fxaa, Smaa, TemporalAntiAliasing)>();
+    camera.remove::<(Bloom, AutoExposure, ScreenSpaceAmbientOcclusion, AnyAntiAliasing)>();
     camera.remove::<(DistanceFog, VolumetricFog, AtmosphereSettings, AtmosphereEnvironmentMapLight)>();
     camera.insert((Tonemapping::default(), Exposure::default(), ColorGrading::default()));
     post::clear(camera);
@@ -912,7 +931,7 @@ fn apply(
             camera.insert(Hdr);
         }
         // SSAO and TAA want the camera without MSAA (the deferred ones already are).
-        let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing == AntiAliasing::Taa;
+        let needs_no_msaa = s.ambient_occlusion.enabled || s.anti_aliasing.is_temporal();
         if needs_no_msaa && msaa.is_none_or(|m| *m != Msaa::Off) {
             camera.insert(Msaa::Off);
         }
@@ -1100,6 +1119,23 @@ mod tests {
         let mut world = World::new();
         let mut system = IntoSystem::into_system(apply_to_cameras);
         system.initialize(&mut world);
+    }
+
+    #[test]
+    fn a_new_antialiasing_leaves_nothing_of_the_one_before() {
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        for wanted in [AntiAliasing::Taa, AntiAliasing::Fxaa, AntiAliasing::Tsr, AntiAliasing::Taa, AntiAliasing::None] {
+            set_anti_aliasing(&mut world.commands().entity(camera), wanted);
+            world.flush();
+            let temporal = wanted.is_temporal();
+            let camera = world.entity(camera);
+            assert_eq!(camera.contains::<TemporalAntiAliasing>(), temporal);
+            assert_eq!(camera.contains::<TemporalJitter>(), temporal);
+            assert_eq!(camera.contains::<MipBias>(), temporal, "sharper textures without the frames to blend");
+            assert_eq!(camera.contains::<SuperResolution>(), wanted == AntiAliasing::Tsr);
+            assert_eq!(camera.contains::<Fxaa>(), wanted == AntiAliasing::Fxaa);
+        }
     }
 
     #[test]

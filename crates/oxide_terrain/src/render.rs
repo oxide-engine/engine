@@ -7,8 +7,10 @@
 
 use crate::core::data::TerrainData;
 use crate::core::lod::{self, LODS};
+use crate::core::near::{self, DIVIDED};
 use crate::core::{Rect, Scale};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
+use crate::virtual_texture::{CurrentGround, GroundEdits, choose_ground};
 use bevy::asset::{LoadState, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
@@ -25,13 +27,15 @@ use bevy::render::render_resource::{
     TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat, TextureUsages,
 };
 use bevy::render::renderer::RenderQueue;
+use bevy::render::storage::ShaderBuffer;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::ComputeTaskPool;
 use half::f16;
-use oxide_axes::over_ground;
-use oxide_protocol::terrain::{CHUNK_QUADS, MAX_LAYERS};
+use oxide_axes::{UP, over_ground};
+use oxide_protocol::terrain::{CHUNK_QUADS, MAX_LAYERS, TerrainDef, TerrainLayer};
 use oxide_remote::EditorOnly;
+use oxide_render::ground::GroundTexture;
 use oxide_render::material_graph::{GraphParams, LayerMaterial, LayerMaterials, LayerState};
 use oxide_render::materials::{shader_by_index, shader_index};
 use oxide_render::patina::surface_cache::PatinaInternal;
@@ -56,6 +60,7 @@ pub struct LayerUniform {
     params: Vec4,
     textures: UVec4,
     canopy: Vec4,
+    relief: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, ShaderType)]
@@ -172,24 +177,36 @@ pub struct TerrainShader {
     #[uniform(142)]
     #[reflect(ignore)]
     graph: GraphUniform,
+    /// The relief of the ground around the camera, which only `near` reads: who draws it
+    /// binds the other materials.
+    #[texture(143, dimension = "2d_array")]
+    #[sampler(144)]
+    relief: Option<Handle<Image>>,
+    #[storage(145, read_only)]
+    ground: Handle<ShaderBuffer>,
+    #[storage(146, read_only)]
+    patches: Handle<ShaderBuffer>,
     #[reflect(ignore)]
     shader: Option<Handle<Shader>>,
     /// Draws a normal mesh (the stand-in for GI) instead of the chunks.
     proxy: bool,
     /// Draws the procedural distant horizon skirt using vertex normals and unclamped border UVs.
     horizon: bool,
+    /// Draws the patches near the camera, with the relief.
+    near: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TerrainKey {
     proxy: bool,
     horizon: bool,
+    near: bool,
     shader: u32,
 }
 
 impl From<&TerrainShader> for TerrainKey {
     fn from(shader: &TerrainShader) -> Self {
-        Self { proxy: shader.proxy, horizon: shader.horizon, shader: shader.shader.as_ref().map_or(0, shader_index) }
+        Self { proxy: shader.proxy, horizon: shader.horizon, near: shader.near, shader: shader.shader.as_ref().map_or(0, shader_index) }
     }
 }
 
@@ -214,6 +231,9 @@ impl MaterialExtension for TerrainShader {
         }
         if !proxy && !horizon {
             descriptor.vertex.shader = shader;
+            if key.bind_group_data.near {
+                descriptor.vertex.shader_defs.push("TERRAIN_NEAR".into());
+            }
             descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_UV_0.at_shader_location(0)])?];
         }
         Ok(())
@@ -228,6 +248,8 @@ struct Upload {
     size: UVec2,
     bytes_per_row: u32,
     data: Vec<u8>,
+    /// The ground it changes, in metres in the space of the terrain.
+    ground: Option<bevy::math::Rect>,
 }
 
 /// Queue shared with the render world.
@@ -245,6 +267,9 @@ pub struct TerrainGpu {
     pub proxy_material: Handle<TerrainMaterial>,
     /// The same surface for the distant horizon skirt (uses vertex normals and unclamped border UVs).
     pub horizon_material: Handle<TerrainMaterial>,
+    /// The patches near the camera.
+    near_material: Handle<TerrainMaterial>,
+    pub(crate) shader: Option<Handle<Shader>>,
     /// Layer textures: path, handle, whether it is ready.
     textures: Vec<(String, Handle<Image>)>,
     waiting: bool,
@@ -262,7 +287,16 @@ pub struct TerrainGpus {
     shaders: HashMap<String, Handle<Shader>>,
     /// Grids per level of detail.
     grids: Vec<Handle<Mesh>>,
+    /// The patches near the camera, for the shader.
+    patches: Handle<ShaderBuffer>,
 }
+
+/// The most patches near the camera.
+const MAX_PATCHES: usize = 1024;
+
+/// A piece of the ground near the camera ([`near`]).
+#[derive(Component, Clone, Copy, Debug)]
+struct TerrainPatch;
 
 /// A drawn chunk of a terrain.
 #[derive(Component, Clone, Copy, Debug)]
@@ -278,6 +312,14 @@ struct View {
     cast_shadows: bool,
     chunks: Vec<Entity>,
     lods: Vec<u8>,
+    near: Near,
+}
+
+/// The patches of a terrain: entity `i` draws the patch in slot `i`.
+#[derive(Default)]
+struct Near {
+    entities: Vec<Entity>,
+    slots: Vec<Option<near::Patch>>,
 }
 
 /// The chunks of every terrain in the scene.
@@ -304,7 +346,7 @@ impl Plugin for TerrainRenderPlugin {
             .init_resource::<TerrainGpus>()
             .init_resource::<Views>()
             .add_systems(Startup, create_grids)
-            .add_systems(PostUpdate, (update_textures, update_materials, update_chunks).chain().in_set(TerrainSystems::Render));
+            .add_systems(PostUpdate, (update_textures, choose_ground, update_materials, update_chunks).chain().in_set(TerrainSystems::Render));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.insert_resource(uploads).add_systems(Render, write_uploads.in_set(RenderSystems::PrepareResources));
         }
@@ -322,7 +364,13 @@ pub enum TerrainSystems {
     Render,
 }
 
-fn create_grids(mut gpus: ResMut<TerrainGpus>, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>) {
+fn create_grids(
+    mut gpus: ResMut<TerrainGpus>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
+) {
+    gpus.patches = buffers.add(ShaderBuffer::new(vec![UVec4::ZERO; MAX_PATCHES], RenderAssetUsages::RENDER_WORLD));
     gpus.grids = (0..LODS)
         .map(|lod| {
             let (uvs, indices) = lod::grid(lod);
@@ -401,6 +449,8 @@ fn update_textures(
                 material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.material.clone()),
                 proxy_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.proxy_material.clone()),
                 horizon_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.horizon_material.clone()),
+                near_material: old.as_ref().map_or_else(|| materials.reserve_handle(), |old| old.near_material.clone()),
+                shader: old.as_ref().and_then(|old| old.shader.clone()),
                 textures: old.map(|old| old.textures).unwrap_or_default(),
                 waiting: true,
                 missing: 0,
@@ -437,6 +487,10 @@ fn build_uploads(data: &TerrainData, scale: &Scale, heights: Option<Rect>, weigh
         }
         out
     };
+    let ground = |rect: Rect| {
+        let (a, b) = (scale.to_local(rect.min.as_vec2() - 1.0), scale.to_local(rect.max.as_vec2() + 1.0));
+        Some(bevy::math::Rect::from_corners(a, b))
+    };
     let height_tiles = tiles(heights, 1);
     let weight_tiles = tiles(weights, 0);
     let pool = ComputeTaskPool::get_or_init(Default::default);
@@ -460,6 +514,7 @@ fn build_uploads(data: &TerrainData, scale: &Scale, heights: Option<Rect>, weigh
                     size: rect.size(),
                     bytes_per_row: rect.size().x * 2,
                     data: bytes,
+                    ground: ground(rect),
                 });
                 mip_chain(&mut out, gpu.slopes.id(), rect, slopes, |v, bytes| {
                     for v in v {
@@ -483,6 +538,9 @@ fn build_uploads(data: &TerrainData, scale: &Scale, heights: Option<Rect>, weigh
                         );
                     }
                     mip_chain(&mut out, gpu.weights[half].id(), rect, values, |v, bytes| bytes.extend(v.map(|v| v.round() as u8)));
+                }
+                if let Some(first) = out.first_mut() {
+                    first.ground = ground(rect);
                 }
                 out
             });
@@ -511,7 +569,7 @@ fn mip_chain<const N: usize>(
             write(v, &mut data);
         }
         let bytes_per_row = data.len() as u32 / size.y;
-        out.push(Upload { image, mip, origin: rect.min >> mip, size, bytes_per_row, data });
+        out.push(Upload { image, mip, origin: rect.min >> mip, size, bytes_per_row, data, ground: None });
         let half = size / 2;
         let mut next = Vec::with_capacity((half.x * half.y) as usize);
         for y in 0..half.y {
@@ -526,7 +584,12 @@ fn mip_chain<const N: usize>(
     }
 }
 
-fn write_uploads(uploads: Res<TerrainUploads>, images: Res<RenderAssets<GpuImage>>, queue: Res<RenderQueue>) {
+fn write_uploads(
+    uploads: Res<TerrainUploads>,
+    images: Res<RenderAssets<GpuImage>>,
+    queue: Res<RenderQueue>,
+    mut edits: ResMut<GroundEdits>,
+) {
     let mut pending = uploads.0.lock().unwrap();
     if pending.is_empty() {
         return;
@@ -545,6 +608,7 @@ fn write_uploads(uploads: Res<TerrainUploads>, images: Res<RenderAssets<GpuImage
             TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(upload.bytes_per_row), rows_per_image: None },
             Extent3d { width: upload.size.x, height: upload.size.y, depth_or_array_layers: 1 },
         );
+        edits.0.extend(upload.ground);
         false
     });
     // A terrain removed before being drawn must not leave residue.
@@ -562,7 +626,9 @@ fn update_materials(
     mut gpus: ResMut<TerrainGpus>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut graphs: LayerMaterials,
+    ground: Option<Res<GroundTexture>>,
 ) {
+    let Some(ground) = ground else { return };
     let gpus = &mut *gpus;
     for (path, gpu) in &mut gpus.terrains {
         let Some(state) = terrains.get(path) else { continue };
@@ -570,6 +636,7 @@ fn update_materials(
         let uses_graphs = def.layers.iter().any(|l| !l.material.trim().is_empty());
         let generation = graphs.generation();
         let changed = state.current.def
+            || ground.is_changed()
             || state.current.heights.is_some_and(|r| r == Rect::full(state.data().size))
             || (uses_graphs && gpu.graphs != generation)
             // A texture that was missing has just been imported.
@@ -654,12 +721,15 @@ fn update_materials(
             .clone();
         let textures: Vec<Option<Handle<Image>>> =
             (0..MAX_TEXTURES).map(|i| gpu.textures.get(i).filter(|_| matches!(states[i], LoadState::Loaded)).map(|t| t.1.clone())).collect();
-        let shader = shader(state, gpu, &gpus.samplers, textures, &layers, code, slot);
+        gpu.shader = Some(code.clone());
+        let shader = shader(state, gpu, &gpus.samplers, textures, &layers, code, slot, (&ground.params, &gpus.patches));
         let base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
         let proxy = TerrainShader { proxy: true, ..shader.clone() };
         let horizon = TerrainShader { horizon: true, ..shader.clone() };
+        let near = TerrainShader { near: true, relief: Some(ground.relief.clone()), ..shader.clone() };
         let _ = materials.insert(&gpu.proxy_material, TerrainMaterial { base: base.clone(), extension: proxy });
         let _ = materials.insert(&gpu.horizon_material, TerrainMaterial { base: base.clone(), extension: horizon });
+        let _ = materials.insert(&gpu.near_material, TerrainMaterial { base: base.clone(), extension: near });
         let _ = materials.insert(&gpu.material, TerrainMaterial { base, extension: shader });
     }
 }
@@ -720,7 +790,7 @@ fn graph_surface(layer: u32, axis: u32, p: Projection, position: vec3<f32>, norm
     in.object_position = vec3<f32>(0.0);
     in.local_position = position;
     in.time = terrain_time();
-    in.mip_bias = view.mip_bias;
+    in.mip_bias = layer_mip_bias();
     in.world_from_local = mat4x4<f32>(
         vec4<f32>(1.0, 0.0, 0.0, 0.0), vec4<f32>(0.0, 1.0, 0.0, 0.0), vec4<f32>(0.0, 0.0, 1.0, 0.0), vec4<f32>(0.0, 0.0, 0.0, 1.0),
     );
@@ -736,7 +806,8 @@ CASES
     }
     let base = saturate(s.base_color);
     let height = saturate(0.55 * s.ambient_occlusion + 0.45 * saturate(dot(base, vec3<f32>(0.299, 0.587, 0.114)) * 1.35));
-    return Surface(base, s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive, height, 0.5);
+    let relief = (height - 0.5) * terrain.layers[layer].relief.x;
+    return Surface(base, s.normal, s.roughness, s.metallic, s.ambient_occlusion, s.emissive, height, 0.5, relief);
 }
 "#;
 
@@ -749,6 +820,7 @@ fn shader(
     graphs: &[Option<LayerMaterial>],
     code: Handle<Shader>,
     slot: impl Fn(&str) -> Option<usize>,
+    (ground, patches): (&Handle<ShaderBuffer>, &Handle<ShaderBuffer>),
 ) -> TerrainShader {
     let (def, scale) = (state.def(), state.scale());
     let mut uniform = TerrainUniform {
@@ -758,7 +830,7 @@ fn shader(
         min_height: scale.min_height,
         height_step: scale.step,
         layer_count: def.layers.len() as u32,
-        shading: Vec4::new(def.height_blend.clamp(0.0, 1.0), 0.0, 0.0, 0.0),
+        shading: Vec4::new(def.height_blend.clamp(0.0, 1.0), tallest_canopy(def), 0.0, 0.0),
         ..default()
     };
     let mut graph = GraphUniform::default();
@@ -783,6 +855,7 @@ fn shader(
             params: Vec4::new(1.0 / layer.tiling, layer.normal_strength, layer.metallic, flags as f32),
             textures: UVec4::new(at(&layer.albedo), at(&layer.normal), at(&layer.surface), at(&layer.height)),
             canopy: Vec3::from(layer.canopy_color).extend(layer.canopy_distance.max(0.0)),
+            relief: Vec4::from((layer.displacement.max(0.0), canopy_rise(def, layer))),
         };
     }
     let textures: [Option<Handle<Image>>; MAX_TEXTURES] = textures.try_into().unwrap_or_default();
@@ -799,9 +872,13 @@ fn shader(
         clamp_sampler,
         layer_0, layer_1, layer_2, layer_3, layer_4, layer_5, layer_6, layer_7, layer_8, layer_9, layer_10, layer_11, layer_12, layer_13, layer_14, layer_15, layer_16, layer_17, layer_18, layer_19, layer_20, layer_21, layer_22, layer_23, layer_24, layer_25, layer_26, layer_27, layer_28, layer_29, layer_30, layer_31,
         graph,
+        relief: None,
+        ground: ground.clone(),
+        patches: patches.clone(),
         shader: Some(code),
         proxy: false,
         horizon: false,
+        near: false,
     }
 }
 
@@ -814,18 +891,99 @@ struct Eye {
     fixed: f32,
 }
 
-type SceneCamera = (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>);
+pub(crate) type SceneCamera = (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>);
+
+impl Near {
+    /// Gives a slot to every patch: those of before keep theirs, so that only what changes
+    /// is touched. Returns the slots that changed.
+    fn assign(&mut self, patches: Vec<near::Patch>) -> Vec<usize> {
+        let mut wanted: HashMap<(UVec2, u32), near::Patch> = patches.into_iter().map(|patch| ((patch.origin, patch.side), patch)).collect();
+        let mut changed = Vec::new();
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let Some(old) = *slot else { continue };
+            let new = wanted.remove(&(old.origin, old.side));
+            if new != Some(old) {
+                *slot = new;
+                changed.push(i);
+            }
+        }
+        let mut free = 0;
+        for patch in wanted.into_values() {
+            while self.slots.get(free).is_some_and(Option::is_some) {
+                free += 1;
+            }
+            if free == self.slots.len() {
+                self.slots.push(None);
+            }
+            self.slots[free] = Some(patch);
+            changed.push(free);
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        changed
+    }
+}
+
+/// A patch as `near_cell` reads it.
+fn patch_bits(patch: &near::Patch) -> UVec4 {
+    let quad = |quad: i32| (quad + 8) as u32;
+    let [a, b, c, d] = patch.around.map(quad);
+    let shape = patch.side.ilog2() | quad(patch.quad) << 4 | a << 8 | b << 12 | c << 16 | d << 20;
+    patch.origin.extend(shape).extend(0)
+}
+
+/// How the wood of a layer stands above the ground from afar: metres, and the distances
+/// from the camera where it begins to rise and where it is all up, as its trees disappear.
+fn canopy_rise(def: &TerrainDef, layer: &TerrainLayer) -> Vec3 {
+    let canopy = layer.canopy_distance.max(0.0);
+    let mut trees = 0.0f32;
+    for kind in def.foliage.iter().filter(|kind| kind.layer == layer.name) {
+        // Those that are always drawn leave no wood to make up.
+        trees = trees.max(if kind.draw_distance > 0.0 { kind.draw_distance } else { f32::INFINITY });
+    }
+    if canopy <= 0.0 || layer.canopy_height <= 0.0 || trees.is_infinite() {
+        return Vec3::new(0.0, 1.0, 2.0);
+    }
+    // Every tree has a distance of its own (`core::foliage::transform`).
+    let (from, to) = if trees > canopy { (trees * 0.7, trees) } else { (canopy * 0.6, canopy) };
+    Vec3::new(layer.canopy_height, from, to)
+}
+
+/// The tallest wood of a terrain, in metres.
+pub(crate) fn tallest_canopy(def: &TerrainDef) -> f32 {
+    def.layers.iter().map(|layer| canopy_rise(def, layer).x).fold(0.0, f32::max)
+}
+
+/// Lowest and highest point of the ground of a patch, as far as its relief goes.
+fn patch_bounds(state: &TerrainState, patch: &near::Patch) -> Aabb {
+    let (data, scale) = (state.data(), state.scale());
+    let (mut min, mut max) = (u16::MAX, 0);
+    for y in patch.origin.y..=patch.origin.y + patch.side {
+        let row = data.index(patch.origin.x, y);
+        for &height in &data.heights[row..=row + patch.side as usize] {
+            min = min.min(height);
+            max = max.max(height);
+        }
+    }
+    let relief = state.def().relief();
+    let low = scale.to_local(patch.origin.as_vec2());
+    let high = scale.to_local((patch.origin + patch.side).as_vec2());
+    Aabb::from_min_max(over_ground(low, scale.height(min)) - relief, over_ground(high, scale.height(max)) + relief)
+}
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_chunks(
     mut commands: Commands,
     terrains: Res<Terrains>,
     gpus: Res<TerrainGpus>,
+    ground: Res<CurrentGround>,
+    materials: Res<Assets<TerrainMaterial>>,
+    mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut views: ResMut<Views>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
     cameras: Query<(&Camera, &Projection, &GlobalTransform), SceneCamera>,
-    mut chunks: Query<(&mut Mesh3d, &mut MeshTag, &mut Aabb, &mut Transform, &mut Visibility), With<TerrainChunk>>,
-    mut globals: Query<&mut GlobalTransform, (With<TerrainChunk>, Without<Terrain>, Without<Camera3d>)>,
+    mut chunks: Query<(&mut Mesh3d, &mut MeshTag, &mut Aabb, &mut Transform, &mut Visibility), Or<(With<TerrainChunk>, With<TerrainPatch>)>>,
+    mut globals: Query<&mut GlobalTransform, (Or<(With<TerrainChunk>, With<TerrainPatch>)>, Without<Terrain>, Without<Camera3d>)>,
 ) {
     // Chunks of terrains that disappeared or changed grid.
     views.0.retain(|entity, view| {
@@ -836,7 +994,7 @@ fn update_chunks(
                 && terrains.get(&path).is_some_and(|state| state.generation == view.generation)
         });
         if !keep {
-            for &chunk in &view.chunks {
+            for &chunk in view.chunks.iter().chain(&view.near.entities) {
                 commands.entity(chunk).try_despawn();
             }
         }
@@ -874,7 +1032,7 @@ fn update_chunks(
             (info, over_ground(low, info.min), over_ground(high, info.max))
         };
         let coords = (0..grid.y).flat_map(|y| (0..grid.x).map(move |x| UVec2::new(x, y)));
-        let lods: Vec<u8> = coords
+        let mut lods: Vec<u8> = coords
             .clone()
             .map(|chunk| {
                 let (info, min, max) = bounds(chunk);
@@ -891,17 +1049,33 @@ fn update_chunks(
                     .unwrap_or(LODS as u8 - 1)
             })
             .collect();
+        // Where the relief is seen the ground is drawn by finer patches, in place of the chunks.
+        let patches = match ground.0.as_ref().filter(|ground| ground.terrain == entity).and_then(|ground| Some((ground.eye, ground.relief?))) {
+            Some((eye, relief)) if materials.contains(&gpu.near_material) => {
+                let heights = |chunk: UVec2| {
+                    let info = bounds(chunk).0;
+                    (info.min, info.max)
+                };
+                let scale = state.scale();
+                near::patches(&near::Ground { chunks: grid, spacing: scale.spacing, origin: scale.origin, heights: &heights }, eye, relief.y, &mut lods)
+            }
+            _ => Vec::new(),
+        };
+        // Next to the patches, as where there is nothing, all the samples are drawn.
+        let level = |lod: u8| if lod == DIVIDED { 0 } else { lod as usize };
+        let shown_as = |lod: u8| if lod == DIVIDED { Visibility::Hidden } else { visibility };
         let tag = |chunk: UVec2| {
             let at = |x: i32, y: i32| {
                 let p = chunk.as_ivec2() + IVec2::new(x, y);
                 let inside = p.cmpge(IVec2::ZERO).all() && p.cmplt(grid.as_ivec2()).all();
-                if inside { lods[(p.y as u32 * grid.x + p.x as u32) as usize] as u32 } else { 0 }
+                if inside { level(lods[(p.y as u32 * grid.x + p.x as u32) as usize]) as u32 } else { 0 }
             };
             chunk.x | chunk.y << 6 | at(0, 0) << 12 | at(-1, 0) << 15 | at(1, 0) << 18 | at(0, -1) << 21 | at(0, 1) << 24
         };
+        let canopy = tallest_canopy(state.def());
         let aabb = |chunk: UVec2| {
             let (_, min, max) = bounds(chunk);
-            Aabb::from_min_max(min, max)
+            Aabb::from_min_max(min, max + UP * canopy)
         };
         let local = transform.compute_transform();
 
@@ -912,14 +1086,14 @@ fn update_chunks(
                     let mut spawned = commands.spawn((
                         TerrainChunk { terrain: entity, coord: chunk },
                         (EditorOnly, oxide_remote::FramedWith(entity)),
-                        Mesh3d(gpus.grids[lods[i] as usize].clone()),
+                        Mesh3d(gpus.grids[level(lods[i])].clone()),
                         MeshMaterial3d(gpu.material.clone()),
                         MeshTag::new(tag(chunk)),
                         aabb(chunk),
                         NoAutoAabb,
                         local,
                         *transform,
-                        visibility,
+                        shown_as(lods[i]),
                     ));
                     if !terrain.cast_shadows {
                         spawned.insert(NotShadowCaster);
@@ -927,17 +1101,20 @@ fn update_chunks(
                     spawned.id()
                 })
                 .collect();
-            let view = View { path, generation: state.generation, cast_shadows: terrain.cast_shadows, chunks: spawned, lods };
+            // The patches come with the next frame: until then the chunks are whole.
+            let lods = lods.into_iter().map(|lod| if lod == DIVIDED { 0 } else { lod }).collect();
+            let view =
+                View { path, generation: state.generation, cast_shadows: terrain.cast_shadows, chunks: spawned, lods, near: Near::default() };
             views.0.insert(entity, view);
             continue;
         };
         for (i, chunk) in coords.enumerate() {
             let Ok((mut mesh, mut current, mut bounds, mut place, mut shown)) = chunks.get_mut(view.chunks[i]) else { continue };
-            if view.lods[i] != lods[i] {
-                mesh.0 = gpus.grids[lods[i] as usize].clone();
+            if level(view.lods[i]) != level(lods[i]) {
+                mesh.0 = gpus.grids[level(lods[i])].clone();
             }
             current.set_if_neq(MeshTag::new(tag(chunk)));
-            shown.set_if_neq(visibility);
+            shown.set_if_neq(shown_as(lods[i]));
             if state.current.heights.is_some() {
                 bounds.set_if_neq(aabb(chunk));
             }
@@ -948,5 +1125,78 @@ fn update_chunks(
             }
         }
         view.lods = lods;
+
+        let near = &mut view.near;
+        let changed = near.assign(patches);
+        if !changed.is_empty() {
+            let mut bits = vec![UVec4::ZERO; MAX_PATCHES];
+            for (bits, slot) in bits.iter_mut().zip(&near.slots) {
+                *bits = slot.as_ref().map_or(UVec4::ZERO, patch_bits);
+            }
+            if let Some(mut buffer) = buffers.get_mut(&gpus.patches) {
+                *buffer = ShaderBuffer::new(bits, RenderAssetUsages::RENDER_WORLD);
+            }
+        }
+        while near.entities.len() < near.slots.len() {
+            let mut spawned = commands.spawn((
+                TerrainPatch,
+                (EditorOnly, oxide_remote::FramedWith(entity)),
+                Mesh3d(gpus.grids[0].clone()),
+                MeshMaterial3d(gpu.near_material.clone()),
+                MeshTag::new(near.entities.len() as u32),
+                Aabb::default(),
+                NoAutoAabb,
+                local,
+                *transform,
+                Visibility::Hidden,
+            ));
+            if !terrain.cast_shadows {
+                spawned.insert(NotShadowCaster);
+            }
+            let id = spawned.id();
+            if let Some(patch) = &near.slots[near.entities.len()] {
+                spawned.insert((Mesh3d(gpus.grids[0].clone()), patch_bounds(state, patch), visibility));
+            }
+            near.entities.push(id);
+        }
+        for (i, (&patch, slot)) in near.entities.iter().zip(&near.slots).enumerate() {
+            // Those just born are not here yet.
+            let Ok((_, _, mut bounds, mut place, mut shown)) = chunks.get_mut(patch) else { continue };
+            shown.set_if_neq(if slot.is_some() { visibility } else { Visibility::Hidden });
+            if place.set_if_neq(local)
+                && let Ok(mut global) = globals.get_mut(patch)
+            {
+                *global = *transform;
+            }
+            let Some(slot) = slot else { continue };
+            if state.current.heights.is_some() || state.current.def || changed.binary_search(&i).is_ok() {
+                bounds.set_if_neq(patch_bounds(state, slot));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_protocol::terrain::FoliageType;
+
+    /// A wood rises where its last trees disappear, and only where there are none left.
+    #[test]
+    fn a_wood_rises_where_its_trees_disappear() {
+        let layer = TerrainLayer { name: "Wood".into(), canopy_distance: 450.0, canopy_height: 11.0, ..default() };
+        let tree = |draw_distance| FoliageType { layer: "Wood".into(), draw_distance, ..default() };
+        let mut def = TerrainDef { layers: vec![layer.clone()], foliage: vec![tree(60.0), tree(2200.0)], ..default() };
+        assert_eq!(canopy_rise(&def, &layer), Vec3::new(11.0, 1540.0, 2200.0));
+        assert_eq!(tallest_canopy(&def), 11.0);
+        // Trees that are always drawn need nothing in their place.
+        def.foliage.push(tree(0.0));
+        assert_eq!(tallest_canopy(&def), 0.0);
+        // Without trees, where the colour of the wood takes over.
+        def.foliage.clear();
+        assert_eq!(canopy_rise(&def, &layer).z, 450.0);
+        // A layer that is not a wood stays on the ground.
+        def.layers[0].canopy_distance = 0.0;
+        assert_eq!(tallest_canopy(&def), 0.0);
     }
 }

@@ -887,12 +887,13 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     use gpui_component::menu::{PopupMenu, PopupMenuItem};
     use gpui_component::Sizable;
 
-    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 5] = [
+    const ANTI_ALIASING: [(&str, ViewAntiAliasing); 6] = [
         ("As in Game", ViewAntiAliasing::Scene),
         ("Off", ViewAntiAliasing::Off),
         ("FXAA", ViewAntiAliasing::Fxaa),
         ("SMAA", ViewAntiAliasing::Smaa),
         ("TAA", ViewAntiAliasing::Taa),
+        ("TSR", ViewAntiAliasing::Tsr),
     ];
     const LEVELS: [(&str, QualityLevel); 3] = [("High", QualityLevel::High), ("Medium", QualityLevel::Medium), ("Low", QualityLevel::Low)];
     type LevelField = fn(&mut ViewQuality) -> &mut QualityLevel;
@@ -913,7 +914,7 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
     }
 
     let resolution = crate::settings::Settings::global(cx).view_quality.resolution;
-    let reduced = resolution < 100;
+    let reduced = resolution != ViewQuality::AUTOMATIC && resolution < 100;
     let mut icon = crate::icons::component("view-quality");
     if reduced {
         icon = icon.text_color(rgb(REDUCED_COLOR));
@@ -933,7 +934,12 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
                 let session = session.clone();
                 menu = menu.submenu(tr("Anti-Aliasing"), window, cx, move |mut menu, _, _| {
                     for (label, wanted) in ANTI_ALIASING {
-                        menu = choice(menu, tr(label), &session, current, ViewQuality { anti_aliasing: wanted, ..current });
+                        let session = session.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(tr(label))
+                                .checked(current.anti_aliasing == wanted)
+                                .on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_view_quality(current.with_anti_aliasing(wanted), cx))),
+                        );
                     }
                     menu
                 });
@@ -951,7 +957,8 @@ fn quality_menu(session: Entity<Session>, cx: &gpui::App) -> impl IntoElement {
             }
             menu = menu.separator().label(tr("Resolution Scale"));
             for percent in ViewQuality::RESOLUTIONS {
-                menu = choice(menu, format!("{percent}%").into(), &session, current, ViewQuality { resolution: percent, ..current });
+                let label = if percent == ViewQuality::AUTOMATIC { tr("Automatic") } else { format!("{percent}%").into() };
+                menu = choice(menu, label, &session, current, ViewQuality { resolution: percent, ..current });
             }
             menu
         });

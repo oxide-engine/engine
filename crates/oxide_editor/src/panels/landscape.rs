@@ -606,14 +606,20 @@ impl LandscapePanel {
         }
         let options = NumberOptions::range(0.1, 1000.).slider(0.1, 50., 2.);
         let tiling = self.number("l-tiling", layer.tiling, options, move |def, v| def.layers[i].tiling = v, window, cx);
+        let options = NumberOptions::range(0., 2.).slider(0., 0.5, 0.01);
+        let displacement = self.number("l-displacement", layer.displacement, options, move |def, v| def.layers[i].displacement = v, window, cx);
         let triplanar = self.toggle("l-triplanar", layer.triplanar, move |def, on| def.layers[i].triplanar = on, cx);
         let options = NumberOptions::range(0., 20000.).slider(0., 3000., 1.);
         let canopy = self.number("l-canopy", layer.canopy_distance, options, move |def, v| def.layers[i].canopy_distance = v, window, cx);
+        let options = NumberOptions::range(0., 100.).slider(0., 30., 1.);
+        let canopy_height = self.number("l-canopy-height", layer.canopy_height, options, move |def, v| def.layers[i].canopy_height = v, window, cx);
         let anti_tiling = self.toggle("l-anti-tiling", layer.anti_tiling, move |def, on| def.layers[i].anti_tiling = on, cx);
         out.child(row("l-tiling-row", "Tile Size", "Meters covered by one repetition of the textures", tiling))
+            .child(row("l-displacement-row", "Displacement", "Meters between the lowest and the highest point of the ground near the camera, from the height texture. Who walks touches the ground without it (0 is off)", displacement))
             .child(row("l-triplanar-row", "Cliffs", "Keeps the textures from stretching on steep slopes", triplanar))
             .child(row("l-anti-tiling-row", "Anti-Tiling", "Rotates a distant macro copy and adds world-space breakup so flat ground does not tile", anti_tiling))
             .child(row("l-canopy-row", "Canopy Distance", "For woods: from here on the layer looks like the crowns of its trees, which are too far to be drawn (0 is off)", canopy))
+            .child(row("l-canopy-height-row", "Canopy Height", "Meters the wood rises above the ground where its trees are too far to be drawn", canopy_height))
             .into_any_element()
     }
 
@@ -749,6 +755,7 @@ impl LandscapePanel {
         let wind = self.number("p-wind", kind.wind, range(2.), move |def, v| def.foliage[i].wind = v, window, cx);
         let variation = self.number("p-variation", kind.color_variation, range(0.5), move |def, v| def.foliage[i].color_variation = v, window, cx);
         let subsurface = self.number("p-subsurface", kind.subsurface, range(1.), move |def, v| def.foliage[i].subsurface = v, window, cx);
+        let ground = self.number("p-ground", kind.ground_blend, range(1.5), move |def, v| def.foliage[i].ground_blend = v, window, cx);
         let patches = self.number("p-patches", kind.patches, range(1.), move |def, v| def.foliage[i].patches = v, window, cx);
         let patch_size = self.number("p-patch-size", kind.patch_size, range(1000.).slider(1., 200., 2.), move |def, v| def.foliage[i].patch_size = v, window, cx);
         let patch_gaps = self.toggle("p-patch-gaps", kind.patch_gaps, move |def, on| def.foliage[i].patch_gaps = on, cx);
@@ -784,6 +791,7 @@ impl LandscapePanel {
             .child(row("p-yaw-row", "Random Rotation", "", yaw))
             .child(row("p-align-row", "Follow Slope", "0 grows straight up, 1 follows the ground", align))
             .child(row("p-offset-row", "Height Offset", "Sinks the plant in the ground (negative) or lifts it, in meters", offset))
+            .child(row("p-ground-row", "Ground Blend", "How far up it takes the look of the ground it stands on, in meters: rocks and trunks grow out of it", ground))
             .child(row("p-slope-row", "Slope", "Gentlest and steepest slope where it grows, in degrees", pair(gentle, steep)))
             .child(row("p-altitude-row", "Altitude", "Lowest and highest point where it grows, in meters", pair(bottom, top)))
             .child(row("p-distance-row", "Visible Within", "Farther than this it disappears, in meters (0 is never)", distance))

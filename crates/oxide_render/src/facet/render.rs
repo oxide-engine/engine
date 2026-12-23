@@ -30,8 +30,8 @@ use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::binding_types::{
-    storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_depth_2d, texture_storage_2d,
-    uniform_buffer,
+    sampler, storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_2d_array, texture_depth_2d,
+    texture_storage_2d, uniform_buffer,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
@@ -48,6 +48,7 @@ use super::far_shadows::{FarCascades, FarShadowMap, FarShadowMaps};
 use super::core::format::PAGE_BYTES;
 use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
+use crate::ground::GroundBindings;
 use crate::view_style::ViewStyle;
 
 /// `MODE_WIREFRAME` of `facet.wesl`: not a debug view, the camera chooses it.
@@ -203,6 +204,7 @@ pub(crate) fn init_pipelines(
     let read = || storage_buffer_read_only_sized(false, None);
     let write = || storage_buffer_sized(false, None);
     let unfilterable = || texture_2d(TextureSampleType::Float { filterable: false });
+    let ground = |filterable| texture_2d_array(TextureSampleType::Float { filterable });
     let raster_layout = BindGroupLayoutDescriptor::new(
         "facet_raster_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -219,6 +221,9 @@ pub(crate) fn init_pipelines(
                 (20, read()),
                 (33, read()),
                 (34, read()),
+                (50, read()),
+                (51, sampler(SamplerBindingType::Filtering)),
+                (52, ground(true)),
             ),
         ),
     );
@@ -243,6 +248,12 @@ pub(crate) fn init_pipelines(
                 (18, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::ReadOnly)),
                 (20, read()),
                 (29, read()),
+                (50, read()),
+                (51, sampler(SamplerBindingType::Filtering)),
+                (52, ground(true)),
+                (53, ground(false)),
+                (54, ground(true)),
+                (55, ground(true)),
             ),
         ),
     );
@@ -1152,7 +1163,7 @@ pub(crate) fn prepare_views(
             mesh,
             // The first filler carries the material index (`_pad0` in the
             // shaders), the last (`flags`) the World Position Offset margin.
-            _pad: [materials.slot(instance.material), 0, extracted_materials.margin_flags(&instance.material)],
+            _pad: [materials.slot(instance.material), 0, super::bulk::margin_flags(extracted_materials.margin(&instance.material))],
         });
     }
     let mut seen = Vec::new();
@@ -1344,10 +1355,11 @@ pub(crate) fn prepare_bind_groups(
     pipelines: Option<ResMut<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
+    ground: Option<Res<GroundBindings>>,
     device: Res<RenderDevice>,
 ) {
-    let (Some(mut pipelines), Some(mesh), Some(view_binding)) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding())
+    let (Some(mut pipelines), Some(mesh), Some(view_binding), Some(ground)) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground)
     else {
         return;
     };
@@ -1374,6 +1386,9 @@ pub(crate) fn prepare_bind_groups(
                     (20, first_args[pass].as_entire_binding()),
                     (33, buffers.bins.as_entire_binding()),
                     (34, buffers.binned.as_entire_binding()),
+                    (50, ground.params.as_entire_binding()),
+                    (51, &ground.sampler),
+                    (52, &ground.relief),
                 )),
             )
         });
@@ -1404,6 +1419,12 @@ pub(crate) fn prepare_bind_groups(
                 (18, &resources.overdraw.default_view),
                 (20, buffers.args[0].as_entire_binding()),
                 (29, resources.previous_instances.as_entire_binding()),
+                (50, ground.params.as_entire_binding()),
+                (51, &ground.sampler),
+                (52, &ground.relief),
+                (53, &ground.height),
+                (54, &ground.color),
+                (55, &ground.normal),
             )),
         );
         let clear = device.create_bind_group(
@@ -2630,7 +2651,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
-    view_uniforms: Res<ViewUniforms>,
+    (view_uniforms, ground): (Res<ViewUniforms>, Option<Res<GroundBindings>>),
     device: Res<RenderDevice>,
     mut created: Local<bool>,
 ) {
@@ -2641,8 +2662,8 @@ pub(crate) fn prepare_shadow_bind_groups(
         }
         return;
     };
-    let (Some(pipelines), Some(mesh), Some(view_binding)) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding())
+    let (Some(pipelines), Some(mesh), Some(view_binding), Some(ground)) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground)
     else {
         return;
     };
@@ -2749,6 +2770,9 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (20, mesh.zero_args.as_entire_binding()),
                 (33, b.bins.as_entire_binding()),
                 (34, b.binned.as_entire_binding()),
+                (50, ground.params.as_entire_binding()),
+                (51, &ground.sampler),
+                (52, &ground.relief),
             )),
         );
         let bins = device.create_bind_group(

@@ -96,8 +96,11 @@ Images in [`terrain/`](terrain/): [the valley meadow](terrain/valle_prato.jpg),
 3. **Paint**: the material layers, up to 8. Each layer has a material picked
    with the asset picker (also graph, `.oxmat` and `.oxmatinst`) or its own
    textures (Albedo, Normal, Roughness/ORM, and an optional linear grayscale
-   Height Map), plus an **Anti-Tiling** toggle.
-4. **Foliage**: the plant types, the brush that places and removes them.
+   Height Map), plus an **Anti-Tiling** toggle and a **Displacement** (how many metres
+   its height map goes from the lowest to the highest point, see [the relief of the
+   ground](#the-relief-of-the-ground)).
+4. **Foliage**: the plant types, the brush that places and removes them. **Ground
+   Blend** makes a rock or a trunk take the look of the ground at its foot.
 5. **Manage**: size, heights, importing a heightmap, **Height Blend** contrast
    (`0..1`), and the **Distant Horizon** toggle.
 
@@ -151,6 +154,12 @@ terrain grid.
   turns into the crowns of its trees (their mean colour, lit crowns and the dark between
   them, stands of different trees). Beyond the draw distance of the trees a wooded slope
   was a lawn. Set it below the draw distance: under the trees it is the shade of the wood;
+- where the trees of such a layer disappear (from 70% of the longest draw distance of the
+  plants that grow on it) the ground itself rises by the **Canopy Height**
+  (`canopy_height`, metres, 10 by default, 0 = flat): a far wood keeps its thickness, its
+  outline against the sky and its shadow. The distance is the one from the camera of the
+  scene for the shadow maps too. Plants without a draw distance never disappear, and
+  their layer never rises. Only the picture changes: physics stays on the ground;
 - **Distant horizon skirt** (`horizon.rs`): when `TerrainDef::horizon` is true
   (default), a mesh extends from the terrain border out to ~5.2 km. A terrain
   whose shorter side is 2 km or more goes on as its own mirror image, heights and
@@ -211,6 +220,48 @@ terrain grid.
   ask for thousands of cards.
 - **Navmesh in the viewport**: the quads drawn stay within 15 cm of the
   surfaces; the real navmesh is made of cells, not quads.
+
+## The relief of the ground
+
+A terrain has one sample every metre or two: seen from standing height it is as smooth as
+a tablecloth, whatever its normal maps say. The **Displacement** of a layer
+(`TerrainLayer::displacement`, metres, 0 = off) gives the ground near the camera the real
+shape of the layer's height map: ruts and clods in a path, stones that stick out of a
+scree, ledges in a cliff. The middle of the height map stays where the sample is.
+
+```powershell
+oxide editor terrain.layer layer="Path" displacement=0.1
+oxide editor foliage.set name="Boulder" ground_blend=0.4
+```
+
+- **The patches** (`core/near.rs`): the chunks nearer than `r.terrain.displacement_distance`
+  are replaced by squares that are divided the nearer they are, down to quads of 2.5 cm.
+  Neighbours of different sizes meet on the vertices of the larger one, so there are no
+  cracks. The relief fades out between 60% and 100% of the distance, and nothing pops:
+  what a vertex reads is as coarse as the quads that far away.
+- **The virtual texture of the ground** (`virtual_texture.rs`, and `ground.rs` in
+  `oxide_render`): the vertices would have to mix up to eight layers each. The
+  look of the ground around the camera is instead drawn once, seen from above, and kept:
+  colour and roughness, normal with occlusion and metallic, relief, height. It is a
+  clipmap of eight squares around the camera, from 10 m to 1.3 km wide, each with the
+  same number of texels (`r.terrain.virtual_texture_size`: 1024, a centimetre in the first,
+  117 MB in all). While the camera moves only the strips that come into the squares are
+  drawn; after a jump, one square per frame from the widest, so what is missing is
+  blurred for a moment and never empty. A brush stroke draws its rectangle again. The
+  pixels of the terrain still read the layers, which are sharper.
+- **Who stands on it**: plants, rocks and trees rise and sink with the ground under their
+  foot (`ground_lift` in `facet.wesl`), in the shadows too.
+- **Ground Blend** (`FoliageType::ground_blend`, metres, up to 1.5; 0 = off): within that
+  height above the ground a plant takes the colour, the roughness and the normal of the
+  ground under it, along a ragged edge and more where it faces up. A boulder looks set in
+  the soil instead of put down on it.
+- **Physics does not see the relief**: characters and bodies stand on the samples, as the
+  collider does. Keep the displacement of what is walked on to 10–15 cm.
+- **Cost**: without a layer with displacement and without a plant with a ground blend there
+  is no virtual texture and nothing is drawn. `ground_virtual_texture` in the profiler is
+  what the strips cost.
+- **Settings** (`r.terrain.*`, group `sg.effects`): `r.terrain.displacement`,
+  `r.terrain.displacement_distance`, `r.terrain.virtual_texture_size`.
 
 ## Querying the terrain
 
