@@ -25,10 +25,13 @@ What they do, and why:
   thousands of places where a twig goes. Every leaf is simplified on its own
   (never merged with its neighbours); the needles of the pine stay needles, one
   tapered triangle each: a share of them, wider and a little longer, because a
-  model with all 1.7 million would not fit the template. The result is a `.gltf`
+  model with all 1.7 million would not fit the template. How much of a twig stays is
+  `twig_ratio`, and `leaf_min_tris` is what every leaf keeps whatever the ratio: under
+  about 16 triangles the outline of a leaf is a polygon when one stands beside it (a
+  maple leaf, with its points, wants 24). The result is a `.gltf`
   with a `.bin`, in which every twig is there once with the list of its places
   (`OXIDE_assembly`, `docs/asset-pipeline.md`): eleven trees in 25 MB, where three
-  of them written out took 112. Specimens of a species share their pictures
+  of them written out took 112: a finer leaf costs a few hundred kB. Specimens of a species share their pictures
   (`textures/`). Dead needles and twigs are darkened in the picture of the pine:
   they are lighter than the green ones, and turned a wood brown from afar.
 - **Ground cover and rocks** (`scatter.py`) come from the pack's glTF files; the
@@ -51,8 +54,9 @@ What they do, and why:
   every pixel is another leaf at another angle, and glossy ones mirror the sky
   as a grey sparkle all over a crown in the shade. Every twig also has its own
   tone, a little lighter or darker and towards yellow or blue-green.
-- Embedded pictures are PNG at 1024 px: the engine reads the pictures inside a
-  model with Bevy's glTF loader, which is built without JPEG.
+- **Pictures** stay at the size of the pack (4096 px), as JPEG files in `textures/`
+  beside the models, not inside them: the importer turns them into block-compressed
+  textures that stream, and models of the same plant share them.
 
 The pack has no flowers: `flowers.py` generates two small ones (`python flowers.py
 <output folder>`), a handful of stems with a head of petals, coloured by vertex.

@@ -67,13 +67,7 @@ def picture(glb, folder, file, size, key, leafy, cfg, kind):
             return im
         if kind == "normal": return F.tex(os.path.join(folder, file), size)
         im = F.tex(os.path.join(folder, file), size, zero_blue=True)
-        if leafy:
-            # Leaves are matt from where one usually looks at a tree: every pixel is
-            # another leaf at another angle, and a glossy one mirrors the sky as a
-            # grey sparkle all over a crown in the shade.
-            a = np.asarray(im).astype(np.float32) / 255; a[..., 1] = 0.7 + 0.3 * a[..., 1]
-            im = Image.fromarray((a * 255 + 0.5).astype(np.uint8))
-        return im
+        return F.matt(im) if leafy else im
     return glb.file(f"textures/{key}_{kind}.jpg", make)
 
 def convert(pack, out, cfg):
@@ -136,7 +130,7 @@ def convert(pack, out, cfg):
         o = points - np.array([axis_xy[0], axis_xy[1], crown_z - (top - crown_z) * 0.6]); return o / np.maximum(np.linalg.norm(o, axis=-1, keepdims=True), 1e-6) * cfg.get("crown_normals", 0.6)
     glb = F.Glb(out); stats = collections.Counter()
     def material(mat):
-        maps = t["materials"][mat]["maps"]; leafy = mat in leaf_mats; size = cfg.get("leaf_tex", 2048) if leafy else cfg.get("bark_tex", 2048)
+        maps = t["materials"][mat]["maps"]; leafy = mat in leaf_mats; size = cfg.get("leaf_tex", 4096) if leafy else cfg.get("bark_tex", 8192)
         key = cfg["textures"][mat]; normal = cfg.get("normal_override", {}).get(mat, maps.get("Normal")); orm = maps.get("Roughness") or maps.get("Metallic")
         pic = lambda file, kind: picture(glb, folder, file, size, key, leafy, cfg, kind) if file else None
         return glb.material(key, pic(maps["Color"], "albedo"), pic(normal, "normal"), pic(orm, "orm"), double_sided=leafy, occlusion=not leafy)
@@ -170,10 +164,10 @@ def convert(pack, out, cfg):
 
 PINE = dict(leaf_mats=[2], trunk_tris=50000, twig_ratio=0.05, bough_ratio=0.12, leaf_min_tris=10, needles=dict(max_tris=16, wood_ratio=0.014, keep=0.5),
             leaf_gain=1.0, leaf_tint=(0.92, 0.97, 1.0), dead_gain=0.8, crown_normals=0.5, variation=0.16, hue=0.16, textures={0: "pine_bark", 1: "pine_cut", 2: "pine_needles"})
-MAPLE = dict(leaf_mats=[1], trunk_tris=40000, twig_ratio=0.05, leaf_min_tris=10, leaf_gain=1.1, crown_normals=0.6, variation=0.14, hue=0.14, bark_tex=8192,
+MAPLE = dict(leaf_mats=[1], trunk_tris=40000, twig_ratio=0.12, leaf_min_tris=24, leaf_gain=1.1, crown_normals=0.6, variation=0.14, hue=0.14, bark_tex=8192,
              normal_override={0: "T_MapleBark_A3_Mold_Normal2_0e6885407695.jpg"}, textures={0: "maple_bark", 1: "maple_leaves"})
-ASH = dict(leaf_mats=[1], trunk_tris=40000, twig_ratio=0.09, leaf_min_tris=8, leaf_gain=1.1, crown_normals=0.6, variation=0.14, hue=0.14, bark_tex=4096, textures={0: "ash_bark", 1: "ash_leaves"})
-YOUNG = dict(leaf_mats=[1], trunk_tris=15000, twig_ratio=0.1, leaf_min_tris=6, leaf_gain=1.1, crown_normals=0.5, voxel=0.2, variation=0.14, hue=0.14, textures={0: "young_bark", 1: "young_leaves"})
+ASH = dict(leaf_mats=[1], trunk_tris=40000, twig_ratio=0.18, leaf_min_tris=16, leaf_gain=1.1, crown_normals=0.6, variation=0.14, hue=0.14, bark_tex=4096, textures={0: "ash_bark", 1: "ash_leaves"})
+YOUNG = dict(leaf_mats=[1], trunk_tris=15000, twig_ratio=0.45, leaf_min_tris=12, leaf_gain=1.1, crown_normals=0.5, voxel=0.2, variation=0.14, hue=0.14, textures={0: "young_bark", 1: "young_leaves"})
 def one(kind, name, xml, seed, **more): return name, dict(kind, name=name, xml="biome/" + xml, seed=seed, **more)
 CONFIGS = dict([
     one(PINE, "pine_a", "Pine_A/model/SM_Pine_A1_1.xml", 1),
@@ -181,8 +175,8 @@ CONFIGS = dict([
     one(PINE, "pine_c", "Pine_A/model/SM_Pine_A4_1.xml", 3, needles=dict(max_tris=16, wood_ratio=0.014, keep=0.35)),
     one(MAPLE, "maple_a", "Maple_A/model/SM_Maple_A1_5.xml", 4),
     one(MAPLE, "maple_b", "Maple_A/model/SM_Maple_A1_6.xml", 5),
-    one(MAPLE, "maple_young_a", "Maple_A/model/SM_Maple_A3_1.xml", 6, trunk_tris=12000, voxel=0.2),
-    one(MAPLE, "maple_young_b", "Maple_A/model/SM_Maple_A3_3.xml", 7, trunk_tris=8000, voxel=0.2),
+    one(MAPLE, "maple_young_a", "Maple_A/model/SM_Maple_A3_1.xml", 6, trunk_tris=20000, twig_ratio=0.3, voxel=0.2),
+    one(MAPLE, "maple_young_b", "Maple_A/model/SM_Maple_A3_3.xml", 7, trunk_tris=14000, twig_ratio=0.3, voxel=0.2),
     one(ASH, "ash", "Ash_Tree_A/model/SM_AshTree_A2_01.xml", 8),
     one(YOUNG, "young_tree_a", "Tree_A/model/SM_Tree_A_Young_A2_1.xml", 9),
     one(YOUNG, "young_tree_b", "Tree_A/model/SM_Tree_A_Young_A3_1.xml", 10),

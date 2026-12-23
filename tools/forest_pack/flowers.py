@@ -4,10 +4,14 @@ import sys, os, numpy as np
 import forest as F
 
 STEM = (0.07, 0.14, 0.03)
+# The outline of a petal: how far from the centre (share of the head's radius) and how
+# wide there (share of the room one petal has around the head).
+RAY = [(0.20, 0.55), (0.55, 0.95), (0.86, 0.80), (1.0, 0.30)]        # long, as those of a daisy
+ROUND = [(0.10, 0.25), (0.45, 0.85), (0.78, 1.10), (0.95, 0.80), (1.03, 0.30)]  # broad, as those of a violet
 KINDS = {
     # name: (petal colours with weights, centre colour, petals, head radius m, height m, flowers per clump, clump radius m)
-    "flowers_a": dict(petals=[((0.80, 0.80, 0.74), 3), ((0.74, 0.52, 0.03), 2)], centre=(0.70, 0.45, 0.02), count=(6, 9), radius=(0.014, 0.022), height=(0.26, 0.46), flowers=9, spread=0.30, seed=1),
-    "flowers_b": dict(petals=[((0.24, 0.13, 0.46), 3), ((0.55, 0.20, 0.33), 1), ((0.30, 0.25, 0.62), 1)], centre=(0.75, 0.6, 0.1), count=(5, 5), radius=(0.012, 0.018), height=(0.22, 0.40), flowers=8, spread=0.24, seed=2),
+    "flowers_a": dict(petals=[((0.80, 0.80, 0.74), 3), ((0.74, 0.52, 0.03), 2)], centre=(0.70, 0.45, 0.02), outline=RAY, count=(15, 21), radius=(0.015, 0.023), height=(0.26, 0.46), flowers=9, spread=0.30, seed=1),
+    "flowers_b": dict(petals=[((0.24, 0.13, 0.46), 3), ((0.55, 0.20, 0.33), 1), ((0.30, 0.25, 0.62), 1)], centre=(0.75, 0.6, 0.1), outline=ROUND, count=(5, 5), radius=(0.012, 0.018), height=(0.22, 0.40), flowers=8, spread=0.24, seed=2),
 }
 
 def build(cfg):
@@ -32,17 +36,26 @@ def build(cfg):
         # The head looks up and a little towards where the stem leans.
         up = lean + np.array([0, 0, 0.8]); up /= np.linalg.norm(up)
         a = np.cross(up, [1.0, 0, 0]); a /= np.linalg.norm(a); b = np.cross(up, a); turn = rng.uniform(0, 2 * np.pi)
+        ring = lambda t, d, lift: top + (a * np.cos(t) + b * np.sin(t)) * r * d + up * r * lift
         for k in range(n):
-            t0 = turn + 2 * np.pi * (k - 0.36) / n; t1 = turn + 2 * np.pi * (k + 0.36) / n; tm = turn + 2 * np.pi * k / n
-            droop = up * r * rng.uniform(0.05, 0.3)
-            p0 = top + (a * np.cos(t0) + b * np.sin(t0)) * r * 0.62 + droop * 0.5
-            p1 = top + (a * np.cos(t1) + b * np.sin(t1)) * r * 0.62 + droop * 0.5
-            tip = top + (a * np.cos(tm) + b * np.sin(tm)) * r + droop
-            tri(top, p0, p1, petal, 1.0); tri(p0, tip, p1, petal, 1.0)
-        c = top + up * r * 0.12
-        for k in range(5):
-            t0 = 2 * np.pi * k / 5; t1 = 2 * np.pi * (k + 1) / 5
-            tri(c, top + (a * np.cos(t0) + b * np.sin(t0)) * r * 0.3 + up * r * 0.06, top + (a * np.cos(t1) + b * np.sin(t1)) * r * 0.3 + up * r * 0.06, cfg["centre"], 1.0)
+            # No two petals alike: length, width, how much they hang at the tip, shade.
+            tm = turn + 2 * np.pi * (k + rng.uniform(-0.12, 0.12)) / n; long = rng.uniform(0.88, 1.06); wide = rng.uniform(0.85, 1.05)
+            droop = rng.uniform(0.0, 0.28); shade = petal * rng.uniform(0.88, 1.0); before = None
+            for d, w in cfg["outline"]:
+                half = np.pi / n * w * wide / max(d, 0.45); lift = 0.10 + 0.10 * d - droop * d * d
+                edge = (ring(tm - half, d * long, lift), ring(tm, d * long * 1.02, lift - 0.05), ring(tm + half, d * long, lift))
+                colour, ao = shade * (0.72 + 0.28 * min(d / 0.5, 1.0)), 0.7 + 0.3 * min(d / 0.5, 1.0)
+                if before is not None:
+                    for i in (0, 1):
+                        tri(before[i], edge[i], edge[i + 1], colour, ao); tri(before[i], edge[i + 1], before[i + 1], colour, ao)
+                before = edge
+        # The centre is a little dome.
+        rings = ((0.30, 0.08), (0.20, 0.17), (0.0, 0.21)); sides = 9
+        for (d0, l0), (d1, l1) in zip(rings, rings[1:]):
+            for k in range(sides):
+                t0, t1 = 2 * np.pi * k / sides, 2 * np.pi * (k + 1) / sides; colour = np.array(cfg["centre"]) * (0.8 if d0 > 0.25 else 1.0)
+                tri(ring(t0, d0, l0), ring(t1, d0, l0), ring(t1, d1, l1), colour, 1.0)
+                if d1 > 0: tri(ring(t0, d0, l0), ring(t1, d1, l1), ring(t0, d1, l1), colour, 1.0)
     co = np.array(co, np.float32); tr = np.array(tr)
     return co, np.array(col, np.float32), tr
 
