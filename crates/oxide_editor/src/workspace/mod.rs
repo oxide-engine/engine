@@ -185,6 +185,12 @@ impl Workspace {
         for entry in windows {
             let _ = entry.handle.update(cx, |_, window, _| window.activate_window());
         }
+        crate::readme::editor_shown(cx);
+    }
+
+    /// The editor windows are on screen (they wait for the splash).
+    pub fn is_revealed(&self) -> bool {
+        self.revealed
     }
 
     /// The windows open outside `update`: their first draw reads

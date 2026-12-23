@@ -6,8 +6,8 @@
 //! - glTF: pivot, size, axes, normals, collision, merging of point lights
 //!   and their budget.
 //! - Gaussian splat: up axis of the source and spherical harmonics kept.
-//! - Project (`.oxideprj` file): compression quality, maximum side of the
-//!   textures, light budget.
+//! - Project (`.oxideprj` file): the README when the project opens, compression
+//!   quality, maximum side of the textures, light budget.
 //!
 //! The asset settings go into the asset registry (`Content/.oxassets`); every change starts
 //! a reimport, and Reimport redoes the processed ones even if the cache is valid.
@@ -423,6 +423,21 @@ pub(crate) fn splat_settings(record: &AssetRecord) -> AnyElement {
         .into_any_element()
 }
 
+/// The project's own settings, whatever is selected.
+fn project_section(open: &OpenProject) -> AnyElement {
+    let show = open.project.config.project.show_readme_on_open == Some(true);
+    let choices = [("project-readme-show", tr("Show"), true), ("project-readme-hide", tr("Don't show"), false)]
+        .map(|(id, label, value)| ui::tool_button(id, label, show == value, move |_, _, cx| crate::readme::set_show_on_open(value, cx)));
+    let open_now = ui::icon_button("project-readme-open", "readme", Some(tr("Open")), false, |_, _, cx| crate::readme::open_or_explain(cx))
+        .tooltip(ui::tooltip(tr("Project README: what this project is about, from its README.md")));
+    div()
+        .flex()
+        .flex_col()
+        .child(section(tr("Project Settings")))
+        .child(row(tr("README on open"), div().flex().flex_wrap().items_center().gap_1().children(choices).child(open_now)))
+        .into_any_element()
+}
+
 fn project_settings(open: &OpenProject) -> AnyElement {
     let import = &open.project.config.import;
     let quality = import.quality.clone().unwrap_or_else(|| "basic".to_owned());
@@ -457,6 +472,7 @@ fn project_settings(open: &OpenProject) -> AnyElement {
     div()
         .flex()
         .flex_col()
+        .child(project_section(open))
         .child(section(tr("Project Import Settings")))
         .child(row(tr("BCn quality"), qualities))
         .child(row(tr("Max texture size"), sizes))

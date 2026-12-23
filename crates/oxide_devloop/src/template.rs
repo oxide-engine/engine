@@ -241,6 +241,11 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
         project.config.cvars = template.cvars;
         project.save()?;
     }
+    // The first thing the editor shows is what the template is about.
+    if project.root.join("README.md").is_file() {
+        project.config.project.show_readme_on_open = Some(true);
+        project.save()?;
+    }
     // Agents that open the new project find the skills of this engine.
     crate::skills::install_in_project(&new.engine_root, &project.root)?;
     Ok(project)
@@ -377,6 +382,8 @@ mod tests {
         assert!(project.content_dir().is_dir());
         let level = project.config.game.start_level.clone().unwrap();
         assert!(project.content_dir().join(&level).is_file(), "{level}");
+        let saved = oxide_project::Project::open(&dir.join("Space Game")).unwrap();
+        assert_eq!(saved.config.project.show_readme_on_open, Some(true), "the README is shown the first time");
         let ignore = std::fs::read_to_string(dir.join("Space Game/.gitignore")).unwrap();
         assert!(ignore.contains("/.oxide/"), "{ignore}");
         // Template metadata stays in the template.

@@ -7,11 +7,11 @@ structure of its track; the other levels show the rest of the Live module.
 
 | Level | What it shows |
 |---|---|
-| `levels/night_away.scn.ron` (start) | EDM: build-ups, drops and breaks of "Dance the Night Away II" drive strobes, embers, moving heads, lasers, fog flashes and the camera |
-| `levels/prologue.scn.ron` | EDM on "Electro Prologue" |
-| `levels/club.scn.ron`, `club_2.scn.ron` | A small club moved by bands, hits and the musical clock |
-| `levels/stage.scn.ron` | A virtual stage: moving spots, wash, LED bar, projector, LED wall, laser, DMX |
-| `levels/garden.scn.ron` | A Gaussian splat bouquet that breathes with the music |
+| [`levels/night_away.scn.ron`](Content/levels/night_away.scn.ron) (start) | EDM: build-ups, drops and breaks of "Dance the Night Away II" drive strobes, embers, moving heads, lasers, fog flashes and the camera |
+| [`levels/prologue.scn.ron`](Content/levels/prologue.scn.ron) | EDM on "Electro Prologue" |
+| [`levels/club.scn.ron`](Content/levels/club.scn.ron), `club_2.scn.ron` | A small club moved by bands, hits and the musical clock |
+| [`levels/stage.scn.ron`](Content/levels/stage.scn.ron) | A virtual stage: moving spots, wash, LED bar, projector, LED wall, laser, DMX |
+| [`levels/garden.scn.ron`](Content/levels/garden.scn.ron) | A Gaussian splat bouquet that breathes with the music |
 
 Press Play in the editor: each EDM level starts its own track. Window ›
 Live (Shift+5) shows the analysis, the clock and the patches; Window ›
@@ -19,10 +19,10 @@ Track Timeline shows the track with its beat grid and sections.
 
 ## The club
 
-- `src/main.rs` builds the stage as plain data (spheres, a spectrum of
+- [`src/main.rs`](src/main.rs) builds the stage as plain data (spheres, a spectrum of
   bars, a point light and a spot light, sparks, height fog) and starts the
   music on the game's music player.
-- `Content/live/club.ox` holds the Tarsia patches that move it: `Club`
+- [`Content/live/club.ox`](Content/live/club.ox) holds the Tarsia patches that move it: `Club`
   (`@persistent`) binds bands and hits of the music, the musical clock and
   a learnt knob to scale, emissive colour, light intensity and colour,
   particles and fog density; `Spectrum` drives the 32 bars; `Filter` closes
@@ -30,17 +30,17 @@ Track Timeline shows the track with its beat grid and sections.
   (`Bus("Music").low_pass.cutoff_hz`). Double-click it in the Content
   Browser to open it as a graph (Ctrl+Shift+G for the text): during Play the
   nodes show their values and the wires a small oscilloscope.
-- `Content/audio/main.oxmixer` is the mixer, with a low-pass on Music for
+- [`Content/audio/main.oxmixer`](Content/audio/main.oxmixer) is the mixer, with a low-pass on Music for
   the `Filter` patch.
-- `Content/audio/live_demo_track.wav` is a synthesised test track (120 BPM,
+- [`Content/audio/live_demo_track.wav`](Content/audio/live_demo_track.wav) is a synthesised test track (120 BPM,
   eight bars that loop), free to redistribute, made by an example of the
   engine: `cargo run -p oxide_audio --example gen_live_track`.
-- `Content/audio/dance_the_night_away_ii.ogg` and
-  `Content/audio/electro_prologue.ogg` are the music of the EDM levels
+- [`Content/audio/dance_the_night_away_ii.ogg`](Content/audio/dance_the_night_away_ii.ogg) and
+  [`Content/audio/electro_prologue.ogg`](Content/audio/electro_prologue.ogg) are the music of the EDM levels
   (CC BY 4.0, see below).
 
-The club is saved as `Content/levels/club.scn.ron` (what `src/main.rs`
-spawns); `Content/levels/club_2.scn.ron` is a variant for
+The club is saved as [`Content/levels/club.scn.ron`](Content/levels/club.scn.ron) (what `src/main.rs`
+spawns); [`Content/levels/club_2.scn.ron`](Content/levels/club_2.scn.ron) is a variant for
 trying a runtime level change: during Play,
 `oxide editor level.open path=levels/club_2.scn.ron at=next_bar` swaps the
 level on the next bar while the music, the clock and the `@persistent`
@@ -110,11 +110,11 @@ oxide editor live.patch.set patch=Club enabled=false
 
 ## The stage
 
-`Content/levels/stage.scn.ron` is a virtual stage (`docs/live.md`, "Phase 3
+[`Content/levels/stage.scn.ron`](Content/levels/stage.scn.ron) is a virtual stage (`docs/live.md`, "Phase 3
 decisions"): two moving spots, a wash and an LED bar on a truss, a video
 projector throwing the test card on the back wall, an LED wall showing what
 the audience camera sees, and a laser above the stage with a forbidden zone
-over the audience. `Content/live/stage.ox` moves it with the music: the spots
+over the audience. [`Content/live/stage.ox`](Content/live/stage.ox) moves it with the music: the spots
 sweep and change colour, the wash breathes with the mids, the projector and
 the wall flash on the kicks, the laser changes shape every four bars.
 
@@ -127,7 +127,7 @@ oxide editor live.laser.arm armed=true
 ```
 
 F12 (or the red button in the Live panel, or `oxide editor live.laser.stop`)
-blanks every laser at once. `Content/live/lasers/cube.ild` is an ILDA file
+blanks every laser at once. [`Content/live/lasers/cube.ild`](Content/live/lasers/cube.ild) is an ILDA file
 (a turning cube, 36 frames) to try the ILDA source of a laser.
 
 DMX: the fixtures listen for Art-Net on port 6454 and sACN on 5568 on this
@@ -151,7 +151,7 @@ The Live panel shows the DMX ports and a monitor of every universe.
 
 ## Outputs and show mode
 
-`Content/live/outputs.ron` holds two outputs (`docs/live.md`, "Phase 4
+[`Content/live/outputs.ron`](Content/live/outputs.ron) holds two outputs (`docs/live.md`, "Phase 4
 decisions"), Left and Right: two borderless 640 × 360 windows side by side
 on the primary monitor, each showing one half of a wide picture of the main
 camera, with a 10 % overlap softened by an edge blend, as two projectors
@@ -176,11 +176,11 @@ oxide editor show.stop
 ## The EDM levels: effects on the structure of the track
 
 Two levels follow the structure of a real track, not only its beats:
-`Content/levels/night_away.scn.ron` plays "Dance the Night Away II" and
-`Content/levels/prologue.scn.ron` plays "Electro Prologue" (both 128 BPM).
+[`Content/levels/night_away.scn.ron`](Content/levels/night_away.scn.ron) plays "Dance the Night Away II" and
+[`Content/levels/prologue.scn.ron`](Content/levels/prologue.scn.ron) plays "Electro Prologue" (both 128 BPM).
 The import analyses every track offline (`oxide_beat`: tempo, beat grid,
 downbeats, energy, sections) into `<track>.oxbeat` next to it, and the
-patches `NightAway` and `Prologue` in `Content/live/edm.ox` read it as
+patches `NightAway` and `Prologue` in [`Content/live/edm.ox`](Content/live/edm.ox) read it as
 `track.*` (`docs/live.md`, "Track analysis"):
 
 - **build-up**: the strobe bar flashes 1, 2, 4 then 8 times a beat, embers
@@ -217,11 +217,11 @@ Prologue" by tcarisland, both CC BY 4.0: sources and changes in
 
 ## The garden: Gaussian splats
 
-`Content/levels/garden.scn.ron` holds a Gaussian splat capture of a bouquet,
-`Content/splats/flowers.spz` (100 000 Gaussians, "3D gaussian model of a
+[`Content/levels/garden.scn.ron`](Content/levels/garden.scn.ron) holds a Gaussian splat capture of a bouquet,
+[`Content/splats/flowers.spz`](Content/splats/flowers.spz) (100 000 Gaussians, "3D gaussian model of a
 bouquet of flowers" by Jean-Eudes Marvie, CC BY 4.0: source and changes in
-`Content/splats/flowers.LICENSE.md`). The `Garden` patch in
-`Content/live/garden.ox` moves it with the music: the Gaussians swell on the
+[`Content/splats/flowers.LICENSE.md`](Content/splats/flowers.LICENSE.md)). The `Garden` patch in
+[`Content/live/garden.ox`](Content/live/garden.ox) moves it with the music: the Gaussians swell on the
 kick, the cloud bursts open a little on every hit, shimmers with the hats,
 glows with the mids and turns once every 32 beats (`docs/splatting.md`).
 

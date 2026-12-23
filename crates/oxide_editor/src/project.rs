@@ -476,6 +476,26 @@ impl ProjectState {
         Ok(())
     }
 
+    /// The README shows when the project opens (`[project] show_readme_on_open`).
+    pub fn show_readme_on_open(&self) -> bool {
+        self.current.as_ref().is_some_and(|open| open.project.config.project.show_readme_on_open == Some(true))
+    }
+
+    /// Changes it and writes it to the project file.
+    pub fn set_show_readme_on_open(&mut self, show: bool, cx: &mut Context<Self>) -> Result<()> {
+        let open = self.current.as_mut().context("no project is open")?;
+        let before = open.project.config.project.show_readme_on_open.replace(show);
+        if before == Some(show) {
+            return Ok(());
+        }
+        if let Err(error) = open.project.save() {
+            open.project.config.project.show_readme_on_open = before;
+            return Err(error);
+        }
+        cx.notify();
+        Ok(())
+    }
+
     /// The start level was renamed (`Some`) or deleted (`None`).
     pub fn start_level_moved(&mut self, from: &str, to: Option<String>, cx: &mut Context<Self>) {
         if self.start_level() == Some(from)

@@ -88,6 +88,20 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             }
             Ok(Step::Done(json!({ "start_level": ProjectState::global(cx).read(cx).start_level() })))
         })(),
+        methods::PROJECT_README => crate::readme::to_json(cx).map(Step::Done),
+        methods::PROJECT_README_OPEN => (|| {
+            match optional_bool(params, "open")? {
+                Some(Some(false)) => crate::readme::close(cx),
+                _ => crate::readme::open(cx)?,
+            }
+            Ok(Step::Done(Value::Null))
+        })(),
+        methods::PROJECT_SET => (|| {
+            let show = params.get("show_readme_on_open").context("nothing to set: show_readme_on_open")?;
+            let show = show.as_bool().context("show_readme_on_open must be true or false")?;
+            ProjectState::global(cx).update(cx, |state, cx| state.set_show_readme_on_open(show, cx))?;
+            Ok(Step::Done(project_status(cx)))
+        })(),
         methods::PROJECT_UPDATE => crate::session::Session::global(cx)
             .update(cx, |session, cx| session.update_project(cx))
             .map(|()| Step::Done(project_status(cx))),
@@ -560,6 +574,7 @@ pub fn project_status(cx: &App) -> Value {
         "game_dir_error": open.game_dir.as_ref().err(),
         "assets": open.db.assets.len(),
         "start_level": open.project.config.game.start_level,
+        "show_readme_on_open": s.show_readme_on_open(),
         "imported": open.imported,
         "busy": s.busy.as_ref().map(|(reason, started)| json!({ "reason": reason, "seconds": started.elapsed().as_secs_f64() })),
         "last_import": last,
@@ -828,7 +843,8 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     })
 }
 
-/// The capture: an editor window, the Project Browser, the Import dialog, the Editor Preferences or the splash.
+/// The capture: an editor window, the Project Browser, the Import dialog, the Editor Preferences,
+/// the Project README or the splash.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
@@ -837,6 +853,8 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
         crate::splash::hwnd(cx).context("the splash screen is not showing (it shows while a project opens)")?
     } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
         crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("readme") {
+        crate::readme::hwnd(cx).context("the Project README is not open: project.readme.open")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle
