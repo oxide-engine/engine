@@ -77,6 +77,8 @@ pub mod sky;
 #[cfg(feature = "bevy")]
 mod sun_shadows;
 #[cfg(feature = "bevy")]
+mod environment_pace;
+#[cfg(feature = "bevy")]
 pub mod weather;
 /// The weather for the shaders, shared by its passes and the material graph.
 #[path = "weather/shader.rs"]
@@ -134,7 +136,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
-                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin),
+                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::environment_pace::EnvironmentPacePlugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

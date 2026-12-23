@@ -19,6 +19,7 @@
 //! hold it at its height: see [`raise_cascades`].
 
 use bevy::camera::visibility::RenderLayers;
+use bevy::light::cascade::Cascade;
 use bevy::light::{Cascades, SimulationLightSystems, SunDisk};
 use bevy::pbr::{ExtractedClusterConfig, ExtractedDirectionalLight, MAX_CASCADES_PER_LIGHT, prepare_lights};
 use bevy::prelude::*;
@@ -70,14 +71,17 @@ fn give_the_sun_its_size(soft: Res<SoftSun>, mut lights: Query<&mut ExtractedDir
 /// (`hold_far_cascades`) have built them.
 pub(crate) fn raise_cascades(mut lights: Query<&mut Cascades>) {
     for mut cascades in &mut lights {
-        for cascade in cascades.cascades.values_mut().flatten() {
-            // Depth is 0 at the far end and 1 at the beginning.
-            let length = 1.0 / cascade.clip_from_world.row(2).truncate().length();
-            let shrink = Mat4::from_scale(Vec3::new(1.0, 1.0, length / (length + HEADROOM)));
-            cascade.clip_from_cascade = shrink * cascade.clip_from_cascade;
-            cascade.clip_from_world = shrink * cascade.clip_from_world;
-        }
+        cascades.cascades.values_mut().flatten().for_each(raise);
     }
+}
+
+/// Moves the beginning of a cascade up.
+pub(crate) fn raise(cascade: &mut Cascade) {
+    // Depth is 0 at the far end and 1 at the beginning.
+    let length = 1.0 / cascade.clip_from_world.row(2).truncate().length();
+    let shrink = Mat4::from_scale(Vec3::new(1.0, 1.0, length / (length + HEADROOM)));
+    cascade.clip_from_cascade = shrink * cascade.clip_from_cascade;
+    cascade.clip_from_world = shrink * cascade.clip_from_world;
 }
 
 /// Switches off, for this frame, the shadows that Bevy has not prepared for every
@@ -122,7 +126,6 @@ mod tests {
     use bevy::camera::{CameraOutputMode, CameraProjection, OrthographicProjection};
     use bevy::camera::primitives::Frustum;
     use bevy::light::CascadeShadowConfig;
-    use bevy::light::cascade::Cascade;
     use bevy::light::cluster::Clusters;
     use bevy::render::camera::SortedCamera;
 

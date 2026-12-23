@@ -62,7 +62,7 @@ Notes:
 With `sky.mode = Atmosphere`:
 - the renderer creates an internal "Atmosphere" entity (the planet, center at −6360 km on Z, ground at z = 0), hidden from the editor and not saved;
 - the sun is the most intense `DirectionalLight` in the scene: it receives the disk (`SunDisk`) and, with volumetric fog, the `VolumetricLight`; if the light changes, the disk moves to the new one;
-- `environment_lighting` generates ambient light and reflections from the atmosphere.
+- `environment_lighting` generates ambient light and reflections from the atmosphere. The filtered maps of the sky (and of the reflection probes) are done again every four frames, one map at a time, and at once when they are new (`environment_pace.rs`): Bevy alone does all of them at every frame.
 
 The sky is physical: with the sun in realistic lux (100,000 lux) it needs an outdoor exposure (`ev100` ≈ 14–15) or the automatic one. For now only Earth's atmosphere: Bevy's Martian one needs a dust phase texture.
 

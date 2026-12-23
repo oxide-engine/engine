@@ -44,7 +44,7 @@ use super::asset::{FacetAsset, FacetMesh3d};
 use super::core::cut::LodView;
 use super::core::format::{GpuSlot, MeshData};
 use super::core::residency;
-use super::far_shadows::{FarCascades, FarShadowMap, FarShadowMaps};
+use super::far_shadows::{self, FarCascades, FarShadowMaps};
 use super::core::format::PAGE_BYTES;
 use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
@@ -657,6 +657,9 @@ struct ExtractedInstance {
     /// Transform of the previous frame, for the motion vectors (same as
     /// the current one at the first frame of the instance).
     previous_world_from_local: Affine3A,
+    /// It moves, or did a moment ago: the shadow maps that stay do not hold it
+    /// (`far_shadows.rs`).
+    moving: bool,
     material: super::material::InstanceMaterial,
     /// Views draw only the instances with a layer in common (like Bevy).
     layers: RenderLayers,
@@ -679,26 +682,32 @@ pub(crate) fn extract_instances(
     >,
     debug: Extract<Option<Res<FacetDebugView>>>,
     mut instances: ResMut<ExtractedInstances>,
-    mut previous: Local<HashMap<Entity, Affine3A>>,
+    mut previous: Local<HashMap<Entity, (Affine3A, u32)>>,
     mut commands: Commands,
 ) {
     instances.0.clear();
     let mut current = HashMap::with_capacity(previous.len());
     for (entity, mesh, transform, visibility, material, graph_material, layers) in &query {
         let world_from_local = transform.affine();
-        current.insert(entity, world_from_local);
+        // Where it was, and for how many frames it has been still.
+        let (before, still) = previous.get(&entity).copied().unwrap_or((world_from_local, far_shadows::MEMORY));
+        let still = if before == world_from_local { still.saturating_add(1) } else { 0 };
+        current.insert(entity, (world_from_local, still));
         if visibility.get() {
             instances.0.push(ExtractedInstance {
                 entity,
                 asset: mesh.asset.id(),
                 mesh: mesh.mesh,
                 world_from_local,
-                previous_world_from_local: previous.get(&entity).copied().unwrap_or(world_from_local),
+                previous_world_from_local: before,
+                moving: still < far_shadows::MEMORY,
                 material: super::material::instance_material(material, graph_material),
                 layers: layers.cloned().unwrap_or_default(),
             });
         }
     }
+    // In every view the moving ones come last, as a range of their own.
+    instances.0.sort_by_key(|instance| instance.moving);
     *previous = current;
     commands.insert_resource(debug.as_deref().copied().unwrap_or_default());
 }
@@ -1035,6 +1044,8 @@ pub(crate) struct FacetViewResources {
     uses_bulk: bool,
     /// `(first, count)` of this view's dynamic `FacetMesh3d` instances.
     dynamic_range: (u32, u32),
+    /// How many of them move: the last ones.
+    moving: u32,
     visbuffer: CachedTexture,
     overdraw: CachedTexture,
     dummy: CachedTexture,
@@ -1155,7 +1166,7 @@ pub(crate) fn prepare_views(
         if mesh as usize >= gpu.meshes.len() {
             continue;
         }
-        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity));
+        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity, instance.moving));
         previous_world.push(Mat4::from(instance.previous_world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
@@ -1174,8 +1185,10 @@ pub(crate) fn prepare_views(
         let mut view_resolved = Vec::new();
         let mut view_previous = Vec::new();
         let mut view_entities = Vec::new();
-        for &(index, mesh, world_from_local, layers, main_entity) in &resolved {
+        let mut moving = 0;
+        for &(index, mesh, world_from_local, layers, main_entity, moves) in &resolved {
             if layers.intersects(&view_layers) {
+                moving += moves as u32;
                 view_resolved.push((base + view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
                 view_previous.push(previous_world[index as usize]);
@@ -1321,6 +1334,7 @@ pub(crate) fn prepare_views(
             blocks,
             uses_bulk,
             dynamic_range,
+            moving,
             visbuffer,
             overdraw,
             dummy,
@@ -1599,6 +1613,27 @@ impl InstanceBlocks {
         });
         Self { buffer, count, instances: ranges.iter().map(|(_, count)| count).sum() }
     }
+}
+
+/// The part of these instances that belongs to one piece of `of`. An instance is always
+/// of the same piece, whatever else comes and goes between two frames.
+fn piece_of(ranges: &[(u32, u32)], piece: u32, of: u32) -> Vec<(u32, u32)> {
+    if of <= 1 {
+        return ranges.to_vec();
+    }
+    let mut part = Vec::new();
+    for &(first, count) in ranges {
+        let (mut at, end) = (first, first + count);
+        while at < end {
+            let block = at / BLOCK_INSTANCES;
+            let next = ((block + 1) * BLOCK_INSTANCES).min(end);
+            if block % of == piece {
+                part.push((at, next - at));
+            }
+            at = next;
+        }
+    }
+    part
 }
 
 fn instance_blocks(ranges: &[(u32, u32)]) -> Vec<[u32; 2]> {
@@ -2015,6 +2050,19 @@ mod tests {
         assert_eq!(size_of::<super::GpuInstance>(), 144);
         assert_eq!(size_of::<super::GpuOcclusion>(), 128);
         assert!(super::ARGS_WORDS as u32 > super::ARGS_TRIANGLES);
+    }
+
+    #[test]
+    fn every_instance_is_in_one_piece() {
+        let ranges = [(3, 200), (300, 1), (640, 64), (1000, 700)];
+        let of = |piece| super::piece_of(&ranges, piece, 4).into_iter().flat_map(|(first, count)| first..first + count).collect::<Vec<_>>();
+        let mut all: Vec<u32> = (0..4).flat_map(of).collect();
+        all.sort_unstable();
+        assert_eq!(all, ranges.iter().flat_map(|&(first, count)| first..first + count).collect::<Vec<_>>());
+        // Whatever goes away, the others stay where they were.
+        let fewer = super::piece_of(&ranges[2..], 1, 4).into_iter().flat_map(|(first, count)| first..first + count);
+        assert!(fewer.into_iter().all(|instance| of(1).contains(&instance)));
+        assert_eq!(super::piece_of(&ranges, 0, 1), ranges);
     }
 
     #[test]
@@ -2622,10 +2670,71 @@ pub(crate) struct FacetShadowBindGroups {
     /// Per light view: culling with its own LOD, counter slot (`u32::MAX`: not recorded),
     /// and the instances to examine for that light view.
     cull: HashMap<Entity, (BindGroup, u32, InstanceBlocks)>,
+    /// Per far cascade: what is to be drawn of it in this frame, into its own map.
+    far: HashMap<Entity, FarPiece>,
     raster: BindGroup,
+    /// With the views of the far cascades.
+    far_raster: Option<BindGroup>,
     bins: BindGroup,
     /// Software depth into the shadow map.
     resolve: BindGroup,
+}
+
+struct FarPiece {
+    cull: BindGroup,
+    blocks: InstanceBlocks,
+    /// Its view among those of the far cascades.
+    view: u32,
+    /// Which piece, of how many.
+    piece: (u32, u32),
+    /// Of the counters.
+    slot: u32,
+}
+
+/// The light view a far cascade is drawn with: the one shown in this frame, or the one
+/// of the map being made.
+fn far_light_view(next: Option<&bevy::light::cascade::Cascade>, shown: &ExtractedView) -> ExtractedView {
+    let (clip_from_view, world_from_view, clip_from_world) = match next {
+        Some(cascade) => (cascade.clip_from_cascade, cascade.world_from_cascade.into(), Some(cascade.clip_from_world)),
+        None => (shown.clip_from_view, shown.world_from_view, shown.clip_from_world),
+    };
+    ExtractedView {
+        retained_view_entity: shown.retained_view_entity,
+        clip_from_view,
+        world_from_view,
+        clip_from_world,
+        target_format: shown.target_format,
+        viewport: shown.viewport,
+        color_grading: shown.color_grading.clone(),
+        invert_culling: shown.invert_culling,
+    }
+}
+
+/// The uniform of a light view, as Bevy makes it.
+fn light_view_uniform(view: &ExtractedView, camera: Vec3) -> ViewUniform {
+    let world_from_view = view.world_from_view.to_matrix();
+    let view_from_world = world_from_view.inverse();
+    let clip_from_world = view.clip_from_world.unwrap_or_else(|| view.clip_from_view * view_from_world);
+    let view_from_clip = view.clip_from_view.inverse();
+    let viewport = view.viewport.as_vec4();
+    ViewUniform {
+        clip_from_world,
+        unjittered_clip_from_world: clip_from_world,
+        world_from_clip: world_from_view * view_from_clip,
+        world_from_view,
+        view_from_world,
+        clip_from_view: view.clip_from_view,
+        view_from_clip,
+        world_position: view.world_from_view.translation(),
+        exposure: bevy::camera::Exposure::default().exposure(),
+        viewport,
+        main_pass_viewport: viewport,
+        frustum: bevy::shape::ViewFrustum::from_clip_from_world(&clip_from_world).half_spaces.map(|space| space.normal_d()),
+        lod_view_world_position: camera,
+        color_grading: view.color_grading.clone().into(),
+        mip_bias: 0.0,
+        frame_count: 0,
+    }
 }
 
 /// The light views of a camera, with their views.
@@ -2652,7 +2761,8 @@ pub(crate) fn prepare_shadow_bind_groups(
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     (view_uniforms, ground): (Res<ViewUniforms>, Option<Res<GroundBindings>>),
-    device: Res<RenderDevice>,
+    (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
+    mut far_views: Local<DynamicUniformBuffer<ViewUniform>>,
     mut created: Local<bool>,
 ) {
     let Some(mut shadow) = shadow else {
@@ -2696,7 +2806,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     let Some((_, depth)) = shadow.depth.as_ref() else { return };
     let b = &shadow.buffers;
     let layout = |l: &BindGroupLayoutDescriptor| pipeline_cache.get_bind_group_layout(l);
-    let cull_group = |res: &FacetViewResources, camera: [f32; 4], light_view: &ExtractedView, blocks: &InstanceBlocks| {
+    let cull_group = |res: &FacetViewResources, camera: [f32; 4], light_view: &ExtractedView, blocks: &InstanceBlocks, view_binding: &BindingResource| {
         let occlusion = device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("facet_shadow_occlusion"),
             contents: bytemuck::bytes_of(&GpuOcclusion {
@@ -2741,20 +2851,29 @@ pub(crate) fn prepare_shadow_bind_groups(
             )),
         )
     };
-    let shadow_blocks = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
+    let shadow_ranges = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
         let light_clip = light_view.clip_from_view * light_view.world_from_view.to_matrix().inverse();
         let mut ranges = if res.uses_bulk {
             bulk.visible_ranges(light_clip, 4, camera_pos, true)
         } else {
             Vec::new()
         };
-        if res.dynamic_range.1 > 0 {
-            ranges.push(res.dynamic_range);
+        let still = res.dynamic_range.1 - res.moving;
+        if still > 0 {
+            ranges.push((res.dynamic_range.0, still));
+        }
+        ranges
+    };
+    let moving = |res: &FacetViewResources| (res.dynamic_range.0 + res.dynamic_range.1 - res.moving, res.moving);
+    let shadow_blocks = |res: &FacetViewResources, camera_pos: Vec3, light_view: &ExtractedView| {
+        let mut ranges = shadow_ranges(res, camera_pos, light_view);
+        if res.moving > 0 {
+            ranges.push(moving(res));
         }
         InstanceBlocks::new(&device, &ranges)
     };
-    let groups = |res: &FacetViewResources, cull: HashMap<Entity, (BindGroup, u32, InstanceBlocks)>| {
-        let raster = device.create_bind_group(
+    let raster_group = |res: &FacetViewResources, view_binding: &BindingResource| {
+        device.create_bind_group(
             "facet_shadow_raster",
             &layout(&pipelines.raster_layout),
             &BindGroupEntries::with_indices((
@@ -2774,7 +2893,14 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (51, &ground.sampler),
                 (52, &ground.relief),
             )),
-        );
+        )
+    };
+    let groups = |res: &FacetViewResources,
+                  cull: HashMap<Entity, (BindGroup, u32, InstanceBlocks)>,
+                  far: HashMap<Entity, FarPiece>,
+                  far_views: Option<&BindingResource>| {
+        let raster = raster_group(res, &view_binding);
+        let far_raster = far_views.filter(|_| !far.is_empty()).map(|views| raster_group(res, views));
         let bins = device.create_bind_group(
             "facet_shadow_bins",
             &layout(&pipelines.bins_layout),
@@ -2792,34 +2918,64 @@ pub(crate) fn prepare_shadow_bind_groups(
             &layout(&pipelines.shadow_resolve_layout),
             &BindGroupEntries::with_indices(((35, depth),)),
         );
-        FacetShadowBindGroups { cull, raster, bins, resolve }
+        FacetShadowBindGroups { cull, far, raster, far_raster, bins, resolve }
     };
     far_maps.begin();
     let far_layout = layout(&pipelines.far_shadow_layout);
+    // What there is to draw of the far cascades, with the view of each: it is not the one
+    // of the shadow map while the next map is being made.
+    far_views.clear();
+    let mut far_pieces = HashMap::new();
+    for (_, view, _, lights_of) in &cameras {
+        let camera_pos = view.world_from_view.translation();
+        for (light, light_view) in shadow_light_views(&lights, *lights_of) {
+            let size = light_view.viewport.zw();
+            let Some(piece) = far_maps.prepare(light_view.retained_view_entity, size, &far_cascades, &device, &far_layout) else { continue };
+            let piece = piece.map(|(piece, of)| {
+                let work = far_cascades.work(&light_view.retained_view_entity).flatten().filter(|_| of > 1);
+                let far_view = far_light_view(work.map(|work| &work.cascade), light_view);
+                let offset = far_views.push(&light_view_uniform(&far_view, camera_pos));
+                (far_view, work.map_or(camera_pos, |work| work.eye), offset, (piece, of))
+            });
+            far_pieces.insert(light, piece);
+        }
+    }
+    far_views.write_buffer(&device, &queue);
+    let far_binding = far_views.binding();
     // Counter slots: the cascades of the first camera, then the shared views.
     let mut next_slot = 0u32;
     for (index, (entity, view, res, lights_of)) in cameras.iter().enumerate() {
         let camera = lod_camera(view, pixel_error.0);
         let camera_pos = view.world_from_view.translation();
-        let mut cull = HashMap::new();
+        let (mut cull, mut far) = (HashMap::new(), HashMap::new());
         for (light, light_view) in shadow_light_views(&lights, *lights_of) {
             let slot = if index == 0 { next_slot } else { u32::MAX };
             next_slot += (index == 0) as u32;
-            let size = light_view.viewport.zw();
-            let far = far_maps.prepare(light_view.retained_view_entity, size, &far_cascades, &device, &far_layout);
-            if far.is_some_and(|map| !map.redraw) {
-                continue;
-            }
-            let blocks = shadow_blocks(res, camera_pos, light_view);
-            cull.insert(light, (cull_group(res, camera, light_view, &blocks), slot, blocks));
+            let blocks = match far_pieces.remove(&light) {
+                Some(piece) => {
+                    if let (Some((far_view, eye, offset, piece)), Some(binding)) = (piece, far_binding.as_ref()) {
+                        let ranges = piece_of(&shadow_ranges(res, eye, &far_view), piece.0, piece.1);
+                        let blocks = InstanceBlocks::new(&device, &ranges);
+                        let cull = cull_group(res, camera, &far_view, &blocks, binding);
+                        far.insert(light, FarPiece { cull, blocks, view: offset, piece, slot });
+                    }
+                    if res.moving == 0 {
+                        continue;
+                    }
+                    // What moves is drawn at every frame, on top of the map that stays.
+                    InstanceBlocks::new(&device, &[moving(res)])
+                }
+                None => shadow_blocks(res, camera_pos, light_view),
+            };
+            cull.insert(light, (cull_group(res, camera, light_view, &blocks, &view_binding), slot, blocks));
         }
         // The first camera keeps its groups with shared lights alone: its
         // shadow pass copies the counters of all the light views.
         let any = lights_of.is_some_and(|lights| !lights.lights.is_empty());
-        if !any && cull.is_empty() && (index > 0 || shared.is_empty()) {
+        if !any && cull.is_empty() && far.is_empty() && (index > 0 || shared.is_empty()) {
             commands.entity(*entity).remove::<FacetShadowBindGroups>();
         } else {
-            commands.entity(*entity).insert(groups(res, cull));
+            commands.entity(*entity).insert(groups(res, cull, far, far_binding.as_ref()));
         }
     }
     far_maps.finish();
@@ -2828,9 +2984,9 @@ pub(crate) fn prepare_shadow_bind_groups(
     let camera_pos = view.world_from_view.translation();
     for (light, light_view) in shared {
         let blocks = shadow_blocks(res, camera_pos, light_view);
-        let cull = HashMap::from([(light, (cull_group(res, camera, light_view, &blocks), next_slot, blocks))]);
+        let cull = HashMap::from([(light, (cull_group(res, camera, light_view, &blocks, &view_binding), next_slot, blocks))]);
         next_slot += 1;
-        commands.entity(light).insert(groups(res, cull));
+        commands.entity(light).insert(groups(res, cull, HashMap::new(), None));
     }
 }
 
@@ -2903,11 +3059,33 @@ struct ShadowContext<'a> {
     options: &'a ShadowOptions,
 }
 
+/// A list of instances to draw into a depth.
+struct ShadowPart<'a> {
+    cull: &'a BindGroup,
+    raster: &'a BindGroup,
+    blocks: &'a InstanceBlocks,
+    /// The instances of the whole, when this is a piece of it.
+    casters: u32,
+    /// Offset of the light view in its uniforms.
+    view: u32,
+    orthographic: bool,
+    target: ShadowTarget<'a>,
+    /// Of the counters (`u32::MAX`: not recorded).
+    slot: u32,
+}
+
+#[derive(Clone, Copy)]
+enum ShadowTarget<'a> {
+    Map(&'a bevy::pbr::ShadowView),
+    /// The depth of a far cascade, that stays.
+    Far { depth: &'a TextureView, clear: bool },
+}
+
 impl ShadowContext<'_> {
     /// Culling and raster of each light view, one after another (they share
     /// the buffers). With `record`, each view's arguments go to its counter slot.
-    /// The far cascades (`far_maps`) are drawn into their own depth when it is their
-    /// turn, and copied into the shadow map at every frame.
+    /// The far cascades (`far_maps`) are drawn into their own depth, a piece at a time,
+    /// and copied into the shadow map at every frame, with what moves on top.
     fn draw(
         &self,
         ctx: &mut RenderContext,
@@ -2940,31 +3118,26 @@ impl ShadowContext<'_> {
         let diagnostics = ctx.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
         let span = diagnostics.time_span(ctx.command_encoder(), span_name);
-        let mut drawn = Vec::new();
-        for &(light, shadow_view, light_view, offset) in light_views {
-            let far = far_maps.as_deref().and_then(|maps| maps.get(&light_view.retained_view_entity));
-            if let Some(far) = far.filter(|far| !far.redraw) {
-                copy_far_shadow(ctx, far_copy, far, shadow_view);
-                continue;
-            }
-            let Some((g, slot, blocks)) = groups.cull.get(&light) else { continue };
-            let resolve = resolve.filter(|_| self.options.raster != SHADOW_RASTER_BY_CONTENT || blocks.instances > MANY_CASTERS);
+        // One list of instances, into the depth that `target` gives (for the first pass, and
+        // for those after it).
+        let draw = |ctx: &mut RenderContext, part: &ShadowPart| {
+            let (g, offset) = (part.cull, part.view);
+            let target = |first: bool| match part.target {
+                ShadowTarget::Map(shadow_view) => shadow_view.depth_attachment.get_attachment(StoreOp::Store),
+                ShadowTarget::Far { depth, clear } => RenderPassDepthStencilAttachment {
+                    view: depth,
+                    depth_ops: Some(Operations { load: if first && clear { LoadOp::Clear(0.0) } else { LoadOp::Load }, store: StoreOp::Store }),
+                    stencil_ops: None,
+                },
+            };
+            let resolve = resolve.filter(|_| self.options.raster != SHADOW_RASTER_BY_CONTENT || part.casters > MANY_CASTERS);
             let raster_choice = match (resolve.is_some(), self.options.raster) {
                 (false, _) => 2,
                 (true, SHADOW_RASTER_BY_CONTENT) => 0,
                 (true, chosen) => chosen,
             };
-            // Where it goes: the shadow map, or the depth that stays.
-            let target = |first: bool| match far {
-                Some(far) => RenderPassDepthStencilAttachment {
-                    view: &far.depth,
-                    depth_ops: Some(Operations { load: if first { LoadOp::Clear(0.0) } else { LoadOp::Load }, store: StoreOp::Store }),
-                    stencil_ops: None,
-                },
-                None => shadow_view.depth_attachment.get_attachment(StoreOp::Store),
-            };
             ctx.command_encoder().copy_buffer_to_buffer(&shadow.initial_args, 0, &b.args[0], 0, Some(ARGS_BYTES));
-            cull_all_instances(ctx, g, offset, p.cull_instances, blocks);
+            cull_all_instances(ctx, g, offset, p.cull_instances, part.blocks);
             for level in 0..levels {
                 sync(ctx);
                 cull_dispatch(ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
@@ -2978,8 +3151,8 @@ impl ShadowContext<'_> {
                 pass.dispatch_workgroups(1, 1, 1);
             });
             sync(ctx);
-            if record && (*slot as u64) < MAX_SHADOW_STATS {
-                let at = *slot as u64 * ARGS_BYTES;
+            if record && (part.slot as u64) < MAX_SHADOW_STATS {
+                let at = part.slot as u64 * ARGS_BYTES;
                 ctx.command_encoder().copy_buffer_to_buffer(&b.args[0], 0, &shadow.stats, at, Some(ARGS_BYTES));
             }
             if !bins.is_empty() {
@@ -2992,11 +3165,11 @@ impl ShadowContext<'_> {
                 });
                 pass.set_pipeline(p.raster_software);
                 pass.set_immediates(0, bytemuck::bytes_of(&[0u32, RASTER_SHADOW_DEPTH]));
-                pass.set_bind_group(0, &groups.raster, &[offset]);
+                pass.set_bind_group(0, part.raster, &[offset]);
                 pass.set_bind_group(1, alpha, &[]);
                 pass.dispatch_workgroups_indirect(&b.indirect[0], ARGS_SOFTWARE as u64 * 4);
             }
-            let orthographic_view = light_view.clip_from_view.w_axis.w == 1.0;
+            let orthographic_view = part.orthographic;
             let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("facet_shadow"),
                 color_attachments: &[],
@@ -3007,7 +3180,7 @@ impl ShadowContext<'_> {
             });
             pass.set_render_pipeline(if orthographic_view { orthographic } else { perspective });
             pass.set_immediates(0, bytemuck::bytes_of(&[0u32, 0u32]));
-            pass.set_bind_group(0, &groups.raster, &[offset]);
+            pass.set_bind_group(0, part.raster, &[offset]);
             pass.set_bind_group(1, alpha, &[]);
             pass.draw_indirect(&b.indirect[0], ARGS_DRAW as u64 * 4);
             for draw in &bins {
@@ -3032,13 +3205,40 @@ impl ShadowContext<'_> {
                 pass.set_bind_group(0, &groups.resolve, &[]);
                 pass.draw(0..3, 0..1);
             }
-            if let Some(far) = far {
-                copy_far_shadow(ctx, far_copy, far, shadow_view);
-                drawn.push(light_view.retained_view_entity);
+        };
+        for &(light, shadow_view, light_view, offset) in light_views {
+            let orthographic = light_view.clip_from_view.w_axis.w == 1.0;
+            let far = far_maps.as_deref_mut().filter(|maps| maps.get(&light_view.retained_view_entity).is_some());
+            if let Some(maps) = far {
+                let key = &light_view.retained_view_entity;
+                if let (Some(piece), Some(raster), Some(map)) = (groups.far.get(&light), groups.far_raster.as_ref(), maps.get(key)) {
+                    draw(ctx, &ShadowPart {
+                        cull: &piece.cull,
+                        raster,
+                        blocks: &piece.blocks,
+                        casters: piece.blocks.instances * piece.piece.1,
+                        view: piece.view,
+                        orthographic,
+                        target: ShadowTarget::Far { depth: map.target(), clear: piece.piece.0 == 0 },
+                        slot: groups.cull.get(&light).map_or(piece.slot, |_| u32::MAX),
+                    });
+                    maps.mark_drawn(key, piece.piece);
+                }
+                if let Some(copy) = maps.get(key).and_then(|map| map.copy()) {
+                    copy_far_shadow(ctx, far_copy, copy, shadow_view);
+                }
             }
-        }
-        if let Some(maps) = far_maps.as_deref_mut() {
-            drawn.iter().for_each(|view| maps.mark_drawn(view));
+            let Some((cull, slot, blocks)) = groups.cull.get(&light) else { continue };
+            draw(ctx, &ShadowPart {
+                cull,
+                raster: &groups.raster,
+                blocks,
+                casters: blocks.instances,
+                view: offset,
+                orthographic,
+                target: ShadowTarget::Map(shadow_view),
+                slot: *slot,
+            });
         }
         span.end(ctx.command_encoder());
         ctx.command_encoder().pop_debug_group();
@@ -3047,7 +3247,7 @@ impl ShadowContext<'_> {
 
 /// The depth of a far cascade, drawn in this frame or in an earlier one, into the shadow
 /// map: what is nearer to the light stays.
-fn copy_far_shadow(ctx: &mut RenderContext, pipeline: &RenderPipeline, far: &FarShadowMap, shadow_view: &bevy::pbr::ShadowView) {
+fn copy_far_shadow(ctx: &mut RenderContext, pipeline: &RenderPipeline, far: &BindGroup, shadow_view: &bevy::pbr::ShadowView) {
     let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("facet_far_shadow_copy"),
         color_attachments: &[],
@@ -3057,7 +3257,7 @@ fn copy_far_shadow(ctx: &mut RenderContext, pipeline: &RenderPipeline, far: &Far
         multiview_mask: None,
     });
     pass.set_render_pipeline(pipeline);
-    pass.set_bind_group(0, &far.copy, &[]);
+    pass.set_bind_group(0, far, &[]);
     pass.draw(0..3, 0..1);
 }
 
