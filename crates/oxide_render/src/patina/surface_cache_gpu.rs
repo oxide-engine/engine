@@ -4,13 +4,15 @@
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::prepass::ViewPrepassTextures;
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::binding_types::{
     texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::{RenderApp, RenderStartup};
+use bevy::render::renderer::{CurrentView, RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
 use super::settings::PatinaSettings;
@@ -95,7 +97,33 @@ pub(super) fn build(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
         .add_systems(RenderStartup, init_surface_cache_gpu)
-        .add_systems(Core3d, capture_cards.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass));
+        .add_systems(Core3d, capture_cards.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass))
+        // A capture camera costs the CPU as much as any view, and most of it for nothing.
+        .init_schedule(CaptureWaits)
+        .add_systems(Render, rest_until_ready.in_set(RenderSystems::PrepareViews))
+        .configure_sets(
+            Core3d,
+            (Core3dSystems::MainPass, Core3dSystems::EarlyPostProcess, Core3dSystems::PostProcess)
+                .distributive_run_if(view_is_seen),
+        );
+}
+
+/// What a capture camera draws while its job is not ready: nothing. Its view is prepared
+/// all the same, which is what the job waits for.
+#[derive(ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+struct CaptureWaits;
+
+fn rest_until_ready(mut cameras: Query<(&CardCaptureCamera, &mut ExtractedCamera)>) {
+    for (capture, mut camera) in &mut cameras {
+        if !capture.job.is_some_and(|job| job.ready) {
+            camera.schedule = CaptureWaits.intern();
+        }
+    }
+}
+
+/// A capture takes the G-buffer: nobody looks at the light on it, nor at what comes after.
+fn view_is_seen(view: Option<Res<CurrentView>>, captures: Query<(), With<CardCaptureCamera>>) -> bool {
+    !view.is_some_and(|view| captures.contains(view.0))
 }
 
 pub(super) fn init_surface_cache_gpu(
@@ -256,4 +284,26 @@ fn capture_cards(
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &bind_group, &[]);
     pass.dispatch_workgroups(job.rect.w.div_ceil(8), job.rect.h.div_ceil(8), 1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_capture_that_is_ready_is_drawn_and_nobody_lights_it() {
+        let mut world = World::new();
+        IntoSystem::into_system(rest_until_ready).initialize(&mut world);
+        let capture = world.spawn(CardCaptureCamera { index: 0, job: None }).id();
+        let camera = world.spawn_empty().id();
+        let mut seen = |view: Option<Entity>| {
+            match view {
+                Some(view) => world.insert_resource(CurrentView(view)),
+                None => drop(world.remove_resource::<CurrentView>()),
+            }
+            world.run_system_cached(view_is_seen).unwrap()
+        };
+        assert!(seen(None) && seen(Some(camera)));
+        assert!(!seen(Some(capture)));
+    }
 }
