@@ -20,7 +20,7 @@ use bevy::pbr::deferred::deferred_lighting;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
 use bevy::camera::CameraMainTextureUsages;
-use bevy::pbr::ScreenSpaceAmbientOcclusionResources;
+use bevy::pbr::{DfgLut, ScreenSpaceAmbientOcclusionResources};
 use bevy::pbr::deferred::DeferredLightingPipeline;
 use bevy::pbr::generate::RenderEnvironmentMap;
 use bevy::render::render_resource::binding_types::{
@@ -30,7 +30,7 @@ use bevy::render::render_resource::binding_types::{
 use bevy::render::render_resource::*;
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::texture::GpuImage;
+use bevy::render::texture::{FallbackImage, GpuImage};
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::view::{ExtractedView, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
@@ -453,6 +453,8 @@ fn init_gather(
                 sampler(SamplerBindingType::Filtering),
                 // Screen-space ambient occlusion.
                 texture_2d(TextureSampleType::Float { filterable: false }),
+                // Bevy's table of the reflectance.
+                texture_2d(TextureSampleType::Float { filterable: true }),
             ),
         ),
     );
@@ -460,6 +462,7 @@ fn init_gather(
         label: Some("patina_environment_sampler"),
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
         ..default()
     });
     let no_environment = device
@@ -1007,6 +1010,9 @@ pub(crate) fn patina_composite(
     view_uniforms: Res<ViewUniforms>,
     active: Res<ActiveVisualization>,
     settings: Option<Res<PatinaSettings>>,
+    reflectance_table: Res<DfgLut>,
+    images: Res<RenderAssets<GpuImage>>,
+    fallback: Res<FallbackImage>,
     mut ctx: RenderContext,
 ) {
     let (target, prepass, view_offset, gather, patina, environment, bevy_lighting, screen_occlusion) = view.into_inner();
@@ -1049,7 +1055,8 @@ pub(crate) fn patina_composite(
     // compiles for a second or two and Bevy lights nothing: there is nothing to take
     // away, or the light goes below zero and the colors come out inverted.
     let bevy_lights = bevy_lighting.is_some_and(|lighting| pipeline_cache.get_render_pipeline(lighting.pipeline_id).is_some());
-    let sky_intensity = environment.filter(|_| bevy_lights).map(|env| env.intensity).unwrap_or(0.0);
+    let table = images.get(&reflectance_table.texture);
+    let sky_intensity = environment.filter(|_| bevy_lights && table.is_some()).map(|env| env.intensity).unwrap_or(0.0);
     let params = GpuCompositeParams {
         flags: [compare as u32, screen_occlusion.is_some() as u32, 0, 0],
         values: [pre_exposure, max_roughness, sky_intensity, sky_occlusion],
@@ -1074,11 +1081,13 @@ pub(crate) fn patina_composite(
             gather.irradiance_view(),
             gather.reflections_view(),
             &gather.history_frames[written].1,
+            // The filtered maps: `environment_map` is the sky itself, sharp, and what Bevy lights with is not.
             environment.map(|env| &env.diffuse_map.texture_view).unwrap_or(&pipelines.no_environment),
-            environment.map(|env| &env.environment_map.texture_view).unwrap_or(&pipelines.no_environment),
+            environment.map(|env| &env.specular_map.texture_view).unwrap_or(&pipelines.no_environment),
             &pipelines.environment_sampler,
             // Any texture will do without the occlusion: `flags.y` says not to read it.
             screen_occlusion.map(|o| &o.screen_space_ambient_occlusion_texture.default_view).unwrap_or(&gather.history_frames[written].1),
+            table.map(|table| &table.texture_view).unwrap_or(&fallback.d2.texture_view),
         )),
     );
     let diagnostics = ctx.diagnostic_recorder();
@@ -1143,6 +1152,7 @@ mod tests {
     fn scene_history_systems_initialize_without_conflicts() {
         IntoSystem::into_system(prepare_gather).initialize(&mut World::new());
         IntoSystem::into_system(patina_scene_history).initialize(&mut World::new());
+        IntoSystem::into_system(patina_composite).initialize(&mut World::new());
         IntoSystem::into_system(let_history_go_back).initialize(&mut World::new());
     }
 }

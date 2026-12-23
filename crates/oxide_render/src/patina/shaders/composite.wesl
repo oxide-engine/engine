@@ -32,6 +32,8 @@ struct CompositeParams {
 @group(0) @binding(9) var sky_sampler: sampler;
 // Screen-space ambient occlusion, as Bevy lights with it (see `flags.y`).
 @group(0) @binding(10) var screen_occlusion: texture_2d<f32>;
+// Bevy's table of the reflectance: by N·V and roughness, scale and bias of F0.
+@group(0) @binding(11) var reflectance_table: texture_2d<f32>;
 
 // A direction as Bevy reads its environment map (rotation, then the axes of its
 // cubemaps: see `axes.rs`).
@@ -50,15 +52,40 @@ fn octahedral_decode_unorm(v: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
-// Approximate ambient BRDF (Karis): average specular reflectance for F0,
-// roughness and N·V.
-fn env_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
-    let c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
-    let c1 = vec4(1.0, 0.0425, 1.04, -0.04);
-    let r = roughness * c0 + c1;
-    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
-    let ab = vec2(-1.04, 1.04) * a004 + r.zw;
-    return f0 * ab.x + ab.y;
+// What a surface does with the light that comes from all around.
+struct Ambient {
+    // The share it mirrors.
+    mirrored: vec3<f32>,
+    // The share it scatters, with its colour.
+    scattered: vec3<f32>,
+};
+
+// `compute_multiscatter` of Bevy's environment maps, for one F0: first what is mirrored, then what leaves
+// after more than one bounce between the grains of the surface.
+fn multiscatter(f0: vec3<f32>, ab: vec2<f32>, visible: f32) -> mat2x3<f32> {
+    let single = (f0 * ab.x + ab.y) * visible;
+    let lost = 1.0 - (ab.x + ab.y);
+    let average = f0 + (1.0 - f0) / 21.0;
+    return mat2x3<f32>(single, single * average / (1.0 - lost * average) * lost);
+}
+
+// The same numbers as Bevy's `environment_map_light`, table included. With an
+// approximation in its place more sky was taken away than Bevy had added where the two
+// differ (a leaf seen edge on, a material that mirrors little), and leaves had black stripes.
+fn ambient_of(base: vec3<f32>, metallic: f32, reflectance: f32, roughness: f32, n_dot_v: f32) -> Ambient {
+    let ab = textureSampleLevel(reflectance_table, sky_sampler, vec2(max(n_dot_v, 0.0001), roughness), 0.0).rg;
+    let dielectric = vec3(0.16 * reflectance * reflectance);
+    let visible = saturate(dot(mix(dielectric, base, metallic), vec3(50.0 * 0.33)));
+    let of_dielectric = multiscatter(dielectric, ab, visible);
+    let of_metal = multiscatter(base, ab, visible);
+    let diffuse = base * (1.0 - metallic) * (1.0 - (of_dielectric[0] + of_dielectric[1]));
+    return Ambient(mix(of_dielectric[0], of_metal[0], metallic), mix(of_dielectric[1], of_metal[1], metallic) + diffuse);
+}
+
+// How much of what a surface mirrors gets to it, as Bevy's deferred lighting has it
+// (Lagarde and Rousiers 2014), from how much of the ambient light does.
+fn specular_visible(visible: f32, roughness: f32, n_dot_v: f32) -> f32 {
+    return saturate(pow(max(n_dot_v, 0.0001) + visible, exp2(-16.0 * roughness * roughness - 1.0)) - 1.0 + visible);
 }
 
 struct FullscreenInput {
@@ -92,7 +119,6 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     // Specular: reflections traced below the maximum roughness, above it the
     // rough specular approximated with the irradiance; fade over 0.1 (R08-01).
     let reflectance = props.x;
-    let f0 = mix(vec3(0.16 * reflectance * reflectance), base, metallic);
     let depth = textureLoad(depth_buffer, pixel, 0);
     let uv = (vec2<f32>(pixel) + 0.5) / size;
     let w = view.world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
@@ -103,35 +129,32 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let traced = saturate((params.values.y - roughness) / 0.1);
     let rough_specular = e / 3.14159265;
     let reflected = textureLoad(reflections, pixel, 0).rgb;
-    let reflectance_now = env_brdf(f0, roughness, n_dot_v);
-    let specular = mix(rough_specular, reflected, traced) * reflectance_now;
+    let ambient = ambient_of(base, metallic, reflectance, roughness, n_dot_v);
+    let specular = mix(rough_specular, reflected, traced) * ambient.mirrored;
     // From the fixed pre-exposure of the cache to the exposure of the view.
     var radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
     // The sky. Bevy lights every surface with the whole sky of the view's
     // environment map, the same in a meadow and under a tree. The gather knows
     // how much of the sky each surface sees: the hidden share of what Bevy added
     // is taken away here (this pass adds to Bevy's light, so it is a negative
-    // term). It is always a share of an estimate that stays below what Bevy
-    // really added, or leaves seen edge on would go below zero.
+    // term). The same formulas as Bevy's, and never all of it: a surface that
+    // goes below zero comes out black.
     let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w * 0.9;
     if params.values.z > 0.0 && hidden > 0.0 {
         // How much of the sky Bevy added (as in its deferred lighting), and how
         // much has to stay. The occlusion of the screen and the gather see the
         // same leaves: the darker of the two counts, not their product.
         var added_diffuse = vec3(occlusion);
-        var added_specular = occlusion;
+        var added_specular = specular_visible(occlusion, roughness, n_dot_v);
         if params.flags.y == 1u {
             let visible = textureLoad(screen_occlusion, vec2<i32>(in.position.xy - view.viewport.xy), 0).r;
             added_diffuse = min(added_diffuse, ssao_multibounce(visible, base));
-            added_specular = saturate(pow(max(n_dot_v, 0.0001) + visible, exp2(-16.0 * roughness * roughness - 1.0)) - 1.0 + visible);
+            added_specular = min(added_specular, specular_visible(visible, roughness, n_dot_v));
         }
-        let stays = occlusion * (1.0 - hidden);
-        let taken_diffuse = max(added_diffuse - stays, vec3(0.0));
-        let taken_specular = max(added_specular - stays, 0.0);
-        // Diffuse: the irradiance map along the normal, less what the surface
-        // mirrors (at a grazing angle that is most of it).
-        let scattered = saturate(1.0 - max(reflectance_now.r, max(reflectance_now.g, reflectance_now.b)));
-        let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * diffuse * scattered * taken_diffuse;
+        let taken_diffuse = max(added_diffuse - occlusion * (1.0 - hidden), vec3(0.0));
+        let taken_specular = max(added_specular - specular_visible(occlusion, roughness, n_dot_v) * (1.0 - hidden), 0.0);
+        // Diffuse: the irradiance map along the normal.
+        let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * ambient.scattered * taken_diffuse;
         // Specular: the radiance map along the reflection, blurred by the
         // roughness, where no reflection ray was traced (those replace the sky
         // by themselves where they hit).
@@ -140,7 +163,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         let smoothness = saturate(1.0 - alpha);
         let towards = normalize(mix(n, r, smoothness * (sqrt(smoothness) + alpha)));
         let level = roughness * f32(textureNumLevels(sky_radiance) - 1u);
-        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * reflectance_now * taken_specular * (1.0 - traced);
+        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * ambient.mirrored * taken_specular * (1.0 - traced);
         radiance -= (sky_diffuse + sky_specular) * params.values.z * view.exposure;
     }
     return vec4(radiance, 0.0);
