@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::vm::{Value, WatchKind};
 
 pub const OXBC_MAGIC: &[u8; 4] = b"OXBC";
-pub const OXBC_VERSION: u32 = 2;
+pub const OXBC_VERSION: u32 = 3;
 
 pub type Reg = u16;
 
@@ -1237,6 +1237,18 @@ impl UnitCompiler {
                         });
                         return dst;
                     }
+                }
+
+                // `list.len()` and `dt.seconds()` read a value, as `list.len` does.
+                if let Expr::Field { base, field, .. } = callee.as_ref()
+                    && args.is_empty()
+                    && matches!(field.name.as_str(), "len" | "is_empty" | "seconds")
+                    && match base.as_ref() {
+                        Expr::Ident(id) => self.locals.contains_key(&id.name) || self.self_fields.contains(&id.name),
+                        _ => true,
+                    }
+                {
+                    return self.compile_expr(callee);
                 }
 
                 let mut arg_regs = Vec::with_capacity(args.len());

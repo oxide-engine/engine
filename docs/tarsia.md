@@ -6,6 +6,13 @@ Tarsia is the programming language for OxideEngine gameplay, next to [Facet](fac
 
 The asset import compiles every `.ox` of the project into `tarsia.oxbc`. A script that does not compile never stops the import: its errors become import warnings with file and line (`scripts/enemy.ox:12: [T0222] …`), the editor shows them in a notice and in the Output Log, and the manifest keeps the bytecode of the last import that compiled, so the game goes on with the scripts as they were. `oxide package` refuses a project whose scripts have errors.
 
+What the running game would answer with `none` is an error too, in the import, in the editor and in `oxide tarsia check`:
+
+- a field (`T0224`) or a function (`T0225`) that does not exist, with the closest name when it looks like a slip; also a function that only the signals of a patch compute (`lfo`, `noise`, `rgb`…) called in a state;
+- a field that exists but that scripts cannot read (`T0226`): of another entity a script reads only `Transform`. The fields of another entity's script are planned; until then, `send` it an event or `ask` it a request.
+
+What follows from a name already reported is not reported again. The functions a game exposes with `#[tarsia_fn]` are found by reading its Rust sources, so the check knows them without running the game.
+
 ## Why
 
 Today gameplay is written in Rust ([gameplay.md](gameplay.md)) plus separate `.bt.ron` and `.fsm.ron` files ([gameplay-framework.md](gameplay-framework.md)). From saving to the game being active again, **24–55 seconds** of compilation go by, and a single enemy like the demo's hunter ([hunter.rs](../games/gameplay_demo/src/hunter.rs)) is split between a Rust struct, strings in the `Blackboard` and a RON tree.

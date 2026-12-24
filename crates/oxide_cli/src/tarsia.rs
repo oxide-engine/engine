@@ -59,9 +59,11 @@ fn open_project(explicit: Option<&str>, hint: Option<&Path>) -> anyhow::Result<P
 
 fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> anyhow::Result<()> {
     let mut proj = TarsiaProject::new();
+    let mut root = None;
     match (project_arg, file.as_ref()) {
         (Some(_), _) | (None, None) => {
             let project = open_project(project_arg, file.as_deref())?;
+            root = Some(project.root.clone());
             let content_dir = project.content_dir();
             proj.load_dir(&content_dir)?;
             if let Some(f) = file {
@@ -78,6 +80,7 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
         }
         (None, Some(f)) => {
             if let Ok(project) = open_project(None, Some(f)) {
+                root = Some(project.root.clone());
                 let content_dir = project.content_dir();
                 proj.load_dir(&content_dir)?;
                 let abs = if f.is_absolute() { f.clone() } else { content_dir.join(f) };
@@ -97,7 +100,10 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
         }
     }
 
-    let schema = WorldSchema::with_oxide_builtins();
+    let mut schema = WorldSchema::with_oxide_builtins();
+    if let Some(root) = root {
+        schema.add_rust_fns(&root);
+    }
     let build = proj.check_and_compile(&schema);
     let error_count = build.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
 
@@ -303,7 +309,8 @@ fn pack(out: &Path, project_arg: Option<&str>) -> anyhow::Result<()> {
     let project = open_project(project_arg, Some(out))?;
     let mut proj = TarsiaProject::new();
     proj.load_dir(&project.content_dir())?;
-    let schema = WorldSchema::with_oxide_builtins();
+    let mut schema = WorldSchema::with_oxide_builtins();
+    schema.add_rust_fns(&project.root);
     let build = proj.check_and_compile(&schema);
     let errors = build.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
     if errors > 0 {

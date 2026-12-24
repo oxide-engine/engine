@@ -1100,6 +1100,8 @@ fn compile_tarsia_scripts(
     let mut errors = Vec::new();
     let mut proj = oxide_tarsia::project::TarsiaProject::new();
     let mut hasher = blake3::Hasher::new();
+    // A new compiler looks again at the scripts that have not changed.
+    hasher.update(&oxide_tarsia::bytecode::OXBC_VERSION.to_le_bytes());
     for record in &scripts {
         let src = match std::fs::read_to_string(content.join(&record.path)) {
             Ok(src) => src,
@@ -1119,7 +1121,10 @@ fn compile_tarsia_scripts(
     let compiled = if !errors.is_empty() {
         None
     } else if force || !out.is_file() {
-        let schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
+        let mut schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
+        if let Some(root) = content.parent() {
+            schema.add_rust_fns(root);
+        }
         let build = proj.check_and_compile(&schema);
         for diagnostic in build.diagnostics.iter().filter(|d| d.severity == oxide_tarsia::diagnostic::Severity::Error) {
             let place = proj.file(diagnostic.span.file).map(|file| {

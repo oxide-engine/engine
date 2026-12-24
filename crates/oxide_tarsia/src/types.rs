@@ -628,6 +628,11 @@ impl WorldSchema {
             live("noise", &[("speed", Type::Float), ("seed", Type::Float)], Type::Float, "Smooth random value 0..1, `speed` changes per second."),
             live("ramp", &[("period", Type::Float)], Type::Float, "0..1 ramp over `period` beats (or a duration)."),
             live("time", &[], Type::Float, "Seconds since the game started."),
+            live("fixed_dt", &[], Type::Float, "Seconds of one step of the scripts."),
+            live("sin", &[("x", Type::Float)], Type::Float, "Sine of an angle in radians."),
+            live("cos", &[("x", Type::Float)], Type::Float, "Cosine of an angle in radians."),
+            live("sqrt", &[("x", Type::Float)], Type::Float, "Square root."),
+            live("abs", &[("x", Type::Float)], Type::Float, "The value without its sign."),
             live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
             live("select", &[("index", Type::Float)], Type::Float, "The value at `index` among the following ones."),
             live("rgb", &[("r", Type::Float), ("g", Type::Float), ("b", Type::Float)], Type::Color, "A linear RGB colour."),
@@ -688,17 +693,6 @@ impl WorldSchema {
                     doc: Some("Reads the text value of a console variable (`oxide_cvar`).".into()),
                     rust_source: None,
                 },
-                FnSchema {
-                    name: "set".into(),
-                    params: vec![
-                        FnParamSchema { name: "name".into(), ty: Type::String },
-                        FnParamSchema { name: "value".into(), ty: Type::Unknown },
-                    ],
-                    ret: Type::Void,
-                    is_task: false,
-                    doc: Some("Sets a console variable (subject to the VM's capabilities).".into()),
-                    rust_source: None,
-                },
             ],
         );
         s.namespaces.insert(
@@ -733,6 +727,46 @@ impl WorldSchema {
         }
 
         s
+    }
+
+    /// Built-in functions that only a `signal` or a `bind` computes: a state or a
+    /// handler that calls them gets nothing.
+    pub fn is_signal_only(&self, name: &str) -> bool {
+        const SIGNAL_ONLY: &[&str] = &[
+            "lfo", "ramp", "noise", "on_beat", "select", "rgb", "hsv", "Light", "ParticleEffect", "Fixture", "Projector",
+            "Screen", "Laser", "Material", "Cvar", "Bus",
+        ];
+        // A game may register a function of its own with one of these names.
+        SIGNAL_ONLY.contains(&name) && self.functions.get(name).is_some_and(|f| f.rust_source.is_none())
+    }
+
+    /// Adds the functions that the game exposes with `#[tarsia_fn]`, read from the Rust
+    /// sources under `root` (the folder of the project). The import, the editor and
+    /// the command line check the scripts without running the game, so they
+    /// cannot ask it which functions it registers.
+    pub fn add_rust_fns(&mut self, root: &std::path::Path) {
+        for (name, source) in crate::rust_fns::scan(root) {
+            let schema = FnSchema {
+                name: name.clone(),
+                params: Vec::new(),
+                ret: Type::Unknown,
+                is_task: false,
+                doc: None,
+                rust_source: Some(source),
+            };
+            match name.split_once('.') {
+                Some((namespace, function)) => {
+                    let list = self.namespaces.entry(namespace.to_owned()).or_default();
+                    if !list.iter().any(|f| f.name == function) {
+                        list.push(FnSchema { name: function.to_owned(), ..schema });
+                    }
+                }
+                None if self.functions.get(&name).is_none_or(|f| f.rust_source.is_none()) => {
+                    self.functions.insert(name, schema);
+                }
+                None => {}
+            }
+        }
     }
 
     pub fn register_component(&mut self, comp: ComponentSchema) {

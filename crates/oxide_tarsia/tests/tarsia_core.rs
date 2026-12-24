@@ -476,3 +476,189 @@ component Overlook {
         assert!(constants.contains(&Value::String(mode.into())), "{mode} in {constants:?}");
     }
 }
+
+/// Errors of one script, as `line [code] message`.
+fn errors_of(source: &str) -> Vec<String> {
+    errors_with(source, &WorldSchema::with_oxide_builtins())
+}
+
+fn errors_with(source: &str, schema: &WorldSchema) -> Vec<String> {
+    use oxide_tarsia::project::TarsiaProject;
+    use oxide_tarsia::span::LineIndex;
+
+    let mut project = TarsiaProject::new();
+    project.add_or_update("scripts/test.ox", source);
+    let lines = LineIndex::new(source);
+    project
+        .check_and_compile(schema)
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| format!("{} [{}] {}", lines.line_col(d.span.start).line + 1, d.code, d.message))
+        .collect()
+}
+
+/// The body of the only state of a component with a few fields.
+fn errors_in_state(body: &str) -> Vec<String> {
+    errors_of(&format!(
+        "component Test requires NavAgent {{ speed: float = 1.0 points: [vec3] = [] label: string = \"\"\ninitial state Run {{\n{body}\nwait forever }} }}"
+    ))
+}
+
+#[test]
+fn a_field_that_does_not_exist_is_an_error() {
+    assert_eq!(errors_in_state("log(Transform.position.banana)"), ["3 [T0224] `vec3` has no field `banana`"]);
+    assert_eq!(errors_in_state("log(vec2(1.0, 2.0).z)"), ["3 [T0224] `vec2` has no field `z`"]);
+    assert_eq!(errors_in_state("log(Transform.positon)"), ["3 [T0224] `Transform` has no field `positon`"]);
+    assert_eq!(errors_in_state("log(points.size)"), ["3 [T0224] `[vec3]` has no field `size`"]);
+    assert_eq!(errors_in_state("log(points.shuffled())"), ["3 [T0225] `[vec3]` has no function `shuffled`"]);
+    assert_eq!(errors_in_state("log(label.length)"), ["3 [T0224] `string` has no field `length`"]);
+    assert_eq!(errors_in_state("log(Transform.rotation.x)"), ["3 [T0224] `quat` has no field `x`"]);
+    assert_eq!(errors_in_state("let d = 1.5s\nlog(d.minutes)"), ["4 [T0224] `Duration` has no field `minutes`"]);
+    assert_eq!(errors_in_state("log(self.speed)"), ["3 [T0224] An entity has no component `speed`"]);
+}
+
+#[test]
+fn a_function_that_does_not_exist_is_an_error() {
+    assert_eq!(errors_in_state("this_function_is_missing(1)"), ["3 [T0225] There is no function `this_function_is_missing`"]);
+    assert_eq!(errors_in_state("Physics.raycast(self)"), ["3 [T0225] `Physics` has no function `raycast`"]);
+    assert_eq!(errors_in_state("NavAgent.fly_to(vec3(0.0, 0.0, 0.0))"), ["3 [T0225] `NavAgent` has no function `fly_to`"]);
+    assert_eq!(errors_in_state("log(lfo(sine, period: 2.0))"), ["3 [T0225] `lfo` works only in the signals and binds of a patch"]);
+    assert_eq!(errors_in_state("log(speed.floor())"), ["3 [T0225] `floor` works only in the signals of a patch"]);
+    assert_eq!(errors_in_state("log(clock.beats)"), ["3 [T0224] `clock.beats` is a function: call it, `clock.beats(...)`"]);
+    assert_eq!(errors_in_state("self.NavAgent.move_to(vec3(0.0, 0.0, 0.0), speed: 1.0)").len(), 1);
+}
+
+#[test]
+fn a_name_close_to_the_right_one_is_suggested() {
+    let schema = WorldSchema::with_oxide_builtins();
+    let source = "component Test { initial state Run { log(distnce(Transform.positon, Transform.scale)) wait forever } }";
+    let analysis = IdeAnalysis::analyze(FileId(1), source, &schema);
+    let helps: Vec<_> = analysis.diagnostics.iter().filter_map(|d| d.help.as_deref()).collect();
+    assert!(helps.contains(&"Did you mean `distance`?"), "{helps:?}");
+    assert!(helps.contains(&"Did you mean `position`?"), "{helps:?}");
+}
+
+#[test]
+fn reading_the_fields_of_another_script_is_an_error() {
+    let source = r#"
+component Plate { down: bool = false }
+
+component Gate {
+    open: bool = false
+    initial state Closed {
+        for plate in entities with Plate {
+            if plate.Plate.down { open = true }
+            if plate.Plate.broken { open = false }
+        }
+        if let other = find_single(Plate) {
+            open = other.Plate.down
+            log(other.Transform.position.z)
+        }
+        log(Gate.open)
+        wait forever
+    }
+}
+"#;
+    assert_eq!(
+        errors_of(source),
+        [
+            "8 [T0226] `Plate.down` cannot be read here: it would always be `none`",
+            "9 [T0224] `Plate` has no field `broken`",
+            "12 [T0226] `Plate.down` cannot be read here: it would always be `none`",
+            "15 [T0226] `Gate.open` cannot be read here: it would always be `none`",
+        ]
+    );
+    assert_eq!(errors_in_state("log(NavAgent.speed)"), ["3 [T0226] `NavAgent.speed` cannot be read here: it would always be `none`"]);
+    assert_eq!(errors_in_state("let t = self.Transform\nlog(t)").len(), 1);
+}
+
+#[test]
+fn what_follows_a_wrong_name_is_not_reported_again() {
+    assert_eq!(errors_in_state("let a = missing(1)\nlet b = a.x + a.foo.bar\nspeed = b\nlog(a.do_it(b))").len(), 1);
+    assert_eq!(errors_in_state("speed = Transform.position.banana.peel + 1.0").len(), 1);
+    // The parser speaks of what is not written yet.
+    assert!(errors_in_state("NavAgent.\n").iter().all(|e| !e.contains("<error>")));
+}
+
+#[test]
+fn what_works_in_the_game_is_not_an_error() {
+    let body = r#"
+        let near = min(speed, max(1.0, abs(sin(time()) * cos(fixed_dt()) + sqrt(4.0))))
+        log(points.len + points.len())
+        if points.is_empty() { log("empty") }
+        Transform.rotate_z(mix(0.0, near, 0.5))
+        Transform.position.x
+        log(self.Transform.position.y)
+        camera.follow(Entity("Boss"))
+        if let p = find_single(Player) { log(distance(p.Transform.position, Transform.position)) }
+        send SomewhereElse(near, Transform.position)
+        let spark = spawn { Lifetime(0.4s) }
+        despawn(spark)
+    "#;
+    assert_eq!(errors_in_state(body), Vec::<String>::new());
+    let source = r#"
+system Director {
+    waves: int = 0
+    initial state Run { waves = next(waves) wait forever }
+    fn next(n: int) -> int { n + 1 }
+    on tick(dt: Duration) { log(dt.seconds() + dt.seconds) }
+    on SomewhereElse(near, place) { log(place.x) }
+}
+"#;
+    assert_eq!(errors_of(source), Vec::<String>::new());
+}
+
+#[test]
+fn a_function_of_the_game_is_known_from_its_sources() {
+    let folder = std::env::temp_dir().join(format!("oxide_tarsia_fns_{}", std::process::id()));
+    std::fs::create_dir_all(folder.join("src")).unwrap();
+    std::fs::write(folder.join("src/main.rs"), "#[tarsia_fn]\npub fn gold() -> f32 { 0.0 }\n#[tarsia_fn(name = \"quest.start\")]\nfn start(name: String) {}\n").unwrap();
+    let source = "component Shop { initial state Open { log(gold()) quest.start(\"intro\") quest.stop() wait forever } }";
+    let mut schema = WorldSchema::with_oxide_builtins();
+    assert_eq!(errors_with(source, &schema).len(), 3);
+    schema.add_rust_fns(&folder);
+    assert_eq!(errors_with(source, &schema), ["1 [T0225] `quest` has no function `stop`"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn the_length_of_a_list_is_read_also_as_a_call() {
+    let src = "component Path { points: [int] = [4, 5, 6] a: int = 0 b: int = 0 empty: bool = true secs: float = 0.0\n\
+               initial state Run { a = points.len b = points.len() empty = points.is_empty() let d = 1.5s secs = d.seconds() wait forever } }";
+    let parsed = parse(FileId(9), &lex(FileId(9), src));
+    let bc = BytecodeModule::compile(&parsed.module);
+    let unit = &bc.units[0];
+    let mut inst = TaskInstance::from_unit(unit);
+    let mut host = NullHost::default();
+    Vm::default().step_tick(unit, &mut inst, 0.1, &mut host).unwrap();
+    assert_eq!(inst.fields["a"], Value::Int(3));
+    assert_eq!(inst.fields["b"], Value::Int(3));
+    assert_eq!(inst.fields["empty"], Value::Bool(false));
+    assert_eq!(inst.fields["secs"], Value::Float(1.5));
+}
+
+/// Every script of the demo games and of the templates compiles without errors.
+#[test]
+fn the_scripts_of_the_repository_have_no_errors() {
+    use oxide_tarsia::project::TarsiaProject;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut scripts = 0;
+    for folder in ["games", "templates"] {
+        for entry in std::fs::read_dir(root.join(folder)).unwrap().flatten() {
+            let content = entry.path().join("Content");
+            let mut project = TarsiaProject::new();
+            if !content.is_dir() || project.load_dir(&content).is_err() || project.files().is_empty() {
+                continue;
+            }
+            scripts += project.files().len();
+            let mut schema = WorldSchema::with_oxide_builtins();
+            schema.add_rust_fns(&entry.path());
+            let build = project.check_and_compile(&schema);
+            let errors: Vec<_> = build.diagnostics.iter().filter(|d| d.severity == Severity::Error).map(|d| &d.message).collect();
+            assert!(errors.is_empty(), "{}: {errors:?}", entry.path().display());
+        }
+    }
+    assert!(scripts >= 10, "only {scripts} scripts found");
+}
