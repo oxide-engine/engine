@@ -45,6 +45,7 @@ mod weather_editor;
 mod create_asset;
 mod curve_editor;
 mod cvars;
+mod download;
 mod game_process;
 mod file_association;
 mod folders;

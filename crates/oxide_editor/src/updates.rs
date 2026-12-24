@@ -11,6 +11,7 @@
 //! Only an editor installed by the setup updates itself: a portable copy and
 //! a build from the sources are pointed to the download page instead.
 
+use crate::download::Download;
 use crate::i18n::{tr, trf};
 use crate::project::ProjectState;
 use crate::settings::Settings;
@@ -23,17 +24,18 @@ use oxide_protocol::editor_control::methods;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::io::{Read as _, Write as _};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MANIFEST_URL: &str = "https://download.oxideengine.com/editor/release.json";
 const DOWNLOAD_PAGE: &str = "https://oxideengine.com/#download";
 /// Another address for the manifest, to try an update before publishing it.
 const ENV_MANIFEST_URL: &str = "OXIDE_UPDATE_URL";
 const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+const SPEED_WINDOW: Duration = Duration::from_secs(5);
 /// No installer gets near this: a larger answer is not one.
 const MAX_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -304,21 +306,25 @@ pub fn install(cx: &mut App) {
         updates.cancel = cancel.clone();
         updates.set(State::Downloading(release.clone(), 0.), cx);
     });
-    let toast = download_toast(&release, 0.).show(cx);
+    let toast = download_toast(&release, 0, None).show(cx);
     let received = Arc::new(AtomicU64::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     cx.spawn({
         let (updates, release, received, finished) = (updates.clone(), release.clone(), received.clone(), finished.clone());
         async move |cx| {
+            // The speed is that of the last seconds: (when, bytes).
+            let mut samples = VecDeque::new();
             loop {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
                 if finished.load(Ordering::Relaxed) {
                     return;
                 }
-                let fraction = received.load(Ordering::Relaxed) as f32 / release.size as f32;
+                let bytes = received.load(Ordering::Relaxed);
+                let fraction = bytes as f32 / release.size as f32;
+                let speed = speed(&mut samples, Instant::now(), bytes);
                 cx.update(|cx| {
                     updates.update(cx, |updates, cx| updates.set(State::Downloading(release.clone(), fraction), cx));
-                    download_toast(&release, fraction).replace(toast, cx);
+                    download_toast(&release, bytes, speed).replace(toast, cx);
                 });
             }
         }
@@ -351,8 +357,26 @@ pub fn install(cx: &mut App) {
     .detach();
 }
 
-fn download_toast(release: &Release, fraction: f32) -> Toast {
-    Toast::info(tr("Downloading the update…")).text(release.label()).progress(Some(fraction)).cancel(|cx| {
+/// Bytes per second over the last [`SPEED_WINDOW`]; `None` in the first moments.
+fn speed(samples: &mut VecDeque<(Instant, u64)>, now: Instant, bytes: u64) -> Option<f64> {
+    while samples.front().is_some_and(|(at, _)| now.duration_since(*at) > SPEED_WINDOW) {
+        samples.pop_front();
+    }
+    samples.push_back((now, bytes));
+    let (at, before) = samples.front()?;
+    let seconds = now.duration_since(*at).as_secs_f64();
+    (seconds >= 1.0).then(|| bytes.saturating_sub(*before) as f64 / seconds)
+}
+
+fn download_toast(release: &Release, bytes: u64, speed: Option<f64>) -> Toast {
+    let megabytes = |bytes: f64| bytes / (1024.0 * 1024.0);
+    let (done, size) = (format!("{:.0}", megabytes(bytes as f64)), format!("{:.0}", megabytes(release.size as f64)));
+    let progress = match speed {
+        Some(speed) => trf("{done} of {size} MB, {speed} MB/s", &[("done", &done), ("size", &size), ("speed", &format!("{:.1}", megabytes(speed)))]),
+        None => trf("{done} of {size} MB", &[("done", &done), ("size", &size)]),
+    };
+    let fraction = bytes as f32 / release.size as f32;
+    Toast::info(tr("Downloading the update…")).text(format!("{}\n{progress}", release.label())).progress(Some(fraction)).cancel(|cx| {
         Updates::global(cx).read(cx).cancel.store(true, Ordering::Relaxed);
     })
 }
@@ -364,33 +388,22 @@ fn download(release: &Release, received: &AtomicU64, cancel: &AtomicBool) -> Res
     if checksum(&setup).is_ok_and(|sum| sum.eq_ignore_ascii_case(&release.sha256)) {
         return Ok(setup);
     }
-    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let partial = setup.with_extension("part");
+    // Those of other releases; the parts of this one are used.
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        if entry.path() != partial && entry.path() != setup.with_extension("parts") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let manifest = manifest_url();
     let folder = manifest.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let partial = setup.with_extension("part");
-    let mut file = std::fs::File::create(&partial).with_context(|| format!("cannot write {}", partial.display()))?;
-    let mut response = agent(Duration::from_secs(60 * 60)).get(&format!("{folder}/{}", release.file)).call()?;
-    let mut body = response.body_mut().with_config().limit(release.size + 1).reader();
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 256 * 1024];
-    let mut total = 0;
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            bail!("canceled");
-        }
-        let read = body.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hash.update(&buffer[..read]);
-        file.write_all(&buffer[..read])?;
-        total += read as u64;
-        received.store(total, Ordering::Relaxed);
+    let url = format!("{folder}/{}", release.file);
+    Download { url: &url, size: release.size, sha256: &release.sha256, path: &partial, received, cancel }.run()?;
+    if !checksum(&partial)?.eq_ignore_ascii_case(&release.sha256) {
+        let _ = std::fs::remove_file(&partial);
+        bail!("the downloaded file is damaged");
     }
-    file.sync_all()?;
-    drop(file);
-    ensure!(hex(&hash.finalize()).eq_ignore_ascii_case(&release.sha256), "the downloaded file is damaged");
     std::fs::rename(&partial, &setup)?;
     Ok(setup)
 }
@@ -550,6 +563,15 @@ mod tests {
         assert!(!release.newer_than(Some("2026121220")));
         assert!(!release.newer_than(Some("2026121301")));
         assert!(!release.newer_than(None));
+    }
+
+    #[test]
+    fn the_speed_is_that_of_the_last_seconds() {
+        let (start, mut samples) = (Instant::now(), VecDeque::new());
+        assert_eq!(speed(&mut samples, start, 0), None);
+        assert_eq!(speed(&mut samples, start + Duration::from_secs(2), 2_000), Some(1_000.0));
+        // It stood still: a long wait counts as such.
+        assert_eq!(speed(&mut samples, start + Duration::from_secs(6), 2_000), Some(0.0));
     }
 
     #[test]
