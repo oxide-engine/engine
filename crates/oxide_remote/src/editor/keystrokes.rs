@@ -16,6 +16,7 @@ const MAX_PENDING: usize = 32;
 pub fn collect(
     mut pressed: MessageReader<KeyboardInput>,
     input: Res<super::play_view::EditorInput>,
+    tool: Res<super::ToolInput>,
     drag: Res<GizmoDrag>,
     handles: Res<super::component_handles::Handles>,
     radius: Res<super::handles::RadiusHandles>,
@@ -34,7 +35,11 @@ pub fn collect(
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let alt = keys.any_pressed([KeyCode::AltLeft, KeyCode::AltRight]);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    for event in pressed.read().filter(|event| event.state.is_pressed() && !event.repeat) {
+    for (event, id) in pressed.read_with_id().filter(|(event, _)| event.state.is_pressed() && !event.repeat) {
+        // A tool plays the game: its Esc is not a shortcut.
+        if tool.wrote_key(id) {
+            continue;
+        }
         if state.keystrokes.len() < MAX_PENDING
             && let Some(text) = keystroke(event.key_code, &event.logical_key, ctrl, alt, shift)
             && !(for_handle && matches!(text.as_str(), "delete" | "escape"))

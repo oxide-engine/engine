@@ -149,14 +149,31 @@ fn pump(receiver: Receiver<Job>, cx: &mut App) {
 fn serve(server: tiny_http::Server, jobs: Sender<Job>) {
     for mut request in server.incoming_requests() {
         let mut body = String::new();
-        let response = match request.as_reader().read_to_string(&mut body) {
-            Ok(_) => handle_body(&body, &jobs),
-            Err(err) => rpc_error(Value::Null, -32700, &err.to_string()),
-        };
-        let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("valid header");
-        let reply = tiny_http::Response::from_string(response.to_string()).with_header(header);
-        let _ = request.respond(reply);
+        if let Err(err) = request.as_reader().read_to_string(&mut body) {
+            respond(request, rpc_error(Value::Null, -32700, &err.to_string()));
+            continue;
+        }
+        // Input for the game lasts as long as it is played: in the meantime a picture can
+        // be taken, or the game stopped.
+        if plays_input(&body) {
+            let jobs = jobs.clone();
+            std::thread::spawn(move || respond(request, handle_body(&body, &jobs)));
+        } else {
+            respond(request, handle_body(&body, &jobs));
+        }
     }
+}
+
+fn respond(request: tiny_http::Request, response: Value) {
+    let header = tiny_http::Header::from_bytes("Content-Type", "application/json").expect("valid header");
+    let _ = request.respond(tiny_http::Response::from_string(response.to_string()).with_header(header));
+}
+
+fn plays_input(body: &str) -> bool {
+    let method = serde_json::from_str::<Value>(body).ok().and_then(|request| request.get("method")?.as_str().map(str::to_owned));
+    method.is_some_and(|method| {
+        [methods::PLAY_KEY, methods::PLAY_MOUSE, methods::PLAY_TEXT, methods::PLAY_GAMEPAD, methods::PLAY_SEQUENCE].contains(&method.as_str())
+    })
 }
 
 fn handle_body(body: &str, jobs: &Sender<Job>) -> Value {
@@ -720,9 +737,27 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!("stopping"))
         }
         methods::PLAY_EJECT | methods::PLAY_POSSESS => {
-            let view = oxide_protocol::editing::PlayView { ejected: Some(method == methods::PLAY_EJECT), mouse_released: None };
+            let view = oxide_protocol::editing::PlayView { ejected: Some(method == methods::PLAY_EJECT), mouse_released: (method == methods::PLAY_POSSESS).then_some(false) };
             let client = client(cx)?;
             Ok(Step::Offload { work: Box::new(move || Ok(serde_json::to_value(client.play_view(view)?)?)), after: None })
+        }
+        methods::PLAY_KEY | methods::PLAY_MOUSE | methods::PLAY_TEXT | methods::PLAY_GAMEPAD | methods::PLAY_SEQUENCE | methods::PLAY_RELEASE => {
+            let input = play_input(method, &params)?;
+            let client = client(cx)?;
+            Ok(Step::Offload {
+                work: Box::new(move || {
+                    let mut state = client.play_input(&input)?;
+                    while !state.done {
+                        std::thread::sleep(Duration::from_millis(30));
+                        state = client.play_input_state(state.id)?;
+                    }
+                    if let Some(why) = state.interrupted {
+                        bail!("the input stopped before its end: {why}");
+                    }
+                    Ok(json!({ "held": state.held }))
+                }),
+                after: None,
+            })
         }
         methods::ENTITY_CREATE => {
             let kind = EntityKind::from_key(str_param(&params, "kind")?)
@@ -1638,6 +1673,34 @@ fn zone_point(bounds: Bounds<Pixels>, zone: &str) -> Result<gpui::Point<Pixels>>
 }
 
 /// `"main"`, the id of a window or the name of a panel (its window).
+/// What the `play.*` input methods send to the game.
+fn play_input(method: &str, params: &Value) -> Result<oxide_protocol::editing::PlayInput> {
+    use oxide_protocol::editing::PlayInput;
+    if method == methods::PLAY_RELEASE {
+        return Ok(PlayInput { steps: Vec::new(), release: true });
+    }
+    if method == methods::PLAY_SEQUENCE {
+        return Ok(serde_json::from_value(params.clone())?);
+    }
+    let mut step = params.as_object().cloned().unwrap_or_default();
+    let what = method.trim_start_matches("play.");
+    // A text that looks like a number or a word of JSON is still a text.
+    if method == methods::PLAY_TEXT
+        && let Some(text) = step.get_mut("text")
+        && !text.is_string()
+    {
+        *text = Value::String(text.to_string());
+    }
+    if method == methods::PLAY_KEY
+        && let Some(key) = step.get_mut("key")
+        && key.is_number()
+    {
+        *key = Value::String(key.to_string());
+    }
+    step.insert("do".into(), what.into());
+    Ok(PlayInput { steps: vec![serde_json::from_value(Value::Object(step))?], release: false })
+}
+
 pub(crate) fn target_hwnd(window: Option<&Value>, cx: &App) -> Result<isize> {
     let workspace = Workspace::global(cx);
     let workspace = workspace.read(cx);

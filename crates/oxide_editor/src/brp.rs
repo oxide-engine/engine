@@ -404,6 +404,15 @@ impl BrpClient {
         Ok(())
     }
 
+    /// Keys, mouse and gamepad for the running game; it answers at once.
+    pub fn play_input(&self, input: &editing::PlayInput) -> Result<editing::PlayInputState> {
+        self.call_typed(editing::methods::PLAY_INPUT, input)
+    }
+
+    pub fn play_input_state(&self, id: u64) -> Result<editing::PlayInputState> {
+        self.call_typed(editing::methods::PLAY_INPUT_STATE, editing::PlayInputState { id, ..Default::default() })
+    }
+
     pub fn play_start(&self) -> Result<()> {
         self.call(editing::methods::PLAY_START, None)?;
         Ok(())

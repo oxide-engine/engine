@@ -30,6 +30,7 @@ mod keystrokes;
 pub(crate) mod picking;
 mod play_view;
 mod ready;
+mod tool_input;
 mod vertex_snap;
 mod view;
 
@@ -41,6 +42,7 @@ pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sph
 pub use labels::{Label, ViewportLabels};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
+pub(crate) use tool_input::ToolInput;
 pub use picking::SurfaceRaycasts;
 pub use vertex_snap::{VertexSource, VertexSources};
 
@@ -191,7 +193,7 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
             .init_resource::<RadiusHandles>()
-            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, look_through::plugin, ready::plugin, icons::plugin))
+            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, tool_input::plugin, look_through::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -265,6 +267,8 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
         .with_method_main(editing_methods::VIEW_QUALITY, set_quality)
         .with_method_main(editing_methods::PLAY_VIEW, play_view::set)
+        .with_method_main(editing_methods::PLAY_INPUT, tool_input::input)
+        .with_method_main(editing_methods::PLAY_INPUT_STATE, tool_input::input_state)
         .with_method_main(editing_methods::VIEW_HINT, play_view::show_hint)
         .with_method_main(editing_methods::VIEW_CAMERA, camera::set)
         .with_method_main(editing_methods::VIEW_CAMERA_SPEED, camera::set_speed)
@@ -326,8 +330,12 @@ fn poll(
     mut camera: Query<(&Transform, &mut camera::EditorCamera, &Camera, &GlobalTransform)>,
     places: Query<&GlobalTransform, Without<camera::EditorCamera>>,
     ready: Option<Res<ready::Ready>>,
+    tool: Option<ResMut<ToolInput>>,
 ) -> BrpResult {
     let mut state = editor_state(state)?;
+    if let Some(mut tool) = tool {
+        tool.editor_is_there();
+    }
     let mut camera = camera.single_mut().ok();
     let place = state.camera_before_eject.or(state.look_through.map(|looking| looking.before())).or_else(|| camera.as_ref().map(|(place, ..)| **place));
     // Where the main selection is in the picture, for the editor's controls next to it.

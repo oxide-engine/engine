@@ -67,6 +67,20 @@ pub fn cursor_on_editor(child: isize) -> bool {
     }
 }
 
+/// Where the top left corner of `child` is in the window that hosts it, in
+/// physical pixels: the ones of a picture of that window.
+pub fn place_in_host(child: isize) -> Option<IVec2> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetWindowRect};
+    let (mut inner, mut outer) = (RECT::default(), RECT::default());
+    // SAFETY: reads only, into valid structures.
+    unsafe {
+        GetWindowRect(hwnd(child), &mut inner).ok()?;
+        GetWindowRect(GetAncestor(hwnd(child), GA_ROOT), &mut outer).ok()?;
+    }
+    Some(IVec2::new(inner.left - outer.left, inner.top - outer.top))
+}
+
 /// The mouse grabbed to look around: hidden cursor and unbounded movement. The
 /// real cursor stays near the centre of the window and goes back there
 /// when it moves away. Destroying it puts the cursor back as it was and where it was:
