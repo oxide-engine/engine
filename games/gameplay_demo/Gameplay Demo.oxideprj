@@ -10,3 +10,6 @@ dir = "Content"
 [package]
 roots = []
 output = "Build"
+publisher = "OxideEngine"
+description = "Small demo game of OxideEngine"
+copyright = "© 2026 OxideEngine"

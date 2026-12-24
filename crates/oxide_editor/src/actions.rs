@@ -33,6 +33,7 @@ actions!(
         ToggleEject,
         ReleaseMouse,
         OpenPreferences,
+        OpenProjectSettings,
         ShowShortcuts,
         OpenLogsFolder,
         ProjectReadme,
@@ -167,6 +168,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
     command!("edit.preferences", "Editor Preferences…", "Edit", None, OpenPreferences),
+    command!("edit.project_settings", "Project Settings…", "Edit", None, OpenProjectSettings),
     command!("help.shortcuts", "Keyboard Shortcuts", "Help", None, ShowShortcuts),
     command!("help.project_readme", "Project README", "Help", None, ProjectReadme),
     command!("help.open_logs_folder", "Open Logs Folder", "Help", None, OpenLogsFolder),
@@ -459,6 +461,7 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &PackageProject, cx| crate::packaging::open(cx));
     cx.on_action(|_: &InstallBlenderAddon, cx| crate::control_blender::install_command(cx));
     cx.on_action(|_: &OpenPreferences, cx| crate::preferences::open(cx));
+    cx.on_action(|_: &OpenProjectSettings, cx| crate::project_settings::open(cx));
     cx.on_action(|_: &ShowShortcuts, cx| crate::help::open_shortcuts(cx));
     cx.on_action(|_: &ProjectReadme, cx| crate::readme::open_or_explain(cx));
     cx.on_action(|_: &OpenLogsFolder, cx| crate::log_files::open_folder(cx));

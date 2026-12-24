@@ -202,7 +202,7 @@ impl Render for ReadmeView {
 
 /// Writes `show_readme_on_open` in the project file.
 pub fn set_show_on_open(show: bool, cx: &mut App) {
-    if let Err(error) = ProjectState::global(cx).update(cx, |state, cx| state.set_show_readme_on_open(show, cx)) {
+    if let Err(error) = crate::project_settings::set("project.show_readme_on_open", &json!(show), cx) {
         Toast::error(tr("The project file was not saved")).text(format!("{error:#}")).show(cx);
     }
 }

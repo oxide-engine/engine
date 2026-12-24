@@ -31,9 +31,26 @@ The test `the_changelog_is_complete` checks the order of the dates, the length o
 
 ### The project's README
 
-A project whose `README.md` is worth reading first says so in its project file, `[project] show_readme_on_open = true`: when it opens, the editor shows the file in a window, drawn from its Markdown (headings, lists, tables, code, images, links). Projects made from a template start this way. **Don't show this again** writes `false` in the project file, for everyone who works on it; the same setting is under **Project Settings** in the Import Settings panel with no asset selected, and **Help › Project README** opens the window at any time. A project without the line, or without the file, shows nothing.
+A project whose `README.md` is worth reading first says so in its project file, `[project] show_readme_on_open = true`: when it opens, the editor shows the file in a window, drawn from its Markdown (headings, lists, tables, code, images, links). Projects made from a template start this way. **Don't show this again** takes the line away, for everyone who works on the project; the same setting is in the [Project Settings](#project-settings), and **Help › Project README** opens the window at any time. A project without the line, or without the file, shows nothing.
 
-Paths of links and images are relative to the project, as on GitHub: an asset opens in its editor, a folder of `Content` in the Content Browser, a text or a picture in the program Windows has for it, the web in the browser. Nothing outside the project folder opens, and a program is only shown in Explorer. The README stays a normal file: **Edit** opens it in your text editor, and the window shows the changes when you come back to it. From the control API: `project.readme`, `project.readme.open`, `project.set show_readme_on_open=false`. The code is `crates/oxide_editor/src/readme.rs`.
+Paths of links and images are relative to the project, as on GitHub: an asset opens in its editor, a folder of `Content` in the Content Browser, a text or a picture in the program Windows has for it, the web in the browser. Nothing outside the project folder opens, and a program is only shown in Explorer. A link to a heading (`#the-heading`) scrolls to it. The README stays a normal file: **Edit** opens it in your text editor, and the window shows the changes when you come back to it. From the control API: `project.readme`, `project.readme.open`, `project.set key=project.show_readme_on_open value=false`. The code is `crates/oxide_editor/src/readme.rs`.
+
+### Project Settings
+
+**Edit › Project Settings…** changes what the project file (`.oxideprj`) says, for everyone who works on the project; the Editor Preferences are each person's own. A change is saved at once, an empty text or the arrow puts the default back.
+
+| Page | Settings |
+|---|---|
+| Game | Icon, name, version, publisher, description, copyright: what a player sees in Explorer, on the taskbar and in the properties of the `.exe` |
+| Project | Start level, README on open, build configuration |
+| Packaging | Output folder, name of the `.exe` |
+| Import | Texture quality, max texture size, point light budget |
+
+The icon is a square PNG (or an ICO, or a JPEG); a picture from outside the project is copied next to the project file. The packager makes an `.ico` with every size from it (`oxide_build::package::icon`), and the game gives its window the icon of its own executable (`oxide_runtime`, `window_icon.rs`). Without a choice a game has the white Oxide mark, so nobody takes it for the editor: `docs/brand/gen_game_icon.py` makes it.
+
+The name shown by the game (window, taskbar, main menu) is this one: a packaged game reads it from its executable, a game being made from the project file. The `title` in the code only names the folder of the saved games, and is shown when there is no project.
+
+The settings are a table, `crates/oxide_editor/src/project_settings/catalog.rs`: a new one is a line there, with the key it has in the file, and the window and the control API have it. From outside: `project.settings`, `project.set key=package.version value=1.0.0`, `project.settings.open section=game`.
 
 ## Layout
 
@@ -51,7 +68,7 @@ The layout is made of dockable tabs:
 - **Details**: an inspector generated from the reflection schema, Add and Remove Component. A yellow **Reset to Default** arrow appears at the end of every row whose value differs from the component's default (`Default` through reflection; for a Tarsia script setting, the script's value); a click puts it back with undo (`entity.reset_field` in the control API). Next to **Scale** a lock (`details.scale_lock`, remembered in the preferences) makes one axis scale the other two in proportion. A color row opens the color picker with a click on its swatch or a double click on its name. A row that holds an asset (mesh, material, material slot, texture, script, sound…) opens the list of assets with a click; a **double click** opens the asset in its editor, like the Content Browser, and so does the **Open** button next to it (the arrow out of a box), with **Show in Content Browser** beside it. **Edit › Edit Asset** (Ctrl+E) opens the editor of the first asset the selection uses, as Ctrl+B finds it in the Content Browser. From the command line: `details.open_asset` lists the assets Details shows for the selected entity and opens one (`{ "path": … }` or `{ "index": n }`).
 - **Output Log**.
 - **Content Browser**: the folders of `Content`, a grid with thumbnails, search and a filter by type. A glTF dragged into the viewport enters the scene, with undo. With a text or a type filter the view shows the results of all subfolders, with a bar "Filtering: … · N of M · Clear". A single click selects (a sound plays as a preview), a double click opens the asset in a **document** (a sound opens in the waveform editor, see [audio.md](audio.md)); a scene (`.scn.ron` in Content) opens in the level on double click, with a confirmation if there are unsaved changes. Folders are the folders on disk (empty ones too, also when made in Explorer): New Folder, Rename (F2), Delete and moving by drag (assets and folders onto a tile, the ".." tile or a tree row) work in the grid and in the tree; a move keeps GUIDs and settings (`AssetRegistry::rename_many`) and rewrites the paths in the text assets (`content_ops.rs`). Ctrl+click and Shift+click select several items (`ProjectState::picked`, valid while it holds the primary item), Ctrl+A all of the folder, Delete sends the selection to the Recycle Bin after one question.
-- **Import Settings**: texture compression, options of a model (pivot, scale, axes, normals, collision…), clustering of glTF lights, project settings, Reimport.
+- **Import Settings**: texture compression, options of a model (pivot, scale, axes, normals, collision…), clustering of glTF lights, Reimport.
 
 A change in `Content/` reimports on its own and the game reloads the changed assets (hot reload), reported in the Output Log. Details are in [asset-pipeline.md](asset-pipeline.md).
 

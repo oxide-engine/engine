@@ -69,7 +69,7 @@ Saves and bindings live in `%LOCALAPPDATA%\Gameplay Demo\` (`saves\`,
 ## Packaging
 
 The folder is also an Oxide project (`Gameplay Demo.oxideprj`, assets in `Content/`, empty
-for now); the executable's metadata is in `oxide-package.toml`.
+for now); the executable's metadata is in `Gameplay Demo.oxideprj`.
 
 ```powershell
 .\target\debug\oxide.exe package --project games/gameplay_demo --game games/gameplay_demo

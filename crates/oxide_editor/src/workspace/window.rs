@@ -182,6 +182,7 @@ impl EditorWindow {
             command("viewport.look_through", !state.playing && (state.look_through.is_some() || state.selected_camera().is_some())),
             MenuEntry::Separator,
             command("edit.preferences", true),
+            command("edit.project_settings", true),
         ];
         let add: Vec<MenuEntry> = [
             "add.empty",
@@ -943,6 +944,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "tools.install_blender_addon" => "blender-link",
         "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => "scene",
         "edit.preferences" => "appearance",
+        "edit.project_settings" => "project-settings",
         "edit.browse" => "browse",
         "edit.edit_asset" => "open",
         "add.empty" => "empty",

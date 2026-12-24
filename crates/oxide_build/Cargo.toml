@@ -13,6 +13,8 @@ path = "src/bin/oxide-package.rs"
 # No Bevy here: packaging drives cargo as an external process.
 [dependencies]
 oxide_devloop.workspace = true
+oxide_project.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "ico"] }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

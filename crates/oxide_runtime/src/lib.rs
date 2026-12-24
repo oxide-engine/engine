@@ -15,6 +15,8 @@ pub mod diagnostics;
 pub mod editing;
 pub mod folders;
 mod game_window;
+#[cfg(windows)]
+mod window_icon;
 pub mod hot_restart;
 pub mod instances;
 pub mod level;
@@ -100,6 +102,18 @@ pub struct OxidePlugins {
     title: String,
 }
 
+/// The name the player sees: the one of Project Settings, which a packaged game has in
+/// its executable and one that is being made in its project file. Else the `title` of
+/// the code, which in any case names the folder of the saved games.
+fn shown_name(title: &str) -> String {
+    #[cfg(windows)]
+    if let Some(name) = window_icon::packaged_name() {
+        return name;
+    }
+    let project = cvars::project_root(&std::env::args().collect::<Vec<_>>()).and_then(|root| oxide_project::Project::open(&root).ok());
+    project.map(|project| project.name().to_owned()).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| title.to_owned())
+}
+
 impl OxidePlugins {
     pub fn new(title: impl Into<String>) -> Self {
         Self { title: title.into() }
@@ -111,8 +125,7 @@ impl PluginGroup for OxidePlugins {
         let launch = LaunchArgs::from_env();
         #[cfg(feature = "gameplay")]
         let title = self.title.clone();
-        #[cfg(feature = "ui")]
-        let ui_title = self.title.clone();
+        let name = shown_name(&self.title);
         let hosted = launch.parent_hwnd.is_some();
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
@@ -152,7 +165,7 @@ impl PluginGroup for OxidePlugins {
             })
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: self.title,
+                    title: name.clone(),
                     // Inside the editor the window is born hidden and borderless:
                     // it becomes visible only after attaching to the viewport.
                     decorations: !hosted,
@@ -170,6 +183,8 @@ impl PluginGroup for OxidePlugins {
             .add(profiler::ProfilerPlugin { hosted })
             .add(console_commands::ConsoleCommandsPlugin { hosted })
             .add(game_window::GameWindowPlugin { hosted });
+        #[cfg(windows)]
+        let plugins = if hosted { plugins } else { plugins.add(window_icon::WindowIconPlugin) };
         #[cfg(feature = "physics")]
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })
@@ -198,7 +213,7 @@ impl PluginGroup for OxidePlugins {
             .add(oxide_audio::OxideAudioPlugin::default())
             .add(AudioContentPlugin);
         #[cfg(feature = "ui")]
-        let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: ui_title });
+        let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: name });
         #[cfg(feature = "animation")]
         let plugins = plugins.add(oxide_animation::OxideAnimationPlugin).add(AnimationGluePlugin);
         #[cfg(feature = "tarsia")]

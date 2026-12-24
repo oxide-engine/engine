@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" | "readme" | "changelog" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -965,9 +965,19 @@ pub mod methods {
     pub const CHANGELOG: &str = "changelog";
     /// `{ "open"?: bool }`: opens the Changelog window (`false` closes it).
     pub const CHANGELOG_OPEN: &str = "changelog.open";
-    /// `{ "show_readme_on_open": bool }`: changes a setting of the project
-    /// file (`[project]`); answers with the project status.
+    /// `{}`: the settings in the project file, as in the Project Settings
+    /// window: `[{ "key": "<table>.<name>", "section", "title", "description",
+    /// "kind": "text" | "toggle" | "choice" | "icon" | "level", "value" (null:
+    /// the default), "default", "choices"? }]`.
+    pub const PROJECT_SETTINGS: &str = "project.settings";
+    /// `{ "key", "value" }`: changes a setting of `project.settings` and saves
+    /// the project file (null puts the default back). `package.icon` takes a
+    /// PNG, ICO or JPEG; one from outside the project is copied into it.
+    /// Answers with the setting.
     pub const PROJECT_SET: &str = "project.set";
+    /// `{ "open"?: bool, "section"?: "game" | "project" | "packaging" |
+    /// "import" }`: opens the Project Settings window (`false` closes it).
+    pub const PROJECT_SETTINGS_OPEN: &str = "project.settings.open";
     /// `{ "name", "location"?, "template"?: id, "force"? }`: creates a project
     /// from a template (like `oxide new`; the default template without
     /// `template`) in `location/name` and opens it.
@@ -1124,9 +1134,6 @@ pub mod methods {
     /// a folder named after it next to it; the file itself stays. Answers
     /// `{ "folder", "paths" }`.
     pub const CONTENT_SPLIT: &str = "content.split";
-    /// `{ "quality"?: "ultrafast"…"veryslow", "max_texture_size"?: n | null,
-    ///   "max_point_lights"?: n | null }`: `[import]` of the project file.
-    pub const CONTENT_PROJECT_SETTINGS: &str = "content.project_settings";
     /// `{ "path" }`: the thumbnail (PNG) if it is ready.
     pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
     /// `{ "path", "x"?, "y"? (0..1 in the viewport), "position"?: [x, y, z] }`:
@@ -1200,7 +1207,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "readme" | "changelog" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "project_settings" | "readme" | "changelog" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1307,7 +1314,7 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1499,7 +1506,9 @@ pub mod methods {
         (CHANGELOG_OPEN, r#"{ "open"?: bool }"#),
         (PROJECT_README, "{}"),
         (PROJECT_README_OPEN, r#"{ "open"?: bool }"#),
-        (PROJECT_SET, r#"{ "show_readme_on_open": bool }"#),
+        (PROJECT_SETTINGS, "{}"),
+        (PROJECT_SET, r#"{ "key": "<table>.<name>", "value": any | null (default) }"#),
+        (PROJECT_SETTINGS_OPEN, r#"{ "open"?: bool, "section"?: "game" | "project" | "packaging" | "import" }"#),
         (PROJECT_NEW, r#"{ "name": string, "location"?: <folder>, "template"?: <id from project.templates>, "force"?: bool }"#),
         (PROJECT_TEMPLATES, "{}"),
         (PROJECT_BROWSER, r#"{ "template"?: <id>, "name"?: string, "location"?: <folder> }"#),
@@ -1529,7 +1538,6 @@ pub mod methods {
         (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "scale"?, "axes"?, "turn"?, "animations"?, "materials"?, "normals"?, "smoothing_angle"?, "tangents"?, "collision"?, "max_hulls"?, "role"?, "max_size"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
-        (CONTENT_PROJECT_SETTINGS, r#"{ "quality"?: "ultrafast" | "veryfast" | "fast" | "basic" | "slow" | "veryslow", "max_texture_size"?: n | null, "max_point_lights"?: n | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
         (TERRAIN_LIST, "{}"),

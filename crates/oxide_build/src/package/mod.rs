@@ -39,6 +39,7 @@ pub mod cancel;
 pub mod cargo;
 pub mod config;
 pub mod dlls;
+pub mod icon;
 pub mod licenses;
 pub mod resources;
 
@@ -50,7 +51,7 @@ use serde::Serialize;
 
 pub use assets::{AssetContext, AssetPackager, AssetReport, CopyDirPackager};
 pub use cancel::{Cancel, Canceled};
-pub use config::{PackageConfig, ProductInfo};
+pub use config::ProductInfo;
 
 pub const LICENSES_FILE: &str = "THIRD_PARTY_LICENSES.txt";
 pub const REPORT_FILE: &str = "package-report.json";
@@ -58,13 +59,15 @@ pub const REPORT_FILE: &str = "package-report.json";
 pub struct PackageOptions {
     /// `Cargo.toml` of the game.
     pub manifest: PathBuf,
+    /// The project of the game: its name, icon and version, and what to build. Without it,
+    /// everything comes from the `Cargo.toml`.
+    pub project: Option<oxide_project::Project>,
     /// Output folder. Default: `<target>/package`.
     pub out_dir: Option<PathBuf>,
     pub zip: bool,
     /// Cargo profile of the build. Default: [`cargo::PROFILE`] (`dist`).
     pub profile: String,
-    /// The asset system. Default: [`CopyDirPackager`] on the folder given
-    /// in the configuration. Here Phase 2 passes the asset database packager.
+    /// The asset system. Default: [`CopyDirPackager`] on the `assets` folder of the game.
     pub assets: Option<Box<dyn AssetPackager>>,
     /// Receives the packaging steps and the text of the compiler errors and
     /// warnings. Default: stderr. The editor can show them in its UI.
@@ -78,7 +81,7 @@ pub struct PackageOptions {
 impl PackageOptions {
     /// Default options for the game with this `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
-        Self { manifest: manifest.into(), out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
+        Self { manifest: manifest.into(), project: None, out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
     }
 }
 
@@ -139,9 +142,9 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         cancel.check()
     };
     let game = cargo::GamePackage::locate(&options.manifest)?;
-    let config = PackageConfig::load_or_default(&game.dir)?;
-    let product = ProductInfo::resolve(&config.product, &game.dir, &game.name, &game.version);
-    let binary = game.pick_binary(config.build.binary.as_deref())?;
+    let product = ProductInfo::resolve(options.project.as_ref(), &game.name, &game.version);
+    let build_options = options.project.map(|project| project.config.package).unwrap_or_default();
+    let binary = game.pick_binary(build_options.binary.as_deref())?;
 
     let out_dir = options.out_dir.clone().unwrap_or_else(|| game.target_dir.join("package"));
     let bundle = product.bundle_name();
@@ -155,7 +158,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let build = cargo::build(&cargo::BuildRequest {
         package: &game,
         binary: &binary,
-        features: &config.build.features,
+        features: &build_options.features,
         profile: &options.profile,
         on_cargo: options.on_cargo.as_deref(),
         cancel: &cancel,
@@ -182,10 +185,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let exe = dist_dir.join(format!("{}.exe", product.executable));
     std::fs::copy(&build.executable, &exe)?;
 
-    let assets = options.assets.unwrap_or_else(|| {
-        let source = config.build.assets.clone().unwrap_or_else(|| "assets".into());
-        Box::new(CopyDirPackager { source, ..Default::default() })
-    });
+    let assets = options.assets.unwrap_or_else(|| Box::new(CopyDirPackager::default()));
     step(&format!("assets ({})", assets.name()))?;
     let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir, product: &product })?;
 

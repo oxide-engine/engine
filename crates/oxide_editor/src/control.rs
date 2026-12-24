@@ -256,6 +256,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::preferences::control(method, &params, cx) {
         return result.map(Step::Done);
     }
+    if let Some(result) = crate::project_settings::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     if let Some(result) = crate::changelog::control(method, &params, cx) {
         return result.map(Step::Done);
     }

@@ -96,12 +96,6 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             }
             Ok(Step::Done(Value::Null))
         })(),
-        methods::PROJECT_SET => (|| {
-            let show = params.get("show_readme_on_open").context("nothing to set: show_readme_on_open")?;
-            let show = show.as_bool().context("show_readme_on_open must be true or false")?;
-            ProjectState::global(cx).update(cx, |state, cx| state.set_show_readme_on_open(show, cx))?;
-            Ok(Step::Done(project_status(cx)))
-        })(),
         methods::PROJECT_UPDATE => crate::session::Session::global(cx)
             .update(cx, |session, cx| session.update_project(cx))
             .map(|()| Step::Done(project_status(cx))),
@@ -448,43 +442,6 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             Ok(Step::Done(json!({ "reimporting": paths })))
         })(),
         methods::CONTENT_SETTINGS => content_settings(params, cx),
-        methods::CONTENT_PROJECT_SETTINGS => (|| {
-            let quality = match params.get("quality") {
-                Some(Value::String(name)) => {
-                    oxide_import::import::parse_quality(name)?;
-                    Some(Some(name.clone()))
-                }
-                Some(Value::Null) => Some(None),
-                Some(_) => bail!("quality must be a string"),
-                None => None,
-            };
-            let max_size = optional_u32(params, "max_texture_size")?;
-            let lights = optional_u32(params, "max_point_lights")?;
-            let state = ProjectState::global(cx);
-            state.update(cx, |state, cx| {
-                state.update_project_import(
-                    move |import| {
-                        if let Some(quality) = quality {
-                            import.quality = quality;
-                        }
-                        if let Some(max_size) = max_size {
-                            import.max_texture_size = max_size;
-                        }
-                        if let Some(lights) = lights {
-                            import.max_point_lights = lights;
-                        }
-                    },
-                    cx,
-                )
-            })?;
-            let s = state.read(cx);
-            let import = &open_project(s.current.as_ref())?.project.config.import;
-            Ok(Step::Done(json!({
-                "quality": import.quality,
-                "max_texture_size": import.max_texture_size,
-                "max_point_lights": import.max_point_lights,
-            })))
-        })(),
         methods::CONTENT_THUMBNAIL => (|| {
             let path = str_param(params, "path")?;
             let state = ProjectState::global(cx);
@@ -853,6 +810,8 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
         crate::splash::hwnd(cx).context("the splash screen is not showing (it shows while a project opens)")?
     } else if params.get("window").and_then(Value::as_str) == Some("preferences") {
         crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("project_settings") {
+        crate::project_settings::hwnd(cx).context("the Project Settings are not open: project.settings.open")?
     } else if params.get("window").and_then(Value::as_str) == Some("readme") {
         crate::readme::hwnd(cx).context("the Project README is not open: project.readme.open")?
     } else if params.get("window").and_then(Value::as_str) == Some("changelog") {

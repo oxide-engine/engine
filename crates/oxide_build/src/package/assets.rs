@@ -131,7 +131,7 @@ mod tests {
     use super::*;
 
     fn product() -> ProductInfo {
-        ProductInfo::resolve(&Default::default(), Path::new("."), "game", "0.1.0")
+        ProductInfo::resolve(None, "game", "0.1.0")
     }
 
     #[test]

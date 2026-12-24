@@ -43,7 +43,9 @@ fn run() -> anyhow::Result<ExitCode> {
     let target = target.unwrap_or_else(|| ".".into());
     let manifest = if target.is_dir() { target.join("Cargo.toml") } else { target };
 
-    let report = package(PackageOptions { out_dir, zip, ..PackageOptions::new(manifest) })?;
+    // The name, the icon and the version, if the game is a project.
+    let project = manifest.parent().and_then(|dir| oxide_project::Project::open(dir).ok());
+    let report = package(PackageOptions { project, out_dir, zip, ..PackageOptions::new(manifest) })?;
 
     let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
     println!();

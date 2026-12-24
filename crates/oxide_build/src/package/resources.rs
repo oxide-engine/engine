@@ -51,15 +51,14 @@ pub fn manifest_xml() -> &'static str {
 }
 
 /// The `.rc` source. Paths are relative to the folder of the `.rc`.
-pub fn rc_source(info: &ProductInfo, icon: Option<&str>, manifest: &str) -> String {
+pub fn rc_source(info: &ProductInfo, icon: &str, manifest: &str) -> String {
     let [a, b, c, d] = info.version_parts();
     let mut rc = String::new();
     // UTF-8: names with accents end up right in the metadata.
     rc.push_str("#pragma code_page(65001)\n\n");
-    if let Some(icon) = icon {
-        // The icon with the lowest ID is the one File Explorer shows.
-        let _ = writeln!(rc, "1 ICON \"{}\"", escape(icon));
-    }
+    // The icon with the lowest ID is the one File Explorer shows; the runtime
+    // gives it to the window too.
+    let _ = writeln!(rc, "1 ICON \"{}\"", escape(icon));
     // 24 = RT_MANIFEST, 1 = CREATEPROCESS_MANIFEST_RESOURCE_ID.
     let _ = writeln!(rc, "1 24 \"{}\"\n", escape(manifest));
     let _ = writeln!(rc, "1 VERSIONINFO");
@@ -97,16 +96,12 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(work_dir)?;
     std::fs::write(work_dir.join("app.manifest"), manifest_xml())?;
     let icon = match &info.icon {
-        Some(path) => {
-            check_icon(path)?;
-            std::fs::copy(path, work_dir.join("app.ico"))
-                .with_context(|| format!("cannot copy the icon {}", path.display()))?;
-            Some("app.ico")
-        }
-        None => None,
+        Some(path) => super::icon::ico_of(path)?,
+        None => oxide_project::DEFAULT_GAME_ICON.to_vec(),
     };
+    std::fs::write(work_dir.join("app.ico"), icon)?;
     let rc_path = work_dir.join("app.rc");
-    std::fs::write(&rc_path, rc_source(info, icon, "app.manifest"))?;
+    std::fs::write(&rc_path, rc_source(info, "app.ico", "app.manifest"))?;
     let res_path = work_dir.join("app.res");
     let rc = find_rc()?;
     let mut command = Command::new(&rc);
@@ -124,16 +119,6 @@ pub fn compile(info: &ProductInfo, work_dir: &Path) -> anyhow::Result<PathBuf> {
         );
     }
     Ok(res_path)
-}
-
-/// Minimal check: rc.exe gives unclear errors on files that are not `.ico`.
-fn check_icon(path: &Path) -> anyhow::Result<()> {
-    let bytes = std::fs::read(path).with_context(|| format!("cannot read the icon {}", path.display()))?;
-    // ICONDIR: reserved = 0, type = 1 (icona), count > 0.
-    if bytes.len() < 6 || bytes[0..4] != [0, 0, 1, 0] || u16::from_le_bytes([bytes[4], bytes[5]]) == 0 {
-        bail!("{} is not a valid .ico file", path.display());
-    }
-    Ok(())
 }
 
 /// Finds `rc.exe`: `OXIDE_RC`, then the PATH (Visual Studio prompt), then the
@@ -178,21 +163,14 @@ fn parse_sdk_version(name: &str) -> Option<Vec<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::package::config::ProductConfig;
 
     fn info() -> ProductInfo {
-        let config = ProductConfig {
-            name: Some("Game \"Nice\"".into()),
-            publisher: Some("Café".into()),
-            version: Some("1.2.3".into()),
-            ..Default::default()
-        };
-        ProductInfo::resolve(&config, Path::new("."), "game", "0.1.0")
+        ProductInfo { name: "Game \"Nice\"".into(), publisher: "Café".into(), ..ProductInfo::resolve(None, "game", "1.2.3") }
     }
 
     #[test]
     fn rc_contains_version_and_strings() {
-        let rc = rc_source(&info(), Some("app.ico"), "app.manifest");
+        let rc = rc_source(&info(), "app.ico", "app.manifest");
         assert!(rc.contains("FILEVERSION 1,2,3,0"));
         assert!(rc.contains("VALUE \"ProductName\", \"Game \"\"Nice\"\"\""));
         assert!(rc.contains("VALUE \"CompanyName\", \"Café\""));

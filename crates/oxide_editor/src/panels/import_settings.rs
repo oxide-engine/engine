@@ -6,8 +6,8 @@
 //! - glTF: pivot, size, axes, normals, collision, merging of point lights
 //!   and their budget.
 //! - Gaussian splat: up axis of the source and spherical harmonics kept.
-//! - Project (`.oxideprj` file): the README when the project opens, compression
-//!   quality, maximum side of the textures, light budget.
+//!
+//! What holds for every asset of the project is in the Project Settings.
 //!
 //! The asset settings go into the asset registry (`Content/.oxassets`); every change starts
 //! a reimport, and Reimport redoes the processed ones even if the cache is valid.
@@ -22,7 +22,7 @@ use crate::ui;
 use gpui::{AnyElement, App, Context, FocusHandle, Render, SharedString, Window, div, img, prelude::*, px, rgb};
 use gpui::ObjectFit;
 use gpui_component::dock::BasePanel;
-use oxide_import::import::{DEFAULT_POINT_LIGHT_BUDGET, QUALITY_NAMES};
+use oxide_import::import::DEFAULT_POINT_LIGHT_BUDGET;
 use oxide_project::{AssetKind, AssetMeta, AssetRecord, GltfSettings, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings};
 
 pub struct ImportSettingsPanel {
@@ -85,16 +85,6 @@ fn change_meta(path: String, change: impl FnOnce(&mut AssetMeta) + 'static, cx: 
     if let Err(err) = result {
         Session::global(cx).update(cx, |session, cx| {
             session.log.editor(Level::Error, trf("Cannot change the import settings: {error}", &[("error", &format!("{err:#}"))]));
-            cx.notify();
-        });
-    }
-}
-
-fn change_project(change: impl FnOnce(&mut oxide_project::project::ImportSection) + 'static, cx: &mut App) {
-    let state = ProjectState::global(cx);
-    if let Err(err) = state.update(cx, |state, cx| state.update_project_import(change, cx)) {
-        Session::global(cx).update(cx, |session, cx| {
-            session.log.editor(Level::Error, format!("{err:#}"));
             cx.notify();
         });
     }
@@ -423,63 +413,6 @@ pub(crate) fn splat_settings(record: &AssetRecord) -> AnyElement {
         .into_any_element()
 }
 
-/// The project's own settings, whatever is selected.
-fn project_section(open: &OpenProject) -> AnyElement {
-    let show = open.project.config.project.show_readme_on_open == Some(true);
-    let choices = [("project-readme-show", tr("Show"), true), ("project-readme-hide", tr("Don't show"), false)]
-        .map(|(id, label, value)| ui::tool_button(id, label, show == value, move |_, _, cx| crate::readme::set_show_on_open(value, cx)));
-    let open_now = ui::icon_button("project-readme-open", "readme", Some(tr("Open")), false, |_, _, cx| crate::readme::open_or_explain(cx))
-        .tooltip(ui::tooltip(tr("Project README: what this project is about, from its README.md")));
-    div()
-        .flex()
-        .flex_col()
-        .child(section(tr("Project Settings")))
-        .child(row(tr("README on open"), div().flex().flex_wrap().items_center().gap_1().children(choices).child(open_now)))
-        .into_any_element()
-}
-
-fn project_settings(open: &OpenProject) -> AnyElement {
-    let import = &open.project.config.import;
-    let quality = import.quality.clone().unwrap_or_else(|| "basic".to_owned());
-    let mut qualities = div().flex().flex_wrap().gap_1();
-    for name in QUALITY_NAMES {
-        qualities = qualities.child(ui::tool_button(SharedString::from(format!("quality-{name}")), name, quality == name, move |_, _, cx| {
-            change_project(move |import| import.quality = Some(name.to_owned()), cx)
-        }));
-    }
-    let mut sizes = div().flex().flex_wrap().gap_1();
-    sizes = sizes.child(ui::tool_button("project-size-none", tr("Source"), import.max_texture_size.is_none(), |_, _, cx| {
-        change_project(|import| import.max_texture_size = None, cx)
-    }));
-    for size in [1024u32, 2048, 4096] {
-        sizes = sizes.child(ui::tool_button(
-            SharedString::from(format!("project-size-{size}")),
-            size.to_string(),
-            import.max_texture_size == Some(size),
-            move |_, _, cx| change_project(move |import| import.max_texture_size = Some(size), cx),
-        ));
-    }
-    let budget = import.max_point_lights.unwrap_or(DEFAULT_POINT_LIGHT_BUDGET);
-    let mut budgets = div().flex().flex_wrap().gap_1();
-    for value in BUDGETS {
-        budgets = budgets.child(ui::tool_button(
-            SharedString::from(format!("project-budget-{value}")),
-            value.to_string(),
-            budget == value,
-            move |_, _, cx| change_project(move |import| import.max_point_lights = Some(value), cx),
-        ));
-    }
-    div()
-        .flex()
-        .flex_col()
-        .child(project_section(open))
-        .child(section(tr("Project Import Settings")))
-        .child(row(tr("BCn quality"), qualities))
-        .child(row(tr("Max texture size"), sizes))
-        .child(row(tr("Point light budget"), budgets))
-        .into_any_element()
-}
-
 panel_presentation!(ImportSettingsPanel, PanelKind::ImportSettings);
 
 impl BasePanel for ImportSettingsPanel {
@@ -501,10 +434,17 @@ impl Render for ImportSettingsPanel {
             (None, _) => {
                 body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No project open.")));
             }
-            (Some(open), None) => {
+            (Some(_), None) => {
                 body = body
                     .child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("Select an asset in the Content Browser.")))
-                    .child(project_settings(open));
+                    .child(
+                        div().px_3().flex().child(
+                            ui::icon_button("open-project-settings", "project-settings", Some(tr("Project Settings…")), false, |_, _, cx| {
+                                crate::project_settings::open_or_explain(Some("import"), cx)
+                            })
+                            .tooltip(ui::tooltip(tr("How the assets of the whole project are imported"))),
+                        ),
+                    );
             }
             (Some(open), Some(record)) => {
                 let outputs = open.outputs(record);
@@ -564,8 +504,7 @@ impl Render for ImportSettingsPanel {
                             })
                             .when(busy.is_some(), |this| this.opacity(0.5)),
                         ),
-                    )
-                    .child(project_settings(open));
+                    );
             }
         }
 
