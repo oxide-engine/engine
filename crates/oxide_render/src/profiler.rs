@@ -104,7 +104,7 @@ impl Plugin for RenderProfilerPlugin {
             return;
         }
         enable_gpu_timings(app, std::env::args().any(|arg| arg == "--oxide-timing"));
-        app.add_plugins(crate::gpu_frame::plugin)
+        app.add_plugins((crate::gpu_frame::plugin, crate::profiler_views::plugin))
             .register_diagnostic(Diagnostic::new(GPU_FRAME).with_suffix("ms"))
             .register_diagnostic(Diagnostic::new(COMMAND_BUFFERS))
             .register_diagnostic(Diagnostic::new(VIEWS));
@@ -271,6 +271,13 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>,
     timings.views = frame.views;
     let mut average: Vec<PassTiming> = Vec::new();
     let mut last: Vec<PassTiming> = Vec::new();
+    let mut frames: Vec<Instant> = store
+        .iter()
+        .filter(|diagnostic| diagnostic.path().as_str().starts_with("render/"))
+        .flat_map(|diagnostic| diagnostic.measurements().map(|measurement| measurement.time))
+        .collect();
+    frames.sort_unstable();
+    frames.dedup();
     for diagnostic in store.iter() {
         let path = diagnostic.path().as_str();
         let Some(rest) = path.strip_prefix("render/") else { continue };
@@ -288,7 +295,7 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>,
         if !fresh {
             continue;
         }
-        let (Some(avg), Some(value)) = (diagnostic.average(), diagnostic.value()) else { continue };
+        let Some((avg, value)) = per_frame(diagnostic, &frames) else { continue };
         for (list, v) in [(&mut average, avg), (&mut last, value)] {
             let entry = match list.iter_mut().position(|p| p.name == name) {
                 Some(i) => &mut list[i],
@@ -316,9 +323,46 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>,
     timings.last = last;
 }
 
+/// What a pass costs in a frame, the average and the last one. A pass that runs several
+/// times in a frame (once per layer, or for two cameras in a split screen) leaves as many
+/// measurements, all with the time of that frame: they are added up. One that does not run
+/// at every frame costs nothing in the others: `all` has the times of every frame, in order.
+fn per_frame(diagnostic: &Diagnostic, all: &[Instant]) -> Option<(f64, f64)> {
+    let mut frames: Vec<(Instant, f64)> = Vec::new();
+    for measurement in diagnostic.measurements() {
+        match frames.last_mut() {
+            Some((time, sum)) if *time == measurement.time => *sum += measurement.value,
+            _ => frames.push((measurement.time, measurement.value)),
+        }
+    }
+    let (last_time, last) = *frames.last()?;
+    // The history may begin in the middle of a frame.
+    let whole = if frames.len() > 1 { &frames[1..] } else { &frames[..] };
+    let since = all.len() - all.partition_point(|time| *time < whole[0].0);
+    let average = whole.iter().map(|(_, sum)| sum).sum::<f64>() / since.max(whole.len()) as f64;
+    Some((average, if all.last().is_none_or(|time| *time == last_time) { last } else { 0.0 }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pass_that_runs_twice_in_a_frame_is_added_up() {
+        use bevy::diagnostic::DiagnosticMeasurement;
+        let mut diagnostic = Diagnostic::new(DiagnosticPath::new("render/terrain/elapsed_gpu"));
+        let start = Instant::now();
+        for frame in 0..4u32 {
+            for value in [1.0, 2.0] {
+                diagnostic.add_measurement(DiagnosticMeasurement { time: start + Duration::from_millis(16) * frame, value });
+            }
+        }
+        let all: Vec<Instant> = (0..4u32).map(|frame| start + Duration::from_millis(16) * frame).collect();
+        assert_eq!(per_frame(&diagnostic, &all), Some((3.0, 3.0)));
+        // Frames without it: twice as many since the first whole one, and the last among them.
+        let all: Vec<Instant> = (0..7u32).map(|frame| start + Duration::from_millis(16) * frame).collect();
+        assert_eq!(per_frame(&diagnostic, &all), Some((1.5, 0.0)));
+    }
 
     #[test]
     fn allocations_are_grouped_by_subsystem() {

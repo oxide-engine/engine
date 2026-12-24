@@ -252,6 +252,9 @@ pub struct PreviewReply {
     pub frame_serial: u64,
     #[serde(default)]
     pub thumbnails_serial: u64,
+    /// Triangles of the preview mesh, subdivided for Displacement if the material asks for it.
+    #[serde(default)]
+    pub triangles: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

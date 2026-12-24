@@ -1742,6 +1742,12 @@ impl MaterialEditor {
                 .child(Self::row(tr("Displacement Magnitude"), magnitude))
                 .child(Self::row(tr("Displacement Center"), center))
                 .child(Self::row(tr("Tessellation Edge"), edge));
+            // What the edge costs, on the mesh of the preview.
+            if let Some(triangles) = self.preview.triangles {
+                let count = trf("{count} triangles", &[("count", &crate::model_viewer::thousands(triangles))]);
+                let count = div().text_size(px(11.)).text_color(rgb(ui::TEXT_DIM)).child(count);
+                rows = rows.child(Self::row(tr("Preview Mesh"), count.into_any_element()));
+            }
         }
         rows.into_any_element()
     }

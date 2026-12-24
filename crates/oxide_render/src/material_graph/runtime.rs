@@ -201,6 +201,9 @@ pub struct GraphShader {
     /// By how much Facet widens the cluster bounds for the moved vertices
     /// (Max WPO Displacement plus the reach of Displacement), in metres.
     pub facet_wpo_margin: f32,
+    /// The outline of what it covers changes by itself (vertices moved or holes cut with
+    /// the time or the weather): its shadow too.
+    pub moving_outline: bool,
     /// Two-sided foliage light transmission is active (`Subsurface` pin connected or > 0).
     pub uses_subsurface: bool,
 }
@@ -392,6 +395,9 @@ pub struct GraphMaterials {
     /// The previews show the materials unlit.
     preview_unlit: bool,
     status: BTreeMap<String, MaterialStatus>,
+    /// The files of graphs and instances that were asked for and were not there: the
+    /// import may not have made them yet.
+    absent: HashSet<String>,
     failed_textures: HashSet<String>,
     /// The handles of the failed textures, kept alive: when the import
     /// produces the file and the editor reloads it, the texture comes back.
@@ -475,6 +481,13 @@ impl GraphMaterials {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// A file that was not there has come: what failed is tried again.
+    fn try_again(&mut self) {
+        self.absent.clear();
+        self.variants.retain(|_, variant| !matches!(variant, Variant::Failed(_)));
+        self.generation += 1;
     }
 }
 
@@ -565,16 +578,34 @@ fn enable_camera_transmission(
     }
 }
 
-/// A materials file changed (hot reload): everything is recompiled.
+/// A materials file changed (hot reload): everything is recompiled. One that was not
+/// there when the level asked for it has been imported: the materials without it are
+/// tried again.
 fn watch_files(
     mut state: ResMut<GraphMaterials>,
     mut graph_events: MessageReader<AssetEvent<MaterialGraphAsset>>,
     mut instance_events: MessageReader<AssetEvent<MaterialInstanceAsset>>,
 ) {
-    let graphs = graph_events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
-    let instances = instance_events.read().filter(|e| matches!(e, AssetEvent::Modified { .. })).count();
-    if graphs + instances > 0 {
+    let (mut modified, mut arrived) = (false, false);
+    for event in graph_events.read() {
+        match event {
+            AssetEvent::Modified { .. } => modified = true,
+            AssetEvent::Added { id } => arrived |= state.absent.iter().any(|path| state.graphs.get(path).is_some_and(|handle| handle.id() == *id)),
+            _ => {}
+        }
+    }
+    for event in instance_events.read() {
+        match event {
+            AssetEvent::Modified { .. } => modified = true,
+            AssetEvent::Added { id } => arrived |= state.absent.iter().any(|path| state.instances.get(path).is_some_and(|handle| handle.id() == *id)),
+            _ => {}
+        }
+    }
+    if modified {
+        state.absent.clear();
         state.invalidate();
+    } else if arrived {
+        state.try_again();
     }
 }
 
@@ -583,6 +614,8 @@ enum Resolved {
     Pending,
     Ready(Handle<GraphMaterialAsset>),
     Failed,
+    /// A file of it is not there: not imported yet, or gone.
+    Absent,
 }
 
 /// The material a mesh had before its graph material (the one of its glTF):
@@ -777,7 +810,7 @@ fn build_graph_materials(
                 commands.entity(entity).remove::<MeshMaterial3d<StandardMaterial>>().insert(MeshMaterial3d(material));
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: false, warm: None });
             }
-            Resolved::Failed => {
+            Resolved::Failed | Resolved::Absent => {
                 if let Some(w) = warm
                     && let Ok(mut twin) = commands.get_entity(w.twin)
                 {
@@ -786,7 +819,7 @@ fn build_graph_materials(
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<GraphMaterialAsset>>()
-                    .insert(MeshMaterial3d(standard.add(error_material())));
+                    .insert(MeshMaterial3d(standard.add(if matches!(resolved, Resolved::Absent) { absent_material() } else { error_material() })));
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: true, textures, failed: true, warm: None });
             }
         }
@@ -833,6 +866,12 @@ fn build_graph_materials(
             e.remove::<(MeshMaterial3d<GraphMaterialAsset>, OriginalMaterial)>().insert(MeshMaterial3d(material));
         }
     }
+}
+
+/// The material of a mesh whose own is not there: plain and grey, it says neither that
+/// something is broken nor that this is how it will look.
+fn absent_material() -> StandardMaterial {
+    StandardMaterial { base_color: Color::srgb(0.5, 0.5, 0.5), perceptual_roughness: 0.9, ..default() }
 }
 
 struct Resolver<'a> {
@@ -901,7 +940,7 @@ impl LayerMaterials<'_> {
                 textures: instance::texture_paths(&e.compiled, &e.overrides).into_iter().collect(),
                 compiled: e.compiled,
             }),
-            Err(Resolved::Failed) => LayerState::Failed,
+            Err(Resolved::Failed | Resolved::Absent) => LayerState::Failed,
             Err(_) => LayerState::Pending,
         }
     }
@@ -926,6 +965,17 @@ impl Resolver<'_> {
             MaterialStatus { state: MaterialState::Failed, error: Some(error), diagnostics, ..default() },
         );
         Resolved::Failed
+    }
+
+    /// The file `file` of the material `path` is not there.
+    fn absent(&mut self, path: &str, file: &str, error: &str) -> Resolved {
+        let error = format!("cannot load '{file}': {error}");
+        if self.state.status.get(path).is_none_or(|s| s.error.as_deref() != Some(error.as_str())) {
+            warn!("Material graph '{path}' is not there yet, showing a plain material until it is: {error}");
+        }
+        self.state.absent.insert(file.to_owned());
+        self.state.status.insert(path.to_owned(), MaterialStatus { state: MaterialState::Failed, error: Some(error), ..default() });
+        Resolved::Absent
     }
 
     fn pending(&mut self, path: &str) -> Resolved {
@@ -961,7 +1011,7 @@ impl Resolver<'_> {
         }
         // 1. The chain of instances, down to the graph.
         let pending = Cell::new(false);
-        let missing: RefCell<Option<String>> = RefCell::new(None);
+        let missing: RefCell<Option<(String, String)>> = RefCell::new(None);
         let chain = {
             let live = &self.state.live_instances;
             let handles = RefCell::new(&mut self.state.instances);
@@ -978,7 +1028,7 @@ impl Resolver<'_> {
                     Some(asset) => Some(asset.0.clone()),
                     None => {
                         match self.assets.get_load_state(handle.id()) {
-                            Some(LoadState::Failed(error)) => *missing.borrow_mut() = Some(error.to_string()),
+                            Some(LoadState::Failed(error)) => *missing.borrow_mut() = Some((instance_path.to_owned(), error.to_string())),
                             _ => pending.set(true),
                         }
                         None
@@ -991,15 +1041,17 @@ impl Resolver<'_> {
             Ok(chain) => chain,
             Err(InstanceError::MissingParent(_)) if pending.get() => return Err(self.pending(&path)),
             Err(error) => {
-                let detail = missing.into_inner().map(|e| format!(" ({e})")).unwrap_or_default();
-                return Err(self.fail(&path, format!("{error}{detail}"), Vec::new()));
+                return Err(match missing.into_inner() {
+                    Some((file, why)) => self.absent(&path, &file, &why),
+                    None => self.fail(&path, error.to_string(), Vec::new()),
+                });
             }
         };
         // 2. The graph.
         let graph = match self.graph(&chain.graph) {
             Loaded::Ready(graph) => graph,
             Loaded::Pending => return Err(self.pending(&path)),
-            Loaded::Missing(error) => return Err(self.fail(&path, format!("cannot load '{}': {error}", chain.graph), Vec::new())),
+            Loaded::Missing(error) => return Err(self.absent(&path, &chain.graph, &error)),
         };
         // 3. The overrides: those of the instances, then those of the entity.
         let mut overrides = chain.overrides.clone();
@@ -1014,6 +1066,7 @@ impl Resolver<'_> {
         let key = (chain.graph.clone(), statics.iter().map(|(name, value)| (name.clone(), *value)).collect::<Vec<_>>());
         if !self.state.variants.contains_key(&key) {
             let functions_pending = Cell::new(false);
+            let functions_absent = RefCell::new(Vec::new());
             let previews = self.state.live.get(&chain.graph).map(|live| live.previews.clone()).unwrap_or_default();
             let live_values = self.state.live_values;
             let result = {
@@ -1028,7 +1081,9 @@ impl Resolver<'_> {
                     match self.graphs.get(&handle) {
                         Some(asset) => Some(asset.0.clone()),
                         None => {
-                            if !matches!(self.assets.get_load_state(handle.id()), Some(LoadState::Failed(_))) {
+                            if matches!(self.assets.get_load_state(handle.id()), Some(LoadState::Failed(_))) {
+                                functions_absent.borrow_mut().push(function_path);
+                            } else {
                                 functions_pending.set(true);
                             }
                             None
@@ -1037,6 +1092,7 @@ impl Resolver<'_> {
                 };
                 super::core::compile(&graph, &library, &CompileOptions { static_overrides: statics.clone(), previews, live_values })
             };
+            self.state.absent.extend(functions_absent.into_inner());
             if functions_pending.get() {
                 // A function is still arriving: retried on the next frame.
                 return Err(self.pending(&path));
@@ -1172,6 +1228,8 @@ impl Resolver<'_> {
                         uses_displacement: compiled.uses_displacement,
                         tessellation_edge: if compiled.uses_displacement { settings.tessellation_edge.max(0.0) } else { 0.0 },
                         facet_wpo_margin: crate::facet::graph::wpo_margin(&compiled),
+                        moving_outline: (compiled.uses_wpo || settings.blend != BlendMode::Opaque)
+                            && (compiled.uses_weather || compiled.body.contains("in.time")),
                         uses_subsurface: compiled.uses_subsurface,
                     },
                 });
@@ -1226,6 +1284,57 @@ fn sampler_image(address_mode: ImageAddressMode) -> Image {
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
+
+    /// A level opened before the import made its material: the material comes later.
+    #[test]
+    fn a_material_that_arrives_later_is_taken() {
+        use super::{GraphMaterial, GraphMaterialAsset, GraphMaterials, build_graph_materials, watch_files};
+        use bevy::asset::io::memory::{Dir, MemoryAssetReader};
+        use bevy::asset::io::{AssetSourceBuilder, AssetSourceId};
+
+        let files = Dir::default();
+        let mut app = App::new();
+        let root = files.clone();
+        app.register_asset_source(AssetSourceId::Default, AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: root.clone() })));
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<Shader>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<GraphMaterialAsset>()
+            .init_asset::<crate::facet::FacetAsset>()
+            .init_asset::<super::MaterialGraphAsset>()
+            .init_asset::<super::MaterialInstanceAsset>()
+            .init_asset_loader::<super::MaterialGraphLoader>()
+            .init_asset_loader::<super::MaterialInstanceLoader>()
+            .init_resource::<GraphMaterials>()
+            .add_systems(PostUpdate, (watch_files, build_graph_materials).chain());
+        let wall = app.world_mut().spawn(GraphMaterial::new("wall.oxmat")).id();
+        let shown = |app: &App| {
+            let plain = app.world().get::<MeshMaterial3d<StandardMaterial>>(wall);
+            let plain = plain.and_then(|m| app.world().resource::<Assets<StandardMaterial>>().get(&m.0)).map(|m| m.base_color);
+            (plain, app.world().get::<MeshMaterial3d<GraphMaterialAsset>>(wall).is_some())
+        };
+        let until = |app: &mut App, done: &dyn Fn(&App) -> bool| {
+            for _ in 0..500 {
+                app.update();
+                if done(app) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("it never came: {:?}", shown(app));
+        };
+        until(&mut app, &|app| shown(app).0.is_some());
+        assert_eq!(shown(&app), (Some(super::absent_material().base_color), false), "neutral, not the magenta of an error");
+
+        let graph = super::super::core::MaterialGraph::default();
+        files.insert_asset_text(std::path::Path::new("wall.oxmat"), &graph.to_ron());
+        // What the editor asks of the game when an import ends.
+        app.world().resource::<AssetServer>().reload("wall.oxmat");
+        until(&mut app, &|app| shown(app).1);
+        assert_eq!(shown(&app), (None, true));
+    }
 
     #[test]
     fn enable_camera_transmission_initializes() {

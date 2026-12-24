@@ -26,9 +26,11 @@ use super::core::cards::{self, Card, CardSettings};
 use super::core::chunks;
 use super::core::mesh_sdf::{self, MeshSdf, MeshSdfSettings};
 use super::facet_fallback::{FacetFallbackMeshes, PatinaFoliageProxy};
+use super::sdf_fit::{self, Bricks};
 use super::settings::Patina;
 use super::surface_cache::PatinaCardProxy;
 use crate::facet::FacetMesh3d;
+use crate::material_graph::tessellation::{TessellatedMesh, plain_mesh};
 use crate::material_graph::GraphMaterialAsset;
 use crate::materials::CustomMaterial;
 use bevy::ecs::system::SystemParam;
@@ -64,18 +66,45 @@ impl ChunkData {
 /// (`core::chunks`), each one a Patina object; small ones have one chunk.
 pub struct MeshData {
     pub chunks: Vec<ChunkData>,
+    /// How many times its voxels were doubled, to make room (`sdf_fit`).
+    pub level: u8,
 }
 
 impl MeshData {
+    pub fn bricks(&self) -> u32 {
+        self.chunks.iter().map(|chunk| chunk.sdf.brick_count() as u32).sum()
+    }
+
     /// The cards of all the chunks, in the order the surface cache keeps them.
     pub fn cards(&self) -> impl Iterator<Item = &Card> {
         self.chunks.iter().flat_map(|c| c.cards.iter())
     }
 }
 
+type Bake = std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>;
+
+/// What a mesh is in the scene, for its bake.
+#[derive(Clone, Copy)]
+struct Kind {
+    /// Metres of a unit of the mesh.
+    unit: f32,
+    two_sided: bool,
+    foliage: bool,
+}
+
+struct Ready {
+    data: Arc<MeshData>,
+    kind: Kind,
+    bricks: Bricks,
+    /// On its way with another detail; until then the one there is serves.
+    again: Option<Bake>,
+    /// It cannot be made again (the mesh is not in memory any more).
+    fixed: bool,
+}
+
 enum Entry {
-    Baking(std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>),
-    Ready(Arc<MeshData>),
+    Baking(Bake, Kind),
+    Ready(Ready),
     /// Unsuitable mesh (no triangles, positions not available).
     Unsupported,
 }
@@ -83,18 +112,25 @@ enum Entry {
 impl MeshSdfLibrary {
     pub fn get(&self, id: AssetId<Mesh>) -> Option<&Arc<MeshData>> {
         match self.entries.get(&id) {
-            Some(Entry::Ready(sdf)) => Some(sdf),
+            Some(Entry::Ready(ready)) => Some(&ready.data),
             _ => None,
         }
     }
 
     pub fn pending(&self) -> usize {
-        self.entries.values().filter(|e| matches!(e, Entry::Baking(_))).count()
+        self.entries.values().filter(|e| matches!(e, Entry::Baking(..) | Entry::Ready(Ready { again: Some(_), .. }))).count()
+    }
+
+    pub(super) fn bricks(&self, id: AssetId<Mesh>) -> Bricks {
+        match self.entries.get(&id) {
+            Some(Entry::Ready(ready)) => ready.bricks,
+            _ => Bricks::default(),
+        }
     }
 
     pub fn ready(&self) -> impl Iterator<Item = (AssetId<Mesh>, &Arc<MeshData>)> {
         self.entries.iter().filter_map(|(id, e)| match e {
-            Entry::Ready(sdf) => Some((*id, sdf)),
+            Entry::Ready(ready) => Some((*id, &ready.data)),
             _ => None,
         })
     }
@@ -117,6 +153,8 @@ pub struct SdfSceneSnapshot {
     pub instances_revision: u64,
     /// At least one camera uses Patina.
     pub active: bool,
+    /// The size of the atlas, in layers of 64 × 64 bricks.
+    pub atlas_layers: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -129,7 +167,7 @@ pub struct SdfInstance {
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MeshSdfLibrary>()
         .init_resource::<SdfSceneSnapshot>()
-        .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot).chain().after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot, sdf_fit::fit).chain().after(TransformSystems::Propagate));
 }
 
 /// The materials of the scene, to know which entities are translucent.
@@ -229,6 +267,16 @@ fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
 }
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+/// The mesh of an entity, and the original of one subdivided for Displacement.
+pub(super) type MeshOf = (Option<&'static Mesh3d>, Option<&'static TessellatedMesh>);
+type MeshOfItem<'a> = (Option<&'a Mesh3d>, Option<&'a TessellatedMesh>);
+
+/// The mesh that Patina lights: never the subdivided copy, which changes with the distance
+/// and has no more shape than the original (the relief is only in the material).
+pub(super) fn lit_mesh<'a>((mesh, tessellated): MeshOfItem<'a>) -> Option<&'a Handle<Mesh>> {
+    mesh.map(|mesh| plain_mesh(mesh, tessellated))
+}
+
 fn request_bakes(
     mut library: ResMut<MeshSdfLibrary>,
     mut mesh_events: MessageReader<AssetEvent<Mesh>>,
@@ -236,7 +284,7 @@ fn request_bakes(
     fallbacks: Res<FacetFallbackMeshes>,
     facet_sources: Option<Res<crate::facet::FacetSources>>,
     instances: Query<
-        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>, Has<PatinaFoliageProxy>),
+        (Entity, MeshOf, Option<&FacetMesh3d>, Has<PatinaFoliageProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<crate::settings::RenderInternal>,
@@ -244,7 +292,7 @@ fn request_bakes(
         ),
     >,
     transforms: Query<
-        (Option<&Mesh3d>, Option<&FacetMesh3d>, &GlobalTransform),
+        (MeshOf, Option<&FacetMesh3d>, &GlobalTransform),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<crate::settings::RenderInternal>,
@@ -268,9 +316,9 @@ fn request_bakes(
     if cameras.is_empty() {
         return;
     }
-    let resolve = |mesh3d: Option<&Mesh3d>, facet: Option<&FacetMesh3d>| {
-        mesh3d
-            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(&m.0)))
+    let resolve = |mesh3d: MeshOfItem, facet: Option<&FacetMesh3d>| {
+        lit_mesh(mesh3d)
+            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(m)))
             .map(|m| m.id())
             .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
     };
@@ -301,12 +349,37 @@ fn request_bakes(
                 .filter(|(mesh3d, facet, _)| resolve(*mesh3d, *facet) == Some(id))
                 .map(|(_, _, t)| t.scale()),
         );
-        let (sender, receiver) = std::sync::mpsc::channel();
-        bake_pool().spawn(move || {
+        let kind = Kind { unit, two_sided, foliage };
+        library.entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0), kind));
+    }
+}
+
+/// Makes the field of a mesh again with the detail of `level`, if it has another: whether
+/// it is on its way.
+pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level: u8, meshes: &Assets<Mesh>) -> bool {
+    let Some(Entry::Ready(ready)) = library.entries.get_mut(&id) else { return false };
+    if ready.again.is_some() {
+        return true;
+    }
+    if ready.data.level == level || ready.fixed {
+        return false;
+    }
+    let Some((positions, indices)) = meshes.get(id).and_then(mesh_triangles) else {
+        ready.fixed = true;
+        return false;
+    };
+    ready.again = Some(bake(positions, indices, ready.kind, level));
+    true
+}
+
+/// Distance field and cards of a mesh, in the background.
+fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) -> Bake {
+    let Kind { unit, two_sided, foliage } = kind;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    bake_pool().spawn(move || {
             let started = std::time::Instant::now();
             // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
-            let mut positions = positions;
-            let settings = if foliage { FOLIAGE_SDF } else { MeshSdfSettings::default() };
+            let settings = sdf_fit::coarser(if foliage { FOLIAGE_SDF } else { MeshSdfSettings::default() }, level);
             if unit != 1.0 {
                 positions.iter_mut().flatten().for_each(|x| *x *= unit);
             }
@@ -332,12 +405,11 @@ fn request_bakes(
                     chunks.iter().map(|c| c.cards.len()).sum::<usize>(),
                     started.elapsed().as_secs_f64() * 1000.0
                 );
-                Arc::new(MeshData { chunks })
+                Arc::new(MeshData { chunks, level })
             });
             let _ = sender.send(result);
-        });
-        library.entries.insert(id, Entry::Baking(std::sync::Mutex::new(receiver)));
-    }
+    });
+    std::sync::Mutex::new(receiver)
 }
 
 /// Distance field and cards of a chunk, from the disk cache or computed.
@@ -409,13 +481,36 @@ fn bake_pool() -> &'static rayon::ThreadPool {
 fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
     let mut changed = false;
     for entry in library.entries.values_mut() {
-        let Entry::Baking(receiver) = entry else { continue };
-        let result = receiver.get_mut().map(|r| r.try_recv()).unwrap_or(Err(TryRecvError::Disconnected));
-        *entry = match result {
-            Ok(Some(data)) => Entry::Ready(data),
-            Ok(None) | Err(TryRecvError::Disconnected) => Entry::Unsupported,
-            Err(TryRecvError::Empty) => continue,
+        let arrived = |bake: &mut Bake| match bake.get_mut().map(|r| r.try_recv()).unwrap_or(Err(TryRecvError::Disconnected)) {
+            Ok(data) => Some(data),
+            Err(TryRecvError::Disconnected) => Some(None),
+            Err(TryRecvError::Empty) => None,
         };
+        match entry {
+            Entry::Baking(bake, kind) => {
+                let Some(result) = arrived(bake) else { continue };
+                *entry = match result {
+                    Some(data) => {
+                        let mut bricks = Bricks::default();
+                        bricks.counted(data.level, data.bricks());
+                        Entry::Ready(Ready { data, kind: *kind, bricks, again: None, fixed: false })
+                    }
+                    None => Entry::Unsupported,
+                };
+            }
+            Entry::Ready(ready) => {
+                let Some(result) = ready.again.as_mut().and_then(arrived) else { continue };
+                ready.again = None;
+                match result {
+                    Some(data) => {
+                        ready.bricks.counted(data.level, data.bricks());
+                        ready.data = data;
+                    }
+                    None => ready.fixed = true,
+                }
+            }
+            Entry::Unsupported => continue,
+        }
         changed = true;
     }
     if changed {
@@ -431,7 +526,7 @@ fn snapshot(
     cameras: Query<(), With<Patina>>,
     // The internal meshes of the renderer (material preview, card proxies) are not scene.
     instances: Query<
-        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>, &GlobalTransform, &InheritedVisibility),
+        (Entity, MeshOf, Option<&FacetMesh3d>, &GlobalTransform, &InheritedVisibility),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<crate::settings::RenderInternal>,
@@ -439,10 +534,12 @@ fn snapshot(
         ),
     >,
     scene_materials: SceneMaterials,
+    scalability: Option<Res<crate::scalability::RenderScalability>>,
 ) {
     snapshot.active = !cameras.is_empty();
-    let resolve = |mesh3d: Option<&Mesh3d>, facet: Option<&FacetMesh3d>| {
-        mesh3d.map(|m| m.id()).or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
+    snapshot.atlas_layers = sdf_fit::capacity(scalability.as_deref()).1;
+    let resolve = |mesh3d: MeshOfItem, facet: Option<&FacetMesh3d>| {
+        lit_mesh(mesh3d).map(|m| m.id()).or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
     };
     // The meshes in use, hidden instances included: one shown again does not
     // load its mesh again.
@@ -479,7 +576,9 @@ fn snapshot(
 
 /// The ready meshes of the library that the scene uses.
 fn meshes_in_use(library: &MeshSdfLibrary, used: &HashSet<AssetId<Mesh>>) -> Vec<(AssetId<Mesh>, Arc<MeshData>)> {
-    library.ready().filter(|(id, _)| used.contains(id)).map(|(id, sdf)| (id, sdf.clone())).collect()
+    let mut meshes: Vec<_> = library.ready().filter(|(id, _)| used.contains(id)).map(|(id, sdf)| (id, sdf.clone())).collect();
+    sdf_fit::lightest_first(&mut meshes);
+    meshes
 }
 
 #[cfg(test)]
@@ -489,10 +588,14 @@ mod tests {
     #[test]
     fn the_atlas_keeps_only_the_meshes_in_use() {
         let mut library = MeshSdfLibrary::default();
-        let data = || Arc::new(MeshData { chunks: Vec::new() });
+        let ready = || {
+            let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
+            let data = Arc::new(MeshData { chunks: Vec::new(), level: 0 });
+            Entry::Ready(Ready { data, kind, bricks: Bricks::default(), again: None, fixed: false })
+        };
         let (a, b) = (AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(1)), AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(2)));
-        library.entries.insert(a, Entry::Ready(data()));
-        library.entries.insert(b, Entry::Ready(data()));
+        library.entries.insert(a, ready());
+        library.entries.insert(b, ready());
         let used: HashSet<AssetId<Mesh>> = [a].into_iter().collect();
         let meshes = meshes_in_use(&library, &used);
         assert_eq!(meshes.len(), 1);
@@ -505,6 +608,39 @@ mod tests {
         IntoSystem::into_system(request_bakes).initialize(&mut World::new());
         IntoSystem::into_system(collect_bakes).initialize(&mut World::new());
         IntoSystem::into_system(snapshot).initialize(&mut World::new());
+    }
+
+    /// A field that is made again with less detail, and the place the first one had.
+    #[test]
+    fn a_field_can_be_made_coarser_and_fine_again() {
+        let mut meshes = Assets::<Mesh>::default();
+        let id = meshes.add(Mesh::from(Cuboid::new(5.0, 5.0, 0.3))).id();
+        let (positions, indices) = mesh_triangles(meshes.get(id).unwrap()).unwrap();
+        let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
+        let mut app = App::new();
+        app.init_resource::<MeshSdfLibrary>().add_systems(Update, collect_bakes);
+        app.world_mut().resource_mut::<MeshSdfLibrary>().entries.insert(id, Entry::Baking(bake(positions, indices, kind, 0), kind));
+        let arrive = |app: &mut App| {
+            let before = app.world().resource::<MeshSdfLibrary>().revision;
+            for _ in 0..2000 {
+                app.update();
+                if app.world().resource::<MeshSdfLibrary>().revision != before {
+                    let data = app.world().resource::<MeshSdfLibrary>().get(id).unwrap();
+                    return (data.level, data.bricks());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the bake never ended");
+        };
+        let (level, fine) = arrive(&mut app);
+        assert_eq!(level, 0);
+        assert!(bake_again(&mut app.world_mut().resource_mut(), id, 1, &meshes));
+        let (level, coarse) = arrive(&mut app);
+        assert_eq!(level, 1);
+        assert!(coarse * 2 < fine, "{coarse} of {fine}");
+        assert!(!bake_again(&mut app.world_mut().resource_mut(), id, 1, &meshes), "it is that already");
+        assert!(bake_again(&mut app.world_mut().resource_mut(), id, 0, &meshes));
+        assert_eq!(arrive(&mut app), (0, fine));
     }
 
     #[test]

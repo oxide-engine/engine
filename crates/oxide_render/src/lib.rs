@@ -57,6 +57,8 @@ mod gpu_frame;
 #[cfg(feature = "bevy")]
 pub mod profiler;
 #[cfg(feature = "bevy")]
+mod profiler_views;
+#[cfg(feature = "bevy")]
 pub mod scalability;
 /// Scalability groups `sg.*`.
 #[cfg(feature = "bevy")]
@@ -76,6 +78,8 @@ pub mod shader_complexity;
 pub mod sky;
 #[cfg(feature = "bevy")]
 mod sun_shadows;
+#[cfg(feature = "bevy")]
+pub mod light_shadows;
 #[cfg(feature = "bevy")]
 mod environment_pace;
 #[cfg(feature = "bevy")]
@@ -136,7 +140,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
-                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::environment_pace::EnvironmentPacePlugin),
+                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

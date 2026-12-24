@@ -299,7 +299,12 @@ What exists:
   the first time a mesh appears with at least one Patina camera. Disk cache
   in `%LOCALAPPDATA%\OxideEngine\patina-cache`, with an FNV key of the content.
 - **`patina::sdf_gpu`**:
-  - 3D R8 atlas of 512×512×256 texels (131,072 bricks);
+  - 3D R8 atlas of 512×512 texels and as many layers as `r.patina.distance_field_mib` pays for (64 MiB: 131,072
+    bricks; 32 at Low, 128 at Ultra). It follows the quality and not the memory of the GPU, so that a level looks the
+    same on two GPUs at the same quality;
+  - when the meshes in use want more, `sdf_fit` bakes the heaviest again with voxels of 20, 40 or 80 cm, which take
+    about a quarter of the bricks each time, and goes back to 10 cm when there is room. The log names the coarser
+    ones, and a warning those that do not fit at all;
   - asset, indirection and object buffers;
   - **global SDF**: 4 clipmaps of 192³ (R16F), half-extent 25/50/100/200 m,
     composed on the GPU from the SDF meshes;

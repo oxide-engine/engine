@@ -45,6 +45,7 @@ pub struct RenderScalability {
     pub terrain: TerrainScalability,
     pub weather: WeatherScalability,
     pub water: WaterScalability,
+    pub displacement: DisplacementScalability,
 }
 
 impl Default for RenderScalability {
@@ -64,7 +65,22 @@ impl Default for RenderScalability {
             terrain: default(),
             weather: default(),
             water: default(),
+            displacement: default(),
         }
+    }
+}
+
+/// `r.displacement.*`: the meshes that a material with Displacement subdivides.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct DisplacementScalability {
+    #[reflect(@CvarRange::new(100_000.0, 100_000_000.0), @CvarHelp("Most triangles that the meshes subdivided for Displacement have together. Beyond it the heaviest get longer edges."))]
+    pub max_triangles: u32,
+}
+
+impl Default for DisplacementScalability {
+    fn default() -> Self {
+        Self { max_triangles: 8_000_000 }
     }
 }
 
@@ -211,6 +227,8 @@ pub struct ShadowsScalability {
     pub point_map_size: u32,
     #[reflect(@CvarHelp("Shadows of the sun as soft as its size makes them: sharp next to what casts them, softer farther away. Off: the same edge everywhere."))]
     pub soft_sun: bool,
+    #[reflect(@CvarHelp("The shadow map of a spot or point light is drawn again only when something in front of it changes. Off: at every frame."))]
+    pub still_lights: bool,
 }
 
 impl Default for ShadowsScalability {
@@ -219,6 +237,7 @@ impl Default for ShadowsScalability {
             directional_map_size: 2048,
             point_map_size: 512,
             soft_sun: true,
+            still_lights: true,
         }
     }
 }
@@ -285,11 +304,13 @@ impl Default for AmbientOcclusionScalability {
 pub struct PatinaScalability {
     #[reflect(@CvarHelp("Highest global illumination quality: Low, Medium, High or Ultra."))]
     pub max_quality: PatinaQuality,
+    #[reflect(@CvarRange::new(16.0, 256.0), @CvarHelp("Video memory of the distance fields of the meshes, in MiB. A level that needs more gets coarser fields, the heaviest meshes first."))]
+    pub distance_field_mib: u32,
 }
 
 impl Default for PatinaScalability {
     fn default() -> Self {
-        Self { max_quality: PatinaQuality::High }
+        Self { max_quality: PatinaQuality::High, distance_field_mib: 64 }
     }
 }
 
@@ -472,9 +493,11 @@ mod tests {
             "r.motion_blur.max_samples",
             "r.shadows.directional_map_size",
             "r.shadows.soft_sun",
+            "r.shadows.still_lights",
             "r.shadows.point_map_size",
             "r.ssao.max_quality",
             "r.patina.max_quality",
+            "r.patina.distance_field_mib",
         ] {
             assert!(names.contains(name), "{name} missing from {names}");
         }

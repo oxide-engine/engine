@@ -231,7 +231,11 @@ resolution on Automatic (0) the view is drawn as the game is.
 
 **Lights panel**: all the lights (type, intensity in lux or lumen, color, shadows, which one is the sky's sun); clicking a light selects it and below it you edit its `DirectionalLight`/`PointLight`/`SpotLight` and the cascades. *+ Directional*, *+ Point*, *+ Spot* add them.
 
-**Lights cast shadows by default**, as in Unreal: a directional, point or spot light made in the editor (Add menu, the Lights panel, `entity.create`, Add Component) has `shadow_maps_enabled` on, and Reset to Default goes back to on (`oxide_runtime::editing::{point_light, spot_light, directional_light}`). Bevy's own default is off, so lights spawned from game code keep it off unless they ask for it, and level files keep the value they were saved with. Cost: a point light's shadow is a cube map, six shadow passes of `r.shadows.point_map_size` per light per frame; a spot light is one pass, the sun is its cascades. Turn shadows off on small fill lights in a scene with many of them.
+**Lights cast shadows by default**, as in Unreal: a directional, point or spot light made in the editor (Add menu, the Lights panel, `entity.create`, Add Component) has `shadow_maps_enabled` on, and Reset to Default goes back to on (`oxide_runtime::editing::{point_light, spot_light, directional_light}`). Bevy's own default is off, so lights spawned from game code keep it off unless they ask for it, and level files keep the value they were saved with. Cost: a point light's shadow is a cube map, six shadow passes of `r.shadows.point_map_size` per light; a spot light is one pass, the sun is its cascades at every frame. Turn shadows off on small fill lights in a scene with many of them.
+
+### The lamps at rest
+
+A point or spot light draws its shadow map again only when what it holds may change (`oxide_render::light_shadows`): when something that casts shadows moves, appears, goes away or changes mesh, material or layers within the reach of the light, or when the light itself does. Skinned meshes, morph targets, foliage in the wind and materials that move their outline with the time keep the lights around them awake. After a change the map is drawn for 30 frames more, for what arrives late (pipelines, streamed clusters), and once every 64 frames anyway. What is drawn goes through a schedule with only the passes that a shadow needs. The Profiler shows how many maps were drawn of how many (*Lamp shadow maps redrawn*), and `r.shadows.still_lights 0` draws them all at every frame.
 
 ### The shadows of the sun
 

@@ -166,6 +166,11 @@ impl MaterialPreview {
         Some((self.studio.as_ref()?.camera, GlobalTransform::from(self.request.as_ref()?.eye())))
     }
 
+    /// The mesh with the material of the studio.
+    pub fn subject(&self) -> Option<Entity> {
+        self.studio.as_ref().map(|studio| studio.subject)
+    }
+
     pub fn active(&self) -> bool {
         self.request.is_some()
     }

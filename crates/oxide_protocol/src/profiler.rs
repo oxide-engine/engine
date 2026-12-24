@@ -118,6 +118,10 @@ pub struct Counts {
     pub facet_clusters: Option<u64>,
     pub lights: u64,
     pub shadow_casting_lights: u64,
+    /// Shadow maps of spot and point lights (six for a point light), and how many of them
+    /// were drawn again in the last frame: the others had nothing new in them.
+    pub light_shadow_maps: u32,
+    pub light_shadow_maps_drawn: u32,
     /// Particle emitters.
     pub particle_effects: u64,
     pub cameras: u64,

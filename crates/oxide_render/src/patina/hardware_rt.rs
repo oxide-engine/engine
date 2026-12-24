@@ -171,7 +171,7 @@ fn sync_raytracing_meshes(
     mut copies: ResMut<RtMeshCopies>,
     mut status: ResMut<HardwareRtStatus>,
     sources: Query<
-        (Entity, Option<&Mesh3d>, Option<&FacetMesh3d>, &InheritedVisibility, Option<&HasRtProxy>),
+        (Entity, super::sdf::MeshOf, Option<&FacetMesh3d>, &InheritedVisibility, Option<&HasRtProxy>),
         (
             Or<(With<Mesh3d>, With<FacetMesh3d>)>,
             Without<PatinaRtProxy>,
@@ -222,8 +222,8 @@ fn sync_raytracing_meshes(
     let mut pending = 0;
     let mut active_proxies = 0;
     for (entity, mesh3d, facet, visibility, has_proxy) in &sources {
-        let source_id = mesh3d
-            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(&m.0)))
+        let source_id = super::sdf::lit_mesh(mesh3d)
+            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(m)))
             .map(|m| m.id())
             .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)));
         // Translucents are not in the GI scene (see `SceneMaterials`).

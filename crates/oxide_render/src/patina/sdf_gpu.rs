@@ -37,8 +37,7 @@ use super::surface_cache::SurfaceCacheSnapshot;
 use super::surface_cache_gpu::{LightingBinding, SurfaceCacheGpu};
 
 /// Bricks of the atlas per axis (8 samples per side each): 512×512×256 R8 texels.
-pub const ATLAS_BRICKS: [u32; 3] = [64, 64, 32];
-const ATLAS_CAPACITY: u32 = ATLAS_BRICKS[0] * ATLAS_BRICKS[1] * ATLAS_BRICKS[2];
+const ATLAS_BRICKS: [u32; 2] = [64, 64];
 /// Voxels per side of each global SDF clipmap.
 pub const GLOBAL_RESOLUTION: u32 = 192;
 /// Global SDF clipmaps: half-extent 25, 50, 100, 200 m.
@@ -98,6 +97,8 @@ struct GpuCard {
 
 /// A mesh on the GPU: an asset (and its bricks) per chunk.
 struct GpuMesh {
+    /// The field it was loaded from: the same mesh may come back with another detail.
+    data: Arc<super::sdf::MeshData>,
     chunks: Vec<(u32, Vec<u32>)>,
     /// All its bricks are in the atlas: before that no object shows it.
     whole: bool,
@@ -137,6 +138,8 @@ struct Clipmap {
 
 #[derive(Resource)]
 pub struct SdfGpu {
+    /// Layers of [`ATLAS_BRICKS`] that the atlas has.
+    atlas_layers: u32,
     pub scene_layout: BindGroupLayoutDescriptor,
     pub global_layout: BindGroupLayoutDescriptor,
     pub cull_layout: BindGroupLayoutDescriptor,
@@ -400,6 +403,7 @@ pub(super) fn init_sdf_gpu(
         scene_has_atlases: false,
         library_revision: 0,
         instances_revision: 0,
+        atlas_layers: 0,
         global_format,
         global: None,
         clipmaps,
@@ -433,7 +437,7 @@ impl SdfGpu {
             size: Extent3d {
                 width: ATLAS_BRICKS[0] * BRICK_SIZE,
                 height: ATLAS_BRICKS[1] * BRICK_SIZE,
-                depth_or_array_layers: ATLAS_BRICKS[2] * BRICK_SIZE,
+                depth_or_array_layers: self.atlas_layers * BRICK_SIZE,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -471,15 +475,19 @@ impl SdfGpu {
         self.global_bind_group = None;
     }
 
+    fn atlas_capacity(&self) -> u32 {
+        ATLAS_BRICKS[0] * ATLAS_BRICKS[1] * self.atlas_layers
+    }
+
     fn free_brick_count(&self) -> usize {
-        self.free_bricks.len() + (ATLAS_CAPACITY - self.next_brick) as usize
+        self.free_bricks.len() + (self.atlas_capacity() - self.next_brick) as usize
     }
 
     fn allocate_brick(&mut self) -> Option<u32> {
         if let Some(slot) = self.free_bricks.pop() {
             return Some(slot);
         }
-        (self.next_brick < ATLAS_CAPACITY).then(|| {
+        (self.next_brick < self.atlas_capacity()).then(|| {
             self.next_brick += 1;
             self.next_brick - 1
         })
@@ -497,7 +505,7 @@ impl SdfGpu {
                 }
             }
         }
-        self.meshes.insert(id, GpuMesh { chunks, whole: false });
+        self.meshes.insert(id, GpuMesh { data: data.clone(), chunks, whole: false });
         self.loading.push_back(LoadingMesh { mesh: id, data: data.clone(), chunk: 0, brick: 0 });
     }
 
@@ -509,7 +517,6 @@ impl SdfGpu {
             match self.allocate_brick() {
                 Some(slot) => slots.push(slot),
                 None => {
-                    warn!("patina: distance field atlas full, mesh skipped");
                     self.free_bricks.extend(slots);
                     return None;
                 }
@@ -681,26 +688,38 @@ fn prepare_sdf_scene(
     let gpu = gpu.as_mut();
     let mut scene_changed = false;
 
-    if gpu.library_revision != snapshot.library_revision {
+    if gpu.library_revision != snapshot.library_revision || gpu.atlas_layers != snapshot.atlas_layers {
+        if gpu.atlas_layers != snapshot.atlas_layers {
+            // Another size: everything is loaded again.
+            let loaded: Vec<AssetId<Mesh>> = gpu.meshes.keys().copied().collect();
+            loaded.into_iter().for_each(|id| gpu.remove_mesh(id));
+            gpu.free_bricks.clear();
+            gpu.next_brick = 0;
+            gpu.atlas = None;
+            gpu.atlas_layers = snapshot.atlas_layers;
+        }
         gpu.ensure_atlas(&device);
         let wanted: HashMap<AssetId<Mesh>, &Arc<super::sdf::MeshData>> =
             snapshot.meshes.iter().map(|(id, data)| (*id, data)).collect();
-        let stale: Vec<AssetId<Mesh>> = gpu.meshes.keys().filter(|id| !wanted.contains_key(*id)).copied().collect();
+        let stale: Vec<AssetId<Mesh>> = gpu
+            .meshes
+            .iter()
+            .filter(|(id, mesh)| wanted.get(*id).is_none_or(|data| !Arc::ptr_eq(data, &mesh.data)))
+            .map(|(id, _)| *id)
+            .collect();
         // Their bricks go to others at once: no object may look at them any longer.
         scene_changed = !stale.is_empty();
         for id in stale {
             gpu.remove_mesh(id);
         }
-        let mut left_out = (0, 0);
         for (id, data) in &snapshot.meshes {
             if gpu.meshes.contains_key(id) {
                 continue;
             }
             let count: usize = data.chunks.iter().map(|c| c.sdf.brick_count()).sum();
-            // Those that do not fit are skipped before loading half of one: retrying at every
+            // Those that do not fit (`sdf_fit` says which) are skipped before loading half of one: retrying at every
             // frame cost 150 ms and memory that never came back.
             if count > gpu.free_brick_count() {
-                left_out = (left_out.0 + 1, left_out.1 + count);
                 continue;
             }
             gpu.add_mesh(*id, data);
@@ -711,10 +730,6 @@ fn prepare_sdf_scene(
         }
         gpu.send_indirection(&device, &queue);
         gpu.library_revision = snapshot.library_revision;
-        if left_out.0 > 0 {
-            let (meshes, bricks) = left_out;
-            warn!("patina: distance field atlas full, {meshes} meshes without indirect light ({bricks} bricks)");
-        }
     }
     if !gpu.loading.is_empty() {
         let _span = info_span!("patina_load_shapes").entered();
@@ -1357,7 +1372,7 @@ mod tests {
             world_max: max,
             local_from_world: Mat4::from_translation(-at),
             scale_min: 1.0,
-            sdf: Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards: Vec::new() }] }),
+            sdf: Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards: Vec::new() }], level: 0 }),
             chunk: 0,
         }
     }

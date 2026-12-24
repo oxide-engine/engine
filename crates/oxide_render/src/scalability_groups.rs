@@ -106,6 +106,7 @@ impl Group {
 /// High is the defaults (a test checks it).
 pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Geometry, "r.facet.pixel_error", ["3", "2", "1.5", "1"]),
+    (Group::Geometry, "r.displacement.max_triangles", ["2000000", "4000000", "8000000", "16000000"]),
     (Group::Shadows, "r.shadows.directional_map_size", ["512", "1024", "2048", "2048"]),
     (Group::Shadows, "r.shadows.point_map_size", ["256", "512", "512", "1024"]),
     (Group::Shadows, "r.shadows.soft_sun", ["0", "1", "1", "1"]),
@@ -124,6 +125,7 @@ pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Volumetrics, "r.clouds.max_distance", ["15000", "25000", "0", "0"]),
     (Group::Volumetrics, "r.height_fog.max_steps", ["12", "24", "64", "128"]),
     (Group::Gi, "r.patina.max_quality", ["Low", "Medium", "High", "Ultra"]),
+    (Group::Gi, "r.patina.distance_field_mib", ["32", "64", "64", "128"]),
     (Group::Gi, "r.patina.trace_distance_scale", ["0.5", "0.75", "1", "1"]),
     (Group::Textures, "r.streaming.pool_mib", ["512", "1024", "2048", "3072"]),
     (Group::Water, "r.water.max_cascades", ["3", "4", "4", "4"]),

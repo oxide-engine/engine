@@ -70,7 +70,7 @@ const RECAPTURE_AFTER: [Duration; 2] = [Duration::from_millis(1500), Duration::f
 /// at. They were 24 to 39, and 31 is the layer of the editor's gizmos, which the
 /// editor camera draws: whenever the camera of that layer photographed a tree, its
 /// hidden coarse copy flashed in the viewport.
-const CAPTURE_LAYER_BASE: usize = 128;
+pub(crate) const CAPTURE_LAYER_BASE: usize = 128;
 
 /// Marks the internal entities of Patina (capture cameras): the editor does not
 /// show them and scenes do not save them.

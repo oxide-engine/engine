@@ -103,12 +103,43 @@ fn from_y_up(mesh: Mesh) -> Mesh {
     mesh
 }
 
+/// The mesh of each shape and size in use. Shapes that are the same share it: they are
+/// drawn together, and what is made out of a mesh (the triangles of a displacement, the
+/// distance field and the cards of the indirect light) is made and kept once. A level of
+/// two hundred equal bricks had two hundred of each.
+#[derive(Default)]
+struct ShapeMeshes(bevy::platform::collections::HashMap<ShapeKey, AssetId<Mesh>>);
+
+type ShapeKey = (std::mem::Discriminant<Shape>, [u32; 3]);
+
+fn key(shape: &Shape) -> ShapeKey {
+    let sizes = match *shape {
+        Shape::Cuboid { size } => size.to_array(),
+        Shape::Plane { size } => [size.x, size.y, 0.0],
+        Shape::Sphere { radius } => [radius, 0.0, 0.0],
+        Shape::Cylinder { radius, height } => [radius, height, 0.0],
+        Shape::Capsule { radius, length } => [radius, length, 0.0],
+    };
+    (std::mem::discriminant(shape), sizes.map(f32::to_bits))
+}
+
 fn build_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     shapes: Query<(Entity, &Shape), Changed<Shape>>,
+    mut shared: Local<ShapeMeshes>,
 ) {
+    if shapes.is_empty() {
+        return;
+    }
+    // Only the entities keep them alive: a size nobody has any more goes away.
+    shared.0.retain(|_, id| meshes.contains(*id));
     for (entity, shape) in &shapes {
+        let key = key(shape);
+        if let Some(mesh) = shared.0.get(&key).and_then(|id| meshes.get_strong_handle(*id)) {
+            commands.entity(entity).insert((BuiltMesh(mesh.id()), Mesh3d(mesh)));
+            continue;
+        }
         let mesh = match *shape {
             Shape::Cuboid { size } => meshes.add(from_y_up(Cuboid::from_size(y_up::size_back(size)).into())),
             Shape::Plane { size } => meshes.add(from_y_up(Plane3d::default().mesh().size(size.y, size.x).into())),
@@ -116,6 +147,7 @@ fn build_meshes(
             Shape::Cylinder { radius, height } => meshes.add(from_y_up(Cylinder::new(radius, height).into())),
             Shape::Capsule { radius, length } => meshes.add(from_y_up(Capsule3d::new(radius, length).into())),
         };
+        shared.0.insert(key, mesh.id());
         commands.entity(entity).insert((BuiltMesh(mesh.id()), Mesh3d(mesh)));
     }
 }
@@ -146,6 +178,29 @@ mod tests {
     fn outliner_follows_shape_initializes() {
         let mut world = World::new();
         IntoSystem::into_system(outliner_follows_shape).initialize(&mut world);
+    }
+
+    #[test]
+    fn equal_shapes_share_their_mesh() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(build_meshes);
+        let brick = Shape::Cuboid { size: Vec3::new(2.0, 1.0, 0.5) };
+        let first = world.spawn(brick).id();
+        schedule.run(&mut world);
+        // One that comes later too.
+        let second = world.spawn(brick).id();
+        let ball = world.spawn(Shape::Sphere { radius: 2.0 }).id();
+        schedule.run(&mut world);
+        let mesh = |world: &World, entity| world.get::<Mesh3d>(entity).unwrap().0.clone();
+        assert_eq!(mesh(&world, first), mesh(&world, second));
+        assert_ne!(mesh(&world, first), mesh(&world, ball));
+        // A new size is a mesh of its own, and the other brick stays as it was.
+        *world.get_mut::<Shape>(second).unwrap() = Shape::Cuboid { size: Vec3::ONE };
+        schedule.run(&mut world);
+        assert_ne!(mesh(&world, first), mesh(&world, second));
+        assert_eq!(world.resource::<Assets<Mesh>>().len(), 3);
     }
 
     #[test]
