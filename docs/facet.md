@@ -74,6 +74,7 @@ Materials:
 **Frame** (`render.rs`)
 1. Culling, pass 1: instances, hierarchy level by level, clusters. Frustum, LOD and occlusion are tested against the previous frame's depth pyramid; hidden ones go into lists to retest.
 2. Raster: software (compute, fixed point, top-left rule) for small clusters, hardware for the others, into an `R64Uint` visibility buffer with `atomicMax`. With the alpha mask the raster discards pixels below the threshold: it reads threshold, alpha and UV transform per material slot, and the color texture from a binding array of 256 textures (raster group 1: group 0 holds the view uniform with a dynamic offset, which cannot live in a binding array). It skips the clusters of Masked graph materials: after culling, `bins.wesl` groups them by material and each group goes through the hardware raster with the pipeline of its graph, which evaluates the mask (`docs/material-graph.md`, "Facet").
+   Deferred views do these two steps **before Bevy's prepass** (`early_pass`, `facet_early` in the profiler) and write their depth at once: the terrain and the other meshes behind a plant fail the depth test and are never shaded, which in a wood is most of the ground.
 3. Pyramid from the current depth (Bevy + pass 1), then pass 2 on the deferred ones.
 4. Deferred views:
    - depth and material index per pixel;

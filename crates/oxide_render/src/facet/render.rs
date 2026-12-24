@@ -1681,9 +1681,100 @@ fn cull_dispatch(
     dispatch(&mut pass);
 }
 
+/// The first pass of a view: what the pyramid of the previous frame lets see,
+/// into the visibility buffer.
+#[allow(clippy::too_many_arguments)]
+fn first_pass(
+    ctx: &mut RenderContext,
+    p: &Pipelines,
+    res: &FacetViewResources,
+    groups: &FacetViewBindGroups,
+    alpha: &BindGroup,
+    bins: &[BinDraw],
+    view_offset: u32,
+    overdraw: u32,
+    levels: u32,
+    raster_choice: u32,
+) {
+    let sync = |ctx: &mut RenderContext| {
+        ctx.command_encoder().copy_buffer_to_buffer(&res.args[0], 0, &res.indirect[0], 0, None);
+    };
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let timed = diagnostics.time_span(ctx.command_encoder(), "culling");
+    if !res.cpu_cut {
+        let g = &groups.cull[0];
+        cull_all_instances(ctx, g, view_offset, p.cull_instances, &res.blocks);
+        for level in 0..levels {
+            sync(ctx);
+            cull_dispatch(ctx, g, view_offset, p.cull_nodes, [level, 0], |pass| {
+                pass.dispatch_workgroups_indirect(&res.indirect[0], level as u64 * 16);
+            });
+        }
+        sync(ctx);
+        cull_dispatch(ctx, g, view_offset, p.cull_clusters, [0, raster_choice], |pass| {
+            pass.dispatch_workgroups_indirect(&res.indirect[0], ARGS_LEAVES as u64 * 4);
+            pass.set_pipeline(p.cull_finish);
+            pass.dispatch_workgroups(1, 1, 1);
+        });
+    }
+    sync(ctx);
+    {
+        let mut pass = ctx
+            .command_encoder()
+            .begin_compute_pass(&ComputePassDescriptor { label: Some("facet_clear"), timestamp_writes: None });
+        pass.set_pipeline(p.clear);
+        pass.set_immediates(0, bytemuck::bytes_of(&res.size));
+        pass.set_bind_group(0, &groups.clear, &[]);
+        pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
+    }
+    timed.end(ctx.command_encoder());
+    raster(ctx, p, res, groups, alpha, bins, view_offset, overdraw, 0);
+}
+
+/// The first pass of a deferred view, before Bevy's prepass: its depth is already
+/// there when the terrain and the other meshes are drawn, so what stands behind a
+/// plant is never shaded. `main_pass` does the rest.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn early_pass(
+    view: ViewQuery<(
+        &ExtractedCamera,
+        &ViewDepthStencilTexture,
+        &ViewUniformOffset,
+        &FacetViewResources,
+        &FacetViewBindGroups,
+        &ViewPrepassTextures,
+    )>,
+    pipelines: Option<Res<FacetPipelines>>,
+    pipeline_cache: Res<PipelineCache>,
+    gpu: Res<FacetGpuMeshes>,
+    debug: Res<FacetDebugView>,
+    raster_choice: Res<RasterChoice>,
+    materials: Res<super::material::FacetMaterials>,
+    mut ctx: RenderContext,
+) {
+    let (camera, depth, view_offset, res, groups, prepass) = view.into_inner();
+    let Some(pipelines) = pipelines else { return };
+    let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, Some(res.format)) else { return };
+    let Some(alpha) = materials.alpha.as_ref() else { return };
+    if prepass.deferred.is_none() || prepass.deferred_lighting_pass_id.is_none() {
+        return;
+    }
+    let bins = bin_draws(&materials, &pipeline_cache);
+    ctx.command_encoder().push_debug_group("facet_early");
+    let diagnostics = ctx.diagnostic_recorder();
+    let diagnostics = diagnostics.as_deref();
+    let span = diagnostics.time_span(ctx.command_encoder(), "facet_early");
+    let overdraw = (*debug == FacetDebugView::Overdraw) as u32;
+    first_pass(&mut ctx, &p, res, groups, alpha, &bins, view_offset.offset, overdraw, gpu.depth.min(MAX_LEVELS), raster_choice.0);
+    resolve_depth(&mut ctx, &p, camera, depth, groups, view_offset.offset);
+    span.end(ctx.command_encoder());
+    ctx.command_encoder().pop_debug_group();
+}
+
 #[allow(clippy::too_many_arguments)]
 /// Facet for a view. With `DEFERRED` it runs in the prepass and writes the G-buffer
-/// (only views with `DeferredPrepass`); without it, after the opaque pass with
+/// (only views with `DeferredPrepass`, after `early_pass`); without it, after the opaque pass with
 /// the provisional shading (forward views) or for the debug views.
 pub(crate) fn main_pass<const DEFERRED: bool>(
     view: ViewQuery<(
@@ -1734,36 +1825,10 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
     // And of its stages, `facet/…`: the profiler leaves them out of the total.
     let stage = |ctx: &mut RenderContext, name: &'static str| diagnostics.time_span(ctx.command_encoder(), name);
 
-    // Pass 1: culling with the pyramid of the previous frame.
-    let timed = stage(&mut ctx, "culling");
-    if !res.cpu_cut {
-        let g = &groups.cull[0];
-        cull_all_instances(&mut ctx, g, offset, p.cull_instances, &res.blocks);
-        for level in 0..levels {
-            sync(&mut ctx, 0);
-            cull_dispatch(&mut ctx, g, offset, p.cull_nodes, [level, 0], |pass| {
-                pass.dispatch_workgroups_indirect(&res.indirect[0], level as u64 * 16);
-            });
-        }
-        sync(&mut ctx, 0);
-        cull_dispatch(&mut ctx, g, offset, p.cull_clusters, [0, raster_choice.0], |pass| {
-            pass.dispatch_workgroups_indirect(&res.indirect[0], ARGS_LEAVES as u64 * 4);
-            pass.set_pipeline(p.cull_finish);
-            pass.dispatch_workgroups(1, 1, 1);
-        });
+    // Pass 1. A deferred view has done it before Bevy's prepass (`early_pass`).
+    if !DEFERRED {
+        first_pass(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, levels, raster_choice.0);
     }
-    sync(&mut ctx, 0);
-    {
-        let mut pass = ctx
-            .command_encoder()
-            .begin_compute_pass(&ComputePassDescriptor { label: Some("facet_clear"), timestamp_writes: None });
-        pass.set_pipeline(p.clear);
-        pass.set_immediates(0, bytemuck::bytes_of(&res.size));
-        pass.set_bind_group(0, &groups.clear, &[]);
-        pass.dispatch_workgroups(res.size.x.div_ceil(16), res.size.y.div_ceil(16), 1);
-    }
-    timed.end(ctx.command_encoder());
-    raster(&mut ctx, &p, res, groups, alpha, &bins, offset, overdraw, 0);
 
     // Pass 2: pyramid of the current depth (Bevy + pass 1), then what
     // pass 1 deferred is retested.
@@ -2070,6 +2135,14 @@ mod tests {
         let blocks = super::instance_blocks(&[(10, 3), (100, 130), (500, 0), (600, 64)]);
         assert_eq!(blocks, [[10, 3], [100, 64], [164, 64], [228, 2], [600, 64]]);
         assert!(super::instance_blocks(&[]).is_empty());
+    }
+
+    #[test]
+    fn view_passes_have_compatible_access() {
+        use bevy::prelude::*;
+        IntoSystem::into_system(super::early_pass).initialize(&mut World::new());
+        IntoSystem::into_system(super::main_pass::<true>).initialize(&mut World::new());
+        IntoSystem::into_system(super::main_pass::<false>).initialize(&mut World::new());
     }
 
     #[test]
@@ -2408,6 +2481,31 @@ fn resolve_color(
     pass.draw(0..3, 0..1);
 }
 
+/// Facet's depth into the depth of the view, where it is the nearest.
+fn resolve_depth(
+    ctx: &mut RenderContext,
+    p: &Pipelines,
+    camera: &ExtractedCamera,
+    depth: &ViewDepthStencilTexture,
+    groups: &FacetViewBindGroups,
+    view_offset: u32,
+) {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
+        label: Some("facet_resolve_depth"),
+        color_attachments: &[],
+        depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    if let Some(viewport) = camera.viewport.as_ref() {
+        pass.set_camera_viewport(viewport);
+    }
+    pass.set_render_pipeline(p.resolve_depth);
+    pass.set_bind_group(0, &groups.resolve, &[view_offset]);
+    pass.draw(0..3, 0..1);
+}
+
 /// Deferred G-buffer: Facet's depth into the view, material index
 /// per pixel, then one pass per material that writes Bevy's G-buffer.
 #[allow(clippy::too_many_arguments)]
@@ -2426,22 +2524,7 @@ fn resolve_gbuffer(
     prepass: &ViewPrepassTextures,
 ) {
     let viewport = camera.viewport.as_ref();
-    {
-        let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
-            label: Some("facet_resolve_depth"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if let Some(viewport) = viewport {
-            pass.set_camera_viewport(viewport);
-        }
-        pass.set_render_pipeline(p.resolve_depth);
-        pass.set_bind_group(0, &groups.resolve, &[view_offset]);
-        pass.draw(0..3, 0..1);
-    }
+    resolve_depth(ctx, p, camera, depth, groups, view_offset);
     {
         let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
             label: Some("facet_resolve_material"),

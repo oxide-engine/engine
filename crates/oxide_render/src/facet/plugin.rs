@@ -9,6 +9,7 @@ use bevy::render::view::prepare_view_targets;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::deferred::node::late_deferred_prepass;
+use bevy::core_pipeline::prepass::node::early_prepass;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 
@@ -261,7 +262,10 @@ impl Plugin for FacetPlugin {
                     render::shared_shadow_pass
                         .after(bevy::pbr::shared_shadow_pass::<{ bevy::pbr::EARLY_SHADOW_PASS }>)
                         .before(Core3dSystems::MainPass),
-                    // Deferred views: G-buffer in the prepass, before the light.
+                    // Deferred views: what is seen first, so that Bevy's prepass does not shade
+                    // the terrain behind it…
+                    render::early_pass.before(early_prepass).in_set(Core3dSystems::Prepass),
+                    // …and the rest with the G-buffer after it, before the light.
                     render::main_pass::<true>.after(late_deferred_prepass).in_set(Core3dSystems::Prepass),
                     // Forward views and debug views: after the opaque pass, before transmissive glass.
                     render::main_pass::<false>
