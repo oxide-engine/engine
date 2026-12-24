@@ -107,10 +107,16 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                 .and_then(Value::as_str)
                 .map(PathBuf::from)
                 .unwrap_or_else(project_browser::default_location);
-            let template = params.get("template").and_then(Value::as_str);
-            let root = project_browser::create_project(&location, &name, template)?;
-            crate::enter_project(&root, None, cx)?;
-            Ok(Step::Done(project_status(cx)))
+            let template = params.get("template").and_then(Value::as_str).map(str::to_owned);
+            // A template can be hundreds of megabytes: the editor goes on while it is copied.
+            Ok(Step::Finish {
+                work: Box::new(move || Ok(json!(project_browser::create_project(&location, &name, template.as_deref())?))),
+                finish: Box::new(|root, cx| {
+                    let root: PathBuf = serde_json::from_value(root)?;
+                    crate::enter_project(&root, None, cx)?;
+                    Ok(project_status(cx))
+                }),
+            })
         })(),
         methods::PROJECT_TEMPLATES => project_browser::templates_json().map(Step::Done),
         methods::PROJECT_BROWSER => {
