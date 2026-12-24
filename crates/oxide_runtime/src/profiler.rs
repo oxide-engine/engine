@@ -340,6 +340,9 @@ fn counts(world: &mut World) -> Counts {
     let mut counts = Counts { entities, meshes, cameras, lights, shadow_casting_lights: shadows, ..default() };
     #[cfg(feature = "render")]
     {
+        if let Some(maps) = world.get_resource::<oxide_render::light_shadows::LightShadowMaps>() {
+            (counts.light_shadow_maps_drawn, counts.light_shadow_maps) = maps.read();
+        }
         counts.facet_meshes = world.query_filtered::<(), With<oxide_render::facet::FacetMesh3d>>().iter(world).count() as u64;
         counts.particle_effects =
             world.query_filtered::<(), With<oxide_render::vfx::ParticleEffect>>().iter(world).count() as u64;

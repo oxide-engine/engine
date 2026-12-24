@@ -308,7 +308,7 @@ fn meters(value: f32) -> String {
 }
 
 /// `1234567` → `1,234,567`.
-fn thousands(value: u64) -> String {
+pub(crate) fn thousands(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {

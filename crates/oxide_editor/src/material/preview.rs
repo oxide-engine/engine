@@ -67,6 +67,8 @@ pub struct Preview {
     pub thumbnails: HashMap<NodeId, Arc<RenderImage>>,
     /// The material status according to the game (shader errors included).
     pub status: Option<MaterialStatus>,
+    /// Triangles of the preview mesh, with the subdivision of the material.
+    pub triangles: Option<u64>,
     /// `false` if the game is not connected.
     pub connected: bool,
     pub error: Option<String>,
@@ -108,6 +110,7 @@ impl Default for Preview {
             image: None,
             thumbnails: HashMap::new(),
             status: None,
+            triangles: None,
             connected: false,
             error: None,
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -477,8 +480,9 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
                 Ok(decoded) => {
                     preview.connected = true;
                     preview.error = None;
-                    let mut changed = preview.status.as_ref() != Some(&decoded.reply.status);
+                    let mut changed = preview.status.as_ref() != Some(&decoded.reply.status) || preview.triangles != decoded.reply.triangles;
                     preview.status = Some(decoded.reply.status);
+                    preview.triangles = decoded.reply.triangles;
                     if let Some(image) = decoded.frame
                         && decoded.reply.frame_serial > preview.shown_serial
                     {

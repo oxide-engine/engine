@@ -133,6 +133,8 @@ fn preview_method(
     mut preview: ResMut<MaterialPreview>,
     mut sessions: ResMut<PreviewSessions>,
     mut cameras: Query<&mut GlobalTransform, With<PreviewCamera>>,
+    subjects: Query<&Mesh3d>,
+    meshes: Res<Assets<Mesh>>,
 ) -> BrpResult {
     let request: protocol::PreviewParams = parse_params(params)?;
     let session: String = request.session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
@@ -207,6 +209,11 @@ fn preview_method(
         thumbnail_columns: preview.thumbnail_columns,
         frame_serial: preview.frame.as_ref().map_or(0, |f| f.serial),
         thumbnails_serial: preview.thumbnails.as_ref().map_or(0, |f| f.serial),
+        triangles: preview
+            .subject()
+            .and_then(|subject| subjects.get(subject).ok())
+            .and_then(|mesh| meshes.get(mesh)?.indices())
+            .map(|indices| (indices.len() / 3) as u64),
     };
     serde_json::to_value(reply).map_err(BrpError::internal)
 }

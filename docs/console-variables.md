@@ -38,12 +38,15 @@ quality limits, the lowest always applies.
 | `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
 | `r.shadows.point_map_size` | 512 | side of the shadow map of point lights and spot lights, power of two |
 | `r.shadows.soft_sun` | 1 | shadows of the sun as soft as its size makes them ([the shadows of the sun](rendering.md#the-shadows-of-the-sun)); 0: the same narrow edge everywhere |
+| `r.shadows.still_lights` | 1 | point and spot lights draw their shadow map again only when something that they reach changes ([the lamps at rest](rendering.md#the-lamps-at-rest)); 0: at every frame |
+| `r.displacement.max_triangles` | 8000000 | triangles that the meshes subdivided for Displacement have together (100,000–100,000,000); beyond it the heaviest get longer edges ([material-graph.md](material-graph.md)) |
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
 | `r.streaming.pool_mib` | 2048 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
 | `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
 | `r.terrain.displacement` | 1 | gives the ground near the camera the relief of its layers ([the relief of the ground](terrain.md#the-relief-of-the-ground)); 0: as smooth as its samples |
 | `r.terrain.displacement_distance` | 64 | metres from the camera where the relief has gone flat |
 | `r.terrain.virtual_texture_size` | 1024 | texels per side of each level of the virtual texture of the ground, rounded to a power of two (1024: a centimetre near the camera, 117 MB) |
+| `r.patina.distance_field_mib` | 64 | video memory of the distance fields of the meshes, in MiB (16–256); a level that needs more gets coarser fields, the heaviest meshes first |
 | `r.patina.max_quality` | `High` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
 | `r.water.screen_reflections` | 1 | 0: the water does not reflect what is on screen |
@@ -76,11 +79,11 @@ A game starts at **High**.
 | Group | Variables |
 |---|---|
 | `sg.overall` | sets all the groups below |
-| `sg.geometry` | `r.facet.pixel_error` |
+| `sg.geometry` | `r.facet.pixel_error`, `r.displacement.max_triangles` |
 | `sg.shadows` | `r.shadows.*`, `r.facet.shadow_error`, `r.contact_shadows.enabled` |
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
-| `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
+| `sg.gi` | `r.patina.max_quality`, `r.patina.distance_field_mib`, `r.patina.trace_distance_scale` |
 | `sg.textures` | `r.streaming.pool_mib` |
 | `sg.water` | `r.water.*` |
 
@@ -91,6 +94,7 @@ changes (a test checks it, variable by variable).
 | Variable | Low | Medium | High | Ultra |
 |---|---|---|---|---|
 | `r.facet.pixel_error` | 3 | 2 | 1.5 | 1 |
+| `r.displacement.max_triangles` | 2000000 | 4000000 | 8000000 | 16000000 |
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
 | `r.shadows.soft_sun` | 0 | 1 | 1 | 1 |
@@ -107,6 +111,7 @@ changes (a test checks it, variable by variable).
 | `r.clouds.max_distance` | 15000 | 25000 | 0 | 0 |
 | `r.height_fog.max_steps` | 12 | 24 | 64 | 128 |
 | `r.patina.max_quality` | Low | Medium | High | Ultra |
+| `r.patina.distance_field_mib` | 32 | 64 | 64 | 128 |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
 | `r.streaming.pool_mib` | 512 | 1024 | 2048 | 3072 |
 | `r.water.max_cascades` | 3 | 4 | 4 | 4 |

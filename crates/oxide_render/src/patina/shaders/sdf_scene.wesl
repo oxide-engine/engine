@@ -25,8 +25,9 @@ struct SdfObject {
 
 const NO_BRICK: u32 = 0xFFFFFFFFu;
 const BRICK_UNIQUE: f32 = 7.0;
-// Dimensions of the atlas in bricks: they must match `sdf_gpu.rs`.
-const ATLAS_BRICKS: vec3<u32> = vec3<u32>(64u, 64u, 32u);
+// Bricks of a layer of the atlas: they must match `sdf_gpu.rs`. How many layers it has
+// depends on the quality.
+const ATLAS_BRICKS: vec2<u32> = vec2<u32>(64u, 64u);
 
 @group(1) @binding(0) var sdf_atlas: texture_3d<f32>;
 @group(1) @binding(1) var sdf_sampler: sampler;
@@ -57,7 +58,7 @@ fn sample_mesh_sdf(asset_index: u32, p_volume: vec3<f32>) -> f32 {
         slot / (ATLAS_BRICKS.x * ATLAS_BRICKS.y),
     );
     let texel = vec3<f32>(atlas_brick * 8u) + local + 0.5;
-    let encoded = textureSampleLevel(sdf_atlas, sdf_sampler, texel / vec3<f32>(ATLAS_BRICKS * 8u), 0.0).r;
+    let encoded = textureSampleLevel(sdf_atlas, sdf_sampler, texel / vec3<f32>(textureDimensions(sdf_atlas)), 0.0).r;
     return (encoded - 0.5) * 2.0 * band;
 }
 

@@ -552,6 +552,7 @@ impl ProfilerPanel {
             (tr("Facet meshes"), c.facet_meshes.to_string()),
             (tr("Facet clusters drawn"), c.facet_clusters.map_or("—".to_owned(), |n| n.to_string())),
             (tr("Lights"), trf("{n} ({shadows} with shadows)", &[("n", &c.lights), ("shadows", &c.shadow_casting_lights)])),
+            (tr("Lamp shadow maps redrawn"), trf("{n} of {all}", &[("n", &c.light_shadow_maps_drawn), ("all", &c.light_shadow_maps)])),
             (tr("Particle effects"), c.particle_effects.to_string()),
         ];
         kv.push((tr("Game cameras"), c.cameras.to_string()));

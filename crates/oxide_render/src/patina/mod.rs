@@ -22,6 +22,8 @@ pub mod radiance_cache;
 #[cfg(feature = "bevy")]
 pub mod sdf;
 #[cfg(feature = "bevy")]
+mod sdf_fit;
+#[cfg(feature = "bevy")]
 mod sdf_gpu;
 #[cfg(feature = "bevy")]
 mod settings;
