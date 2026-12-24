@@ -3,7 +3,6 @@
 //! `oxide.tarsia.reload`, `oxide.tarsia.rewind` and `oxide.tarsia.inspect`.
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;
@@ -32,6 +31,8 @@ impl Plugin for TarsiaGluePlugin {
         app.init_resource::<natives::NativeRequests>()
             .add_systems(PreUpdate, natives::publish_runtime_natives)
             .add_systems(Update, natives::apply_native_requests);
+        #[cfg(feature = "physics")]
+        oxide_tarsia::bevy_runtime::answer_physics_with::<EnginePhysics>(app);
         app.add_plugins(TarsiaPlugin)
             .add_systems(Startup, autoload_scripts)
             .add_systems(
@@ -53,10 +54,30 @@ impl Plugin for TarsiaGluePlugin {
     }
 }
 
+/// `Physics.*` of the scripts, answered by the physics engine: every shape as it
+/// is, turned boxes, imported models and terrain included.
+#[cfg(feature = "physics")]
+pub struct EnginePhysics;
+
+#[cfg(feature = "physics")]
+impl oxide_tarsia::bevy_runtime::ScriptPhysics for EnginePhysics {
+    type Param = oxide_physics::query::PhysicsQuery<'static, 'static>;
+
+    fn raycast_any(
+        physics: &bevy::ecs::system::SystemParamItem<Self::Param>,
+        from: Vec3,
+        to: Vec3,
+        ignore: &[Entity],
+    ) -> Option<bool> {
+        let filter = oxide_physics::query::QueryFilter::excluding(ignore.iter().copied()).without_sensors();
+        let hit = Dir3::new(to - from).ok().and_then(|direction| physics.raycast(from, direction, from.distance(to), &filter));
+        Some(hit.is_some())
+    }
+}
+
 fn prepare_runtime_hooks(
     mut hooks: ResMut<TarsiaNativeHooks>,
     #[cfg(feature = "gameplay")] nav_entities: Query<(Entity, Option<&oxide_gameplay::nav::NavPath>), With<oxide_gameplay::nav::NavAgent>>,
-    #[cfg(feature = "physics")] colliders: Query<(Entity, &GlobalTransform, &oxide_physics::components::Collider)>,
 ) {
     let mut ext_nav = HashSet::new();
     let mut ext_status = std::collections::HashMap::new();
@@ -74,34 +95,6 @@ fn prepare_runtime_hooks(
     }
     hooks.external_nav_entities = ext_nav;
     hooks.external_nav_status = ext_status;
-
-    #[cfg(feature = "physics")]
-    {
-        let boxes: Vec<(u64, [f32; 3], [f32; 3])> = colliders
-            .iter()
-            .filter_map(|(e, gt, col)| {
-                let (scale, _, translation) = gt.to_scale_rotation_translation();
-                let half = match *col {
-                    oxide_physics::components::Collider::Cuboid { size } => size * 0.5 * scale.abs(),
-                    oxide_physics::components::Collider::Sphere { radius } => Vec3::splat(radius) * scale.abs(),
-                    oxide_physics::components::Collider::Capsule { radius, height }
-                    | oxide_physics::components::Collider::Cylinder { radius, height } => {
-                        Vec3::new(radius, radius, height * 0.5) * scale.abs()
-                    }
-                    oxide_physics::components::Collider::ConvexFromMesh
-                    | oxide_physics::components::Collider::TrimeshFromMesh => return None,
-                };
-                Some((e.to_bits(), translation.to_array(), half.to_array()))
-            })
-            .collect();
-        let boxes = Arc::new(boxes);
-        hooks.raycast_any = Some(Arc::new(move |from, to, ignore| {
-            boxes
-                .iter()
-                .filter(|(eid, _, _)| !ignore.contains(eid))
-                .any(|(_, c, h)| segment_hits_aabb(from, to, *c, *h))
-        }));
-    }
 }
 
 /// Overrides edited after the instance started (Details, undo, a drag in
@@ -239,35 +232,6 @@ fn apply_nav_intents(
     }
     #[cfg(not(feature = "gameplay"))]
     hooks.pending_nav.clear();
-}
-
-#[cfg(feature = "physics")]
-fn segment_hits_aabb(from: [f32; 3], to: [f32; 3], center: [f32; 3], half: [f32; 3]) -> bool {
-    let mut tmin = 0.0f32;
-    let mut tmax = 1.0f32;
-    for i in 0..3 {
-        let d = to[i] - from[i];
-        let mn = center[i] - half[i];
-        let mx = center[i] + half[i];
-        if d.abs() < 1e-6 {
-            if from[i] < mn || from[i] > mx {
-                return false;
-            }
-        } else {
-            let inv = 1.0 / d;
-            let mut t1 = (mn - from[i]) * inv;
-            let mut t2 = (mx - from[i]) * inv;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 fn autoload_scripts(
@@ -863,6 +827,47 @@ mod tests {
         let mut world = World::new();
         let mut system = IntoSystem::into_system(apply_changed_overrides);
         system.initialize(&mut world);
+    }
+
+    /// The rays of a script see what a player bumps into: a box as it is turned, the
+    /// collision a model brought along, and not the zones that only notice things.
+    #[cfg(feature = "physics")]
+    #[test]
+    fn script_rays_meet_the_solids_of_the_level() {
+        use bevy::ecs::system::RunSystemOnce;
+        use oxide_physics::{Collider, ModelCollider, ModelCollision, ModelShape, OxidePhysicsPlugin, PhysicsQuery, RigidBody, Sensor};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, OxidePhysicsPlugin)).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_millis(20),
+        ));
+        app.update();
+        // A thin wall across the way, turned by an eighth of a turn.
+        let wall = Collider::Cuboid { size: Vec3::new(4.0, 0.2, 2.0) };
+        let turned = Transform::from_xyz(5.0, 0.0, 1.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_4));
+        let wall = app.world_mut().spawn((RigidBody::Static, wall, turned)).id();
+        let shape = (Vec3::Z, Quat::IDENTITY, ModelShape::Box { half: Vec3::splat(0.5) });
+        let model = ModelCollider(std::sync::Arc::new(ModelCollision::new(vec![shape])));
+        app.world_mut().spawn((model, Transform::from_xyz(5.0, 10.0, 0.0)));
+        app.world_mut().spawn((Sensor, Collider::Cuboid { size: Vec3::splat(2.0) }, Transform::from_xyz(5.0, 20.0, 1.0)));
+        for _ in 0..4 {
+            app.update();
+        }
+        let mut blocked = |from: Vec2, to: Vec2, ignore: Vec<Entity>| {
+            app.world_mut()
+                .run_system_once(move |physics: PhysicsQuery| {
+                    <EnginePhysics as oxide_tarsia::bevy_runtime::ScriptPhysics>::raycast_any(&physics, from.extend(1.0), to.extend(1.0), &ignore)
+                })
+                .unwrap()
+                .unwrap()
+        };
+        assert!(blocked(Vec2::ZERO, Vec2::X * 10.0, vec![]));
+        assert!(!blocked(Vec2::ZERO, Vec2::X * 4.0, vec![]), "it stops where it is told");
+        assert!(!blocked(Vec2::ZERO, Vec2::X * 10.0, vec![wall]));
+        // Inside the box around the wall, but not where the wall is.
+        assert!(!blocked(Vec2::new(0.0, 1.3), Vec2::new(5.8, 1.3), vec![]));
+        assert!(blocked(Vec2::new(0.0, 1.3), Vec2::new(7.0, 1.3), vec![]));
+        assert!(blocked(Vec2::new(0.0, 10.0), Vec2::new(10.0, 10.0), vec![]), "the model");
+        assert!(!blocked(Vec2::new(0.0, 20.0), Vec2::new(10.0, 20.0), vec![]), "the zone");
     }
 
     #[test]

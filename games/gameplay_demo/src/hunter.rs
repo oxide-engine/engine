@@ -3,17 +3,17 @@
 //!
 //! This module exposes the marker/configuration component [`Hunter`], the event
 //! [`ResetHunters`], the spawn bundle [`hunter_bundle`] and the thin bridge to
-//! `NavAgent`, `Collider` and `Blackboard` (used by the sound alarm in `sounds.rs`).
+//! `NavAgent` and `Blackboard` (used by the sound alarm in `sounds.rs`).
 
 use std::collections::HashSet;
-use std::sync::Arc;
 
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
-use oxide_runtime::physics::{CharacterInput, Collider, RigidBody};
+use oxide_runtime::physics::{CharacterInput, Collider};
+use oxide_runtime::tarsia::EnginePhysics;
 use oxide_runtime::tarsia_lang::bevy_runtime::{
     TarsiaFieldOverride, TarsiaNativeHooks, TarsiaPlugin, TarsiaRuntime, TarsiaSchedule,
-    TarsiaScript,
+    TarsiaScript, answer_physics_with,
 };
 use oxide_runtime::tarsia_lang::vm::Value;
 
@@ -54,6 +54,7 @@ pub fn plugin(app: &mut App) {
     if !app.is_plugin_added::<TarsiaPlugin>() {
         app.add_plugins(TarsiaPlugin);
     }
+    answer_physics_with::<EnginePhysics>(app);
     app.add_systems(Startup, load_hunter_script)
         .add_systems(
             FixedUpdate,
@@ -81,7 +82,6 @@ fn load_hunter_script(mut runtime: ResMut<TarsiaRuntime>) {
 fn prepare_hunter_tarsia(
     mut hooks: ResMut<TarsiaNativeHooks>,
     nav_entities: Query<(Entity, Option<&NavPath>), With<NavAgent>>,
-    colliders: Query<(Entity, &Transform, Option<&GlobalTransform>, &Collider, Option<&RigidBody>)>,
 ) {
     let mut ext_nav = HashSet::new();
     let mut ext_status = std::collections::HashMap::new();
@@ -97,34 +97,6 @@ fn prepare_hunter_tarsia(
     }
     hooks.external_nav_entities = ext_nav;
     hooks.external_nav_status = ext_status;
-
-    if hooks.raycast_any.is_none() || cfg!(test) {
-        let boxes: Vec<(u64, [f32; 3], [f32; 3])> = colliders
-            .iter()
-            .filter_map(|(e, tf, gt, col, _rb)| {
-                let (scale, _, translation) = match gt {
-                    Some(g) => g.to_scale_rotation_translation(),
-                    None => (tf.scale, tf.rotation, tf.translation),
-                };
-                let half = match *col {
-                    Collider::Cuboid { size } => size * 0.5 * scale.abs(),
-                    Collider::Sphere { radius } => Vec3::splat(radius) * scale.abs(),
-                    Collider::Capsule { radius, height } | Collider::Cylinder { radius, height } => {
-                        Vec3::new(radius, radius, height * 0.5) * scale.abs()
-                    }
-                    Collider::ConvexFromMesh | Collider::TrimeshFromMesh => return None,
-                };
-                Some((e.to_bits(), translation.to_array(), half.to_array()))
-            })
-            .collect();
-        let boxes = Arc::new(boxes);
-        hooks.raycast_any = Some(Arc::new(move |from, to, ignore| {
-            boxes
-                .iter()
-                .filter(|(eid, _, _)| !ignore.contains(eid))
-                .any(|(_, c, h)| segment_hits_aabb(from, to, *c, *h))
-        }));
-    }
 }
 
 fn sync_hunter_after_tarsia(
@@ -237,34 +209,6 @@ pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
         crate::sounds::hunter_hum(),
         hunter,
     )
-}
-
-fn segment_hits_aabb(from: [f32; 3], to: [f32; 3], center: [f32; 3], half: [f32; 3]) -> bool {
-    let mut tmin = 0.0f32;
-    let mut tmax = 1.0f32;
-    for i in 0..3 {
-        let d = to[i] - from[i];
-        let mn = center[i] - half[i];
-        let mx = center[i] + half[i];
-        if d.abs() < 1e-6 {
-            if from[i] < mn || from[i] > mx {
-                return false;
-            }
-        } else {
-            let inv = 1.0 / d;
-            let mut t1 = (mn - from[i]) * inv;
-            let mut t2 = (mx - from[i]) * inv;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 #[cfg(test)]

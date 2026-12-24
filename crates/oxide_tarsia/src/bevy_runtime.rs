@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use bevy::ecs::component::{ComponentCloneBehavior, ComponentDescriptor, ComponentId, StorageType};
+use bevy::ecs::system::{StaticSystemParam, SystemParam, SystemParamItem};
 use bevy::prelude::*;
 use bevy::ptr::OwningPtr;
 use oxide_cvar::{
@@ -22,7 +23,7 @@ use crate::bytecode::{BytecodeModule, CompiledUnit};
 use crate::diagnostic::Severity;
 use crate::project::TarsiaProject;
 use crate::types::{ComponentSchema, FieldSchema, Type, WorldSchema};
-use crate::vm::{HostBridge, TarsiaFnBinding, TaskInstance, Value, Vm};
+use crate::vm::{HostBridge, TarsiaFnBinding, TaskInstance, Value, Vm, mix_values};
 
 const MAX_HISTORY_TICKS: usize = 600;
 
@@ -85,7 +86,7 @@ pub struct TarsiaCvarSnapshot {
     pub values: HashMap<String, Value>,
 }
 
-/// Lightweight AABB collider used by the fallback of `Physics.raycast_any` when no external physics hook is active.
+/// A box for `Physics.raycast_any` in a world without physics (see [`ScriptPhysics`]).
 #[derive(Component, Reflect, Clone, Copy, Debug)]
 #[reflect(Component, Default)]
 pub struct TarsiaCollider {
@@ -113,13 +114,47 @@ pub struct TarsiaNavIntent {
 /// (`None` if the function does not exist).
 pub type NativeHook = Arc<dyn Fn(&str, &[Value]) -> Option<Value> + Send + Sync>;
 
-/// Hooks the host can extend (e.g. `oxide_runtime` with `PhysicsQuery`/colliders and `NavAgent`).
+/// What answers the `Physics.*` functions of the scripts: `oxide_runtime` gives
+/// them the physics engine, through [`answer_physics_with`].
+pub trait ScriptPhysics: Send + Sync + 'static {
+    /// What the answers are read from.
+    type Param: SystemParam + 'static;
+
+    /// Whether something solid stands between two points, `ignore` aside.
+    /// `None` in a world without physics: the [`TarsiaCollider`]s answer.
+    fn raycast_any(physics: &SystemParamItem<Self::Param>, from: Vec3, to: Vec3, ignore: &[Entity]) -> Option<bool>;
+}
+
+/// A world without physics.
+struct NoPhysics;
+
+impl ScriptPhysics for NoPhysics {
+    type Param = ();
+
+    fn raycast_any(_: &(), _: Vec3, _: Vec3, _: &[Entity]) -> Option<bool> {
+        None
+    }
+}
+
+/// The scripts are run by the system that [`answer_physics_with`] added.
+#[derive(Resource)]
+struct PhysicsAnswers;
+
+/// Gives the scripts of `app` the physics that `P` reads, before or after
+/// [`TarsiaPlugin`]. The first one stays.
+pub fn answer_physics_with<P: ScriptPhysics>(app: &mut App) {
+    if app.world().contains_resource::<PhysicsAnswers>() {
+        return;
+    }
+    app.insert_resource(PhysicsAnswers).add_systems(FixedUpdate, step_tarsia_scripts::<P>.in_set(TarsiaSchedule::StepScripts));
+}
+
+/// Hooks the host can extend (e.g. `oxide_runtime` with `NavAgent`).
 #[derive(Resource, Default, Clone)]
 pub struct TarsiaNativeHooks {
     /// Native namespaces served by other crates (`audio`, `clock`, `music`,
     /// `level`, `midi`, `osc`), by namespace name. Read at the fixed tick.
     pub natives: HashMap<String, NativeHook>,
-    pub raycast_any: Option<Arc<dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync>>,
     /// Entities with an external `NavAgent` (`oxide_gameplay`): navigation commands
     /// emit `pending_nav` without directly moving `Transform` in the kinematic fallback.
     pub external_nav_entities: HashSet<Entity>,
@@ -294,6 +329,18 @@ pub struct TarsiaRuntime {
     /// Systems and patches that do not run (a disabled patch, a level patch
     /// outside its level).
     pub disabled_systems: HashSet<String>,
+    /// The fields of each script component that some script reads on another
+    /// entity: the only ones the snapshot of the tick copies.
+    read_fields: HashMap<String, Vec<String>>,
+    /// Events sent by the handlers of a tick, delivered in the next one.
+    late_sends: Vec<PendingSend>,
+    /// Of `shuffled()`: another at each Play, the same when the time is rewound.
+    random_seed: u64,
+}
+
+fn new_random_seed() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
 }
 
 impl Default for TarsiaRuntime {
@@ -320,6 +367,9 @@ impl Default for TarsiaRuntime {
             next_ask_id: 1,
             patches: HashMap::new(),
             disabled_systems: HashSet::new(),
+            read_fields: HashMap::new(),
+            late_sends: Vec::new(),
+            random_seed: new_random_seed(),
         }
     }
 }
@@ -413,6 +463,16 @@ impl TarsiaRuntime {
                 self.script_components.entry(script_key(&unit.script)).or_default().push(unit.name.clone());
             }
             self.units.insert(unit.name.clone(), unit);
+        }
+        self.read_fields.clear();
+        for (component, field) in self.units.values().flat_map(CompiledUnit::component_reads) {
+            let public = self.units.get(component).filter(|unit| !unit.is_system);
+            if public.is_some_and(|unit| unit.fields.iter().any(|known| known.name == field)) {
+                let fields = self.read_fields.entry(component.to_owned()).or_default();
+                if !fields.iter().any(|known| known == field) {
+                    fields.push(field.to_owned());
+                }
+            }
         }
     }
 
@@ -511,6 +571,8 @@ impl TarsiaRuntime {
         self.history.clear();
         self.system_history.clear();
         self.last_errors.clear();
+        self.late_sends.clear();
+        self.random_seed = new_random_seed();
     }
 
     /// Restores all instances to `ticks_ago` ticks back (Time-Travel).
@@ -560,7 +622,10 @@ impl Plugin for TarsiaPlugin {
                     .chain(),
             )
             .add_systems(FixedUpdate, sync_tarsia_cvars.in_set(TarsiaSchedule::PrepareCvars))
-            .add_systems(FixedUpdate, step_tarsia_scripts.in_set(TarsiaSchedule::StepScripts))
+            .add_systems(
+                FixedUpdate,
+                step_tarsia_scripts::<NoPhysics>.in_set(TarsiaSchedule::StepScripts).run_if(not(resource_exists::<PhysicsAnswers>)),
+            )
             .add_systems(FixedUpdate, sync_dynamic_ecs_columns.in_set(TarsiaSchedule::SyncColumns));
     }
 }
@@ -848,9 +913,13 @@ struct EntitySnapshot {
     rot: [f32; 4],
     scale: [f32; 3],
     name: Option<String>,
+    /// The component of its script, by name also when the entity leaves it to be the first one.
     script_component: Option<String>,
+    /// The fields of its script that other scripts read.
+    script_fields: Vec<(String, Value)>,
 }
 
+#[derive(Clone)]
 struct PendingSend {
     sender: u64,
     seq: u32,
@@ -869,22 +938,45 @@ struct PendingAsk {
 }
 
 struct PendingSpawn {
+    entity: Entity,
     prefab: Option<String>,
     fields: Vec<(String, Value)>,
 }
 
-struct BevyHostBridge<'a> {
-    entity: Entity,
+/// Where an entity is: position, rotation and scale.
+type Place = ([f32; 3], [f32; 4], [f32; 3]);
+
+const NO_PLACE: Place = ([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]);
+
+/// What every script reads in a tick.
+struct Scene<'a> {
     dt: f32,
     /// Seconds of game time, for `time()`.
     time: f32,
     snapshot: &'a HashMap<u64, EntitySnapshot>,
-    cvar_snapshot: &'a HashMap<String, Value>,
-    colliders: &'a [(u64, [f32; 3], [f32; 3])],
-    raycast_hook: Option<&'a (dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
+    cvars: &'a HashMap<String, Value>,
+    raycast_any: &'a dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool,
     natives: &'a HashMap<String, NativeHook>,
-    use_external_nav: bool,
-    external_nav_status: Option<(bool, [f32; 3])>,
+    external_nav: &'a HashSet<Entity>,
+    external_nav_status: &'a HashMap<Entity, (bool, [f32; 3])>,
+}
+
+/// What the scripts of a tick ask of the world, applied once they have all run.
+#[derive(Default)]
+struct Outcome {
+    sends: Vec<PendingSend>,
+    asks: Vec<PendingAsk>,
+    spawns: Vec<PendingSpawn>,
+    despawns: Vec<u64>,
+    nav: Vec<TarsiaNavIntent>,
+    places: HashMap<Entity, Place>,
+}
+
+struct BevyHostBridge<'a> {
+    entity: Entity,
+    scene: &'a Scene<'a>,
+    new_entity: &'a mut dyn FnMut() -> Entity,
+    random: u64,
     nav_intent: Option<TarsiaNavIntent>,
     self_pos: [f32; 3],
     self_rot: [f32; 4],
@@ -899,6 +991,45 @@ struct BevyHostBridge<'a> {
 }
 
 impl<'a> BevyHostBridge<'a> {
+    /// The host of the script of `entity`, which stands at `place`.
+    fn new(
+        entity: Entity,
+        place: Place,
+        scene: &'a Scene<'a>,
+        random_seed: u64,
+        new_entity: &'a mut dyn FnMut() -> Entity,
+        next_ask_id: &'a mut u64,
+    ) -> Self {
+        Self {
+            entity,
+            scene,
+            new_entity,
+            random: random_seed ^ entity.to_bits().rotate_left(32) ^ u64::from(scene.time.to_bits()),
+            nav_intent: None,
+            self_pos: place.0,
+            self_rot: place.1,
+            self_scale: place.2,
+            self_dirty_transform: false,
+            seq: 0,
+            next_ask_id,
+            sends: Vec::new(),
+            asks: Vec::new(),
+            spawns: Vec::new(),
+            despawns: Vec::new(),
+        }
+    }
+
+    fn finish(self, outcome: &mut Outcome) {
+        if self.self_dirty_transform {
+            outcome.places.insert(self.entity, (self.self_pos, self.self_rot, self.self_scale));
+        }
+        outcome.sends.extend(self.sends);
+        outcome.asks.extend(self.asks);
+        outcome.spawns.extend(self.spawns);
+        outcome.despawns.extend(self.despawns);
+        outcome.nav.extend(self.nav_intent);
+    }
+
     fn next_seq(&mut self) -> u32 {
         let s = self.seq;
         self.seq += 1;
@@ -912,26 +1043,30 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     }
 
     fn read_cvar(&mut self, name: &str) -> Value {
-        self.cvar_snapshot
+        self.scene
+            .cvars
             .get(&name.to_ascii_lowercase())
             .cloned()
             .unwrap_or(Value::None)
     }
 
     fn physics_raycast_any(&mut self, from: [f32; 3], to: [f32; 3], ignore: &[u64]) -> bool {
-        if let Some(hook) = self.raycast_hook {
-            return hook(from, to, ignore);
-        }
-        self.colliders
-            .iter()
-            .filter(|(eid, _, _)| !ignore.contains(eid))
-            .any(|(_, center, half)| segment_hits_aabb(from, to, *center, *half))
+        (self.scene.raycast_any)(from, to, ignore)
+    }
+
+    fn random(&mut self) -> u64 {
+        // SplitMix64.
+        self.random = self.random.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.random;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
     }
 
     fn nav_move_to(&mut self, _entity: u64, point: [f32; 3], speed: f32) -> bool {
-        if self.use_external_nav {
-            let arrived = self.external_nav_status.is_some_and(|(done, goal)| {
-                done && ((goal[0] - point[0]).powi(2)
+        if self.scene.external_nav.contains(&self.entity) {
+            let arrived = self.scene.external_nav_status.get(&self.entity).is_some_and(|(done, goal)| {
+                *done && ((goal[0] - point[0]).powi(2)
                     + (goal[1] - point[1]).powi(2)
                     + (goal[2] - point[2]).powi(2))
                     <= 0.05 * 0.05
@@ -958,8 +1093,8 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
             });
             return true;
         }
-        if self.dt > 0.0 && speed > 0.0 {
-            let step = (speed * self.dt).min(dist);
+        if self.scene.dt > 0.0 && speed > 0.0 {
+            let step = (speed * self.scene.dt).min(dist);
             let inv = step / dist;
             self.self_pos[0] += dx * inv;
             self.self_pos[1] += dy * inv;
@@ -985,7 +1120,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     }
 
     fn nav_follow(&mut self, _entity: u64, target: u64, speed: f32) {
-        let Some(goal) = self.snapshot.get(&target).map(|s| s.pos) else {
+        let Some(goal) = self.scene.snapshot.get(&target).map(|s| s.pos) else {
             return;
         };
         let _ = self.nav_move_to(self.entity.to_bits(), goal, speed);
@@ -993,10 +1128,10 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
 
     fn call_native(&mut self, name: &str, args: &[Value]) -> Value {
         match name {
-            "fixed_dt" => Value::Float(self.dt),
+            "fixed_dt" => Value::Float(self.scene.dt),
             "log" => {
                 if let Some(first) = args.first() {
-                    let who = self.snapshot.get(&self.entity.to_bits()).and_then(|snap| snap.name.clone()).unwrap_or_else(|| format!("{}", self.entity));
+                    let who = self.scene.snapshot.get(&self.entity.to_bits()).and_then(|snap| snap.name.clone()).unwrap_or_else(|| format!("{}", self.entity));
                     info!(target: "tarsia", "{who}: {first}");
                 }
                 Value::Void
@@ -1021,20 +1156,15 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                 let b = args.get(1).map(|v| v.as_f32()).unwrap_or(a);
                 Value::Float(if name == "min" { a.min(b) } else { a.max(b) })
             }
-            "time" => Value::Float(self.time),
+            "time" => Value::Float(self.scene.time),
             "Entity" => {
                 let Some(Value::String(wanted)) = args.first() else { return Value::None };
-                self.snapshot
+                self.scene.snapshot
                     .values()
                     .find(|snap| snap.name.as_deref() == Some(wanted))
                     .map_or(Value::None, |snap| Value::Entity(snap.entity.to_bits()))
             }
-            "lerp" | "mix" => {
-                let a = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
-                let b = args.get(1).map(|v| v.as_f32()).unwrap_or(0.0);
-                let t = args.get(2).map(|v| v.as_f32()).unwrap_or(0.0);
-                Value::Float(a + (b - a) * t)
-            }
+            "lerp" | "mix" => mix_values(args),
             "distance" => {
                 if let (Some(Value::Vec3(a)), Some(Value::Vec3(b))) = (args.first(), args.get(1)) {
                     let dx = a[0] - b[0];
@@ -1066,7 +1196,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                     Some(Value::String(s)) => s.as_str(),
                     _ => return Value::None,
                 };
-                for snap in self.snapshot.values() {
+                for snap in self.scene.snapshot.values() {
                     if snap.script_component.as_deref() == Some(target)
                         || snap.name.as_deref() == Some(target)
                     {
@@ -1080,8 +1210,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                     Some(Value::String(s)) => s.as_str(),
                     _ => return Value::Int(0),
                 };
-                let c = self
-                    .snapshot
+                let c = self.scene.snapshot
                     .values()
                     .filter(|s| {
                         s.script_component.as_deref() == Some(target)
@@ -1092,7 +1221,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
             }
             _ => name
                 .split_once('.')
-                .and_then(|(namespace, _)| self.natives.get(namespace))
+                .and_then(|(namespace, _)| self.scene.natives.get(namespace))
                 .and_then(|hook| hook(name, args))
                 .unwrap_or(Value::None),
         }
@@ -1107,7 +1236,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                 _ => Value::None,
             };
         }
-        let Some(snap) = self.snapshot.get(&entity) else {
+        let Some(snap) = self.scene.snapshot.get(&entity) else {
             return Value::None;
         };
         if component == "Transform" {
@@ -1118,7 +1247,10 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                 _ => Value::None,
             };
         }
-        Value::None
+        if snap.script_component.as_deref() != Some(component) {
+            return Value::None;
+        }
+        snap.script_fields.iter().find(|(name, _)| name == field).map_or(Value::None, |(_, value)| value.clone())
     }
 
     fn set_component_field(&mut self, entity: u64, component: &str, field: &str, value: Value) {
@@ -1148,7 +1280,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
         within: Option<(f32, [f32; 3])>,
     ) -> Vec<u64> {
         let mut out = Vec::new();
-        for snap in self.snapshot.values() {
+        for snap in self.scene.snapshot.values() {
             let matches_term = |term: &str| {
                 term == "Transform"
                     || snap.script_component.as_deref() == Some(term)
@@ -1201,11 +1333,9 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     }
 
     fn emit_spawn(&mut self, prefab: Option<&str>, fields: Vec<(String, Value)>) -> u64 {
-        self.spawns.push(PendingSpawn {
-            prefab: prefab.map(str::to_string),
-            fields,
-        });
-        0
+        let entity = (self.new_entity)();
+        self.spawns.push(PendingSpawn { entity, prefab: prefab.map(str::to_string), fields });
+        entity.to_bits()
     }
 
     fn emit_despawn(&mut self, entity: u64) {
@@ -1213,14 +1343,17 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn step_tarsia_scripts(
+/// Runs the scripts of a fixed step: each one with what the world was at its
+/// start, then what they asked for is applied in a fixed order.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn step_tarsia_scripts<P: ScriptPhysics>(
     mut commands: Commands,
     time: Res<Time<Fixed>>,
     mut runtime: ResMut<TarsiaRuntime>,
     mut registry: ResMut<TarsiaRegistry>,
     cvar_snapshot: Res<TarsiaCvarSnapshot>,
     mut hooks: ResMut<TarsiaNativeHooks>,
+    physics: StaticSystemParam<P::Param>,
     mut all_entities: Query<(
         Entity,
         Option<&mut Transform>,
@@ -1248,172 +1381,99 @@ fn step_tarsia_scripts(
         runtime.instance_units.retain(|e, _| all_entities.contains(*e));
         return;
     }
-    let raycast_hook = hooks.raycast_any.clone();
+    let runtime = &mut *runtime;
     let natives = hooks.natives.clone();
     let external_nav = hooks.external_nav_entities.clone();
     let external_nav_status = hooks.external_nav_status.clone();
 
-    // Phase 0: builds the consistent tick-start snapshot
-    let mut snapshot: HashMap<u64, EntitySnapshot> = HashMap::new();
-    let mut colliders: Vec<(u64, [f32; 3], [f32; 3])> = Vec::new();
-    let mut script_entities: Vec<(Entity, String, String, Vec<TarsiaFieldOverride>)> = Vec::new();
-    let mut alive_set = HashSet::new();
-
-    for (entity, tf, name, script, collider) in &all_entities {
-        alive_set.insert(entity);
-        let (pos, rot, scale) = tf
-            .as_ref()
-            .map(|t| (t.translation.to_array(), t.rotation.to_array(), t.scale.to_array()))
-            .unwrap_or(([0.0; 3], [0.0, 0.0, 0.0, 1.0], [1.0; 3]));
-        let comp_name = script
-            .filter(|s| s.enabled)
-            .map(|s| s.component.clone());
-        snapshot.insert(
-            entity.to_bits(),
-            EntitySnapshot {
-                entity,
-                pos,
-                rot,
-                scale,
-                name: name.map(|n| n.as_str().to_string()),
-                script_component: comp_name,
-            },
-        );
-        if let Some(col) = collider {
-            colliders.push((entity.to_bits(), pos, col.half_extents.to_array()));
-        }
-        if let Some(sc) = script.filter(|s| s.enabled) {
-            script_entities.push((
-                entity,
-                sc.script.clone(),
-                sc.component.clone(),
-                sc.overrides.clone(),
-            ));
-        }
-    }
-
-    // Deterministic order by entity ID
-    script_entities.sort_by_key(|(e, _, _, _)| e.to_bits());
-
-    runtime.instances.retain(|e, _| alive_set.contains(e));
-    runtime.instance_units.retain(|e, _| alive_set.contains(e));
-
-    // Phase 1: execution of tasks/states with isolation (writes only on self, reads on the snapshot)
-    let mut all_sends: Vec<PendingSend> = Vec::new();
-    let mut all_asks: Vec<PendingAsk> = Vec::new();
-    let mut all_spawns: Vec<PendingSpawn> = Vec::new();
-    let mut all_despawns: Vec<u64> = Vec::new();
-    let mut tf_patches: HashMap<Entity, ([f32; 3], [f32; 4], [f32; 3])> = HashMap::new();
-
+    runtime.instances.retain(|e, _| all_entities.contains(*e));
+    runtime.instance_units.retain(|e, _| all_entities.contains(*e));
     if warned.0 != runtime.generation {
         *warned = (runtime.generation, HashSet::new());
     }
-    for (entity, script_path, comp_name, overrides) in &script_entities {
-        let Some(unit) = runtime.resolve_unit(script_path, comp_name).cloned() else {
-            if !runtime.units.is_empty() && warned.1.insert((*entity, script_path.clone(), comp_name.clone())) {
-                let who = snapshot.get(&entity.to_bits()).and_then(|snap| snap.name.clone()).unwrap_or_else(|| format!("{entity}"));
-                warn!(target: "tarsia", "{}", missing_component_message(&who, script_path, comp_name, runtime.components_of(script_path)));
+
+    // The scripts to run and their instances, in the order of the entities.
+    let mut running: Vec<(Entity, CompiledUnit)> = Vec::new();
+    for (entity, _, name, script, _) in &all_entities {
+        let Some(script) = script.filter(|script| script.enabled) else { continue };
+        let Some(unit) = runtime.resolve_unit(&script.script, &script.component).cloned() else {
+            if !runtime.units.is_empty() && warned.1.insert((entity, script.script.clone(), script.component.clone())) {
+                let who = name.map_or_else(|| format!("{entity}"), |name| name.as_str().to_owned());
+                warn!(target: "tarsia", "{}", missing_component_message(&who, &script.script, &script.component, runtime.components_of(&script.script)));
             }
             continue;
         };
-        if !runtime.instances.contains_key(entity) {
-            let mut inst = TaskInstance::from_unit(&unit);
-            for ov in overrides {
-                if let Some(cur) = inst.fields.get_mut(&ov.name) {
-                    if let Some(parsed) = parse_override_value(&ov.value, cur) {
-                        *cur = parsed;
-                    }
+        if !runtime.instances.contains_key(&entity) {
+            let mut instance = TaskInstance::from_unit(&unit);
+            for over in &script.overrides {
+                if let Some(current) = instance.fields.get_mut(&over.name)
+                    && let Some(parsed) = parse_override_value(&over.value, current)
+                {
+                    *current = parsed;
                 }
             }
-            runtime.instances.insert(*entity, inst);
-            runtime.instance_units.insert(*entity, unit.name.clone());
+            runtime.instances.insert(entity, instance);
+            runtime.instance_units.insert(entity, unit.name.clone());
         }
+        running.push((entity, unit));
+    }
+    running.sort_by_key(|(entity, _)| entity.to_bits());
 
-        let snap = snapshot.get(&entity.to_bits()).cloned().unwrap_or(EntitySnapshot {
-            entity: *entity,
-            pos: [0.0; 3],
-            rot: [0.0, 0.0, 0.0, 1.0],
-            scale: [1.0; 3],
-            name: None,
-            script_component: None,
-        });
-
-        let mut next_ask = runtime.next_ask_id;
-        let (step_res, dirty_tf, new_tf, sends, asks, spawns, despawns, nav_intent) = {
-            let mut host = BevyHostBridge {
-                entity: *entity,
-                dt,
-                time: time.elapsed_secs(),
-                snapshot: &snapshot,
-                cvar_snapshot: &cvar_snapshot.values,
-                colliders: &colliders,
-                raycast_hook: raycast_hook.as_deref(),
-                natives: &natives,
-                use_external_nav: external_nav.contains(entity),
-                external_nav_status: external_nav_status.get(entity).copied(),
-                nav_intent: None,
-                self_pos: snap.pos,
-                self_rot: snap.rot,
-                self_scale: snap.scale,
-                self_dirty_transform: false,
-                seq: 0,
-                next_ask_id: &mut next_ask,
-                sends: Vec::new(),
-                asks: Vec::new(),
-                spawns: Vec::new(),
-                despawns: Vec::new(),
-            };
-
-            let rt = &mut *runtime;
-            let inst = rt.instances.get_mut(entity).expect("inserted above");
-            let mut res = if !unit.states.is_empty() {
-                rt.vm.step_tick(&unit, inst, dt, &mut host)
-            } else {
-                Ok(crate::vm::StepOutcome::WaitingForever)
-            };
-            if res.is_ok() {
-                if let Some(&tick_pc) = unit.handlers.get("tick") {
-                    if let Err(e) =
-                        rt.vm
-                            .invoke_handler(&unit, inst, tick_pc, &[Value::Float(dt)], &mut host)
-                    {
-                        res = Err(e);
-                    }
-                }
-            }
-            (
-                res,
-                host.self_dirty_transform,
-                (host.self_pos, host.self_rot, host.self_scale),
-                host.sends,
-                host.asks,
-                host.spawns,
-                host.despawns,
-                host.nav_intent,
-            )
-        };
-        runtime.next_ask_id = next_ask;
-
-        if let Some(intent) = nav_intent {
-            hooks.pending_nav.push(intent);
+    // Phase 0: the world at the start of the tick, the same for every script.
+    let mut snapshot: HashMap<u64, EntitySnapshot> = HashMap::new();
+    let mut boxes: Vec<(u64, [f32; 3], [f32; 3])> = Vec::new();
+    for (entity, transform, name, _, collider) in &all_entities {
+        let (pos, rot, scale) =
+            transform.map_or(NO_PLACE, |t| (t.translation.to_array(), t.rotation.to_array(), t.scale.to_array()));
+        if let Some(collider) = collider {
+            boxes.push((entity.to_bits(), pos, collider.half_extents.to_array()));
         }
-        if let Err(err) = step_res {
-            warn!(entity = ?entity, script = %script_path, "Tarsia VM error: {err}");
-            runtime.last_errors.push((*entity, err.to_string()));
-            if let Some(inst) = runtime.instances.get_mut(entity) {
-                inst.waiting_forever = true;
-            }
+        let name = name.map(|name| name.as_str().to_owned());
+        snapshot.insert(entity.to_bits(), EntitySnapshot { entity, pos, rot, scale, name, script_component: None, script_fields: Vec::new() });
+    }
+    for (entity, unit) in &running {
+        let Some(snap) = snapshot.get_mut(&entity.to_bits()) else { continue };
+        snap.script_component = Some(unit.name.clone());
+        if let (Some(fields), Some(instance)) = (runtime.read_fields.get(&unit.name), runtime.instances.get(entity)) {
+            snap.script_fields =
+                fields.iter().filter_map(|field| Some((field.clone(), instance.fields.get(field)?.clone()))).collect();
         }
-        if dirty_tf {
-            tf_patches.insert(*entity, new_tf);
-        }
-        all_sends.extend(sends);
-        all_asks.extend(asks);
-        all_spawns.extend(spawns);
-        all_despawns.extend(despawns);
     }
 
-    // Phase 1b: execution of the `system`s (Director / Batch singleton)
+    let raycast_any = |from: [f32; 3], to: [f32; 3], ignore: &[u64]| {
+        let entities: Vec<Entity> = ignore.iter().filter_map(|bits| Entity::try_from_bits(*bits)).collect();
+        P::raycast_any(&physics, Vec3::from_array(from), Vec3::from_array(to), &entities).unwrap_or_else(|| {
+            boxes.iter().any(|(entity, center, half)| !ignore.contains(entity) && segment_hits_aabb(from, to, *center, *half))
+        })
+    };
+    let scene = Scene {
+        dt,
+        time: time.elapsed_secs(),
+        snapshot: &snapshot,
+        cvars: &cvar_snapshot.values,
+        raycast_any: &raycast_any,
+        natives: &natives,
+        external_nav: &external_nav,
+        external_nav_status: &external_nav_status,
+    };
+    let mut new_entity = || commands.spawn_empty().id();
+    let mut outcome = Outcome::default();
+
+    // Phase 1: states and tasks. A script writes only its own entity.
+    for (entity, unit) in &running {
+        let place = snapshot.get(&entity.to_bits()).map_or(NO_PLACE, |snap| (snap.pos, snap.rot, snap.scale));
+        let mut host = BevyHostBridge::new(*entity, place, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
+        let Some(instance) = runtime.instances.get_mut(entity) else { continue };
+        let result = advance(&runtime.vm, unit, instance, &mut host);
+        host.finish(&mut outcome);
+        if let Err(err) = result {
+            warn!(entity = ?entity, script = %unit.script, "Tarsia VM error: {err}");
+            instance.waiting_forever = true;
+            runtime.last_errors.push((*entity, err.to_string()));
+        }
+    }
+
+    // Phase 1b: the `system`s, one of each.
     let mut system_names: Vec<String> = runtime
         .units
         .iter()
@@ -1421,169 +1481,73 @@ fn step_tarsia_scripts(
         .map(|(n, _)| n.clone())
         .collect();
     system_names.sort();
-
-    for sys_name in &system_names {
-        let Some(unit) = runtime.units.get(sys_name).cloned() else {
-            continue;
-        };
-        if !runtime.system_instances.contains_key(sys_name) {
-            runtime
-                .system_instances
-                .insert(sys_name.clone(), TaskInstance::from_unit(&unit));
+    for name in &system_names {
+        let Some(unit) = runtime.units.get(name) else { continue };
+        let instance = runtime.system_instances.entry(name.clone()).or_insert_with(|| TaskInstance::from_unit(unit));
+        let mut host =
+            BevyHostBridge::new(Entity::PLACEHOLDER, NO_PLACE, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
+        let result = advance(&runtime.vm, unit, instance, &mut host);
+        host.finish(&mut outcome);
+        if let Err(err) = result {
+            warn!(system = %name, "Tarsia VM error (`system`): {err}");
+            runtime.last_errors.push((Entity::PLACEHOLDER, format!("{name}: {err}")));
         }
+    }
 
-        let mut next_ask = runtime.next_ask_id;
-        let (step_res, sends, asks, spawns, despawns) = {
-            let mut host = BevyHostBridge {
-                entity: Entity::PLACEHOLDER,
-                dt,
-                time: time.elapsed_secs(),
-                snapshot: &snapshot,
-                cvar_snapshot: &cvar_snapshot.values,
-                colliders: &colliders,
-                raycast_hook: raycast_hook.as_deref(),
-                natives: &natives,
-                use_external_nav: false,
-                external_nav_status: None,
-                nav_intent: None,
-                self_pos: [0.0; 3],
-                self_rot: [0.0, 0.0, 0.0, 1.0],
-                self_scale: [1.0; 3],
-                self_dirty_transform: false,
-                seq: 0,
-                next_ask_id: &mut next_ask,
-                sends: Vec::new(),
-                asks: Vec::new(),
-                spawns: Vec::new(),
-                despawns: Vec::new(),
-            };
-
-            let rt = &mut *runtime;
-            let inst = rt
-                .system_instances
-                .get_mut(sys_name)
-                .expect("inserted above");
-            let mut res = if !unit.states.is_empty() {
-                rt.vm.step_tick(&unit, inst, dt, &mut host)
-            } else {
-                Ok(crate::vm::StepOutcome::WaitingForever)
-            };
-            if res.is_ok() {
-                if let Some(&tick_pc) = unit.handlers.get("tick") {
-                    if let Err(e) =
-                        rt.vm
-                            .invoke_handler(&unit, inst, tick_pc, &[Value::Float(dt)], &mut host)
-                    {
-                        res = Err(e);
+    // Phase 2: events and requests, ordered by (sender, sequence number). What a
+    // handler sends arrives at the next tick, so two scripts that answer each
+    // other never hold a tick.
+    let mut sends = std::mem::take(&mut runtime.late_sends);
+    let mut asks = std::mem::take(&mut outcome.asks);
+    outcome.sends.sort_by_key(|s| (s.sender, s.seq));
+    sends.append(&mut outcome.sends);
+    asks.sort_by_key(|a| (a.sender, a.seq));
+    for send in sends {
+        match send.target {
+            Some(target) => {
+                if let Some((entity, unit)) = running.iter().find(|(entity, _)| entity.to_bits() == target) {
+                    deliver(Some(*entity), unit, &send.event, &send.args, runtime, &scene, &mut new_entity, &mut outcome);
+                }
+            }
+            None => {
+                for (entity, unit) in &running {
+                    deliver(Some(*entity), unit, &send.event, &send.args, runtime, &scene, &mut new_entity, &mut outcome);
+                }
+                for name in &system_names {
+                    if let Some(unit) = runtime.units.get(name).cloned() {
+                        deliver(None, &unit, &send.event, &send.args, runtime, &scene, &mut new_entity, &mut outcome);
                     }
                 }
             }
-            (res, host.sends, host.asks, host.spawns, host.despawns)
-        };
-        runtime.next_ask_id = next_ask;
-        if let Err(err) = step_res {
-            warn!(system = %sys_name, "Tarsia VM error (`system`): {err}");
-            runtime
-                .last_errors
-                .push((Entity::PLACEHOLDER, format!("{sys_name}: {err}")));
-        }
-        all_sends.extend(sends);
-        all_asks.extend(asks);
-        all_spawns.extend(spawns);
-        all_despawns.extend(despawns);
-    }
-
-    for (entity, (pos, rot, scale)) in tf_patches {
-        if let Ok((_, Some(mut tf), _, _, _)) = all_entities.get_mut(entity) {
-            tf.translation = Vec3::from_array(pos);
-            tf.rotation = Quat::from_xyzw(rot[0], rot[1], rot[2], rot[3]);
-            tf.scale = Vec3::from_array(scale);
         }
     }
+    for ask in asks {
+        let answer = running
+            .iter()
+            .find(|(entity, _)| entity.to_bits() == ask.target)
+            .and_then(|(entity, unit)| deliver(Some(*entity), unit, &ask.request, &ask.args, runtime, &scene, &mut new_entity, &mut outcome))
+            .unwrap_or(Value::None);
+        let sender = Entity::try_from_bits(ask.sender);
+        if let Some(instance) = sender.and_then(|sender| runtime.instances.get_mut(&sender)) {
+            instance.ask_responses.insert(ask.ask_id, answer);
+        }
+    }
+    outcome.sends.sort_by_key(|s| (s.sender, s.seq));
+    runtime.late_sends = std::mem::take(&mut outcome.sends);
 
-    // Phase 2: deterministic delivery ordered by (sender, sequence number)
-    all_sends.sort_by_key(|s| (s.sender, s.seq));
-    all_asks.sort_by_key(|a| (a.sender, a.seq));
-
-    for send in all_sends {
-        if let Some(target_bits) = send.target {
-            let target_e = Entity::from_bits(target_bits);
-            deliver_event_to(
-                target_e,
-                &send.event,
-                &send.args,
-                &script_entities,
-                &mut runtime,
-                &snapshot,
-                &cvar_snapshot.values,
-                &colliders,
-                raycast_hook.as_deref(),
-                &natives,
-                &mut all_spawns,
-                &mut all_despawns,
-            );
-        } else {
-            for (e, _, _, _) in &script_entities {
-                deliver_event_to(
-                    *e,
-                    &send.event,
-                    &send.args,
-                    &script_entities,
-                    &mut runtime,
-                    &snapshot,
-                    &cvar_snapshot.values,
-                    &colliders,
-                    raycast_hook.as_deref(),
-                    &natives,
-                    &mut all_spawns,
-                    &mut all_despawns,
-                );
-            }
-            for sys_name in &system_names {
-                deliver_event_to_system(
-                    sys_name,
-                    &send.event,
-                    &send.args,
-                    &mut runtime,
-                    &snapshot,
-                    &cvar_snapshot.values,
-                    &colliders,
-                    raycast_hook.as_deref(),
-                    &natives,
-                    &mut all_spawns,
-                    &mut all_despawns,
-                );
-            }
+    hooks.pending_nav.extend(outcome.nav);
+    for (entity, (pos, rot, scale)) in outcome.places {
+        if let Ok((_, Some(mut transform), _, _, _)) = all_entities.get_mut(entity) {
+            transform.translation = Vec3::from_array(pos);
+            transform.rotation = Quat::from_array(rot);
+            transform.scale = Vec3::from_array(scale);
         }
     }
 
-    for ask in all_asks {
-        let target_e = Entity::from_bits(ask.target);
-        let ans = deliver_event_to(
-            target_e,
-            &ask.request,
-            &ask.args,
-            &script_entities,
-            &mut runtime,
-            &snapshot,
-            &cvar_snapshot.values,
-            &colliders,
-            raycast_hook.as_deref(),
-            &natives,
-            &mut all_spawns,
-            &mut all_despawns,
-        )
-        .unwrap_or(Value::None);
-        let sender_e = Entity::from_bits(ask.sender);
-        if let Some(sender_inst) = runtime.instances.get_mut(&sender_e) {
-            sender_inst.ask_responses.insert(ask.ask_id, ans);
-        }
-    }
-
-    for sp in all_spawns {
+    for spawn in outcome.spawns {
         let mut pos = Vec3::ZERO;
         let mut overrides = Vec::new();
-        for (k, v) in &sp.fields {
+        for (k, v) in &spawn.fields {
             if k == "Transform.position" || k == "position" {
                 if let Value::Vec3(p) = v {
                     pos = Vec3::from_array(*p);
@@ -1595,28 +1559,21 @@ fn step_tarsia_scripts(
                 });
             }
         }
-        let mut ec = commands.spawn(Transform::from_translation(pos));
-        if let Some(prefab) = sp.prefab {
+        let mut entity = commands.entity(spawn.entity);
+        entity.insert(Transform::from_translation(pos));
+        if let Some(prefab) = spawn.prefab {
             if runtime.units.get(&prefab).is_some_and(|u| !u.is_system) {
-                let script = runtime
-                    .unit_scripts
-                    .get(&prefab)
-                    .cloned()
-                    .unwrap_or_default();
-                ec.insert(TarsiaScript {
-                    script,
-                    component: prefab.clone(),
-                    enabled: true,
-                    overrides,
-                });
+                let script = runtime.unit_scripts.get(&prefab).cloned().unwrap_or_default();
+                entity.insert(TarsiaScript { script, component: prefab.clone(), enabled: true, overrides });
             }
-            ec.insert(Name::new(prefab));
+            entity.insert(Name::new(prefab));
         }
     }
 
-    for eid in all_despawns {
-        let e = Entity::from_bits(eid);
-        commands.entity(e).despawn();
+    for bits in outcome.despawns {
+        if let Some(entity) = Entity::try_from_bits(bits) {
+            commands.entity(entity).try_despawn();
+        }
     }
 
     // Snapshot for Time-Travel (controlled by `tarsia.time_travel` and `tarsia.time_travel_ticks`)
@@ -1627,115 +1584,57 @@ fn step_tarsia_scripts(
         while runtime.system_history.len() >= runtime.max_history_ticks {
             runtime.system_history.pop_front();
         }
-        let snap = runtime.instances.clone();
-        runtime.history.push_back(snap);
-        let sys_snap = runtime.system_instances.clone();
-        runtime.system_history.push_back(sys_snap);
+        runtime.history.push_back(runtime.instances.clone());
+        runtime.system_history.push_back(runtime.system_instances.clone());
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn deliver_event_to(
-    target: Entity,
-    event_name: &str,
-    args: &[Value],
-    script_entities: &[(Entity, String, String, Vec<TarsiaFieldOverride>)],
-    runtime: &mut TarsiaRuntime,
-    snapshot: &HashMap<u64, EntitySnapshot>,
-    cvar_snapshot: &HashMap<String, Value>,
-    colliders: &[(u64, [f32; 3], [f32; 3])],
-    raycast_hook: Option<&(dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
-    natives: &HashMap<String, NativeHook>,
-    all_spawns: &mut Vec<PendingSpawn>,
-    all_despawns: &mut Vec<u64>,
-) -> Option<Value> {
-    let (_, script_path, comp_name, _) = script_entities.iter().find(|(e, _, _, _)| *e == target)?;
-    let unit = runtime.resolve_unit(script_path, comp_name)?.clone();
-    let &entry_pc = unit.handlers.get(event_name)?;
-    let inst = runtime.instances.get_mut(&target)?;
-    let mut next_ask = runtime.next_ask_id;
-    let mut host = BevyHostBridge {
-        entity: target,
-        dt: 0.0,
-        time: 0.0,
-        snapshot,
-        cvar_snapshot,
-        colliders,
-        raycast_hook,
-        natives,
-        use_external_nav: false,
-        external_nav_status: None,
-        nav_intent: None,
-        self_pos: [0.0; 3],
-        self_rot: [0.0, 0.0, 0.0, 1.0],
-        self_scale: [1.0; 3],
-        self_dirty_transform: false,
-        seq: 0,
-        next_ask_id: &mut next_ask,
-        sends: Vec::new(),
-        asks: Vec::new(),
-        spawns: Vec::new(),
-        despawns: Vec::new(),
-    };
-    let res = runtime
-        .vm
-        .invoke_handler(&unit, inst, entry_pc, args, &mut host)
-        .ok();
-    all_spawns.extend(host.spawns);
-    all_despawns.extend(host.despawns);
-    runtime.next_ask_id = next_ask;
-    res
+/// One tick of a script: its state, then its `on tick`.
+fn advance(vm: &Vm, unit: &CompiledUnit, instance: &mut TaskInstance, host: &mut BevyHostBridge) -> Result<(), crate::vm::VmError> {
+    let dt = host.scene.dt;
+    if !unit.states.is_empty() {
+        vm.step_tick(unit, instance, dt, host)?;
+    }
+    if let Some(&tick) = unit.handlers.get("tick") {
+        vm.invoke_handler(unit, instance, tick, &[Value::Float(dt)], host)?;
+    }
+    Ok(())
 }
 
+/// Runs the handler of an event or of a request on the script of `target`, or
+/// with no target on a `system`; `None` if the script does not listen to it.
 #[allow(clippy::too_many_arguments)]
-fn deliver_event_to_system(
-    sys_name: &str,
-    event_name: &str,
+fn deliver(
+    target: Option<Entity>,
+    unit: &CompiledUnit,
+    event: &str,
     args: &[Value],
     runtime: &mut TarsiaRuntime,
-    snapshot: &HashMap<u64, EntitySnapshot>,
-    cvar_snapshot: &HashMap<String, Value>,
-    colliders: &[(u64, [f32; 3], [f32; 3])],
-    raycast_hook: Option<&(dyn Fn([f32; 3], [f32; 3], &[u64]) -> bool + Send + Sync)>,
-    natives: &HashMap<String, NativeHook>,
-    all_spawns: &mut Vec<PendingSpawn>,
-    all_despawns: &mut Vec<u64>,
+    scene: &Scene,
+    new_entity: &mut dyn FnMut() -> Entity,
+    outcome: &mut Outcome,
 ) -> Option<Value> {
-    let unit = runtime.units.get(sys_name)?.clone();
-    let &entry_pc = unit.handlers.get(event_name)?;
-    let inst = runtime.system_instances.get_mut(sys_name)?;
-    let mut next_ask = runtime.next_ask_id;
-    let mut host = BevyHostBridge {
-        entity: Entity::PLACEHOLDER,
-        dt: 0.0,
-        time: 0.0,
-        snapshot,
-        cvar_snapshot,
-        colliders,
-        raycast_hook,
-        natives,
-        use_external_nav: false,
-        external_nav_status: None,
-        nav_intent: None,
-        self_pos: [0.0; 3],
-        self_rot: [0.0, 0.0, 0.0, 1.0],
-        self_scale: [1.0; 3],
-        self_dirty_transform: false,
-        seq: 0,
-        next_ask_id: &mut next_ask,
-        sends: Vec::new(),
-        asks: Vec::new(),
-        spawns: Vec::new(),
-        despawns: Vec::new(),
+    let &entry = unit.handlers.get(event)?;
+    let entity = target.unwrap_or(Entity::PLACEHOLDER);
+    // Where its own state has just put it, if it did.
+    let place = outcome.places.get(&entity).copied().unwrap_or_else(|| {
+        scene.snapshot.get(&entity.to_bits()).map_or(NO_PLACE, |snap| (snap.pos, snap.rot, snap.scale))
+    });
+    let instance = match target {
+        Some(entity) => runtime.instances.get_mut(&entity)?,
+        None => runtime.system_instances.get_mut(&unit.name)?,
     };
-    let res = runtime
-        .vm
-        .invoke_handler(&unit, inst, entry_pc, args, &mut host)
-        .ok();
-    all_spawns.extend(host.spawns);
-    all_despawns.extend(host.despawns);
-    runtime.next_ask_id = next_ask;
-    res
+    let mut host = BevyHostBridge::new(entity, place, scene, runtime.random_seed, new_entity, &mut runtime.next_ask_id);
+    let result = runtime.vm.invoke_handler(unit, instance, entry, args, &mut host);
+    host.finish(outcome);
+    match result {
+        Ok(value) => Some(value),
+        Err(err) => {
+            warn!(entity = ?entity, script = %unit.script, "Tarsia VM error in `on {event}`: {err}");
+            runtime.last_errors.push((entity, format!("on {event}: {err}")));
+            None
+        }
+    }
 }
 
 fn format_value_override(v: &Value) -> String {
@@ -1874,6 +1773,6 @@ mod missing_component_tests {
     #[test]
     fn step_system_has_no_access_conflicts() {
         let mut world = World::new();
-        IntoSystem::into_system(step_tarsia_scripts).initialize(&mut world);
+        IntoSystem::into_system(step_tarsia_scripts::<NoPhysics>).initialize(&mut world);
     }
 }
