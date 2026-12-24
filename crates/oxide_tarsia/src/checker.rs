@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
-use crate::diagnostic::{Diagnostic, QuickFix, TextEdit};
+use crate::bytecode::LIST_FUNCTIONS;
+use crate::diagnostic::{Diagnostic, QuickFix, Severity, TextEdit};
 use crate::span::{FileId, Span};
 use crate::types::{FnParamSchema, FnSchema, Type, WorldSchema};
 
@@ -35,6 +36,43 @@ fn reads_transform(owner: &str, base: &Expr) -> bool {
             Expr::Field { field, .. } => field.name == "Transform",
             _ => false,
         }
+}
+
+/// The type of `left op right` as the VM computes it. A number with a unit and
+/// a plain one give a plain one, which is good where either is expected.
+fn arithmetic(op: BinaryOp, left: &Type, right: &Type) -> Type {
+    let l = left.unwrap_optional().unwrap_or(left);
+    let r = right.unwrap_optional().unwrap_or(right);
+    let parts = |ty: &Type| matches!(ty, Type::Vec2 | Type::Vec3 | Type::Vec4 | Type::Color);
+    match (l, r) {
+        (Type::Unknown | Type::Never, _) => r.clone(),
+        (_, Type::Unknown | Type::Never) => l.clone(),
+        (Type::Duration, Type::Duration) | (Type::Angle, Type::Angle) if op == BinaryOp::Div => Type::Float,
+        (l, r) if l == r => l.clone(),
+        (l, _) if parts(l) => l.clone(),
+        (_, r) if parts(r) => r.clone(),
+        (Type::Int | Type::Float, Type::Int | Type::Float) => Type::Float,
+        (Type::Int | Type::Float | Type::Duration | Type::Angle, Type::Int | Type::Float | Type::Duration | Type::Angle) => Type::Unknown,
+        _ => l.clone(),
+    }
+}
+
+fn is_number(ty: &Type) -> bool {
+    matches!(ty, Type::Int | Type::Float | Type::Duration | Type::Angle)
+}
+
+/// Whether an argument of type `given` does what the parameter `wanted` expects.
+/// Numbers take the place of each other, and so does what may be `none`.
+fn takes(wanted: &Type, given: &Type) -> bool {
+    let wanted = wanted.unwrap_optional().unwrap_or(wanted);
+    let given = given.unwrap_optional().unwrap_or(given);
+    match (wanted, given) {
+        (Type::Entity(_), Type::Entity(_)) | (Type::List(_), Type::List(_)) => true,
+        (Type::Named(a), Type::Named(b)) => a == b,
+        // `next_bar` or `"next_bar"`: the engine reads the text.
+        (Type::Named(_), Type::String) | (Type::String, Type::Asset(_) | Type::Prefab(_)) => true,
+        (wanted, given) => is_number(wanted) && is_number(given) || given.is_compatible_with(wanted),
+    }
 }
 
 /// The candidate that looks like a slip of the keyboard for `name`.
@@ -695,6 +733,12 @@ impl<'a> Checker<'a> {
                                 ),
                                 def.span(),
                             ));
+                        } else if actual != Type::Unknown && crate::bytecode::eval_const(def).is_none() {
+                            self.diagnostics.push(
+                                Diagnostic::error("T0230", format!("`{}` cannot start from this", f.name.name), def.span()).with_help(
+                                    "A default is made of numbers, text, vectors and lists: give the field the rest in its first state",
+                                ),
+                            );
                         }
                     }
                 }
@@ -956,9 +1000,16 @@ impl<'a> Checker<'a> {
                 }
                 Type::Void
             }
-            Stmt::Assign { target, value, .. } => {
-                let target_ty = self.check_expr(ctx, target);
+            Stmt::Assign { target, op, value, .. } => {
+                let target_ty = self.check_target(ctx, target);
                 let val_ty = self.check_expr(ctx, value);
+                let val_ty = match op {
+                    AssignOp::Assign => val_ty,
+                    AssignOp::AddAssign => arithmetic(BinaryOp::Add, &target_ty, &val_ty),
+                    AssignOp::SubAssign => arithmetic(BinaryOp::Sub, &target_ty, &val_ty),
+                    AssignOp::MulAssign => arithmetic(BinaryOp::Mul, &target_ty, &val_ty),
+                    AssignOp::DivAssign => arithmetic(BinaryOp::Div, &target_ty, &val_ty),
+                };
                 if !val_ty.is_compatible_with(&target_ty) {
                     self.diagnostics.push(Diagnostic::error(
                         "T0207",
@@ -1342,9 +1393,7 @@ impl<'a> Checker<'a> {
                     | BinaryOp::Ge
                     | BinaryOp::And
                     | BinaryOp::Or => Type::Bool,
-                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => {
-                        if l == Type::Unknown { r } else { l }
-                    }
+                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => arithmetic(*op, &l, &r),
                 }
             }
             Expr::Try { expr, .. } => {
@@ -1524,6 +1573,133 @@ impl<'a> Checker<'a> {
         Type::Unknown
     }
 
+    /// What stands left of `=`: its type. What the running game would not write
+    /// is an error: a script writes its own fields, its own `Transform` and its locals.
+    fn check_target(&mut self, ctx: &mut BodyCtx, target: &Expr) -> Type {
+        let before = self.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+        let ty = self.check_expr(ctx, target);
+        if self.diagnostics.iter().filter(|d| d.severity == Severity::Error).count() > before || ctx.in_signal {
+            return ty;
+        }
+        // An axis is written in the vector that holds it.
+        let mut place = target;
+        while let Expr::Field { base, .. } = place
+            && matches!(self.type_of(base), Some(Type::Vec2 | Type::Vec3))
+        {
+            place = base;
+        }
+        const OWN_ONLY: &str = "Let the script of that entity do it: `send` it an event";
+        let problem = match place {
+            Expr::Ident(id) => match ctx.lookup_local(&id.name) {
+                Some(_) if id.name != "self" => None,
+                _ => Some((format!("`{}` cannot be written", id.name), None)),
+            },
+            Expr::Field { base, field, .. } => match base.as_ref() {
+                Expr::Ident(id) if ctx.lookup_local(&id.name).is_none() && id.name == "Transform" => {
+                    ctx._is_system.then(|| ("A system has no entity of its own to move".to_owned(), Some(OWN_ONLY)))
+                }
+                Expr::Field { base: entity, field: component, .. } => {
+                    let own = matches!(entity.as_ref(), Expr::Ident(id) if id.name == "self");
+                    let script = self.components.contains_key(&component.name) || self.imports.components.contains_key(&component.name);
+                    if own && (component.name == "Transform" || component.name == ctx.owner_name) {
+                        None
+                    } else if component.name == "Transform" {
+                        Some(("A script moves only its own entity".to_owned(), Some(OWN_ONLY)))
+                    } else if script {
+                        Some((format!("`{}.{}` belongs to another script, which alone writes it", component.name, field.name), Some(OWN_ONLY)))
+                    } else {
+                        Some((format!("`{}.{}` cannot be written", component.name, field.name), None))
+                    }
+                }
+                _ => Some((format!("`{}` cannot be written", field.name), None)),
+            },
+            other => Some(("This is not something that can be written".to_owned(), None)).filter(|_| !matches!(other, Expr::Error(_))),
+        };
+        if let Some((message, help)) = problem {
+            let mut error = Diagnostic::error("T0227", message, place.span());
+            if let Some(help) = help {
+                error = error.with_help(help);
+            }
+            self.diagnostics.push(error);
+            return Type::Unknown;
+        }
+        ty
+    }
+
+    /// The type of an expression already checked, without its `?`.
+    fn type_of(&self, expr: &Expr) -> Option<&Type> {
+        let span = expr.span();
+        let (_, ty) = self.expr_types.iter().rev().find(|(at, _)| *at == span)?;
+        Some(ty.unwrap_optional().unwrap_or(ty))
+    }
+
+    /// The arguments of a call: how many, in which order and of which type. The
+    /// last ones can be left out when their type is optional.
+    fn check_args(&mut self, name: &str, params: &[(String, Type)], args: &[CallArg], given: &[Type], span: Span) {
+        if args.iter().any(|arg| matches!(arg.value, Expr::Error(_))) {
+            return; // Already an error of the parser.
+        }
+        let least = params.iter().rposition(|(_, ty)| !ty.is_optional()).map_or(0, |last| last + 1);
+        let signature = || {
+            let list: Vec<String> = params.iter().map(|(name, ty)| format!("{name}: {ty}")).collect();
+            format!("`{name}({})`", list.join(", "))
+        };
+        if args.len() < least || args.len() > params.len() {
+            let wanted = if least == params.len() { least.to_string() } else { format!("{least} to {}", params.len()) };
+            let plural = if wanted == "1" { "" } else { "s" };
+            let mut error = Diagnostic::error("T0228", format!("`{name}` takes {wanted} argument{plural}, {} given", args.len()), span);
+            if !params.is_empty() {
+                error = error.with_help(signature());
+            }
+            self.diagnostics.push(error);
+            return;
+        }
+        for ((arg, given), (param, wanted)) in args.iter().zip(given).zip(params) {
+            if let Some(label) = arg.name.as_ref().filter(|label| label.name != *param) {
+                let known = params.iter().any(|(param, _)| *param == label.name);
+                let message = if known {
+                    format!("`{}` is not in its place among the arguments of `{name}`", label.name)
+                } else {
+                    format!("`{name}` has no argument `{}`", label.name)
+                };
+                self.diagnostics.push(Diagnostic::error("T0228", message, label.span).with_help(format!("In this order: {}", signature())));
+                return;
+            }
+            if !takes(wanted, given) {
+                let wanted = wanted.unwrap_optional().unwrap_or(wanted);
+                self.diagnostics.push(
+                    Diagnostic::error("T0229", format!("`{param}` of `{name}` wants `{wanted}`, found `{given}`"), arg.value.span())
+                        .with_help(signature()),
+                );
+            }
+        }
+    }
+
+    /// `lerp(a, b, t)`: `a` and `b` are both numbers, or the same kind of vector or colour.
+    fn check_mix(&mut self, name: &str, args: &[CallArg], given: &[Type]) -> Type {
+        let ends: Vec<Type> = given.iter().take(2).map(|ty| ty.unwrap_optional().unwrap_or(ty).clone()).collect();
+        let [a, b] = ends.as_slice() else { return Type::Float };
+        for (ty, arg) in ends.iter().zip(args) {
+            if !is_number(ty) && !matches!(ty, Type::Vec2 | Type::Vec3 | Type::Color | Type::Unknown | Type::Never) {
+                self.diagnostics.push(Diagnostic::error(
+                    "T0229",
+                    format!("`{name}` works between numbers, vectors and colours, found `{ty}`"),
+                    arg.value.span(),
+                ));
+                return Type::Unknown;
+            }
+        }
+        match (a, b) {
+            (Type::Unknown | Type::Never, _) | (_, Type::Unknown | Type::Never) => Type::Unknown,
+            (a, b) if a == b => if *a == Type::Int { Type::Float } else { a.clone() },
+            (a, b) if is_number(a) && is_number(b) => Type::Float,
+            (a, b) => {
+                self.diagnostics.push(Diagnostic::error("T0229", format!("`{name}` goes between two values of one type, found `{a}` and `{b}`"), args[1].value.span()));
+                Type::Unknown
+            }
+        }
+    }
+
     /// `base.field`, or `base.field(...)` when `called`. A name that does not exist,
     /// or that the running game would always answer with `none`, is an error; the
     /// type is then `Unknown`, so what follows from it is not reported again.
@@ -1588,6 +1764,14 @@ impl<'a> Checker<'a> {
                                 format!("`{owner}.{}` is a field, not a function", field.name),
                                 field.span,
                             ));
+                        } else if self.reads_script(owner, base) {
+                            if owner != &ctx.owner_name && self.is_private(owner, &field.name) {
+                                self.diagnostics.push(
+                                    Diagnostic::error("T0226", format!("`{owner}.{}` is private", field.name), field.span)
+                                        .with_help("Other scripts read only the fields without `private`"),
+                                );
+                                return Type::Unknown;
+                            }
                         } else if !reads_transform(owner, base) {
                             self.unreadable_field(ctx, owner, base, field);
                         }
@@ -1655,7 +1839,16 @@ impl<'a> Checker<'a> {
                     ));
                     return Type::Unknown;
                 }
-                let names: Vec<String> = members.iter().map(|(name, _)| (*name).to_owned()).collect();
+                if let Type::List(item) = ty
+                    && called
+                    && LIST_FUNCTIONS.contains(&field.name.as_str())
+                {
+                    return if field.name == "get" { Type::Optional(item.clone()) } else { ty.clone() };
+                }
+                let mut names: Vec<String> = members.iter().map(|(name, _)| (*name).to_owned()).collect();
+                if called && matches!(ty, Type::List(_)) {
+                    names.extend(LIST_FUNCTIONS.iter().map(|name| (*name).to_owned()));
+                }
                 self.unknown_member(&format!("`{ty}`"), field, called, &names);
                 Type::Unknown
             }
@@ -1741,6 +1934,18 @@ impl<'a> Checker<'a> {
         names
     }
 
+    /// `entity.Plate.down`: a field of the script of an entity.
+    fn reads_script(&self, owner: &str, base: &Expr) -> bool {
+        (self.components.contains_key(owner) || self.imports.components.contains_key(owner))
+            && !self.schema.components.contains_key(owner)
+            && matches!(base, Expr::Field { field, .. } if field.name == owner)
+    }
+
+    fn is_private(&self, owner: &str, field: &str) -> bool {
+        let info = self.components.get(owner).or_else(|| self.imports.components.get(owner));
+        info.and_then(|info| info.fields.get(field)).is_some_and(|(_, _, _, private)| *private)
+    }
+
     fn is_component(&self, ctx: &BodyCtx, name: &str) -> bool {
         ctx.requires.contains(name)
             || self.schema.components.contains_key(name)
@@ -1761,7 +1966,7 @@ impl<'a> Checker<'a> {
     }
 
     /// A field that exists but that the game does not hand to the scripts:
-    /// `get_component_field` answers only for `Transform`.
+    /// `get_component_field` answers for `Transform` and for the scripts.
     fn unreadable_field(&mut self, ctx: &BodyCtx, owner: &str, base: &Expr, field: &Ident) {
         let by_name = matches!(base, Expr::Ident(id) if id.name == owner);
         let script = self.components.contains_key(owner) || self.imports.components.contains_key(owner);
@@ -1770,9 +1975,9 @@ impl<'a> Checker<'a> {
         } else if by_name && owner == ctx.owner_name {
             format!("Write `{}`: it is a field of this script", field.name)
         } else if script {
-            "Let that script tell it: `send` an event, or `ask` it a request".to_owned()
+            format!("Say of which entity: `target.{owner}.{}`", field.name)
         } else {
-            "Of the components of an entity, a script reads only `Transform`".to_owned()
+            "Of an entity a script reads `Transform` and the fields of its script".to_owned()
         };
         self.diagnostics.push(
             Diagnostic::error(
@@ -1805,13 +2010,21 @@ impl<'a> Checker<'a> {
     }
 
     fn check_call(&mut self, ctx: &mut BodyCtx, callee: &Expr, args: &[CallArg], span: Span) -> Type {
-        for a in args {
-            let _ = self.check_expr(ctx, &a.value);
-        }
+        let given: Vec<Type> = args.iter().map(|a| self.check_expr(ctx, &a.value)).collect();
 
         match callee {
             Expr::Ident(id) => {
                 // Event or request
+                let message = self
+                    .events
+                    .get(&id.name)
+                    .or_else(|| self.requests.get(&id.name).map(|(params, _)| params))
+                    .or_else(|| self.imports.events.get(&id.name).map(|(params, _)| params))
+                    .or_else(|| self.imports.requests.get(&id.name).map(|(params, _, _)| params))
+                    .cloned();
+                if let Some(params) = message {
+                    self.check_args(&id.name, &params, args, &given, span);
+                }
                 if self.events.contains_key(&id.name) || self.imports.events.contains_key(&id.name) {
                     return Type::Named(id.name.clone());
                 }
@@ -1824,6 +2037,7 @@ impl<'a> Checker<'a> {
 
                 // Function/task local to the component or global or imported or builtin
                 let mut target = self.fn_spans.get(&id.name).copied().map(ReferenceTarget::SameFile);
+                let mut built_in = false;
                 let found = self
                     .components
                     .get(&ctx.owner_name)
@@ -1849,6 +2063,7 @@ impl<'a> Checker<'a> {
                                 id.span,
                             ));
                         }
+                        built_in = true;
                         Some(schema)
                     });
 
@@ -1873,6 +2088,20 @@ impl<'a> Checker<'a> {
                         doc: fn_s.doc.clone(),
                         target,
                     });
+                    if !ctx.in_signal && fn_s.has_known_params() {
+                        let params: Vec<(String, Type)> = fn_s.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect();
+                        if built_in && fn_s.rust_source.is_none() && matches!(id.name.as_str(), "lerp" | "mix") {
+                            // The two ends can be of any type that blends.
+                            let ends: Vec<_> = params
+                                .iter()
+                                .enumerate()
+                                .map(|(at, (name, ty))| (name.clone(), if at < 2 { Type::Unknown } else { ty.clone() }))
+                                .collect();
+                            self.check_args(&id.name, &ends, args, &given, span);
+                            return self.check_mix(&id.name, args, &given);
+                        }
+                        self.check_args(&id.name, &params, args, &given, span);
+                    }
                     return fn_s.ret;
                 }
                 if !ctx.in_signal && id.name != MISSING_NAME {
@@ -1894,6 +2123,31 @@ impl<'a> Checker<'a> {
             }
             Expr::Field { base, field, .. } => {
                 let ret = self.check_field_access(ctx, base, field, true);
+                if !ctx.in_signal {
+                    let native = match base.as_ref() {
+                        Expr::Ident(id) if ctx.lookup_local(&id.name).is_none() => {
+                            let methods = self.schema.components.get(&id.name).map(|c| &c.methods);
+                            methods
+                                .or_else(|| self.schema.namespaces.get(&id.name))
+                                .and_then(|fns| fns.iter().find(|f| f.name == field.name))
+                                .filter(|f| f.has_known_params())
+                                .map(|f| (format!("{}.{}", id.name, f.name), f.params.iter().map(|p| (p.name.clone(), p.ty.clone())).collect::<Vec<_>>()))
+                        }
+                        _ => None,
+                    };
+                    let native = native.or_else(|| {
+                        let params = match (field.name.as_str(), self.type_of(base)?) {
+                            ("get", Type::List(_)) => vec![("index".to_owned(), Type::Int)],
+                            ("take", Type::List(_)) => vec![("count".to_owned(), Type::Int)],
+                            (_, Type::List(_) | Type::Duration) if ret != Type::Unknown => Vec::new(),
+                            _ => return None,
+                        };
+                        Some((field.name.clone(), params))
+                    });
+                    if let Some((name, params)) = native {
+                        self.check_args(&name, &params, args, &given, span);
+                    }
+                }
                 if let Expr::Ident(base_id) = base.as_ref() {
                     if let Some(cs) = self.schema.components.get(&base_id.name) {
                         if let Some(ms) = cs.methods.iter().find(|m| m.name == field.name) {

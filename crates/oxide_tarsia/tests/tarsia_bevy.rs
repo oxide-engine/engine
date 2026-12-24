@@ -663,3 +663,124 @@ fn a_packaged_script_runs_its_first_component() {
     assert_eq!(runtime.components_of("scripts/riser.ox"), ["Zeta", "Alpha"]);
     assert_eq!(runtime.instances[&entity].fields["n"], Value::Int(3));
 }
+
+/// An app with one source and a script per component named, at the given place.
+fn app_with(source: &str, scripts: &[(&str, Vec3)]) -> (App, Vec<Entity>) {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.1)));
+    app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("scripts/all.ox", source).unwrap();
+    let entities = scripts
+        .iter()
+        .map(|(component, place)| {
+            let script = TarsiaScript { script: "scripts/all.ox".into(), component: (*component).into(), ..default() };
+            app.world_mut().spawn((Transform::from_translation(*place), script)).id()
+        })
+        .collect();
+    (app, entities)
+}
+
+fn field(app: &App, entity: Entity, name: &str) -> Value {
+    app.world().resource::<TarsiaRuntime>().instances[&entity].fields[name].clone()
+}
+
+#[test]
+fn a_gate_reads_the_plates() {
+    let source = r#"
+component Plate {
+    down: bool = false
+    after: int = 1
+    ticks: int = 0
+    on tick(dt) { ticks += 1 if ticks >= after { down = true } }
+}
+component Gate {
+    open: bool = false
+    on tick(dt) {
+        open = true
+        for plate in entities with Plate { if not plate.Plate.down { open = false } }
+    }
+}
+"#;
+    let (mut app, entities) = app_with(source, &[("Gate", Vec3::ZERO), ("Plate", Vec3::X), ("Plate", Vec3::Y)]);
+    app.world_mut().get_mut::<TarsiaScript>(entities[2]).unwrap().overrides =
+        vec![TarsiaFieldOverride { name: "after".into(), value: "3".into() }];
+    let mut opened = Vec::new();
+    for _ in 0..5 {
+        app.world_mut().run_schedule(FixedUpdate);
+        opened.push(field(&app, entities[0], "open") == Value::Bool(true));
+    }
+    // The second plate goes down in the third tick: the gate sees it at the start of the next one.
+    assert_eq!(opened, [false, false, false, true, true]);
+}
+
+#[test]
+fn an_axis_of_the_transform_is_written() {
+    let source = "component Lift { initial state Run { Transform.position.z = 5.0 Transform.position.x += 1.0 self.Transform.scale.y = 2.0 wait forever } }";
+    let (mut app, entities) = app_with(source, &[("Lift", Vec3::new(1.0, 2.0, 3.0))]);
+    app.world_mut().run_schedule(FixedUpdate);
+    let transform = app.world().get::<Transform>(entities[0]).unwrap();
+    assert_eq!(transform.translation, Vec3::new(2.0, 2.0, 5.0));
+    assert_eq!(transform.scale, Vec3::new(1.0, 2.0, 1.0));
+}
+
+#[test]
+fn an_event_moves_its_entity_and_sends_others() {
+    let source = r#"
+component Door {
+    initial state Run { wait 0.05s send Open() to self wait forever }
+    on Open() { Transform.position += vec3(0.0, 0.0, 2.0) send Opened(Transform.position.z) }
+}
+component Bell {
+    height: float = 0.0
+    on Opened(z: float) { height = z }
+}
+"#;
+    let (mut app, entities) = app_with(source, &[("Door", Vec3::ZERO), ("Bell", Vec3::ZERO)]);
+    for _ in 0..4 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    assert_eq!(app.world().get::<Transform>(entities[0]).unwrap().translation, Vec3::new(0.0, 0.0, 2.0));
+    assert_eq!(field(&app, entities[1], "height"), Value::Float(2.0));
+}
+
+#[test]
+fn spawn_gives_the_entity_it_makes() {
+    let source = r#"
+component Coin { points: int = 5 }
+component Purse {
+    initial state Run {
+        let coin = spawn Coin { points: 7 }
+        wait 0.35s
+        despawn(coin)
+        wait forever
+    }
+}
+"#;
+    let (mut app, _) = app_with(source, &[("Purse", Vec3::ZERO)]);
+    let coins = |app: &mut App| {
+        let mut query = app.world_mut().query::<&TarsiaScript>();
+        query.iter(app.world()).filter(|script| script.component == "Coin").count()
+    };
+    app.world_mut().run_schedule(FixedUpdate);
+    assert_eq!(coins(&mut app), 1);
+    for _ in 0..6 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    assert_eq!(coins(&mut app), 0);
+}
+
+#[test]
+fn a_shuffle_changes_at_every_play_and_not_when_time_goes_back() {
+    let source = "component Deck { cards: [int] = [] initial state Run { cards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].shuffled() wait forever } }";
+    let (mut app, entities) = app_with(source, &[("Deck", Vec3::ZERO)]);
+    let mut orders = std::collections::HashSet::new();
+    for _ in 0..4 {
+        app.world_mut().run_schedule(FixedUpdate);
+        let Value::List(mut cards) = field(&app, entities[0], "cards") else { panic!("not a list") };
+        orders.insert(format!("{cards:?}"));
+        cards.sort_by_key(Value::as_i64);
+        assert_eq!(cards, (1..=12).map(Value::Int).collect::<Vec<_>>());
+        app.world_mut().resource_mut::<TarsiaRuntime>().restart();
+    }
+    assert!(orders.len() > 1);
+}

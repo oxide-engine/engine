@@ -24,6 +24,8 @@ pub enum Value {
     Color([f32; 4]),
     Entity(u64),
     List(Vec<Value>),
+    /// `list.cycled()`: the items again and again, `count` in all or without end.
+    Cycle { items: Vec<Value>, count: Option<i64> },
     Range { start: i64, end: i64, inclusive: bool },
     Map(Vec<(String, Value)>),
 }
@@ -59,6 +61,10 @@ impl std::fmt::Display for Value {
                 }
                 f.write_str("]")
             }
+            Self::Cycle { items, count } => {
+                write!(f, "{} again and again", Self::List(items.clone()))?;
+                count.map_or(Ok(()), |count| write!(f, ", {count} in all"))
+            }
             Self::Range { start, end, inclusive } => write!(f, "{start}{}{end}", if *inclusive { "..=" } else { ".." }),
             Self::Map(entries) => {
                 f.write_str("{")?;
@@ -89,6 +95,44 @@ impl Value {
             Self::Float(f) => *f as i64,
             Self::Bool(b) => i64::from(*b),
             _ => 0,
+        }
+    }
+
+    /// How many items a list has (the largest number, when it never ends).
+    fn list_len(&self) -> i64 {
+        match self {
+            Self::List(items) => items.len() as i64,
+            Self::Cycle { items, .. } if items.is_empty() => 0,
+            Self::Cycle { count, .. } => count.unwrap_or(i64::MAX),
+            Self::Range { start, end, inclusive } => (end - start + i64::from(*inclusive)).max(0),
+            _ => 0,
+        }
+    }
+
+    /// The item at `index`, `None` outside the list.
+    fn list_item(&self, index: i64) -> Value {
+        if index < 0 || index >= self.list_len() {
+            return Self::None;
+        }
+        match self {
+            Self::List(items) => items[index as usize].clone(),
+            Self::Cycle { items, .. } => items[index as usize % items.len()].clone(),
+            Self::Range { start, .. } => Self::Int(start + index),
+            _ => Self::None,
+        }
+    }
+
+    /// The first `count` items.
+    fn list_take(&self, count: i64) -> Value {
+        let count = count.max(0);
+        match self {
+            Self::List(items) => Self::List(items.iter().take(count as usize).cloned().collect()),
+            Self::Cycle { items, count: all } => Self::Cycle { items: items.clone(), count: Some(all.map_or(count, |all| all.min(count))) },
+            Self::Range { start, end, inclusive } => {
+                let last = end + i64::from(*inclusive);
+                Self::Range { start: *start, end: last.min(start.saturating_add(count)), inclusive: false }
+            }
+            _ => Self::None,
         }
     }
 
@@ -286,6 +330,10 @@ pub trait HostBridge {
         0
     }
     fn call_native(&mut self, name: &str, args: &[Value]) -> Value;
+    /// A random number, for `shuffled()`.
+    fn random(&mut self) -> u64 {
+        0
+    }
     fn read_cvar(&mut self, name: &str) -> Value {
         let _ = name;
         Value::None
@@ -350,12 +398,7 @@ impl HostBridge for NullHost {
                 let mx = args.get(2).map(|v| v.as_f32()).unwrap_or(1.0);
                 Value::Float(x.clamp(mn, mx))
             }
-            "lerp" => {
-                let a = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
-                let b = args.get(1).map(|v| v.as_f32()).unwrap_or(0.0);
-                let t = args.get(2).map(|v| v.as_f32()).unwrap_or(0.0);
-                Value::Float(a + (b - a) * t)
-            }
+            "lerp" | "mix" => mix_values(args),
             "distance" => {
                 if let (Some(Value::Vec3(a)), Some(Value::Vec3(b))) = (args.first(), args.get(1)) {
                     let dx = a[0] - b[0];
@@ -854,6 +897,8 @@ impl Vm {
                         Value::Float(f) => Value::Float(-f),
                         Value::Duration(d) => Value::Duration(-d),
                         Value::Angle(a) => Value::Angle(-a),
+                        Value::Vec2(v) => Value::Vec2(v.map(|part| -part)),
+                        Value::Vec3(v) => Value::Vec3(v.map(|part| -part)),
                         v => v.clone(),
                     };
                 }
@@ -873,16 +918,16 @@ impl Vm {
                     frame.registers[*dst as usize] = mul_val(&frame.registers[*a as usize], &frame.registers[*b as usize]);
                 }
                 Op::Div { dst, a, b } => {
-                    frame.registers[*dst as usize] = bin_num(&frame.registers[*a as usize], &frame.registers[*b as usize], |x, y| if y != 0 { x / y } else { 0 }, |x, y| if y != 0.0 { x / y } else { 0.0 });
+                    frame.registers[*dst as usize] = div_val(&frame.registers[*a as usize], &frame.registers[*b as usize]);
                 }
                 Op::Rem { dst, a, b } => {
                     frame.registers[*dst as usize] = bin_num(&frame.registers[*a as usize], &frame.registers[*b as usize], |x, y| if y != 0 { x % y } else { 0 }, |x, y| x % y);
                 }
                 Op::Eq { dst, a, b } => {
-                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize] == frame.registers[*b as usize]);
+                    frame.registers[*dst as usize] = Value::Bool(same_value(&frame.registers[*a as usize], &frame.registers[*b as usize]));
                 }
                 Op::Ne { dst, a, b } => {
-                    frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize] != frame.registers[*b as usize]);
+                    frame.registers[*dst as usize] = Value::Bool(!same_value(&frame.registers[*a as usize], &frame.registers[*b as usize]));
                 }
                 Op::Lt { dst, a, b } => {
                     frame.registers[*dst as usize] = Value::Bool(frame.registers[*a as usize].as_f32() < frame.registers[*b as usize].as_f32());
@@ -935,33 +980,20 @@ impl Vm {
                     };
                 }
                 Op::ListLen { dst, list } => {
-                    let n = match &frame.registers[*list as usize] {
-                        Value::List(v) => v.len() as i64,
-                        Value::Range { start, end, inclusive } => {
-                            let d = end - start + i64::from(*inclusive);
-                            d.max(0)
-                        }
-                        _ => 0,
-                    };
-                    frame.registers[*dst as usize] = Value::Int(n);
+                    frame.registers[*dst as usize] = Value::Int(frame.registers[*list as usize].list_len());
                 }
                 Op::ListGet { dst, list, idx } => {
                     let i = frame.registers[*idx as usize].as_i64();
-                    let val = match &frame.registers[*list as usize] {
-                        Value::List(v) if i >= 0 && (i as usize) < v.len() => v[i as usize].clone(),
-                        Value::Range { start, end, inclusive } => {
-                            let val = start + i;
-                            let ok = if *inclusive { val <= *end } else { val < *end };
-                            if i >= 0 && ok { Value::Int(val) } else { Value::None }
-                        }
-                        _ => Value::None,
-                    };
-                    frame.registers[*dst as usize] = val;
+                    frame.registers[*dst as usize] = frame.registers[*list as usize].list_item(i);
                 }
                 Op::GetField { dst, base, comp_idx, field_idx } => {
                     let comp = &unit.strings[*comp_idx as usize];
                     let field = &unit.strings[*field_idx as usize];
                     let out = match &frame.registers[*base as usize] {
+                        // The script's own fields as they are now, not at the start of the tick.
+                        Value::Entity(eid) if *eid == host.self_entity() && *comp == unit.name => {
+                            fields.get(field).cloned().unwrap_or(Value::None)
+                        }
                         Value::Entity(eid) => host.get_component_field(*eid, comp, field),
                         Value::Vec3(v) => match field.as_str() {
                             "x" => Value::Float(v[0]),
@@ -974,10 +1006,11 @@ impl Vm {
                             "y" => Value::Float(v[1]),
                             _ => Value::None,
                         },
-                        Value::Duration(s) if field == "seconds" => Value::Float(*s),
-                        Value::List(l) => match field.as_str() {
-                            "is_empty" => Value::Bool(l.is_empty()),
-                            "len" => Value::Int(l.len() as i64),
+                        // The `dt` of `on tick` is a plain number of seconds.
+                        Value::Duration(s) | Value::Float(s) if field == "seconds" => Value::Float(*s),
+                        list @ (Value::List(_) | Value::Cycle { .. } | Value::Range { .. }) => match field.as_str() {
+                            "is_empty" => Value::Bool(list.list_len() == 0),
+                            "len" => Value::Int(list.list_len()),
                             _ => Value::None,
                         },
                         _ => Value::None,
@@ -989,7 +1022,27 @@ impl Vm {
                     let field = &unit.strings[*field_idx as usize];
                     let val = frame.registers[*src as usize].clone();
                     if let Value::Entity(eid) = frame.registers[*base as usize] {
-                        host.set_component_field(eid, comp, field, val);
+                        if eid == host.self_entity() && *comp == unit.name {
+                            fields.insert(field.clone(), val);
+                        } else {
+                            host.set_component_field(eid, comp, field, val);
+                        }
+                    }
+                }
+                Op::SetAxis { vec, axis_idx, src } => {
+                    let value = frame.registers[*src as usize].as_f32();
+                    let axis = match unit.strings[*axis_idx as usize].as_str() {
+                        "x" => 0,
+                        "y" => 1,
+                        _ => 2,
+                    };
+                    let parts: &mut [f32] = match &mut frame.registers[*vec as usize] {
+                        Value::Vec2(parts) => parts,
+                        Value::Vec3(parts) => parts,
+                        _ => &mut [],
+                    };
+                    if let Some(part) = parts.get_mut(axis) {
+                        *part = value;
                     }
                 }
                 Op::QueryEntities { dst, with_start, with_count, without_start, without_count, radius_reg, origin_reg } => {
@@ -1016,7 +1069,7 @@ impl Vm {
                                 Some(Value::Vec3(p)) => *p,
                                 _ => [0.0; 3],
                             };
-                            let speed = slice.get(1).map(|v| v.as_f32()).unwrap_or(3.0);
+                            let speed = slice.get(1).filter(|v| v.is_some()).map_or(3.0, Value::as_f32);
                             if !host.nav_move_to(host.self_entity(), point, speed) {
                                 frame.pc -= 1;
                                 return Ok(RunSignal::WaitTick);
@@ -1028,7 +1081,7 @@ impl Vm {
                                 Some(Value::Entity(e)) => *e,
                                 _ => 0,
                             };
-                            let speed = slice.get(1).map(|v| v.as_f32()).unwrap_or(3.0);
+                            let speed = slice.get(1).filter(|v| v.is_some()).map_or(3.0, Value::as_f32);
                             host.nav_follow(host.self_entity(), target, speed);
                             frame.registers[*dst as usize] = Value::Void;
                         }
@@ -1053,6 +1106,32 @@ impl Vm {
                             };
                             let hit = host.physics_raycast_any(from, to, &ignore);
                             frame.registers[*dst as usize] = Value::Bool(hit);
+                        }
+                        "[].get" => {
+                            let index = slice.get(1).map_or(0, Value::as_i64);
+                            let item = slice.first().map_or(Value::None, |list| list.list_item(index));
+                            frame.registers[*dst as usize] = item;
+                        }
+                        "[].take" => {
+                            let count = slice.get(1).map_or(0, Value::as_i64);
+                            let taken = slice.first().map_or(Value::None, |list| list.list_take(count));
+                            frame.registers[*dst as usize] = taken;
+                        }
+                        "[].cycled" => {
+                            let cycle = match slice.first() {
+                                Some(Value::List(items)) => Value::Cycle { items: items.clone(), count: None },
+                                other => other.cloned().unwrap_or(Value::None),
+                            };
+                            frame.registers[*dst as usize] = cycle;
+                        }
+                        "[].shuffled" => {
+                            let mut list = slice.first().cloned().unwrap_or(Value::None);
+                            if let Value::List(items) = &mut list {
+                                for last in (1..items.len()).rev() {
+                                    items.swap(last, (host.random() % (last as u64 + 1)) as usize);
+                                }
+                            }
+                            frame.registers[*dst as usize] = list;
                         }
                         "cvar.get" | "cvar.get_float" => {
                             let cname = match slice.first() {
@@ -1257,16 +1336,70 @@ fn sub_val(a: &Value, b: &Value) -> Value {
 }
 
 fn mul_val(a: &Value, b: &Value) -> Value {
+    by_part(a, b, |x, y| x * y).unwrap_or_else(|| bin_num(a, b, |x, y| x * y, |x, y| x * y))
+}
+
+fn div_val(a: &Value, b: &Value) -> Value {
+    let divide = |x: f32, y: f32| if y != 0.0 { x / y } else { 0.0 };
     match (a, b) {
-        (Value::Vec3(x), s) => {
-            let k = s.as_f32();
-            Value::Vec3([x[0] * k, x[1] * k, x[2] * k])
-        }
-        (s, Value::Vec3(x)) => {
-            let k = s.as_f32();
-            Value::Vec3([x[0] * k, x[1] * k, x[2] * k])
-        }
-        _ => bin_num(a, b, |x, y| x * y, |x, y| x * y),
+        // How many times one goes in the other.
+        (Value::Duration(x), Value::Duration(y)) | (Value::Angle(x), Value::Angle(y)) => Value::Float(divide(*x, *y)),
+        _ => by_part(a, b, divide).unwrap_or_else(|| bin_num(a, b, |x, y| if y != 0 { x / y } else { 0 }, divide)),
+    }
+}
+
+/// `a op b` for `+ - * /`, `None` for the other operators.
+pub(crate) fn arithmetic(op: crate::ast::BinaryOp, a: &Value, b: &Value) -> Option<Value> {
+    use crate::ast::BinaryOp;
+    Some(match op {
+        BinaryOp::Add => add_val(a, b),
+        BinaryOp::Sub => sub_val(a, b),
+        BinaryOp::Mul => mul_val(a, b),
+        BinaryOp::Div => div_val(a, b),
+        _ => return None,
+    })
+}
+
+/// `f` on each part of two vectors or colours, or of one of them and a number;
+/// `None` when neither has parts.
+fn by_part(a: &Value, b: &Value, f: impl Fn(f32, f32) -> f32) -> Option<Value> {
+    use std::array::from_fn;
+    let number = |value: &Value| {
+        matches!(value, Value::Int(_) | Value::Float(_) | Value::Duration(_) | Value::Angle(_)).then(|| value.as_f32())
+    };
+    Some(match (a, b) {
+        (Value::Vec2(x), Value::Vec2(y)) => Value::Vec2(from_fn(|i| f(x[i], y[i]))),
+        (Value::Vec3(x), Value::Vec3(y)) => Value::Vec3(from_fn(|i| f(x[i], y[i]))),
+        (Value::Color(x), Value::Color(y)) => Value::Color(from_fn(|i| f(x[i], y[i]))),
+        (Value::Vec2(x), y) => number(y).map(|y| Value::Vec2(x.map(|x| f(x, y))))?,
+        (Value::Vec3(x), y) => number(y).map(|y| Value::Vec3(x.map(|x| f(x, y))))?,
+        (Value::Color(x), y) => number(y).map(|y| Value::Color(x.map(|x| f(x, y))))?,
+        (x, Value::Vec2(y)) => number(x).map(|x| Value::Vec2(y.map(|y| f(x, y))))?,
+        (x, Value::Vec3(y)) => number(x).map(|x| Value::Vec3(y.map(|y| f(x, y))))?,
+        (x, Value::Color(y)) => number(x).map(|x| Value::Color(y.map(|y| f(x, y))))?,
+        _ => return None,
+    })
+}
+
+/// `lerp(a, b, t)`: between numbers, vectors, colours, durations and angles.
+pub fn mix_values(args: &[Value]) -> Value {
+    let part = |index: usize| args.get(index).cloned().unwrap_or(Value::Float(0.0));
+    let (a, b, t) = (part(0), part(1), part(2).as_f32());
+    let blend = |x: f32, y: f32| x + (y - x) * t;
+    match (&a, &b) {
+        (Value::Duration(x), Value::Duration(y)) => Value::Duration(blend(*x, *y)),
+        (Value::Angle(x), Value::Angle(y)) => Value::Angle(blend(*x, *y)),
+        _ => by_part(&a, &b, blend).unwrap_or_else(|| Value::Float(blend(a.as_f32(), b.as_f32()))),
+    }
+}
+
+/// `a == b`: `2` and `2.0` are the same number.
+fn same_value(a: &Value, b: &Value) -> bool {
+    let number = |value: &Value| matches!(value, Value::Int(_) | Value::Float(_) | Value::Duration(_) | Value::Angle(_));
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        _ if number(a) && number(b) => a.as_f32() == b.as_f32(),
+        _ => a == b,
     }
 }
 

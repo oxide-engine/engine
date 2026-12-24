@@ -151,6 +151,14 @@ pub struct PrefabSchema {
     pub doc: Option<String>,
 }
 
+impl FnSchema {
+    /// Of the functions found in the sources of a game only the name is known
+    /// ([`WorldSchema::add_rust_fns`]).
+    pub fn has_known_params(&self) -> bool {
+        !(self.params.is_empty() && self.ret == Type::Unknown)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WorldSchema {
     pub components: HashMap<String, ComponentSchema>,
@@ -166,6 +174,8 @@ impl WorldSchema {
     /// Populates the standard types, components and functions of OxideEngine.
     pub fn with_oxide_builtins() -> Self {
         let mut s = Self::default();
+        // An argument that can be left out.
+        let optional = |ty: Type| Type::Optional(Box::new(ty));
 
         s.register_component(ComponentSchema {
             name: "Transform".into(),
@@ -241,7 +251,7 @@ impl WorldSchema {
                         },
                         FnParamSchema {
                             name: "speed".into(),
-                            ty: Type::Float,
+                            ty: optional(Type::Float),
                         },
                     ],
                     ret: Type::Bool,
@@ -258,7 +268,7 @@ impl WorldSchema {
                         },
                         FnParamSchema {
                             name: "speed".into(),
-                            ty: Type::Float,
+                            ty: optional(Type::Float),
                         },
                     ],
                     ret: Type::Void,
@@ -308,12 +318,15 @@ impl WorldSchema {
                     },
                     FnParamSchema {
                         name: "ignore".into(),
-                        ty: Type::List(Box::new(Type::Entity(vec![]))),
+                        ty: optional(Type::List(Box::new(Type::Entity(vec![])))),
                     },
                 ],
                 ret: Type::Bool,
                 is_task: false,
-                doc: Some("Returns `true` if the segment `from -> to` hits a collider.".into()),
+                doc: Some(
+                    "`true` if something solid stands between `from` and `to`: bodies, imported models, terrain. Sensors and the entities in `ignore` are left out."
+                        .into(),
+                ),
                 rust_source: None,
             }],
         );
@@ -339,7 +352,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Linear blend between `a` and `b` with factor `t`.".into()),
+                doc: Some("Blend between `a` and `b` with factor `t`: numbers, vectors or colours.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -441,7 +454,7 @@ impl WorldSchema {
                 ],
                 ret: Type::Float,
                 is_task: false,
-                doc: Some("Linear interpolation between `a` and `b`.".into()),
+                doc: Some("Goes from `a` to `b` as `t` goes from 0 to 1: numbers, vectors or colours.".into()),
                 rust_source: None,
             },
             FnSchema {
@@ -509,12 +522,12 @@ impl WorldSchema {
             "audio".into(),
             vec![
                 live("bus", &[("name", Type::String)], Type::Float, "A mixer bus for the analysis: `audio.bus(\"Music\").band(Low)`; alone it is the RMS level 0..1. `\"Line In\"` is the microphone or line input (`a.line_in.enabled`)."),
-                live("level", &[("bus", Type::String)], Type::Float, "RMS level of a bus, 0..1."),
-                live("peak", &[("bus", Type::String)], Type::Float, "Peak level of a bus, 0..1."),
-                live("band", &[("bus", Type::String), ("band", band.clone())], Type::Float, "Level of a band (Low 20-250 Hz, Mid 250 Hz-4 kHz, High 4-16 kHz), 0..1."),
-                live("spectrum", &[("bus", Type::String), ("index", Type::Int)], Type::Float, "One of the 16 logarithmic bands (30 Hz-16 kHz), 0..1."),
-                live("onset", &[("bus", Type::String), ("band", band.clone())], Type::Float, "1 on the frame of a hit (onset) of the bus or of a band."),
-                live("kick", &[("bus", Type::String)], Type::Float, "1 on the frame of a low-band hit."),
+                live("level", &[("bus", optional(Type::String))], Type::Float, "RMS level of a bus, 0..1."),
+                live("peak", &[("bus", optional(Type::String))], Type::Float, "Peak level of a bus, 0..1."),
+                live("band", &[("bus", Type::String), ("band", optional(band.clone()))], Type::Float, "Level of a band (Low 20-250 Hz, Mid 250 Hz-4 kHz, High 4-16 kHz), 0..1."),
+                live("spectrum", &[("bus", Type::String), ("index", optional(Type::Int))], Type::Float, "One of the 16 logarithmic bands (30 Hz-16 kHz), 0..1."),
+                live("onset", &[("bus", Type::String), ("band", optional(band.clone()))], Type::Float, "1 on the frame of a hit (onset) of the bus or of a band."),
+                live("kick", &[("bus", optional(Type::String))], Type::Float, "1 on the frame of a low-band hit."),
                 live("bpm", &[], Type::Float, "Tempo estimated from the hits (0 if unknown)."),
             ],
         );
@@ -525,8 +538,8 @@ impl WorldSchema {
                 live("bar", &[], Type::Float, "Current bar, from 0."),
                 live("beat", &[], Type::Float, "Beat inside the bar, from 0."),
                 live("bpm", &[], Type::Float, "Tempo of the clock."),
-                live("phase", &[("division", Type::Float)], Type::Float, "0..1 inside a span of `division` beats (1 = a beat, 4 = a bar in 4/4)."),
-                live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
+                live("phase", &[("division", optional(Type::Float))], Type::Float, "0..1 inside a span of `division` beats (1 = a beat, 4 = a bar in 4/4)."),
+                live("on_beat", &[("division", optional(Type::Float))], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
             ],
         );
         let section = Type::Named("SectionKind".into());
@@ -544,7 +557,7 @@ impl WorldSchema {
                 live("on_section", &[], Type::Float, "1 on the frame a section starts."),
                 live("energy", &[], Type::Float, "Loudness of the track around now, 0..1, from the analysis."),
                 live("is", &[("kind", section)], Type::Float, "1 while the current section is `Intro`, `Build`, `Drop`, `Break` or `Outro`."),
-                live("drop_ramp", &[("beats", Type::Float)], Type::Float, "0 -> 1 over the last `beats` (16 by default) before the next drop: the tension of a build-up."),
+                live("drop_ramp", &[("beats", optional(Type::Float))], Type::Float, "0 -> 1 over the last `beats` (16 by default) before the next drop: the tension of a build-up."),
                 live("beats", &[], Type::Float, "Beats from the first downbeat of the track."),
                 live("bar", &[], Type::Float, "Bar from the first downbeat, from 0."),
                 live("playing", &[], Type::Float, "1 while an analysed track plays."),
@@ -562,17 +575,17 @@ impl WorldSchema {
         s.namespaces.insert(
             "osc".into(),
             vec![
-                live("get", &[("address", Type::String), ("index", Type::Int)], Type::Float, "Argument `index` (0 by default) of the last OSC message at `address`."),
+                live("get", &[("address", Type::String), ("index", optional(Type::Int))], Type::Float, "Argument `index` (0 by default) of the last OSC message at `address`."),
                 live("control", &[("name", Type::String)], Type::Float, "A control named with MIDI learn (MIDI or OSC)."),
             ],
         );
         s.namespaces.insert(
             "music".into(),
             vec![
-                live("play", &[("path", Type::String), ("fade", Type::Float), ("bpm", Type::Float)], Type::Void, "Plays a track of the Content on the Music bus (fade in seconds; with a tempo the clock follows it)."),
-                live("crossfade", &[("path", Type::String), ("seconds", Type::Float), ("bpm", Type::Float)], Type::Void, "Crossfades to a track."),
-                live("queue", &[("path", Type::String), ("at", quantize.clone()), ("bpm", Type::Float)], Type::Void, "Plays a track at `next_beat`, `next_bar` or the `end` of the current one."),
-                live("stop", &[("fade", Type::Float)], Type::Void, "Stops the music."),
+                live("play", &[("path", Type::String), ("fade", optional(Type::Float)), ("bpm", optional(Type::Float))], Type::Void, "Plays a track of the Content on the Music bus (fade in seconds; with a tempo the clock follows it)."),
+                live("crossfade", &[("path", Type::String), ("seconds", optional(Type::Float)), ("bpm", optional(Type::Float))], Type::Void, "Crossfades to a track."),
+                live("queue", &[("path", Type::String), ("at", optional(quantize.clone())), ("bpm", optional(Type::Float))], Type::Void, "Plays a track at `next_beat`, `next_bar` or the `end` of the current one."),
+                live("stop", &[("fade", optional(Type::Float))], Type::Void, "Stops the music."),
             ],
         );
         let camera_mode = Type::Named("CameraMode".into());
@@ -581,7 +594,7 @@ impl WorldSchema {
             vec![
                 live(
                     "mode",
-                    &[("mode", camera_mode.clone()), ("seconds", Type::Float)],
+                    &[("mode", camera_mode.clone()), ("seconds", optional(Type::Float))],
                     Type::Void,
                     "Moves the Cameraman to `ThirdPerson`, `TopDown` or `PointAndClick`, blending over `seconds` (without it, the camera's own transition time).",
                 ),
@@ -591,38 +604,38 @@ impl WorldSchema {
                 live("move_to", &[("point", Type::Vec3)], Type::Void, "Point and Click: walks the followed character to this point, as a click on the ground."),
                 live(
                     "view",
-                    &[("camera", Type::String), ("seconds", Type::Float), ("curve", Type::String)],
+                    &[("camera", Type::String), ("seconds", optional(Type::Float)), ("curve", optional(Type::String))],
                     Type::Void,
                     "Looks through the camera with this name, gliding there over `seconds` (0: a cut) along a curve (`\"Ease Out\"`, `\"Back Out\"`, `\"0.4, 0, 0.2, 1\"`).",
                 ),
                 live(
                     "view_player",
-                    &[("seconds", Type::Float), ("curve", Type::String)],
+                    &[("seconds", optional(Type::Float)), ("curve", optional(Type::String))],
                     Type::Void,
                     "Goes back to the player's camera, over `seconds` along a curve.",
                 ),
                 live(
                     "fade_to",
-                    &[("camera", Type::String), ("seconds", Type::Float)],
+                    &[("camera", Type::String), ("seconds", optional(Type::Float)), ("curve", optional(Type::String))],
                     Type::Void,
                     "Goes to the camera with this name through black, in `seconds` there and back; `\"\"`: the player's.",
                 ),
-                live("play_rail", &[("name", Type::String)], Type::Void, "Runs the Camera Rail with this name (its camera's); `\"\"`: all of them."),
-                live("pause_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name where it is."),
-                live("stop_rail", &[("name", Type::String)], Type::Void, "Stops the Camera Rail with this name and gives the view back to the player."),
+                live("play_rail", &[("name", optional(Type::String))], Type::Void, "Runs the Camera Rail with this name (its camera's); `\"\"`: all of them."),
+                live("pause_rail", &[("name", optional(Type::String))], Type::Void, "Stops the Camera Rail with this name where it is."),
+                live("stop_rail", &[("name", optional(Type::String))], Type::Void, "Stops the Camera Rail with this name and gives the view back to the player."),
                 live("seek_rail", &[("name", Type::String), ("seconds", Type::Float)], Type::Void, "Takes the Camera Rail with this name to a moment of its run."),
             ],
         );
         s.namespaces.insert(
             "controls".into(),
             vec![
-                live("player", &[("on", Type::Bool)], Type::Void, "The player's keys and mouse on or off: during a dialog, an inventory, a shot."),
-                live("show_mouse", &[("on", Type::Bool)], Type::Void, "The mouse free and visible, instead of turning the camera."),
+                live("player", &[("on", optional(Type::Bool))], Type::Void, "The player's keys and mouse on or off: during a dialog, an inventory, a shot."),
+                live("show_mouse", &[("on", optional(Type::Bool))], Type::Void, "The mouse free and visible, instead of turning the camera."),
             ],
         );
         s.namespaces.insert(
             "level".into(),
-            vec![live("open", &[("path", Type::String), ("at", quantize.clone())], Type::Void, "Opens a level (`.scn.ron`); `@persistent` patches, clock and music go on.")],
+            vec![live("open", &[("path", Type::String), ("at", optional(quantize.clone()))], Type::Void, "Opens a level (`.scn.ron`); `@persistent` patches, clock and music go on.")],
         );
         for f in [
             live("noise", &[("speed", Type::Float), ("seed", Type::Float)], Type::Float, "Smooth random value 0..1, `speed` changes per second."),
@@ -633,7 +646,7 @@ impl WorldSchema {
             live("cos", &[("x", Type::Float)], Type::Float, "Cosine of an angle in radians."),
             live("sqrt", &[("x", Type::Float)], Type::Float, "Square root."),
             live("abs", &[("x", Type::Float)], Type::Float, "The value without its sign."),
-            live("on_beat", &[("division", Type::Float)], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
+            live("on_beat", &[("division", optional(Type::Float))], Type::Float, "1 on the frame a multiple of `division` beats is crossed."),
             live("select", &[("index", Type::Float)], Type::Float, "The value at `index` among the following ones."),
             live("rgb", &[("r", Type::Float), ("g", Type::Float), ("b", Type::Float)], Type::Color, "A linear RGB colour."),
             live("hsv", &[("h", Type::Float), ("s", Type::Float), ("v", Type::Float)], Type::Color, "A colour from hue (0..1), saturation and value."),

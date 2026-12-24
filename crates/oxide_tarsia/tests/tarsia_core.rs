@@ -511,7 +511,7 @@ fn a_field_that_does_not_exist_is_an_error() {
     assert_eq!(errors_in_state("log(vec2(1.0, 2.0).z)"), ["3 [T0224] `vec2` has no field `z`"]);
     assert_eq!(errors_in_state("log(Transform.positon)"), ["3 [T0224] `Transform` has no field `positon`"]);
     assert_eq!(errors_in_state("log(points.size)"), ["3 [T0224] `[vec3]` has no field `size`"]);
-    assert_eq!(errors_in_state("log(points.shuffled())"), ["3 [T0225] `[vec3]` has no function `shuffled`"]);
+    assert_eq!(errors_in_state("log(points.shuffle())"), ["3 [T0225] `[vec3]` has no function `shuffle`"]);
     assert_eq!(errors_in_state("log(label.length)"), ["3 [T0224] `string` has no field `length`"]);
     assert_eq!(errors_in_state("log(Transform.rotation.x)"), ["3 [T0224] `quat` has no field `x`"]);
     assert_eq!(errors_in_state("let d = 1.5s\nlog(d.minutes)"), ["4 [T0224] `Duration` has no field `minutes`"]);
@@ -540,9 +540,9 @@ fn a_name_close_to_the_right_one_is_suggested() {
 }
 
 #[test]
-fn reading_the_fields_of_another_script_is_an_error() {
+fn a_script_reads_the_public_fields_of_another() {
     let source = r#"
-component Plate { down: bool = false }
+component Plate { down: bool = false private weight: float = 0.0 }
 
 component Gate {
     open: bool = false
@@ -550,6 +550,8 @@ component Gate {
         for plate in entities with Plate {
             if plate.Plate.down { open = true }
             if plate.Plate.broken { open = false }
+            if plate.Plate.weight > 1.0 { open = false }
+            if Plate.down { open = false }
         }
         if let other = find_single(Plate) {
             open = other.Plate.down
@@ -563,10 +565,10 @@ component Gate {
     assert_eq!(
         errors_of(source),
         [
-            "8 [T0226] `Plate.down` cannot be read here: it would always be `none`",
             "9 [T0224] `Plate` has no field `broken`",
-            "12 [T0226] `Plate.down` cannot be read here: it would always be `none`",
-            "15 [T0226] `Gate.open` cannot be read here: it would always be `none`",
+            "10 [T0226] `Plate.weight` is private",
+            "11 [T0226] `Plate.down` cannot be read here: it would always be `none`",
+            "17 [T0226] `Gate.open` cannot be read here: it would always be `none`",
         ]
     );
     assert_eq!(errors_in_state("log(NavAgent.speed)"), ["3 [T0226] `NavAgent.speed` cannot be read here: it would always be `none`"]);
@@ -661,4 +663,93 @@ fn the_scripts_of_the_repository_have_no_errors() {
         }
     }
     assert!(scripts >= 10, "only {scripts} scripts found");
+}
+
+/// The fields of a component after some ticks of its script.
+fn fields_after(source: &str, ticks: usize) -> std::collections::HashMap<String, Value> {
+    assert_eq!(errors_of(source), Vec::<String>::new());
+    let parsed = parse(FileId(9), &lex(FileId(9), source));
+    let bc = BytecodeModule::compile(&parsed.module);
+    let unit = &bc.units[0];
+    let mut inst = TaskInstance::from_unit(unit);
+    let mut host = NullHost::default();
+    for _ in 0..ticks {
+        Vm::default().step_tick(unit, &mut inst, 0.1, &mut host).unwrap();
+    }
+    inst.fields.into_iter().collect()
+}
+
+#[test]
+fn an_axis_of_a_vector_is_written() {
+    let fields = fields_after(
+        "component Test { place: vec3 = vec3(1.0, 2.0, 3.0) flat: vec2 = vec2(1.0, 2.0) half: vec3 = vec3(0.0, 0.0, 0.0) back: vec3 = vec3(0.0, 0.0, 0.0)\n\
+         initial state Run { place.z = 9.0 place.x += 0.5 flat.y *= 4.0 let mut local = place local.y = 0.0 half = local / 2.0 back = -local wait forever } }",
+        1,
+    );
+    assert_eq!(fields["place"], Value::Vec3([1.5, 2.0, 9.0]));
+    assert_eq!(fields["flat"], Value::Vec2([1.0, 8.0]));
+    assert_eq!(fields["half"], Value::Vec3([0.75, 0.0, 4.5]));
+    assert_eq!(fields["back"], Value::Vec3([-1.5, 0.0, -9.0]));
+}
+
+#[test]
+fn blends_and_lists_do_what_they_say() {
+    let fields = fields_after(
+        "component Test { points: [int] = [4, 5, 6] mid: vec3 = vec3(0.0, 0.0, 0.0) number: float = 0.0 second: int = 0 seventh: int = 0 outside: bool = false two: int = 0 sum: int = 0 odd: int = 0 all: int = 0\n\
+         initial state Run {\n\
+           mid = lerp(vec3(0.0, 0.0, 0.0), vec3(2.0, 4.0, 6.0), 0.5)\n number = lerp(1, 2.0, 0.25)\n\
+           if let p = points.get(1) { second = p }\n if let p = points.cycled().get(6) { seventh = p }\n\
+           if let p = points.get(3) { outside = false } else { outside = true }\n two = points.take(2).len\n\
+           for p in points.cycled().take(5) { sum += p }\n for p in points { if p == 5 { continue } odd += p }\n\
+           for p in points.shuffled() { all += p }\n wait forever } }",
+        1,
+    );
+    assert_eq!(fields["mid"], Value::Vec3([1.0, 2.0, 3.0]));
+    assert_eq!(fields["number"], Value::Float(1.25));
+    assert_eq!(fields["second"], Value::Int(5));
+    assert_eq!(fields["seventh"], Value::Int(4));
+    assert_eq!(fields["outside"], Value::Bool(true));
+    assert_eq!(fields["two"], Value::Int(2));
+    assert_eq!(fields["sum"], Value::Int(24), "4 5 6 4 5");
+    assert_eq!(fields["odd"], Value::Int(10), "`continue` goes on with the next item");
+    assert_eq!(fields["all"], Value::Int(15));
+}
+
+#[test]
+fn a_default_is_a_value_that_is_known() {
+    let fields = fields_after("component Test { a: vec3 = -vec3(1.0, 2.0, 3.0) * 2.0 b: [vec2] = [vec2(1.0, 0.0)] c: float = 1.0 / 4.0 initial state Run { wait forever } }", 1);
+    assert_eq!(fields["a"], Value::Vec3([-2.0, -4.0, -6.0]));
+    assert_eq!(fields["b"], Value::List(vec![Value::Vec2([1.0, 0.0])]));
+    assert_eq!(fields["c"], Value::Float(0.25));
+    assert_eq!(errors_of("component Test { at: float = time() }"), ["1 [T0230] `at` cannot start from this"]);
+}
+
+#[test]
+fn what_cannot_be_written_is_an_error() {
+    let of_state = |body: &str| errors_in_state(&format!("if let other = find_single(Player) {{\n{body}\n}}"));
+    assert_eq!(of_state("other.Transform.position.x = 1.0"), ["4 [T0227] A script moves only its own entity"]);
+    assert_eq!(errors_in_state("points.len = 3"), ["3 [T0227] `len` cannot be written"]);
+    assert_eq!(errors_in_state("Transform.position.z = 2.0\nself.Transform.position += vec3(1.0, 0.0, 0.0)"), Vec::<String>::new());
+    let source = "component Plate { down: bool = false }\ncomponent Gate { initial state Run {\nfor p in entities with Plate { p.Plate.down = true }\nwait forever } }";
+    assert_eq!(errors_of(source), ["3 [T0227] `Plate.down` belongs to another script, which alone writes it"]);
+    let source = "system Director { initial state Run {\nTransform.position = vec3(0.0, 0.0, 0.0)\nwait forever } }";
+    assert_eq!(errors_of(source), ["2 [T0227] A system has no entity of its own to move"]);
+}
+
+#[test]
+fn the_arguments_of_a_function_are_checked() {
+    assert_eq!(errors_in_state("log(distance(self.Transform.position))"), ["3 [T0228] `distance` takes 2 arguments, 1 given"]);
+    assert_eq!(errors_in_state("log(abs(1.0, 2.0))"), ["3 [T0228] `abs` takes 1 argument, 2 given"]);
+    assert_eq!(errors_in_state("NavAgent.move_to(1.0)"), ["3 [T0229] `point` of `NavAgent.move_to` wants `vec3`, found `float`"]);
+    assert_eq!(errors_in_state("NavAgent.move_to(vec3(0.0, 0.0, 0.0), quick: 1.0)").len(), 1);
+    assert_eq!(errors_in_state("log(points.get(\"a\"))"), ["3 [T0229] `index` of `get` wants `int`, found `string`"]);
+    assert_eq!(
+        errors_in_state("log(lerp(vec3(0.0, 0.0, 0.0), 1.0, 0.5))"),
+        ["3 [T0229] `lerp` goes between two values of one type, found `vec3` and `float`"]
+    );
+    // What has a value of its own can be left out.
+    assert_eq!(errors_in_state("NavAgent.move_to(vec3(0.0, 0.0, 0.0))\nlog(lerp(1, 2.5, 0.5))"), Vec::<String>::new());
+    let source = "event Hit(power: float)\ncomponent Test { initial state Run {\nsend Hit(\"hard\")\nsend Hit()\nsend Hit(2.0)\nwait forever } }";
+    let errors = errors_of(source);
+    assert_eq!(errors.len(), 2, "{errors:?}");
 }

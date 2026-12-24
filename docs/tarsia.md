@@ -9,9 +9,14 @@ The asset import compiles every `.ox` of the project into `tarsia.oxbc`. A scrip
 What the running game would answer with `none` is an error too, in the import, in the editor and in `oxide tarsia check`:
 
 - a field (`T0224`) or a function (`T0225`) that does not exist, with the closest name when it looks like a slip; also a function that only the signals of a patch compute (`lfo`, `noise`, `rgb`…) called in a state;
-- a field that exists but that scripts cannot read (`T0226`): of another entity a script reads only `Transform`. The fields of another entity's script are planned; until then, `send` it an event or `ask` it a request.
+- a field that exists but that scripts cannot read (`T0226`): of another entity a script reads `Transform` and the fields of its script that are not `private`, `plate.Plate.down`. They have the value of the start of the tick, whatever order the scripts run in;
+- a write that would go nowhere (`T0227`): a script writes its own fields, its own `Transform` and its locals, an axis of a vector included (`Transform.position.z = 2.0`). To change another entity, `send` it an event;
+- arguments that a function does not take (`T0228` how many and where, `T0229` which type). What has a value of its own can be left out;
+- a default that is not known before the game (`T0230`): it is made of numbers, text, vectors and lists.
 
 What follows from a name already reported is not reported again. The functions a game exposes with `#[tarsia_fn]` are found by reading its Rust sources, so the check knows them without running the game.
+
+`Physics.raycast_any` asks the physics engine (`EnginePhysics` in `oxide_runtime`, through the trait `ScriptPhysics`), so it sees turned boxes, imported models, meshes and terrain as they are, and leaves sensors out. In an app without physics the boxes of `TarsiaCollider` answer.
 
 ## Why
 

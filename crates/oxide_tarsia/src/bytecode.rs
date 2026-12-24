@@ -8,9 +8,12 @@ use crate::ast::*;
 use crate::vm::{Value, WatchKind};
 
 pub const OXBC_MAGIC: &[u8; 4] = b"OXBC";
-pub const OXBC_VERSION: u32 = 4;
+pub const OXBC_VERSION: u32 = 5;
 
 pub type Reg = u16;
+
+/// Functions of the lists; they compile to natives called `[].get` and so on.
+pub(crate) const LIST_FUNCTIONS: &[&str] = &["get", "take", "shuffled", "cycled"];
 
 /// Names that compile to their own text, for the natives of `audio`,
 /// `music`, `level`, `lfo` and `camera`.
@@ -49,6 +52,8 @@ pub enum Op {
     ListGet { dst: Reg, list: Reg, idx: Reg },
     GetField { dst: Reg, base: Reg, comp_idx: u32, field_idx: u32 },
     SetField { base: Reg, comp_idx: u32, field_idx: u32, src: Reg },
+    /// Writes `x`, `y` or `z` of the vector in a register.
+    SetAxis { vec: Reg, axis_idx: u32, src: Reg },
     QueryEntities {
         dst: Reg,
         with_start: u32,
@@ -127,6 +132,19 @@ pub struct CompiledUnit {
     pub branch_pcs: Vec<u32>,
     pub spawn_fields: Vec<(u32, Reg)>,
     pub reg_count: u16,
+}
+
+impl CompiledUnit {
+    /// The fields of other components that the code reads, as `(component, field)`.
+    pub fn component_reads(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.code.iter().filter_map(|op| match op {
+            Op::GetField { comp_idx, field_idx, .. } => {
+                let component = self.strings[*comp_idx as usize].as_str();
+                (!component.is_empty()).then(|| (component, self.strings[*field_idx as usize].as_str()))
+            }
+            _ => None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -260,7 +278,7 @@ fn compile_unit(
             });
         }
         if let Member::Field(f) = m {
-            let mut def = f.default.as_ref().map(eval_const).unwrap_or(Value::None);
+            let mut def = f.default.as_ref().and_then(eval_const).unwrap_or(Value::None);
             if let Value::Float(v) = def {
                 if let TypeExpr::Named { name, .. } = &f.ty {
                     if name.name == "duration" {
@@ -388,9 +406,10 @@ fn compile_unit(
     }
 }
 
+#[derive(Default)]
 struct LoopScope {
-    continue_pc: u32,
     break_jumps: Vec<usize>,
+    continue_jumps: Vec<usize>,
 }
 
 struct UnitCompiler {
@@ -528,59 +547,13 @@ impl UnitCompiler {
             }
             Stmt::Assign { target, op, value, .. } => {
                 let rhs = self.compile_expr(value);
-                match target {
-                    Expr::Ident(id) => {
-                        if self.self_fields.contains(&id.name) {
-                            let nidx = self.intern_str(&id.name);
-                            if *op == AssignOp::Assign {
-                                self.emit(Op::SetSelfField { name_idx: nidx, src: rhs });
-                            } else {
-                                let cur = self.alloc_reg();
-                                self.emit(Op::GetSelfField { dst: cur, name_idx: nidx });
-                                let res = self.emit_bin_op(*op, cur, rhs);
-                                self.emit(Op::SetSelfField { name_idx: nidx, src: res });
-                            }
-                            return;
-                        }
-                        if let Some(&reg) = self.locals.get(&id.name) {
-                            if *op == AssignOp::Assign {
-                                self.emit(Op::Move { dst: reg, src: rhs });
-                            } else {
-                                let res = self.emit_bin_op(*op, reg, rhs);
-                                self.emit(Op::Move { dst: reg, src: res });
-                            }
-                        }
-                    }
-                    Expr::Field { base, field, .. } => {
-                        let (base_reg, comp_name) = self.resolve_component_base(base);
-                        let comp_idx = self.intern_str(&comp_name);
-                        let field_idx = self.intern_str(&field.name);
-                        if *op == AssignOp::Assign {
-                            self.emit(Op::SetField {
-                                base: base_reg,
-                                comp_idx,
-                                field_idx,
-                                src: rhs,
-                            });
-                        } else {
-                            let cur = self.alloc_reg();
-                            self.emit(Op::GetField {
-                                dst: cur,
-                                base: base_reg,
-                                comp_idx,
-                                field_idx,
-                            });
-                            let res = self.emit_bin_op(*op, cur, rhs);
-                            self.emit(Op::SetField {
-                                base: base_reg,
-                                comp_idx,
-                                field_idx,
-                                src: res,
-                            });
-                        }
-                    }
-                    _ => {}
-                }
+                let result = if *op == AssignOp::Assign {
+                    rhs
+                } else {
+                    let current = self.compile_expr(target);
+                    self.emit_bin_op(*op, current, rhs)
+                };
+                self.assign_to(target, result);
             }
             Stmt::If { cond, then_block, else_block, .. } => {
                 let c = self.compile_expr(cond);
@@ -600,11 +573,9 @@ impl UnitCompiler {
             }
             Stmt::Loop { body, .. } => {
                 let start_pc = self.code.len() as u32;
-                self.loop_stack.push(LoopScope {
-                    continue_pc: start_pc,
-                    break_jumps: Vec::new(),
-                });
+                self.loop_stack.push(LoopScope::default());
                 self.compile_block(body);
+                self.continue_at(start_pc);
                 self.emit(Op::Jump { target: start_pc });
                 let end_pc = self.code.len() as u32;
                 if let Some(scope) = self.loop_stack.pop() {
@@ -615,13 +586,11 @@ impl UnitCompiler {
             }
             Stmt::While { cond, body, .. } => {
                 let start_pc = self.code.len() as u32;
-                self.loop_stack.push(LoopScope {
-                    continue_pc: start_pc,
-                    break_jumps: Vec::new(),
-                });
+                self.loop_stack.push(LoopScope::default());
                 let c = self.compile_expr(cond);
                 let jf = self.emit(Op::JumpIfFalse { cond: c, target: 0 });
                 self.compile_block(body);
+                self.continue_at(start_pc);
                 self.emit(Op::Jump { target: start_pc });
                 let end_pc = self.code.len() as u32;
                 self.patch_jump(jf, end_pc);
@@ -773,9 +742,9 @@ impl UnitCompiler {
                 }
             }
             Stmt::Continue(_) => {
-                if let Some(scope) = self.loop_stack.last() {
-                    let target = scope.continue_pc;
-                    self.emit(Op::Jump { target });
+                let jump = self.emit(Op::Jump { target: 0 });
+                if let Some(scope) = self.loop_stack.last_mut() {
+                    scope.continue_jumps.push(jump);
                 }
             }
             Stmt::Return { value, .. } => {
@@ -811,10 +780,7 @@ impl UnitCompiler {
             }
 
             let loop_pc = self.code.len() as u32;
-            self.loop_stack.push(LoopScope {
-                continue_pc: loop_pc,
-                break_jumps: Vec::new(),
-            });
+            self.loop_stack.push(LoopScope::default());
 
             // t = min(elapsed / duration, 1.0)
             let ratio = self.alloc_reg();
@@ -833,6 +799,8 @@ impl UnitCompiler {
             self.patch_jump(j_body, body_pc);
 
             self.compile_block(body);
+            let after_body = self.code.len() as u32;
+            self.continue_at(after_body);
 
             // If t >= 1.0 exit the loop
             let exit_jf = self.emit(Op::JumpIfFalse { cond: ge_one, target: 0 });
@@ -900,18 +868,12 @@ impl UnitCompiler {
             self.locals.insert(id.name.clone(), elem_reg);
         }
 
-        let inc_pc = self.code.len() as u32;
-        self.loop_stack.push(LoopScope {
-            continue_pc: inc_pc,
-            break_jumps: Vec::new(),
-        });
+        self.loop_stack.push(LoopScope::default());
 
         self.compile_block(body);
 
         let step_pc = self.code.len() as u32;
-        if let Some(scope) = self.loop_stack.last_mut() {
-            scope.continue_pc = step_pc;
-        }
+        self.continue_at(step_pc);
         let one_reg = self.alloc_reg();
         self.emit(Op::LoadConst { dst: one_reg, idx: one_idx });
         self.emit(Op::Add { dst: idx_reg, a: idx_reg, b: one_reg });
@@ -955,21 +917,64 @@ impl UnitCompiler {
         dst
     }
 
-    fn resolve_component_base(&mut self, base: &Expr) -> (Reg, String) {
+    /// Writes a register to what stands left of `=`. The axis of a vector goes
+    /// in a copy of the vector, which is then written where it was:
+    /// `Transform.position.z = 2.0` writes the whole position.
+    fn assign_to(&mut self, target: &Expr, src: Reg) {
+        match target {
+            Expr::Ident(id) if self.self_fields.contains(&id.name) => {
+                let name_idx = self.intern_str(&id.name);
+                self.emit(Op::SetSelfField { name_idx, src });
+            }
+            Expr::Ident(id) => {
+                if let Some(&dst) = self.locals.get(&id.name) {
+                    self.emit(Op::Move { dst, src });
+                }
+            }
+            Expr::Field { base, field, .. } => {
+                if let Some((base_reg, component)) = self.component_base(base) {
+                    let comp_idx = self.intern_str(&component);
+                    let field_idx = self.intern_str(&field.name);
+                    self.emit(Op::SetField { base: base_reg, comp_idx, field_idx, src });
+                } else {
+                    let whole = self.compile_expr(base);
+                    let vec = self.alloc_reg();
+                    self.emit(Op::Move { dst: vec, src: whole });
+                    let axis_idx = self.intern_str(&field.name);
+                    self.emit(Op::SetAxis { vec, axis_idx, src });
+                    self.assign_to(base, vec);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The entity and the component of `Transform` or `entity.Transform`;
+    /// `None` when `base` is a value and not a component.
+    fn component_base(&mut self, base: &Expr) -> Option<(Reg, String)> {
+        let own = |this: &Self, id: &Ident| this.requires.contains(&id.name) || id.name == "Transform" || id.name == "NavAgent";
         match base {
-            Expr::Ident(id) if self.requires.contains(&id.name) || id.name == "Transform" || id.name == "NavAgent" => {
-                let self_reg = self.alloc_reg();
-                self.emit(Op::GetSelfEntity { dst: self_reg });
-                (self_reg, id.name.clone())
+            Expr::Ident(id) if own(self, id) => {
+                let entity = self.alloc_reg();
+                self.emit(Op::GetSelfEntity { dst: entity });
+                Some((entity, id.name.clone()))
             }
-            Expr::Field { base: entity_expr, field, .. } => {
-                let ereg = self.compile_expr(entity_expr);
-                (ereg, field.name.clone())
+            Expr::Field { base: entity, field, .. }
+                if !matches!(entity.as_ref(), Expr::Ident(id) if own(self, id))
+                    && field.name.starts_with(|c: char| c.is_ascii_uppercase()) =>
+            {
+                let entity = self.compile_expr(entity);
+                Some((entity, field.name.clone()))
             }
-            _ => {
-                let r = self.compile_expr(base);
-                (r, "Transform".to_string())
-            }
+            _ => None,
+        }
+    }
+
+    /// Where the `continue`s of the innermost loop go.
+    fn continue_at(&mut self, pc: u32) {
+        let jumps = self.loop_stack.last_mut().map(|scope| std::mem::take(&mut scope.continue_jumps)).unwrap_or_default();
+        for jump in jumps {
+            self.patch_jump(jump, pc);
         }
     }
 
@@ -1162,59 +1167,14 @@ impl UnitCompiler {
                 dst
             }
             Expr::Field { base, field, .. } => {
-                if let Expr::Ident(b) = base.as_ref() {
-                    if self.requires.contains(&b.name) || b.name == "Transform" || b.name == "NavAgent" {
-                        let self_reg = self.alloc_reg();
-                        self.emit(Op::GetSelfEntity { dst: self_reg });
-                        let dst = self.alloc_reg();
-                        let comp_idx = self.intern_str(&b.name);
-                        let field_idx = self.intern_str(&field.name);
-                        self.emit(Op::GetField {
-                            dst,
-                            base: self_reg,
-                            comp_idx,
-                            field_idx,
-                        });
-                        return dst;
-                    }
-                }
-                if let Expr::Field { base: entity_expr, field: comp_id, .. } = base.as_ref() {
-                    let base_is_builtin_comp = matches!(
-                        entity_expr.as_ref(),
-                        Expr::Ident(id)
-                            if self.requires.contains(&id.name)
-                                || id.name == "Transform"
-                                || id.name == "NavAgent"
-                    );
-                    let comp_looks_like_component = comp_id
-                        .name
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_uppercase());
-                    if !base_is_builtin_comp && comp_looks_like_component {
-                        let ereg = self.compile_expr(entity_expr);
-                        let dst = self.alloc_reg();
-                        let comp_idx = self.intern_str(&comp_id.name);
-                        let field_idx = self.intern_str(&field.name);
-                        self.emit(Op::GetField {
-                            dst,
-                            base: ereg,
-                            comp_idx,
-                            field_idx,
-                        });
-                        return dst;
-                    }
-                }
-                let breg = self.compile_expr(base);
+                let (base, component) = match self.component_base(base) {
+                    Some(place) => place,
+                    None => (self.compile_expr(base), String::new()),
+                };
                 let dst = self.alloc_reg();
-                let comp_idx = self.intern_str("");
+                let comp_idx = self.intern_str(&component);
                 let field_idx = self.intern_str(&field.name);
-                self.emit(Op::GetField {
-                    dst,
-                    base: breg,
-                    comp_idx,
-                    field_idx,
-                });
+                self.emit(Op::GetField { dst, base, comp_idx, field_idx });
                 dst
             }
             Expr::Call { callee, args, .. } => {
@@ -1255,7 +1215,18 @@ impl UnitCompiler {
                     return self.compile_expr(callee);
                 }
 
-                let mut arg_regs = Vec::with_capacity(args.len());
+                let mut arg_regs = Vec::with_capacity(args.len() + 1);
+                let mut list_function = None;
+                if let Expr::Field { base, field, .. } = callee.as_ref()
+                    && LIST_FUNCTIONS.contains(&field.name.as_str())
+                    && match base.as_ref() {
+                        Expr::Ident(id) => self.locals.contains_key(&id.name) || self.self_fields.contains(&id.name),
+                        _ => true,
+                    }
+                {
+                    arg_regs.push(self.compile_expr(base));
+                    list_function = Some(format!("[].{}", field.name));
+                }
                 for a in args {
                     arg_regs.push(self.compile_expr(&a.value));
                 }
@@ -1279,6 +1250,7 @@ impl UnitCompiler {
                 }
 
                 let name = match callee.as_ref() {
+                    _ if list_function.is_some() => list_function.unwrap_or_default(),
                     Expr::Ident(id) => id.name.clone(),
                     Expr::Field { base, field, .. } => {
                         if let Expr::Ident(b) = base.as_ref() {
@@ -1382,8 +1354,11 @@ impl UnitCompiler {
     }
 }
 
-fn eval_const(expr: &Expr) -> Value {
-    match expr {
+/// The value of an expression that asks nothing of the game, as the default of
+/// a field has to be; `None` for the others.
+pub(crate) fn eval_const(expr: &Expr) -> Option<Value> {
+    use crate::vm::{HostBridge, NullHost, arithmetic};
+    Some(match expr {
         Expr::Int(v, _) => Value::Int(*v),
         Expr::Float(v, _) => Value::Float(*v),
         Expr::Duration(v, _) => Value::Duration(*v),
@@ -1391,14 +1366,16 @@ fn eval_const(expr: &Expr) -> Value {
         Expr::String(s, _) => Value::String(s.clone()),
         Expr::Bool(b, _) => Value::Bool(*b),
         Expr::None(_) => Value::None,
-        Expr::Unary { op: UnaryOp::Neg, expr, .. } => match eval_const(expr) {
-            Value::Int(i) => Value::Int(-i),
-            Value::Float(f) => Value::Float(-f),
-            Value::Duration(d) => Value::Duration(-d),
-            Value::Angle(a) => Value::Angle(-a),
-            v => v,
+        Expr::Unary { op: UnaryOp::Neg, expr, .. } => arithmetic(BinaryOp::Mul, &eval_const(expr)?, &Value::Int(-1))?,
+        Expr::Binary { op, left, right, .. } => arithmetic(*op, &eval_const(left)?, &eval_const(right)?)?,
+        Expr::List(items, _) => Value::List(items.iter().map(eval_const).collect::<Option<_>>()?),
+        Expr::Call { callee, args, .. } => match callee.as_ref() {
+            Expr::Ident(id) if matches!(id.name.as_str(), "vec2" | "vec3") => {
+                let args: Vec<Value> = args.iter().map(|arg| eval_const(&arg.value)).collect::<Option<_>>()?;
+                NullHost::default().call_native(&id.name, &args)
+            }
+            _ => return None,
         },
-        Expr::List(items, _) => Value::List(items.iter().map(eval_const).collect()),
-        _ => Value::None,
-    }
+        _ => return None,
+    })
 }
