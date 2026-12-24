@@ -190,6 +190,8 @@ struct Built {
 struct BuildError {
     errors: usize,
     text: String,
+    /// The build folder cannot be used: the user can choose another one.
+    build_dir: bool,
 }
 
 pub struct Session {
@@ -1347,7 +1349,10 @@ fn build_game(
     running: Option<std::time::SystemTime>,
     sender: &mpsc::Sender<BuildMessage>,
 ) -> std::result::Result<Option<Built>, BuildError> {
-    run_build(dir, config, tracy, running, sender).unwrap_or_else(|err| Err(BuildError { errors: 0, text: format!("{err:#}") }))
+    run_build(dir, config, tracy, running, sender).unwrap_or_else(|err| {
+        let build_dir = err.downcast_ref::<oxide_devloop::cargo::UnreachableBuildDir>().is_some();
+        Err(BuildError { errors: 0, text: format!("{err:#}"), build_dir })
+    })
 }
 
 fn run_build(
@@ -1400,7 +1405,13 @@ fn run_build(
     })?;
     if !outcome.success {
         let errors = outcome.errors().count();
-        return Ok(Err(BuildError { errors, text: if errors == 1 { "1 error".into() } else { format!("{errors} errors") } }));
+        let text = match (errors, outcome.cargo_error) {
+            (0, Some(error)) => error,
+            (0, None) => "cargo stopped without saying why".to_owned(),
+            (1, _) => "1 error".to_owned(),
+            _ => format!("{errors} errors"),
+        };
+        return Ok(Err(BuildError { errors, text, build_dir: false }));
     }
     let executable = outcome.executable.ok_or_else(|| anyhow::anyhow!("cargo did not produce an executable"))?;
     let _ = sender.send(BuildMessage::Progress(format!(

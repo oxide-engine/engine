@@ -35,6 +35,25 @@ pub enum Code {
     Failed(usize),
 }
 
+/// Another folder for the builds of the games, and a new build with it.
+fn choose_build_dir(cx: &mut App) {
+    let receiver = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("Build Folder")) });
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(paths))) = receiver.await else { return };
+        let Some(folder) = paths.into_iter().next() else { return };
+        let _ = cx.update(|cx| match oxide_devloop::cargo::set_shared_build_dir(&folder) {
+            Ok(()) => {
+                let session = Session::global(cx);
+                session.update(cx, |session, cx| session.compile(cx));
+            }
+            Err(error) => {
+                crate::toasts::Toast::error(tr("Cannot use this folder")).text(format!("{error:#}")).show_log().show(cx);
+            }
+        });
+    })
+    .detach();
+}
+
 /// A discreet notice over the viewport.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -56,6 +75,8 @@ struct Saved {
 #[derive(Default)]
 pub struct Level {
     pub code: Code,
+    /// Why the last build failed.
+    build_error: Option<String>,
     /// The executable that is running: that one is relaunched.
     pub(super) executable: Option<PathBuf>,
     copy: Option<Arc<str>>,
@@ -153,10 +174,22 @@ impl Session {
 
     pub(super) fn compile_started(&mut self) {
         self.level.code = Code::Compiling(None);
+        self.level.build_error = None;
         self.level.compiling_since = Some(Instant::now());
         if let Some(watcher) = &self.level.watcher {
             watcher.pending(Duration::ZERO);
         }
+    }
+
+    /// Why the last build failed, until the next one.
+    pub fn build_error(&self) -> Option<&str> {
+        self.level.build_error.as_deref()
+    }
+
+    /// The game that runs is older than its code: the sources changed, or the last
+    /// build did not work.
+    pub fn game_outdated(&self) -> bool {
+        self.level.build_error.is_some() || matches!(self.level.code, Code::Changed | Code::Compiling(_))
     }
 
     /// When what is running was built, to avoid relaunching the same thing.
@@ -188,7 +221,12 @@ impl Session {
             Err(error) => {
                 self.level.code = Code::Failed(error.errors);
                 self.log.editor(super::Level::Error, trf("Compile failed: {error}", &[("error", &error.text)]));
-                crate::toasts::Toast::error(tr("Compile failed")).text(error.text.clone()).show_log().show(cx);
+                let mut toast = crate::toasts::Toast::error(tr("Compile failed")).text(error.text.clone()).show_log();
+                if error.build_dir && oxide_devloop::cargo::can_set_shared_build_dir() {
+                    toast = toast.action(tr("Choose Another Folder…"), choose_build_dir);
+                }
+                toast.show(cx);
+                self.level.build_error = Some(error.text);
                 if self.game.is_none() && self.level.previous.is_none() {
                     self.state = GameState::Failed(tr("build failed").to_string());
                 }
