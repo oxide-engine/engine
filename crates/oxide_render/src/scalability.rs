@@ -2,8 +2,9 @@
 //! variables `r.*` (see `docs/console-variables.md`).
 //!
 //! The [`RenderSettings`] decide the look of the scene; [`RenderScalability`]
-//! puts a cap on the cost and applies to all cameras. The defaults change
-//! nothing. The editor view has its own limits on top (`editor_quality` in
+//! puts a cap on the cost and applies to all cameras. The defaults are the
+//! quality a game starts with, High (`scalability_groups`): what a scene asks
+//! above it waits for Ultra. The editor view has its own limits on top (`editor_quality` in
 //! `oxide_runtime`): the lowest one always applies.
 //!
 //! - virtual geometry: in the extraction of Facet ([`FacetScalability`]);
@@ -125,7 +126,7 @@ pub struct CloudsScalability {
 impl Default for CloudsScalability {
     fn default() -> Self {
         // The maximum the clouds use anyway (`GpuClouds`).
-        Self { max_steps: 256, shadows: true, max_distance: 0.0 }
+        Self { max_steps: 128, shadows: true, max_distance: 0.0 }
     }
 }
 
@@ -143,7 +144,7 @@ pub struct FacetScalability {
 
 impl Default for FacetScalability {
     fn default() -> Self {
-        Self { pixel_error: 1.0, shadow_error: 2.5, stats: std::env::args().any(|a| a == "--facet-stats") }
+        Self { pixel_error: 1.5, shadow_error: 4.0, stats: std::env::args().any(|a| a == "--facet-stats") }
     }
 }
 
@@ -157,7 +158,7 @@ pub struct HeightFogScalability {
 impl Default for HeightFogScalability {
     fn default() -> Self {
         // The maximum the fog uses anyway (`GpuHeightFog`).
-        Self { max_steps: 128 }
+        Self { max_steps: 64 }
     }
 }
 
@@ -197,7 +198,7 @@ pub struct MotionBlurScalability {
 impl Default for MotionBlurScalability {
     fn default() -> Self {
         // The maximum the motion blur uses anyway (`settings::post`).
-        Self { max_samples: 32 }
+        Self { max_samples: 16 }
     }
 }
 
@@ -215,8 +216,8 @@ pub struct ShadowsScalability {
 impl Default for ShadowsScalability {
     fn default() -> Self {
         Self {
-            directional_map_size: DirectionalLightShadowMap::default().size as u32,
-            point_map_size: PointLightShadowMap::default().size as u32,
+            directional_map_size: 2048,
+            point_map_size: 512,
             soft_sun: true,
         }
     }
@@ -244,7 +245,7 @@ pub struct StreamingScalability {
 
 impl Default for StreamingScalability {
     fn default() -> Self {
-        Self { enabled: true, pool_mib: 3072, upload_mib: 16 }
+        Self { enabled: true, pool_mib: 2048, upload_mib: 16 }
     }
 }
 
@@ -275,7 +276,7 @@ pub struct AmbientOcclusionScalability {
 
 impl Default for AmbientOcclusionScalability {
     fn default() -> Self {
-        Self { max_quality: AmbientOcclusionQuality::Ultra }
+        Self { max_quality: AmbientOcclusionQuality::High }
     }
 }
 
@@ -288,7 +289,7 @@ pub struct PatinaScalability {
 
 impl Default for PatinaScalability {
     fn default() -> Self {
-        Self { max_quality: PatinaQuality::Ultra }
+        Self { max_quality: PatinaQuality::High }
     }
 }
 
@@ -358,7 +359,7 @@ pub(crate) fn build(app: &mut App) {
 }
 
 /// The shadow maps take the sizes of `r.shadows.*` when they change
-/// (also on the first frame: the defaults are Bevy's).
+/// (also on the first frame).
 pub fn apply_shadow_maps(
     scalability: Res<RenderScalability>,
     directional: Option<ResMut<DirectionalLightShadowMap>>,
@@ -386,21 +387,20 @@ mod tests {
     use bevy::ecs::system::IntoSystem;
 
     #[test]
-    fn defaults_change_nothing() {
+    fn what_high_allows_stays() {
         let scalability = RenderScalability::default();
         let mut settings = RenderSettings::default();
-        settings.ambient_occlusion.quality = AmbientOcclusionQuality::Ultra;
+        settings.ambient_occlusion.quality = AmbientOcclusionQuality::High;
         settings.screen_space_reflections.enabled = true;
         settings.contact_shadows.enabled = true;
-        settings.motion_blur.samples = 32;
-        settings.clouds.steps = 256;
-        settings.height_fog.steps = 128;
+        settings.motion_blur.samples = 16;
+        settings.clouds.steps = 128;
+        settings.height_fog.steps = 64;
         let before = settings.clone();
         scalability.limit_camera(&mut settings);
         assert_eq!(settings, before);
         assert_eq!(scalability.clouds(&settings.clouds), settings.clouds);
         assert_eq!(scalability.height_fog(&settings.height_fog), settings.height_fog);
-        assert_eq!(scalability.shadows.sizes(), (DirectionalLightShadowMap::default().size, PointLightShadowMap::default().size));
     }
 
     #[test]
