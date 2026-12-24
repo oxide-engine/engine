@@ -311,6 +311,8 @@ pub struct TarsiaRuntime {
     pub script_components: HashMap<String, Vec<String>>,
     /// The unit each running instance was made from.
     pub instance_units: HashMap<Entity, String>,
+    /// Values that `spawn` gave to entities whose script has not started yet.
+    given: HashMap<Entity, Vec<(String, Value)>>,
     pub registry: TarsiaRegistry,
     pub dynamic_components: HashMap<String, ComponentId>,
     pub instances: HashMap<Entity, TaskInstance>,
@@ -352,6 +354,7 @@ impl Default for TarsiaRuntime {
             unit_scripts: HashMap::new(),
             script_components: HashMap::new(),
             instance_units: HashMap::new(),
+            given: HashMap::new(),
             registry: TarsiaRegistry::default(),
             dynamic_components: HashMap::new(),
             instances: HashMap::new(),
@@ -1412,6 +1415,12 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
                     *current = parsed;
                 }
             }
+            // What `spawn` gave that has no text: an entity, a list.
+            for (name, value) in runtime.given.remove(&entity).unwrap_or_default() {
+                if let Some(current) = instance.fields.get_mut(&name) {
+                    *current = value;
+                }
+            }
             runtime.instances.insert(entity, instance);
             runtime.instance_units.insert(entity, unit.name.clone());
         }
@@ -1545,23 +1554,44 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
     }
 
     for spawn in outcome.spawns {
-        let mut pos = Vec3::ZERO;
+        let is_script = |name: &str| runtime.units.get(name).is_some_and(|unit| !unit.is_system);
+        let named = spawn.prefab.is_some();
+        let mut script_name = spawn.prefab;
+        let mut transform = Transform::default();
         let mut overrides = Vec::new();
-        for (k, v) in &spawn.fields {
-            if k == "Transform.position" || k == "position" {
-                if let Value::Vec3(p) = v {
-                    pos = Vec3::from_array(*p);
+        let mut given = Vec::new();
+        for (path, value) in spawn.fields {
+            // `Transform.position`, `Spark.life`, or a field of what is spawned.
+            let (component, field) = match path.split_once('.') {
+                Some((component, field)) => (Some(component), field),
+                None => (None, path.as_str()),
+            };
+            match (component.unwrap_or("Transform"), field, &value) {
+                ("Transform", "position", Value::Vec3(p)) => transform.translation = Vec3::from_array(*p),
+                ("Transform", "rotation", Value::Quat(q)) => transform.rotation = Quat::from_array(*q),
+                ("Transform", "scale", Value::Vec3(s)) => transform.scale = Vec3::from_array(*s),
+                ("Transform", "Transform", _) => {}
+                _ if component.is_none() && !named => {
+                    if is_script(field) {
+                        script_name = Some(field.to_owned());
+                    }
                 }
-            } else {
-                overrides.push(TarsiaFieldOverride {
-                    name: k.clone(),
-                    value: format_value_override(v),
-                });
+                _ => {
+                    let text = format_value_override(&value);
+                    if text.is_empty() {
+                        given.push((field.to_owned(), value));
+                    } else {
+                        overrides.push(TarsiaFieldOverride { name: field.to_owned(), value: text });
+                    }
+                }
             }
         }
+        if !given.is_empty() {
+            runtime.given.insert(spawn.entity, given);
+        }
         let mut entity = commands.entity(spawn.entity);
-        entity.insert(Transform::from_translation(pos));
-        if let Some(prefab) = spawn.prefab {
+        entity.insert(transform);
+        if let Some(prefab) = script_name {
             if runtime.units.get(&prefab).is_some_and(|u| !u.is_system) {
                 let script = runtime.unit_scripts.get(&prefab).cloned().unwrap_or_default();
                 entity.insert(TarsiaScript { script, component: prefab.clone(), enabled: true, overrides });

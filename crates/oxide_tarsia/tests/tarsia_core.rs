@@ -595,7 +595,7 @@ fn what_works_in_the_game_is_not_an_error() {
         camera.follow(Entity("Boss"))
         if let p = find_single(Player) { log(distance(p.Transform.position, Transform.position)) }
         send SomewhereElse(near, Transform.position)
-        let spark = spawn { Lifetime(0.4s) }
+        let spark = spawn { Transform(position: Transform.position) }
         despawn(spark)
     "#;
     assert_eq!(errors_in_state(body), Vec::<String>::new());
@@ -609,6 +609,33 @@ system Director {
 }
 "#;
     assert_eq!(errors_of(source), Vec::<String>::new());
+}
+
+#[test]
+fn spawn_says_what_it_cannot_do() {
+    let source = |spawn: &str| {
+        format!("component Spark {{ life: Duration = 1s owner: entity? = none }}\ncomponent Other {{ size: float = 1.0 }}\ncomponent Test {{ initial state S {{ {spawn} wait forever }} }}")
+    };
+    for fine in [
+        "spawn { Transform(position: vec3(1.0, 0.0, 0.0), scale: vec3(2.0, 2.0, 2.0)), Spark(life: 0.4s, owner: self) }",
+        "spawn { Spark }",
+        "spawn Spark { Transform.position: Transform.position, life: 0.4s }",
+        "spawn Spark { position: Transform.position, Spark.life: 0.4s }",
+    ] {
+        assert_eq!(errors_of(&source(fine)), Vec::<String>::new(), "{fine}");
+    }
+    for (wrong, error) in [
+        ("spawn { Lifetime(0.4s) }", "3 [T0231] `spawn` cannot put `Lifetime` on an entity"),
+        ("spawn { Spark(0.4s) }", "3 [T0231] Say which field of `Spark` takes this value"),
+        ("spawn { Spark(lite: 0.4s) }", "3 [T0231] `Spark` has no field `lite`"),
+        ("spawn { Spark(life: true) }", "3 [T0229] `life` of `Spark` is `Duration`, found `bool`"),
+        ("spawn { Spark(life: 1s), Other(size: 2.0) }", "3 [T0231] An entity runs one script: it has `Spark` already"),
+        ("spawn Spark { Other.size: 2.0 }", "3 [T0231] `spawn Spark` cannot write `Other.size`"),
+        ("spawn Spark { lief: 2s }", "3 [T0231] `Spark` has no field `lief`"),
+        ("for (mut tf: Transform, s: Spark) in entities { log(1) }", "3 [T0232] The components of an entity cannot be taken apart in the `for` yet: these names have no value"),
+    ] {
+        assert_eq!(errors_of(&source(wrong)), [error], "{wrong}");
+    }
 }
 
 #[test]

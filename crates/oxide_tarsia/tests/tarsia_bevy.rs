@@ -584,6 +584,38 @@ system Director {
 
 
 
+/// The components between the braces are on the new entity, with their values.
+#[test]
+fn spawn_puts_components_on_the_entity() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+    let source = r#"
+component Spark {
+    life: Duration = 1s
+    owner: entity? = none
+}
+system Director {
+    initial state Intro {
+        let first = spawn { Transform(position: vec3(3.0, 0.0, 1.0), scale: vec3(2.0, 2.0, 2.0)), Spark(life: 0.5s) }
+        spawn Spark { Transform.position: vec3(4.0, 0.0, 0.0), Spark.owner: first }
+        wait forever
+    }
+}
+"#;
+    app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("scripts/sparks.ox", source).unwrap();
+    for _ in 0..3 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    let mut sparks: Vec<(Entity, Transform)> = app.world_mut().query_filtered::<(Entity, &Transform), With<TarsiaScript>>().iter(app.world()).map(|(e, t)| (e, *t)).collect();
+    sparks.sort_by(|a, b| a.1.translation.x.total_cmp(&b.1.translation.x));
+    let [(first, at), (second, other)] = sparks[..] else { panic!("{sparks:?}") };
+    assert_eq!((at.translation, at.scale, other.translation), (Vec3::new(3.0, 0.0, 1.0), Vec3::splat(2.0), Vec3::new(4.0, 0.0, 0.0)));
+    let runtime = app.world().resource::<TarsiaRuntime>();
+    assert_eq!(runtime.instances[&first].fields["life"], Value::Duration(0.5));
+    assert_eq!(runtime.instances[&second].fields["owner"], Value::Entity(first.to_bits()));
+}
+
 /// A reload gives running instances the new default of a field they never
 /// changed, keeps the fields the game changed and drops removed ones.
 #[test]

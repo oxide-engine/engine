@@ -75,6 +75,15 @@ fn takes(wanted: &Type, given: &Type) -> bool {
     }
 }
 
+/// The name of a type as it is written: `Transform`.
+fn type_name(ty: &TypeExpr) -> String {
+    match ty {
+        TypeExpr::Named { name, .. } => name.name.clone(),
+        TypeExpr::Optional { inner, .. } | TypeExpr::List { inner, .. } => type_name(inner),
+        _ => "Transform".to_owned(),
+    }
+}
+
 /// The candidate that looks like a slip of the keyboard for `name`.
 fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     let allowed = if name.chars().count() <= 4 { 1 } else { 2 };
@@ -1099,6 +1108,8 @@ impl<'a> Checker<'a> {
                 }
 
                 let elem_ty = match iter {
+                    // `for (tf: Transform) in entities`: the error is on the names.
+                    ForIter::Expr(Expr::Ident(id)) if id.name == "entities" && matches!(pattern, ForPattern::Tuple(..)) => Type::Unknown,
                     ForIter::Expr(e) => {
                         let it_ty = self.check_expr(ctx, e);
                         match it_ty {
@@ -1151,7 +1162,16 @@ impl<'a> Checker<'a> {
                             used: false,
                         });
                     }
-                    ForPattern::Tuple(bindings, _) => {
+                    ForPattern::Tuple(bindings, tuple) => {
+                        let list = |separator: &str, item: fn(&ForBinding) -> String| bindings.iter().map(item).collect::<Vec<_>>().join(separator);
+                        self.diagnostics.push(
+                            Diagnostic::error("T0232", "The components of an entity cannot be taken apart in the `for` yet: these names have no value", *tuple)
+                                .with_help(format!(
+                                    "Name the entity, and read its components from it: `for e in entities with {} {{ e.{} }}`",
+                                    list(", ", |b| format!("{}{}", if b.is_mut { "mut " } else { "" }, type_name(&b.ty))),
+                                    bindings.first().map_or_else(|| "Transform".to_owned(), |b| type_name(&b.ty)),
+                                )),
+                        );
                         for b in bindings {
                             let bty = self.resolve_type_expr(&b.ty);
                             ctx.insert_local(LocalSymbol {
@@ -1440,20 +1460,33 @@ impl<'a> Checker<'a> {
                         });
                     }
                 }
-                for ov in overrides {
-                    let _ = self.check_expr(ctx, &ov.value);
+                if let Some(pf) = prefab
+                    && self.fields_to_spawn(&pf.name).is_none()
+                {
+                    self.diagnostics.push(
+                        Diagnostic::warning(
+                            "T0233",
+                            format!("`{}` is not a component written in Tarsia that this file knows: the new entity may have only a name and a place", pf.name),
+                            pf.span,
+                        )
+                        .with_help("The prefabs of the project cannot be spawned from Tarsia yet; a component of another script is known with `use`"),
+                    );
                 }
+                for ov in overrides {
+                    let given = self.check_expr(ctx, &ov.value);
+                    self.check_override(prefab.as_ref(), ov, &given);
+                }
+                let mut script: Option<String> = None;
                 for c in components {
                     match c {
                         // `Lifetime(0.4s)`: a component with its values, not a function.
                         Expr::Call { callee, args, .. } if matches!(callee.as_ref(), Expr::Ident(_)) => {
+                            let given: Vec<Type> = args.iter().map(|a| self.check_expr(ctx, &a.value)).collect();
                             if let Expr::Ident(id) = callee.as_ref() {
-                                self.record_component_ref(id);
-                            }
-                            for a in args {
-                                let _ = self.check_expr(ctx, &a.value);
+                                self.check_new_component(id, args, &given, &mut script);
                             }
                         }
+                        Expr::Ident(id) => self.check_new_component(id, &[], &[], &mut script),
                         c => {
                             let _ = self.check_expr(ctx, c);
                         }
@@ -2169,6 +2202,98 @@ impl<'a> Checker<'a> {
                 ret
             }
             _ => self.check_expr(ctx, callee),
+        }
+    }
+
+    /// The fields that `spawn` can write in a component, or `None` if it cannot put it on an
+    /// entity: it can with Transform and with the components written in Tarsia.
+    fn fields_to_spawn(&self, component: &str) -> Option<Vec<(String, Type)>> {
+        if component == "Transform" {
+            let transform = self.schema.components.get(component)?;
+            return Some(transform.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect());
+        }
+        let written = self.components.get(component).or_else(|| self.imports.components.get(component))?;
+        Some(written.fields.iter().map(|(name, (ty, ..))| (name.clone(), ty.clone())).collect())
+    }
+
+    fn check_spawned_field(&mut self, component: &str, fields: &[(String, Type)], field: &Ident, value: &Expr, given: &Type) {
+        let Some((_, wanted)) = fields.iter().find(|(name, _)| *name == field.name) else {
+            let mut error = Diagnostic::error("T0231", format!("`{component}` has no field `{}`", field.name), field.span);
+            if let Some(near) = closest(&field.name, fields.iter().map(|(name, _)| name.as_str())) {
+                error = error.with_help(format!("Did you mean `{near}`?"));
+            }
+            self.diagnostics.push(error);
+            return;
+        };
+        if !takes(wanted, given) {
+            let error = format!("`{}` of `{component}` is `{wanted}`, found `{given}`", field.name);
+            self.diagnostics.push(Diagnostic::error("T0229", error, value.span()));
+        }
+    }
+
+    /// `Transform.position: here` or `score: 7` in `spawn Marker { … }`.
+    fn check_override(&mut self, prefab: Option<&Ident>, field: &SpawnField, given: &Type) {
+        let Some(prefab) = prefab else { return };
+        // Of a prefab of the project the fields are not known.
+        let own = self.fields_to_spawn(&prefab.name);
+        match field.path.as_slice() {
+            [name] => {
+                let placed = own.as_ref().is_none_or(|own| !own.iter().any(|(field, _)| *field == name.name));
+                if placed && matches!(name.name.as_str(), "position" | "rotation" | "scale") {
+                    let transform = self.fields_to_spawn("Transform").unwrap_or_default();
+                    self.check_spawned_field("Transform", &transform, name, &field.value, given);
+                } else if let Some(own) = own {
+                    self.check_spawned_field(&prefab.name, &own, name, &field.value, given);
+                }
+            }
+            [component, name] if component.name == "Transform" || component.name == prefab.name => {
+                self.record_component_ref(component);
+                if let Some(fields) = self.fields_to_spawn(&component.name) {
+                    self.check_spawned_field(&component.name, &fields, name, &field.value, given);
+                }
+            }
+            _ if own.is_some() => {
+                let path: Vec<&str> = field.path.iter().map(|part| part.name.as_str()).collect();
+                self.diagnostics.push(
+                    Diagnostic::error("T0231", format!("`spawn {}` cannot write `{}`", prefab.name, path.join(".")), field.span)
+                        .with_help(format!("It writes the fields of Transform and those of `{}`", prefab.name)),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// `Spark(life: 0.4s)` in `spawn { … }`.
+    fn check_new_component(&mut self, id: &Ident, args: &[CallArg], given: &[Type], script: &mut Option<String>) {
+        self.record_component_ref(id);
+        let Some(fields) = self.fields_to_spawn(&id.name) else {
+            self.diagnostics.push(
+                Diagnostic::error("T0231", format!("`spawn` cannot put `{}` on an entity", id.name), id.span)
+                    .with_help("It can with Transform and with a `component` written in Tarsia"),
+            );
+            return;
+        };
+        if id.name != "Transform" {
+            if let Some(first) = script {
+                self.diagnostics.push(
+                    Diagnostic::error("T0231", format!("An entity runs one script: it has `{first}` already"), id.span)
+                        .with_help("Put what both do in one component, or spawn two entities"),
+                );
+                return;
+            }
+            *script = Some(id.name.clone());
+        }
+        for (arg, given) in args.iter().zip(given) {
+            match &arg.name {
+                Some(name) => self.check_spawned_field(&id.name, &fields, name, &arg.value, given),
+                None => {
+                    let example = fields.iter().map(|(name, _)| name.as_str()).min().unwrap_or("field");
+                    self.diagnostics.push(
+                        Diagnostic::error("T0231", format!("Say which field of `{}` takes this value", id.name), arg.span)
+                            .with_help(format!("Like `{}({example}: …)`", id.name)),
+                    );
+                }
+            }
         }
     }
 
