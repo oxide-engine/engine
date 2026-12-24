@@ -51,10 +51,32 @@ fn current_doc_uri() -> Uri {
     Uri::from_str("file:///tarsia/current.ox").expect("valid uri")
 }
 
+/// The functions of the game's Rust code (`#[tarsia_fn]`). The sources are read again
+/// after a few seconds, not at every key: this runs while the user types.
+fn add_rust_fns(schema: &mut WorldSchema, root: Option<&std::path::Path>) {
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(std::path::PathBuf, Instant, WorldSchema)>> = const { std::cell::RefCell::new(None) };
+    }
+    let Some(root) = root else { return };
+    LAST.with_borrow_mut(|last| {
+        let fresh = last.as_ref().is_some_and(|(of, at, _)| of == root && at.elapsed() < Duration::from_secs(5));
+        if !fresh {
+            let mut with_fns = WorldSchema::with_oxide_builtins();
+            with_fns.add_rust_fns(root);
+            *last = Some((root.to_owned(), Instant::now(), with_fns));
+        }
+        if let Some((_, _, with_fns)) = last {
+            *schema = with_fns.clone();
+        }
+    });
+}
+
 /// Builds the `WorldSchema` by combining the engine builtins, the project assets and the live schema via BRP.
 fn build_world_schema(cx: &App) -> WorldSchema {
     let mut schema = WorldSchema::with_oxide_builtins();
     if let Some(open) = ProjectState::global(cx).read(cx).current.as_ref() {
+        add_rust_fns(&mut schema, open.content_dir().parent());
         for record in open.db.assets.values() {
             if record.path.ends_with(".scn.ron") {
                 let name = crate::project::file_name(&record.path)

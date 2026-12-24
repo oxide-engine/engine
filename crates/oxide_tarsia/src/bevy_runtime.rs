@@ -375,6 +375,10 @@ impl TarsiaRuntime {
         if let Err(e) = self.project.load_dir(content_dir) {
             return Err(vec![e.to_string()]);
         }
+        // The game may register its `#[tarsia_fn]` functions after its scripts load.
+        if let Some(root) = content_dir.parent() {
+            self.schema.add_rust_fns(root);
+        }
         self.rebuild_project()
     }
 
@@ -898,6 +902,8 @@ struct PendingSpawn {
 struct BevyHostBridge<'a> {
     entity: Entity,
     dt: f32,
+    /// Seconds of game time, for `time()`.
+    time: f32,
     snapshot: &'a HashMap<u64, EntitySnapshot>,
     cvar_snapshot: &'a HashMap<String, Value>,
     colliders: &'a [(u64, [f32; 3], [f32; 3])],
@@ -1036,7 +1042,20 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                 let mx = args.get(2).map(|v| v.as_f32()).unwrap_or(1.0);
                 Value::Float(x.clamp(mn, mx))
             }
-            "lerp" => {
+            "min" | "max" => {
+                let a = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
+                let b = args.get(1).map(|v| v.as_f32()).unwrap_or(a);
+                Value::Float(if name == "min" { a.min(b) } else { a.max(b) })
+            }
+            "time" => Value::Float(self.time),
+            "Entity" => {
+                let Some(Value::String(wanted)) = args.first() else { return Value::None };
+                self.snapshot
+                    .values()
+                    .find(|snap| snap.name.as_deref() == Some(wanted))
+                    .map_or(Value::None, |snap| Value::Entity(snap.entity.to_bits()))
+            }
+            "lerp" | "mix" => {
                 let a = args.first().map(|v| v.as_f32()).unwrap_or(0.0);
                 let b = args.get(1).map(|v| v.as_f32()).unwrap_or(0.0);
                 let t = args.get(2).map(|v| v.as_f32()).unwrap_or(0.0);
@@ -1350,6 +1369,7 @@ fn step_tarsia_scripts(
             let mut host = BevyHostBridge {
                 entity: *entity,
                 dt,
+                time: time.elapsed_secs(),
                 snapshot: &snapshot,
                 cvar_snapshot: &cvar_snapshot.values,
                 colliders: &colliders,
@@ -1443,6 +1463,7 @@ fn step_tarsia_scripts(
             let mut host = BevyHostBridge {
                 entity: Entity::PLACEHOLDER,
                 dt,
+                time: time.elapsed_secs(),
                 snapshot: &snapshot,
                 cvar_snapshot: &cvar_snapshot.values,
                 colliders: &colliders,
@@ -1662,6 +1683,7 @@ fn deliver_event_to(
     let mut host = BevyHostBridge {
         entity: target,
         dt: 0.0,
+        time: 0.0,
         snapshot,
         cvar_snapshot,
         colliders,
@@ -1712,6 +1734,7 @@ fn deliver_event_to_system(
     let mut host = BevyHostBridge {
         entity: Entity::PLACEHOLDER,
         dt: 0.0,
+        time: 0.0,
         snapshot,
         cvar_snapshot,
         colliders,

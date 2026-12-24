@@ -7,6 +7,61 @@ use crate::diagnostic::{Diagnostic, QuickFix, TextEdit};
 use crate::span::{FileId, Span};
 use crate::types::{FnParamSchema, FnSchema, Type, WorldSchema};
 
+/// The name the parser gives to an identifier that is not there.
+const MISSING_NAME: &str = "<error>";
+
+/// Methods of a signal (see [`crate::live`]).
+const SIGNAL_METHODS: &[&str] = &[
+    "range", "smooth", "follow", "onset", "pulse", "fract", "band", "remap", "quantize", "clamp", "invert", "slew",
+    "hold", "sample_and_hold", "toggle", "counter", "gate", "abs", "pow", "sqrt", "floor", "level", "rms", "peak",
+    "spectrum", "kick", "low", "mid", "high",
+];
+
+/// What a name after the dot of a component or of a namespace is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemberKind {
+    Field,
+    /// A function of a component of the script's own entity.
+    Method,
+    /// A function of a namespace: `Physics.raycast_any`.
+    Native,
+}
+
+/// `Transform.position` or `target.Transform.position`: the reads that reach the game.
+fn reads_transform(owner: &str, base: &Expr) -> bool {
+    owner == "Transform"
+        && match base {
+            Expr::Ident(id) => id.name == "Transform",
+            Expr::Field { field, .. } => field.name == "Transform",
+            _ => false,
+        }
+}
+
+/// The candidate that looks like a slip of the keyboard for `name`.
+fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    let allowed = if name.chars().count() <= 4 { 1 } else { 2 };
+    candidates
+        .map(|candidate| (edit_distance(name, candidate), candidate))
+        .filter(|(distance, _)| *distance <= allowed)
+        .min()
+        .map(|(_, candidate)| candidate)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = if ca == *cb { diagonal } else { diagonal + 1 };
+            diagonal = row[j + 1];
+            row[j + 1] = cost.min(row[j] + 1).min(diagonal + 1);
+        }
+    }
+    row[b.len()]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
     Component,
@@ -177,6 +232,10 @@ struct BodyCtx {
     reads: HashSet<String>,
     writes: HashSet<String>,
     called_tasks: Vec<(String, Span)>,
+    /// Inside a `signal` or a `bind`: `crate::live` reports what it does not know.
+    in_signal: bool,
+    /// The expression about to be checked is what stands before a dot.
+    before_dot: bool,
 }
 
 impl BodyCtx {
@@ -509,6 +568,7 @@ impl<'a> Checker<'a> {
                         for m in &p.members {
                             if let Member::Signal(sig) = m {
                                 let mut ctx = self.new_ctx(&p.name.name, true, false, &info);
+                                ctx.in_signal = true;
                                 let actual = self.check_expr(&mut ctx, &sig.expr);
                                 let bound = sig
                                     .ty
@@ -554,6 +614,8 @@ impl<'a> Checker<'a> {
                         reads: HashSet::new(),
                         writes: HashSet::new(),
                         called_tasks: Vec::new(),
+                        in_signal: false,
+                        before_dot: false,
                     };
                     for p in &f.params {
                         ctx.insert_local(LocalSymbol {
@@ -591,6 +653,8 @@ impl<'a> Checker<'a> {
                         reads: HashSet::new(),
                         writes: HashSet::new(),
                         called_tasks: Vec::new(),
+                        in_signal: false,
+                        before_dot: false,
                     };
                     for p in &t.params {
                         ctx.insert_local(LocalSymbol {
@@ -672,8 +736,11 @@ impl<'a> Checker<'a> {
                             Type::Duration
                         } else if let Some(ref ep) = event_params {
                             ep.get(idx).map(|(_, t)| t.clone()).unwrap_or(Type::Unknown)
-                        } else {
+                        } else if h.event.name.starts_with("Collision") {
                             Type::Entity(vec![])
+                        } else {
+                            // An event declared in a file this one does not import.
+                            Type::Unknown
                         };
                         ctx.insert_local(LocalSymbol {
                             name: p.name.clone(),
@@ -726,6 +793,7 @@ impl<'a> Checker<'a> {
                 Member::Signal(_) => {}
                 Member::Bind(b) => {
                     let mut ctx = self.new_ctx(owner, is_system, false, info);
+                    ctx.in_signal = true;
                     let _ = self.check_expr(&mut ctx, &b.target);
                     let _ = self.check_expr(&mut ctx, &b.expr);
                     summary.reads.extend(ctx.reads);
@@ -804,6 +872,8 @@ impl<'a> Checker<'a> {
             reads: HashSet::new(),
             writes: HashSet::new(),
             called_tasks: Vec::new(),
+            in_signal: false,
+            before_dot: false,
         }
     }
 
@@ -1196,7 +1266,7 @@ impl<'a> Checker<'a> {
                 Type::Void
             }
             Stmt::Send { event, target, .. } => {
-                let _ = self.check_expr(ctx, event);
+                let _ = self.check_message(ctx, event);
                 if let Some(t) = target {
                     let tt = self.check_expr(ctx, t);
                     if !tt.is_compatible_with(&Type::Entity(vec![])) {
@@ -1286,7 +1356,7 @@ impl<'a> Checker<'a> {
                 let r = self.check_expr(ctx, right);
                 l.unwrap_optional().cloned().unwrap_or(r)
             }
-            Expr::Field { base, field, .. } => self.check_field_access(ctx, base, field),
+            Expr::Field { base, field, .. } => self.check_field_access(ctx, base, field, false),
             Expr::Call { callee, args, span } => self.check_call(ctx, callee, args, *span),
             Expr::Ask { request, target, span } => {
                 if !ctx.is_async {
@@ -1298,7 +1368,7 @@ impl<'a> Checker<'a> {
                 }
                 ctx.suspension_points += 1;
                 let _ = self.check_expr(ctx, target);
-                self.check_expr(ctx, request)
+                self.check_message(ctx, request)
             }
             Expr::Spawn {
                 prefab,
@@ -1325,7 +1395,20 @@ impl<'a> Checker<'a> {
                     let _ = self.check_expr(ctx, &ov.value);
                 }
                 for c in components {
-                    let _ = self.check_expr(ctx, c);
+                    match c {
+                        // `Lifetime(0.4s)`: a component with its values, not a function.
+                        Expr::Call { callee, args, .. } if matches!(callee.as_ref(), Expr::Ident(_)) => {
+                            if let Expr::Ident(id) = callee.as_ref() {
+                                self.record_component_ref(id);
+                            }
+                            for a in args {
+                                let _ = self.check_expr(ctx, &a.value);
+                            }
+                        }
+                        c => {
+                            let _ = self.check_expr(ctx, c);
+                        }
+                    }
                 }
                 Type::Entity(vec![])
             }
@@ -1441,112 +1524,284 @@ impl<'a> Checker<'a> {
         Type::Unknown
     }
 
-    fn check_field_access(&mut self, ctx: &mut BodyCtx, base: &Expr, field: &Ident) -> Type {
+    /// `base.field`, or `base.field(...)` when `called`. A name that does not exist,
+    /// or that the running game would always answer with `none`, is an error; the
+    /// type is then `Unknown`, so what follows from it is not reported again.
+    fn check_field_access(&mut self, ctx: &mut BodyCtx, base: &Expr, field: &Ident, called: bool) -> Type {
+        let is_base = std::mem::take(&mut ctx.before_dot);
+        ctx.before_dot = matches!(base, Expr::Field { .. });
         let base_ty = self.check_expr(ctx, base);
-        let unwrapped = base_ty.unwrap_optional().unwrap_or(&base_ty);
+        ctx.before_dot = false;
+        let optional = base_ty.is_optional();
+        let unwrapped = base_ty.unwrap_optional().unwrap_or(&base_ty).clone();
+        let wrap = |ty: Type| if optional { Type::Optional(Box::new(ty)) } else { ty };
+        if field.name == MISSING_NAME {
+            // Already an error of the parser.
+            return Type::Unknown;
+        }
 
-        match unwrapped {
-            Type::Entity(_) => {
+        match &unwrapped {
+            Type::Unknown | Type::Never => Type::Unknown,
+            Type::Entity(with) => {
                 // Component access on an entity: `target.Transform`
                 self.record_component_ref(field);
                 ctx.reads.insert(field.name.clone());
-                if base_ty.is_optional() {
-                    Type::Optional(Box::new(Type::Named(field.name.clone())))
-                } else {
-                    Type::Named(field.name.clone())
+                if !ctx.in_signal {
+                    let component = with.contains(&field.name) || self.is_component(ctx, &field.name);
+                    if called || !component {
+                        let own = ctx.lookup_local(&field.name).is_some_and(|l| l.kind == SymbolKind::Field);
+                        let is_self = matches!(base, Expr::Ident(id) if id.name == "self");
+                        let what = if called { "function" } else { "component" };
+                        let mut error = Diagnostic::error(
+                            "T0224",
+                            format!("An entity has no {what} `{}`", field.name),
+                            field.span,
+                        );
+                        if own && is_self && !called {
+                            error = error.with_help(format!("Write `{}`: it is a field of this script", field.name));
+                        } else if !called {
+                            error = error.with_help("After an entity comes a component: `target.Transform.position`");
+                        }
+                        self.diagnostics.push(error);
+                        return Type::Unknown;
+                    }
+                    if !is_base {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "T0226",
+                                format!("The component `{}` is not a value: it would always be `none`", field.name),
+                                field.span,
+                            )
+                            .with_help("Read one of its fields: `target.Transform.position`"),
+                        );
+                        return Type::Unknown;
+                    }
                 }
+                wrap(Type::Named(field.name.clone()))
             }
-            Type::Named(comp_name) => {
-                if let Some(cs) = self.schema.components.get(comp_name) {
-                    if let Some(fs) = cs.fields.iter().find(|f| f.name == field.name) {
-                        self.references.push(ResolvedReference {
-                            span: field.span,
-                            ty: fs.ty.clone(),
-                            kind: SymbolKind::Field,
-                            title: format!("{comp_name}.{}: {}", fs.name, fs.ty),
-                            doc: fs.doc.clone(),
-                            target: Some(ReferenceTarget::RustComponent {
-                                name: comp_name.clone(),
-                                member: Some(fs.name.clone()),
-                            }),
-                        });
-                        return if base_ty.is_optional() {
-                            Type::Optional(Box::new(fs.ty.clone()))
+            Type::Named(owner) => match self.member_of(owner, field) {
+                Some((ty, MemberKind::Field)) => {
+                    if !ctx.in_signal {
+                        if called {
+                            self.diagnostics.push(Diagnostic::error(
+                                "T0225",
+                                format!("`{owner}.{}` is a field, not a function", field.name),
+                                field.span,
+                            ));
+                        } else if !reads_transform(owner, base) {
+                            self.unreadable_field(ctx, owner, base, field);
+                        }
+                    }
+                    wrap(ty)
+                }
+                Some((ty, kind @ (MemberKind::Method | MemberKind::Native))) => {
+                    if !ctx.in_signal {
+                        if !called {
+                            self.diagnostics.push(Diagnostic::error(
+                                "T0224",
+                                format!("`{owner}.{0}` is a function: call it, `{owner}.{0}(...)`", field.name),
+                                field.span,
+                            ));
+                        } else if kind == MemberKind::Method && !matches!(base, Expr::Ident(id) if id.name == *owner) {
+                            self.diagnostics.push(Diagnostic::error(
+                                "T0226",
+                                format!(
+                                    "`{0}` works only on the entity of the script: `{owner}.{0}(...)`",
+                                    field.name
+                                ),
+                                field.span,
+                            ));
+                        }
+                    }
+                    ty
+                }
+                None => {
+                    if !ctx.in_signal {
+                        let names = self.members_of(owner);
+                        if names.is_empty() && self.is_component(ctx, owner) {
+                            self.unreadable_field(ctx, owner, base, field);
                         } else {
-                            fs.ty.clone()
-                        };
+                            self.unknown_member(&format!("`{owner}`"), field, called, &names);
+                        }
                     }
-                    if let Some(ms) = cs.methods.iter().find(|m| m.name == field.name) {
-                        self.references.push(ResolvedReference {
-                            span: field.span,
-                            ty: ms.ret.clone(),
-                            kind: if ms.is_task { SymbolKind::Task } else { SymbolKind::Fn },
-                            title: format!("{comp_name}.{} -> {}", ms.name, ms.ret),
-                            doc: ms.doc.clone(),
-                            target: Some(ReferenceTarget::RustComponent {
-                                name: comp_name.clone(),
-                                member: Some(ms.name.clone()),
-                            }),
-                        });
-                        return ms.ret.clone();
-                    }
+                    Type::Unknown
                 }
-                if let Some(ns_fns) = self.schema.namespaces.get(comp_name) {
-                    if let Some(ms) = ns_fns.iter().find(|m| m.name == field.name) {
-                        self.references.push(ResolvedReference {
-                            span: field.span,
-                            ty: ms.ret.clone(),
-                            kind: SymbolKind::RustFn,
-                            title: format!("{comp_name}.{} -> {}", ms.name, ms.ret),
-                            doc: ms.doc.clone(),
-                            target: Some(ReferenceTarget::RustFn {
-                                name: format!("{comp_name}.{}", ms.name),
-                            }),
-                        });
-                        return ms.ret.clone();
-                    }
+            },
+            Type::Float if ctx.in_signal && SIGNAL_METHODS.contains(&field.name.as_str()) => Type::Float,
+            _ if ctx.in_signal && !matches!(unwrapped, Type::Vec2 | Type::Vec3 | Type::Vec4) => Type::Unknown,
+            ty => {
+                // `list.len` and `list.len()` are the same.
+                let (members, call_too): (&[(&str, Type)], bool) = match ty {
+                    Type::Vec2 => (&[("x", Type::Float), ("y", Type::Float)], false),
+                    Type::Vec3 => (&[("x", Type::Float), ("y", Type::Float), ("z", Type::Float)], false),
+                    Type::Vec4 => (&[("x", Type::Float), ("y", Type::Float), ("z", Type::Float), ("w", Type::Float)], false),
+                    Type::Duration => (&[("seconds", Type::Float)], true),
+                    Type::List(_) => (&[("is_empty", Type::Bool), ("len", Type::Int)], true),
+                    _ => (&[], false),
+                };
+                if let Some((_, found)) = members.iter().find(|(name, _)| *name == field.name)
+                    && (!called || call_too)
+                {
+                    return found.clone();
                 }
-                if let Some(ci) = self.components.get(comp_name) {
-                    if let Some((fty, fspan, fdoc, _)) = ci.fields.get(&field.name) {
-                        self.references.push(ResolvedReference {
-                            span: field.span,
-                            ty: fty.clone(),
-                            kind: SymbolKind::Field,
-                            title: format!("{comp_name}.{}: {fty}", field.name),
-                            doc: fdoc.clone(),
-                            target: Some(ReferenceTarget::SameFile(*fspan)),
-                        });
-                        return fty.clone();
-                    }
+                if ctx.in_signal {
+                    return Type::Unknown;
                 }
+                if *ty == Type::Float && SIGNAL_METHODS.contains(&field.name.as_str()) {
+                    self.diagnostics.push(Diagnostic::error(
+                        "T0225",
+                        format!("`{}` works only in the signals of a patch", field.name),
+                        field.span,
+                    ));
+                    return Type::Unknown;
+                }
+                let names: Vec<String> = members.iter().map(|(name, _)| (*name).to_owned()).collect();
+                self.unknown_member(&format!("`{ty}`"), field, called, &names);
                 Type::Unknown
             }
-            Type::Vec3 | Type::Vec2 | Type::Vec4 => match field.name.as_str() {
-                "x" | "y" | "z" | "w" => Type::Float,
-                _ => Type::Unknown,
-            },
-            Type::Duration => match field.name.as_str() {
-                "seconds" => Type::Float,
-                _ => Type::Unknown,
-            },
-            Type::Float => match field.name.as_str() {
-                // Signal methods (see `crate::live`).
-                "range" | "smooth" | "follow" | "onset" | "pulse" | "fract" | "band"
-                | "remap" | "quantize" | "clamp" | "invert" | "slew" | "hold"
-                | "sample_and_hold" | "toggle" | "counter" | "gate" | "abs" | "pow"
-                | "sqrt" | "floor" | "level" | "rms" | "peak" | "spectrum" | "kick"
-                | "low" | "mid" | "high" => Type::Float,
-                _ => Type::Unknown,
-            },
-            Type::List(inner) => match field.name.as_str() {
-                "is_empty" => Type::Bool,
-                "len" => Type::Int,
-                "shuffled" | "cycled" | "take" => Type::List(inner.clone()),
-                "get" => Type::Optional(inner.clone()),
-                _ => Type::Unknown,
-            },
-            _ => Type::Unknown,
         }
+    }
+
+    /// The member `field` of a component or of a namespace, with its type.
+    fn member_of(&mut self, owner: &str, field: &Ident) -> Option<(Type, MemberKind)> {
+        if let Some(cs) = self.schema.components.get(owner) {
+            let target = Some(ReferenceTarget::RustComponent {
+                name: owner.to_owned(),
+                member: Some(field.name.clone()),
+            });
+            if let Some(fs) = cs.fields.iter().find(|f| f.name == field.name) {
+                self.references.push(ResolvedReference {
+                    span: field.span,
+                    ty: fs.ty.clone(),
+                    kind: SymbolKind::Field,
+                    title: format!("{owner}.{}: {}", fs.name, fs.ty),
+                    doc: fs.doc.clone(),
+                    target,
+                });
+                return Some((fs.ty.clone(), MemberKind::Field));
+            }
+            if let Some(ms) = cs.methods.iter().find(|m| m.name == field.name) {
+                self.references.push(ResolvedReference {
+                    span: field.span,
+                    ty: ms.ret.clone(),
+                    kind: if ms.is_task { SymbolKind::Task } else { SymbolKind::Fn },
+                    title: format!("{owner}.{} -> {}", ms.name, ms.ret),
+                    doc: ms.doc.clone(),
+                    target,
+                });
+                return Some((ms.ret.clone(), MemberKind::Method));
+            }
+        }
+        if let Some(ms) = self.schema.namespaces.get(owner).and_then(|fns| fns.iter().find(|m| m.name == field.name)) {
+            self.references.push(ResolvedReference {
+                span: field.span,
+                ty: ms.ret.clone(),
+                kind: SymbolKind::RustFn,
+                title: format!("{owner}.{} -> {}", ms.name, ms.ret),
+                doc: ms.doc.clone(),
+                target: Some(ReferenceTarget::RustFn { name: format!("{owner}.{}", ms.name) }),
+            });
+            return Some((ms.ret.clone(), MemberKind::Native));
+        }
+        let (info, imported) = match self.components.get(owner) {
+            Some(info) => (info, false),
+            None => (self.imports.components.get(owner)?, true),
+        };
+        let (ty, span, doc, _) = info.fields.get(&field.name)?;
+        self.references.push(ResolvedReference {
+            span: field.span,
+            ty: ty.clone(),
+            kind: SymbolKind::Field,
+            title: format!("{owner}.{}: {ty}", field.name),
+            doc: doc.clone(),
+            target: Some(if imported {
+                ReferenceTarget::ScriptFile { file: span.file, span: *span }
+            } else {
+                ReferenceTarget::SameFile(*span)
+            }),
+        });
+        Some((ty.clone(), MemberKind::Field))
+    }
+
+    /// The names `member_of` knows for `owner`, for the help of an error.
+    fn members_of(&self, owner: &str) -> Vec<String> {
+        let mut names = Vec::new();
+        if let Some(cs) = self.schema.components.get(owner) {
+            names.extend(cs.fields.iter().map(|f| f.name.clone()));
+            names.extend(cs.methods.iter().map(|m| m.name.clone()));
+        }
+        if let Some(fns) = self.schema.namespaces.get(owner) {
+            names.extend(fns.iter().map(|f| f.name.clone()));
+        }
+        if let Some(info) = self.components.get(owner).or_else(|| self.imports.components.get(owner)) {
+            let mut fields: Vec<_> = info.fields.keys().cloned().collect();
+            fields.sort();
+            names.extend(fields);
+        }
+        names
+    }
+
+    fn is_component(&self, ctx: &BodyCtx, name: &str) -> bool {
+        ctx.requires.contains(name)
+            || self.schema.components.contains_key(name)
+            || self.components.contains_key(name)
+            || self.imports.components.contains_key(name)
+    }
+
+    fn unknown_member(&mut self, owner: &str, field: &Ident, called: bool, names: &[String]) {
+        let (code, what) = if called { ("T0225", "function") } else { ("T0224", "field") };
+        let mut error = Diagnostic::error(code, format!("{owner} has no {what} `{}`", field.name), field.span);
+        if let Some(near) = closest(&field.name, names.iter().map(String::as_str)) {
+            error = error.with_help(format!("Did you mean `{near}`?"));
+        } else if !names.is_empty() && names.len() <= 12 {
+            let list: Vec<String> = names.iter().map(|name| format!("`{name}`")).collect();
+            error = error.with_help(format!("It has {}", list.join(", ")));
+        }
+        self.diagnostics.push(error);
+    }
+
+    /// A field that exists but that the game does not hand to the scripts:
+    /// `get_component_field` answers only for `Transform`.
+    fn unreadable_field(&mut self, ctx: &BodyCtx, owner: &str, base: &Expr, field: &Ident) {
+        let by_name = matches!(base, Expr::Ident(id) if id.name == owner);
+        let script = self.components.contains_key(owner) || self.imports.components.contains_key(owner);
+        let help = if owner == "Transform" {
+            format!("Write the entity, the component and the field together: `target.Transform.{}`", field.name)
+        } else if by_name && owner == ctx.owner_name {
+            format!("Write `{}`: it is a field of this script", field.name)
+        } else if script {
+            "Let that script tell it: `send` an event, or `ask` it a request".to_owned()
+        } else {
+            "Of the components of an entity, a script reads only `Transform`".to_owned()
+        };
+        self.diagnostics.push(
+            Diagnostic::error(
+                "T0226",
+                format!("`{owner}.{}` cannot be read here: it would always be `none`", field.name),
+                field.span,
+            )
+            .with_help(help),
+        );
+    }
+
+    /// The event of a `send` or the request of an `ask`. One that is declared in a
+    /// file this one does not import still arrives: scripts answer it by name.
+    fn check_message(&mut self, ctx: &mut BodyCtx, message: &Expr) -> Type {
+        if let Expr::Call { callee, args, .. } = message
+            && let Expr::Ident(id) = callee.as_ref()
+        {
+            let known = self.events.contains_key(&id.name)
+                || self.requests.contains_key(&id.name)
+                || self.imports.events.contains_key(&id.name)
+                || self.imports.requests.contains_key(&id.name);
+            if !known {
+                for a in args {
+                    let _ = self.check_expr(ctx, &a.value);
+                }
+                return Type::Unknown;
+            }
+        }
+        self.check_expr(ctx, message)
     }
 
     fn check_call(&mut self, ctx: &mut BodyCtx, callee: &Expr, args: &[CallArg], span: Span) -> Type {
@@ -1572,6 +1827,7 @@ impl<'a> Checker<'a> {
                 let found = self
                     .components
                     .get(&ctx.owner_name)
+                    .or_else(|| self.systems.get(&ctx.owner_name))
                     .and_then(|c| c.methods.get(&id.name))
                     .cloned()
                     .or_else(|| self.functions.get(&id.name).cloned())
@@ -1584,7 +1840,17 @@ impl<'a> Checker<'a> {
                             f.clone()
                         })
                     })
-                    .or_else(|| self.schema.functions.get(&id.name).cloned());
+                    .or_else(|| {
+                        let schema = self.schema.functions.get(&id.name).cloned()?;
+                        if !ctx.in_signal && self.schema.is_signal_only(&id.name) {
+                            self.diagnostics.push(Diagnostic::error(
+                                "T0225",
+                                format!("`{}` works only in the signals and binds of a patch", id.name),
+                                id.span,
+                            ));
+                        }
+                        Some(schema)
+                    });
 
                 if let Some(fn_s) = found {
                     if fn_s.is_task {
@@ -1609,10 +1875,25 @@ impl<'a> Checker<'a> {
                     });
                     return fn_s.ret;
                 }
+                if !ctx.in_signal && id.name != MISSING_NAME {
+                    let mut error = Diagnostic::error("T0225", format!("There is no function `{}`", id.name), id.span);
+                    let own = self.components.get(&ctx.owner_name).or_else(|| self.systems.get(&ctx.owner_name));
+                    let names = own
+                        .into_iter()
+                        .flat_map(|info| info.methods.keys())
+                        .chain(self.functions.keys())
+                        .chain(self.imports.functions.keys())
+                        .chain(self.schema.functions.keys())
+                        .map(String::as_str);
+                    if let Some(near) = closest(&id.name, names) {
+                        error = error.with_help(format!("Did you mean `{near}`?"));
+                    }
+                    self.diagnostics.push(error);
+                }
                 Type::Unknown
             }
             Expr::Field { base, field, .. } => {
-                let ret = self.check_field_access(ctx, base, field);
+                let ret = self.check_field_access(ctx, base, field, true);
                 if let Expr::Ident(base_id) = base.as_ref() {
                     if let Some(cs) = self.schema.components.get(&base_id.name) {
                         if let Some(ms) = cs.methods.iter().find(|m| m.name == field.name) {

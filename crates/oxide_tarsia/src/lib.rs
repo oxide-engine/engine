@@ -11,6 +11,7 @@ pub mod live;
 pub mod parser;
 pub mod patch_graph;
 pub mod project;
+pub mod rust_fns;
 pub mod span;
 pub mod types;
 pub mod vm;
