@@ -272,6 +272,9 @@ Content-Length: {}
 Connection: close
 
 {body}", body.len());
+                    // The request may come in two pieces: closing with one unread resets the connection.
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    while stream.read(&mut buffer).is_ok_and(|read| read > 0) {}
                 });
             }
         });
