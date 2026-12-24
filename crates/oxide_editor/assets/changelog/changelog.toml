@@ -18,9 +18,11 @@ also = [
     "Edit › Project Settings: the icon, name, version and publisher of your game, with how the project opens, imports and is packaged.",
     "Add › Third Person Player and First Person Player: a player with its camera, ready to walk.",
     "Tarsia: a script reads the fields of another one, `plate.Plate.down`, and lists have `shuffled()`, `take(n)`, `cycled()` and `get(i)`.",
+    "Scripts and AI agents can play your game: `oxide editor play.key`, `play.mouse`, `play.text` and `play.gamepad`.",
 ]
 fixed = [
     "Tarsia: `Physics.raycast_any` sees models, turned boxes and terrain as they are. What would do nothing in the game, such as a wrong argument, is now an error with its line.",
+    "A kinematic body moved a little at every frame goes where you put it, and pushes.",
     "When the build folder cannot be reached, the editor says so and lets you choose another one.",
     "Links to a heading of the project's README work, and the log files no longer fill the disk.",
     "After an update, the editor finds Cargo and compiles without being opened again.",
