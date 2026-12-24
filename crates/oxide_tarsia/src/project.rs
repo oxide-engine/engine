@@ -186,9 +186,28 @@ impl TarsiaProject {
 
         let has_errors = all_diagnostics.iter().any(|d| d.severity == Severity::Error);
         if !has_errors {
+            let mut scripts = std::collections::HashMap::new();
+            for (file, module) in self.files.iter().zip(&modules) {
+                for item in &module.items {
+                    let name = match item {
+                        Item::Component(c) => &c.name.name,
+                        Item::System(s) => &s.name.name,
+                        Item::Patch(p) => &p.name.name,
+                        _ => continue,
+                    };
+                    scripts.insert(name.clone(), file.path.clone());
+                }
+            }
+            let script_of = |name: &str| scripts.get(name).cloned().unwrap_or_default();
             let bc = BytecodeModule::compile_project(&modules);
             units = bc.units;
             patches = bc.patches;
+            for unit in &mut units {
+                unit.script = script_of(&unit.name);
+            }
+            for patch in &mut patches {
+                patch.script = script_of(&patch.name);
+            }
         }
 
         ProjectBuild {

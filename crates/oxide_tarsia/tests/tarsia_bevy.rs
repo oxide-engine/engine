@@ -639,3 +639,27 @@ fn log_prints_values_as_text() {
     assert_eq!(Value::Vec3([1.0, 0.5, 0.0]).to_string(), "(1, 0.5, 0)");
     assert_eq!(Value::List(vec![Value::Int(1), Value::Bool(true)]).to_string(), "[1, true]");
 }
+
+/// A packaged game has the bytecode and no sources: a script with no component
+/// named still runs its first one, whatever the file is called.
+#[test]
+fn a_packaged_script_runs_its_first_component() {
+    let source = "component Zeta {\n    n: int = 0\n    initial state On {\n        loop {\n            n += 1\n            wait tick\n        }\n    }\n}\ncomponent Alpha {\n    m: int = 0\n}\nsystem Rules {\n    k: int = 0\n}\n";
+    let mut project = oxide_tarsia::project::TarsiaProject::new();
+    project.add_or_update("scripts/riser.ox", source);
+    let build = project.check_and_compile(&oxide_tarsia::types::WorldSchema::default());
+    assert!(build.diagnostics.is_empty(), "{:?}", build.diagnostics);
+    let packed = build.bytecode.to_oxbc_bytes().unwrap();
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+    app.world_mut().resource_mut::<TarsiaRuntime>().load_oxbc_bytes(&packed).unwrap();
+    let entity = app.world_mut().spawn(TarsiaScript { script: "scripts/riser.ox".into(), ..default() }).id();
+    for _ in 0..3 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    let runtime = app.world().resource::<TarsiaRuntime>();
+    assert_eq!(runtime.components_of("scripts/riser.ox"), ["Zeta", "Alpha"]);
+    assert_eq!(runtime.instances[&entity].fields["n"], Value::Int(3));
+}

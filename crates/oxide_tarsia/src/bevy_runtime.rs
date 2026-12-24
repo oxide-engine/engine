@@ -393,17 +393,27 @@ impl TarsiaRuntime {
         let module = BytecodeModule::from_oxbc_bytes(bytes)?;
         let count = module.units.len();
         let old_defaults = self.field_defaults();
-        self.units.clear();
-        self.unit_scripts.clear();
-        self.script_components.clear();
-        for unit in module.units {
-            self.units.insert(unit.name.clone(), unit);
-        }
+        self.set_units(module.units);
         self.patches = module.patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
         self.registry.update_from_units(&self.units);
         self.sync_runtime_instances(&old_defaults);
         self.generation += 1;
         Ok(count)
+    }
+
+    /// Takes the place of the units, and of what says which script declares which:
+    /// the order of `units` is that of the files and of the declarations in them.
+    fn set_units(&mut self, units: Vec<CompiledUnit>) {
+        self.units.clear();
+        self.unit_scripts.clear();
+        self.script_components.clear();
+        for unit in units {
+            self.unit_scripts.insert(unit.name.clone(), unit.script.clone());
+            if !unit.is_system {
+                self.script_components.entry(script_key(&unit.script)).or_default().push(unit.name.clone());
+            }
+            self.units.insert(unit.name.clone(), unit);
+        }
     }
 
     fn rebuild_project(&mut self) -> Result<usize, Vec<String>> {
@@ -421,40 +431,9 @@ impl TarsiaRuntime {
         let BytecodeModule { units, patches, .. } = build.bytecode;
         let count = units.len();
         let old_defaults = self.field_defaults();
-        self.units.clear();
-        for unit in units {
-            self.units.insert(unit.name.clone(), unit);
-        }
+        self.set_units(units);
         self.registry.update_from_project(&self.project, &self.schema);
-        self.unit_scripts.clear();
-        self.script_components.clear();
-        for f in self.project.files() {
-            let lx = crate::lexer::lex(f.id, &f.source);
-            let pr = crate::parser::parse(f.id, &lx);
-            for item in &pr.module.items {
-                match item {
-                    crate::ast::Item::Component(c) => {
-                        self.unit_scripts.insert(c.name.name.clone(), f.path.clone());
-                        self.script_components.entry(script_key(&f.path)).or_default().push(c.name.name.clone());
-                    }
-                    crate::ast::Item::System(s) => {
-                        self.unit_scripts.insert(s.name.name.clone(), f.path.clone());
-                    }
-                    crate::ast::Item::Patch(p) => {
-                        self.unit_scripts.insert(p.name.name.clone(), f.path.clone());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        self.patches = patches
-            .into_iter()
-            .map(|mut patch| {
-                patch.script = self.unit_scripts.get(&patch.name).cloned().unwrap_or_default();
-                (patch.name.clone(), patch)
-            })
-            .collect();
-
+        self.patches = patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
         self.sync_runtime_instances(&old_defaults);
         self.generation += 1;
         Ok(count)
@@ -499,17 +478,12 @@ impl TarsiaRuntime {
     }
 
     /// The unit an entity runs: the named component, or with no name the
-    /// first component of the script (the one named like the file in
-    /// packaged games, which keep no sources).
+    /// first component of the script.
     pub fn resolve_unit(&self, script: &str, component: &str) -> Option<&CompiledUnit> {
         if !component.is_empty() {
             return self.units.get(component);
         }
-        if let Some(first) = self.script_components.get(&script_key(script)).and_then(|names| names.first()) {
-            return self.units.get(first);
-        }
-        let stem = Path::new(script).file_stem().and_then(|s| s.to_str()).unwrap_or(script);
-        self.units.get(stem)
+        self.units.get(self.components_of(script).first()?)
     }
 
     /// The components a script declares, in order; empty if it is not loaded.
