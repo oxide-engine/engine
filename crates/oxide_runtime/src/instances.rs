@@ -212,16 +212,7 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     }
     let position = match (request.position, request.viewport) {
         (Some(position), _) => Vec3::from_array(position),
-        (None, viewport) => {
-            let (point, ray) = world
-                .run_system_cached_with(drop_point, viewport.map(Vec2::from_array))
-                .map_err(|err| err.to_string())?;
-            // The terrain is not a mesh to hit: ask it.
-            match ray.and_then(|(ray, limit)| Some((ray, SurfaceRaycasts::cast(world, ray)?.1, limit))) {
-                Some((ray, distance, limit)) if distance < limit => ray.get_point(distance),
-                _ => point,
-            }
-        }
+        (None, viewport) => point_at(world, viewport.map(Vec2::from_array))?,
     };
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
     let position = match snap {
@@ -275,6 +266,25 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
         .id();
     info!("placed {} at {position}", request.path);
     Ok(entity)
+}
+
+/// Where something dropped at `viewport` (0..1 in the game window) goes.
+fn point_at(world: &mut World, viewport: Option<Vec2>) -> Result<Vec3, String> {
+    let (point, ray) = world.run_system_cached_with(drop_point, viewport).map_err(|err| err.to_string())?;
+    // The terrain is not a mesh to hit: ask it.
+    Ok(match ray.and_then(|(ray, limit)| Some((ray, SurfaceRaycasts::cast(world, ray)?.1, limit))) {
+        Some((ray, distance, limit)) if distance < limit => ray.get_point(distance),
+        _ => point,
+    })
+}
+
+/// The ground in the middle of the view, when it is near enough to be seen well.
+#[cfg(feature = "gameplay")]
+pub(crate) fn surface_in_view(world: &mut World) -> Option<Vec3> {
+    const FAR: f32 = 60.0;
+    let eye = world.query_filtered::<&GlobalTransform, With<EditorCamera>>().iter(world).next()?.translation();
+    let point = point_at(world, Some(Vec2::splat(0.5))).ok()?;
+    (point.distance(eye) < FAR).then_some(point)
 }
 
 /// The world point under `viewport` (0..1 in the game window), with the

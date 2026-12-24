@@ -56,4 +56,20 @@ function Icon-compile {
     Shapes @((Strip 40 24 14 50 9)) | Out-Null
 }
 
-$script:ViewportIcons = 'compile', 'player-start', 'game-view', 'show-outline', 'show-audio-radii', 'drop-not-allowed', 'more-vertical'
+function Icon-player-third-person {
+    # A person, in the frame of the camera behind it.
+    Shapes @((Circ 32 19 8), (Path 'M18 52 C18 38 23 31 32 31 C41 31 46 38 46 52 Z')) | Out-Null
+    foreach ($c in @(@(4, 4, 4, 4), @(46, 4, 56, 4), @(4, 56, 4, 46), @(46, 56, 56, 46))) {
+        Unite (Shapes @((Box $c[0] $c[1] 14 4 2), (Box $c[2] $c[3] 4 14 2))) | Out-Null
+    }
+}
+function Icon-player-first-person {
+    # An eye: the game through who plays it.
+    $eye = Shapes @((Path 'M2 32 C10 17 20 11 32 11 C44 11 54 17 62 32 C54 47 44 53 32 53 C20 53 10 47 2 32 Z'))
+    $iris = Shapes @((Circ 32 32 13))
+    Minus @($eye[0], $iris[0]) | Out-Null
+    $pupil = Shapes @((Circ 32 32 8)); $glint = Shapes @((Circ 35 29 2.6))
+    Minus @($pupil[0], $glint[0]) | Out-Null
+}
+
+$script:ViewportIcons = 'compile', 'player-start', 'player-third-person', 'player-first-person', 'game-view', 'show-outline', 'show-audio-radii', 'drop-not-allowed', 'more-vertical'
