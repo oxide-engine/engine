@@ -104,7 +104,7 @@ Outside the editor: `--oxide-stat unit` (or `unitgraph`, `gpu`) when starting th
 The profiler turns itself on when the game runs in the editor. A game
 launched on its own turns it on with:
 
-- `--oxide-profiler`: times, history and capture via BRP, without the overlay;
+- `--oxide-profiler`: times, history and capture via BRP, without the overlay. The game also runs at full speed when another window has the focus (otherwise Bevy holds it at 60 frames a second);
 - `--oxide-stat unit|unitgraph|gpu`: also the overlay;
 - `--oxide-timing`: also the diagnostics in the log, once a second (it was
   Patina's option, now it applies to all passes).
