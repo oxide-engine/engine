@@ -13,9 +13,8 @@ use crate::toasts::Toast;
 use crate::ui;
 use crate::workspace::Workspace;
 use anyhow::{Context as _, Result};
-use gpui::{App, Context, Global, IntoElement, Render, SharedString, Window, WindowHandle, div, prelude::*, px, rgb};
+use gpui::{App, Context, Global, IntoElement, Render, ScrollHandle, SharedString, Window, WindowHandle, div, prelude::*, px, rgb};
 use gpui_component::Root;
-use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::text::TextView;
 use oxide_project::AssetKind;
 use serde_json::{Value, json};
@@ -95,7 +94,7 @@ pub fn open(cx: &mut App) -> Result<()> {
                 cx.observe(&ProjectState::global(cx), |_, _, cx| cx.notify()).detach();
                 // Edited in another program meanwhile.
                 cx.observe_window_activation(window, |this: &mut ReadmeView, _, cx| this.read(cx)).detach();
-                let mut view = ReadmeView { root, text: SharedString::default() };
+                let mut view = ReadmeView { root, text: String::new(), sections: Vec::new(), scroll: ScrollHandle::new() };
                 view.read(cx);
                 view
             });
@@ -134,7 +133,9 @@ pub fn to_json(cx: &mut App) -> Result<Value> {
 
 struct ReadmeView {
     root: PathBuf,
-    text: SharedString,
+    text: String,
+    sections: Vec<Section>,
+    scroll: ScrollHandle,
 }
 
 impl ReadmeView {
@@ -143,7 +144,17 @@ impl ReadmeView {
         if let Ok(text) = std::fs::read_to_string(self.root.join(FILE))
             && self.text != text
         {
-            self.text = text.into();
+            self.sections = sections(&text);
+            self.text = text;
+            cx.notify();
+        }
+    }
+}
+
+impl ReadmeView {
+    fn go_to(&mut self, anchor: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.sections.iter().position(|section| section.anchor == anchor) {
+            self.scroll.scroll_to_top_of_item(index);
             cx.notify();
         }
     }
@@ -153,14 +164,23 @@ impl Render for ReadmeView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         window.set_rem_size(px(crate::settings::Settings::global(cx).rem_size()));
         let show = ProjectState::global(cx).read(cx).show_readme_on_open();
-        let (images, links) = (self.root.clone(), self.root.clone());
-        let document = TextView::markdown("project-readme", self.text.clone())
-            .selectable(true)
-            .image_source(move |url| match resolve(&images, url) {
-                Target::File(path) => path.into(),
-                _ => url.clone().into(),
-            })
-            .on_link_click(move |url, _, _, cx| follow(resolve(&links, url), cx));
+        let view = cx.weak_entity();
+        let document = self.sections.iter().enumerate().map(|(index, section)| {
+            let (images, links, view) = (self.root.clone(), self.root.clone(), view.clone());
+            let text = TextView::markdown(("project-readme", index), section.text.clone())
+                .selectable(true)
+                .image_source(move |url| match resolve(&images, url) {
+                    Target::File(path) => path.into(),
+                    _ => url.clone().into(),
+                })
+                .on_link_click(move |url, _, _, cx| match resolve(&links, url) {
+                    Target::Heading(anchor) => {
+                        let _ = view.update(cx, |this, cx| this.go_to(&anchor, cx));
+                    }
+                    target => follow(target, cx),
+                });
+            div().pb_3().child(text)
+        });
         let toggle = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| set_show_on_open(!show, cx);
         div()
             .size_full()
@@ -170,7 +190,7 @@ impl Render for ReadmeView {
             .text_color(rgb(ui::TEXT))
             .font_family(crate::settings::ui_font(cx))
             .child(crate::help::header("readme", tr("Project README"), "readme-drag", window))
-            .child(div().id("readme-body").flex_1().min_h(px(0.)).overflow_y_scrollbar().px_6().py_4().text_sm().child(document))
+            .child(ui::scroll_column("readme-body", &self.scroll, |body| body.px_6().py_4().text_sm().children(document)))
             .child(
                 div()
                     .flex()
@@ -209,6 +229,63 @@ pub fn set_show_on_open(show: bool, cx: &mut App) {
 
 // ---- links ----------------------------------------------------------------------
 
+/// A heading with what is under it: a link to a heading scrolls to its section.
+#[derive(Debug, PartialEq)]
+struct Section {
+    /// As GitHub writes it: `Getting started!` → `getting-started`. Empty before the first heading.
+    anchor: String,
+    text: SharedString,
+}
+
+fn sections(text: &str) -> Vec<Section> {
+    let mut parts: Vec<(String, String)> = vec![Default::default()];
+    // `[docs]: https://…`: written once, used by any section.
+    let mut references = String::new();
+    let mut fence: Option<&str> = None;
+    for line in text.lines() {
+        let start = line.trim_start();
+        let mark = ["```", "~~~"].into_iter().find(|mark| start.starts_with(mark));
+        match (fence, mark) {
+            (None, Some(_)) => fence = mark,
+            (Some(open), Some(mark)) if open == mark => fence = None,
+            _ => {}
+        }
+        if fence.is_none() && mark.is_none() {
+            if start.starts_with('[') && start.contains("]: ") {
+                references.push_str(start);
+                references.push('\n');
+                continue;
+            }
+            let title = line.trim_start_matches('#');
+            if (1..=6).contains(&(line.len() - title.len())) && title.starts_with(' ') {
+                let anchor = anchor(title);
+                let same = parts.iter().filter(|(known, _)| *known == anchor || known.strip_prefix(&format!("{anchor}-")).is_some_and(|n| n.parse::<u32>().is_ok())).count();
+                parts.push((if same == 0 { anchor } else { format!("{anchor}-{same}") }, String::new()));
+            }
+        }
+        let (_, body) = parts.last_mut().expect("starts with one");
+        body.push_str(line);
+        body.push('\n');
+    }
+    parts
+        .into_iter()
+        .filter(|(_, body)| !body.trim().is_empty())
+        .map(|(anchor, body)| Section { anchor, text: if references.is_empty() { body } else { format!("{body}\n{references}") }.into() })
+        .collect()
+}
+
+fn anchor(title: &str) -> String {
+    // `[Text](link)`: only the text shows.
+    let mut shown = String::new();
+    let mut rest = title.trim().trim_end_matches('#').trim_end();
+    while let Some((before, after)) = rest.split_once("](") {
+        shown.push_str(before);
+        rest = after.split_once(')').map_or("", |(_, after)| after);
+    }
+    shown.push_str(rest);
+    shown.to_lowercase().chars().filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_')).map(|c| if c == ' ' { '-' } else { c }).collect()
+}
+
 /// Where a link or an image of the README leads.
 #[derive(Debug, PartialEq)]
 enum Target {
@@ -216,15 +293,15 @@ enum Target {
     File(PathBuf),
     Folder(PathBuf),
     /// A heading of the README itself.
-    Heading,
+    Heading(String),
     /// Not in the project folder, or nothing there.
     Missing(String),
 }
 
 fn resolve(root: &Path, url: &str) -> Target {
     let url = url.trim();
-    if url.starts_with('#') {
-        return Target::Heading;
+    if let Some(anchor) = url.strip_prefix('#') {
+        return Target::Heading(percent_decode(anchor).to_lowercase());
     }
     let lower = url.to_ascii_lowercase();
     if ["https://", "http://", "mailto:"].iter().any(|scheme| lower.starts_with(scheme)) {
@@ -278,7 +355,8 @@ const READABLE: &[&str] = &[
 fn follow(target: Target, cx: &mut App) {
     match target {
         Target::Web(url) => cx.open_url(&url),
-        Target::Heading => {}
+        // The window scrolls to it by itself.
+        Target::Heading(_) => {}
         Target::Missing(link) => {
             Toast::warning(trf("{link} is not in the project", &[("link", &link)])).show(cx);
             show_editor(cx);
@@ -340,7 +418,7 @@ mod tests {
         assert_eq!(resolve(&root, "/README.md"), Target::File(root.join("README.md")));
         assert_eq!(resolve(&root, "Content/levels/"), Target::Folder(root.join("Content").join("levels")));
         assert_eq!(resolve(&root, "https://bevy.org"), Target::Web("https://bevy.org".into()));
-        assert_eq!(resolve(&root, "#controls"), Target::Heading);
+        assert_eq!(resolve(&root, "#Controls"), Target::Heading("controls".into()));
         for outside in ["../other", "Content/../../x", "C:/Windows/notepad.exe", "file:///C:/Windows/notepad.exe", "nothing.md", "ms-settings:display"] {
             assert_eq!(resolve(&root, outside), Target::Missing(outside.into()), "{outside}");
         }
@@ -360,6 +438,18 @@ mod tests {
             }
         }
         assert!(links > 0);
+    }
+
+    #[test]
+    fn a_section_for_each_heading() {
+        let text = "Intro [docs]\n\n# My `Game`!\n\n```sh\n# not a heading\n```\n## [Controls](keys.md)\nWASD\n## Controls\n#hashtag\n\n[docs]: https://bevy.org\n";
+        let sections = sections(text);
+        let anchors: Vec<&str> = sections.iter().map(|section| section.anchor.as_str()).collect();
+        assert_eq!(anchors, ["", "my-game", "controls", "controls-1"]);
+        assert!(sections[1].text.contains("# not a heading"));
+        assert!(sections[3].text.contains("#hashtag"));
+        // The addresses at the end of the file serve every section.
+        assert!(sections.iter().all(|section| section.text.contains("[docs]: https://bevy.org")));
     }
 
     #[test]
