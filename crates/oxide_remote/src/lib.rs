@@ -18,7 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub mod editor;
-mod host_window;
+pub mod host_window;
 mod keyboard;
 mod mutate;
 

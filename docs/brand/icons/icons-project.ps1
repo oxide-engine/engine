@@ -35,4 +35,11 @@ function Icon-changelog {
     ) | Out-Null
 }
 
-$script:ProjectIcons = 'logs-folder', 'readme', 'change-mesh', 'changelog'
+function Icon-project-settings {
+    # The folder of a project, with two sliders cut in it.
+    $folder = Shapes @((Path 'M4 14 C4 11.2 6.2 9 9 9 H23 L30 17 H55 C57.8 17 60 19.2 60 22 V50 C60 52.8 57.8 55 55 55 H9 C6.2 55 4 52.8 4 50 Z'))
+    $cuts = Shapes @((Box 12 27.5 40 4 2), (Circ 39 29.5 5.5), (Box 12 41.5 40 4 2), (Circ 24 43.5 5.5))
+    Minus (@($folder[0]) + $cuts) | Out-Null
+}
+
+$script:ProjectIcons = 'logs-folder', 'readme', 'change-mesh', 'changelog', 'project-settings'

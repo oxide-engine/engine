@@ -66,6 +66,7 @@ mod packaging;
 mod preferences;
 mod project;
 mod project_browser;
+mod project_settings;
 mod readme;
 mod references;
 mod reflect;

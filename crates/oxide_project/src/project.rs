@@ -177,6 +177,11 @@ pub struct ImportSection {
     pub facet_position_precision: Option<i32>,
 }
 
+/// The icon of a game that has not chosen its own: an `.ico` with every size.
+pub const DEFAULT_GAME_ICON: &[u8] = include_bytes!("../assets/game.ico");
+
+/// The packaged game: what it contains and what Windows says of its executable.
+/// Its name is the one of the project.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PackageSection {
     /// Root assets of the distributed game, as paths in `Content`. The
@@ -185,6 +190,32 @@ pub struct PackageSection {
     pub roots: Vec<String>,
     #[serde(default = "default_output")]
     pub output: String,
+    /// The icon: a PNG, an ICO or a JPEG, relative to the project folder.
+    /// Without it, [`DEFAULT_GAME_ICON`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `x.y.z`. Default: the version of the game's `Cargo.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// Who makes the game (`CompanyName` in the file properties).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publisher: Option<String>,
+    /// Default: the name of the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Default: `© <publisher>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    /// Name of the `.exe`, without extension. Default: the name of the project
+    /// without spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub executable: Option<String>,
+    /// The cargo binary, when the game crate has more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+    /// Cargo features only the packaged game has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 fn default_output() -> String {
@@ -193,7 +224,18 @@ fn default_output() -> String {
 
 impl Default for PackageSection {
     fn default() -> Self {
-        Self { roots: Vec::new(), output: default_output() }
+        Self {
+            roots: Vec::new(),
+            output: default_output(),
+            icon: None,
+            version: None,
+            publisher: None,
+            description: None,
+            copyright: None,
+            executable: None,
+            binary: None,
+            features: Vec::new(),
+        }
     }
 }
 
@@ -301,6 +343,11 @@ impl Project {
 
     pub fn output_dir(&self) -> PathBuf {
         self.root.join(&self.config.package.output)
+    }
+
+    /// The picture of the game's icon, if the project has its own.
+    pub fn icon_file(&self) -> Option<PathBuf> {
+        self.config.package.icon.as_ref().map(|icon| self.root.join(icon))
     }
 
     /// The profiler captures (`Saved/Profiling`, as in Unreal).

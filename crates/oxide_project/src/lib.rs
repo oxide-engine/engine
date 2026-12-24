@@ -36,7 +36,7 @@ pub use guid::AssetGuid;
 pub use kind::{AssetKind, companions};
 pub use manifest::{Manifest, ManifestEntry};
 pub use registry::{AssetMeta, AssetRegistry, GltfSettings, ModelAxes, Pivot, SplatAxes, SplatSettings, TextureRole, TextureSettings, VectorSource};
-pub use project::{BuildConfiguration, Project, ProjectConfig};
+pub use project::{BuildConfiguration, DEFAULT_GAME_ICON, Project, ProjectConfig};
 
 /// Path of an asset relative to the `Content` folder, always with `/`.
 /// It is also the logical path the game uses to load the processed asset.

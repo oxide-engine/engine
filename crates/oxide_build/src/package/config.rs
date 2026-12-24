@@ -1,82 +1,15 @@
-//! Packaging configuration: `oxide-package.toml` in the game folder.
+//! What a packaged game is called and looks like.
 //!
-//! It is provisional: when Phase 2 fixes the project file (`.oxideprj`), these fields move
-//! into its `[package]` section and this file goes away. For this reason the
-//! Rust structure is the real contract; the TOML is just a way of filling it.
-//!
-//! ```toml
-//! [product]
-//! name = "Oxide Sandbox"
-//! publisher = "OxideEngine"
-//! description = "OxideEngine test game"
-//! icon = "packaging/icon.ico"
-//!
-//! [build]
-//! binary = "sandbox"
-//! assets = "assets"
-//! ```
+//! It comes from the project file (`.oxideprj`): the name of the project and its
+//! `[package]` section, see [`oxide_project::project::PackageSection`]. What is missing
+//! comes from the game's `Cargo.toml`; so does everything for a game without a project.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::Context;
-use serde::Deserialize;
+use oxide_project::Project;
 
-pub const CONFIG_FILE: &str = "oxide-package.toml";
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PackageConfig {
-    #[serde(default)]
-    pub product: ProductConfig,
-    #[serde(default)]
-    pub build: BuildConfig,
-}
-
-/// What ends up in the executable metadata and in file names.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProductConfig {
-    /// Product name. Default: the cargo package name.
-    pub name: Option<String>,
-    /// Name of the distributed `.exe`, without extension. Default: the
-    /// product name without spaces.
-    pub executable: Option<String>,
-    /// Version `x.y.z`. Default: the one of the cargo package.
-    pub version: Option<String>,
-    /// Publisher, in the `CompanyName` field.
-    pub publisher: Option<String>,
-    pub description: Option<String>,
-    pub copyright: Option<String>,
-    /// Path of an `.ico`, relative to the game folder.
-    pub icon: Option<PathBuf>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BuildConfig {
-    /// Cargo binary target. Default: the only binary of the package.
-    pub binary: Option<String>,
-    /// Cargo features to enable in the distribution build.
-    #[serde(default)]
-    pub features: Vec<String>,
-    /// Asset folder, relative to the game folder. Default: `assets`.
-    pub assets: Option<PathBuf>,
-}
-
-impl PackageConfig {
-    /// Reads `oxide-package.toml` if present; otherwise all defaults.
-    pub fn load_or_default(game_dir: &Path) -> anyhow::Result<Self> {
-        let path = game_dir.join(CONFIG_FILE);
-        if !path.is_file() {
-            return Ok(Self::default());
-        }
-        let text =
-            std::fs::read_to_string(&path).with_context(|| format!("cannot read {}", path.display()))?;
-        toml::from_str(&text).with_context(|| format!("{} is not valid", path.display()))
-    }
-}
-
-/// The final metadata, with defaults already resolved.
+/// The final metadata, with defaults already resolved: what ends up in the
+/// executable and in file names.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ProductInfo {
     pub name: String,
@@ -85,25 +18,23 @@ pub struct ProductInfo {
     pub publisher: String,
     pub description: String,
     pub copyright: String,
+    /// The picture of the project; `None` for the engine's icon.
     pub icon: Option<PathBuf>,
 }
 
 impl ProductInfo {
-    pub fn resolve(config: &ProductConfig, game_dir: &Path, cargo_name: &str, cargo_version: &str) -> Self {
-        let name = config.name.clone().unwrap_or_else(|| cargo_name.to_owned());
-        let executable = config.executable.clone().unwrap_or_else(|| executable_name(&name));
-        let publisher = config.publisher.clone().unwrap_or_default();
-        let copyright = config.copyright.clone().unwrap_or_else(|| {
-            if publisher.is_empty() { String::new() } else { format!("© {publisher}") }
-        });
+    pub fn resolve(project: Option<&Project>, cargo_name: &str, cargo_version: &str) -> Self {
+        let package = project.map(|project| project.config.package.clone()).unwrap_or_default();
+        let name = project.map_or(cargo_name, |project| project.name()).to_owned();
+        let publisher = package.publisher.unwrap_or_default();
         Self {
-            description: config.description.clone().unwrap_or_else(|| name.clone()),
-            version: config.version.clone().unwrap_or_else(|| cargo_version.to_owned()),
-            icon: config.icon.as_ref().map(|p| game_dir.join(p)),
+            executable: package.executable.as_deref().map(executable_name).unwrap_or_else(|| executable_name(&name)),
+            version: package.version.unwrap_or_else(|| cargo_version.to_owned()),
+            description: package.description.unwrap_or_else(|| name.clone()),
+            copyright: package.copyright.unwrap_or_else(|| if publisher.is_empty() { String::new() } else { format!("© {publisher}") }),
+            icon: project.and_then(Project::icon_file),
             name,
-            executable,
             publisher,
-            copyright,
         }
     }
 
@@ -118,14 +49,14 @@ impl ProductInfo {
         parts
     }
 
-    /// Name of the folder and of the zip: `Oxide Sandbox` 0.1.0 → `OxideSandbox-0.1.0-win64`.
+    /// Name of the folder and of the zip: `Gameplay Demo` 0.1.0 → `GameplayDemo-0.1.0-win64`.
     pub fn bundle_name(&self) -> String {
         format!("{}-{}-win64", executable_name(&self.name), self.version)
     }
 }
 
 /// A safe file name: letters, digits, `-` and `_`.
-fn executable_name(name: &str) -> String {
+pub fn executable_name(name: &str) -> String {
     let out: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     if out.is_empty() { "game".to_owned() } else { out }
 }
@@ -134,39 +65,36 @@ fn executable_name(name: &str) -> String {
 mod tests {
     use super::*;
 
+    fn project(text: &str) -> Project {
+        Project { root: "p".into(), file: "p/P.oxideprj".into(), config: toml::from_str(text).unwrap() }
+    }
+
     #[test]
-    fn default_from_cargo_package() {
-        let info = ProductInfo::resolve(&ProductConfig::default(), Path::new("g"), "sandbox", "0.1.0");
+    fn without_a_project_everything_comes_from_cargo() {
+        let info = ProductInfo::resolve(None, "sandbox", "0.1.0");
         assert_eq!(info.name, "sandbox");
         assert_eq!(info.executable, "sandbox");
         assert_eq!(info.bundle_name(), "sandbox-0.1.0-win64");
         assert_eq!(info.version_parts(), [0, 1, 0, 0]);
+        assert!(info.icon.is_none());
     }
 
     #[test]
-    fn full_config() {
-        let config: PackageConfig = toml::from_str(
-            r#"
-            [product]
-            name = "Oxide Sandbox"
-            version = "1.2.3-beta.1"
-            publisher = "Oxide"
-            icon = "icon.ico"
-            [build]
-            features = ["x"]
-            "#,
-        )
-        .unwrap();
-        let info = ProductInfo::resolve(&config.product, Path::new("g"), "sandbox", "0.1.0");
-        assert_eq!(info.executable, "OxideSandbox");
+    fn the_project_file_names_the_game() {
+        let info = ProductInfo::resolve(
+            Some(&project(
+                "[project]\nname = \"My Game\"\n[package]\nversion = \"1.2.3-beta.1\"\npublisher = \"Oxide\"\nicon = \"icon.png\"\n",
+            )),
+            "my_game",
+            "0.1.0",
+        );
+        assert_eq!(info.name, "My Game");
+        assert_eq!(info.executable, "MyGame");
+        assert_eq!(info.bundle_name(), "MyGame-1.2.3-beta.1-win64");
         assert_eq!(info.version_parts(), [1, 2, 3, 0]);
         assert_eq!(info.copyright, "© Oxide");
-        assert_eq!(info.icon.unwrap(), Path::new("g").join("icon.ico"));
-        assert_eq!(config.build.features, ["x"]);
-    }
-
-    #[test]
-    fn unknown_fields_rejected() {
-        assert!(toml::from_str::<PackageConfig>("[product]\nnome = \"x\"").is_err());
+        assert_eq!(info.icon.unwrap(), std::path::Path::new("p").join("icon.png"));
+        let plain = ProductInfo::resolve(Some(&project("[project]\nname = \"My Game\"\n")), "my_game", "0.4.0");
+        assert_eq!((plain.name.as_str(), plain.version.as_str(), plain.icon), ("My Game", "0.4.0", None));
     }
 }

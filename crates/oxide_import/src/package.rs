@@ -190,7 +190,7 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
+        let product = ProductInfo::resolve(None, "game", "0.1.0");
         let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let packager = OxpakPackager {
             import: ImportOptions { quality: crate::import::Quality::UltraFast, force: false },
@@ -242,7 +242,7 @@ component Guard {
         std::fs::create_dir_all(&game).unwrap();
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
+        let product = ProductInfo::resolve(None, "game", "0.1.0");
         let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let packager = OxpakPackager {
             import: ImportOptions { quality: crate::import::Quality::UltraFast, force: false },
@@ -298,7 +298,7 @@ component Guard {
         std::fs::create_dir_all(&game).unwrap();
         let dist = root.join("dist");
         std::fs::create_dir_all(&dist).unwrap();
-        let product = ProductInfo::resolve(&Default::default(), &game, "game", "0.1.0");
+        let product = ProductInfo::resolve(None, "game", "0.1.0");
         let ctx = AssetContext { game_dir: &game, dist_dir: &dist, product: &product };
         let packager = OxpakPackager { import: options.clone(), ..Default::default() };
         let error = packager.package(&ctx).unwrap_err();

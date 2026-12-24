@@ -388,6 +388,7 @@ fn run(project: oxide_project::Project, request: Request, cancel: Cancel, sender
     let packager = OxpakPackager { project: Some(project.root.clone()), import: ImportOptions::for_project(&project)? };
     let (steps, compiling) = (sender.clone(), sender.clone());
     let report = package(PackageOptions {
+        project: Some(project),
         out_dir: Some(request.out_dir),
         zip: request.zip,
         cancel,
@@ -589,6 +590,13 @@ impl Render for PackagingView {
                             .flex()
                             .justify_end()
                             .gap_2()
+                            .child(
+                                ui::icon_button("package-settings", "project-settings", Some(tr("Project Settings…")), false, |_, _, cx| {
+                                    crate::project_settings::open_or_explain(Some("game"), cx)
+                                })
+                                .tooltip(ui::tooltip(tr("The icon, the name and the version of the game"))),
+                            )
+                            .child(div().flex_1())
                             .children(done.map(|dir| ui::tool_button("package-open", tr("Open Folder"), false, move |_, _, cx| cx.reveal_path(&dir))))
                             .child(
                                 ui::tool_button("package-start", if running { tr("Cancel Packaging") } else { tr("Package") }, !running, cx.listener(move |this, _, window, cx| {

@@ -177,6 +177,90 @@ pub fn state(cx: &App) -> Value {
     })
 }
 
+/// A page in the list on the left, here and in the Project Settings.
+pub(crate) fn nav_row(id: SharedString, icon: &str, title: SharedString, active: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(30.))
+        .px_2()
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_sm()
+        .border_l_2()
+        .border_color(if active { rgb(ui::ACCENT) } else { rgb(0x1d1d1d) })
+        .when(active, |this| this.bg(ui::with_alpha(ui::ACCENT, 0.18)).text_color(rgb(0xffffff)))
+        .when(!active, |this| this.text_color(rgb(ui::TEXT)).hover(|style| style.bg(rgb(0x2c2c2c))))
+        .child(crate::icons::icon(icon, if active { 0xffffff } else { ui::TEXT_DIM }, 14.))
+        .child(title)
+}
+
+/// A setting: what it is on the left, its control on the right and, when it is not at its
+/// default, the arrow that puts it back.
+pub(crate) struct Card {
+    pub id: String,
+    pub badges: Vec<AnyElement>,
+    pub title: SharedString,
+    pub description: Option<SharedString>,
+    /// Something to know about the value it has now.
+    pub note: Option<String>,
+    pub modified: bool,
+    pub highlighted: bool,
+    pub compact: bool,
+}
+
+impl Card {
+    pub(crate) fn draw(self, control: AnyElement, reset: impl Fn(&mut App) + 'static) -> gpui::Stateful<gpui::Div> {
+        let reset = div()
+            .id(SharedString::from(format!("{}-reset", self.id)))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(22.))
+            .rounded(px(3.))
+            .cursor_pointer()
+            .hover(|this| this.bg(rgb(0x3d3d3d)))
+            .child(crate::icons::icon("reset-default", crate::panels::details::RESET_COLOR, 12.))
+            .tooltip(ui::tooltip(tr("Reset to Default")))
+            .on_click(move |_, _, cx| reset(cx));
+        div()
+            .id(SharedString::from(self.id))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_4()
+            .px_4()
+            .py(px(if self.compact { 6. } else { 12. }))
+            .rounded(px(6.))
+            .bg(rgb(if self.highlighted { 0x2c3440 } else { 0x2a2a2a }))
+            .border_1()
+            .border_color(rgb(if self.highlighted { ui::ACCENT } else { 0x333333 }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .children(self.badges)
+                            .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(self.title))
+                            .when(self.modified, |this| this.child(div().size(px(6.)).rounded_full().bg(rgb(crate::panels::details::RESET_COLOR)))),
+                    )
+                    .children(self.description.map(|description| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(description)))
+                    .children(self.note.map(|note| div().text_xs().text_color(rgb(0xe0a526)).child(note))),
+            )
+            .child(div().flex_shrink_0().flex().items_center().gap_2().child(control))
+            .child(div().w(px(22.)).flex_shrink_0().when(self.modified, |this| this.child(reset)))
+    }
+}
+
 struct PreferencesView {
     /// The section shown on the right (when the search is empty).
     section: &'static str,
@@ -265,22 +349,7 @@ impl PreferencesView {
             let active = !searching && self.section == section.id;
             let id = section.id;
             list = list.child(
-                div()
-                    .id(SharedString::from(format!("preferences-section-{id}")))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(px(30.))
-                    .px_2()
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .text_sm()
-                    .border_l_2()
-                    .border_color(if active { rgb(ui::ACCENT) } else { rgb(0x1d1d1d) })
-                    .when(active, |this| this.bg(ui::with_alpha(ui::ACCENT, 0.18)).text_color(rgb(0xffffff)))
-                    .when(!active, |this| this.text_color(rgb(ui::TEXT)).hover(|style| style.bg(rgb(0x2c2c2c))))
-                    .child(crate::icons::icon(section.icon, if active { 0xffffff } else { ui::TEXT_DIM }, 14.))
-                    .child(tr(section.title))
+                nav_row(SharedString::from(format!("preferences-section-{id}")), section.icon, tr(section.title), active)
                     .on_click(cx.listener(move |view, _, window, cx| view.select_section(id, window, cx))),
             );
         }
@@ -334,63 +403,27 @@ impl PreferencesView {
         let section_label = searching.then(|| catalog::section_of(key).and_then(catalog::section)).flatten().map(|section| tr(section.title));
         let control = self.control(key, kind, &value, window, cx);
         let owned_key = key.to_owned();
-        let reset = div()
-            .id(SharedString::from(format!("preference-reset-{key}")))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(22.))
-            .rounded(px(3.))
-            .cursor_pointer()
-            .hover(|this| this.bg(rgb(0x3d3d3d)))
-            .child(crate::icons::icon("reset-default", crate::panels::details::RESET_COLOR, 12.))
-            .tooltip(ui::tooltip(tr("Reset to Default")))
-            .on_click(move |_, _, cx| {
-                if let Err(err) = catalog::reset(&owned_key, cx) {
-                    crate::toasts::Toast::error(tr("Cannot reset the setting")).text(format!("{err:#}")).show(cx);
-                }
-            });
-        let compact = kind == Kind::Shortcut;
-        div()
-            .id(SharedString::from(format!("preference-{key}")))
-            .relative()
-            .flex()
-            .items_center()
-            .gap_4()
-            .px_4()
-            .py(px(if compact { 6. } else { 12. }))
-            .rounded(px(6.))
-            .bg(rgb(if highlighted.is_some() { 0x2c3440 } else { 0x2a2a2a }))
-            .border_1()
-            .border_color(rgb(if highlighted.is_some() { ui::ACCENT } else { 0x333333 }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .children(section_label.map(|label| {
-                                div().px_1().rounded(px(3.)).bg(rgb(0x383838)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(label)
-                            }))
-                            .children(category.map(|category| {
-                                div().w(px(84.)).flex_shrink_0().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(category))
-                            }))
-                            .child(div().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(tr(title)))
-                            .when(modified, |this| this.child(div().size(px(6.)).rounded_full().bg(rgb(crate::panels::details::RESET_COLOR)))),
-                    )
-                    .children(description.map(|description| div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(description))))
-                    .children(note.map(|note| div().text_xs().text_color(rgb(0xe0a526)).child(note))),
-            )
-            .child(div().flex_shrink_0().flex().items_center().gap_2().child(control))
-            .child(div().w(px(22.)).flex_shrink_0().when(modified, |this| this.child(reset)))
-            .children(highlighted.map(|serial| ui::flash("preferences-highlight", serial)))
-            .into_any_element()
+        let reset = move |cx: &mut App| {
+            if let Err(err) = catalog::reset(&owned_key, cx) {
+                crate::toasts::Toast::error(tr("Cannot reset the setting")).text(format!("{err:#}")).show(cx);
+            }
+        };
+        let mut badges = Vec::new();
+        badges.extend(section_label.map(|label| div().px_1().rounded(px(3.)).bg(rgb(0x383838)).text_xs().text_color(rgb(ui::TEXT_DIM)).child(label).into_any_element()));
+        badges.extend(category.map(|category| div().w(px(84.)).flex_shrink_0().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr(category)).into_any_element()));
+        Card {
+            id: format!("preference-{key}"),
+            badges,
+            title: tr(title),
+            description: description.map(tr),
+            note,
+            modified,
+            highlighted: highlighted.is_some(),
+            compact: kind == Kind::Shortcut,
+        }
+        .draw(control, reset)
+        .children(highlighted.map(|serial| ui::flash("preferences-highlight", serial)))
+        .into_any_element()
     }
 
     /// The control of a setting, by kind.

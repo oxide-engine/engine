@@ -10,6 +10,9 @@ dir = "Content"
 [package]
 roots = []
 output = "Build"
+publisher = "OxideEngine"
+description = "Audio-reactive demo of the Live module of OxideEngine"
+copyright = "© 2026 OxideEngine"
 
 [game]
 start_level = "levels/club.scn.ron"

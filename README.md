@@ -118,7 +118,7 @@ cargo run -p sandbox
 cargo run -p oxide_build --bin oxide-package -- sandbox
 ```
 
-This writes to `target\package\` the distribution folder (an executable without a console, `assets\`, `THIRD_PARTY_LICENSES.txt`), its zip, the `.pdb` files for crash reports and `package-report.json`. Name, publisher and icon come from `oxide-package.toml` in the game's folder. Packaging needs the Windows SDK for `rc.exe`. In the editor the same thing is **File › Package Project**.
+This writes to `target\package\` the distribution folder (an executable without a console, `assets\`, `THIRD_PARTY_LICENSES.txt`), its zip, the `.pdb` files for crash reports and `package-report.json`. Name, version, publisher and icon come from the project file (`.oxideprj`), and are changed in **Edit › Project Settings**; a game without a project takes them from its `Cargo.toml`. Packaging needs the Windows SDK for `rc.exe`. In the editor the same thing is **File › Package Project**.
 
 ## The command line
 

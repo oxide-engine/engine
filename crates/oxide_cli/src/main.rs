@@ -333,6 +333,7 @@ fn run() -> anyhow::Result<()> {
             };
             let report = package(PackageOptions {
                 out_dir: Some(project.output_dir()),
+                project: Some(project),
                 zip: !args.flag("no-zip"),
                 assets: Some(Box::new(packager)),
                 ..PackageOptions::new(manifest)

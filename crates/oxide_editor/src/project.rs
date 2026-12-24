@@ -481,21 +481,6 @@ impl ProjectState {
         self.current.as_ref().is_some_and(|open| open.project.config.project.show_readme_on_open == Some(true))
     }
 
-    /// Changes it and writes it to the project file.
-    pub fn set_show_readme_on_open(&mut self, show: bool, cx: &mut Context<Self>) -> Result<()> {
-        let open = self.current.as_mut().context("no project is open")?;
-        let before = open.project.config.project.show_readme_on_open.replace(show);
-        if before == Some(show) {
-            return Ok(());
-        }
-        if let Err(error) = open.project.save() {
-            open.project.config.project.show_readme_on_open = before;
-            return Err(error);
-        }
-        cx.notify();
-        Ok(())
-    }
-
     /// The start level was renamed (`Some`) or deleted (`None`).
     pub fn start_level_moved(&mut self, from: &str, to: Option<String>, cx: &mut Context<Self>) {
         if self.start_level() == Some(from)
@@ -538,12 +523,26 @@ impl ProjectState {
         Ok(())
     }
 
-    /// Changes `[import]` in the project file and reimports.
-    pub fn update_project_import(&mut self, change: impl FnOnce(&mut oxide_project::project::ImportSection), cx: &mut Context<Self>) -> Result<()> {
+    /// Changes a setting of the project file, by its key in the Project Settings; one of
+    /// `[import]` reimports what it touches.
+    pub fn set_setting(&mut self, key: &str, value: &serde_json::Value, cx: &mut Context<Self>) -> Result<()> {
         let open = self.current.as_mut().context("no project is open")?;
-        change(&mut open.project.config.import);
-        open.project.save()?;
-        self.request_import(ImportRequest { reason: tr("Project import settings changed").to_string(), ..Default::default() }, cx);
+        let config = crate::project_settings::catalog::changed(&open.project, key, value)?;
+        if config == open.project.config {
+            return Ok(());
+        }
+        let before = std::mem::replace(&mut open.project.config, config);
+        if let Err(error) = open.project.save() {
+            open.project.config = before;
+            return Err(error);
+        }
+        if key == "project.name" {
+            crate::settings::remember_project(&open.project.root, open.project.name(), cx);
+        }
+        if key.starts_with("import.") {
+            self.request_import(ImportRequest { reason: tr("Project import settings changed").to_string(), ..Default::default() }, cx);
+        }
+        cx.notify();
         Ok(())
     }
 
