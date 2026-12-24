@@ -71,6 +71,13 @@ impl Plugin for ProfilerPlugin {
         }
         #[cfg(feature = "render")]
         app.add_plugins(oxide_render::profiler::RenderProfilerPlugin);
+        // Bevy holds a game without the focus at 60 frames a second: what is measured
+        // from a terminal would be that limit, and a graphics card that slows down with it.
+        #[cfg(feature = "render")]
+        if !self.hosted {
+            use bevy::winit::{UpdateMode, WinitSettings};
+            app.insert_resource(WinitSettings { focused_mode: UpdateMode::Continuous, unfocused_mode: UpdateMode::Continuous });
+        }
     }
 
     /// After all the plugins, when the order of the schedules is decided.

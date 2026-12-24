@@ -2,21 +2,26 @@
 //! depth) and the copy of the G-buffer of the capture cameras.
 
 use bevy::asset::{embedded_asset, load_embedded_asset};
-use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::deferred::{AlphaMask3dDeferred, Opaque3dDeferred};
+use bevy::core_pipeline::prepass::{AlphaMask3dPrepass, Opaque3dPrepass, OpaqueNoLightmap3dBatchSetKey, ViewPrepassTextures};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
 use bevy::ecs::schedule::ScheduleLabel;
+use bevy::ecs::system::SystemParam;
+use bevy::pbr::PreprocessPipelines;
 use bevy::prelude::*;
 use bevy::render::camera::ExtractedCamera;
+use bevy::render::render_phase::{BinnedPhaseItem, ViewBinnedRenderPhases};
 use bevy::render::render_resource::binding_types::{
-    texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer_sized,
+    storage_buffer_read_only_sized, texture_2d, texture_depth_2d, texture_storage_2d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{CurrentView, RenderContext, RenderDevice, RenderQueue, ViewQuery};
+use bevy::render::view::{ExtractedView, RetainedViewEntity};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bytemuck::{Pod, Zeroable};
 
 use super::settings::PatinaSettings;
-use super::surface_cache::{ATLAS_SIZE, CardCaptureCamera};
+use super::surface_cache::{ATLAS_SIZE, CaptureJob, CaptureReports, CardCaptureCamera};
 
 pub const ALBEDO_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
@@ -86,16 +91,51 @@ impl SurfaceCacheGpu {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuCaptureParams {
-    rect: [u32; 4],
     axis_x: [f32; 4],
     axis_y: [f32; 4],
-    axis_z: [f32; 4],
+    /// x: from the emissive of the G-buffer to the cache.
+    emissive: [f32; 4],
+}
+
+/// A card taken from the picture.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+struct GpuCapturedCard {
+    rect: [u32; 4],
+    /// Corner and size in the picture.
+    place: [f32; 4],
+    /// Factor and addend of the depth, and how far out of its box a surface can be.
+    depth: [f32; 4],
+}
+
+/// Metres out of the box of a card within which a surface is still that of the card.
+const CARD_TOLERANCE: f32 = 0.05;
+
+/// The cards of a job, and the 8×8 tiles to write: card in the high half, then row and column.
+fn captured_cards(job: &CaptureJob, depth: f32) -> (Vec<GpuCapturedCard>, Vec<u32>) {
+    let cards = job.cards.iter().map(|taken| {
+        let place = taken.place;
+        GpuCapturedCard {
+            rect: [taken.rect.x, taken.rect.y, taken.rect.w, taken.rect.h],
+            place: [place.corner[0], place.corner[1], place.size[0], place.size[1]],
+            // The factor is how many times the card fits in the depth of the view.
+            depth: [place.depth[0], place.depth[1], CARD_TOLERANCE * place.depth[0] / depth.max(1e-4), 0.0],
+        }
+    });
+    let tiles = job.cards.iter().enumerate().flat_map(|(index, taken)| {
+        let columns = taken.rect.w.div_ceil(8);
+        (0..taken.rect.h.div_ceil(8)).flat_map(move |y| (0..columns).map(move |x| (index as u32) << 16 | y << 8 | x))
+    });
+    (cards.collect(), tiles.collect())
 }
 
 pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/card_capture.wesl");
+    let reports = CaptureReports::default();
+    app.insert_resource(reports.clone());
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app
+        .insert_resource(reports)
         .add_systems(RenderStartup, init_surface_cache_gpu)
         .add_systems(Core3d, capture_cards.after(Core3dSystems::Prepass).before(Core3dSystems::MainPass))
         // A capture camera costs the CPU as much as any view, and most of it for nothing.
@@ -115,10 +155,58 @@ struct CaptureWaits;
 
 fn rest_until_ready(mut cameras: Query<(&CardCaptureCamera, &mut ExtractedCamera)>) {
     for (capture, mut camera) in &mut cameras {
-        if !capture.job.is_some_and(|job| job.ready) {
+        if !capture.job.as_ref().is_some_and(|job| job.ready) {
             camera.schedule = CaptureWaits.intern();
         }
     }
+}
+
+/// What the cameras have to draw, and whether its shaders are there.
+#[derive(SystemParam)]
+struct Drawn<'w> {
+    opaque: Option<Res<'w, ViewBinnedRenderPhases<Opaque3dPrepass>>>,
+    masked: Option<Res<'w, ViewBinnedRenderPhases<AlphaMask3dPrepass>>>,
+    opaque_deferred: Option<Res<'w, ViewBinnedRenderPhases<Opaque3dDeferred>>>,
+    masked_deferred: Option<Res<'w, ViewBinnedRenderPhases<AlphaMask3dDeferred>>>,
+    culling: Option<Res<'w, PreprocessPipelines>>,
+    pipelines: Res<'w, PipelineCache>,
+}
+
+impl Drawn<'_> {
+    /// Whether the picture of `view` is whole. Bevy leaves out what cannot be drawn: an
+    /// object without its material (the textures still load) is in no phase, and one
+    /// whose shader still compiles is skipped.
+    fn whole(&self, view: &RetainedViewEntity) -> bool {
+        let mut shaders = Vec::new();
+        pipelines_of(self.opaque.as_deref(), view, &mut shaders);
+        pipelines_of(self.masked.as_deref(), view, &mut shaders);
+        pipelines_of(self.opaque_deferred.as_deref(), view, &mut shaders);
+        pipelines_of(self.masked_deferred.as_deref(), view, &mut shaders);
+        // Without its culling a view draws nothing at all.
+        let culling = self.culling.as_deref().is_none_or(|culling| {
+            [
+                culling.direct_preprocess.pipeline_id,
+                culling.gpu_frustum_culling_preprocess.pipeline_id,
+                culling.gpu_frustum_culling_build_indexed_indirect_params.pipeline_id,
+                culling.gpu_frustum_culling_build_non_indexed_indirect_params.pipeline_id,
+            ]
+            .into_iter()
+            .flatten()
+            .all(|id| self.pipelines.get_compute_pipeline(id).is_some())
+        });
+        culling && !shaders.is_empty() && shaders.into_iter().all(|id| self.pipelines.get_render_pipeline(id).is_some())
+    }
+}
+
+/// The shaders of all that a phase draws in `view`.
+fn pipelines_of<I: BinnedPhaseItem<BatchSetKey = OpaqueNoLightmap3dBatchSetKey>>(
+    phases: Option<&ViewBinnedRenderPhases<I>>,
+    view: &RetainedViewEntity,
+    out: &mut Vec<CachedRenderPipelineId>,
+) {
+    let Some(phase) = phases.and_then(|phases| phases.get(view)) else { return };
+    out.extend(phase.multidrawable_meshes.keys().map(|key| key.pipeline));
+    out.extend(phase.batchable_meshes.keys().chain(phase.unbatchable_meshes.keys()).map(|(key, _)| key.pipeline));
 }
 
 /// A capture takes the G-buffer: nobody looks at the light on it, nor at what comes after.
@@ -145,6 +233,8 @@ pub(super) fn init_surface_cache_gpu(
                 texture_storage_2d(EMISSIVE_FORMAT, StorageTextureAccess::WriteOnly),
                 texture_storage_2d(DEPTH_FORMAT, StorageTextureAccess::WriteOnly),
                 uniform_buffer_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
+                storage_buffer_read_only_sized(false, None),
             ),
         ),
     );
@@ -224,21 +314,26 @@ fn create_atlases(device: &RenderDevice) -> [(Texture, TextureView); 7] {
     })
 }
 
-/// Copy of the G-buffer of a capture camera into the rectangle of its card.
+/// Copy of the G-buffer of a capture camera into the rectangles of its cards. When
+/// something in it could not be drawn yet the atlas keeps what it has.
 fn capture_cards(
-    view: ViewQuery<(&CardCaptureCamera, &ViewPrepassTextures)>,
+    view: ViewQuery<(&CardCaptureCamera, &ExtractedView, &ViewPrepassTextures)>,
+    drawn: Drawn,
+    reports: Res<CaptureReports>,
     gpu: Option<ResMut<SurfaceCacheGpu>>,
     settings: Option<Res<PatinaSettings>>,
     lights: Option<Res<super::lighting::PatinaLights>>,
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let (capture, prepass) = view.into_inner();
-    let (Some(job), Some(mut gpu)) = (capture.job, gpu) else { return };
+    let (capture, view, prepass) = view.into_inner();
+    let (Some(job), Some(mut gpu)) = (capture.job.as_ref(), gpu) else { return };
     if !job.ready {
         return;
     }
-    let Some(pipeline) = pipeline_cache.get_compute_pipeline(gpu.capture_pipeline) else { return };
+    let copy = pipeline_cache.get_compute_pipeline(gpu.capture_pipeline).filter(|_| drawn.whole(&view.retained_view_entity));
+    reports.write(capture.index, copy.is_some());
+    let Some(pipeline) = copy else { return };
     let (Some(gbuffer), Some(depth)) = (prepass.deferred_view(), prepass.depth_only_view()) else { return };
     let device = ctx.render_device().clone();
     if gpu.atlases.is_none() {
@@ -254,11 +349,17 @@ fn capture_cards(
     let emissive_scale = lights.map(|lights| lights.emissive_to_cache(pre_exposure)).unwrap_or_else(|| super::lighting::PatinaLights::default().emissive_to_cache(pre_exposure));
     let axes = job.axes;
     let params = GpuCaptureParams {
-        rect: [job.rect.x, job.rect.y, job.rect.w, job.rect.h],
         axis_x: [axes[0].x, axes[0].y, axes[0].z, 0.0],
         axis_y: [axes[1].x, axes[1].y, axes[1].z, 0.0],
-        axis_z: [axes[2].x, axes[2].y, axes[2].z, emissive_scale],
+        emissive: [emissive_scale, 0.0, 0.0, 0.0],
     };
+    let (cards, tiles) = captured_cards(job, job.depth);
+    let storage = |label, contents: &[u8]| {
+        device.create_buffer_with_data(&BufferInitDescriptor { label: Some(label), contents, usage: BufferUsages::STORAGE })
+    };
+    let cards = storage("patina_captured_cards", bytemuck::cast_slice(&cards));
+    let tile_count = tiles.len() as u32;
+    let tiles = storage("patina_captured_tiles", bytemuck::cast_slice(&tiles));
     let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
         label: Some("patina_card_capture_params"),
         contents: bytemuck::bytes_of(&params),
@@ -276,6 +377,8 @@ fn capture_cards(
             &atlases[2].1,
             &atlases[3].1,
             buffer.as_entire_binding(),
+            cards.as_entire_binding(),
+            tiles.as_entire_binding(),
         )),
     );
     let mut pass = ctx
@@ -283,7 +386,7 @@ fn capture_cards(
         .begin_compute_pass(&ComputePassDescriptor { label: Some("patina_card_capture"), timestamp_writes: None });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, &bind_group, &[]);
-    pass.dispatch_workgroups(job.rect.w.div_ceil(8), job.rect.h.div_ceil(8), 1);
+    pass.dispatch_workgroups(tile_count, 1, 1);
 }
 
 #[cfg(test)]

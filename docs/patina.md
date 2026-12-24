@@ -96,17 +96,17 @@ before the capture, normals flipped per mesh with inverted triangles.
 
 **CPU cost.** The cull grid is built in parallel per slice (from 4.5 to 1 ms);
 a recapture does not rebuild the card table. Periodic recaptures cost
-a whole view: immediately for the cards of the first round and for those with a
-modified material, the others one every 8 frames. In the first seconds after loading,
+a whole view: immediately for the cards with a modified material, the others one
+every 8 frames. In the first seconds after loading,
 while the cards are being captured, the frame stays longer.
 
 **In a wood the captures never ended.** While the player walks, trees come and go around
 the camera and every one of them asks for its cards, so four capture cameras drew in every
 frame: 5 views and 95–99 command buffers, of which some 56 for the captures. How many run
 is now `capture_budget`: 16 while the level opens (few cards captured and the camera still:
-in a flight over a far wood few are captured too), 4 for an object that has no light yet,
-1 to sharpen the others when the camera stands still, 1 every 8 frames while it moves. A
-card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
+in a flight over a far wood few are captured too), then never more than one new view in a
+frame: 3 at work for an object that has no light yet, 1 to sharpen the others when the
+camera stands still, 1 every 8 frames while it moves. A card keeps its size until the wanted one is four times smaller (`settled_size`), or walking
 back and forth asked for the same picture again and again.
 
 The flyover of the Landscape template had a second cause: the place the cards are made
@@ -117,6 +117,16 @@ buffers a frame became 5 and 96.
 
 A finished capture also makes `prepare_sdf_scene` write the tables of the objects and of
 the cards again, whole: with four captures at any time that was every frame.
+
+**One view for many cards** (`core/views.rs`, `Shot`). Terrain is split into chunks of 4 m, so
+a piece of 64 m has some 260 cards, and the Landscape template 10,700: at one view each the
+captures went on for more than two minutes with the camera still, and for the whole flight.
+The view took the processor's time, not the pixels: 13.6 ms for a frame without captures and
+17.3 with four of them, one frame in three. Now a view is as large as the cards near the one
+that asked, of the same object and in the same direction, as long as its 128 × 128 pixels give
+each one the texels it wants (16 cards of 32, 256 of 8) and none of them is hidden by another
+(a floor under a ceiling is taken on its own). `card_capture.wesl` cuts the picture into the
+cards and gives each its own depth.
 
 **Dark at opening.** Indirect light is missing until the cards are captured,
 and on Sponza it took 22–28 s. Now there are 16 capture cameras instead of 4
@@ -424,7 +434,7 @@ Problems found and solved along the way:
   `axes::Unmirrored`, unlike the others.
 - **The first captures came out empty**: the capture view draws after a couple
   of frames (Bevy pipelines and render phases). Every capture now waits 2 frames,
-  and the periodic recapture repairs the others.
+  and one that could not be drawn does not reach the atlas ("New materials" below).
 - **Hits of large SDF meshes outside the cards' thin box**: the sampling
   bias is now at least one voxel of the mesh.
 
@@ -997,7 +1007,7 @@ Facet replaces `Mesh3d` with `FacetMesh3d` for virtualized models and packs terr
 - **Probes on leaves** (`gather.wesl`): a screen probe that lands on a leaf (the subsurface strength in the G-buffer says so) has no normal and gathers over the whole sphere; every leaf pixel then takes the light of its own side plus what comes through from the other one. With hemispheres a crown was full of black specks: neighbouring leaves look opposite ways, and the probe of one had nothing to give to the next. Sphere and hemisphere probes are never mixed, and the denoiser is looser between leaves, whose normals are noise anyway.
 - **The terrain has stand-ins only near the camera** (`oxide_terrain/src/gi.rs`, 400 m): the rays go 200 m, and the 64 blocks of a valley of four kilometres took the whole atlas.
 - **Whose distance counts**: the resolution of the cards and the choice of the foliage follow the active camera with the highest order (`surface_cache::viewer_position`). In the editor the level's camera has Patina too but is off: while it was the one that counted, small objects near the viewport's camera had no cards at all and were black in reflections.
-- **New materials**: a capture made while the shader of a new material still compiles comes out empty, so after a new material or a new object the cards are captured again after 1.5 and 6 seconds (`RECAPTURE_AFTER`), not only in the slow round of all the cards.
+- **New materials**: Bevy leaves out of a view what it cannot draw yet: an object whose textures still load, or whose shader still compiles. Such a capture was empty, it went into the atlas all the same, and all the cards were captured a second time, and those of new objects a third, hoping that by then the shader was there. When it was not, the ground of a valley gave no light back for minutes. Now the render world looks at what the view had to draw (`Drawn::whole` in `surface_cache_gpu.rs`): if anything is missing the atlas keeps what it has, and the answer goes back to the main world (`CaptureReports`), which tries the material again after 0.1 seconds, then 0.2, up to 1. A capture that is in the atlas is good, and it is taken once. An edited material is captured again after 1.5 and 6 seconds too (`RECAPTURE_AFTER`): it is drawn as it was while its new textures load.
 - **Giant primitives (`patina/core/chunks.rs`)**: primitives wider than 96 m (such as Showcase `facet`'s 400 × 400 m ground plane) scale their chunk size to stay at ≤ 64 chunks instead of generating 10,000 chunks and overflowing the 131,072-brick SDF atlas. Regular 64 m terrain blocks and 80 m ground planes keep 4 m chunks.
 - **Per-model fallback triangle budget**: `GltfSettings::facet_fallback_triangles` (Import Settings -> Virtual Geometry -> "RT fallback", or `content.settings facet_fallback_triangles=<n>`, `128..=500000`, `0`/unset = auto).
 
