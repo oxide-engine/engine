@@ -203,6 +203,9 @@ fn wait_ready(port: Option<u16>, timeout: Duration, call_timeout: Duration) -> R
         match call_within(port, methods::STATUS, json!({}), remaining) {
             Ok(status) => {
                 answered = true;
+                if let Some(error) = build_error(&status) {
+                    bail!("the last build failed, and the game that runs is older than the code: {error}");
+                }
                 if ready(&status) {
                     return Ok(status);
                 }
@@ -229,6 +232,12 @@ fn is_timeout(error: &anyhow::Error) -> bool {
     matches!(error.downcast_ref::<ureq::Error>(), Some(ureq::Error::Timeout(_)))
 }
 
+/// Why the last build failed, once nothing compiles any more.
+fn build_error(status: &Value) -> Option<&str> {
+    let game = &status["game"];
+    game["build_error"].as_str().filter(|_| game["building"].as_bool() != Some(true))
+}
+
 fn ready(status: &Value) -> bool {
     let game = &status["game"];
     game["connected"].as_bool() == Some(true) && game["building"].as_bool() != Some(true) && game["level_ready"].as_bool() != Some(false)
@@ -245,6 +254,14 @@ mod tests {
         assert!(!ready(&status(false, false, false)));
         assert!(!ready(&status(true, false, false)), "connected, the level still loading");
         assert!(ready(&status(true, false, true)));
+    }
+
+    #[test]
+    fn wait_does_not_take_the_old_game_for_the_new_one() {
+        let status = |building: bool, error: Value| json!({ "game": { "connected": true, "building": building, "level_ready": true, "build_error": error } });
+        assert_eq!(build_error(&status(false, json!("2 errors"))), Some("2 errors"));
+        assert_eq!(build_error(&status(true, json!("2 errors"))), None, "another build is on its way");
+        assert_eq!(build_error(&status(false, Value::Null)), None);
     }
 
     /// A status request that times out is asked again; an editor that is not

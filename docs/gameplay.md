@@ -103,6 +103,9 @@ The executable still ends up in the project's `target/`.
 
 - `OXIDE_GAMES_BUILD_DIR` picks another shared folder.
 - If `CARGO_BUILD_BUILD_DIR` is already set, it wins.
+- A folder that cannot be used (a missing drive, no permission) stops the build before cargo starts, with the folder in the
+  message; in an installed editor the notice has **Choose Another Folder…**, which writes it in `Engine\.cargo\config.toml`.
+  `oxide editor editor.status` has the reason in `game.build_error`.
 - Games in `games/*` are in the engine's workspace and do not change.
 - Two builds at the same time wait for each other (cargo lock).
 

@@ -22,6 +22,8 @@ pub struct Project {
     /// engine's, so Bevy and the other dependencies are compiled only once
     /// for all projects. `None`: the one cargo picks by itself.
     pub build_dir: Option<PathBuf>,
+    /// The folder of the intermediate files that cargo ends up using.
+    pub used_build_dir: Option<PathBuf>,
 }
 
 /// `cargo` started in `dir`: rustup and cargo pick the toolchain
@@ -207,31 +209,76 @@ pub fn complete_path_from_windows() {
 pub const ENV_GAMES_BUILD_DIR: &str = "OXIDE_GAMES_BUILD_DIR";
 
 /// The build folder shared by the games: `OXIDE_GAMES_BUILD_DIR` if set,
-/// otherwise the `build-dir` of the engine workspace (read once with
-/// `cargo metadata`). The template has the same profiles and the same `Cargo.lock`
-/// as the engine, so dependencies already compiled for the editor are reused.
+/// otherwise the `build-dir` of the engine workspace, asked to cargo every time:
+/// it can change while the editor is open. The template has the same profiles and
+/// the same `Cargo.lock` as the engine, so dependencies already compiled for the
+/// editor are reused.
 fn shared_build_dir() -> Option<PathBuf> {
-    // Kept once found; a failure (no cargo yet) is tried again next build.
-    static SHARED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    if let Some(dir) = SHARED.get() {
-        return Some(dir.clone());
+    if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
+        return Some(PathBuf::from(dir));
     }
-    let dir = if let Some(dir) = std::env::var_os(ENV_GAMES_BUILD_DIR) {
-        PathBuf::from(dir)
-    } else {
-        let engine = crate::template::engine_root()?;
-        let output = cargo_in(&engine)
-            .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
-            .arg(engine.join("Cargo.toml"))
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
-        PathBuf::from(metadata.get("build_directory").and_then(Value::as_str)?)
-    };
-    Some(SHARED.get_or_init(|| dir).clone())
+    let engine = crate::template::engine_root()?;
+    let output = cargo_in(&engine)
+        .args(["metadata", "--no-deps", "--format-version", "1", "--manifest-path"])
+        .arg(engine.join("Cargo.toml"))
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let metadata: Value = serde_json::from_slice(&output.stdout).ok()?;
+    Some(PathBuf::from(metadata.get("build_directory").and_then(Value::as_str)?))
+}
+
+/// Whether the build folder of the games is in the engine's settings, where
+/// [`set_shared_build_dir`] can change it: an environment variable wins over them.
+pub fn can_set_shared_build_dir() -> bool {
+    std::env::var_os(ENV_GAMES_BUILD_DIR).is_none() && std::env::var_os("CARGO_BUILD_BUILD_DIR").is_none() && crate::template::engine_root().is_some()
+}
+
+/// Another build folder for the games, written where the setup writes it:
+/// `Engine/.cargo/config.toml`. The next build uses it.
+pub fn set_shared_build_dir(dir: &Path) -> Result<()> {
+    let engine = crate::template::engine_root().context("the engine folder was not found")?;
+    write_build_dir(&engine.join(".cargo/config.toml"), dir)
+}
+
+fn write_build_dir(config: &Path, dir: &Path) -> Result<()> {
+    check_writable(dir).map_err(|error| UnreachableBuildDir { dir: dir.to_path_buf(), error })?;
+    let text = std::fs::read_to_string(config).unwrap_or_default();
+    let mut table: toml::Table = toml::from_str(&text).with_context(|| format!("cannot read {}", config.display()))?;
+    let build = table.entry("build").or_insert_with(|| toml::Table::new().into());
+    let build = build.as_table_mut().context("[build] is not a table")?;
+    build.insert("build-dir".into(), dir.to_string_lossy().replace('\\', "/").into());
+    if let Some(folder) = config.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let text = format!("# Where cargo keeps the intermediate files of game builds, chosen in the setup or in the editor.\n{}", toml::to_string(&table)?);
+    std::fs::write(config, text).with_context(|| format!("cannot write {}", config.display()))
+}
+
+/// The build folder is on a disk that is not there, or cannot be written:
+/// nothing can be compiled until it is back or another one is chosen.
+#[derive(Debug)]
+pub struct UnreachableBuildDir {
+    pub dir: PathBuf,
+    pub error: std::io::Error,
+}
+
+impl std::fmt::Display for UnreachableBuildDir {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the build folder {} cannot be used: {}", self.dir.display(), self.error)
+    }
+}
+
+impl std::error::Error for UnreachableBuildDir {}
+
+/// Makes the folder if needed, and tries to write in it.
+fn check_writable(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let probe = dir.join(format!(".oxide-probe-{}", std::process::id()));
+    std::fs::write(&probe, b"")?;
+    std::fs::remove_file(&probe)
 }
 
 impl Project {
@@ -265,12 +312,19 @@ impl Project {
             .zip(std::fs::canonicalize(&workspace_root).ok())
             .is_some_and(|(engine, root)| engine == root);
         let build_dir = if in_engine { None } else { shared_build_dir() };
+        // The one cargo will use, for whoever has to say that it is not there.
+        let used_build_dir = std::env::var_os("CARGO_BUILD_BUILD_DIR")
+            .map(PathBuf::from)
+            .or_else(|| build_dir.clone())
+            .or_else(|| path("build_directory"))
+            .map(|used| dir.join(used));
         Ok(Self {
             dir,
             manifest,
             workspace_root,
             target_dir,
             build_dir,
+            used_build_dir,
         })
     }
 
@@ -306,6 +360,9 @@ pub struct BuildOutcome {
     /// The game executable, if the build succeeded.
     pub executable: Option<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
+    /// What cargo itself said of a build it could not do (a missing disk, a wrong
+    /// `Cargo.toml`), when the compiler has nothing to do with it.
+    pub cargo_error: Option<String>,
     pub duration: Duration,
 }
 
@@ -319,6 +376,9 @@ impl BuildOutcome {
 
 pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut(BuildEvent)) -> Result<BuildOutcome> {
     let started = Instant::now();
+    if let Some(dir) = &project.used_build_dir {
+        check_writable(dir).map_err(|error| UnreachableBuildDir { dir: dir.clone(), error })?;
+    }
     let mut command = cargo_in(&project.dir);
     command
         .args(["build", "--message-format=json", "--color", "never", "--manifest-path"])
@@ -357,6 +417,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     let (progress_tx, progress_rx) = std::sync::mpsc::channel();
     let stderr_thread = std::thread::spawn(move || {
         let mut meter = Meter::default();
+        let mut cargo_error = CargoError::default();
         // The bar rewrites itself with `\r`, without a newline.
         for part in BufReader::new(stderr).split(b'\r').map_while(Result::ok) {
             for line in String::from_utf8_lossy(&part).split('\n') {
@@ -364,13 +425,17 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
                 let event = match meter.read(&line) {
                     Some(percent) => BuildEvent::Percent(percent),
                     None if line.trim().is_empty() || line.trim_start().starts_with("Building [") => continue,
-                    None => BuildEvent::Progress(line),
+                    None => {
+                        cargo_error.read(&line);
+                        BuildEvent::Progress(line)
+                    }
                 };
                 if progress_tx.send(event).is_err() {
-                    return;
+                    return cargo_error.take();
                 }
             }
         }
+        cargo_error.take()
     });
 
     let mut diagnostics = Vec::new();
@@ -424,7 +489,7 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     if let Some(job) = job {
         job.release();
     }
-    let _ = stderr_thread.join();
+    let cargo_error = stderr_thread.join().ok().flatten();
     for progress in progress_rx.try_iter() {
         on_event(progress);
     }
@@ -432,9 +497,32 @@ pub fn build(project: &Project, options: &BuildOptions, mut on_event: impl FnMut
     Ok(BuildOutcome {
         success,
         executable: executable.filter(|_| success),
+        cargo_error: cargo_error.filter(|_| !success),
         diagnostics,
         duration: started.elapsed(),
     })
+}
+
+/// Cargo's own error among the lines it writes: from `error:` on, with its causes.
+#[derive(Debug, Default)]
+struct CargoError(Vec<String>);
+
+impl CargoError {
+    fn read(&mut self, line: &str) {
+        let line = line.trim();
+        if self.0.is_empty() && !line.starts_with("error") {
+            return;
+        }
+        // `error: could not compile` only counts the errors of the compiler.
+        if !line.is_empty() && !line.starts_with("error: could not compile") && self.0.len() < 12 {
+            self.0.push(line.to_owned());
+        }
+    }
+
+    fn take(&mut self) -> Option<String> {
+        let lines = std::mem::take(&mut self.0);
+        (!lines.is_empty()).then(|| lines.join(" ").trim_start_matches("error: ").to_owned())
+    }
 }
 
 /// How much cargo has done, counting only what really had to be compiled: the
@@ -541,5 +629,46 @@ mod cargo_path_tests {
         let gone = std::env::temp_dir().join(format!("oxide_no_such_project_{}", std::process::id()));
         let error = cannot_start_cargo(std::io::ErrorKind::NotFound.into(), &gone);
         assert!(error.to_string().contains("does not exist"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cargo_says_why_it_stopped() {
+        let read = |lines: &[&str]| {
+            let mut error = CargoError::default();
+            lines.iter().for_each(|line| error.read(line));
+            error.take()
+        };
+        assert_eq!(
+            read(&["   Compiling game v0.1.0", "error: failed to create directory `D:/OxideBuild`", "", "Caused by:", "  The system cannot find the path (os error 3)"]).as_deref(),
+            Some("failed to create directory `D:/OxideBuild` Caused by: The system cannot find the path (os error 3)")
+        );
+        // The compiler's errors come as diagnostics: cargo only counts them.
+        assert_eq!(read(&["error: could not compile `game` (bin \"game\") due to 2 previous errors"]), None);
+        assert_eq!(read(&["   Compiling game v0.1.0", "warning: unused"]), None);
+    }
+
+    #[test]
+    fn a_build_folder_is_checked_and_changed() {
+        let root = std::env::temp_dir().join(format!("oxide-build-dir-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(root.join(".cargo")).unwrap();
+        let config = root.join(".cargo/config.toml");
+        std::fs::write(&config, "# setup\n[build]\nbuild-dir = \"D:/Gone\"\njobs = 4\n").unwrap();
+        let chosen = root.join("new build");
+        write_build_dir(&config, &chosen).unwrap();
+        let table: toml::Table = toml::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(table["build"]["build-dir"].as_str(), Some(chosen.to_string_lossy().replace('\\', "/").as_str()));
+        assert_eq!(table["build"]["jobs"].as_integer(), Some(4), "the rest stays");
+        assert_eq!(std::fs::read_dir(&chosen).unwrap().count(), 0, "the probe is gone");
+        // A file where the folder should be: as a disk that is not there.
+        std::fs::write(root.join("file"), "").unwrap();
+        let error = write_build_dir(&config, &root.join("file/build")).unwrap_err();
+        assert!(error.downcast_ref::<UnreachableBuildDir>().is_some(), "{error:#}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
