@@ -584,7 +584,8 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
 
         methods::SCENE_SAVE => {
-            let path = PathBuf::from(str_param(&params, "path")?);
+            let (root, content) = project_folders(cx)?;
+            let path = level_to_save(&root, &content, &str_param(&params, "path")?)?;
             let client = client(cx)?;
             let text = path.to_string_lossy().into_owned();
             Ok(Step::Offload {
@@ -632,7 +633,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             })
         }
         methods::SCENE_LOAD => {
-            let path = PathBuf::from(str_param(&params, "path")?);
+            let mut path = PathBuf::from(str_param(&params, "path")?);
+            if path.is_relative() {
+                path = project_folders(cx)?.1.join(path);
+            }
             let client = client(cx)?;
             let text = path.to_string_lossy().into_owned();
             Ok(Step::Offload {
@@ -1813,6 +1817,73 @@ pub(crate) fn parse_hex_color(text: &str) -> Option<[f32; 3]> {
     }
     let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok().map(|value| value as f32 / 255.0);
     Some([channel(0)?, channel(2)?, channel(4)?])
+}
+
+/// The folder of the open project and its `Content`.
+fn project_folders(cx: &App) -> anyhow::Result<(PathBuf, PathBuf)> {
+    let open = crate::project::ProjectState::global(cx).read(cx).current.as_ref().context("no project is open")?;
+    Ok((open.project.root.clone(), open.content_dir()))
+}
+
+/// Where `scene.save` writes: `path` starts from `Content`, as in `level.open`; an
+/// absolute one must be inside the project. Without this a relative path would
+/// end up in the working folder of the game, which can be the installed engine.
+fn level_to_save(root: &std::path::Path, content: &std::path::Path, path: &str) -> anyhow::Result<PathBuf> {
+    anyhow::ensure!(path.ends_with(".scn.ron"), "`path`: a level (`.scn.ron`), from the Content folder");
+    let asked = content.join(path.replace('\\', "/"));
+    let mut clean = PathBuf::new();
+    for part in asked.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                clean.pop();
+            }
+            part => clean.push(part),
+        }
+    }
+    // Windows does not tell upper from lower case in a path.
+    let same = |a: std::path::Component, b: std::path::Component| {
+        a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
+    };
+    for folder in [content, root] {
+        let length = folder.components().count();
+        if clean.components().count() > length && folder.components().zip(clean.components()).all(|(a, b)| same(a, b)) {
+            return Ok(folder.join(clean.components().skip(length).collect::<PathBuf>()));
+        }
+    }
+    anyhow::bail!("{path} is outside the project: a level is saved in {}", content.display())
+}
+
+#[cfg(test)]
+mod save_tests {
+    use std::path::{Path, PathBuf};
+
+    fn save(path: &str) -> Result<PathBuf, String> {
+        super::level_to_save(Path::new("C:/Games/Dungeon"), Path::new("C:/Games/Dungeon/Content"), path).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_relative_path_starts_from_the_content() {
+        assert_eq!(save("levels/cave.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Content/levels/cave.scn.ron")));
+        assert_eq!(save("levels\\cave.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Content/levels/cave.scn.ron")));
+        assert_eq!(save("./levels/../cave.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Content/cave.scn.ron")));
+    }
+
+    #[test]
+    fn an_absolute_path_inside_the_project_is_kept() {
+        assert_eq!(save("C:/Games/Dungeon/Content/cave.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Content/cave.scn.ron")));
+        assert_eq!(save("c:\\games\\dungeon\\content\\cave.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Content/cave.scn.ron")));
+        assert_eq!(save("C:/Games/Dungeon/Saved/copy.scn.ron"), Ok(PathBuf::from("C:/Games/Dungeon/Saved/copy.scn.ron")));
+    }
+
+    #[test]
+    fn a_path_outside_the_project_is_refused() {
+        for path in ["C:/OxideEngine/cave.scn.ron", "../../cave.scn.ron", "C:/Games/Dungeon 2/Content/cave.scn.ron", "D:/cave.scn.ron"] {
+            let error = save(path).unwrap_err();
+            assert!(error.contains("outside the project"), "{path}: {error}");
+        }
+        assert!(save("levels/cave.txt").is_err());
+    }
 }
 
 #[cfg(test)]

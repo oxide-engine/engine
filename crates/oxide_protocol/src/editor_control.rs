@@ -113,9 +113,10 @@ pub mod methods {
     /// `{ "method", "params"? }`: raw BRP call to the game.
     pub const BRP: &str = "game.brp";
 
-    /// `{ "path" }`.
+    /// `{ "path" }`: a level (`.scn.ron`), relative to the Content folder as in
+    /// `level.open`; an absolute path must be inside the project.
     pub const SCENE_SAVE: &str = "scene.save";
-    /// `{ "path" }`.
+    /// `{ "path" }`: absolute, or relative to the Content folder.
     pub const SCENE_LOAD: &str = "scene.load";
 
     /// `{ "since"?: index, "limit"?: n, "min_level"?: "trace"…"error",
