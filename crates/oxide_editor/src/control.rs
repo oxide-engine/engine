@@ -256,6 +256,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::preferences::control(method, &params, cx) {
         return result.map(Step::Done);
     }
+    if let Some(result) = crate::changelog::control(method, &params, cx) {
+        return result.map(Step::Done);
+    }
     // The Help commands (About, updates, shortcuts) need no project: the
     // Project Browser shows them too.
     if method == methods::COMMAND_RUN

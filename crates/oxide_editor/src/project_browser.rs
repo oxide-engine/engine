@@ -76,7 +76,13 @@ pub fn open_with(error: Option<String>, cx: &mut App) {
         cx.new(|cx| Root::new(view, window, cx))
     });
     match (opened, browser) {
-        (Ok(handle), Some(view)) => cx.set_global(OpenBrowser(handle, view)),
+        (Ok(handle), Some(view)) => {
+            cx.set_global(OpenBrowser(handle, view));
+            // Over the browser, once it is on screen.
+            cx.defer(|cx| {
+                crate::changelog::open_if_new(cx);
+            });
+        }
         (Ok(_), None) => eprintln!("cannot open the Project Browser"),
         (Err(err), _) => eprintln!("cannot open the Project Browser: {err}"),
     }

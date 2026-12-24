@@ -844,7 +844,7 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
 }
 
 /// The capture: an editor window, the Project Browser, the Import dialog, the Editor Preferences,
-/// the Project README or the splash.
+/// the Project README, the changelog or the splash.
 fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
     let browser_requested = params.get("window").and_then(Value::as_str) == Some("project_browser");
     let hwnd = if params.get("window").and_then(Value::as_str) == Some("import_dialog") {
@@ -855,6 +855,8 @@ fn screenshot(params: &Value, cx: &mut App) -> Result<Step> {
         crate::preferences::hwnd(cx).context("the Editor Preferences are not open: preferences.open")?
     } else if params.get("window").and_then(Value::as_str) == Some("readme") {
         crate::readme::hwnd(cx).context("the Project README is not open: project.readme.open")?
+    } else if params.get("window").and_then(Value::as_str) == Some("changelog") {
+        crate::changelog::hwnd(cx).context("the changelog is not open: changelog.open")?
     } else if browser_requested || Workspace::try_global(cx).is_none() {
         let handle = project_browser::window(cx).context("neither the editor nor the Project Browser is open")?;
         handle

@@ -23,6 +23,7 @@ mod brp;
 mod build_animation;
 mod audio_preview;
 mod change_mesh;
+mod changelog;
 mod cli;
 mod component_info;
 mod control;

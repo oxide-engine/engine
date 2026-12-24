@@ -42,7 +42,7 @@ pub mod methods {
     /// The editor windows with the panels they contain.
     pub const WINDOWS: &str = "editor.windows";
     /// `{ "path"?: string, "window"?: "main" | id | panel | "project_browser" |
-    /// "import_dialog" | "preferences" | "readme" | "splash" }` → PNG of the window.
+    /// "import_dialog" | "preferences" | "readme" | "changelog" | "splash" }` → PNG of the window.
     pub const SCREENSHOT: &str = "editor.screenshot";
     /// Closes the editor, saving the layout.
     pub const QUIT: &str = "editor.quit";
@@ -958,6 +958,13 @@ pub mod methods {
     /// `{ "open"?: bool }`: opens the Project README window, whatever the
     /// setting of the project (`false` closes it).
     pub const PROJECT_README_OPEN: &str = "project.readme.open";
+    /// `{}`: what changed in each release, the newest first: `{ "releases":
+    /// [{ "date", "title", "summary", "highlight": [{ "title", "text",
+    /// "media", "docs" }], "also", "fixed" }], "unseen": how many the user
+    /// was not shown yet, "open": bool }`. It needs no project.
+    pub const CHANGELOG: &str = "changelog";
+    /// `{ "open"?: bool }`: opens the Changelog window (`false` closes it).
+    pub const CHANGELOG_OPEN: &str = "changelog.open";
     /// `{ "show_readme_on_open": bool }`: changes a setting of the project
     /// file (`[project]`); answers with the project status.
     pub const PROJECT_SET: &str = "project.set";
@@ -1193,7 +1200,7 @@ pub mod methods {
         (HELP, "{}"),
         (STATUS, "{}"),
         (WINDOWS, "{}"),
-        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "readme" | "splash" }"#),
+        (SCREENSHOT, r#"{ "path"?: string, "window"?: "main" | <id> | <panel> | "project_browser" | "import_dialog" | "preferences" | "readme" | "changelog" | "splash" }"#),
         (QUIT, "{}"),
         (UPDATE_STATUS, "{}"),
         (UPDATE_CHECK, "{}"),
@@ -1488,6 +1495,8 @@ pub mod methods {
         (PROJECT_OPEN, r#"{ "path": <folder or .oxideprj file>, "game"?: <exe>, "force"?: bool }"#),
         (PROJECT_UPDATE, "{}"),
         (PROJECT_START_LEVEL, r#"{ "path"?: <.scn.ron content path> | null }"#),
+        (CHANGELOG, "{}"),
+        (CHANGELOG_OPEN, r#"{ "open"?: bool }"#),
         (PROJECT_README, "{}"),
         (PROJECT_README_OPEN, r#"{ "open"?: bool }"#),
         (PROJECT_SET, r#"{ "show_readme_on_open": bool }"#),

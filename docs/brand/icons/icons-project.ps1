@@ -27,4 +27,12 @@ function Icon-change-mesh {
     ) | Out-Null
 }
 
-$script:ProjectIcons = 'logs-folder', 'readme', 'change-mesh'
+function Icon-changelog {
+    # The lines of a list, and the spark of what is new.
+    Shapes @(
+        (Path 'M47 3 C48.8 13.5 53.5 18.2 64 20 C53.5 21.8 48.8 26.5 47 37 C45.2 26.5 40.5 21.8 30 20 C40.5 18.2 45.2 13.5 47 3 Z'),
+        (Box 3 10 23 8 4), (Box 3 28 30 8 4), (Box 3 46 50 8 4)
+    ) | Out-Null
+}
+
+$script:ProjectIcons = 'logs-folder', 'readme', 'change-mesh', 'changelog'

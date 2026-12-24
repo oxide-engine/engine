@@ -102,6 +102,9 @@ pub struct Settings {
     pub show_splash: bool,
     /// Look for a new version when the editor opens and then every hour.
     pub check_updates: bool,
+    /// How many releases the changelog had when it was last shown
+    /// (`changelog::count`); `None` for an editor that did not have it.
+    pub changelog_seen: Option<usize>,
     /// How many logs of previous sessions each project keeps in
     /// `.oxide/logs/` (`log_files::MIN_KEPT` to `MAX_KEPT`).
     pub kept_logs: u32,
@@ -215,6 +218,7 @@ impl Default for Settings {
             animation_panel_added: false,
             show_splash: true,
             check_updates: true,
+            changelog_seen: None,
             kept_logs: crate::log_files::MIN_KEPT,
             log_timestamps: true,
             document_layouts: Default::default(),
@@ -336,7 +340,13 @@ pub fn init(cx: &mut App) {
     if let Err(err) = cx.text_system().add_fonts(fonts) {
         eprintln!("cannot load the embedded fonts: {err}");
     }
-    let settings = read();
+    let mut settings = read();
+    if settings_path().is_some_and(|path| !path.exists()) {
+        // The first start of a new installation: nothing changed for this user.
+        settings.changelog_seen = Some(crate::changelog::count());
+        // Saved now: the next version must find it, also if no preference ever changes.
+        write(&settings);
+    }
     apply(&settings, cx);
     cx.set_global(GlobalSettings(settings));
 }
