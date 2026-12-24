@@ -41,6 +41,12 @@ fn call_timeout(frame_ms: u32) -> Duration {
     Duration::from_millis((u64::from(frame_ms) * 40).clamp(3_000, 30_000))
 }
 
+/// How long whoever has the whole level read or written waits. The game answers once per
+/// frame, and the frame in which a large level loads or its shaders are made takes as long
+/// as it takes: the time of the frames before says nothing about it. A game that closed
+/// closes the connection, and that is known at once.
+const LEVEL_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// An entity for the outliner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRow {
@@ -91,11 +97,14 @@ impl BrpClient {
     }
 
     pub fn call(&self, method: &str, params: Option<Value>) -> Result<Value> {
+        self.call_within(method, params, call_timeout(self.frame_ms.load(std::sync::atomic::Ordering::Relaxed)))
+    }
+
+    fn call_within(&self, method: &str, params: Option<Value>, timeout: Duration) -> Result<Value> {
         let mut request = json!({ "jsonrpc": "2.0", "id": 1, "method": method });
         if let Some(params) = params {
             request["params"] = params;
         }
-        let timeout = call_timeout(self.frame_ms.load(std::sync::atomic::Ordering::Relaxed));
         let mut response = self.agent.post(&self.url).config().timeout_global(Some(timeout)).build().send_json(&request)?;
         let reply: Value = response.body_mut().with_config().limit(64 * 1024 * 1024).read_json()?;
         if let Some(error) = reply.get("error") {
@@ -107,6 +116,11 @@ impl BrpClient {
 
     fn call_typed<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
         let value = self.call(method, Some(serde_json::to_value(params)?))?;
+        serde_json::from_value(value).with_context(|| format!("{method}: unexpected response"))
+    }
+
+    fn call_level<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
+        let value = self.call_within(method, Some(serde_json::to_value(params)?), LEVEL_TIMEOUT)?;
         serde_json::from_value(value).with_context(|| format!("{method}: unexpected response"))
     }
 
@@ -151,15 +165,15 @@ impl BrpClient {
     }
 
     pub fn save_scene(&self, path: &str) -> Result<SceneSaved> {
-        self.call_typed(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
+        self.call_level(methods::SCENE_SAVE, ScenePath { path: path.to_owned() })
     }
 
     pub fn copy_scene(&self) -> Result<editing::SceneCopy> {
-        self.call_typed(editing::methods::SCENE_COPY, Value::Null)
+        self.call_level(editing::methods::SCENE_COPY, Value::Null)
     }
 
     pub fn recover_scene(&self, copy: &editing::SceneCopy) -> Result<editing::SceneRecovered> {
-        self.call_typed(editing::methods::SCENE_RECOVER, copy)
+        self.call_level(editing::methods::SCENE_RECOVER, copy)
     }
 
     pub fn set_editor_camera(&self, pose: &editing::CameraPose) -> Result<()> {
@@ -177,7 +191,7 @@ impl BrpClient {
     }
 
     pub fn load_scene(&self, path: &str) -> Result<SceneLoaded> {
-        self.call_typed(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
+        self.call_level(methods::SCENE_LOAD, ScenePath { path: path.to_owned() })
     }
 
     /// The entities of the scene (with a `Transform`, excluding those of the editor).
