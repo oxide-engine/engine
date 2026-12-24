@@ -119,11 +119,40 @@ Bevy's render graph and 7.2 the preparation of the frame. That evening `c489b7d`
 command buffers from 260 to 96 (reported). After that:
 
 - on foot the GPU decides: 12.2 of 14.0 ms (reported);
-- in flight it is **not proven**: 12.9 ms a frame (`third_party/wgpu-hal/OXIDE.md`) and 9.0 of GPU in the packaged game,
+- in flight it was **not proven**: 12.9 ms a frame (`third_party/wgpu-hal/OXIDE.md`) and 9.0 of GPU in the packaged game,
   from different runs.
 
-This matters because the CPU cost of recording is the one thing a graphics API of our own could really lower. It has to be
-measured before anyone talks about it again: it is the first step below.
+This matters because the CPU cost of recording is the one thing a graphics API of our own could really lower. So it was
+measured.
+
+**Measured on 24 December 2026** (`2db9c15`, flyover of the Landscape template, development build, 2560×1440 with the
+picture drawn at 67%, RTX 4080, Ryzen 9 5950X): **the GPU decides in flight too, and wgpu does not reach the threshold.**
+
+| | Mean | p99 | GPU |
+|---|---|---|---|
+| Standing | 14.0 ms | 16.8 ms | 13.3 ms |
+| In flight, over the lake | 12.8 ms | 16.7 ms | 12.2 ms |
+| In flight, over the wood | 11.5 ms | 16.1 ms | 11.0 ms |
+| In flight, along the cliff | 10.8 ms | 14.0 ms | 9.9 ms |
+| The same three in a window of 640×360, where the GPU waits | 10.3 to 11.3 ms | 12.4 to 12.6 ms | 4.9 to 6.5 ms |
+
+About 40 command buffers a frame. Who spends the processor (173 samples of the stacks of all the threads over the wood,
+so about ±10% on the larger figures), in milliseconds per frame:
+
+| | Bevy | Engine | wgpu | Driver, asked by us |
+|---|---|---|---|---|
+| Render thread | 2.1 | 0 | **0.7** | 1.0 |
+| Main thread | 2.9 | 0.3 | 0 | 0.1 |
+| All the threads together (24 and more) | 19.2 | 4.3 | **6.1** | 4.1 |
+
+The driver has threads of its own for another 2.2 ms. The buffers are closed by all the threads at once: the render thread
+waits about 1.7 ms for them (Tracy), of which wgpu is about two thirds. So on the way that can hold a frame back wgpu is
+about **1.9 ms** (an estimate from the two measures together), under the 3 ms of the condition; summed over all the threads
+it is 6.1, which would matter on a processor with few cores.
+
+What it says about the next steps: processor and GPU are almost even (10.3 to 11.3 against 10 to 13 ms), so a faster GPU
+alone would not go much beyond 95 frames a second in this scene. The largest part to lower is Bevy's, not wgpu's.
+The long frames of the flight were none of this: two faults of the engine, found with Tracy and corrected (`2db9c15`).
 
 ## The copy of wgpu-hal
 
@@ -301,7 +330,7 @@ The thresholds are a first guess, to correct when there are numbers.
 
 Small, each on its own, each easy to undo.
 
-1. **Measure the CPU in flight**, with Tracy, on `dev` as it is: how much is Bevy's systems, how much wgpu, how much the
+1. (Done on 24 December 2026, see "The open question".) **Measure the CPU in flight**, with Tracy, on `dev` as it is: how much is Bevy's systems, how much wgpu, how much the
    driver. It decides the first condition. No code to keep. With the work on the forest.
 2. **Rehearse the update to Bevy 0.21** (#65): a throwaway branch with Bevy's main, compile `oxide_render` alone, count the
    errors, delete the branch. It replaces the largest unknown of this page with a number.
