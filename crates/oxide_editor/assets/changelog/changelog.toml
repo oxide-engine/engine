@@ -1,0 +1,252 @@
+# What changed in each release, for who uses the editor (Help > Changelog).
+#
+# The newest first, one release a day at most. When a release is made, set the
+# date of the first one to that day; the first change after a release starts a
+# new one. Write what the user can do now, not how it was made: a sentence or
+# two per highlight, a line for the rest, nothing that only matters to us.
+#
+# `media` is a file of this folder, 16:9 (1280x720): .webp, .png, .jpg, .gif,
+# or a silent .mp4 (H.264, a few seconds, sides that divide by 16) with a .webp
+# of its first frame beside it. `docs` is a page of oxideengine.org.
+
+[[release]]
+date = "2026-12-25"
+title = "What's new, in the editor"
+summary = "Each version now tells you what it brings the first time it opens."
+fixed = [
+    "After an update, the editor finds Cargo and compiles without being opened again.",
+]
+
+[[release.highlight]]
+title = "Changelog"
+text = "New features with pictures and short clips, and under them every version so far. Click a picture to enlarge it. Find it again in Help › Changelog or in About."
+media = "changelog.webp"
+
+[[release]]
+date = "2026-12-24"
+title = "Living forests"
+summary = "Woods that hold up from the leaf to the horizon, steadier frames, and a Play that always starts from the beginning."
+also = [
+    "TSR and TAA are two choices: TSR draws fewer pixels and rebuilds the picture, on every graphics card.",
+    "Textures stream in as you get near, within a pool of video memory you choose.",
+    "Shadows of the sun are sharp where they touch and softer farther away.",
+    "Games start at High quality: nearly the same picture as Ultra, with more margin on weaker cards.",
+    "Change Mesh, with a right click: another shape or model, with the same position, name and scripts.",
+    "Alt+Enter switches a game to full screen and back.",
+    "The Output Log is saved to a file for each session, complete even after a crash.",
+    "Oxide Profiler (Tracy) comes with the setup.",
+]
+fixed = [
+    "Every Play starts from the beginning: bodies at rest, scripts from their first state.",
+    "Characters walk at the same speed at any frame rate.",
+    "Tarsia reports fields and functions that do not exist, with the line and the closest name.",
+    "Objects placed under a model are saved with the level.",
+]
+
+[[release.highlight]]
+title = "A valley to fly over"
+text = "The Landscape template has more detailed trees, 4K leaves and barks, and woods that keep their thickness in the distance. Press Play, then C to fly over it."
+media = "valley-flyover.webp"
+docs = "rendering/terrain"
+
+[[release.highlight]]
+title = "Wind through the trees"
+text = "A tree bends as one, from the trunk to the leaves, and leaves in the shade no longer show black dots."
+media = "wood-wind.mp4"
+docs = "rendering/terrain"
+
+[[release.highlight]]
+title = "Ground with relief"
+text = "Give a terrain layer a Displacement and the ground near the camera takes its real shape. Plants and rocks follow it."
+media = "ground-relief.webp"
+docs = "rendering/terrain"
+
+[[release.highlight]]
+title = "Project README"
+text = "A project can greet who opens it with its README. Every template has one, and you can turn it off."
+media = "project-readme.webp"
+docs = "editor/interface"
+
+[[release]]
+date = "2026-12-22"
+title = "Cameras on rails"
+summary = "Flyovers, cinematic shots, and models that are solid as soon as you place them."
+also = [
+    "Imported models are solid, with a collision made for their shape or drawn in your modelling program.",
+    "The view moves smoothly from one camera to another, along a curve you draw in the new curve editor.",
+    "Look Through shows in the viewport what any camera sees.",
+    "Sharpening brings back the detail that antialiasing softens.",
+]
+fixed = [
+    "Players no longer fall through a large terrain at the start.",
+    "River foam is white, also in the shade.",
+]
+
+[[release.highlight]]
+title = "Camera Rail and Camera Tour"
+text = "A camera travels along a spline, with stops to go straight to. During Play the player enters the shot with a key, pauses it and comes back."
+media = "camera-tour.webp"
+docs = "gameplay/camera-rail"
+
+[[release]]
+date = "2026-12-21"
+title = "Materia Editor and a new toolbar"
+summary = "One bar for everything you do most, and a material editor with a name of its own."
+also = [
+    "Play, Compile, the gizmo, the snaps and the views share one bar above the level.",
+    "Frames per second and frame time are always in view, coloured against your budget.",
+    "Dragging near the edge of a graph scrolls it.",
+    "The Outliner draws the lines of its tree and keeps the open parents in view.",
+]
+fixed = [
+    "A material dropped in the viewport goes on the object under the cursor, which is outlined while you drag.",
+]
+
+[[release.highlight]]
+title = "Materia Editor"
+text = "Materials and material functions open in the Materia Editor: nodes, live previews and the Problems list side by side."
+media = "material-nodes.webp"
+docs = "content/materials"
+
+[[release]]
+date = "2026-12-20"
+title = "Weather"
+summary = "Rain, snow, storms and dust that change the sky, the sound and every surface."
+also = [
+    "Materials get wet or snowy by themselves, or as you decide with the Weather nodes.",
+    "Virtual Geometry models and the trees of a terrain take part in the indirect light.",
+]
+fixed = [
+    "Clouds show through glass and water.",
+]
+
+[[release.highlight]]
+title = "Weather by place"
+text = "Give a zone its own weather: sky, rain, sound and ground follow the camera. Rain sounds different under a roof, and thunder plays by itself."
+media = "weather.webp"
+docs = "rendering/weather"
+
+[[release]]
+date = "2026-12-19"
+title = "Water"
+summary = "Oceans, lakes and rivers, with shores, foam and boats that float."
+also = [
+    "Boats and floating objects leave wakes and spray, and an open hull stays dry.",
+    "Zones change the look of a place: fog, light, colours.",
+    "Unit Graph draws the time of each frame, and Shader Complexity shows what costs the most.",
+]
+
+[[release.highlight]]
+title = "Shores"
+text = "Waves slow down near the beach, run up the sand and fall back, leaving foam and wet ground. Water is in development."
+media = "shore.mp4"
+docs = "rendering/water"
+
+[[release.highlight]]
+title = "Glass and lenses"
+text = "Transmission and IOR in the Material Output bend what is behind an object."
+media = "glass.webp"
+docs = "content/materials"
+
+[[release]]
+date = "2026-12-18"
+title = "Materials with depth"
+summary = "Real relief from a texture, and a material editor that answers at once."
+also = [
+    "Displacement moves the real surface; Parallax Occlusion gives the same feeling for less.",
+    "Procedural textures, Smooth Ramp, and Unreal's keys to place nodes.",
+    "Changing a value no longer compiles the material again.",
+    "Snap menus with your own steps, remembered between sessions.",
+    "Drag the radius of a sound in the viewport.",
+]
+fixed = [
+    "A Tarsia script with errors no longer stops the project from opening.",
+    "Reflections no longer lose objects while the camera moves.",
+]
+
+[[release]]
+date = "2026-12-17"
+title = "Showcase and Cameraman"
+summary = "A template to see what the renderer does, and a camera that follows the player."
+also = [
+    "Cameraman: third person with collision, top down, point and click, and smooth changes between them.",
+    "The viewport moves as in Unreal: Alt to orbit, middle button to pan, Alt+drag to duplicate.",
+    "Lights, cameras and sounds have an icon in the viewport.",
+    "Type sums in number fields; reset any value to its default.",
+    "Colour picker with wheel, eyedropper and recent colours.",
+    "Lens flares from every bright part of the picture.",
+]
+
+[[release.highlight]]
+title = "Showcase template"
+text = "Levels made to look around in: bounced light, reflections, and rocks of 330,000 triangles each, drawn by Facet."
+media = "showcase.webp"
+docs = "rendering/facet"
+
+[[release]]
+date = "2026-12-16"
+title = "From Blender to your level"
+summary = "Models from Blender and FBX files, and a Content Browser with folders."
+also = [
+    "FBX files come in with their skeletons, animations and materials.",
+    "Drop files from Explorer into the Content Browser.",
+    "Create, rename and move folders, and select several assets at once.",
+    "Each part of a model placed in a level can have its own material.",
+    "Physics Cube and Physics Sphere in the Add menu.",
+]
+
+[[release.highlight]]
+title = "OxideEngine Link"
+text = "Send a model from Blender with a click. Change it and send it again: it updates where it is in the level."
+media = "blender-link.mp4"
+docs = "content/blender"
+
+[[release]]
+date = "2026-12-15"
+title = "A clearer Live panel"
+summary = "Everything of a show in three columns."
+also = [
+    "Level Settings, and a row for the level in the Outliner.",
+    "The scripts of a level are in the Content Browser.",
+    "Version, updates and About at the bottom of the Project Browser.",
+]
+
+[[release.highlight]]
+title = "Live panel"
+text = "Inputs, patches and outputs side by side, for music, lights and lasers."
+media = "live-panel.webp"
+docs = "live/overview"
+
+[[release]]
+date = "2026-12-13"
+title = "Tarsia, easier to follow"
+summary = "Clear errors and a list of components in Details."
+also = [
+    "Scripts reload when you save them, also during Play.",
+]
+fixed = [
+    "The editor no longer opens console windows.",
+]
+
+[[release]]
+date = "2026-12-12"
+title = "Sound waves and updates"
+summary = "Edit audio clips without leaving the editor, which now updates itself."
+also = [
+    "The editor finds, downloads and installs new versions.",
+    "X forward, Y right, Z up, as in Unreal.",
+]
+
+[[release.highlight]]
+title = "Waveform editor"
+text = "Trim, fade, normalise, and set markers and loops. The original file stays as it is."
+media = "waveform.webp"
+docs = "gameplay/audio"
+
+[[release]]
+date = "2026-12-11"
+title = "The first release"
+summary = "The editor, the command line and the project templates, with an installer for Windows."
+also = [
+    "Rust and Tarsia gameplay, the Facet and Patina renderer, physics, animation, audio, UI and Live.",
+]

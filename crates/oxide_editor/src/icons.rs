@@ -121,6 +121,7 @@ const ICONS: &[(&str, &[u8])] = &[
     // The files of a project beside its assets (icons-project.ps1).
     ("change-mesh", include_bytes!("../assets/icons/change-mesh.svg")),
     ("readme", include_bytes!("../assets/icons/readme.svg")),
+    ("changelog", include_bytes!("../assets/icons/changelog.svg")),
     ("logs-folder", include_bytes!("../assets/icons/logs-folder.svg")),
     ("console-variables", include_bytes!("../assets/icons/console-variables.svg")),
     ("import-settings", include_bytes!("../assets/icons/import-settings.svg")),

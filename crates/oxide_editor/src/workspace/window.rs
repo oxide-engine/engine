@@ -290,6 +290,7 @@ impl EditorWindow {
             command("help.project_readme", crate::readme::file(cx).is_some()),
             command("help.open_logs_folder", crate::log_files::folder(cx).is_some()),
             MenuEntry::Separator,
+            command("help.changelog", true),
             command("help.check_updates", true),
             command("help.about", true),
         ];
@@ -1000,6 +1001,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "help.shortcuts" => "keyboard",
         "help.project_readme" => "readme",
         "help.open_logs_folder" => "logs-folder",
+        "help.changelog" => "changelog",
         "help.check_updates" => "update",
         "help.about" => "info",
         _ => return None,

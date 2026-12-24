@@ -240,6 +240,10 @@ fn update_row(cx: &App) -> impl IntoElement {
         .children(crate::updates::status_action(state).map(|(label, run)| {
             ui::icon_button("about-update", "update", Some(label), false, move |_, _, cx| run(cx))
         }))
+        .child(
+            ui::icon_button("about-changelog", "changelog", Some(tr("Changelog")), false, |_, _, cx| crate::changelog::open_or_log(cx))
+                .tooltip(ui::tooltip(tr("What changed in this version and in the previous ones"))),
+        )
 }
 
 struct AboutView {

@@ -14,6 +14,7 @@ use std::process::Command;
 
 fn main() {
     library_versions();
+    changelog_media();
     let icon = manifest_dir().join("assets").join("brand").join("oxide.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     let project_icon = manifest_dir().join("assets").join("brand").join("oxideprj.ico");
@@ -27,6 +28,24 @@ fn main() {
     if let Err(err) = embed_icon(&icon, &project_icon) {
         println!("cargo:warning=editor icon not embedded: {err}");
     }
+}
+
+/// Embeds the pictures and the clips of `assets/changelog`: `MEDIA`, by name.
+fn changelog_media() {
+    let folder = manifest_dir().join("assets").join("changelog");
+    println!("cargo:rerun-if-changed={}", folder.display());
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
+    files.retain(|file| file.extension().is_some_and(|extension| extension != "toml"));
+    files.sort();
+    let mut table = String::from("pub const MEDIA: &[(&str, &[u8])] = &[\n");
+    for file in &files {
+        println!("cargo:rerun-if-changed={}", file.display());
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        table.push_str(&format!("    ({name:?}, include_bytes!({:?})),\n", file.display().to_string()));
+    }
+    table.push_str("];\n");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR")).join("changelog_media.rs");
+    std::fs::write(&out, table).expect("cannot write the table of the changelog media");
 }
 
 fn embed_icon(icon: &Path, project_icon: &Path) -> Result<(), String> {

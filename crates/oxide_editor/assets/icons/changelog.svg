@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>changelog</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path d="M47 3 C48.8 13.5 53.5 18.2 64 20 C53.5 21.8 48.8 26.5 47 37 C45.2 26.5 40.5 21.8 30 20 C40.5 18.2 45.2 13.5 47 3 Z" fill="#ffffff"/>
+    <path d="M7 10 L22 10 C24.209 10 26 11.791 26 14 L26 14 C26 16.209 24.209 18 22 18 L7 18 C4.791 18 3 16.209 3 14 L3 14 C3 11.791 4.791 10 7 10 Z" fill="#ffffff"/>
+    <path d="M7 28 L29 28 C31.209 28 33 29.791 33 32 L33 32 C33 34.209 31.209 36 29 36 L7 36 C4.791 36 3 34.209 3 32 L3 32 C3 29.791 4.791 28 7 28 Z" fill="#ffffff"/>
+    <path d="M7 46 L49 46 C51.209 46 53 47.791 53 50 L53 50 C53 52.209 51.209 54 49 54 L7 54 C4.791 54 3 52.209 3 50 L3 50 C3 47.791 4.791 46 7 46 Z" fill="#ffffff"/>
+  </g>
+</svg>

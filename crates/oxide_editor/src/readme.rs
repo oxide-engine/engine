@@ -56,6 +56,10 @@ pub fn project_opened(cx: &mut App) {
 
 /// The editor windows are on screen.
 pub fn editor_shown(cx: &mut App) {
+    // What is new in this version comes first; the README when it closes.
+    if crate::changelog::open_if_new(cx) {
+        return;
+    }
     if cx.has_global::<Waiting>() {
         cx.remove_global::<Waiting>();
         // Outside the event: a window may be drawing.

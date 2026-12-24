@@ -16,6 +16,19 @@ The editor opens on the **Project Browser** (recent projects, Open Project, New 
 
 With `--game <exe>` (or the executable as the first argument) the editor starts that game without compiling; together with `--project` it uses that executable for the project. While a project opens, the splash shows its name in bold over the loading status (`editor.screenshot window=splash` captures it). The splash is turned off in **Edit › Editor Preferences › Startup** or, for one start, with `--nosplash` (also `oxide editor launch --nosplash`).
 
+### What's new and the changelog
+
+The first time a released editor opens after an update, it shows a window with what the new version brings, and under it every version before. It opens once per release, when the project is on screen (or over the Project Browser), and the project's README waits for it to close; a new installation does not show it. **Help › Changelog** and the button in **About** open it at any time. From the control API: `changelog`, `changelog.open`, `editor.screenshot window=changelog`.
+
+The content is not the GitLab release notes, which are technical: it is written by hand for who uses the editor, in `crates/oxide_editor/assets/changelog/changelog.toml`, and ships inside the executable with its pictures and clips. To tell something new:
+
+1. The first `[[release]]` is the one being prepared. If its version is already out, add a new one above it: a date, a title, a summary of one line.
+2. A `[[release.highlight]]` is a title, one or two sentences, a picture or clip, and the page of the docs. Everything else is a line of `also` or `fixed`.
+3. Media go in the same folder, 16:9 (1280x720): `.webp`, `.png`, `.jpg`, `.gif`, or a silent `.mp4` (H.264, `yuv420p`, a few seconds, sides that divide by 16) with a `.webp` of its first frame under the same name. Windows decodes the clip; where it cannot, the `.webp` stays. A clip plays only while it is in view, and not at all if animations are turned off in Windows.
+4. On the day of the release, set the date of the first entry: `tools/release/stage.ps1` stops if it is not the day of the build.
+
+The test `the_changelog_is_complete` checks the order of the dates, the length of the texts, the shape of the clips, and that no file is missing, left over or too heavy. The code is `crates/oxide_editor/src/changelog.rs`.
+
 ### The project's README
 
 A project whose `README.md` is worth reading first says so in its project file, `[project] show_readme_on_open = true`: when it opens, the editor shows the file in a window, drawn from its Markdown (headings, lists, tables, code, images, links). Projects made from a template start this way. **Don't show this again** writes `false` in the project file, for everyone who works on it; the same setting is under **Project Settings** in the Import Settings panel with no asset selected, and **Help › Project README** opens the window at any time. A project without the line, or without the file, shows nothing.
