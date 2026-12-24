@@ -835,11 +835,12 @@ mod tests {
     #[test]
     fn script_rays_meet_the_solids_of_the_level() {
         use bevy::ecs::system::RunSystemOnce;
-        use oxide_physics::{Collider, ModelCollider, ModelCollision, ModelShape, OxidePhysicsPlugin, PhysicsQuery, RigidBody, Sensor};
+        use oxide_physics::{Collider, Heightfield, HeightfieldCollider, ModelCollider, ModelCollision, ModelShape, OxidePhysicsPlugin, PhysicsQuery, RigidBody, Sensor};
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin, OxidePhysicsPlugin)).insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_millis(20),
         ));
+        app.init_resource::<Assets<Mesh>>();
         app.update();
         // A thin wall across the way, turned by an eighth of a turn.
         let wall = Collider::Cuboid { size: Vec3::new(4.0, 0.2, 2.0) };
@@ -849,6 +850,12 @@ mod tests {
         let model = ModelCollider(std::sync::Arc::new(ModelCollision::new(vec![shape])));
         app.world_mut().spawn((model, Transform::from_xyz(5.0, 10.0, 0.0)));
         app.world_mut().spawn((Sensor, Collider::Cuboid { size: Vec3::splat(2.0) }, Transform::from_xyz(5.0, 20.0, 1.0)));
+        // A hill two metres high in the middle of a terrain, and a thin sheet of triangles.
+        let hill = Heightfield { samples: UVec2::splat(3), heights: vec![0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0], extent: Vec2::splat(8.0) };
+        app.world_mut().spawn((RigidBody::Static, HeightfieldCollider::new(hill), Transform::from_xyz(5.0, 30.0, 0.0)));
+        let sheet = Mesh::from(Plane3d::new(Vec3::X, Vec2::splat(1.0)));
+        let sheet = app.world_mut().resource_mut::<Assets<Mesh>>().add(sheet);
+        app.world_mut().spawn((RigidBody::Static, Collider::TrimeshFromMesh, Mesh3d(sheet), Transform::from_xyz(5.0, 40.0, 1.0)));
         for _ in 0..4 {
             app.update();
         }
@@ -868,6 +875,10 @@ mod tests {
         assert!(blocked(Vec2::new(0.0, 1.3), Vec2::new(7.0, 1.3), vec![]));
         assert!(blocked(Vec2::new(0.0, 10.0), Vec2::new(10.0, 10.0), vec![]), "the model");
         assert!(!blocked(Vec2::new(0.0, 20.0), Vec2::new(10.0, 20.0), vec![]), "the zone");
+        assert!(blocked(Vec2::new(0.0, 30.0), Vec2::new(10.0, 30.0), vec![]), "the hill");
+        assert!(!blocked(Vec2::new(0.0, 33.0), Vec2::new(10.0, 33.0), vec![]), "beside the hill, over the ground");
+        assert!(blocked(Vec2::new(0.0, 40.2), Vec2::new(10.0, 40.2), vec![]), "the triangles");
+        assert!(!blocked(Vec2::new(0.0, 42.0), Vec2::new(10.0, 42.0), vec![]), "past the triangles");
     }
 
     #[test]
