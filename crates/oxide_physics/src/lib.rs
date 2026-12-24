@@ -214,10 +214,44 @@ fn configure_rayon() {
 /// library notices only after the fixed step, and meanwhile
 /// `FixedFirst` puts back the end-of-interpolation position: the teleport
 /// would be lost. Here, before the step, the interpolation is reset for bodies
-/// far from the segment they were travelling. Small moves (for
-/// example only the rotation written by gameplay) do not count.
-fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut TranslationEasingState)>) {
-    for (transform, mut easing) in &mut bodies {
+/// far from the segment they were travelling. Small moves of a dynamic body (for
+/// example only the rotation written by gameplay) do not count: the simulation
+/// moves it. A kinematic body is moved by the game alone, so any place that is not
+/// the one the interpolation showed is where the game wants it, however near.
+fn reset_easing_on_teleport(
+    mut bodies: Query<(
+        &Transform,
+        Option<&RigidBody>,
+        &mut TranslationEasingState,
+        Option<&mut RotationEasingState>,
+        Option<&mut ScaleEasingState>,
+    )>,
+    time: Res<Time<Fixed>>,
+) {
+    // The fixed step has not taken this frame's time yet: it is the fraction
+    // the interpolation used for what is on screen.
+    let shown = time.overstep_fraction();
+    for (transform, body, mut easing, rotation, scale) in &mut bodies {
+        if body == Some(&RigidBody::Kinematic) {
+            if let Some(mut rotation) = rotation
+                && let (Some(start), Some(end)) = (rotation.start, rotation.end)
+                && transform.rotation != start.slerp(end, shown)
+            {
+                (rotation.start, rotation.end) = (None, None);
+            }
+            if let Some(mut scale) = scale
+                && let (Some(start), Some(end)) = (scale.start, scale.end)
+                && transform.scale != start.lerp(end, shown)
+            {
+                (scale.start, scale.end) = (None, None);
+            }
+            if let (Some(start), Some(end)) = (easing.start, easing.end)
+                && transform.translation != start.lerp(end, shown)
+            {
+                (easing.start, easing.end) = (None, None);
+            }
+            continue;
+        }
         let (Some(start), Some(end)) = (easing.start, easing.end) else { continue };
         let segment = end - start;
         let t = if segment.length_squared() > 0.0 {

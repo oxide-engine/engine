@@ -949,3 +949,44 @@ fn rays_follow_the_level_while_time_is_paused() {
     assert!((seen(&mut app, -5.0).unwrap() + 0.5).abs() < 0.01);
     app.world_mut().despawn(other);
 }
+
+/// A kinematic body carried a little at every frame by the game, in `Update`,
+/// moves in physics too, turns and pushes; one moved in `FixedUpdate` still does.
+#[test]
+fn a_kinematic_body_moved_in_update_pushes() {
+    #[derive(Component)]
+    struct Carried;
+    for (frames_per_second, in_fixed) in [(60.0, false), (144.0, false), (31.0, false), (144.0, true)] {
+        let mut app = app();
+        app.finish();
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / frames_per_second)));
+        floor(&mut app);
+        let carry = |mut carried: Query<&mut Transform, With<Carried>>, time: Res<Time>| {
+            for mut transform in &mut carried {
+                transform.translation.x += time.delta_secs();
+                transform.rotate_z(0.1 * time.delta_secs());
+            }
+        };
+        if in_fixed {
+            app.add_systems(FixedUpdate, carry.before(PhysicsSystems));
+        } else {
+            app.add_systems(Update, carry);
+        }
+        let plate = app
+            .world_mut()
+            .spawn((Carried, RigidBody::Kinematic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(0.0, 0.0, 0.55)))
+            .id();
+        let crate_ = app.world_mut().spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(1.5, 0.0, 0.5))).id();
+        steps(&mut app, (2.0 * frames_per_second) as usize);
+        let at = |entity: Entity| *app.world().get::<Transform>(entity).unwrap();
+        let what = format!("{frames_per_second} fps, fixed: {in_fixed}");
+        assert!((at(plate).translation.x - 2.0).abs() < 0.08, "{what}: {}", at(plate).translation);
+        assert!((at(plate).rotation.to_euler(EulerRot::ZYX).0 - 0.2).abs() < 0.02, "{what}");
+        assert!(at(crate_).translation.x > 2.8, "{what}: pushed to {}", at(crate_).translation);
+    }
+}
+
+#[test]
+fn the_system_that_keeps_moved_bodies_starts() {
+    IntoSystem::into_system(reset_easing_on_teleport).initialize(&mut World::new());
+}
