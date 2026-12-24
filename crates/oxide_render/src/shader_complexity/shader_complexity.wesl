@@ -44,7 +44,9 @@ fn cost_color(t: f32) -> vec3<f32> {
 // was drawn.
 @fragment
 fn show(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let costs = textureLoad(source, vec2<i32>(in.position.xy), 0);
+    // The costs are as large as what was drawn: under a temporal upscaling the view is larger.
+    let size = vec2<f32>(textureDimensions(source));
+    let costs = textureLoad(source, vec2<i32>(min(in.uv * size, size - 1.0)), 0);
     let cost = costs.r;
     if cost <= 0.0 {
         return vec4(0.0, 0.0, 0.0, 1.0);
