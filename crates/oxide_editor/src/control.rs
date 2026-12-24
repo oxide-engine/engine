@@ -29,11 +29,19 @@ use std::time::Duration;
 /// Follow-up on the UI thread after a successful background job.
 type After = Box<dyn FnOnce(&Value, &mut App) + Send>;
 
+/// The last part of [`Step::Finish`], on the UI thread.
+type Finish = Box<dyn FnOnce(Value, &mut App) -> Result<Value> + Send>;
+
 pub(crate) enum Step {
     Done(Value),
     Offload {
         work: Box<dyn FnOnce() -> Result<Value> + Send>,
         after: Option<After>,
+    },
+    /// Background work whose result the UI thread turns into the answer.
+    Finish {
+        work: Box<dyn FnOnce() -> Result<Value> + Send>,
+        finish: Finish,
     },
 }
 
@@ -47,6 +55,11 @@ enum Job {
         after: After,
         value: Value,
         done: SyncSender<()>,
+    },
+    Finish {
+        finish: Finish,
+        value: Value,
+        reply: SyncSender<Result<Value>>,
     },
 }
 
@@ -121,6 +134,9 @@ fn pump(receiver: Receiver<Job>, cx: &mut App) {
                         after(&value, cx);
                         let _ = done.send(());
                     }
+                    Job::Finish { finish, value, reply } => {
+                        let _ = reply.send(finish(value, cx));
+                    }
                 });
             }
         }
@@ -187,6 +203,12 @@ fn run(method: &str, params: Value, jobs: &Sender<Job>) -> Result<Value> {
                 let _ = finished.recv_timeout(UI_TIMEOUT);
             }
             Ok(value)
+        }
+        Step::Finish { work, finish } => {
+            let value = work()?;
+            let (reply, answer) = mpsc::sync_channel(1);
+            jobs.send(Job::Finish { finish, value, reply }).map_err(|_| anyhow!("the editor is shutting down"))?;
+            answer.recv_timeout(UI_TIMEOUT).map_err(|_| anyhow!("the editor did not answer in time"))?
         }
     }
 }
@@ -1509,6 +1531,9 @@ pub(crate) fn short_status(cx: &App) -> Value {
             "building": s.is_building(),
             // The level is on screen (shaders compiled, scene restored).
             "level_ready": s.level_shown(),
+            // Why the last build failed, and whether what runs is older than the code.
+            "build_error": s.build_error(),
+            "outdated": s.game_outdated(),
             "brp_port": s.brp_port(),
         },
         "paused": s.paused,
