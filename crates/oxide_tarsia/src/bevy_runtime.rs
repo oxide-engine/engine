@@ -521,6 +521,20 @@ impl TarsiaRuntime {
         }
     }
 
+    /// Every script starts again from its first state, with the values of its
+    /// fields as they are written: a new Play knows nothing of the last one.
+    /// (New code loaded while playing keeps the values instead.)
+    pub fn restart(&mut self) {
+        // The instances of the entities are made again at their next step.
+        self.instances.clear();
+        self.instance_units.clear();
+        self.system_instances =
+            self.units.iter().filter(|(_, unit)| unit.is_system).map(|(name, unit)| (name.clone(), TaskInstance::from_unit(unit))).collect();
+        self.history.clear();
+        self.system_history.clear();
+        self.last_errors.clear();
+    }
+
     /// Restores all instances to `ticks_ago` ticks back (Time-Travel).
     pub fn rewind(&mut self, ticks_ago: usize) -> bool {
         let idx = self.history.len().saturating_sub(1 + ticks_ago);

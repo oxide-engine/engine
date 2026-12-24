@@ -28,15 +28,19 @@ pub mod query;
 mod tests;
 
 use bevy::ecs::entity::EntityHashSet;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
+use bevy_rapier3d::rapier;
 use bevy_transform_interpolation::prelude::TransformInterpolationPlugin;
+use bevy_transform_interpolation::{RotationEasingState, ScaleEasingState, TranslationEasingState};
 use bevy::remote::BrpResult;
 use bevy::tasks::available_parallelism;
 use oxide_axes::DOWN;
 use oxide_protocol::{PhysicsDebugDraw, methods};
 use oxide_remote::{OxideRemotePlugin, internal_error, parse_params};
 use serde_json::Value;
+use std::sync::Arc;
 
 pub use character::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, CharacterSystems};
 pub use components::{
@@ -147,6 +151,18 @@ impl Plugin for OxidePhysicsPlugin {
             .init_resource::<PhysicsWaits>()
             .configure_sets(FixedUpdate, PhysicsSystems.run_if(everything_arrived))
             .add_systems(FixedUpdate, prune_stale_mass_events.before(rp::PhysicsSet::Writeback).in_set(PhysicsSystems))
+            // Rapier propagates the transforms at every fixed step but does not
+            // mark the trees that changed: Bevy skips those that are not marked.
+            // With several steps in a frame, a body with children went back to
+            // where the first step had found it.
+            .add_systems(
+                FixedUpdate,
+                bevy::transform::systems::mark_dirty_trees
+                    .in_set(rp::PhysicsSet::SyncBackend)
+                    .before(rp::RapierTransformPropagateSet),
+            )
+            .init_resource::<SteppedSinceShown>()
+            .add_systems(FixedUpdate, (|mut stepped: ResMut<SteppedSinceShown>| stepped.0 = true).in_set(rp::PhysicsSet::StepSimulation))
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
             .add_plugins((components::plugin, character::plugin, forces::plugin))
@@ -156,11 +172,10 @@ impl Plugin for OxidePhysicsPlugin {
             .add_systems(
                 PostUpdate,
                 (
-                    collision_only,
+                    bevy::transform::systems::mark_dirty_trees,
                     rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::SyncBackend),
-                    rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::StepSimulation),
+                    show_to_queries,
                     prune_stale_mass_events,
-                    full_simulation,
                 )
                     .chain()
                     .run_if(nothing_moves)
@@ -201,7 +216,7 @@ fn configure_rayon() {
 /// would be lost. Here, before the step, the interpolation is reset for bodies
 /// far from the segment they were travelling. Small moves (for
 /// example only the rotation written by gameplay) do not count.
-fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut bevy_transform_interpolation::TranslationEasingState)>) {
+fn reset_easing_on_teleport(mut bodies: Query<(&Transform, &mut TranslationEasingState)>) {
     for (transform, mut easing) in &mut bodies {
         let (Some(start), Some(end)) = (easing.start, easing.end) else { continue };
         let segment = end - start;
@@ -221,14 +236,102 @@ fn nothing_moves(time: Res<Time<Virtual>>, waits: Res<PhysicsWaits>) -> bool {
     time.is_paused() || waits.is_waiting()
 }
 
+/// The simulation has taken a step since [`show_to_queries`] last ran.
+#[derive(Resource, Default)]
+struct SteppedSinceShown(bool);
+
+/// Where the queries last saw a collider, and with which shape.
+struct SeenAt {
+    place: rapier::math::Pose,
+    shape: rapier::geometry::SharedShape,
+}
+
+impl SeenAt {
+    fn same_as(&self, other: &Self) -> bool {
+        self.place == other.place && Arc::ptr_eq(&self.shape.0, &other.shape.0)
+    }
+}
+
 /// While time is paused the fixed step does not run, so new colliders would
-/// never reach Rapier and every ray would miss them: the editor could not
-/// measure a river bed, the shore or anything else in a level opened
-/// between two Plays. Then a collision-only step runs in `PostUpdate`:
-/// colliders and the scene queries follow the level, bodies do not move.
-fn collision_only(mut configs: Query<&mut rp::RapierConfiguration>) {
-    for mut config in &mut configs {
-        config.simulation_mode = rp::SimulationMode::CollisionOnly;
+/// never reach the queries and every ray would miss them: the editor could not
+/// measure a river bed, the shore or anything else in a level opened between two
+/// Plays. Here what was added or moved goes to the tree of the queries, and
+/// nothing else: no step runs, and Rapier finds the changes when time runs again.
+///
+/// (Rapier's collision-only step does not fit. It uses the changes up without
+/// telling the islands: a body asleep that was put somewhere else called itself
+/// awake but was never moved again, and bodies that no longer touched stayed
+/// tied together.)
+fn show_to_queries(
+    mut contexts: Query<(Entity, &mut rp::RapierContextSimulation, &mut rp::RapierContextColliders, &mut rp::RapierRigidBodySet)>,
+    mut seen: Local<HashMap<(Entity, rapier::geometry::ColliderHandle), SeenAt>>,
+    mut stepped: ResMut<SteppedSinceShown>,
+) {
+    // The steps moved the colliders in the tree by themselves.
+    if std::mem::take(&mut stepped.0) {
+        seen.clear();
+    }
+    for (context, mut simulation, mut colliders, mut set) in &mut contexts {
+        // A kinematic body gets to its place in a step: it is put there.
+        let moved: Vec<_> = set
+            .bodies
+            .iter()
+            .filter(|(_, body)| body.is_kinematic() && body.position() != body.next_position())
+            .map(|(handle, body)| (handle, *body.next_position()))
+            .collect();
+        for (handle, pose) in moved {
+            if let Some(body) = set.bodies.get_mut(handle) {
+                body.set_position(pose, true);
+            }
+        }
+        set.propagate_modified_body_positions_to_colliders(&mut colliders);
+        let parameters = simulation.integration_parameters;
+        for (handle, collider) in colliders.colliders.iter() {
+            let now = SeenAt { place: *collider.position(), shape: collider.shared_shape().clone() };
+            if !collider.is_enabled() || seen.get(&(context, handle)).is_some_and(|before| before.same_as(&now)) {
+                continue;
+            }
+            simulation.broad_phase.set_aabb(&parameters, handle, collider.compute_broad_phase_aabb(&parameters, &set.bodies));
+            seen.insert((context, handle), now);
+        }
+        seen.retain(|(of, handle), _| *of != context || colliders.colliders.contains(*handle));
+    }
+}
+
+/// The level was put back as it was before Play: the next one starts from rest.
+///
+/// The bodies inside Rapier outlive a Play. Their speed is not in the level
+/// (a [`Velocity`] component is, and it is given back to them at the first step),
+/// and what they rested on may be edited before the next Play: they start awake
+/// and still. Whatever was drawn between two steps is forgotten too, or the first
+/// step would take it for the place of the body.
+pub fn play_stopped(world: &mut World) {
+    let mut sets = world.query::<&mut rp::RapierRigidBodySet>();
+    for mut set in sets.iter_mut(world) {
+        let handles: Vec<_> = set.bodies.iter().filter(|(_, body)| !body.is_fixed()).map(|(handle, _)| handle).collect();
+        for handle in handles {
+            if let Some(body) = set.bodies.get_mut(handle) {
+                body.set_linvel(Vec3::ZERO, true);
+                body.set_angvel(Vec3::ZERO, true);
+                body.wake_up(true);
+            }
+        }
+    }
+    let mut easings = world.query::<(
+        Option<&mut TranslationEasingState>,
+        Option<&mut RotationEasingState>,
+        Option<&mut ScaleEasingState>,
+    )>();
+    for (translation, rotation, scale) in easings.iter_mut(world) {
+        if let Some(mut easing) = translation {
+            *easing = default();
+        }
+        if let Some(mut easing) = rotation {
+            *easing = default();
+        }
+        if let Some(mut easing) = scale {
+            *easing = default();
+        }
     }
 }
 
@@ -242,13 +345,6 @@ fn prune_stale_mass_events(
     let alive: Vec<rp::MassModifiedEvent> = events.drain().filter(|e| links.contains(e.0)).collect();
     for event in alive {
         events.write(event);
-    }
-}
-
-/// Back to the full simulation for when time runs again.
-fn full_simulation(mut configs: Query<&mut rp::RapierConfiguration>) {
-    for mut config in &mut configs {
-        config.simulation_mode = rp::SimulationMode::Full;
     }
 }
 
