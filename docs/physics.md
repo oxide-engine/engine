@@ -182,7 +182,7 @@ The components are `Reflect`: they show up in the inspector and are saved in sce
 
 | component | what it does |
 |---|---|
-| `RigidBody` | `Dynamic`, `Static` or `Kinematic`. A kinematic body moves with the `Transform`. |
+| `RigidBody` | `Dynamic`, `Static` or `Kinematic`. A kinematic body moves with the `Transform`, written in `FixedUpdate` (interpolated on screen) or in `Update` (shown where it is put). |
 | `Collider` | `Cuboid { size }`, `Sphere { radius }`, `Capsule { radius, height }`, `Cylinder { radius, height }` (Z axis, full measures), `ConvexFromMesh` and `TrimeshFromMesh` (from the entity's `Mesh3d`). The `Transform` scale applies. |
 | `PhysicsMaterial` | `friction`, `restitution`. |
 | `Mass(kg)` | Mass of the collider. Without it, the mass comes from the volume. |
