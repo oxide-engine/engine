@@ -336,7 +336,7 @@ Differences from the specification (to review when needed):
     needs them for shading the hits.
 - **Cull grid built on the CPU** by projecting the objects' spheres, without the
   test against the depth hierarchy (R05-05 SHOULD).
-- **Clipmap object grid** on the CPU, sampling the mesh's
+- **Clipmap object grid** on the CPU, its layers shared among the threads, sampling the mesh's
   SDF at the cell center: an object enters only if its
   surface is within half a cell diagonal plus the band.
 - **Moving objects**: a changed transform recomposes the clipmaps
@@ -366,7 +366,9 @@ The editor compiles the game in debug: Sponza froze for minutes (one thread at
   tens of thousands in the same frame when the library comes from the disk
   cache. With the Vulkan validation layer of debug builds the frame lasted
   minutes. Now consecutive bricks of the same atlas row go in a single
-  copy, and at most 65,536 bricks per frame.
+  copy, and at most 4,096 bricks (2 MB) per frame: a journey that meets new
+  shapes does not hold a frame. The objects are made again once, when the last
+  shape has arrived.
 - **Empty but valid clipmaps**: the composition advanced by one slice even
   when the dispatch did not start (pipeline or bind group not yet ready
   at startup). The clipmaps came out valid but empty, and the indirect light stayed black

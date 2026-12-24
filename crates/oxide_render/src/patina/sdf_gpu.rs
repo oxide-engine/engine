@@ -7,6 +7,10 @@
 //! - cull grid built on the CPU by projecting the spheres of the objects, without the
 //!   test against the depth hierarchy.
 
+use std::collections::VecDeque;
+use std::ops::Range;
+use std::sync::Arc;
+
 use bevy::asset::AssetId;
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Camera3d;
@@ -95,6 +99,16 @@ struct GpuCard {
 /// A mesh on the GPU: an asset (and its bricks) per chunk.
 struct GpuMesh {
     chunks: Vec<(u32, Vec<u32>)>,
+    /// All its bricks are in the atlas: before that no object shows it.
+    whole: bool,
+}
+
+/// A mesh whose bricks are on their way to the atlas: the next one to copy.
+struct LoadingMesh {
+    mesh: AssetId<Mesh>,
+    data: Arc<super::sdf::MeshData>,
+    chunk: usize,
+    brick: usize,
 }
 
 /// Object on the CPU side, for the cull grid and the composition.
@@ -108,7 +122,7 @@ struct CpuObject {
     /// To discard the objects far from the surface in a cell (R05-05).
     local_from_world: Mat4,
     scale_min: f32,
-    sdf: std::sync::Arc<super::sdf::MeshData>,
+    sdf: Arc<super::sdf::MeshData>,
     /// The chunk of the mesh of this object.
     chunk: usize,
 }
@@ -135,9 +149,16 @@ pub struct SdfGpu {
     free_bricks: Vec<u32>,
     next_brick: u32,
     meshes: HashMap<AssetId<Mesh>, GpuMesh>,
+    loading: VecDeque<LoadingMesh>,
+    /// Some meshes are whole that no object shows yet.
+    unlisted: bool,
     assets: Vec<GpuAsset>,
     free_assets: Vec<u32>,
     indirection: Vec<u32>,
+    /// Stretches of `indirection` left by the meshes that went away: offsets, by length.
+    free_stretches: HashMap<u32, Vec<u32>>,
+    /// What changed in `indirection` since it was sent to the graphics card.
+    indirection_changed: Option<Range<usize>>,
     assets_buffer: Buffer,
     indirection_buffer: Buffer,
     objects_buffer: Buffer,
@@ -363,9 +384,13 @@ pub(super) fn init_sdf_gpu(
         free_bricks: Vec::new(),
         next_brick: 0,
         meshes: HashMap::default(),
+        loading: VecDeque::new(),
+        unlisted: false,
         assets: Vec::new(),
         free_assets: Vec::new(),
         indirection: Vec::new(),
+        free_stretches: HashMap::default(),
+        indirection_changed: None,
         assets_buffer: storage_buffer(&device, "patina_sdf_assets", 1024),
         indirection_buffer: storage_buffer(&device, "patina_sdf_indirection", 1024),
         objects_buffer: storage_buffer(&device, "patina_sdf_objects", 1024),
@@ -460,28 +485,24 @@ impl SdfGpu {
         })
     }
 
-    fn add_mesh(&mut self, queue: &RenderQueue, id: AssetId<Mesh>, data: &super::sdf::MeshData) {
+    /// Finds a place for a mesh; its bricks go there with [`Self::load_bricks`].
+    fn add_mesh(&mut self, id: AssetId<Mesh>, data: &Arc<super::sdf::MeshData>) {
         let mut chunks = Vec::with_capacity(data.chunks.len());
         for chunk in &data.chunks {
-            match self.add_chunk(queue, &chunk.sdf) {
+            match self.add_chunk(&chunk.sdf) {
                 Some(entry) => chunks.push(entry),
                 None => {
-                    for (asset, bricks) in chunks {
-                        self.brick_count -= bricks.len() as u32;
-                        self.free_bricks.extend(bricks);
-                        self.free_assets.push(asset);
-                    }
+                    self.remove_chunks(chunks);
                     return;
                 }
             }
         }
-        self.meshes.insert(id, GpuMesh { chunks });
+        self.meshes.insert(id, GpuMesh { chunks, whole: false });
+        self.loading.push_back(LoadingMesh { mesh: id, data: data.clone(), chunk: 0, brick: 0 });
     }
 
-    /// Loads the distance field of a chunk: (asset, brick).
-    fn add_chunk(&mut self, queue: &RenderQueue, sdf: &MeshSdf) -> Option<(u32, Vec<u32>)> {
-        let (atlas, _) = self.atlas.as_ref()?;
-        let atlas = atlas.clone();
+    /// The place of the distance field of a chunk: (asset, bricks).
+    fn add_chunk(&mut self, sdf: &MeshSdf) -> Option<(u32, Vec<u32>)> {
         let count = sdf.brick_count();
         let mut slots = Vec::with_capacity(count);
         for _ in 0..count {
@@ -494,11 +515,26 @@ impl SdfGpu {
                 }
             }
         }
-        upload_bricks(queue, &atlas, &slots, &sdf.brick_data);
-        let offset = self.indirection.len() as u32;
-        self.indirection.extend(sdf.indirection.iter().map(|&local| {
-            if local == u32::MAX { u32::MAX } else { slots[local as usize] }
-        }));
+        // The places others left come in any order: bricks side by side are one copy.
+        slots.sort_unstable();
+        // A mesh that comes back finds the stretch it left: a long journey does not
+        // make the table grow for ever.
+        let length = sdf.indirection.len();
+        let offset = match self.free_stretches.get_mut(&(length as u32)).and_then(Vec::pop) {
+            Some(offset) => offset,
+            None => {
+                self.indirection.resize(self.indirection.len() + length, u32::MAX);
+                (self.indirection.len() - length) as u32
+            }
+        };
+        let stretch = offset as usize..offset as usize + length;
+        for (entry, &local) in self.indirection[stretch.clone()].iter_mut().zip(&sdf.indirection) {
+            *entry = if local == u32::MAX { u32::MAX } else { slots[local as usize] };
+        }
+        self.indirection_changed = Some(match self.indirection_changed.take() {
+            Some(changed) => changed.start.min(stretch.start)..changed.end.max(stretch.end),
+            None => stretch,
+        });
         let gpu = GpuAsset {
             volume_min_voxel: [sdf.volume_min[0], sdf.volume_min[1], sdf.volume_min[2], sdf.voxel_size],
             bricks_offset: [sdf.bricks[0], sdf.bricks[1], sdf.bricks[2], offset],
@@ -518,68 +554,115 @@ impl SdfGpu {
         Some((asset, slots))
     }
 
-    fn remove_mesh(&mut self, id: AssetId<Mesh>) {
-        if let Some(mesh) = self.meshes.remove(&id) {
-            for (asset, bricks) in mesh.chunks {
-                self.brick_count -= bricks.len() as u32;
-                self.free_bricks.extend(bricks);
-                self.free_assets.push(asset);
+    /// Copies bricks into the atlas, as many as a frame can take: whether a mesh is now whole.
+    fn load_bricks(&mut self, queue: &RenderQueue) -> bool {
+        let Some((atlas, _)) = &self.atlas else { return false };
+        let mut left = BRICKS_PER_FRAME;
+        let mut any_whole = false;
+        while left > 0
+            && let Some(next) = self.loading.front_mut()
+        {
+            let Some(mesh) = self.meshes.get_mut(&next.mesh) else {
+                self.loading.pop_front();
+                continue;
+            };
+            let Some((_, slots)) = mesh.chunks.get(next.chunk) else {
+                mesh.whole = true;
+                any_whole = true;
+                self.loading.pop_front();
+                continue;
+            };
+            let run = side_by_side(&slots[next.brick..]).min(left);
+            if run == 0 {
+                (next.chunk, next.brick) = (next.chunk + 1, 0);
+                continue;
             }
-            // The indirection stays (space lost until it is recompacted).
+            upload_bricks(queue, atlas, slots[next.brick], &next.data.chunks[next.chunk].sdf.brick_data, next.brick..next.brick + run);
+            next.brick += run;
+            left = left.saturating_sub(run + BRICKS_PER_COPY);
+        }
+        any_whole
+    }
+
+    fn remove_mesh(&mut self, id: AssetId<Mesh>) {
+        self.loading.retain(|loading| loading.mesh != id);
+        if let Some(mesh) = self.meshes.remove(&id) {
+            self.remove_chunks(mesh.chunks);
+        }
+    }
+
+    fn remove_chunks(&mut self, chunks: Vec<(u32, Vec<u32>)>) {
+        for (asset, bricks) in chunks {
+            self.brick_count -= bricks.len() as u32;
+            self.free_bricks.extend(bricks);
+            self.free_assets.push(asset);
+            let [x, y, z, offset] = self.assets[asset as usize].bricks_offset;
+            self.free_stretches.entry(x * y * z).or_default().push(offset);
+        }
+    }
+
+    /// Sends the part of the indirection that changed.
+    fn send_indirection(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+        let Some(changed) = self.indirection_changed.take() else { return };
+        if (self.indirection.len() * 4) as u64 > self.indirection_buffer.size() {
+            let all = bytemuck::cast_slice(&self.indirection);
+            upload(device, queue, &mut self.indirection_buffer, "patina_sdf_indirection", all);
+            self.scene_bind_group = None;
+        } else {
+            let bytes = bytemuck::cast_slice(&self.indirection[changed.clone()]);
+            queue.write_buffer(&self.indirection_buffer, (changed.start * 4) as u64, bytes);
         }
     }
 }
 
-/// Copies the bricks into the atlas: bricks with consecutive slots in the same row
-/// of the atlas become a single copy. One `write_texture` per brick (512 bytes)
-/// with Sponza meant tens of thousands of copies in a frame; with the validation
-/// layer of debug builds the frame lasted minutes.
-fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slots: &[u32], data: &[u8]) {
+/// Bricks loaded into the atlas per frame (2 MB): the library that arrives all at once
+/// from the disk cache, and the shapes a journey meets, are spread over several frames.
+/// Thirty-two megabytes in one frame held the picture for thirty milliseconds.
+const BRICKS_PER_FRAME: usize = 4_096;
+/// What a copy costs by itself, in bricks: where the atlas is in pieces, fewer fit in a frame.
+const BRICKS_PER_COPY: usize = 32;
+/// While meshes keep arriving, frames between two lists of the objects.
+const FRAMES_PER_LIST: u64 = 16;
+
+/// How many bricks, from the first, have places one after the other in a row of the atlas.
+/// They are a single copy: one `write_texture` per brick (512 bytes) with Sponza meant
+/// tens of thousands of copies in a frame; with the validation layer of debug builds the
+/// frame lasted minutes.
+fn side_by_side(slots: &[u32]) -> usize {
+    let Some(&first) = slots.first() else { return 0 };
+    let row = first / ATLAS_BRICKS[0];
+    slots.iter().zip(first..).take_while(|&(&slot, place)| slot == place && slot / ATLAS_BRICKS[0] == row).count()
+}
+
+/// Copies some bricks of `data` into the atlas, side by side from the place `slot`.
+fn upload_bricks(queue: &RenderQueue, atlas: &Texture, slot: u32, data: &[u8], bricks: Range<usize>) {
     const BRICK_BYTES: usize = (BRICK_SIZE * BRICK_SIZE * BRICK_SIZE) as usize;
     let side = BRICK_SIZE as usize;
-    let mut start = 0;
-    while start < slots.len() {
-        let row = slots[start] / ATLAS_BRICKS[0];
-        let mut end = start + 1;
-        while end < slots.len() && slots[end] == slots[end - 1] + 1 && slots[end] / ATLAS_BRICKS[0] == row {
-            end += 1;
+    let run = bricks.len();
+    // From [brick][z][y][x] to [z][y][brick][x].
+    let mut packed = vec![0u8; run * BRICK_BYTES];
+    for (b, brick) in data[bricks.start * BRICK_BYTES..bricks.end * BRICK_BYTES].chunks_exact(BRICK_BYTES).enumerate() {
+        for (line, texels) in brick.chunks_exact(side).enumerate() {
+            let target = line * side * run + b * side;
+            packed[target..target + side].copy_from_slice(texels);
         }
-        let run = end - start;
-        // From [brick][z][y][x] to [z][y][brick][x].
-        let mut packed = vec![0u8; run * BRICK_BYTES];
-        for b in 0..run {
-            let brick = &data[(start + b) * BRICK_BYTES..(start + b + 1) * BRICK_BYTES];
-            for z in 0..side {
-                for y in 0..side {
-                    let source = (z * side + y) * side;
-                    let target = (z * side + y) * side * run + b * side;
-                    packed[target..target + side].copy_from_slice(&brick[source..source + side]);
-                }
-            }
-        }
-        let slot = slots[start];
-        let origin = Origin3d {
-            x: (slot % ATLAS_BRICKS[0]) * BRICK_SIZE,
-            y: ((slot / ATLAS_BRICKS[0]) % ATLAS_BRICKS[1]) * BRICK_SIZE,
-            z: (slot / (ATLAS_BRICKS[0] * ATLAS_BRICKS[1])) * BRICK_SIZE,
-        };
-        queue.write_texture(
-            TexelCopyTextureInfo { texture: atlas, mip_level: 0, origin, aspect: TextureAspect::All },
-            &packed,
-            TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(run as u32 * BRICK_SIZE),
-                rows_per_image: Some(BRICK_SIZE),
-            },
-            Extent3d { width: run as u32 * BRICK_SIZE, height: BRICK_SIZE, depth_or_array_layers: BRICK_SIZE },
-        );
-        start = end;
     }
+    let origin = Origin3d {
+        x: (slot % ATLAS_BRICKS[0]) * BRICK_SIZE,
+        y: ((slot / ATLAS_BRICKS[0]) % ATLAS_BRICKS[1]) * BRICK_SIZE,
+        z: (slot / (ATLAS_BRICKS[0] * ATLAS_BRICKS[1])) * BRICK_SIZE,
+    };
+    queue.write_texture(
+        TexelCopyTextureInfo { texture: atlas, mip_level: 0, origin, aspect: TextureAspect::All },
+        &packed,
+        TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(run as u32 * BRICK_SIZE),
+            rows_per_image: Some(BRICK_SIZE),
+        },
+        Extent3d { width: run as u32 * BRICK_SIZE, height: BRICK_SIZE, depth_or_array_layers: BRICK_SIZE },
+    );
 }
-
-/// Bricks loaded into the atlas per frame: the library that arrives all at once
-/// from the disk cache is spread over several frames.
-const BRICKS_PER_FRAME: usize = 65_536;
 
 fn prepare_sdf_scene(
     mut gpu: ResMut<SdfGpu>,
@@ -600,14 +683,14 @@ fn prepare_sdf_scene(
 
     if gpu.library_revision != snapshot.library_revision {
         gpu.ensure_atlas(&device);
-        let wanted: HashMap<AssetId<Mesh>, &std::sync::Arc<super::sdf::MeshData>> =
+        let wanted: HashMap<AssetId<Mesh>, &Arc<super::sdf::MeshData>> =
             snapshot.meshes.iter().map(|(id, data)| (*id, data)).collect();
         let stale: Vec<AssetId<Mesh>> = gpu.meshes.keys().filter(|id| !wanted.contains_key(*id)).copied().collect();
+        // Their bricks go to others at once: no object may look at them any longer.
+        scene_changed = !stale.is_empty();
         for id in stale {
             gpu.remove_mesh(id);
         }
-        let mut budget = BRICKS_PER_FRAME;
-        let mut complete = true;
         let mut left_out = (0, 0);
         for (id, data) in &snapshot.meshes {
             if gpu.meshes.contains_key(id) {
@@ -620,26 +703,26 @@ fn prepare_sdf_scene(
                 left_out = (left_out.0 + 1, left_out.1 + count);
                 continue;
             }
-            if count > budget && budget < BRICKS_PER_FRAME {
-                complete = false;
-                continue;
-            }
-            budget = budget.saturating_sub(count);
-            gpu.add_mesh(&queue, *id, data);
+            gpu.add_mesh(*id, data);
         }
         let assets = bytemuck::cast_slice(&gpu.assets).to_vec();
-        upload(&device, &queue, &mut gpu.assets_buffer, "patina_sdf_assets", &assets);
-        let indirection = bytemuck::cast_slice(&gpu.indirection).to_vec();
-        upload(&device, &queue, &mut gpu.indirection_buffer, "patina_sdf_indirection", &indirection);
-        // If the budget was not enough, it resumes in the next frame.
-        if complete {
-            gpu.library_revision = snapshot.library_revision;
-            if left_out.0 > 0 {
-                let (meshes, bricks) = left_out;
-                warn!("patina: distance field atlas full, {meshes} meshes without indirect light ({bricks} bricks)");
-            }
+        if upload(&device, &queue, &mut gpu.assets_buffer, "patina_sdf_assets", &assets) {
+            gpu.scene_bind_group = None;
         }
-        gpu.scene_bind_group = None;
+        gpu.send_indirection(&device, &queue);
+        gpu.library_revision = snapshot.library_revision;
+        if left_out.0 > 0 {
+            let (meshes, bricks) = left_out;
+            warn!("patina: distance field atlas full, {meshes} meshes without indirect light ({bricks} bricks)");
+        }
+    }
+    if !gpu.loading.is_empty() {
+        let _span = info_span!("patina_load_shapes").entered();
+        gpu.unlisted |= gpu.load_bricks(&queue);
+    }
+    // The objects are made again when the last shape is there, not at every step.
+    if gpu.unlisted && (gpu.loading.is_empty() || gpu.frame.is_multiple_of(FRAMES_PER_LIST)) {
+        gpu.unlisted = false;
         scene_changed = true;
     }
 
@@ -647,15 +730,16 @@ fn prepare_sdf_scene(
     let instances_changed = scene_changed || gpu.instances_revision != snapshot.instances_revision;
     if instances_changed || gpu.surface_revision != surface_revision {
         gpu.surface_revision = surface_revision;
+        let _span = info_span!("patina_list_objects").entered();
         let mut cards: Vec<GpuCard> = Vec::new();
         let mut tiles: Vec<u32> = Vec::new();
         let mut bounds: HashMap<Entity, (Vec3, Vec3, Mat4)> = HashMap::default();
-        let datas: HashMap<AssetId<Mesh>, &std::sync::Arc<super::sdf::MeshData>> =
+        let datas: HashMap<AssetId<Mesh>, &Arc<super::sdf::MeshData>> =
             snapshot.meshes.iter().map(|(id, data)| (*id, data)).collect();
         let mut objects = Vec::with_capacity(snapshot.instances.len());
         let mut cpu = Vec::with_capacity(snapshot.instances.len());
         for instance in &snapshot.instances {
-            let Some(mesh) = gpu.meshes.get(&instance.mesh) else { continue };
+            let Some(mesh) = gpu.meshes.get(&instance.mesh).filter(|mesh| mesh.whole) else { continue };
             let Some(data) = datas.get(&instance.mesh).map(|data| (*data).clone()) else { continue };
             let m = instance.world_from_local;
             let (scale, _, _) = m.to_scale_rotation_translation();
@@ -833,13 +917,15 @@ fn prepare_sdf_scene(
     }
     // Object grids: that of the clipmap being composed, and all of them when
     // the object indices have changed.
-    let mut grids_changed = false;
-    for index in 0..GLOBAL_CLIPMAPS {
-        let restart = gpu.composing == Some((index, 0));
-        if gpu.grids_stale || restart || gpu.grid_lists[index].0.is_empty() {
-            let (center, half) = (gpu.clipmaps[index].center, gpu.clipmaps[index].half_extent);
-            gpu.grid_lists[index] = build_grid(&gpu.objects, center, half);
-            grids_changed = true;
+    let stale: Vec<usize> = (0..GLOBAL_CLIPMAPS)
+        .filter(|&index| gpu.grids_stale || gpu.composing == Some((index, 0)) || gpu.grid_lists[index].0.is_empty())
+        .collect();
+    let grids_changed = !stale.is_empty();
+    if grids_changed {
+        let _span = info_span!("patina_object_grids").entered();
+        let places: Vec<(Vec3, f32)> = stale.iter().map(|&i| (gpu.clipmaps[i].center, gpu.clipmaps[i].half_extent)).collect();
+        for (index, grid) in stale.into_iter().zip(build_grids(&gpu.objects, &places)) {
+            gpu.grid_lists[index] = grid;
         }
     }
     gpu.grids_stale = false;
@@ -1179,14 +1265,46 @@ fn prepare_cull_grids(
     }
 }
 
-/// Object grid of a clipmap (16³ cells): per cell (first, count) and
-/// the indices of the objects whose box, enlarged by the band, touches it.
-fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<u32>) {
+/// Layers of cells, from the bottom to the top, that one task fills.
+const GRID_LAYERS_PER_TASK: u32 = 2;
+
+/// Which objects each cell of the clipmaps (`places`: centre and half extent) can see:
+/// (start, count) per cell and the indices one after the other. The layers are shared
+/// among the threads: with three thousand objects one thread took fifteen milliseconds.
+fn build_grids(objects: &[CpuObject], places: &[(Vec3, f32)]) -> Vec<(Vec<u32>, Vec<u32>)> {
+    let layers: Vec<Vec<Vec<u32>>> = ComputeTaskPool::get().scope(|scope| {
+        for &(center, half) in places {
+            for first in (0..COMPOSE_CELLS).step_by(GRID_LAYERS_PER_TASK as usize) {
+                let layers = first..(first + GRID_LAYERS_PER_TASK).min(COMPOSE_CELLS);
+                scope.spawn(async move { grid_layers(objects, center, half, layers) });
+            }
+        }
+    });
+    let tasks = layers.len() / places.len().max(1);
+    layers
+        .chunks(tasks.max(1))
+        .map(|clipmap| {
+            let mut ranges = Vec::with_capacity((COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize * 2);
+            let mut flat = Vec::new();
+            for list in clipmap.iter().flatten() {
+                ranges.extend([flat.len() as u32, list.len() as u32]);
+                flat.extend_from_slice(list);
+            }
+            flat.push(0);
+            (ranges, flat)
+        })
+        .collect()
+}
+
+/// The objects of each cell in some layers of a clipmap.
+fn grid_layers(objects: &[CpuObject], center: Vec3, half: f32, layers: Range<u32>) -> Vec<Vec<u32>> {
     let band = 4.0 * 2.0 * half / GLOBAL_RESOLUTION as f32;
     let cell_size = 2.0 * half / COMPOSE_CELLS as f32;
     let corner = center - Vec3::splat(half);
-    let cells = (COMPOSE_CELLS * COMPOSE_CELLS * COMPOSE_CELLS) as usize;
-    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); cells];
+    // A cell enters only if the surface of the object is close enough
+    // to its centre (R05-05): large meshes cover many empty cells.
+    let cell_reach = 0.5 * cell_size * 3f32.sqrt() + band;
+    let mut lists: Vec<Vec<u32>> = vec![Vec::new(); (COMPOSE_CELLS * COMPOSE_CELLS) as usize * layers.len()];
     for (i, object) in objects.iter().enumerate() {
         let lo = ((object.world_min - Vec3::splat(band) - corner) / cell_size).floor();
         let hi = ((object.world_max + Vec3::splat(band) - corner) / cell_size).floor();
@@ -1195,45 +1313,79 @@ fn build_grid(objects: &[CpuObject], center: Vec3, half: f32) -> (Vec<u32>, Vec<
         }
         let lo = lo.max(Vec3::ZERO).as_uvec3();
         let hi = hi.min(Vec3::splat(COMPOSE_CELLS as f32 - 1.0)).as_uvec3();
-        // A cell enters only if the surface of the object is close enough
-        // to its centre (R05-05): large meshes cover many empty cells.
-        let cell_reach = 0.5 * cell_size * 3f32.sqrt() + band;
-        for z in lo.z..=hi.z {
+        let sdf = &object.sdf.chunks[object.chunk].sdf;
+        for z in lo.z.max(layers.start)..(hi.z + 1).min(layers.end) {
             for y in lo.y..=hi.y {
                 for x in lo.x..=hi.x {
                     let cell_center = corner + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * cell_size;
                     let local = object.local_from_world.transform_point3(cell_center);
-                    let distance = object.sdf.chunks[object.chunk].sdf.sample(local.to_array());
+                    let distance = sdf.sample(local.to_array());
                     // `sample` is the band outside the volume and far from the
                     // surface: the box is needed to avoid discarding by mistake.
-                    let band_local = object.sdf.chunks[object.chunk].sdf.band();
-                    let near = if distance < band_local * 0.999 {
+                    let near = if distance < sdf.band() * 0.999 {
                         distance * object.scale_min <= cell_reach
                     } else {
-                        let box_distance = super::core::bvh::Aabb {
-                            min: object.sdf.chunks[object.chunk].sdf.volume_min,
-                            max: object.sdf.chunks[object.chunk].sdf.volume_max(),
-                        }
-                        .distance_sq(local.to_array())
-                        .sqrt()
-                            * object.scale_min;
+                        let bounds = super::core::bvh::Aabb { min: sdf.volume_min, max: sdf.volume_max() };
                         // Outside the band: the surface is at least the band away (or the box).
-                        box_distance.max(band_local * object.scale_min) <= cell_reach
+                        bounds.distance_sq(local.to_array()).sqrt().max(sdf.band()) * object.scale_min <= cell_reach
                     };
                     if near {
-                        lists[((z * COMPOSE_CELLS + y) * COMPOSE_CELLS + x) as usize].push(i as u32);
+                        lists[(((z - layers.start) * COMPOSE_CELLS + y) * COMPOSE_CELLS + x) as usize].push(i as u32);
                     }
                 }
             }
         }
     }
-    let mut ranges = Vec::with_capacity(cells * 2);
-    let mut flat = Vec::new();
-    for list in &lists {
-        ranges.push(flat.len() as u32);
-        ranges.push(list.len() as u32);
-        flat.extend_from_slice(list);
+    lists
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::patina::core::mesh_sdf::{MeshSdfSettings, bake};
+    use crate::patina::sdf::{ChunkData, MeshData};
+
+    /// A tetrahedron of side `size` at `at`.
+    fn object(at: Vec3, size: f32) -> CpuObject {
+        let points = [[0.0, 0.0, 0.0], [size, 0.0, 0.0], [0.0, size, 0.0], [0.0, 0.0, size]];
+        let sdf = bake(&points, &[0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3], &MeshSdfSettings::default()).unwrap();
+        let (min, max) = (at + Vec3::from(sdf.volume_min), at + Vec3::from(sdf.volume_max()));
+        CpuObject {
+            center: (min + max) * 0.5,
+            radius: (max - min).length() * 0.5,
+            world_min: min,
+            world_max: max,
+            local_from_world: Mat4::from_translation(-at),
+            scale_min: 1.0,
+            sdf: Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards: Vec::new() }] }),
+            chunk: 0,
+        }
     }
-    flat.push(0);
-    (ranges, flat)
+
+    #[test]
+    fn bricks_side_by_side_are_one_copy() {
+        assert_eq!(side_by_side(&[]), 0);
+        assert_eq!(side_by_side(&[5, 6, 7, 9]), 3);
+        assert_eq!(side_by_side(&[9, 8, 7]), 1);
+        // A row of the atlas ends there.
+        let last = ATLAS_BRICKS[0] - 1;
+        assert_eq!(side_by_side(&[last - 1, last, last + 1]), 2);
+    }
+
+    #[test]
+    fn grids_made_by_many_threads_are_those_of_one() {
+        ComputeTaskPool::get_or_init(Default::default);
+        let objects: Vec<CpuObject> = (0..40).map(|i| object(Vec3::new(i as f32 * 2.3 - 40.0, (i * 7 % 13) as f32, i as f32 - 20.0), 1.0 + (i % 4) as f32)).collect();
+        let places = [(Vec3::ZERO, 25.0), (Vec3::new(6.0, 0.0, 3.0), 50.0)];
+        let grids = build_grids(&objects, &places);
+        assert_eq!(grids.len(), places.len());
+        for ((ranges, flat), (center, half)) in grids.iter().zip(places) {
+            let cells = grid_layers(&objects, center, half, 0..COMPOSE_CELLS);
+            assert_eq!(ranges.len(), cells.len() * 2);
+            assert!(cells.iter().any(|cell| !cell.is_empty()));
+            for (range, cell) in ranges.chunks_exact(2).zip(&cells) {
+                assert_eq!(&flat[range[0] as usize..(range[0] + range[1]) as usize], cell.as_slice());
+            }
+        }
+    }
 }

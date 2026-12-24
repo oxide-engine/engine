@@ -43,6 +43,8 @@ const MOST_PIECES: u32 = 4;
 pub(crate) const MEMORY: u32 = 2 * 3 * MOST_PIECES;
 /// How far the camera may go before the cascade follows, as a share of its reach.
 const MARGIN: f32 = 0.05;
+/// The same for a camera that goes very fast: the texels are wider, but the map lasts.
+const MOST_MARGIN: f32 = 0.4;
 /// How much the light may turn meanwhile, in radians.
 const TURN: f32 = 0.01;
 
@@ -71,6 +73,7 @@ struct Held {
     shown: Shot,
     /// The one that will take its place, and the pieces of it already drawn.
     next: Option<(Shot, u32)>,
+    /// How far the camera saw into the cascade in the last frame.
     reach: f32,
     texels: usize,
     work: Option<Work>,
@@ -81,21 +84,34 @@ struct Held {
 #[derive(Clone)]
 struct Shot {
     cascade: Cascade,
-    /// The middle of its ball.
+    /// Its ball.
     centre: Vec3,
+    radius: f32,
     /// Where the camera was: the plants drawn are those of that place.
     eye: Vec3,
     light: Quat,
 }
 
 impl Shot {
-    fn new(centre: Vec3, eye: Vec3, reach: f32, light: Quat, texels: usize) -> Self {
-        Self { cascade: ball_cascade(centre, reach * (1.0 + MARGIN), light, texels), centre, eye, light }
+    /// The camera is at `eye`, sees as far as `reach`, and goes on by `step` in each of the
+    /// `frames` that a whole map takes, while its reach grows by `growth` (a zoom).
+    fn new(eye: Vec3, step: Vec3, reach: f32, growth: f32, frames: u32, light: Quat, texels: usize) -> Self {
+        // It will be shown from when it is whole to when the next one is: it is made for the
+        // middle of that time, if the camera goes on, and holds the camera if it stops.
+        let ahead = step * (1.5 * frames as f32);
+        let reach = reach + (growth.max(0.0) * 2.0 * frames as f32).min(reach * MOST_MARGIN);
+        let mut margin = MARGIN;
+        while ahead.length() > reach * margin * 0.6 && margin < MOST_MARGIN {
+            margin *= 2.0;
+        }
+        let centre = eye + ahead.clamp_length_max(reach * margin * 0.6);
+        let radius = reach * (1.0 + margin);
+        Self { cascade: ball_cascade(centre, radius, light, texels), centre, radius, eye, light }
     }
 
     /// Whether it still holds everything that can be seen from `eye`.
     fn covers(&self, eye: Vec3, light: Quat, reach: f32) -> bool {
-        self.centre.distance(eye) < reach * MARGIN * 0.8 && self.light.angle_between(light) < TURN
+        self.centre.distance(eye) + reach < self.radius * 0.99 && self.light.angle_between(light) < TURN
     }
 }
 
@@ -166,19 +182,18 @@ pub(crate) fn hold_far_cascades(
                 let reach = corners.iter().map(|corner| corner.length()).fold(0.0, f32::max);
                 let key = RetainedViewEntity::new(light.into(), Some(camera.into()), index as u32);
                 let pieces = pieces(config.bounds[index]);
-                let held = far.held.remove(&key).filter(|held| held.reach == reach && held.texels == texels);
+                let held = far.held.remove(&key).filter(|held| held.texels == texels);
+                // The reach changes with the angle of view: a zoom is a camera that moves, not
+                // another cascade. (It was: a flight that began with three seconds of zoom drew
+                // every far cascade whole at every frame of them.)
+                let growth = held.as_ref().map_or(0.0, |held| reach - held.reach);
+                let shot = |step: Vec3| Shot::new(eye, step, reach, growth, pieces * turns, rotation, texels);
                 let mut held = match held {
                     Some(mut held) => {
                         held.work = None;
                         // One in each frame.
                         if frame % turns == rank as u32 % turns {
-                            let (shot, done) = held.next.take().unwrap_or_else(|| {
-                                // It will be shown from when it is whole to when the next one is:
-                                // it is made for the middle of that time, if the camera goes on.
-                                let ahead = step * (1.5 * (pieces * turns) as f32);
-                                let ahead = ahead.clamp_length_max(reach * MARGIN * 0.6);
-                                (Shot::new(eye + ahead, eye, reach, rotation, texels), 0)
-                            });
+                            let (shot, done) = held.next.take().filter(|(_, done)| *done < pieces).unwrap_or_else(|| (shot(step), 0));
                             held.work = Some(Work::new(&shot, done, pieces));
                             if done + 1 == pieces {
                                 held.shown = shot;
@@ -189,16 +204,17 @@ pub(crate) fn hold_far_cascades(
                         held
                     }
                     None => {
-                        let shown = Shot::new(eye, eye, reach, rotation, texels);
+                        let shown = shot(Vec3::ZERO);
                         Held { work: Some(Work::new(&shown, 0, 1)), shown, next: None, reach, texels, seen: frame }
                     }
                 };
                 if !held.shown.covers(eye, rotation, reach) {
                     // A cut, or faster than was thought: everything at once.
-                    held.shown = Shot::new(eye, eye, reach, rotation, texels);
+                    held.shown = shot(Vec3::ZERO);
                     held.next = None;
                     held.work = Some(Work::new(&held.shown, 0, 1));
                 }
+                held.reach = reach;
                 held.seen = frame;
                 cascades[index] = held.shown.cascade.clone();
                 far.held.insert(key, held);
@@ -456,6 +472,46 @@ mod tests {
             let far = world.resource::<FarCascades>();
             assert!(far.held.values().all(|held| held.shown.covers(eye, Quat::IDENTITY, held.reach)), "at frame {frame}");
         }
+    }
+
+    /// How many frames after the first draw a far cascade whole, of the ones drawn in pieces.
+    fn frames_that_draw_everything(frames: u32, camera_at: impl Fn(f32) -> (Vec3, f32)) -> u32 {
+        let (mut world, camera, key) = wood();
+        plants(&mut world);
+        let mut schedule = Schedule::default();
+        schedule.add_systems(hold_far_cascades);
+        let mut whole = 0;
+        for frame in 0..frames {
+            let (eye, fov) = camera_at(frame as f32 / 60.0);
+            let projection = Projection::Perspective(PerspectiveProjection { fov, aspect_ratio: 16.0 / 9.0, ..default() });
+            world.entity_mut(camera).insert((GlobalTransform::from_translation(eye), projection));
+            schedule.run(&mut world);
+            let drawn = [3, 4].map(|index| turn(&world, key(index)).unwrap());
+            whole += (frame > 0 && drawn.into_iter().flatten().any(|(_, of)| of == 1)) as u32;
+            let far = world.resource::<FarCascades>();
+            assert!(far.held.values().all(|held| held.shown.covers(eye, Quat::IDENTITY, held.reach)), "at frame {frame}");
+        }
+        whole
+    }
+
+    #[test]
+    fn a_zoom_does_not_draw_everything_at_every_frame() {
+        // Into the shot of a rail: three seconds of flight with the angle that opens slowly.
+        let glide = |t: f32| (Vec3::X * 60.0 * t, 0.785 + 0.088 * (t / 3.0).min(1.0));
+        assert_eq!(frames_that_draw_everything(240, glide), 0);
+        // Aiming and back, a fifth of a second each: closing costs nothing, opening a few frames.
+        let aim = |t: f32| (Vec3::ZERO, 1.2 - 0.6 * (t * 5.0).min(1.0) + 0.6 * ((t - 1.0) * 5.0).clamp(0.0, 1.0));
+        assert_eq!(frames_that_draw_everything(60, aim), 0);
+        let frames = frames_that_draw_everything(120, aim);
+        assert!(frames <= 4, "{frames} frames");
+    }
+
+    #[test]
+    fn a_very_fast_flight_does_not_draw_everything_at_every_frame() {
+        // Three hundred metres a second, that begin and end at once.
+        let flight = |t: f32| (Vec3::X * 300.0 * (t - 0.5).clamp(0.0, 1.5), 0.8);
+        let frames = frames_that_draw_everything(180, flight);
+        assert!(frames <= 3, "{frames} frames");
     }
 
     #[test]
