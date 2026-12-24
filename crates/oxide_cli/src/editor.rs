@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail};
 use oxide_protocol::editor_control::{CONTROL_VERSION, Discovery, ENV_CONTROL_PORT, discovery_path, methods};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub fn run(args: Vec<String>) -> Result<()> {
@@ -169,6 +169,10 @@ fn launch(
     if let Some(game) = game {
         command.arg("--game").arg(std::path::absolute(&game)?);
     }
+    // Whoever reads our output through a pipe must see it end when we do, not when
+    // the editor closes.
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    oxide_devloop::process::keep_own_streams();
     let child = command.spawn().with_context(|| format!("cannot start {}", editor.display()))?;
     let started = Instant::now();
     loop {
