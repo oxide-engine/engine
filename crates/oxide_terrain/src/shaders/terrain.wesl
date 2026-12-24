@@ -880,8 +880,24 @@ fn layered_surface(
     return out;
 }
 
+// The Shader Complexity view: the cost, which is in the base colour, and how much the
+// ground faces the camera (as `complexity_material.wesl`).
+@if(TERRAIN_COST && !TERRAIN_VIRTUAL && !PREPASS_PIPELINE)
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+@if(TERRAIN_HORIZON)
+    let normal = normalize(in.world_normal);
+@else
+    let normal = terrain_normal(in.uv, in.instance_index);
+    let facing = abs(dot(normal, normalize(view.world_position - in.world_position.xyz)));
+    let cost = pbr_input_from_standard_material(in, is_front).material.base_color.r;
+    var out: FragmentOutput;
+    out.color = vec4<f32>(cost, 0.45 + 0.55 * facing, 0.0, 0.0);
+    return out;
+}
+
 // Forward and G-buffer.
-@if(!TERRAIN_VIRTUAL && (!PREPASS_PIPELINE || DEFERRED_PREPASS))
+@if(!TERRAIN_VIRTUAL && ((PREPASS_PIPELINE && DEFERRED_PREPASS) || (!PREPASS_PIPELINE && !TERRAIN_COST)))
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);

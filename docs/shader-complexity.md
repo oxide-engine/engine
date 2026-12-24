@@ -69,7 +69,8 @@ game's BRP method is `oxide.view.shader_complexity`.
    shader_complexity_cost`: `StandardMaterial`, graphs, `ShaderMaterial`, terrain). While the view is on, a
    `ComplexityMaterial` per cost (shared by equal costs) writes the cost into the red channel of the view: opaque, or additive
    for translucent materials. Opaque surfaces also write into green how much they face the camera, which darkens the colour
-   a little at grazing angles, so shapes of equal cost stay readable.
+   a little at grazing angles, so shapes of equal cost stay readable. The terrain writes the same itself (`TERRAIN_COST` in
+   `terrain.wesl`): the shape of its chunks is made by its own vertex shader.
 2. The swap happens **only in the render world** (`RenderMaterialInstances`, right after Bevy extracts the materials): the level
    keeps its materials, so saving while in the view saves the real ones. Turning the view on or off touches every `Mesh3d`, so
    Bevy extracts and specializes the meshes again.

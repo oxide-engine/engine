@@ -194,6 +194,8 @@ pub struct TerrainShader {
     horizon: bool,
     /// Draws the patches near the camera, with the relief.
     near: bool,
+    /// Draws its cost (the base colour) for the Shader Complexity view.
+    cost: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -201,12 +203,19 @@ pub struct TerrainKey {
     proxy: bool,
     horizon: bool,
     near: bool,
+    cost: bool,
     shader: u32,
 }
 
 impl From<&TerrainShader> for TerrainKey {
     fn from(shader: &TerrainShader) -> Self {
-        Self { proxy: shader.proxy, horizon: shader.horizon, near: shader.near, shader: shader.shader.as_ref().map_or(0, shader_index) }
+        Self {
+            proxy: shader.proxy,
+            horizon: shader.horizon,
+            near: shader.near,
+            cost: shader.cost,
+            shader: shader.shader.as_ref().map_or(0, shader_index),
+        }
     }
 }
 
@@ -227,6 +236,9 @@ impl MaterialExtension for TerrainShader {
             }
             if horizon {
                 fragment.shader_defs.push("TERRAIN_HORIZON".into());
+            }
+            if key.bind_group_data.cost {
+                fragment.shader_defs.push("TERRAIN_COST".into());
             }
         }
         if !proxy && !horizon {
@@ -331,17 +343,15 @@ pub(crate) struct TerrainRenderPlugin;
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
         let uploads = TerrainUploads::default();
-        use oxide_render::shader_complexity::{ShaderComplexityAppExt, standard_material_cost};
-        use oxide_render::shader_cost::ShaderCost;
+        use oxide_render::shader_complexity::ShaderComplexityAppExt;
         app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
-            // An estimate for the Shader Complexity view: the lit base, the
-            // height, slope and two weight textures, then each layer (colour,
-            // normal, roughness and the blend).
+            // The Shader Complexity view does not replace this material, which alone knows
+            // the shape of the ground: the terrain draws its own cost (`update_materials`).
             .shader_complexity_cost::<TerrainMaterial>("terrain", |m| {
-                let (base, coverage) = standard_material_cost(&m.base);
-                let layers = m.extension.uniform.layer_count as f32;
-                (base + ShaderCost::new(30.0, 4.0) + ShaderCost::new(14.0, 3.0) * layers, coverage, Some(bevy::render::render_resource::Face::Back))
+                let (cost, coverage) = terrain_cost(&m.base, m.extension.uniform.layer_count);
+                (cost, coverage, Some(bevy::render::render_resource::Face::Back))
             })
+            .skip_shader_complexity::<TerrainMaterial>()
             .insert_resource(uploads.clone())
             .init_resource::<TerrainGpus>()
             .init_resource::<Views>()
@@ -351,6 +361,14 @@ impl Plugin for TerrainRenderPlugin {
             render_app.insert_resource(uploads).add_systems(Render, write_uploads.in_set(RenderSystems::PrepareResources));
         }
     }
+}
+
+/// An estimate for the Shader Complexity view: the lit base, the height, slope and
+/// two weight textures, then each layer (colour, normal, roughness and the blend).
+fn terrain_cost(base: &StandardMaterial, layers: u32) -> (oxide_render::shader_cost::ShaderCost, oxide_render::shader_cost::Coverage) {
+    use oxide_render::shader_cost::ShaderCost;
+    let (base, coverage) = oxide_render::shader_complexity::standard_material_cost(base);
+    (base + ShaderCost::new(30.0, 4.0) + ShaderCost::new(14.0, 3.0) * layers as f32, coverage)
 }
 
 /// The steps of the terrain frame, in `PostUpdate`.
@@ -627,15 +645,20 @@ fn update_materials(
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut graphs: LayerMaterials,
     ground: Option<Res<GroundTexture>>,
+    view: Option<Res<oxide_render::visualize::ActiveVisualization>>,
+    mut costs: Local<bool>,
 ) {
     let Some(ground) = ground else { return };
     let gpus = &mut *gpus;
+    let cost = view.is_some_and(|view| view.0 == Some(oxide_protocol::visualization::Visualization::ShaderComplexity));
+    let other_view = std::mem::replace(&mut *costs, cost) != cost;
     for (path, gpu) in &mut gpus.terrains {
         let Some(state) = terrains.get(path) else { continue };
         let def = state.def();
         let uses_graphs = def.layers.iter().any(|l| !l.material.trim().is_empty());
         let generation = graphs.generation();
         let changed = state.current.def
+            || other_view
             || ground.is_changed()
             || state.current.heights.is_some_and(|r| r == Rect::full(state.data().size))
             || (uses_graphs && gpu.graphs != generation)
@@ -722,8 +745,14 @@ fn update_materials(
         let textures: Vec<Option<Handle<Image>>> =
             (0..MAX_TEXTURES).map(|i| gpu.textures.get(i).filter(|_| matches!(states[i], LoadState::Loaded)).map(|t| t.1.clone())).collect();
         gpu.shader = Some(code.clone());
-        let shader = shader(state, gpu, &gpus.samplers, textures, &layers, code, slot, (&ground.params, &gpus.patches));
-        let base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
+        let shader = TerrainShader { cost, ..shader(state, gpu, &gpus.samplers, textures, &layers, code, slot, (&ground.params, &gpus.patches)) };
+        let mut base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
+        if cost {
+            let (terrain, _) = terrain_cost(&base, shader.uniform.layer_count);
+            base.base_color = LinearRgba::rgb(terrain.normalized(), 0.0, 0.0).into();
+            // Straight into the colour of the view, not into the G-buffer.
+            base.opaque_render_method = bevy::material::OpaqueRendererMethod::Forward;
+        }
         let proxy = TerrainShader { proxy: true, ..shader.clone() };
         let horizon = TerrainShader { horizon: true, ..shader.clone() };
         let near = TerrainShader { near: true, relief: Some(ground.relief.clone()), ..shader.clone() };
@@ -879,6 +908,7 @@ fn shader(
         proxy: false,
         horizon: false,
         near: false,
+        cost: false,
     }
 }
 
@@ -1180,6 +1210,20 @@ fn update_chunks(
 mod tests {
     use super::*;
     use oxide_protocol::terrain::FoliageType;
+
+    #[test]
+    fn the_systems_have_compatible_access() {
+        IntoSystem::into_system(update_textures).initialize(&mut World::new());
+        IntoSystem::into_system(update_materials).initialize(&mut World::new());
+        IntoSystem::into_system(update_chunks).initialize(&mut World::new());
+    }
+
+    /// The more layers a terrain has, the more it costs in the Shader Complexity view.
+    #[test]
+    fn layers_cost() {
+        let cost = |layers| terrain_cost(&StandardMaterial::default(), layers).0.normalized();
+        assert!(cost(0) > 0.0 && cost(4) > cost(1));
+    }
 
     /// A wood rises where its last trees disappear, and only where there are none left.
     #[test]

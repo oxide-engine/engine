@@ -637,9 +637,11 @@ fn visualize_mode(mode: u32, pixel: vec2<i32>) -> vec3<f32> {
 @fragment
 fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(source));
-    let pixel = vec2<i32>(in.position.xy);
+    // What the camera drew, G-buffer and light, is smaller than the view under a temporal
+    // upscaling: the modes work in its pixels.
+    let drawn = vec2<f32>(textureDimensions(depth_buffer));
     if params.mode != MODE_OVERVIEW {
-        return vec4(visualize_mode(params.mode, pixel), 1.0);
+        return vec4(visualize_mode(params.mode, vec2<i32>(min(in.uv * drawn, drawn - 1.0))), 1.0);
     }
 
     // Overview: tiles that are the whole view scaled down (so they keep its
@@ -669,7 +671,7 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
             }
             return vec4(color * 0.25, 1.0);
         }
-        return vec4(visualize_mode(tile.mode.x, vec2<i32>(clamp(at, vec2(0.0), size - 1.0))), 1.0);
+        return vec4(visualize_mode(tile.mode.x, vec2<i32>(clamp(local_uv * drawn, vec2(0.0), drawn - 1.0))), 1.0);
     }
     return vec4(0.02, 0.02, 0.025, 1.0);
 }
