@@ -394,7 +394,7 @@ pub struct BindDef {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PatchProgram {
     pub name: String,
-    /// Content path of the `.ox` (filled by the runtime).
+    /// Content path of the `.ox` (filled like that of the units).
     #[serde(default)]
     pub script: String,
     pub persistent: bool,

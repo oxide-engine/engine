@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::vm::{Value, WatchKind};
 
 pub const OXBC_MAGIC: &[u8; 4] = b"OXBC";
-pub const OXBC_VERSION: u32 = 3;
+pub const OXBC_VERSION: u32 = 4;
 
 pub type Reg = u16;
 
@@ -109,6 +109,9 @@ pub struct CompiledFn {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledUnit {
     pub name: String,
+    /// Content path of the `.ox` that declares it, filled by
+    /// [`crate::project::TarsiaProject::check_and_compile`]: packaged games have no sources to read it from.
+    pub script: String,
     pub is_system: bool,
     /// A Live `patch`: a system whose signals (fields) are written every
     /// frame by the patch runtime; it can be disabled.
@@ -369,6 +372,7 @@ fn compile_unit(
 
     CompiledUnit {
         name: name.to_string(),
+        script: String::new(),
         is_system,
         is_patch: false,
         fields,
