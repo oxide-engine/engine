@@ -26,10 +26,18 @@ also = [
     "Change Mesh, with a right click: another shape or model, with the same position, name and scripts.",
     "Alt+Enter switches a game to full screen and back.",
     "The Output Log is saved to a file for each session, complete even after a crash.",
+    "Lamps draw their shadows again only when something near them moves: rooms with many lights run faster.",
+    "Displacement gives fewer triangles to what is far away, and the Materia Editor shows how many the preview mesh has.",
+    "Updates download in parts, much faster, and go on from where they stopped.",
     "Oxide Profiler (Tracy) comes with the setup.",
 ]
 fixed = [
     "Tarsia: `Physics.raycast_any` sees models, turned boxes and terrain as they are. What would do nothing in the game, such as a wrong argument, is now an error with its line.",
+    "Large levels keep their indirect light: when memory is short the heaviest meshes get less detail, and the Output Log names them.",
+    "Changing level or compiling never drops unsaved changes when the level is slow to answer: the editor waits, and asks.",
+    "A material that arrives after the level, or is written while it is open, takes its place by itself.",
+    "Tarsia: `spawn { Transform(position: p), Spark(life: 0.4s) }` gives the new entity its components and values.",
+    "The Profiler lists the shadows of the lamps and the captures of indirect light, with averages over every frame.",
     "A kinematic body moved a little at every frame goes where you put it, and pushes.",
     "When the build folder cannot be reached, the editor says so and lets you choose another one.",
     "Links to a heading of the project's README work, and the log files no longer fill the disk.",
