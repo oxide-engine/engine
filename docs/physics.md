@@ -340,6 +340,11 @@ out of the hot-restart snapshot, because they are rebuilt from ours.
 - **Pause**: the editor stops virtual time (`oxide.simulation.set`), so
   `FixedUpdate` and physics do not run. Physics is also stopped at startup in the editor,
   until you press Play.
+  While time is stopped no physics step runs, not even one without movement: the
+  colliders are only shown where the level puts them, so picking and ray casts
+  follow what you edit.
+- **Stop**: velocities go to zero, every body wakes up and the interpolation
+  forgets where it was, so each Play starts from rest.
 - **Debug draw**: draws the collider outlines in the viewport (with Bevy's
   gizmos). BRP method:
 

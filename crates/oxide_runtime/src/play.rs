@@ -55,6 +55,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     let snapshot = snapshot(world);
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
+    restart_scripts(world);
     let selection = world.resource::<EditorState>().selection.clone();
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone());
     world.insert_resource(PlaySnapshot(snapshot, selection, level));
@@ -82,6 +83,9 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
     }
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_stopped(world);
+    #[cfg(feature = "physics")]
+    oxide_physics::play_stopped(world);
+    restart_scripts(world);
     if let Some(mut state) = world.get_resource_mut::<EditorState>() {
         state.playing = false;
         state.play_revision += 1;
@@ -92,6 +96,15 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         restored.kept, restored.removed, restored.recreated
     );
     Ok(SceneRecovered { entities })
+}
+
+/// The state of the scripts is not in the level: it lives beside it, by entity,
+/// and the entities outlive a Play.
+fn restart_scripts(_world: &mut World) {
+    #[cfg(feature = "tarsia")]
+    if let Some(mut scripts) = _world.get_resource_mut::<oxide_tarsia::bevy_runtime::TarsiaRuntime>() {
+        scripts.restart();
+    }
 }
 
 fn start_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -321,6 +334,64 @@ mod tests {
         }
         world.insert_resource(registry);
         world
+    }
+
+    /// A script that counts, on an entity and as a system: every Play counts from the start.
+    #[cfg(feature = "tarsia")]
+    #[test]
+    fn scripts_start_again_at_every_play() {
+        use oxide_tarsia::bevy_runtime::{TarsiaPlugin, TarsiaRuntime, TarsiaScript};
+        use oxide_tarsia::vm::Value;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TarsiaPlugin)).init_resource::<EditorState>();
+        app.finish();
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        let source = r#"
+component Counter {
+    private ticks: int = 0
+
+    initial state Run {
+        loop {
+            ticks += 1
+            wait tick
+        }
+    }
+}
+
+system Referee {
+    rounds: int = 0
+
+    initial state Run {
+        loop {
+            rounds += 1
+            wait tick
+        }
+    }
+}
+"#;
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("scripts/counter.ox", source).expect("it compiles");
+        let entity = app
+            .world_mut()
+            .spawn((Name::new("Counter"), Transform::default(), TarsiaScript { script: "scripts/counter.ox".into(), component: "Counter".into(), ..default() }))
+            .id();
+        let count = |app: &App| {
+            let scripts = app.world().resource::<TarsiaRuntime>();
+            (scripts.instances.get(&entity).map(|i| i.fields["ticks"].clone()), scripts.system_instances.get("Referee").map(|i| i.fields["rounds"].clone()))
+        };
+        for play in 0..3 {
+            start(app.world_mut()).unwrap();
+            for _ in 0..5 {
+                app.world_mut().run_schedule(FixedUpdate);
+            }
+            assert_eq!(count(&app), (Some(Value::Int(5)), Some(Value::Int(5))), "play {play}");
+            // New code while playing keeps the count.
+            app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("scripts/counter.ox", &source.replace("wait tick", "wait tick // again")).expect("it compiles");
+            app.world_mut().run_schedule(FixedUpdate);
+            assert_eq!(count(&app).0, Some(Value::Int(6)), "play {play}: after a reload");
+            stop(app.world_mut()).unwrap();
+            assert_eq!(count(&app), (None, Some(Value::Int(0))), "play {play}: nothing is left after Stop");
+            assert!(app.world().resource::<TarsiaRuntime>().history.is_empty());
+        }
     }
 
     #[test]

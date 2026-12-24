@@ -700,3 +700,252 @@ fn a_model_enters_a_trigger_once() {
     steps(&mut app, 150);
     assert_eq!(app.world().resource::<Seen>().0, [(true, zone, model), (false, zone, model)]);
 }
+
+/// Metres walked in two seconds at 3 m/s, at this many frames a second.
+fn walked_at(frames: f64, child: bool) -> f32 {
+    let mut app = app();
+    app.insert_resource(Time::<Fixed>::from_hz(64.0))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / frames)));
+    floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(-10.0, 0.0, 1.0))).id();
+    if child {
+        app.world_mut().spawn((Transform::from_xyz(0.0, 0.0, 0.5), ChildOf(character)));
+    }
+    steps(&mut app, frames as usize);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 3.0;
+    let start = app.world().get::<Transform>(character).unwrap().translation.x;
+    steps(&mut app, 2 * frames as usize);
+    app.world().get::<Transform>(character).unwrap().translation.x - start
+}
+
+/// Under 64 frames a second a frame holds several fixed steps. A character with
+/// children (a camera, a model) lost all of them but the first: the transforms
+/// of its tree were not propagated again within the same frame.
+#[test]
+fn a_character_with_children_walks_as_fast_at_any_frame_rate() {
+    for frames in [15.0, 30.0, 60.0, 144.0] {
+        for child in [false, true] {
+            let walked = walked_at(frames, child);
+            assert!((walked - 6.0).abs() < 0.3, "{frames} FPS, child {child}: walked {walked} m instead of 6");
+        }
+    }
+}
+
+/// What Stop does to a body: the level puts its components back, time is paused.
+fn stop_and_put_back(app: &mut App, body: Entity, at: Vec3) {
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    let mut entity = app.world_mut().entity_mut(body);
+    entity.insert(Transform::from_translation(at));
+    if entity.contains::<Velocity>() {
+        entity.insert(Velocity::default());
+    }
+    play_stopped(app.world_mut());
+    steps(app, 10);
+}
+
+/// A body that fell asleep in one Play falls again in the next one, the same way.
+#[test]
+fn a_body_that_slept_moves_again_in_the_next_play() {
+    let mut app = app();
+    floor(&mut app);
+    let start = Vec3::new(0.0, 0.0, 3.0);
+    let body = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Velocity::default(), Transform::from_translation(start)))
+        .id();
+    let mut falls = Vec::new();
+    for play in 0..3 {
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        steps(&mut app, 20);
+        falls.push(app.world().get::<Transform>(body).unwrap().translation.z);
+        // Long enough to land and fall asleep.
+        steps(&mut app, 400);
+        let rest = app.world().get::<Transform>(body).unwrap().translation.z;
+        assert!((rest - 0.5).abs() < 0.05, "play {play}: rests at {rest}");
+        stop_and_put_back(&mut app, body, start);
+        assert_eq!(app.world().get::<Transform>(body).unwrap().translation, start, "play {play}: stays where Stop put it");
+    }
+    assert!(falls[0] < 2.9, "it falls: {falls:?}");
+    assert!(falls.iter().all(|z| (z - falls[0]).abs() < 0.02), "every play is the same: {falls:?}");
+}
+
+/// Stop in mid-air: the next Play starts from rest, not from the speed of the last one.
+#[test]
+fn a_body_stopped_in_flight_starts_the_next_play_from_rest() {
+    let mut app = app();
+    let start = Vec3::new(0.0, 0.0, 50.0);
+    for with_velocity in [false, true] {
+        let mut body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_translation(start)));
+        if with_velocity {
+            body.insert(Velocity::default());
+        }
+        let body = body.id();
+        let mut falls = Vec::new();
+        for _ in 0..3 {
+            app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+            steps(&mut app, 60);
+            falls.push(app.world().get::<Transform>(body).unwrap().translation.z);
+            stop_and_put_back(&mut app, body, start);
+        }
+        assert!(falls.iter().all(|z| (z - falls[0]).abs() < 0.1), "Velocity {with_velocity}: {falls:?}");
+        app.world_mut().despawn(body);
+    }
+}
+
+/// The character of a level played twice: it slept at the end of the first Play.
+#[test]
+fn a_character_that_slept_walks_in_the_next_play() {
+    let mut app = app();
+    floor(&mut app);
+    let start = Vec3::new(0.0, 0.0, 2.0);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_translation(start))).id();
+    let mut ends = Vec::new();
+    for play in 0..3 {
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        steps(&mut app, 60);
+        let landed = app.world().get::<Transform>(character).unwrap().translation.z;
+        assert!((landed - 0.91).abs() < 0.03, "play {play}: it falls to the ground, at {landed}");
+        app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 3.0;
+        steps(&mut app, 60);
+        app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = Vec3::ZERO;
+        // Long enough to fall asleep.
+        steps(&mut app, 400);
+        let end = app.world().get::<Transform>(character).unwrap().translation;
+        assert!((end.x - 3.0).abs() < 0.2, "play {play}: walked to {end}");
+        ends.push(end);
+        app.world_mut().entity_mut(character).insert(CharacterState::default());
+        stop_and_put_back(&mut app, character, start);
+    }
+    assert!(ends.iter().all(|end| end.distance(ends[0]) < 0.02), "every play is the same: {ends:?}");
+}
+
+/// The gate a script is opening.
+#[derive(Resource)]
+struct Opening(Entity);
+
+/// A gate: a kinematic body the game moves. What stands in its way feels it.
+#[test]
+fn a_gate_that_slept_still_pushes_in_the_next_play() {
+    let mut app = app();
+    app.add_systems(
+        FixedUpdate,
+        (|opening: Res<Opening>, mut gates: Query<&mut Transform>| gates.get_mut(opening.0).unwrap().translation.x += 1.0 / 30.0)
+            .before(PhysicsSystems)
+            .run_if(resource_exists::<Opening>),
+    );
+    floor(&mut app);
+    let start = Vec3::new(0.0, 0.0, 1.0);
+    let gate = app
+        .world_mut()
+        .spawn((RigidBody::Kinematic, Collider::Cuboid { size: Vec3::new(0.2, 4.0, 1.9) }, Transform::from_translation(start)))
+        .id();
+    let ball_start = Vec3::new(1.0, 0.0, 0.5);
+    let ball = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_translation(ball_start))).id();
+    for play in 0..3 {
+        app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        steps(&mut app, 400);
+        app.world_mut().insert_resource(Opening(gate));
+        steps(&mut app, 60);
+        app.world_mut().remove_resource::<Opening>();
+        let pushed = app.world().get::<Transform>(ball).unwrap().translation.x;
+        assert!(pushed > 2.4, "play {play}: the gate went to 2 m, the ball is at {pushed}");
+        let seen = app
+            .world_mut()
+            .run_system_once(|query: PhysicsQuery| query.raycast(Vec3::new(-5.0, 1.5, 1.0), Dir3::X, 100.0, &QueryFilter::default()).map(|hit| hit.point.x))
+            .unwrap();
+        assert!(seen.is_some_and(|x| (x - 1.9).abs() < 0.1), "play {play}: the gate is seen at {seen:?}");
+        steps(&mut app, 400);
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.world_mut().entity_mut(ball).insert(Transform::from_translation(ball_start));
+        stop_and_put_back(&mut app, gate, start);
+    }
+}
+
+/// How many bodies Rapier says are awake, and how many it really moves.
+fn awake(app: &mut App) -> (usize, usize) {
+    app.world_mut()
+        .run_system_once(|context: rp::ReadRapierContext| {
+            let context = context.single().unwrap();
+            let said = context.rigidbody_set.bodies.iter().filter(|(_, body)| !body.is_fixed() && !body.is_sleeping()).count();
+            (said, context.simulation.islands.num_active_bodies())
+        })
+        .unwrap()
+}
+
+/// Bodies of every kind, asleep at Stop: at Play all that Rapier calls awake is moved.
+#[test]
+fn what_is_awake_after_stop_is_moved() {
+    let mut app = app();
+    floor(&mut app);
+    let mut bodies = Vec::new();
+    for i in 0..4 {
+        let at = Vec3::new(i as f32 * 3.0, 0.0, 0.5);
+        let mut body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_translation(at)));
+        if i % 2 == 0 {
+            body.insert(Velocity::default());
+        }
+        bodies.push((body.id(), at));
+    }
+    steps(&mut app, 600);
+    assert_eq!(awake(&mut app), (0, 0), "all asleep at the end of the first Play");
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    for (body, at) in &bodies {
+        app.world_mut().entity_mut(*body).insert(Transform::from_translation(*at + UP * 3.0));
+    }
+    steps(&mut app, 10);
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    steps(&mut app, 2);
+    assert_eq!(awake(&mut app), (4, 4));
+    steps(&mut app, 60);
+    for (body, at) in &bodies {
+        let z = app.world().get::<Transform>(*body).unwrap().translation.z;
+        assert!(z < at.z + 1.0, "it falls again: {z}");
+    }
+}
+
+#[test]
+fn play_and_stop_systems_initialize() {
+    IntoSystem::into_system(show_to_queries).initialize(&mut World::new());
+}
+
+/// Between two Plays the rays follow what the editor moves, resizes, adds and deletes.
+#[test]
+fn rays_follow_the_level_while_time_is_paused() {
+    let mut app = app();
+    floor(&mut app);
+    let gate = app.world_mut().spawn((RigidBody::Kinematic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(3.0, 0.0, 1.0))).id();
+    steps(&mut app, 300);
+    app.world_mut().resource_mut::<Time<Virtual>>().pause();
+    steps(&mut app, 2);
+    let seen = |app: &mut App, y: f32| {
+        app.world_mut()
+            .run_system_once(move |query: PhysicsQuery| query.raycast(Vec3::new(-5.0, y, 1.0), Dir3::X, 100.0, &QueryFilter::default()).map(|hit| hit.point.x))
+            .unwrap()
+    };
+    assert!((seen(&mut app, 0.0).unwrap() - 2.5).abs() < 0.01);
+    // A Play takes it elsewhere, Stop brings it back to the same place.
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    app.world_mut().get_mut::<Transform>(gate).unwrap().translation = Vec3::new(8.0, 5.0, 1.0);
+    steps(&mut app, 5);
+    assert_eq!(seen(&mut app, 0.0), None);
+    stop_and_put_back(&mut app, gate, Vec3::new(3.0, 0.0, 1.0));
+    assert!((seen(&mut app, 0.0).unwrap() - 2.5).abs() < 0.01, "back after Stop");
+    app.world_mut().get_mut::<Transform>(gate).unwrap().translation = Vec3::new(8.0, 5.0, 1.0);
+    steps(&mut app, 2);
+    assert_eq!(seen(&mut app, 0.0), None, "it is no longer there");
+    assert!((seen(&mut app, 5.0).unwrap() - 7.5).abs() < 0.01, "moved");
+    app.world_mut().entity_mut(gate).insert(Collider::Cuboid { size: Vec3::splat(2.0) });
+    steps(&mut app, 2);
+    assert!((seen(&mut app, 5.0).unwrap() - 7.0).abs() < 0.01, "larger");
+    app.world_mut().despawn(gate);
+    let other = app.world_mut().spawn((RigidBody::Static, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(0.0, -5.0, 1.0))).id();
+    steps(&mut app, 2);
+    assert_eq!(seen(&mut app, 5.0), None, "deleted");
+    assert!((seen(&mut app, -5.0).unwrap() + 0.5).abs() < 0.01, "added");
+    // The same once time runs.
+    app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+    steps(&mut app, 5);
+    assert_eq!(seen(&mut app, 5.0), None);
+    assert!((seen(&mut app, -5.0).unwrap() + 0.5).abs() < 0.01);
+    app.world_mut().despawn(other);
+}
