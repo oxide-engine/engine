@@ -59,11 +59,10 @@ fn sample_shadow_map_sun(place: vec3<f32>, layer: i32, metres: f32, texel: f32, 
             found += 1.0;
         }
     }
-    if found == 0.0 {
-        return 1.0;
-    }
-    // Everything around hides the sun: no edge to soften.
-    if found == f32(SUN_SEARCH) && above / found * slope < reach * 0.5 {
+    // Nothing hides the sun, or everything around does: no wide edge to soften. There may
+    // still be a narrow one: what is close is found only by the sample in the middle, and
+    // without the even filter the shadow of a leaf on the next one ended where a texel ends.
+    if found == 0.0 || (found == f32(SUN_SEARCH) && above / found * slope < reach * 0.5) {
         return sample_shadow_map_castano_thirteen(place.xy, place.z, layer);
     }
 
