@@ -33,7 +33,8 @@ pub mod methods {
     pub const VIEW_FRAME: &str = "oxide.view.frame";
     /// Parameters: [`super::ViewHint`]. A text in the viewport that disappears by itself.
     pub const VIEW_HINT: &str = "oxide.view.hint";
-    /// Parameters: [`super::CreateEntity`]. Replies with [`super::EntityId`].
+    /// Parameters: [`super::CreateEntity`]. Replies with [`super::EntityList`]:
+    /// the new entity, then what came with it (the sun of a sky, the camera of a player).
     pub const ENTITY_CREATE: &str = "oxide.entity.create";
     /// Parameters: [`super::EntityList`]. Replies with [`super::SerializedEntities`]:
     /// the entities and their descendants, to copy or to regenerate after a deletion.
@@ -358,6 +359,10 @@ pub enum EntityKind {
     Camera,
     /// A rail (`Spline`) with a camera that travels on it (`CameraRail`).
     CameraRail,
+    /// A player seen from behind (`ThirdPersonController`), and its camera.
+    ThirdPersonPlayer,
+    /// A player seen through its eyes (`FirstPersonController`), and its camera.
+    FirstPersonPlayer,
     /// Global rendering settings (post-processing, sky, fog).
     RenderSettings,
     /// Volumetric fog box.
@@ -412,7 +417,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 37] = [
+    pub const ALL: [EntityKind; 39] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -426,6 +431,8 @@ impl EntityKind {
         Self::SpotLight,
         Self::Camera,
         Self::CameraRail,
+        Self::ThirdPersonPlayer,
+        Self::FirstPersonPlayer,
         Self::RenderSettings,
         Self::FogVolume,
         Self::ReflectionProbe,
@@ -468,6 +475,8 @@ impl EntityKind {
             Self::SpotLight => "Spot Light",
             Self::Camera => "Camera",
             Self::CameraRail => "Camera Rail",
+            Self::ThirdPersonPlayer => "Third Person Player",
+            Self::FirstPersonPlayer => "First Person Player",
             Self::RenderSettings => "Render Settings",
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
@@ -511,6 +520,8 @@ impl EntityKind {
             Self::SpotLight => "spot_light",
             Self::Camera => "camera",
             Self::CameraRail => "camera_rail",
+            Self::ThirdPersonPlayer => "third_person_player",
+            Self::FirstPersonPlayer => "first_person_player",
             Self::RenderSettings => "render_settings",
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",

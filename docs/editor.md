@@ -130,7 +130,7 @@ Play saves the scene in memory and starts the simulation; the viewport gets a gr
 
 Everything can be undone:
 
-- **Add** (the menu at the top, and right click in the Outliner): empty entity, cube, sphere, plane, cylinder, capsule, directional, point and spot light, camera. They appear in front of the editor camera.
+- **Add** (the menu at the top, and right click in the Outliner): empty entity, cube, sphere, plane, cylinder, capsule, directional, point and spot light, camera. **Third Person Player** and **First Person Player** are ready to play: a character with its controller, and a camera when the level has none that follows the player. They appear in front of the editor camera.
 - **Duplicate** (Ctrl+D), **Delete** (Del), **Copy/Paste** (Ctrl+C/V), with the whole hierarchy.
 - In the Outliner, Ctrl+click and Shift+click select several entities, F2 or double click renames, dragging an entity onto another changes its parent (onto the empty space, it goes back to the root).
 - **Change Mesh** (right click on an object, in the viewport or in the Outliner) gives another mesh to all the selected objects that have one, a shape or a model: a cube, sphere, plane, cylinder or capsule, the model selected in the Content Browser, or the mesh of another selected object (Ctrl+click both, then right click the one to change). They stay the same objects, in one undo step: place, name, parent, children and the other components do not change.

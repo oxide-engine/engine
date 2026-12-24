@@ -15,7 +15,7 @@ use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_axes::{DOWN, FORWARD, LOOK_FORWARD, UP};
 use oxide_protocol::editing::{
-    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityId, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
+    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
     SpawnEntities, SpawnedEntities, methods,
 };
 use oxide_remote::editor::{EditorCamera, EditorState};
@@ -49,13 +49,21 @@ fn entity(bits: u64, world: &World) -> Result<Entity, bevy::remote::BrpError> {
 fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: CreateEntity = parse_params(params)?;
     let parent = request.parent.map(|bits| entity(bits, world)).transpose()?;
-    let id = create(world, request.kind, parent);
-    json(EntityId { entity: id.to_bits() })
+    let created = create_all(world, request.kind, parent);
+    json(EntityList { entities: created.into_iter().map(Entity::to_bits).collect() })
+}
+
+/// [`create_all`], without what comes with the entity.
+pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Entity {
+    create_all(world, kind, parent)[0]
 }
 
 /// Creates an entity of the chosen type in front of the editor camera (or
-/// at the parent's origin).
-pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Entity {
+/// at the parent's origin). The first is the entity; after it, the ones it needs
+/// that are not its children.
+pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Vec<Entity> {
+    #[allow(unused_mut)]
+    let mut with_it: Vec<Entity> = Vec::new();
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
     let world_position = world
         .query_filtered::<&GlobalTransform, With<EditorCamera>>()
@@ -130,6 +138,14 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 });
             }
         }
+        EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer => {
+            #[cfg(feature = "gameplay")]
+            {
+                entity.insert((Name::new("Player"), gray));
+                let player = entity.id();
+                with_it.extend(entity.world_scope(|world| make_player(world, player, kind, parent.is_none())));
+            }
+        }
         // The renderer's entities: their look is given by the components of
         // `oxide_render` (without the `render` feature they stay empty).
         EntityKind::RenderSettings => {
@@ -144,9 +160,7 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
                 entity.insert((oxide_render::sky::Sky::default(), Transform::default()));
                 let has_sun = entity.world_scope(|world| world.query::<&DirectionalLight>().iter(world).next().is_some());
                 if !has_sun {
-                    entity.world_scope(|world| {
-                        world.spawn((Name::new("Sun"), directional_light(), Transform::default()));
-                    });
+                    with_it.push(entity.world_scope(|world| world.spawn((Name::new("Sun"), directional_light(), Transform::default())).id()));
                 }
             }
         }
@@ -282,7 +296,60 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
     if let Some(parent) = parent {
         world.entity_mut(id).insert(ChildOf(parent));
     }
-    id
+    with_it.insert(0, id);
+    with_it
+}
+
+/// Makes the entity a player ready for Play, as in the First Person and Third Person
+/// templates: a capsule to see it, standing where the view looks, its controller, and the
+/// camera that follows it, unless the level has one. The camera is not a child: the
+/// controllers place it in the world.
+#[cfg(feature = "gameplay")]
+fn make_player(world: &mut World, player: Entity, kind: EntityKind, stand: bool) -> Option<Entity> {
+    use oxide_gameplay::prelude::{CameraRail, Cameraman, FirstPersonCamera, FirstPersonController, ThirdPersonController};
+    use oxide_physics::RigidBody;
+    const HEIGHT: f32 = 1.8;
+    let third = kind == EntityKind::ThirdPersonPlayer;
+    let radius = if third { 0.35 } else { 0.4 };
+    if stand && let Some(ground) = crate::instances::surface_in_view(world) {
+        world.entity_mut(player).insert(Transform::from_translation(ground + UP * HEIGHT / 2.0));
+    }
+    let mut entity = world.entity_mut(player);
+    entity.insert((Shape::Capsule { radius, length: HEIGHT - 2.0 * radius }, RigidBody::Kinematic));
+    if third {
+        entity.insert(ThirdPersonController::default());
+    } else {
+        entity.insert(FirstPersonController::default());
+    }
+    let feet = entity.get::<Transform>().map_or(Vec3::ZERO, |transform| transform.translation);
+    let has_camera = if third {
+        world.query_filtered::<(), With<Cameraman>>().iter(world).next().is_some()
+    } else {
+        world.query_filtered::<(), With<FirstPersonCamera>>().iter(world).next().is_some()
+    };
+    if has_camera {
+        return None;
+    }
+    // The camera of the level, if it has one, already has the look of the level
+    // (indirect light, field of view): the player's is a copy.
+    let camera = world
+        .query_filtered::<Entity, (With<Camera3d>, Without<EditorOnly>, Without<EditorCamera>, Without<CameraRail>, Without<Cameraman>, Without<FirstPersonCamera>)>()
+        .iter(world)
+        .next()
+        .and_then(|model| duplicate(world, &[model]).into_iter().find(|(old, _)| *old == model))
+        .map(|(_, copy)| copy)
+        .unwrap_or_else(|| world.spawn((Camera3d::default(), Visibility::default())).id());
+    let mut entity = world.entity_mut(camera);
+    entity.remove::<ChildOf>();
+    entity.insert(Name::new("Player Camera"));
+    if third {
+        let eye = feet + UP * 1.2 - FORWARD * 4.0;
+        entity.insert((Cameraman::default(), Transform::from_translation(eye).looking_at(feet + UP * 0.6, UP)));
+    } else {
+        let eye = feet + UP * FirstPersonController::default().eye_height;
+        entity.insert((FirstPersonCamera::default(), Transform::from_translation(eye).with_rotation(LOOK_FORWARD)));
+    }
+    Some(camera)
 }
 
 /// The body of the shapes, as in Unreal: a shape placed in the level blocks
@@ -664,6 +731,35 @@ mod tests {
         let empty = create(world, EntityKind::Empty, None);
         assert!(world.get::<RigidBody>(empty).is_none());
         assert!(world.get::<Collider>(empty).is_none());
+    }
+
+    #[cfg(feature = "gameplay")]
+    #[test]
+    fn a_player_comes_with_a_camera_that_looks_like_the_level() {
+        use oxide_gameplay::prelude::{Cameraman, FirstPersonCamera, FirstPersonController, ThirdPersonController};
+        use oxide_physics::{CharacterController, Collider, RigidBody};
+        let mut app = app();
+        app.register_type::<Camera3d>().register_type::<Projection>();
+        let world = app.world_mut();
+        let wide = Projection::Perspective(PerspectiveProjection { fov: 1.5, ..default() });
+        let plain = world.spawn((Name::new("Camera"), Camera3d::default(), wide, Transform::default())).id();
+
+        let created = create_all(world, EntityKind::ThirdPersonPlayer, None);
+        let &[player, camera] = created.as_slice() else { panic!("a player and its camera") };
+        assert!(world.get::<ThirdPersonController>(player).is_some() && world.get::<CharacterController>(player).is_some());
+        assert_eq!(world.get::<RigidBody>(player), Some(&RigidBody::Kinematic));
+        // What is seen is what collides.
+        assert_eq!(world.get::<Shape>(player).unwrap().collider(), *world.get::<Collider>(player).unwrap());
+        assert!(world.get::<Cameraman>(camera).is_some());
+        assert!(matches!(world.get::<Projection>(camera), Some(Projection::Perspective(view)) if view.fov == 1.5), "as the camera of the level");
+        assert!(world.get::<Cameraman>(plain).is_none(), "the camera of the level stays as it was");
+        // A second player shares the camera.
+        assert_eq!(create_all(world, EntityKind::ThirdPersonPlayer, None).len(), 1);
+
+        let created = create_all(world, EntityKind::FirstPersonPlayer, None);
+        assert!(world.get::<FirstPersonController>(created[0]).is_some());
+        assert_eq!(world.get::<Shape>(created[0]).unwrap().collider(), *world.get::<Collider>(created[0]).unwrap());
+        assert!(world.get::<FirstPersonCamera>(created[1]).is_some() && world.get::<Cameraman>(created[1]).is_none());
     }
 
     #[cfg(feature = "physics")]

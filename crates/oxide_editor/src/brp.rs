@@ -418,8 +418,13 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        let created: editing::EntityId = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
-        Ok(created.entity)
+        self.create_entities(kind, parent)?.first().copied().context("nothing was created")
+    }
+
+    /// The new entity, then what came with it.
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
+        Ok(created.entities)
     }
 
     pub fn change_mesh(&self, request: &editing::ChangeMesh) -> Result<editing::ChangedMeshes> {

@@ -1741,15 +1741,16 @@ impl Session {
             "Add",
             cx,
             move |client| {
-                let id = client.create_entity(kind, parent)?;
-                let group = client.serialize_entities(&[id])?;
-                Ok((id, group))
+                let created = client.create_entities(kind, parent)?;
+                let group = client.serialize_entities(&created)?;
+                Ok((created, group))
             },
-            move |this, (id, group), cx| {
+            move |this, (created, group), cx| {
+                let Some(&id) = created.first() else { return };
                 this.undo.record(Command::Spawned {
                     label,
                     group: Group { data: group.data, roots: group.roots },
-                    created: vec![id],
+                    created,
                 });
                 this.refresh_entities(cx);
                 this.set_selection(vec![id], cx);

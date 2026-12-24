@@ -38,6 +38,8 @@ const ICONS: &[(&str, &[u8])] = &[
     // The viewport (icons-viewport.ps1): the Player Start actor icon, Game View (G)
     // and the entries of the Show menu.
     ("player-start", include_bytes!("../assets/icons/player-start.svg")),
+    ("player-third-person", include_bytes!("../assets/icons/player-third-person.svg")),
+    ("player-first-person", include_bytes!("../assets/icons/player-first-person.svg")),
     ("game-view", include_bytes!("../assets/icons/game-view.svg")),
     ("show-outline", include_bytes!("../assets/icons/show-outline.svg")),
     ("show-audio-radii", include_bytes!("../assets/icons/show-audio-radii.svg")),
