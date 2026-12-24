@@ -25,9 +25,15 @@ const EXTENSION: &str = "log";
 /// arrive from several logs and a panic from any thread.
 static CURRENT: Mutex<Option<LogFile>> = Mutex::new(None);
 
+/// The largest file of one session: a line written at every frame must not fill the disk.
+const MAX_BYTES: u64 = 100 * 1024 * 1024;
+
 struct LogFile {
     path: PathBuf,
     file: File,
+    written: u64,
+    /// [`MAX_BYTES`], less in the tests.
+    limit: u64,
 }
 
 fn current_file() -> MutexGuard<'static, Option<LogFile>> {
@@ -55,7 +61,25 @@ impl LogFile {
             }
         };
         prune(dir, kept, Some(&path));
-        Ok(Self { path, file })
+        Ok(Self { path, file, written: 0, limit: MAX_BYTES })
+    }
+
+    /// Writes until the limit; the line that would go over it is replaced by one
+    /// that says so, and is the last.
+    fn append(&mut self, text: &str) -> io::Result<()> {
+        if self.written >= self.limit {
+            return Ok(());
+        }
+        self.written += text.len() as u64;
+        if self.written < self.limit {
+            return self.file.write_all(text.as_bytes());
+        }
+        let end = format!(
+            "{} WARN  [Editor] This file reached {} MB: nothing else of this session is written here. The Output Log goes on.\n",
+            crate::win32::local_time_text(),
+            self.limit / (1024 * 1024)
+        );
+        self.file.write_all(end.as_bytes())
     }
 }
 
@@ -68,10 +92,10 @@ pub fn open<'a>(dir: &Path, header: &str, kept: u32, first: impl Iterator<Item =
         return Ok(());
     }
     let mut log = LogFile::start(dir, &format!("{PREFIX}{}", crate::win32::local_time_for_file_name()), kept)?;
-    log.file.write_all(format!("{header}\n").as_bytes())?;
+    log.append(&format!("{header}\n"))?;
     if current.is_none() {
         for entry in first {
-            log.file.write_all(line("Editor", entry).as_bytes())?;
+            log.append(&line("Editor", entry))?;
         }
     }
     *current = Some(log);
@@ -83,7 +107,7 @@ pub fn open<'a>(dir: &Path, header: &str, kept: u32, first: impl Iterator<Item =
 pub fn write(source: &str, entry: &LogEntry) -> io::Result<()> {
     let mut current = current_file();
     let Some(log) = current.as_mut() else { return Ok(()) };
-    let written = log.file.write_all(line(source, entry).as_bytes());
+    let written = log.append(&line(source, entry));
     if written.is_err() {
         *current = None;
     }
@@ -236,6 +260,23 @@ mod tests {
         prune(&dir, 1, Some(&dir.join("Editor-2026-12-06_10-00-00.log")));
         assert_eq!(names(&dir), ["Editor-2026-12-06_10-00-00.log", "Editor-2026-12-05_10-00-00.log"]);
         assert!(dir.join("notes.txt").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_line_at_every_frame_does_not_fill_the_disk() {
+        let dir = scratch("limit");
+        let mut log = LogFile::start(&dir, "Editor-2026-12-01_10-00-00", 3).unwrap();
+        log.limit = 1000;
+        for frame in 0..1000 {
+            log.append(&format!("the same line {frame}\n")).unwrap();
+        }
+        let text = std::fs::read_to_string(&log.path).unwrap();
+        assert!(text.len() < 1200, "{}", text.len());
+        assert!(text.starts_with("the same line 0\nthe same line 1\n"));
+        assert!(text.lines().last().unwrap().contains("nothing else of this session"));
+        assert_eq!(text.matches("nothing else of this session").count(), 1);
+        drop(log);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
