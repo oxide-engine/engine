@@ -237,7 +237,7 @@ There is no separate `foreach` keyword: `for` covers four cases optimized by the
 1. **Collections and inline adapters with `else`:**
    `for x in list { ... } else { ... }` supports chains without allocations (`.enumerate()`, `.cycled()`, `.take(n)`, `.shuffled()`, `.filter(...)`). The `else` branch runs only if the sequence was empty.
 2. **Typed and spatial ECS queries:**
-   `for e in entities with mut A, B without C within r of pos { ... }` refines the type of `e` to `entity<A, B>` (direct access to contiguous columns without `?`), uses the BVH for `within` (avoiding $O(N \times M)$ scans) and parallelizes automatically in `system`s when writes are local to `e`. When the entity ID is not needed, you can destructure by type: `for (mut tf: Transform, spin: Spinner) in entities { ... }`.
+   `for e in entities with mut A, B without C within r of pos { ... }` refines the type of `e` to `entity<A, B>` (direct access to contiguous columns without `?`), uses the BVH for `within` (avoiding $O(N \times M)$ scans) and parallelizes automatically in `system`s when writes are local to `e`. Taking the components apart in the loop, `for (mut tf: Transform, spin: Spinner) in entities { ... }`, is planned: today it is an error (T0232) that shows the form to use.
 3. **Interpolation over time (`over`):**
    ```rust
    for t in over(1.2s, ease: cubic_in_out) {
@@ -277,19 +277,21 @@ Every `.ox` file under `Content/scripts/` is a module (e.g. `Content/scripts/ai/
 
 ### 6. Entity creation (`spawn`)
 
-You can instantiate either an editor Prefab with typed overrides, or a set of components on the fly, with `requires` checked at compile time:
+You can instantiate a component written in Tarsia with its fields, or name the components of the entity one by one:
 
 ```rust
-let rocket = spawn RocketPrefab {
+let rocket = spawn Rocket {
     Transform.position: muzzle_pos,
-    Projectile.owner: self,
+    owner: self,
 }
 
 let spark = spawn {
     Transform(position: hit_pos),
-    Lifetime(0.4s),
+    Spark(life: 0.4s),
 }
 ```
+
+The entity can have Transform (`position`, `rotation`, `scale`) and one component written in Tarsia, the script that it runs; every value names its field. Anything else is an error (T0231): the components of the engine and those written in Rust cannot be put on it yet.
 
 ### 7. The camera (`camera.*`)
 

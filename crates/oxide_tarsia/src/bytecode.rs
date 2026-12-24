@@ -1303,21 +1303,44 @@ impl UnitCompiler {
                 });
                 dst
             }
-            Expr::Spawn { prefab, overrides, .. } => {
+            Expr::Spawn { prefab, overrides, components, .. } => {
                 let prefab_idx = prefab.as_ref().map(|p| self.intern_str(&p.name));
-                let fields_start = self.spawn_fields.len() as u32;
+                let mut fields = Vec::new();
                 for ov in overrides {
                     let path = ov.path.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(".");
                     let k_idx = self.intern_str(&path);
                     let v_reg = self.compile_expr(&ov.value);
-                    self.spawn_fields.push((k_idx, v_reg));
+                    fields.push((k_idx, v_reg));
                 }
+                // `Spark(life: 0.4s)`: the component by its name alone, then its values.
+                for component in components {
+                    let (name, args): (&Expr, &[CallArg]) = match component {
+                        Expr::Call { callee, args, .. } => (callee, args),
+                        name => (name, &[]),
+                    };
+                    let Expr::Ident(name) = name else { continue };
+                    let k_idx = self.intern_str(&name.name);
+                    let there = self.intern_const(Value::Bool(true));
+                    let v_reg = self.alloc_reg();
+                    self.emit(Op::LoadConst { dst: v_reg, idx: there });
+                    fields.push((k_idx, v_reg));
+                    for arg in args {
+                        let Some(field) = &arg.name else { continue };
+                        let k_idx = self.intern_str(&format!("{}.{}", name.name, field.name));
+                        let v_reg = self.compile_expr(&arg.value);
+                        fields.push((k_idx, v_reg));
+                    }
+                }
+                // Together at the end: a value may itself spawn something.
+                let fields_start = self.spawn_fields.len() as u32;
+                let field_count = fields.len() as u16;
+                self.spawn_fields.extend(fields);
                 let dst = self.alloc_reg();
                 self.emit(Op::EmitSpawn {
                     dst,
                     prefab_idx,
                     fields_start,
-                    field_count: overrides.len() as u16,
+                    field_count,
                 });
                 dst
             }
