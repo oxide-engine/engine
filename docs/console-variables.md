@@ -17,33 +17,34 @@ commands (`stat fps`, `screenshot`, `help`).
 
 Rendering scalability (`RenderScalability`, `oxide_render::scalability`).
 They are caps: they lower the cost, they do not change the look chosen in the scene's
-`RenderSettings`, and by default they remove nothing. With the editor viewport's
+`RenderSettings`. The defaults are the quality a game starts with, High
+([the quality levels](#quality-levels-sg)). With the editor viewport's
 quality limits, the lowest always applies.
 
 | Name | Default | What it limits |
 |---|---|---|
 | `r.screen_percentage` | 0 | resolution the game is drawn in, per side, in percent of the window (25–100); 0 is what the antialiasing wants, 67 with TSR and 100 with the others. With TSR or TAA the frames before fill in the rest ([rendering.md](rendering.md)); the editor view has its own, in the quality menu of the viewport |
-| `r.clouds.max_steps` | 256 | steps of the volumetric clouds (8–256) |
+| `r.clouds.max_steps` | 128 | steps of the volumetric clouds (8–256) |
 | `r.clouds.shadows` | 1 | cloud shadows on the ground; 0 does not run the pass |
 | `r.clouds.max_distance` | 0 | maximum cloud distance in meters, 0 for no limit (with few steps it avoids banding at the horizon) |
-| `r.facet.pixel_error` | 1 | pixels the shape of a model may be off when it is simplified from afar (0.25–8): higher is faster, lower is finer |
-| `r.facet.shadow_error` | 2.5 | texels of a shadow map the shape of what casts the shadow may be off (0.25–16): higher is faster, lower is finer |
+| `r.facet.pixel_error` | 1.5 | pixels the shape of a model may be off when it is simplified from afar (0.25–8): higher is faster, lower is finer |
+| `r.facet.shadow_error` | 4 | texels of a shadow map the shape of what casts the shadow may be off (0.25–16): higher is faster, lower is finer |
 | `r.facet.stats` | 0 | writes in the log every two seconds what virtual geometry examines and draws |
-| `r.height_fog.max_steps` | 128 | steps of the height fog (4–128) |
+| `r.height_fog.max_steps` | 64 | steps of the height fog (4–128) |
 | `r.ssr.enabled` | 1 | 0 turns off screen-space reflections on all cameras |
 | `r.contact_shadows.enabled` | 1 | 0 turns off contact shadows |
-| `r.motion_blur.max_samples` | 32 | motion blur samples per side; 0 turns it off |
-| `r.ssao.max_quality` | `Ultra` | highest SSAO quality (`Low`, `Medium`, `High`, `Ultra`) |
+| `r.motion_blur.max_samples` | 16 | motion blur samples per side; 0 turns it off |
+| `r.ssao.max_quality` | `High` | highest SSAO quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.shadows.directional_map_size` | 2048 | side of the directional lights' shadow map, rounded to a power of two |
-| `r.shadows.point_map_size` | 1024 | side of the shadow map of point lights and spot lights, power of two |
+| `r.shadows.point_map_size` | 512 | side of the shadow map of point lights and spot lights, power of two |
 | `r.shadows.soft_sun` | 1 | shadows of the sun as soft as its size makes them ([the shadows of the sun](rendering.md#the-shadows-of-the-sun)); 0: the same narrow edge everywhere |
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
-| `r.streaming.pool_mib` | 3072 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
+| `r.streaming.pool_mib` | 2048 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
 | `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
 | `r.terrain.displacement` | 1 | gives the ground near the camera the relief of its layers ([the relief of the ground](terrain.md#the-relief-of-the-ground)); 0: as smooth as its samples |
 | `r.terrain.displacement_distance` | 64 | metres from the camera where the relief has gone flat |
 | `r.terrain.virtual_texture_size` | 1024 | texels per side of each level of the virtual texture of the ground, rounded to a power of two (1024: a centimetre near the camera, 117 MB) |
-| `r.patina.max_quality` | `Ultra` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
+| `r.patina.max_quality` | `High` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
 | `r.water.screen_reflections` | 1 | 0: the water does not reflect what is on screen |
 | `r.water.traced_reflections` | 1 | 0: no Patina rays for the water's reflections (they run only on cameras with Patina, from Medium) |
@@ -70,6 +71,7 @@ The complete, up-to-date list for the running game: `oxide editor cvar.list`.
 Scalability groups as in Unreal (`oxide_render::scalability_groups`).
 Each group has a level `Low`, `Medium`, `High`, `Ultra` (also `0`–`3`) and
 writes its `r.*` with the "scalability" source (in the panel: Quality).
+A game starts at **High**.
 
 | Group | Variables |
 |---|---|
@@ -83,7 +85,7 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 | `sg.water` | `r.water.*` |
 
 The values of each level (the `TABLE` in the code). Low and Medium come
-from the editor viewport's quality; Ultra is the defaults, so at Ultra nothing
+from the editor viewport's quality; High is the defaults, so at High nothing
 changes (a test checks it, variable by variable).
 
 | Variable | Low | Medium | High | Ultra |
@@ -116,12 +118,14 @@ changes (a test checks it, variable by variable).
 
 How they combine:
 
-- at Ultra a group does not write its values but removes them: the
+- at High a group does not write its values but removes them: the
   default or the project's value applies again;
-- below Ultra the group wins over the project's `[cvars]`, but an `r.*` set
+- at the other levels the group wins over the project's `[cvars]`, but an `r.*` set
   in `Saved/cvars.toml`, with `--set` or in the session wins over the group;
 - `sg.overall` sets the groups with the same source: a group set by
-  hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays.
+  hand (for example `sg.shadows High` while `sg.overall` is `Low`) stays;
+- a player who picks Ultra in the settings of the game (`GameSettings`) also sets
+  `sg.gi` to `Ultra`, or the default would hold global illumination at High.
 
 For example, in the project: `"sg.overall" = "Medium"` in `[cvars]`; for a
 player: `--set sg.volumetrics=Low`.

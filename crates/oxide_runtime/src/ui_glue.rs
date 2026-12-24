@@ -55,10 +55,20 @@ fn apply_quality(
         Or<(With<oxide_render::settings::RenderSettings>, With<oxide_render::patina::Patina>)>,
     >,
     editor: Option<Res<oxide_remote::editor::EditorState>>,
+    mut commands: Commands,
+    mut lifted: Local<bool>,
 ) {
+    let editing = editor.is_some_and(|e| !e.playing);
+    // A game starts at High, which holds global illumination back too: a player
+    // who picks Ultra gets it. A quality set by hand still wins.
+    let ultra = !editing && settings.video.quality == oxide_ui::GraphicsQuality::Ultra;
+    if *lifted != ultra {
+        *lifted = ultra;
+        commands.queue(move |world: &mut World| lift_gi(world, ultra));
+    }
     // In the editor, outside Play, quality is the scene's (Render
     // Settings panel): the player's settings do not touch it.
-    if editor.is_some_and(|e| !e.playing) {
+    if editing {
         return;
     }
     use oxide_render::patina::PatinaQuality;
@@ -83,5 +93,49 @@ fn apply_quality(
         {
             patina.quality = quality;
         }
+    }
+}
+
+#[cfg(feature = "render")]
+fn lift_gi(world: &mut World, ultra: bool) {
+    use oxide_cvar::{CvarSource, reset_cvar, set_cvar};
+    let result = if ultra {
+        set_cvar(world, "sg.gi", "Ultra", CvarSource::Scalability).map(|_| ())
+    } else {
+        reset_cvar(world, "sg.gi", CvarSource::Scalability).map(|_| ())
+    };
+    if let Err(err) = result {
+        warn!("graphics quality: {err}");
+    }
+}
+
+#[cfg(all(test, feature = "render"))]
+mod tests {
+    use super::*;
+    use bevy::ecs::system::IntoSystem;
+    use oxide_cvar::CvarAppExt;
+    use oxide_render::scalability_groups::{ScalabilityGroups, ScalabilityLevel};
+
+    #[test]
+    fn a_player_who_picks_ultra_gets_it() {
+        let mut app = App::new();
+        app.add_plugins(oxide_cvar::CvarPlugin)
+            .init_resource::<GameSettings>()
+            .register_cvars::<ScalabilityGroups>("sg")
+            .add_systems(Update, apply_quality);
+        for (picked, expected) in [
+            (oxide_ui::GraphicsQuality::High, ScalabilityLevel::High),
+            (oxide_ui::GraphicsQuality::Ultra, ScalabilityLevel::Ultra),
+            (oxide_ui::GraphicsQuality::Medium, ScalabilityLevel::High),
+        ] {
+            app.world_mut().resource_mut::<GameSettings>().video.quality = picked;
+            app.update();
+            assert_eq!(app.world().resource::<ScalabilityGroups>().gi, expected, "{picked:?}");
+        }
+    }
+
+    #[test]
+    fn systems_initialize_without_conflicts() {
+        IntoSystem::into_system(apply_quality).initialize(&mut World::new());
     }
 }

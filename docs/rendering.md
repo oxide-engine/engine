@@ -174,7 +174,7 @@ texture there is in a metre of it. The mip a texture needs is brought at once; o
 when the pool is full, after a second and a half without being seen. A texture of a material nobody measures (custom
 shaders, graphs) keeps all its mips.
 
-**The pool** (`r.streaming.pool_mib`, from the quality `sg.textures`: 512 MiB at Low, 3 GiB at Ultra) is the most those
+**The pool** (`r.streaming.pool_mib`, from the quality `sg.textures`: 512 MiB at Low, 2 GiB at High, where a game starts, 3 GiB at Ultra) is the most those
 textures may take together. When what is seen does not fit, the largest textures give up a mip first, so a small card
 gets a softer picture instead of running out of memory.
 

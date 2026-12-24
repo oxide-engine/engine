@@ -3,8 +3,8 @@
 //! `docs/console-variables.md`).
 //!
 //! - The level of each group picks a column of [`TABLE`].
-//! - Ultra is the defaults: the group removes its values instead of writing them,
-//!   so the default or the project's value applies again.
+//! - High is the defaults, what a game starts with: the group removes its values
+//!   instead of writing them, so the default or the project's value applies again.
 //! - `sg.overall` sets all the groups, always with the "scalability" source: a
 //!   group set by hand (user file, command line, session) stays.
 //! - An `r.*` set by hand wins over the group by the priority of the sources.
@@ -12,18 +12,20 @@
 use bevy::prelude::*;
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRegistry, CvarSource, reset_cvar, set_cvar};
 
-/// The level of a group. Ultra is the engine defaults.
+/// The level of a group. High is the engine defaults ([`ScalabilityLevel::START`]).
 #[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[reflect(Default, Clone)]
 pub enum ScalabilityLevel {
     Low,
     Medium,
-    High,
     #[default]
+    High,
     Ultra,
 }
 
 impl ScalabilityLevel {
+    /// What a game starts with. The groups write nothing at this level.
+    pub const START: Self = Self::High;
     pub const ALL: [ScalabilityLevel; 4] = [Self::Low, Self::Medium, Self::High, Self::Ultra];
 
     pub fn name(self) -> &'static str {
@@ -40,7 +42,7 @@ impl ScalabilityLevel {
 #[derive(Resource, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Resource, Default, Clone)]
 pub struct ScalabilityGroups {
-    #[reflect(@CvarHelp("Sets every quality group at once: Low, Medium, High or Ultra (0-3)."))]
+    #[reflect(@CvarHelp("Sets every quality group at once: Low, Medium, High or Ultra (0-3). A game starts at High."))]
     pub overall: ScalabilityLevel,
     #[reflect(@CvarHelp("Geometry quality: how finely the models that use virtual geometry are drawn."))]
     pub geometry: ScalabilityLevel,
@@ -101,7 +103,7 @@ impl Group {
 
 /// The values of each level: Low, Medium, High, Ultra. Low and Medium come
 /// from the quality of the editor view (`editor_quality` in `oxide_runtime`);
-/// Ultra is the defaults (a test checks it).
+/// High is the defaults (a test checks it).
 pub const TABLE: &[(Group, &str, [&str; 4])] = &[
     (Group::Geometry, "r.facet.pixel_error", ["3", "2", "1.5", "1"]),
     (Group::Shadows, "r.shadows.directional_map_size", ["512", "1024", "2048", "2048"]),
@@ -139,8 +141,8 @@ pub(crate) fn build(app: &mut App) {
         .add_systems(PreUpdate, apply_groups);
 }
 
-/// Brings the changed levels into the variables. It starts from Ultra: at start nothing
-/// is written until a group goes down.
+/// Brings the changed levels into the variables. It starts from High: at start nothing
+/// is written until a group goes up or down.
 pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
     let Some(groups) = world.get_resource::<ScalabilityGroups>().cloned() else {
         return;
@@ -151,7 +153,7 @@ pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
     if groups.overall != applied.overall {
         for group in Group::ALL {
             let result = match groups.overall {
-                ScalabilityLevel::Ultra => reset_cvar(world, group.cvar(), CvarSource::Scalability).map(|_| ()),
+                ScalabilityLevel::START => reset_cvar(world, group.cvar(), CvarSource::Scalability).map(|_| ()),
                 level => set_cvar(world, group.cvar(), level.name(), CvarSource::Scalability).map(|_| ()),
             };
             if let Err(err) = result {
@@ -170,7 +172,7 @@ pub fn apply_groups(world: &mut World, mut applied: Local<ScalabilityGroups>) {
     *applied = groups;
 }
 
-/// Writes (or at Ultra removes) the variables of a group.
+/// Writes (or at High removes) the variables of a group.
 fn apply_group(world: &mut World, group: Group, level: ScalabilityLevel) {
     for (_, name, values) in TABLE.iter().filter(|(owner, ..)| *owner == group) {
         // Patina's variables exist only with its plugin.
@@ -178,7 +180,7 @@ fn apply_group(world: &mut World, group: Group, level: ScalabilityLevel) {
             continue;
         }
         let result = match level {
-            ScalabilityLevel::Ultra => reset_cvar(world, name, CvarSource::Scalability).map(|_| ()),
+            ScalabilityLevel::START => reset_cvar(world, name, CvarSource::Scalability).map(|_| ()),
             level => set_cvar(world, name, values[level as usize], CvarSource::Scalability).map(|_| ()),
         };
         if let Err(err) = result {
@@ -214,7 +216,7 @@ mod tests {
     fn groups_are_registered() {
         let app = app();
         for name in ["sg.overall", "sg.geometry", "sg.shadows", "sg.effects", "sg.volumetrics", "sg.gi", "sg.textures"] {
-            assert_eq!(info(&app, name).value.as_deref(), Some("Ultra"), "{name}");
+            assert_eq!(info(&app, name).value.as_deref(), Some("High"), "{name}");
         }
     }
 
@@ -231,32 +233,47 @@ mod tests {
         }
     }
 
-    /// Ultra is the defaults, field by field.
+    /// High is the defaults, field by field.
     #[test]
-    fn ultra_is_the_default() {
+    fn high_is_the_default() {
         let app = app();
         for (_, name, values) in TABLE {
             let info = info(&app, name);
-            let ultra = info.kind.parse(values[ScalabilityLevel::Ultra as usize]).unwrap().to_string();
-            assert_eq!(ultra, info.default, "{name}");
+            let high = info.kind.parse(values[ScalabilityLevel::START as usize]).unwrap().to_string();
+            assert_eq!(high, info.default, "{name}");
         }
     }
 
     #[test]
-    fn ultra_changes_nothing() {
+    fn high_changes_nothing() {
         let mut app = app();
         let scalability = app.world().resource::<RenderScalability>().clone();
         let patina = app.world().resource::<PatinaSettings>().clone();
         set_cvar(app.world_mut(), "sg.overall", "Low", CvarSource::Runtime).unwrap();
         app.update();
         assert_ne!(*app.world().resource::<RenderScalability>(), scalability);
-        set_cvar(app.world_mut(), "sg.overall", "Ultra", CvarSource::Runtime).unwrap();
+        set_cvar(app.world_mut(), "sg.overall", "High", CvarSource::Runtime).unwrap();
         app.update();
         assert_eq!(*app.world().resource::<RenderScalability>(), scalability);
         assert_eq!(app.world().resource::<PatinaSettings>().trace_distance_scale, patina.trace_distance_scale);
         for (_, name, _) in TABLE {
             assert_eq!(info(&app, name).source, CvarSource::Default, "{name}");
         }
+    }
+
+    /// Above the defaults too, and over the project's values, as below them.
+    #[test]
+    fn ultra_goes_above_the_defaults() {
+        let mut app = app();
+        set_cvar(app.world_mut(), "r.clouds.max_steps", "100", CvarSource::Project).unwrap();
+        app.update();
+        assert_eq!(app.world().resource::<RenderScalability>().clouds.max_steps, 100, "the project's value at the start");
+        set_cvar(app.world_mut(), "sg.overall", "Ultra", CvarSource::Runtime).unwrap();
+        app.update();
+        let scalability = app.world().resource::<RenderScalability>();
+        assert_eq!(scalability.clouds.max_steps, 256);
+        assert_eq!(scalability.facet.pixel_error, 1.0);
+        assert_eq!(scalability.patina.max_quality, crate::patina::PatinaQuality::Ultra);
     }
 
     #[test]
@@ -294,18 +311,18 @@ mod tests {
         let mut app = app();
         // An r.* and a group set by hand stay when sg.overall changes.
         set_cvar(app.world_mut(), "r.clouds.max_steps", "200", CvarSource::Runtime).unwrap();
-        set_cvar(app.world_mut(), "sg.shadows", "High", CvarSource::User).unwrap();
+        set_cvar(app.world_mut(), "sg.shadows", "Ultra", CvarSource::User).unwrap();
         set_cvar(app.world_mut(), "sg.overall", "Low", CvarSource::Runtime).unwrap();
         app.update();
         let scalability = app.world().resource::<RenderScalability>();
         assert_eq!(scalability.clouds.max_steps, 200);
         assert!(!scalability.clouds.shadows);
         assert_eq!(scalability.shadows.directional_map_size, 2048);
-        assert_eq!(info(&app, "sg.shadows").value.as_deref(), Some("High"));
-        // The project's value applies again at Ultra.
+        assert_eq!(info(&app, "sg.shadows").value.as_deref(), Some("Ultra"));
+        // The project's value applies again at High.
         set_cvar(app.world_mut(), "r.height_fog.max_steps", "100", CvarSource::Project).unwrap();
         assert_eq!(app.world().resource::<RenderScalability>().height_fog.max_steps, 12);
-        set_cvar(app.world_mut(), "sg.overall", "Ultra", CvarSource::Runtime).unwrap();
+        set_cvar(app.world_mut(), "sg.overall", "High", CvarSource::Runtime).unwrap();
         app.update();
         assert_eq!(app.world().resource::<RenderScalability>().height_fog.max_steps, 100);
     }
