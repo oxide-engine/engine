@@ -1646,7 +1646,7 @@ impl Session {
             return;
         }
         // If the level closes while playing, it returns as it is now.
-        self.copy_scene(cx, Self::start_play);
+        self.copy_scene(cx, |this, _, cx| this.start_play(cx));
     }
 
     fn start_play(&mut self, cx: &mut Context<Self>) {

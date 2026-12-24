@@ -13,6 +13,10 @@ use std::path::Path;
 
 /// After the last change we wait this long before copying the scene.
 const COPY_DELAY: Duration = Duration::from_millis(800);
+/// After a copy that failed, the next one is tried this much later.
+const COPY_AGAIN: Duration = Duration::from_secs(10);
+/// A level that restarts and has not given its copy after this long: the choice is offered.
+const LATE_COPY: Duration = Duration::from_secs(10);
 /// Too many errors in a short time: we stop and show the reason.
 const CRASH_WINDOW: Duration = Duration::from_secs(90);
 const CRASH_LIMIT: usize = 3;
@@ -252,10 +256,57 @@ impl Session {
             return self.launch(executable, cx);
         }
         self.switching = true;
-        self.copy_scene(cx, move |this, cx| {
+        self.relaunch(executable, cx);
+    }
+
+    /// Starts the level again with the scene as it is now. With changes that are not saved
+    /// and no copy of them, the level that has them stays: whoever wants to lose them says so.
+    fn relaunch(&mut self, executable: PathBuf, cx: &mut Context<Self>) {
+        // One that is late: it may be loading, or it may never answer. Whoever cannot wait
+        // is given the choice.
+        if self.has_unsaved_changes() && self.state.is_connected() {
+            let (generation, changes, executable) = (self.generation, self.undo.changes(), executable.clone());
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LATE_COPY).await;
+                this.update(cx, |this, cx| {
+                    if this.generation == generation && this.level.copying && this.level.copied != Some(changes) {
+                        this.offer_restart(tr("The level is taking long to answer"), executable, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+        self.copy_scene(cx, move |this, copied, cx| {
+            if !copied && this.has_unsaved_changes() {
+                this.switching = false;
+                this.log.editor(super::Level::Error, tr("The level was not restarted: its changes are not saved and could not be copied").to_string());
+                this.offer_restart(tr("The level was not restarted"), executable, cx);
+                return cx.notify();
+            }
             this.level.restore = true;
             this.launch(executable, cx);
         });
+    }
+
+    /// The level goes on; "Restart Anyway" loses what is not saved.
+    fn offer_restart(&mut self, title: gpui::SharedString, executable: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        crate::toasts::Toast::warning(title)
+            .text(tr("It has changes that are not saved. Save the level and try again, or restart it without them."))
+            .action(tr("Restart Anyway"), move |cx| {
+                let executable = executable.clone();
+                Session::global(cx).update(cx, |this, cx| {
+                    // The level has restarted since: what it has now was not in the question.
+                    if this.generation != generation {
+                        return this.relaunch(executable, cx);
+                    }
+                    this.level.restore = true;
+                    this.launch(executable, cx);
+                });
+            })
+            .show_log()
+            .show(cx);
     }
 
     pub(super) fn set_executable(&mut self, executable: &Path) {
@@ -282,7 +333,7 @@ impl Session {
                 match self.level.last_change {
                     Some((seen, since)) if seen == now => {
                         if since.elapsed() >= COPY_DELAY {
-                            self.copy_scene(cx, |_, _| {});
+                            self.copy_scene(cx, |_, _, _| {});
                         }
                     }
                     _ => self.level.last_change = Some((now, Instant::now())),
@@ -306,15 +357,16 @@ impl Session {
         }
     }
 
-    /// Copies the scene now, if the copy is not already recent; then `then`
-    /// (even if the copy fails: the previous one is better than nothing).
-    pub(super) fn copy_scene(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+    /// Copies the scene now, if the copy is not already recent; then `then`, told
+    /// `false` if it could not be copied. Without a level to ask (it is closed, or playing: it
+    /// was copied before Play) the copy there is is the last one.
+    pub(super) fn copy_scene(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, bool, &mut Context<Self>) + 'static) {
         let changes = self.undo.changes();
         let Some(client) = self.client.clone().filter(|_| self.state.is_connected() && !self.playing) else {
-            return then(self, cx);
+            return then(self, true, cx);
         };
         if self.level.copied == Some(changes) {
-            return then(self, cx);
+            return then(self, true, cx);
         }
         self.level.copying = true;
         let generation = self.generation;
@@ -340,18 +392,23 @@ impl Session {
                 if this.generation != generation {
                     return;
                 }
+                let copied = result.is_ok();
                 match result {
                     Ok(copy) => {
                         this.level.copy = Some(copy.data.into());
                         this.level.copied = Some(changes);
                     }
+                    // Nothing to lose: the level is the one in the file, which is read again.
+                    Err(_) if !this.has_unsaved_changes() => this.level.copy = None,
                     Err(err) => {
-                        // We retry at the next change, not continuously.
-                        this.level.copied = Some(changes);
                         this.log.editor(super::Level::Warn, trf("The scene could not be copied for recovery: {error}", &[("error", &format!("{err:#}"))]));
                     }
                 }
-                then(this, cx);
+                if !copied {
+                    // Tried again a little later, not at every tick.
+                    this.level.last_change = Some((changes, Instant::now() + COPY_AGAIN));
+                }
+                then(this, copied, cx);
             })
             .ok();
         })
@@ -397,10 +454,7 @@ impl Session {
         let Some(executable) = self.level.executable.clone() else {
             return self.compile(cx);
         };
-        self.copy_scene(cx, move |this, cx| {
-            this.level.restore = true;
-            this.launch(executable, cx);
-        });
+        self.relaunch(executable, cx);
     }
 
     /// Puts the previous scene, selection and camera back into the level that just started.
