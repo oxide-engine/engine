@@ -74,7 +74,8 @@ writes its `r.*` with the "scalability" source (in the panel: Quality).
 | Group | Variables |
 |---|---|
 | `sg.overall` | sets all the groups below |
-| `sg.shadows` | `r.shadows.*`, `r.contact_shadows.enabled` |
+| `sg.geometry` | `r.facet.pixel_error` |
+| `sg.shadows` | `r.shadows.*`, `r.facet.shadow_error`, `r.contact_shadows.enabled` |
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.trace_distance_scale` |
@@ -87,6 +88,7 @@ changes (a test checks it, variable by variable).
 
 | Variable | Low | Medium | High | Ultra |
 |---|---|---|---|---|
+| `r.facet.pixel_error` | 3 | 2 | 1.5 | 1 |
 | `r.shadows.directional_map_size` | 512 | 1024 | 2048 | 2048 |
 | `r.shadows.point_map_size` | 256 | 512 | 512 | 1024 |
 | `r.shadows.soft_sun` | 0 | 1 | 1 | 1 |

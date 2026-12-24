@@ -42,6 +42,8 @@ impl ScalabilityLevel {
 pub struct ScalabilityGroups {
     #[reflect(@CvarHelp("Sets every quality group at once: Low, Medium, High or Ultra (0-3)."))]
     pub overall: ScalabilityLevel,
+    #[reflect(@CvarHelp("Geometry quality: how finely the models that use virtual geometry are drawn."))]
+    pub geometry: ScalabilityLevel,
     #[reflect(@CvarHelp("Shadow quality: shadow map sizes and contact shadows."))]
     pub shadows: ScalabilityLevel,
     #[reflect(@CvarHelp("Effects quality: reflections, motion blur, ambient occlusion and the relief of the ground."))]
@@ -59,6 +61,7 @@ pub struct ScalabilityGroups {
 /// The groups that write variables (`sg.overall` writes the groups).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
+    Geometry,
     Shadows,
     Effects,
     Volumetrics,
@@ -68,11 +71,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 6] =
-        [Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi, Self::Textures, Self::Water];
+    pub const ALL: [Group; 7] =
+        [Self::Geometry, Self::Shadows, Self::Effects, Self::Volumetrics, Self::Gi, Self::Textures, Self::Water];
 
     pub fn cvar(self) -> &'static str {
         match self {
+            Self::Geometry => "sg.geometry",
             Self::Shadows => "sg.shadows",
             Self::Effects => "sg.effects",
             Self::Volumetrics => "sg.volumetrics",
@@ -84,6 +88,7 @@ impl Group {
 
     fn level(self, groups: &ScalabilityGroups) -> ScalabilityLevel {
         match self {
+            Self::Geometry => groups.geometry,
             Self::Shadows => groups.shadows,
             Self::Effects => groups.effects,
             Self::Volumetrics => groups.volumetrics,
@@ -98,6 +103,7 @@ impl Group {
 /// from the quality of the editor view (`editor_quality` in `oxide_runtime`);
 /// Ultra is the defaults (a test checks it).
 pub const TABLE: &[(Group, &str, [&str; 4])] = &[
+    (Group::Geometry, "r.facet.pixel_error", ["3", "2", "1.5", "1"]),
     (Group::Shadows, "r.shadows.directional_map_size", ["512", "1024", "2048", "2048"]),
     (Group::Shadows, "r.shadows.point_map_size", ["256", "512", "512", "1024"]),
     (Group::Shadows, "r.shadows.soft_sun", ["0", "1", "1", "1"]),
@@ -207,7 +213,7 @@ mod tests {
     #[test]
     fn groups_are_registered() {
         let app = app();
-        for name in ["sg.overall", "sg.shadows", "sg.effects", "sg.volumetrics", "sg.gi", "sg.textures"] {
+        for name in ["sg.overall", "sg.geometry", "sg.shadows", "sg.effects", "sg.volumetrics", "sg.gi", "sg.textures"] {
             assert_eq!(info(&app, name).value.as_deref(), Some("Ultra"), "{name}");
         }
     }

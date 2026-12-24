@@ -67,7 +67,7 @@ Materials:
 - Root pages (with the root clusters) are always resident.
 
 **Selection** (`core::cut`, `core::residency`, `cull.wesl`)
-- A cluster is drawn if its projected error is at most one pixel (`r.facet.pixel_error`: more is faster, less is finer) and its parent's exceeds it.
+- A cluster is drawn if its projected error is at most one pixel at Ultra quality, 1.5 at High (`r.facet.pixel_error`: more is faster, less is finer) and its parent's exceeds it.
 - With partial pages, a cluster whose children are not available acts as a streaming leaf.
 - A group is available if the pages of its children are resident and so are the groups of the parents: this keeps the cut single.
 
