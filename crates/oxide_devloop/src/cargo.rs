@@ -132,6 +132,11 @@ fn candidates(path: Option<std::ffi::OsString>, cargo_home: Option<std::ffi::OsS
     in_path.chain(rustup).collect()
 }
 
+/// Windows refuses to follow links (rustup's `cargo.exe` is one) in a process
+/// with the RedirectionGuard restriction, inherited from the program that
+/// started it: setups made with Inno Setup have it, unless they turn it off.
+const ERROR_UNTRUSTED_MOUNT_POINT: i32 = 448;
+
 /// Why cargo could not be started, in words that say what to do: a missing
 /// project folder, a cargo that exists but does not start, or no cargo where
 /// it was looked for (with the places, so the next report says which).
@@ -142,6 +147,16 @@ fn cannot_start_cargo(error: std::io::Error, dir: &Path) -> anyhow::Error {
     let program = cargo_program();
     if program.is_absolute() && program.is_file() {
         return anyhow::Error::new(error).context(format!("could not start {}", program.display()));
+    }
+    if let Some(blocked) = candidates(std::env::var_os("PATH"), std::env::var_os("CARGO_HOME"), std::env::var_os("USERPROFILE"))
+        .into_iter()
+        .find(|candidate| candidate.metadata().is_err_and(|error| error.raw_os_error() == Some(ERROR_UNTRUSTED_MOUNT_POINT)))
+    {
+        return anyhow::anyhow!(
+            "Windows does not let this window use Cargo ({}), because of the program that opened it. \
+             Close OxideEngine and open it again from the Start menu.",
+            blocked.display()
+        );
     }
     let folders = |path: Option<std::ffi::OsString>| path.iter().flat_map(std::env::split_paths).filter(|dir| !dir.as_os_str().is_empty()).count();
     let registry_path = [registry::user("Path"), registry::machine("Path")].into_iter().flatten().reduce(|mut all, more| {
