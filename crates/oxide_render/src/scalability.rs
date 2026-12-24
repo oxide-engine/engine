@@ -135,13 +135,15 @@ impl Default for CloudsScalability {
 pub struct FacetScalability {
     #[reflect(@CvarRange::new(0.25, 8.0), @CvarHelp("Pixels the shape of a model may be off when it is simplified from afar: higher is faster, lower is finer."))]
     pub pixel_error: f32,
+    #[reflect(@CvarRange::new(0.25, 16.0), @CvarHelp("Texels of a shadow map the shape of what casts the shadow may be off: higher is faster, lower is finer."))]
+    pub shadow_error: f32,
     #[reflect(@CvarHelp("Writes in the log every two seconds what virtual geometry examines and draws."))]
     pub stats: bool,
 }
 
 impl Default for FacetScalability {
     fn default() -> Self {
-        Self { pixel_error: 1.0, stats: std::env::args().any(|a| a == "--facet-stats") }
+        Self { pixel_error: 1.0, shadow_error: 2.5, stats: std::env::args().any(|a| a == "--facet-stats") }
     }
 }
 

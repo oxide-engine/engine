@@ -201,9 +201,7 @@ impl Plugin for FacetPlugin {
                     Some("hw") => 2,
                     _ => render::SHADOW_RASTER_BY_CONTENT,
                 },
-                texel_error: arg_value("--facet-shadow-texel-error")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(render::DEFAULT_SHADOW_TEXEL_ERROR),
+                ..default()
             })
             .insert_resource(LogCounters(std::env::args().any(|a| a == "--facet-stats")))
             .insert_resource(render::CpuCut(std::env::args().any(|a| a == "--facet-cpu-cut")))
@@ -225,7 +223,7 @@ impl Plugin for FacetPlugin {
                 (
                     render::extract_assets,
                     render::extract_instances,
-                    render::extract_pixel_error,
+                    render::extract_scalability,
                     super::bulk::extract_bulk,
                     super::bulk::extract_wind,
                     material::extract_materials,

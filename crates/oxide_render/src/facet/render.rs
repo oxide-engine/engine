@@ -2502,7 +2502,7 @@ fn resolve_gbuffer(
     }
 }
 
-/// Pixels of error the cameras allow: `r.facet.pixel_error`.
+/// Pixels of error the cameras allow (`r.facet.pixel_error`).
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct PixelError(pub f32);
 
@@ -2512,9 +2512,16 @@ impl Default for PixelError {
     }
 }
 
-pub(crate) fn extract_pixel_error(scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>, mut error: ResMut<PixelError>, mut log: ResMut<super::plugin::LogCounters>) {
+/// The values of `r.facet.*`.
+pub(crate) fn extract_scalability(
+    scalability: Extract<Option<Res<crate::scalability::RenderScalability>>>,
+    mut error: ResMut<PixelError>,
+    mut shadows: ResMut<ShadowOptions>,
+    mut log: ResMut<super::plugin::LogCounters>,
+) {
     let Some(scalability) = scalability.as_ref() else { return };
     error.0 = scalability.facet.pixel_error.clamp(0.1, 100.0);
+    shadows.texel_error = scalability.facet.shadow_error.clamp(0.1, 100.0);
     log.0 = scalability.facet.stats;
 }
 
@@ -2545,7 +2552,7 @@ fn lod_camera(view: &ExtractedView, pixel_error: f32) -> [f32; 4] {
 // of buffers; the initial arguments are copied again before each light.
 
 /// Shadow options (`--facet-shadow-camera-lod`, `--facet-shadow-raster
-/// auto|sw|hw`, `--facet-shadow-texel-error`).
+/// auto|sw|hw`).
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct ShadowOptions {
     /// LOD of the main camera instead of the light view's (the behaviour before
@@ -2555,20 +2562,17 @@ pub(crate) struct ShadowOptions {
     /// hardware only; [`SHADOW_RASTER_BY_CONTENT`] is the default.
     pub raster: u32,
     /// Largest error allowed in a shadow map, in its texels
-    /// (`--facet-shadow-texel-error`).
+    /// (`r.facet.shadow_error`). Shadows are filtered over a few texels: half a
+    /// texel of error drew trees into the shadow maps at a detail no one can see,
+    /// and in a wood that was the largest cost of the frame.
     pub texel_error: f32,
 }
 
 impl Default for ShadowOptions {
     fn default() -> Self {
-        Self { camera_lod: false, raster: SHADOW_RASTER_BY_CONTENT, texel_error: DEFAULT_SHADOW_TEXEL_ERROR }
+        Self { camera_lod: false, raster: SHADOW_RASTER_BY_CONTENT, texel_error: crate::scalability::FacetScalability::default().shadow_error }
     }
 }
-
-/// Default of [`ShadowOptions::texel_error`]. Shadows are filtered over a few
-/// texels: half a texel of error drew trees into the shadow maps at a detail no
-/// one can see, and in a wood that was the largest cost of the frame.
-pub(crate) const DEFAULT_SHADOW_TEXEL_ERROR: f32 = 2.5;
 
 /// Of [`ShadowOptions::raster`]: the software raster takes the small clusters of the
 /// light views with more than [`MANY_CASTERS`] instances. The hardware draws 128
