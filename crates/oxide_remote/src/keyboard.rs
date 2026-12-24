@@ -105,6 +105,7 @@ pub(crate) fn route(
     state: Option<Res<EditorState>>,
     time: Res<Time<Real>>,
     mut clicks: MessageReader<MouseButtonInput>,
+    tool: Option<Res<crate::editor::ToolInput>>,
     window: Query<&RawHandleWrapper, With<PrimaryWindow>>,
     mut lost: MessageWriter<KeyboardFocusLost>,
     mut keyboard: Local<Keyboard>,
@@ -112,7 +113,12 @@ pub(crate) fn route(
     mut had_focus: Local<bool>,
     _main_thread: NonSendMarker,
 ) {
-    let clicked = clicks.read().filter(|click| click.state.is_pressed()).count() > 0;
+    let clicked = clicks
+        .read_with_id()
+        // A click of a tool leaves the keyboard to who has it.
+        .filter(|(click, id)| click.state.is_pressed() && !tool.as_ref().is_some_and(|tool| tool.wrote_click(*id)))
+        .count()
+        > 0;
     let button_down = host_window::any_button_down();
     let was_down = std::mem::replace(&mut *button_was_down, button_down);
     let Some(hwnd) = window.single().ok().and_then(host_window::hwnd_of) else { return };

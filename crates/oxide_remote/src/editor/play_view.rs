@@ -146,6 +146,7 @@ fn overlay_camera(
 
 fn read_input(
     mut input: ResMut<EditorInput>,
+    tool: Res<super::ToolInput>,
     mut keyboard: MessageReader<KeyboardInput>,
     mut mouse: MessageReader<MouseButtonInput>,
     mut focus_lost: MessageReader<KeyboardFocusLost>,
@@ -154,13 +155,13 @@ fn read_input(
 ) {
     input.keys.clear();
     input.buttons.clear();
-    for event in keyboard.read() {
+    for (event, _) in keyboard.read_with_id().filter(|(_, id)| !tool.wrote_key(*id)) {
         match event.state {
             ButtonState::Pressed => input.keys.press(event.key_code),
             ButtonState::Released => input.keys.release(event.key_code),
         }
     }
-    for event in mouse.read() {
+    for (event, _) in mouse.read_with_id().filter(|(_, id)| !tool.wrote_click(*id)) {
         match event.state {
             ButtonState::Pressed => input.buttons.press(event.button),
             ButtonState::Released => input.buttons.release(event.button),

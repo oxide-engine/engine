@@ -16,6 +16,11 @@ pub mod methods {
     /// Parameters: [`super::PlayView`]. In Play: detaches from the game camera
     /// or frees the mouse. Replies with the new state.
     pub const PLAY_VIEW: &str = "oxide.play.view";
+    /// Parameters: [`super::PlayInput`]. In Play: keys, mouse and gamepad for the game,
+    /// as if a player used them. Replies at once with [`super::PlayInputState`].
+    pub const PLAY_INPUT: &str = "oxide.play.input";
+    /// Parameters: [`super::PlayInputState`] with the `id` to ask about.
+    pub const PLAY_INPUT_STATE: &str = "oxide.play.input_state";
     /// No parameters. Replies with [`super::SceneCopy`]: the scene as it is,
     /// to put it back in a new process.
     pub const SCENE_COPY: &str = "oxide.scene.copy";
@@ -129,6 +134,79 @@ pub struct PlayView {
     pub ejected: Option<bool>,
     /// Free mouse: the camera stays the game's.
     pub mouse_released: Option<bool>,
+}
+
+/// Input for the running game, one step after the other. It comes after what
+/// is still being played.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlayInput {
+    pub steps: Vec<InputStep>,
+    /// First drops what is still being played and lets go of everything held.
+    #[serde(default)]
+    pub release: bool,
+}
+
+/// What happens to a key or a button.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Press {
+    /// Down, and up after the `seconds` of the step.
+    #[default]
+    Tap,
+    /// Down, and it stays down until an `up`, Stop or a release.
+    Down,
+    Up,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InputStep {
+    /// A key by the name of its place on the keyboard (`KeyW`, `Space`, `ArrowUp`).
+    Key {
+        key: String,
+        #[serde(default)]
+        press: Press,
+        seconds: Option<f32>,
+    },
+    /// In this order: the pointer goes to `at`, the button goes down, the
+    /// mouse moves by `by` over the `seconds`, the button comes up, the wheel turns.
+    Mouse {
+        /// Pixels of a picture of the window that holds the viewport.
+        at: Option<[f32; 2]>,
+        /// Movement in pixels, for the games that hold the mouse.
+        by: Option<[f32; 2]>,
+        button: Option<String>,
+        #[serde(default)]
+        press: Press,
+        /// Lines of the wheel, right and up.
+        scroll: Option<[f32; 2]>,
+        seconds: Option<f32>,
+    },
+    /// Characters for the text field in use.
+    Text { text: String },
+    /// A button (`South`) or an axis (`LeftStickX`, -1..1) of a gamepad of its own.
+    Gamepad {
+        button: Option<String>,
+        axis: Option<String>,
+        value: Option<f32>,
+        #[serde(default)]
+        press: Press,
+        seconds: Option<f32>,
+    },
+    Wait { seconds: f32 },
+}
+
+/// How a [`PlayInput`] is going.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlayInputState {
+    pub id: u64,
+    pub done: bool,
+    /// Why it ended before its time.
+    pub interrupted: Option<String>,
+    /// Keys and buttons still held.
+    pub held: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

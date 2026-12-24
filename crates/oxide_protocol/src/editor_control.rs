@@ -146,6 +146,25 @@ pub mod methods {
     pub const PLAY_EJECT: &str = "play.eject";
     /// No parameters: goes back to the game camera and the player's input.
     pub const PLAY_POSSESS: &str = "play.possess";
+    /// `{ "key": "KeyW" | "Space" | "ArrowUp" | ..., "press"?: "tap" | "down" | "up", "seconds"?: n }`:
+    /// a key for the running game. `tap` holds it for the seconds given. As the
+    /// other input methods it answers when it is over, with what is still held,
+    /// and never takes the user's keyboard or pointer.
+    pub const PLAY_KEY: &str = "play.key";
+    /// `{ "at"?: [x, y], "by"?: [x, y], "button"?: "Left" | "Right" | "Middle", "press"?,
+    /// "scroll"?: [x, y], "seconds"?: n }`: `at` in the pixels of `editor.screenshot`
+    /// of the window with the viewport, `by` is movement for the games that hold the mouse.
+    pub const PLAY_MOUSE: &str = "play.mouse";
+    /// `{ "text" }`: characters for the text field in use in the game.
+    pub const PLAY_TEXT: &str = "play.text";
+    /// `{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?, "seconds"? }`:
+    /// a gamepad of its own, that the game sees as a real one.
+    pub const PLAY_GAMEPAD: &str = "play.gamepad";
+    /// `{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ... }] }`: the
+    /// methods above one after the other, with the times kept by the game.
+    pub const PLAY_SEQUENCE: &str = "play.sequence";
+    /// No parameters: lets go of everything held and drops what is being played.
+    pub const PLAY_RELEASE: &str = "play.release";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "physics_cube" | "physics_sphere" | "directional_light" | "point_light"
     ///   | "spot_light" | "camera" | ... (every `EntityKind::key`), "parent"?: id }`.
@@ -1314,6 +1333,12 @@ pub mod methods {
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
+        (PLAY_KEY, r#"{ "key": "KeyW" | "Space" | "ArrowUp" | ..., "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
+        (PLAY_MOUSE, r#"{ "at"?: [x, y] (pixels of editor.screenshot), "by"?: [x, y], "button"?: "Left" | "Right" | "Middle", "press"?: "tap" | "down" | "up", "scroll"?: [x, y], "seconds"?: n }"#),
+        (PLAY_TEXT, r#"{ "text": string }"#),
+        (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
+        (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
+        (PLAY_RELEASE, "{}"),
         (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
