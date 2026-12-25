@@ -13,7 +13,7 @@ use crate::project::ProjectState;
 use crate::log::{Level, LogBuffer};
 use crate::reflect::Schema;
 use crate::toasts::Toast;
-use crate::undo::{Command, Edit, Group, UndoLog};
+use crate::undo::{Command, Edit, UndoLog};
 use crate::viewport::ViewportSync;
 use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
@@ -215,6 +215,8 @@ pub struct Session {
     output: Option<Receiver<OutputLine>>,
     pub log: LogBuffer,
     pub entities: Vec<EntityRow>,
+    /// The actors that can be placed: files and code (`crate::actors`).
+    pub actors: Vec<oxide_protocol::actors::ActorEntry>,
     /// Edit Pivot in progress ([`pivot`]).
     pub pivot_edit: Option<pivot::PivotEdit>,
     /// The toast that asks to wait while the game compiles.
@@ -484,6 +486,7 @@ impl Session {
                 output: None,
                 log: LogBuffer::on_disk("Editor"),
                 entities: Vec::new(),
+                actors: Vec::new(),
                 pivot_edit: None,
                 compile_toast: None,
                 compile_toast_percent: None,
@@ -795,6 +798,7 @@ impl Session {
                     None => {}
                 }
                 this.view_modes = view_modes;
+                this.refresh_actors(cx);
                 // The game restarts in Lit: we put back the chosen mode, if it is still there.
                 let mode = match this.view_mode {
                     ViewMode::Visualize(id) if !this.view_modes.iter().any(|info| info.id == id) => ViewMode::Lit,
@@ -1530,6 +1534,7 @@ impl Session {
             return;
         }
         let count = paths.len();
+        let actors: Vec<String> = paths.iter().filter(|path| oxide_protocol::actors::is_actor_file(path)).cloned().collect();
         let reload = self.reloads.clone();
         self.run_brp(
             "Hot reload",
@@ -1540,6 +1545,11 @@ impl Session {
                 client.reload_assets(&paths, &moved)
             },
             move |this, reloaded, cx| {
+                this.refresh_actors(cx);
+                if !actors.is_empty() {
+                    // Outside this update: the windows read the session.
+                    cx.defer(move |cx| crate::actor_window::reloaded(&actors, cx));
+                }
                 if reloaded.reloaded.is_empty() {
                     this.log.editor(
                         Level::Info,
@@ -1577,7 +1587,7 @@ impl Session {
             return;
         }
         let label = trf("Place {name}", &[("name", &crate::project::file_name(&path))]);
-        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, name: None };
+        let request = oxide_protocol::editing::SpawnAsset { path, viewport, position, name: None, parent: None };
         self.run_brp(
             "Place Asset",
             cx,
@@ -1589,7 +1599,7 @@ impl Session {
             move |this, (id, group), cx| {
                 this.undo.record(Command::Spawned {
                     label,
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created: vec![id],
                 });
                 this.log.editor(Level::Info, trf("Placed entity {id}", &[("id", &id)]));
@@ -1752,7 +1762,7 @@ impl Session {
             "Add",
             cx,
             move |client| {
-                let created = client.create_entities(kind, parent)?;
+                let created = client.create_entities(kind, parent, None)?;
                 let group = client.serialize_entities(&created)?;
                 Ok((created, group))
             },
@@ -1760,7 +1770,7 @@ impl Session {
                 let Some(&id) = created.first() else { return };
                 this.undo.record(Command::Spawned {
                     label,
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created,
                 });
                 this.refresh_entities(cx);
@@ -1796,18 +1806,14 @@ impl Session {
             cx,
             move |client| {
                 let group = client.serialize_entities(&entities)?;
-                let spawned = client.spawn_entities(&SpawnEntities {
-                    data: group.data.clone(),
-                    roots: group.roots.clone(),
-                    offset: None,
-                })?;
+                let spawned = client.spawn_entities(&SpawnEntities::from(&group))?;
                 Ok((group, spawned))
             },
             |this, (group, spawned), cx| {
                 let created: Vec<u64> = spawned.roots.iter().map(|(_, new)| *new).collect();
                 this.undo.record(Command::Spawned {
                     label: tr("Duplicate").to_string(),
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created: created.clone(),
                 });
                 this.refresh_entities(cx);
@@ -1829,7 +1835,7 @@ impl Session {
             |this, (group, copies), cx| {
                 this.undo.record(Command::Spawned {
                     label: tr("Duplicate").to_string(),
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created: copies,
                 });
                 this.refresh_entities(cx);
@@ -1848,7 +1854,7 @@ impl Session {
             |this, group, cx| {
                 this.undo.record(Command::Despawned {
                     label: tr("Delete").to_string(),
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     alive: Vec::new(),
                 });
                 this.set_selection(Vec::new(), cx);
@@ -1878,18 +1884,14 @@ impl Session {
             "Paste",
             cx,
             move |client| {
-                let spawned = client.spawn_entities(&SpawnEntities {
-                    data: group.data.clone(),
-                    roots: group.roots.clone(),
-                    offset: None,
-                })?;
+                let spawned = client.spawn_entities(&SpawnEntities::from(&group))?;
                 Ok((group, spawned))
             },
             |this, (group, spawned), cx| {
                 let created: Vec<u64> = spawned.roots.iter().map(|(_, new)| *new).collect();
                 this.undo.record(Command::Spawned {
                     label: tr("Paste").to_string(),
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created: created.clone(),
                 });
                 this.refresh_entities(cx);
@@ -1959,7 +1961,7 @@ impl Session {
     pub fn record_level_patches(&mut self, result: oxide_protocol::live::LevelPatchesResult, group: Option<oxide_protocol::editing::SerializedEntities>, cx: &mut Context<Self>) {
         let label = tr("Level Patches").to_string();
         match group.filter(|_| result.created) {
-            Some(group) => self.undo.record(Command::Spawned { label, group: Group { data: group.data, roots: group.roots }, created: vec![result.entity] }),
+            Some(group) => self.undo.record(Command::Spawned { label, group, created: vec![result.entity] }),
             None => self.undo.record(Command::Write(Edit {
                 label,
                 entity: result.entity,
@@ -2270,7 +2272,7 @@ impl Session {
             cx,
             move |client| client.create_terrain(&request),
             |this, (id, group), cx| {
-                this.undo.record(Command::Spawned { label: tr("Add Terrain").to_string(), group: Group { data: group.data, roots: group.roots }, created: vec![id] });
+                this.undo.record(Command::Spawned { label: tr("Add Terrain").to_string(), group, created: vec![id] });
                 this.refresh_entities(cx);
                 this.set_selection(vec![id], cx);
             },
@@ -2402,14 +2404,10 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
         Command::Spawned { group, created, .. } => {
             if undo {
                 let removed = client.despawn_entities(created)?;
-                *group = Group { data: removed.data, roots: removed.roots };
+                *group = removed;
                 created.clear();
             } else {
-                let spawned = client.spawn_entities(&SpawnEntities {
-                    data: group.data.clone(),
-                    roots: group.roots.clone(),
-                    offset: None,
-                })?;
+                let spawned = client.spawn_entities(&SpawnEntities::from(&*group))?;
                 *created = spawned.roots.iter().map(|(_, new)| *new).collect();
                 remap.extend(spawned.all);
             }
@@ -2417,16 +2415,12 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
         }
         Command::Despawned { group, alive, .. } => {
             if undo {
-                let spawned = client.spawn_entities(&SpawnEntities {
-                    data: group.data.clone(),
-                    roots: group.roots.clone(),
-                    offset: None,
-                })?;
+                let spawned = client.spawn_entities(&SpawnEntities::from(&*group))?;
                 *alive = spawned.roots.iter().map(|(_, new)| *new).collect();
                 remap.extend(spawned.all);
             } else {
                 let removed = client.despawn_entities(alive)?;
-                *group = Group { data: removed.data, roots: removed.roots };
+                *group = removed;
                 alive.clear();
             }
             Ok(())
@@ -2435,6 +2429,12 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
             let position = if undo { edit.before } else { edit.after };
             let seek = terrain::SeekTerrain { asset: edit.asset.clone(), epoch: edit.epoch, position };
             client.call(terrain::methods::SEEK, Some(serde_json::to_value(seek)?)).map(|_| ())
+        }
+        Command::ActorFile { content, path, before, after, .. } => {
+            let text = if undo { before } else { after };
+            std::fs::write(content.join(&*path), &*text)?;
+            let params = oxide_protocol::actors::ActorText { path: path.clone(), text: text.clone() };
+            client.call(oxide_protocol::actors::methods::TEXT, Some(serde_json::to_value(params)?)).map(|_| ())
         }
         Command::Reparent { entities, before, after, .. } => {
             if undo {

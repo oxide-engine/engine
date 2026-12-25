@@ -141,7 +141,23 @@ pub struct EffectSources(pub HashMap<Entity, EffectSource>);
 #[derive(Resource, Default)]
 pub struct EffectShaders {
     by_stack: HashMap<u64, Handle<Shader>>,
-    pub(crate) by_entity: HashMap<Entity, Handle<Shader>>,
+    pub(crate) by_entity: HashMap<Entity, EntityShader>,
+}
+
+/// The shader of an effect, and the definition it was made for.
+pub(crate) struct EntityShader {
+    pub handle: Handle<Shader>,
+    stack: StackKey,
+    definition: EffectDef,
+}
+
+impl EntityShader {
+    /// What this shader can draw of `effect`. The definition may have changed after the
+    /// shaders were chosen (the editor writes at the end of the frame): with
+    /// other modules the entry points are others, so until the next frame it stays as it was.
+    pub fn definition(&self, effect: &ParticleEffect, overrides: Option<&ParticleOverrides>) -> EffectDef {
+        if StackKey::of(&effect.definition) == self.stack { effect.effective(overrides).into_owned() } else { self.definition.clone() }
+    }
 }
 
 impl EffectShaders {
@@ -212,13 +228,14 @@ fn sync_from_files(mut effects: Query<&mut ParticleEffect>, files: Res<Assets<Pa
 }
 
 /// The shader of each effect follows its stack.
-fn effect_shaders(effects: Query<(Entity, &ParticleEffect)>, mut cache: ResMut<EffectShaders>, mut shaders: ResMut<Assets<Shader>>) {
+fn effect_shaders(effects: Query<(Entity, Ref<ParticleEffect>)>, mut cache: ResMut<EffectShaders>, mut shaders: ResMut<Assets<Shader>>) {
     let cache = cache.as_mut();
     cache.by_entity.retain(|entity, _| effects.contains(*entity));
     for (entity, effect) in &effects {
-        let handle = cache.shader(&effect.definition, &mut shaders);
-        if cache.by_entity.get(&entity) != Some(&handle) {
-            cache.by_entity.insert(entity, handle);
+        if effect.is_changed() || !cache.by_entity.contains_key(&entity) {
+            let handle = cache.shader(&effect.definition, &mut shaders);
+            let definition = effect.definition.clone();
+            cache.by_entity.insert(entity, EntityShader { handle, stack: StackKey::of(&definition), definition });
         }
     }
 }
@@ -339,6 +356,46 @@ mod tests {
         let mut deserializer = ron::de::Deserializer::from_str(&ron).unwrap();
         let value = TypedReflectDeserializer::new(registration, &registry).deserialize(&mut deserializer).unwrap();
         assert_eq!(<ParticleEffect as FromReflect>::from_reflect(value.as_partial_reflect()), Some(effect));
+    }
+
+    /// A module written by hand, with only the fields that matter.
+    #[test]
+    fn fields_left_out_of_a_scene_have_their_default() {
+        use bevy::reflect::serde::TypedReflectDeserializer;
+        use serde::de::DeserializeSeed;
+        let mut registry = bevy::reflect::TypeRegistry::default();
+        registry.register::<ParticleEffect>();
+        let text = r#"(effect: "", playing: true, definition: (capacity: 64, modules: [SpawnRate((rate: 7.0)), Sprite((enabled: true))]))"#;
+        let registration = registry.get(std::any::TypeId::of::<ParticleEffect>()).unwrap();
+        let mut deserializer = ron::de::Deserializer::from_str(text).unwrap();
+        let value = TypedReflectDeserializer::new(registration, &registry).deserialize(&mut deserializer).unwrap();
+        let effect = <ParticleEffect as FromReflect>::from_reflect(value.as_partial_reflect()).unwrap();
+        assert_eq!(effect.definition.modules.len(), 2, "{:?}", effect.definition);
+        assert_eq!(effect.definition.get("spawn_rate"), Some(Value::Float(7.0)));
+    }
+
+    /// The editor writes after the shaders are chosen: what is drawn in that frame is what
+    /// the shader was made for, or the pipeline has no entry point and the game closes.
+    #[test]
+    fn a_definition_waits_for_its_shader() {
+        let mut app = App::new();
+        app.init_resource::<EffectShaders>().insert_resource(Assets::<Shader>::default()).add_systems(Update, effect_shaders);
+        let entity = app.world_mut().spawn(ParticleEffect::default()).id();
+        app.update();
+        let drawn = |app: &App| {
+            let effect = app.world().get::<ParticleEffect>(entity).unwrap();
+            app.world().resource::<EffectShaders>().by_entity[&entity].definition(effect, None)
+        };
+        let mut effect = app.world_mut().get_mut::<ParticleEffect>(entity).unwrap();
+        effect.definition.set("spawn_rate", &Value::Float(9.0));
+        assert_eq!(drawn(&app).get("spawn_rate"), Some(Value::Float(9.0)), "values do not wait");
+        let two = codegen::renderers(&drawn(&app)).len() + 1;
+        let mut effect = app.world_mut().get_mut::<ParticleEffect>(entity).unwrap();
+        let sprite = effect.definition.modules.iter().find(|m| m.info().key == "sprite").unwrap().clone();
+        effect.definition.modules.push(sprite);
+        assert_eq!(codegen::renderers(&drawn(&app)).len(), two - 1);
+        app.update();
+        assert_eq!(codegen::renderers(&drawn(&app)).len(), two);
     }
 
     #[test]

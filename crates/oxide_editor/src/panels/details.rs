@@ -32,6 +32,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+mod actor_class;
 mod animator;
 mod camera_rail;
 mod live;
@@ -207,8 +208,9 @@ const SCRUB_SEND_INTERVAL: std::time::Duration = std::time::Duration::from_milli
 /// The state of the pinned mode.
 struct Pinned {
     entity: Option<u64>,
-    /// Paths of the components to show.
-    filter: Vec<String>,
+    /// Paths of the components to show. `None`: everything, as in the main panel (the
+    /// window of an actor).
+    filter: Option<Vec<String>>,
     data: Option<brp::EntityComponents>,
     in_flight: bool,
     last: Option<std::time::Instant>,
@@ -218,6 +220,12 @@ struct Pinned {
 
 /// How often a pinned panel reads the components again.
 const PINNED_REFRESH: std::time::Duration = std::time::Duration::from_millis(400);
+
+impl Pinned {
+    fn shows(&self, component: &str) -> bool {
+        self.filter.as_ref().is_none_or(|filter| filter.iter().any(|f| f == component))
+    }
+}
 
 impl DetailsPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
@@ -259,13 +267,29 @@ impl DetailsPanel {
         let mut panel = Self::new(cx);
         panel.pinned = Some(Pinned {
             entity: None,
-            filter: filter.iter().map(|s| (*s).to_owned()).collect(),
+            filter: Some(filter.iter().map(|s| (*s).to_owned()).collect()),
             data: None,
             in_flight: false,
             last: None,
             empty,
         });
         panel
+    }
+
+    /// The whole panel, for an entity chosen with [`Self::set_pinned_entity`] instead of
+    /// the selection of the level.
+    pub fn of_entity(empty: SharedString, cx: &mut Context<Self>) -> Self {
+        let mut panel = Self::pinned(&[], empty, cx);
+        panel.pinned.as_mut().expect("just made").filter = None;
+        panel
+    }
+
+    /// Reads the components of the pinned entity again at the next draw.
+    pub fn reload_pinned(&mut self, cx: &mut Context<Self>) {
+        if let Some(pinned) = &mut self.pinned {
+            pinned.last = None;
+            cx.notify();
+        }
     }
 
     pub fn set_pinned_entity(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
@@ -283,7 +307,7 @@ impl DetailsPanel {
     /// The pinned entity has one of the pinned components (as last read).
     pub fn pinned_has_data(&self) -> bool {
         self.pinned.as_ref().is_some_and(|pinned| {
-            pinned.data.as_ref().is_some_and(|data| data.values.iter().any(|(name, _)| pinned.filter.iter().any(|f| f == name)))
+            pinned.data.as_ref().is_some_and(|data| data.values.iter().any(|(name, _)| pinned.shows(name)))
         })
     }
 
@@ -624,6 +648,8 @@ impl DetailsPanel {
                 let input = self.input(&key(""), binding(Slot::Int, value.to_string()), window, cx);
                 self.number_field(key(""), &input, None, cx)
             }
+            FieldKind::Text(text) if component == actor_class::CLASS && field.path.trim_start_matches('.') == "icon" => self.actor_icon(entity, field, text, cx),
+            FieldKind::Text(text) if component == actor_class::PLAYER_START && field.path.trim_start_matches('.') == "actor" => self.player_actor(entity, field, text, cx),
             FieldKind::Text(text) if let Some(kinds) = crate::asset_picker::kinds(component, &field.path, text, cx) => {
                 let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
                 let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
@@ -1149,6 +1175,15 @@ fn row_button(id: SharedString, icon: &str, hint: SharedString) -> gpui::Statefu
 /// The section of the computed values, in `DetailsPanel::collapsed` when it is open.
 const ADVANCED: &str = "advanced";
 
+/// How objects are tied together: the tree and the commands show and change it.
+const TIES: &[&str] = &[
+    crate::brp::CHILD_OF,
+    "oxide_runtime::actors::Actor",
+    "oxide_runtime::actors::ActorObject",
+    "oxide_runtime::actors::ActorPart",
+    "oxide_runtime::actors::ActorState",
+];
+
 /// Components computed by Bevy: they are shown closed and read-only,
 /// like the advanced properties of Unreal.
 const DERIVED: &[&str] = &[
@@ -1423,11 +1458,13 @@ impl Render for DetailsPanel {
                 // Pinned: the entity and the components read from here, filtered.
                 Some(pinned) => {
                     let details = pinned.data.clone().map(|mut data| {
-                        data.values.retain(|(name, _)| pinned.filter.iter().any(|f| f == name));
-                        data.unreadable.retain(|(name, _)| pinned.filter.iter().any(|f| f == name));
+                        data.values.retain(|(name, _)| pinned.shows(name));
+                        data.unreadable.retain(|(name, _)| pinned.shows(name));
                         data
                     });
-                    let name = pinned.entity.map(|id| state.display_name(id));
+                    let own = pinned.data.as_ref().and_then(|data| data.values.iter().find(|(name, _)| name == brp::NAME));
+                    let own = own.and_then(|(_, value)| value.as_str()).map(str::to_owned);
+                    let name = pinned.entity.map(|id| own.unwrap_or_else(|| state.display_name(id)));
                     (pinned.entity, details, state.schema.clone(), name, 1)
                 }
                 None => {
@@ -1442,7 +1479,9 @@ impl Render for DetailsPanel {
                 }
             }
         };
-        let pinned = self.pinned.is_some();
+        // Only some components, in a panel of something else.
+        let pinned = self.pinned.as_ref().is_some_and(|pinned| pinned.filter.is_some());
+        let main = self.pinned.is_none();
         let empty_text = self.pinned.as_ref().map(|p| p.empty.clone());
         if self.entity != selected {
             self.entity = selected;
@@ -1454,7 +1493,7 @@ impl Render for DetailsPanel {
 
         let mut body = div().flex().flex_col();
         // Edit Pivot in progress: the marker is selected, the bar says what to do.
-        if !pinned && session.read(cx).pivot_edit.is_some() {
+        if main && session.read(cx).pivot_edit.is_some() {
             body = body.child(pivot_edit_bar(cx));
         }
         match (selected, details) {
@@ -1477,6 +1516,10 @@ impl Render for DetailsPanel {
                         (name.clone(), by_path)
                     })
                     .collect();
+                // An instance of an actor, or one of its objects: which ones there are.
+                if main && query.is_empty() && let Some(tree) = components.actor.as_ref().filter(|tree| !tree.objects.is_empty()) {
+                    body = body.child(crate::actor_tree::section(tree, entity, cx));
+                }
                 let mut values = components.values;
                 // Name and Transform first, as in Unreal, then what the entity is for
                 // (a rig, before the many fields of its camera); then in alphabetical order.
@@ -1511,7 +1554,7 @@ impl Render for DetailsPanel {
                         let lower = path.to_ascii_lowercase();
                         lower.ends_with(".glb") || lower.ends_with(".gltf")
                     });
-                if !pinned && model.is_some() && session.read(cx).pivot_edit.is_none() && matches_query(&tr("Pivot"), &query) {
+                if main && model.is_some() && session.read(cx).pivot_edit.is_none() && matches_query(&tr("Pivot"), &query) {
                     body = body.child(pivot_row(entity));
                 }
                 if !pinned && query.is_empty() {
@@ -1525,7 +1568,7 @@ impl Render for DetailsPanel {
                 }
                 // What the engine computes goes at the bottom, closed, like the
                 // advanced properties of Unreal.
-                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
+                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().filter(|(name, _)| !TIES.contains(&name.as_str())).partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 let mut shown = 0;
                 self.looker = values.iter().any(|(name, _)| LOOKERS.contains(&short(name)));
                 for (component, value) in values {
@@ -1587,7 +1630,7 @@ impl Render for DetailsPanel {
             .flex_col()
             .bg(rgb(ui::PANEL_BG))
             .text_color(rgb(ui::TEXT))
-            .when(!pinned, |this| this.child(bounds_tracker(PanelKind::Details)))
+            .when(main, |this| this.child(bounds_tracker(PanelKind::Details)))
             .when(!pinned, |this| this.child(
                 div()
                     .flex()

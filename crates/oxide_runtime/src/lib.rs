@@ -7,6 +7,7 @@
 //! App::new().add_plugins(OxidePlugins::new("My game")).run();
 //! ```
 
+pub mod actors;
 pub mod assets;
 mod change_mesh;
 pub mod console_commands;
@@ -55,6 +56,8 @@ pub mod thumbnails;
 pub mod scene;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;
+#[cfg(feature = "tarsia")]
+mod tarsia_actors;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::log::LogPlugin;
@@ -129,7 +132,7 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
-        let remote = change_mesh::register(used_assets::register(recover::register(play::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch).closed_by_default(cvars::shipping()))))))));
+        let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch).closed_by_default(cvars::shipping())))))))));
         let remote = level::register(remote);
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
@@ -369,7 +372,7 @@ pub struct OxideCorePlugin;
 
 impl Plugin for OxideCorePlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((change_mesh::plugin, primitives::plugin, instances::plugin, folders::plugin, level::plugin));
+        app.add_plugins((change_mesh::plugin, primitives::plugin, instances::plugin, actors::plugin, folders::plugin, level::plugin));
         #[cfg(feature = "physics")]
         app.add_plugins(collision::plugin);
         #[cfg(feature = "render")]

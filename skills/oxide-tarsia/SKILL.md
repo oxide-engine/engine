@@ -112,11 +112,13 @@ component Door {
 | `use ai.vision.can_see` | Imports from another file: `Content/ai/vision.ox` is module `ai.vision` |
 | `event Hit(amount: float)`, `send Hit(5.0) to target`, `on Hit(amount) { … }` | Fire-and-forget messages |
 | `interface I { request Claim(by: entity) -> int }`, `ask Claim(self) from other`, `on Claim(by) -> int { … }` | Messages with a reply |
-| `spawn Prefab { Transform.position: p }`, `despawn(e)` | Create and remove entities |
+| `spawn Orc { position: p, speed: 3.0, Health.current: 50.0 }` | An instance of an Actor (`.oxactor`) by name: its place, the exported fields of its script, the fields of its Rust components. Returns the entity |
+| `spawn "enemies/orc.oxactor" { … }`, `spawn (kind) { … }` | The same by path, or from a field `kind: actor = "enemies/orc.oxactor"` that Details fills |
+| `spawn { Transform(position: p), Spark(life: 0.4s) }`, `despawn(e)` | An entity made of components; remove an entity |
 | `T?`, `none`, `if let x = e`, `let x = e else { return }`, `e?`, `e ?? d` | Optional values; there is no null |
 
 Types: `bool`, `int`, `float`, `string`, `vec2`, `vec3`, `vec4`, `quat`, `color`,
-`Duration` (`1.5s`, `200ms`, `tick`), `Angle` (`90deg`, `0.5rad`), `entity`, lists
+`Duration` (`1.5s`, `200ms`, `tick`), `Angle` (`90deg`, `0.5rad`), `entity`, `actor`, lists
 `[T]`, maps `{K: V}`, `struct`, `enum`. Lists, maps and structs are values: assigning
 one copies it.
 

@@ -217,6 +217,9 @@ pub struct SceneCopy {
     /// a game restored after a restart knows which level is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
+    /// The objects of the actor instances, which are not in `data`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -441,6 +444,8 @@ pub enum EntityKind {
     ThirdPersonPlayer,
     /// A player seen through its eyes (`FirstPersonController`), and its camera.
     FirstPersonPlayer,
+    /// Where the player starts (`PlayerStart`), and the actor it is made from.
+    PlayerStart,
     /// Global rendering settings (post-processing, sky, fog).
     RenderSettings,
     /// Volumetric fog box.
@@ -495,7 +500,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 39] = [
+    pub const ALL: [EntityKind; 40] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -511,6 +516,7 @@ impl EntityKind {
         Self::CameraRail,
         Self::ThirdPersonPlayer,
         Self::FirstPersonPlayer,
+        Self::PlayerStart,
         Self::RenderSettings,
         Self::FogVolume,
         Self::ReflectionProbe,
@@ -540,7 +546,7 @@ impl EntityKind {
     /// The English name, also used as the name of the new entity.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Empty => "Empty Actor",
+            Self::Empty => "Empty",
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
             Self::Plane => "Plane",
@@ -555,6 +561,7 @@ impl EntityKind {
             Self::CameraRail => "Camera Rail",
             Self::ThirdPersonPlayer => "Third Person Player",
             Self::FirstPersonPlayer => "First Person Player",
+            Self::PlayerStart => "Player Start",
             Self::RenderSettings => "Render Settings",
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
@@ -600,6 +607,7 @@ impl EntityKind {
             Self::CameraRail => "camera_rail",
             Self::ThirdPersonPlayer => "third_person_player",
             Self::FirstPersonPlayer => "first_person_player",
+            Self::PlayerStart => "player_start",
             Self::RenderSettings => "render_settings",
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",
@@ -632,12 +640,15 @@ impl EntityKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct CreateEntity {
     pub kind: EntityKind,
     /// Parent; without it, the entity is a root in front of the editor camera.
     #[serde(default)]
     pub parent: Option<u64>,
+    /// Where, in the axes of the parent; without it, at the parent or in front of the camera.
+    #[serde(default)]
+    pub position: Option<[f32; 3]>,
 }
 
 /// The shapes an object can take with Change Mesh.
@@ -750,6 +761,26 @@ pub struct SerializedEntities {
     pub data: String,
     /// The roots, in the order of the data, with their parent.
     pub roots: Vec<RootInfo>,
+    /// The objects of the actor instances: they are not in the data (the
+    /// instance makes them again), but undo names them.
+    #[serde(default)]
+    pub parts: Vec<PartInfo>,
+}
+
+impl From<&SerializedEntities> for SpawnEntities {
+    /// The same entities again, where they were.
+    fn from(group: &SerializedEntities) -> Self {
+        Self { data: group.data.clone(), roots: group.roots.clone(), parts: group.parts.clone(), offset: None }
+    }
+}
+
+/// An object of an actor instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PartInfo {
+    pub instance: u64,
+    /// Which object of the actor.
+    pub object: String,
+    pub entity: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -759,6 +790,9 @@ pub struct SpawnEntities {
     /// listed or with a parent that no longer exists stays without a parent.
     #[serde(default)]
     pub roots: Vec<RootInfo>,
+    /// The [`SerializedEntities::parts`] of the group: the reply tells their new ids too.
+    #[serde(default)]
+    pub parts: Vec<PartInfo>,
     /// Displacement of the roots in the world (to paste next to the original).
     #[serde(default)]
     pub offset: Option<[f32; 3]>,
@@ -868,6 +902,10 @@ pub struct SpawnAsset {
     /// Name of the entity; by default the file name without extension.
     #[serde(default)]
     pub name: Option<String>,
+    /// An object of an actor open in its window: the asset goes in the actor, and
+    /// `position` is in its axes.
+    #[serde(default)]
+    pub parent: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

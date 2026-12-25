@@ -16,6 +16,7 @@ use bevy::shape::Aabb3d;
 use bevy_rapier3d::parry::bounding_volume::BoundingVolume;
 use bevy_rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
 use bevy_rapier3d::prelude as rp;
+use bevy_rapier3d::rapier::dynamics::RigidBodyType;
 use oxide_axes::{UP, ground, over_ground};
 
 /// Controller parameters. Requires a kinematic body and a collider
@@ -26,7 +27,8 @@ use oxide_axes::{UP, ground, over_ground};
     RigidBody = RigidBody::Kinematic,
     Collider = Collider::Capsule { radius: 0.4, height: 1.8 },
     CharacterInput,
-    CharacterState
+    CharacterState,
+    StandingOn
 )]
 pub struct CharacterController {
     /// Maximum slope that can be walked, in degrees. Beyond it, the character slides down and
@@ -78,6 +80,18 @@ impl Default for CharacterState {
     }
 }
 
+/// What the character stands on. A platform that moves takes the character
+/// along, at any speed a person could stand on.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq)]
+pub struct StandingOn {
+    /// The collider under the feet; `None` in the air.
+    pub entity: Option<Entity>,
+    /// Where that collider was at the last step.
+    pose: GlobalTransform,
+    /// How far it took the character at the last step.
+    carried: Vec3,
+}
+
 /// The controller systems in `FixedUpdate`, before the physics step.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CharacterSystems;
@@ -95,6 +109,15 @@ pub(crate) fn plugin(app: &mut App) {
         .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend).run_if(crate::everything_arrived))
         .add_systems(PreUpdate, configure_controllers)
         .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
+        .init_resource::<StillFloors>()
+        .add_systems(
+            FixedUpdate,
+            (
+                hold_floors.before(rp::systems::update_character_controls),
+                release_floors.after(rp::systems::update_character_controls).before(rp::RapierTransformPropagateSet),
+            )
+                .in_set(rp::PhysicsSet::SyncBackend),
+        )
         .add_systems(FixedUpdate, read_results.after(rp::PhysicsSet::Writeback))
         .add_systems(
             PostUpdate,
@@ -234,10 +257,14 @@ fn apply_teleports(
 /// Desired velocity plus gravity → movement asked of Rapier's controller.
 fn request_movement(
     time: Res<Time>,
+    // The platforms moved in this very step: their `GlobalTransform` is not there yet.
+    places: TransformHelper,
     mut characters: Query<(
+        Entity,
         &CharacterController,
         &mut CharacterInput,
         &mut CharacterState,
+        &mut StandingOn,
         &mut rp::KinematicCharacterController,
         Option<&CharacterSync>,
     )>,
@@ -246,7 +273,19 @@ fn request_movement(
     if dt <= 0.0 {
         return;
     }
-    for (controller, mut input, mut state, mut engine, sync) in &mut characters {
+    for (entity, controller, mut input, mut state, mut standing, mut engine, sync) in &mut characters {
+        standing.carried = Vec3::ZERO;
+        if let Some(now) = standing.entity.and_then(|floor| places.compute_global_transform(floor).ok())
+            && now != standing.pose
+            && let Ok(feet) = places.compute_global_transform(entity)
+        {
+            let moved = now.affine().transform_point3(standing.pose.affine().inverse().transform_point3(feet.translation())) - feet.translation();
+            // Farther than this in one step it was put somewhere else.
+            if moved.is_finite() && moved.length() < CARRY_DISTANCE {
+                standing.carried = moved;
+            }
+        }
+
         let mut vertical = state.velocity.z;
         if state.grounded && input.jump_speed > 0.0 {
             vertical = input.jump_speed;
@@ -277,9 +316,52 @@ fn request_movement(
             vertical -= controller.gravity * dt;
         }
         state.velocity.z = vertical;
-        engine.translation = Some(over_ground(ground(input.velocity), vertical) * dt);
+        engine.translation = Some(over_ground(ground(input.velocity), vertical) * dt + standing.carried);
     }
 }
+
+/// The kinematic bodies that are fixed ones while the controllers move.
+#[derive(Resource, Default)]
+struct StillFloors(Vec<bevy_rapier3d::rapier::dynamics::RigidBodyHandle>);
+
+/// Rapier's controller adds the speed of a kinematic floor by itself, but only in the
+/// steps in which it happens to meet the floor, and then stops there: a character that
+/// walks on a platform goes in jerks. The way of the platform is already in what is asked
+/// of the controller, so for it the floor is one that stands still.
+fn hold_floors(
+    mut context: rp::WriteRapierContext,
+    characters: Query<&StandingOn, With<CharacterController>>,
+    colliders: Query<&rp::RapierColliderHandle>,
+    mut still: ResMut<StillFloors>,
+) {
+    let Ok(mut context) = context.single_mut() else { return };
+    for floor in characters.iter().filter_map(|on| colliders.get(on.entity?).ok()) {
+        let Some(handle) = context.colliders.colliders.get(floor.0).and_then(|collider| collider.parent()) else { continue };
+        // Reading first: a body that is borrowed to be changed counts as changed.
+        if context.rigidbody_set.bodies.get(handle).is_some_and(|body| body.body_type() == RigidBodyType::KinematicPositionBased)
+            && let Some(body) = context.rigidbody_set.bodies.get_mut(handle)
+        {
+            body.set_body_type(RigidBodyType::Fixed, false);
+            still.0.push(handle);
+        }
+    }
+}
+
+fn release_floors(mut context: rp::WriteRapierContext, mut still: ResMut<StillFloors>) {
+    if still.0.is_empty() {
+        return;
+    }
+    let Ok(mut context) = context.single_mut() else { return };
+    for handle in still.0.drain(..) {
+        if let Some(body) = context.rigidbody_set.bodies.get_mut(handle) {
+            body.set_body_type(RigidBodyType::KinematicPositionBased, true);
+        }
+    }
+}
+
+/// The most a floor takes a character along in a step (m): 60 m/s at 60 steps
+/// per second.
+const CARRY_DISTANCE: f32 = 1.0;
 
 /// How close (m) a walkable surface must be to count as ground: Rapier's own
 /// prediction for an absolute `offset` of 0.01 (`offset + 0.05`).
@@ -288,6 +370,13 @@ const GROUND_PREDICTION: f32 = 0.06;
 /// A character at rest stands this far from the ground at most (m): the
 /// controller's `offset` of 0.01 and some slack.
 const RESTING_GAP: f32 = 0.015;
+
+struct Floor {
+    /// The one with the collider.
+    entity: Entity,
+    normal: Vec3,
+    gap: f32,
+}
 
 /// The most upright walkable surface the character's collider touches (or
 /// nearly touches), if any.
@@ -303,26 +392,29 @@ fn walkable_ground(
     collider: &bevy_rapier3d::rapier::geometry::Collider,
     engine: &rp::KinematicCharacterController,
     walkable: f32,
-) -> Option<(Vec3, f32)> {
+    reach: f32,
+) -> Option<Floor> {
     let pose = *collider.position();
-    let aabb = collider.compute_aabb().loosened(GROUND_PREDICTION);
+    let aabb = collider.compute_aabb().loosened(reach);
     let filter = rp::QueryFilter {
         flags: engine.filter_flags,
         groups: engine.filter_groups,
         exclude_collider: Some(character),
+        // What hangs from the character (a hat, a sword) is part of it.
+        exclude_rigid_body: Some(character),
         ..default()
     };
     let mut manifolds: Vec<ContactManifold<(), ()>> = Vec::new();
-    let mut best: Option<(Vec3, f32)> = None;
-    context.intersect_aabb_conservative(Aabb3d::new((aabb.mins + aabb.maxs) * 0.5, aabb.half_extents()), filter, |_, other| {
+    let mut best: Option<Floor> = None;
+    context.intersect_aabb_conservative(Aabb3d::new((aabb.mins + aabb.maxs) * 0.5, aabb.half_extents()), filter, |entity, other| {
         manifolds.clear();
         let pose12 = pose.inv_mul(other.position());
-        let _ = DefaultQueryDispatcher.contact_manifolds(&pose12, collider.shape(), other.shape(), GROUND_PREDICTION, &mut manifolds, &mut None);
+        let _ = DefaultQueryDispatcher.contact_manifolds(&pose12, collider.shape(), other.shape(), reach, &mut manifolds, &mut None);
         for manifold in &manifolds {
             let normal = -(pose.rotation * manifold.local_n1);
             let nearest = manifold.points.iter().map(|p| p.dist).fold(f32::INFINITY, f32::min);
-            if nearest <= GROUND_PREDICTION && normal.z >= walkable && best.is_none_or(|(b, _)| normal.z > b.z) {
-                best = Some((normal, nearest));
+            if nearest <= reach && normal.z >= walkable && best.as_ref().is_none_or(|best| normal.z > best.normal.z) {
+                best = Some(Floor { entity, normal, gap: nearest });
             }
         }
         true
@@ -334,10 +426,12 @@ fn walkable_ground(
 fn read_results(
     time: Res<Time>,
     context: rp::ReadRapierContext,
+    places: TransformHelper,
     mut characters: Query<(
         Entity,
         &CharacterController,
         &mut CharacterState,
+        &mut StandingOn,
         &rp::KinematicCharacterController,
         &rp::KinematicCharacterControllerOutput,
         &Transform,
@@ -352,7 +446,7 @@ fn read_results(
     let Ok(context) = context.single() else {
         return;
     };
-    for (entity, controller, mut state, engine, output, transform, handle, sync) in &mut characters {
+    for (entity, controller, mut state, mut standing, engine, output, transform, handle, sync) in &mut characters {
         let mut sync = sync;
         if let Some(sync) = sync.as_mut() {
             // After a teleport the picture does not sweep across the level.
@@ -361,19 +455,23 @@ fn read_results(
             sync.written = Some(transform.translation);
         }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
-        let moved = output.effective_translation / dt;
+        // The speed of the character is its own, not that of what carries it.
+        let moved = (output.effective_translation - standing.carried) / dt;
         // A character on its way up (a jump) is not on the ground, even if
         // the floor is still within reach.
         let rising = state.velocity.z > 0.0;
         let floor = handle
             .and_then(|h| context.colliders.colliders.get(h.0))
             .filter(|_| !rising)
-            .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable));
+            // A platform on its way down is already lower: the character gets there at the next step.
+            .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable, GROUND_PREDICTION + (-standing.carried.z).max(0.0)));
         state.grounded = floor.is_some();
-        state.ground_normal = floor.map_or(UP, |(normal, _)| normal);
+        state.ground_normal = floor.as_ref().map_or(UP, |floor| floor.normal);
         if let Some(sync) = sync.as_mut() {
-            sync.gap = floor.map_or(0.0, |(_, gap)| gap);
+            sync.gap = floor.as_ref().map_or(0.0, |floor| floor.gap);
         }
+        standing.entity = floor.map(|floor| floor.entity);
+        standing.pose = standing.entity.and_then(|floor| places.compute_global_transform(floor).ok()).unwrap_or_default();
         // Floors and ceilings stop the vertical speed.
         let vertical = if state.grounded {
             0.0

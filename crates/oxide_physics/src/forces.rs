@@ -113,13 +113,20 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 /// A body with `Forces` gets the engine's force, impulse and mass components.
-fn add_engine_components(mut commands: Commands, bodies: Query<(Entity, Has<crate::Velocity>), Added<Forces>>) {
-    for (entity, has_velocity) in &bodies {
+fn add_engine_components(
+    mut commands: Commands,
+    context: rp::ReadRapierContext,
+    bodies: Query<(Entity, Has<crate::Velocity>, Option<&rp::RapierRigidBodyHandle>), Added<Forces>>,
+) {
+    for (entity, has_velocity, handle) in &bodies {
         let mut entity = commands.entity(entity);
         entity.try_insert((rp::ExternalForce::default(), rp::ExternalImpulse::default(), rp::ReadMassProperties::default()));
         // With a `Velocity` the engine's one comes from it.
         if !has_velocity {
-            entity.try_insert(rp::Velocity::default());
+            // The one it has already: a body that gets `Forces` while it moves goes on moving.
+            let moving = handle.and_then(|handle| context.single().ok()?.rigidbody_set.bodies.get(handle.0).map(|body| (body.linvel(), body.angvel())));
+            let velocity = moving.map_or_else(rp::Velocity::default, |(linear, angular)| rp::Velocity { linear, angular });
+            entity.try_insert(velocity);
         }
     }
 }

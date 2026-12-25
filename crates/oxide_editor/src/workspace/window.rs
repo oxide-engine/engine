@@ -184,11 +184,12 @@ impl EditorWindow {
             command("edit.preferences", true),
             command("edit.project_settings", true),
         ];
-        let add: Vec<MenuEntry> = [
+        let mut add: Vec<MenuEntry> = [
             "add.empty",
             "",
             "add.third_person_player",
             "add.first_person_player",
+            "add.player_start",
             "",
             "add.cube",
             "add.sphere",
@@ -237,6 +238,7 @@ impl EditorWindow {
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
         .collect();
+        add.extend(actor_entries(&state.actors, connected && !state.playing));
         let mut windows: Vec<MenuEntry> = PanelKind::ALL
             .into_iter()
             .map(|kind| {
@@ -905,6 +907,7 @@ fn command_tooltip(id: &str) -> Option<&'static str> {
         "add.physics_sphere" => "A ball that falls, rolls and can be pushed when you press Play",
         "add.third_person_player" => "A player seen from behind, with its camera: press Play and walk with WASD, run with Shift, jump with Space",
         "add.first_person_player" => "A player seen through its eyes, with its camera: press Play and walk with WASD, run with Shift, jump with Space",
+        "add.player_start" => "Where the player starts, and comes back to after dying: choose in Details the Actor it is made from",
         "add.camera_rail" => "A camera that travels along a curve: draw the rail in the viewport, set how long it takes in Details",
         "add.audio_emitter" => "A sound in the level: choose its clip in Details, or drag a sound from the Content Browser",
         "window.fullscreen" => "Fill the whole screen with this editor window, without the Windows taskbar; again to go back",
@@ -923,7 +926,7 @@ fn command_icon_color(id: &str) -> Option<u32> {
         "add.terrain" | "window.landscape" => colors::TERRAIN,
         "add.directional_light" | "add.point_light" | "add.spot_light" => colors::LIGHT,
         "add.camera" | "add.camera_rail" => colors::CAMERA,
-        "add.third_person_player" | "add.first_person_player" => colors::PLAYER_START,
+        "add.third_person_player" | "add.first_person_player" | "add.player_start" => colors::PLAYER_START,
         "add.sky" => colors::SKY,
         "add.render_settings" => colors::RENDER_SETTINGS,
         "add.zone_sphere" | "add.zone_region" => colors::ZONE,
@@ -941,8 +944,32 @@ fn command_icon_color(id: &str) -> Option<u32> {
     })
 }
 
+/// The actors at the end of the Add menu, by category. The players of the engine have
+/// commands of their own, which bring a camera too.
+fn actor_entries(actors: &[oxide_protocol::actors::ActorEntry], enabled: bool) -> Vec<MenuEntry> {
+    let mut out = Vec::new();
+    for entry in actors.iter().filter(|entry| entry.error.is_none() && !(entry.engine && entry.category == "Players")) {
+        if out.is_empty() {
+            out.push(MenuEntry::Separator);
+        }
+        let actor = entry.actor.clone();
+        let category = (!entry.category.is_empty()).then(|| crate::i18n::tr_dyn(&entry.category));
+        out.push(MenuEntry::Item {
+            label: entry.label.clone().into(),
+            icon: Some(crate::icons::actor_icon(&entry.icon)),
+            icon_color: Some(crate::icons::ACTOR_COLOR),
+            shortcut: category,
+            tooltip: (!entry.description.is_empty()).then(|| crate::i18n::tr_dyn(&entry.description)),
+            checked: false,
+            enabled,
+            action: Rc::new(move |_, cx| Session::global(cx).update(cx, |session, cx| session.spawn_asset(actor.clone(), None, None, cx))),
+        });
+    }
+    out
+}
+
 /// The icon of the commands that have one, in the menus.
-fn command_icon(id: &str) -> Option<&'static str> {
+pub fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",
@@ -968,6 +995,7 @@ fn command_icon(id: &str) -> Option<&'static str> {
         "add.camera_rail" => "camera-rail",
         "add.third_person_player" => "player-third-person",
         "add.first_person_player" => "player-first-person",
+        "add.player_start" => "player-start",
         "add.render_settings" => "render-settings",
         "add.sky" => "sky",
         "add.zone_sphere" => "zone-sphere",

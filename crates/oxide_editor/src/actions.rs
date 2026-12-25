@@ -48,6 +48,9 @@ actions!(
         SelectAll,
         SelectNone,
         Rename,
+        CreateActor,
+        ApplyActor,
+        UnpackActor,
         BrowseToAsset,
         EditAsset,
         CommandPalette,
@@ -77,6 +80,7 @@ actions!(
         AddCameraRail,
         AddThirdPersonPlayer,
         AddFirstPersonPlayer,
+        AddPlayerStart,
         AddRenderSettings,
         AddSky,
         AddZoneSphere,
@@ -166,6 +170,9 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
     command!("edit.browse", "Show in Content Browser", "Edit", Some("ctrl-b"), BrowseToAsset),
     command!("edit.edit_asset", "Edit Asset", "Edit", Some("ctrl-e"), EditAsset),
+    command!("edit.create_actor", "Create Actor…", "Edit", None, CreateActor),
+    command!("edit.apply_actor", "Apply to Actor", "Edit", None, ApplyActor),
+    command!("edit.unpack_actor", "Unpack Actor", "Edit", None, UnpackActor),
     command!("edit.references", "Show References", "Edit", Some("alt-shift-r"), ShowReferences),
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
@@ -177,7 +184,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("help.changelog", "Changelog", "Help", None, ShowChangelog),
     command!("help.check_updates", "Check for Updates", "Help", None, CheckForUpdates),
     command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
-    command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
+    command!("add.empty", "Add Empty", "Add", None, AddEmpty),
     command!("add.cube", "Add Cube", "Add", None, AddCube),
     command!("add.sphere", "Add Sphere", "Add", None, AddSphere),
     command!("add.plane", "Add Plane", "Add", None, AddPlane),
@@ -192,6 +199,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.camera_rail", "Add Camera Rail", "Add", None, AddCameraRail),
     command!("add.third_person_player", "Add Third Person Player", "Add", None, AddThirdPersonPlayer),
     command!("add.first_person_player", "Add First Person Player", "Add", None, AddFirstPersonPlayer),
+    command!("add.player_start", "Add Player Start", "Add", None, AddPlayerStart),
     command!("add.render_settings", "Add Render Settings", "Add", None, AddRenderSettings),
     command!("add.sky", "Add Sky", "Add", None, AddSky),
     command!("add.zone_sphere", "Add Sphere Zone", "Add", None, AddZoneSphere),
@@ -502,6 +510,18 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &SelectNone, cx| session(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx)));
     cx.on_action(|_: &Rename, cx| crate::panels::OutlinerPanel::start_rename_selected(cx));
+    cx.on_action(|_: &CreateActor, cx| crate::actors::ask_create(cx));
+    cx.on_action(|_: &ApplyActor, cx| {
+        if let Some((entity, _)) = crate::actors::selected_instances(cx).last() {
+            let done = Session::global(cx).update(cx, |session, cx| session.apply_actor(*entity, cx));
+            crate::asset_actions::report(done, tr("Cannot change the actor"), cx);
+        }
+    });
+    cx.on_action(|_: &UnpackActor, cx| {
+        for (entity, _) in crate::actors::selected_instances(cx) {
+            Session::global(cx).update(cx, |session, cx| session.unpack_actor(entity, cx));
+        }
+    });
     cx.on_action(|_: &BrowseToAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
         Some(path) => crate::asset_actions::show_in_content_browser(path, cx),
         None => {
@@ -509,10 +529,16 @@ pub fn init(cx: &mut App) {
         }
     });
     // Like Unreal's Edit Asset: the editor of the first asset the selection uses.
-    cx.on_action(|_: &EditAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
-        Some(path) => crate::asset_actions::open_asset(&path.clone(), cx),
-        None => {
-            crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
+    cx.on_action(|_: &EditAsset, cx| {
+        // An instance is edited in its actor, not in the first thing it is made of.
+        if let Some((_, actor)) = crate::actors::selected_instances(cx).last() {
+            return crate::actors::edit(actor, cx);
+        }
+        match crate::asset_actions::assets_of_selected(cx).first() {
+            Some(path) => crate::asset_actions::open_asset(&path.clone(), cx),
+            None => {
+                crate::toasts::Toast::info(tr("The selection uses no asset of the project")).show(cx);
+            }
         }
     });
     cx.on_action(|_: &CommandPalette, cx| crate::workspace::CommandPaletteState::toggle(cx));
@@ -615,6 +641,7 @@ fn register_add(kind: EntityKind, cx: &mut App) {
         EntityKind::CameraRail => cx.on_action(move |_: &AddCameraRail, cx| create(cx)),
         EntityKind::ThirdPersonPlayer => cx.on_action(move |_: &AddThirdPersonPlayer, cx| create(cx)),
         EntityKind::FirstPersonPlayer => cx.on_action(move |_: &AddFirstPersonPlayer, cx| create(cx)),
+        EntityKind::PlayerStart => cx.on_action(move |_: &AddPlayerStart, cx| create(cx)),
         EntityKind::RenderSettings => cx.on_action(move |_: &AddRenderSettings, cx| create(cx)),
         EntityKind::FogVolume => cx.on_action(move |_: &AddFogVolume, cx| create(cx)),
         EntityKind::ReflectionProbe => cx.on_action(move |_: &AddReflectionProbe, cx| create(cx)),

@@ -752,7 +752,7 @@ impl Render for ViewportPanel {
                             } else {
                                 session.log.editor(
                                     crate::log::Level::Warn,
-                                    crate::i18n::trf("{path}: only glTF scenes, splats, sounds and UI documents can be placed in the level", &[("path", &path)]),
+                                    crate::i18n::trf("{path}: only actors, glTF scenes, splats, sounds and UI documents can be placed in the level", &[("path", &path)]),
                                 );
                                 cx.notify();
                             }
@@ -830,9 +830,9 @@ fn physical_point(bounds: gpui::Bounds<gpui::Pixels>, position: gpui::Point<gpui
 /// Assets a drop on the viewport places in the level: glTFs become
 /// instances, sounds Audio Emitters, splats Gaussian Splats, UI documents
 /// widgets.
-fn places(kind: oxide_project::AssetKind) -> bool {
+pub fn places(kind: oxide_project::AssetKind) -> bool {
     use oxide_project::AssetKind;
-    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat)
+    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat | AssetKind::Actor)
 }
 
 /// Whether the viewport takes this asset: one it places, or a material it

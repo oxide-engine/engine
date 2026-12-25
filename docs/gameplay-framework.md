@@ -106,16 +106,18 @@ The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A sy
   - `time_limit_secs` and `on_time_up` (outcome when time runs out);
   - `score_to_win`;
   - `lives` and `respawn_delay_secs`;
-  - `start_in_menu`.
+  - `start_in_menu`: false for a game without a main menu, whose match begins with the game, as soon as its level is there.
+  - In the editor a match belongs to one Play: it begins at Play and Stop ends it, so every Play is a new game.
 - **`MatchState`** (resource): the match in progress.
   - time, score, lives left, respawn countdown;
   - result and reason;
   - the game state, copied here so that it is saved and passes through hot-restart.
 - **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` and `AddScore(n)`.
 - **Events** (observers): `MatchStarted { match_index }`, to reset the level, and `MatchEnded { result, reason }`.
-- **Player.** It spawns on the `PlayerStart` with the lowest `order`.
-  - With a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
-  - Without a spawner, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
+- **Player.** It spawns on the `PlayerStart` with the lowest `order`. "Add Player Start" (`entity.create kind=player_start`), in a level without a player, chooses the Third Person Player and makes its camera.
+  - If the `PlayerStart` names an Actor (`actor`, chosen in Details), the framework spawns that one, with `PlayerPawn` and `MatchScoped`, and destroys it on death.
+  - Otherwise, with a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
+  - Without either, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
 - **`MatchScoped`.** Entities with this component are destroyed at every new match and when returning to the menu.
 
 ## Saves
@@ -305,10 +307,30 @@ only during Play, so the level does not change while it is edited. While they
 play they capture the mouse (with a Cameraman, only in third person); Shift+F1 frees it in the editor, Esc in a game
 running on its own (a click captures it again). `PlayerControls` turns the
 player's keys off and frees the mouse from code, for a dialog or a map
-([camera-rail.md](camera-rail.md)). Animation stays in the game:
-the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
-`grounded` and `jump` from `CharacterState`. The First Person, Third Person
+([camera-rail.md](camera-rail.md)). The First Person, Third Person
 and Landscape templates use them ([gameplay.md](gameplay.md)).
+
+A level with a player and none of these cameras is played through its own camera: the
+controllers borrow it for the time of the game, and Stop puts it back. A player that is an Actor therefore needs no camera
+placed for it.
+
+`CharacterAnimation` (in `oxide_animation`) drives the `Animator` of any character with how it really moves: the
+parameters `speed`, `rate`, `grounded` and `jump`, whoever steers it.
+
+## Mechanisms
+
+What moves and reacts in a level without any code (`oxide_gameplay::mechanisms`). The engine's Actors (`docs/actors.md`)
+are made of these components, and a game's own can be too.
+
+| Component | Where | What it does |
+|---|---|---|
+| `Door` | on the door | opens its leaves for the characters inside the sensors below it, or when the game sets `open`; `locked` stops everybody |
+| `DoorLeaf` | on each part that moves | how far it turns or slides; its origin is the hinge |
+| `Mover` | on a kinematic body | goes to `offset` and back, once, or round; may wait for someone to stand on it |
+| `JumpPad` | on a sensor, or above one | throws characters and bodies up to `height` |
+| `Pickup` | on a sensor, or above one | taken by the player who touches it: a `PickedUp` message and one more item in its `Inventory` |
+
+They run during Play, and the place an entity has when Play begins is its place at rest.
 
 ## The demo: `games/gameplay_demo`
 

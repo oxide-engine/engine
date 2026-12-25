@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>actor-character</title>
+  <circle cx="32" cy="11" r="8" fill="#ffffff"/>
+  <path d="M24 22 L40 22 C44.400 22 48 25.600 48 30 L48 41 C48 45 42 45 42 41 L42 32 L41 32 L41 57 C41 62 33.500 62 33.500 57 L33.500 44 L30.500 44 L30.500 57 C30.500 62 23 62 23 57 L23 32 L22 32 L22 41 C22 45 16 45 16 41 L16 30 C16 25.600 19.600 22 24 22 Z" fill="#ffffff"/>
+</svg>

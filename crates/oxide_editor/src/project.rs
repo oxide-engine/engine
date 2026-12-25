@@ -163,8 +163,9 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// All the asset types, in the order of the filters.
-pub const ALL_KINDS: [AssetKind; 23] = [
+pub const ALL_KINDS: [AssetKind; 24] = [
     AssetKind::Scene,
+    AssetKind::Actor,
     AssetKind::Terrain,
     AssetKind::Gltf,
     AssetKind::Material,
@@ -215,6 +216,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Script => "Tarsia Script",
         AssetKind::WeatherPreset => "Weather Preset",
         AssetKind::Climate => "Climate",
+        AssetKind::Actor => oxide_protocol::actors::LABEL,
     }
 }
 
@@ -244,6 +246,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Script => "script",
         AssetKind::WeatherPreset => "weather_preset",
         AssetKind::Climate => "climate",
+        AssetKind::Actor => "actor",
     }
 }
 

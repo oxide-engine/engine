@@ -1,9 +1,11 @@
-//! Tarsia type system and `WorldSchema` for Rust components/functions, prefabs and live entities.
+//! Tarsia type system and `WorldSchema` for Rust components/functions, actors and live entities.
 
 use std::collections::HashMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+use crate::actors::{ActorSchema, ActorsKnown};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Type {
@@ -25,7 +27,8 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     Range(Box<Type>),
     Asset(String),
-    Prefab(String),
+    /// The path of an actor, or the name of one declared in code: what `spawn (…)` takes.
+    Actor,
     Named(String),
     Void,
     Never,
@@ -67,6 +70,8 @@ impl Type {
                 k1.is_compatible_with(k2) && v1.is_compatible_with(v2)
             }
             (Self::Range(a), Self::Range(b)) => a.is_compatible_with(b),
+            // An actor is written as text: `kind: actor = "enemies/orc.oxactor"`.
+            (Self::String, Self::Actor) => true,
             _ => self == expected,
         }
     }
@@ -93,7 +98,7 @@ impl fmt::Display for Type {
             Self::Map(k, v) => write!(f, "{{{k}: {v}}}"),
             Self::Range(inner) => write!(f, "Range<{inner}>"),
             Self::Asset(t) => write!(f, "asset<{t}>"),
-            Self::Prefab(t) => write!(f, "prefab<{t}>"),
+            Self::Actor => write!(f, "actor"),
             Self::Named(n) => write!(f, "{n}"),
             Self::Void => write!(f, "()"),
             Self::Never => write!(f, "!"),
@@ -144,13 +149,6 @@ pub struct ComponentSchema {
     pub rust_source: Option<RustLocation>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrefabSchema {
-    pub name: String,
-    pub asset_path: String,
-    pub doc: Option<String>,
-}
-
 impl FnSchema {
     /// Of the functions found in the sources of a game only the name is known
     /// ([`WorldSchema::add_rust_fns`]).
@@ -165,7 +163,11 @@ pub struct WorldSchema {
     pub functions: HashMap<String, FnSchema>,
     pub namespaces: HashMap<String, Vec<FnSchema>>,
     pub constants: HashMap<String, Type>,
-    pub prefabs: HashMap<String, PrefabSchema>,
+    pub actors: Vec<ActorSchema>,
+    pub actors_known: ActorsKnown,
+    /// The Rust components that `spawn` can write, by short name, when they were
+    /// asked to the game: the sources do not tell which ones there are.
+    pub rust_components: HashMap<String, ComponentSchema>,
     /// Entity names present in the active scene (for completion/Ctrl+Click).
     pub scene_entities: Vec<String>,
 }
@@ -802,7 +804,16 @@ impl WorldSchema {
         }
     }
 
-    pub fn register_prefab(&mut self, prefab: PrefabSchema) {
-        self.prefabs.insert(prefab.name.clone(), prefab);
+    /// Adds the actors of the project: the files under `content`, and those that the Rust
+    /// sources beside it declare with `add_actor`.
+    pub fn add_actors(&mut self, content: &std::path::Path) {
+        self.actors = crate::actors::scan(content);
+        self.actors_known = ActorsKnown::Files;
+    }
+
+    /// The actors that a script can mean with `name` (see [`crate::actors::named`]).
+    pub fn actors_named(&self, name: &str) -> Vec<&ActorSchema> {
+        let found = crate::actors::named(name, self.actors.iter().map(|actor| actor.actor.as_str()));
+        self.actors.iter().filter(|actor| found.contains(&actor.actor.as_str())).collect()
     }
 }

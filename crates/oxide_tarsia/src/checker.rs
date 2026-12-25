@@ -6,7 +6,8 @@ use crate::ast::*;
 use crate::bytecode::LIST_FUNCTIONS;
 use crate::diagnostic::{Diagnostic, QuickFix, Severity, TextEdit};
 use crate::span::{FileId, Span};
-use crate::types::{FnParamSchema, FnSchema, Type, WorldSchema};
+use crate::actors::{ActorRoot, ActorSchema, ActorsKnown, is_file, label};
+use crate::types::{ComponentSchema, FieldSchema, FnParamSchema, FnSchema, RustLocation, Type, WorldSchema};
 
 /// The name the parser gives to an identifier that is not there.
 const MISSING_NAME: &str = "<error>";
@@ -63,14 +64,14 @@ fn is_number(ty: &Type) -> bool {
 
 /// Whether an argument of type `given` does what the parameter `wanted` expects.
 /// Numbers take the place of each other, and so does what may be `none`.
-fn takes(wanted: &Type, given: &Type) -> bool {
+pub fn takes(wanted: &Type, given: &Type) -> bool {
     let wanted = wanted.unwrap_optional().unwrap_or(wanted);
     let given = given.unwrap_optional().unwrap_or(given);
     match (wanted, given) {
         (Type::Entity(_), Type::Entity(_)) | (Type::List(_), Type::List(_)) => true,
         (Type::Named(a), Type::Named(b)) => a == b,
         // `next_bar` or `"next_bar"`: the engine reads the text.
-        (Type::Named(_), Type::String) | (Type::String, Type::Asset(_) | Type::Prefab(_)) => true,
+        (Type::Named(_), Type::String) | (Type::String, Type::Asset(_) | Type::Actor) => true,
         (wanted, given) => is_number(wanted) && is_number(given) || given.is_compatible_with(wanted),
     }
 }
@@ -126,7 +127,7 @@ pub enum SymbolKind {
     Param,
     RustComponent,
     RustFn,
-    Prefab,
+    Actor,
 }
 
 #[derive(Debug, Clone)]
@@ -135,7 +136,8 @@ pub enum ReferenceTarget {
     ScriptFile { file: FileId, span: Span },
     RustComponent { name: String, member: Option<String> },
     RustFn { name: String },
-    Prefab { name: String, asset_path: String },
+    /// `actor` is the path of a file, or the name of an actor that the code declares at `source`.
+    Actor { actor: String, source: Option<RustLocation> },
 }
 
 #[derive(Debug, Clone)]
@@ -202,8 +204,76 @@ pub struct ImportedSymbols {
     pub components: HashMap<String, ComponentInfo>,
     pub events: HashMap<String, (Vec<(String, Type)>, Span)>,
     pub requests: HashMap<String, (Vec<(String, Type)>, Type, Span)>,
-    pub prefabs: HashSet<String>,
+    /// The components of the other files of the project, imported or not: an actor may run one.
+    pub scripts: HashMap<String, ComponentInfo>,
+    /// The first component of each file, this one included.
+    pub first_components: HashMap<String, String>,
 }
+
+impl ImportedSymbols {
+    /// The component that an actor runs; `own` are those of the file being checked.
+    fn script_of<'a>(&'a self, root: &ActorRoot, own: &'a HashMap<String, ComponentInfo>) -> Option<&'a ComponentInfo> {
+        let script = root.script.as_ref()?;
+        let path = script.script.replace('\\', "/");
+        let name = if script.component.is_empty() { self.first_components.get(path.trim_start_matches('/'))? } else { &script.component };
+        own.get(name).or_else(|| self.scripts.get(name))
+    }
+}
+
+/// What the names between the braces of a `spawn` are those of.
+#[derive(Debug, Clone, Default)]
+pub struct Spawned {
+    /// As the messages call it.
+    pub name: String,
+    /// The component written in Tarsia that it runs, and the fields that can be given.
+    pub script: Option<String>,
+    pub fields: Vec<SpawnedField>,
+    /// The Rust components it has.
+    pub components: Vec<ComponentSchema>,
+    /// What is not in `fields` is not there.
+    pub known: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpawnedField {
+    pub name: String,
+    pub ty: Type,
+    pub doc: Option<String>,
+    /// Where it is declared, in a script.
+    pub span: Option<Span>,
+}
+
+impl Spawned {
+    fn of_component(component: &ComponentInfo, private_too: bool) -> Self {
+        let mut fields: Vec<SpawnedField> = component
+            .fields
+            .iter()
+            .filter(|(_, (_, _, _, private))| private_too || !private)
+            .map(|(name, (ty, span, doc, _))| SpawnedField { name: name.clone(), ty: ty.clone(), doc: doc.clone(), span: Some(*span) })
+            .collect();
+        fields.sort_by_key(|field| field.span.map(|span| span.start));
+        Self { name: component.name.clone(), script: Some(component.name.clone()), fields, components: Vec::new(), known: true }
+    }
+
+    pub fn of_actor(actor: &ActorSchema, imports: &ImportedSymbols, own: &HashMap<String, ComponentInfo>) -> Self {
+        let name = label(&actor.actor).to_owned();
+        let Some(root) = &actor.root else { return Self { name, ..Self::default() } };
+        let script = imports.script_of(root, own);
+        let of_script = script.map(|script| Self::of_component(script, false)).unwrap_or_default();
+        Self { name, components: root.components.clone(), known: script.is_some() || root.script.is_none(), ..of_script }
+    }
+
+    /// What `spawn name` or `spawn "name"` makes, if it is only one thing.
+    pub fn named(name: &str, schema: &WorldSchema, imports: &ImportedSymbols, own: &HashMap<String, ComponentInfo>) -> Option<Self> {
+        match schema.actors_named(name)[..] {
+            [] => own.get(name).or_else(|| imports.components.get(name)).map(|component| Self::of_component(component, true)),
+            [actor] => Some(Self::of_actor(actor, imports, own)),
+            _ => None,
+        }
+    }
+}
+
+const PLACE: [&str; 3] = ["position", "rotation", "scale"];
 
 pub fn check_module(module: &Module, schema: &WorldSchema) -> CheckResult {
     check_module_with_imports(module, schema, &ImportedSymbols::default())
@@ -324,48 +394,47 @@ impl BodyCtx {
     }
 }
 
+/// The type an annotation names.
+pub(crate) fn type_of_expr(te: &TypeExpr) -> Type {
+    match te {
+        TypeExpr::Named { name, generics, .. } => match name.name.as_str() {
+            "bool" => Type::Bool,
+            "int" => Type::Int,
+            "float" => Type::Float,
+            "string" => Type::String,
+            "vec2" => Type::Vec2,
+            "vec3" => Type::Vec3,
+            "vec4" => Type::Vec4,
+            "quat" => Type::Quat,
+            "color" => Type::Color,
+            "Duration" => Type::Duration,
+            "Angle" => Type::Angle,
+            "entity" => Type::Entity(vec![]),
+            "asset" => {
+                let inner = generics
+                    .first()
+                    .map(|g| type_of_expr(g).to_string())
+                    .unwrap_or_else(|| "Any".into());
+                Type::Asset(inner)
+            }
+            "actor" => Type::Actor,
+            other => Type::Named(other.to_string()),
+        },
+        TypeExpr::Optional { inner, .. } => {
+            Type::Optional(Box::new(type_of_expr(inner)))
+        }
+        TypeExpr::List { inner, .. } => Type::List(Box::new(type_of_expr(inner))),
+        TypeExpr::Map { key, value, .. } => Type::Map(
+            Box::new(type_of_expr(key)),
+            Box::new(type_of_expr(value)),
+        ),
+        TypeExpr::Error(_) => Type::Unknown,
+    }
+}
+
 impl<'a> Checker<'a> {
     fn resolve_type_expr(&mut self, te: &TypeExpr) -> Type {
-        match te {
-            TypeExpr::Named { name, generics, .. } => match name.name.as_str() {
-                "bool" => Type::Bool,
-                "int" => Type::Int,
-                "float" => Type::Float,
-                "string" => Type::String,
-                "vec2" => Type::Vec2,
-                "vec3" => Type::Vec3,
-                "vec4" => Type::Vec4,
-                "quat" => Type::Quat,
-                "color" => Type::Color,
-                "Duration" => Type::Duration,
-                "Angle" => Type::Angle,
-                "entity" => Type::Entity(vec![]),
-                "asset" => {
-                    let inner = generics
-                        .first()
-                        .map(|g| self.resolve_type_expr(g).to_string())
-                        .unwrap_or_else(|| "Any".into());
-                    Type::Asset(inner)
-                }
-                "prefab" => {
-                    let inner = generics
-                        .first()
-                        .map(|g| self.resolve_type_expr(g).to_string())
-                        .unwrap_or_else(|| "Any".into());
-                    Type::Prefab(inner)
-                }
-                other => Type::Named(other.to_string()),
-            },
-            TypeExpr::Optional { inner, .. } => {
-                Type::Optional(Box::new(self.resolve_type_expr(inner)))
-            }
-            TypeExpr::List { inner, .. } => Type::List(Box::new(self.resolve_type_expr(inner))),
-            TypeExpr::Map { key, value, .. } => Type::Map(
-                Box::new(self.resolve_type_expr(key)),
-                Box::new(self.resolve_type_expr(value)),
-            ),
-            TypeExpr::Error(_) => Type::Unknown,
-        }
+        type_of_expr(te)
     }
 
     fn collect_top_level(&mut self, module: &Module) {
@@ -748,6 +817,12 @@ impl<'a> Checker<'a> {
                                     "A default is made of numbers, text, vectors and lists: give the field the rest in its first state",
                                 ),
                             );
+                        }
+                        if expected.unwrap_optional().unwrap_or(&expected) == &Type::Actor
+                            && let Expr::String(actor, span) = def
+                            && !actor.is_empty()
+                        {
+                            self.check_spawned(&mut ctx, &SpawnWhat::Path(actor.clone(), *span));
                         }
                     }
                 }
@@ -1439,42 +1514,13 @@ impl<'a> Checker<'a> {
                 let _ = self.check_expr(ctx, target);
                 self.check_message(ctx, request)
             }
-            Expr::Spawn {
-                prefab,
-                overrides,
-                components,
-                ..
-            } => {
-                if let Some(pf) = prefab {
-                    if let Some(ps) = self.schema.prefabs.get(&pf.name) {
-                        self.references.push(ResolvedReference {
-                            span: pf.span,
-                            ty: Type::Prefab(pf.name.clone()),
-                            kind: SymbolKind::Prefab,
-                            title: format!("prefab {}", pf.name),
-                            doc: ps.doc.clone(),
-                            target: Some(ReferenceTarget::Prefab {
-                                name: pf.name.clone(),
-                                asset_path: ps.asset_path.clone(),
-                            }),
-                        });
+            Expr::Spawn { what, fields, components, .. } => {
+                let spawned = what.as_ref().map(|what| self.check_spawned(ctx, what));
+                for field in fields {
+                    let given = self.check_expr(ctx, &field.value);
+                    if let Some(spawned) = &spawned {
+                        self.check_spawn_field(spawned, field, &given);
                     }
-                }
-                if let Some(pf) = prefab
-                    && self.fields_to_spawn(&pf.name).is_none()
-                {
-                    self.diagnostics.push(
-                        Diagnostic::warning(
-                            "T0233",
-                            format!("`{}` is not a component written in Tarsia that this file knows: the new entity may have only a name and a place", pf.name),
-                            pf.span,
-                        )
-                        .with_help("The prefabs of the project cannot be spawned from Tarsia yet; a component of another script is known with `use`"),
-                    );
-                }
-                for ov in overrides {
-                    let given = self.check_expr(ctx, &ov.value);
-                    self.check_override(prefab.as_ref(), ov, &given);
                 }
                 let mut script: Option<String> = None;
                 for c in components {
@@ -2205,92 +2251,276 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The fields that `spawn` can write in a component, or `None` if it cannot put it on an
-    /// entity: it can with Transform and with the components written in Tarsia.
-    fn fields_to_spawn(&self, component: &str) -> Option<Vec<(String, Type)>> {
-        if component == "Transform" {
-            let transform = self.schema.components.get(component)?;
-            return Some(transform.fields.iter().map(|field| (field.name.clone(), field.ty.clone())).collect());
-        }
-        let written = self.components.get(component).or_else(|| self.imports.components.get(component))?;
-        Some(written.fields.iter().map(|(name, (ty, ..))| (name.clone(), ty.clone())).collect())
+    fn record_actor_ref(&mut self, actor: &ActorSchema, span: Span) {
+        self.references.push(ResolvedReference {
+            span,
+            ty: Type::Actor,
+            kind: SymbolKind::Actor,
+            title: format!("actor {}", label(&actor.actor)),
+            doc: Some(match &actor.doc {
+                Some(doc) => format!("{doc}\n\n`{}`", actor.actor),
+                None => format!("`{}`", actor.actor),
+            }),
+            target: Some(ReferenceTarget::Actor { actor: actor.actor.clone(), source: actor.source.clone() }),
+        });
     }
 
-    fn check_spawned_field(&mut self, component: &str, fields: &[(String, Type)], field: &Ident, value: &Expr, given: &Type) {
-        let Some((_, wanted)) = fields.iter().find(|(name, _)| *name == field.name) else {
-            let mut error = Diagnostic::error("T0231", format!("`{component}` has no field `{}`", field.name), field.span);
-            if let Some(near) = closest(&field.name, fields.iter().map(|(name, _)| name.as_str())) {
-                error = error.with_help(format!("Did you mean `{near}`?"));
+    /// What stands after `spawn`.
+    fn check_spawned(&mut self, ctx: &mut BodyCtx, what: &SpawnWhat) -> Spawned {
+        let schema = self.schema;
+        let (name, span, path) = match what {
+            SpawnWhat::Name(name) => (name.name.as_str(), name.span, false),
+            SpawnWhat::Path(path, span) => (path.as_str(), *span, true),
+            SpawnWhat::Value(value) => {
+                let ty = self.check_expr(ctx, value);
+                if !takes(&Type::Actor, &ty) && !takes(&Type::String, &ty) {
+                    self.diagnostics.push(
+                        Diagnostic::error("T0236", format!("`spawn (…)` takes an `actor`, found `{ty}`"), value.span())
+                            .with_help("A field of type `actor` holds one, and is chosen in Details"),
+                    );
+                }
+                return Spawned { name: "(…)".into(), ..Spawned::default() };
             }
-            self.diagnostics.push(error);
-            return;
         };
-        if !takes(wanted, given) {
-            let error = format!("`{}` of `{component}` is `{wanted}`, found `{given}`", field.name);
+        if name == MISSING_NAME {
+            return Spawned::default();
+        }
+        // A path is what it says: only a name can be written loosely.
+        let found: Vec<&ActorSchema> =
+            if path && is_file(name) { schema.actors.iter().filter(|actor| actor.actor == name).collect() } else { schema.actors_named(name) };
+        match found[..] {
+            [actor] => {
+                self.record_actor_ref(actor, span);
+                Spawned::of_actor(actor, self.imports, &self.components)
+            }
+            [] => {
+                let component = self.components.get(name).or_else(|| self.imports.components.get(name)).filter(|_| !path);
+                if let Some(component) = component {
+                    let (spawned, file) = (Spawned::of_component(component, true), component.span.file);
+                    let target = if file == self.file { ReferenceTarget::SameFile(component.span) } else { ReferenceTarget::ScriptFile { file, span: component.span } };
+                    self.references.push(ResolvedReference {
+                        span,
+                        ty: Type::Named(name.to_owned()),
+                        kind: SymbolKind::Component,
+                        title: format!("component {name}"),
+                        doc: component.doc.clone(),
+                        target: Some(target),
+                    });
+                    return spawned;
+                }
+                self.report_unknown_actor(name, span, path);
+                Spawned { name: name.to_owned(), ..Spawned::default() }
+            }
+            _ => {
+                let files: Vec<String> = found.iter().map(|actor| format!("`{}`", actor.actor)).collect();
+                self.diagnostics.push(
+                    Diagnostic::error("T0234", format!("`{name}` can be {} actors: {}", files.len(), files.join(", ")), span)
+                        .with_help(format!("Say which one by its path: `spawn \"{}\"`", found[0].actor)),
+                );
+                Spawned { name: name.to_owned(), ..Spawned::default() }
+            }
+        }
+    }
+
+    fn report_unknown_actor(&mut self, name: &str, span: Span, path: bool) {
+        if !path && self.imports.scripts.contains_key(name) {
+            self.diagnostics.push(
+                Diagnostic::warning("T0233", format!("The component `{name}` is of another file: what is written in it is not checked"), span)
+                    .with_help("Bring it in with `use`"),
+            );
+            return;
+        }
+        // Only the game knows the actors that its code, or the engine's, declares.
+        let certain = match self.schema.actors_known {
+            ActorsKnown::All => true,
+            ActorsKnown::Files => is_file(name),
+            ActorsKnown::Nothing => false,
+        };
+        let message = format!("There is no actor `{name}`");
+        let near = if is_file(name) {
+            closest(name, self.schema.actors.iter().map(|actor| actor.actor.as_str()))
+        } else {
+            let own = self.components.keys().chain(self.imports.components.keys()).map(String::as_str);
+            closest(name, self.schema.actors.iter().map(|actor| label(&actor.actor)).chain(own))
+        };
+        let help = near.map(|near| format!("Did you mean `{near}`?"));
+        self.diagnostics.push(if certain {
+            let help = help.unwrap_or_else(|| "`spawn` takes the name or the path of an actor, or a component written in Tarsia".into());
+            Diagnostic::error("T0235", message, span).with_help(help)
+        } else {
+            let help = help.unwrap_or_else(|| "If the game declares it in its code, it is found when it runs".into());
+            Diagnostic::warning("T0235", format!("{message} among the files of the project"), span).with_help(help)
+        });
+    }
+
+    /// A field between the braces, with its value: that it exists and takes it.
+    fn check_field_value(&mut self, owner: &str, field: &SpawnedField, name: &Ident, value: &Expr, given: &Type) {
+        self.references.push(ResolvedReference {
+            span: name.span,
+            ty: field.ty.clone(),
+            kind: SymbolKind::Field,
+            title: format!("{}: {}", field.name, field.ty),
+            doc: field.doc.clone(),
+            target: match field.span {
+                Some(span) if span.file == self.file => Some(ReferenceTarget::SameFile(span)),
+                Some(span) => Some(ReferenceTarget::ScriptFile { file: span.file, span }),
+                None => Some(ReferenceTarget::RustComponent { name: owner.to_owned(), member: Some(field.name.clone()) }),
+            },
+        });
+        if !takes(&field.ty, given) {
+            let error = format!("`{}` of `{owner}` is `{}`, found `{given}`", field.name, field.ty);
             self.diagnostics.push(Diagnostic::error("T0229", error, value.span()));
         }
     }
 
-    /// `Transform.position: here` or `score: 7` in `spawn Marker { … }`.
-    fn check_override(&mut self, prefab: Option<&Ident>, field: &SpawnField, given: &Type) {
-        let Some(prefab) = prefab else { return };
-        // Of a prefab of the project the fields are not known.
-        let own = self.fields_to_spawn(&prefab.name);
+    fn check_spawned_field(&mut self, owner: &str, fields: &[SpawnedField], name: &Ident, value: &Expr, given: &Type) {
+        match fields.iter().find(|field| field.name == name.name) {
+            Some(field) => self.check_field_value(owner, field, name, value, given),
+            None => {
+                let mut error = Diagnostic::error("T0231", format!("`{owner}` has no field `{}`", name.name), name.span);
+                if let Some(near) = closest(&name.name, fields.iter().map(|field| field.name.as_str())) {
+                    error = error.with_help(format!("Did you mean `{near}`?"));
+                }
+                self.diagnostics.push(error);
+            }
+        }
+    }
+
+    fn fields_of(component: &ComponentSchema) -> Vec<SpawnedField> {
+        let field = |field: &FieldSchema| SpawnedField { name: field.name.clone(), ty: field.ty.clone(), doc: field.doc.clone(), span: None };
+        component.fields.iter().map(field).collect()
+    }
+
+    /// `position: here`, `speed: 3`, `Health.current: 5` in `spawn Orc { … }`.
+    fn check_spawn_field(&mut self, spawned: &Spawned, field: &SpawnField, given: &Type) {
+        let transform = self.schema.components.get("Transform").map(Self::fields_of).unwrap_or_default();
         match field.path.as_slice() {
             [name] => {
-                let placed = own.as_ref().is_none_or(|own| !own.iter().any(|(field, _)| *field == name.name));
-                if placed && matches!(name.name.as_str(), "position" | "rotation" | "scale") {
-                    let transform = self.fields_to_spawn("Transform").unwrap_or_default();
+                let own = spawned.fields.iter().find(|own| own.name == name.name);
+                if own.is_none() && PLACE.contains(&name.name.as_str()) {
                     self.check_spawned_field("Transform", &transform, name, &field.value, given);
-                } else if let Some(own) = own {
-                    self.check_spawned_field(&prefab.name, &own, name, &field.value, given);
+                } else if own.is_some() || spawned.known {
+                    // A field of a Rust component is written with the name of the component.
+                    let owner = spawned.components.iter().find(|c| own.is_none() && c.fields.iter().any(|field| field.name == name.name));
+                    if let Some(owner) = owner {
+                        let error = format!("`{}` has no field `{}`", spawned.name, name.name);
+                        let help = format!("Its component `{0}` does: write `{0}.{1}`", owner.name, name.name);
+                        self.diagnostics.push(Diagnostic::error("T0231", error, name.span).with_help(help));
+                    } else {
+                        self.check_spawned_field(&spawned.name, &spawned.fields, name, &field.value, given);
+                    }
                 }
             }
-            [component, name] if component.name == "Transform" || component.name == prefab.name => {
+            [component, name] if component.name == "Transform" => {
                 self.record_component_ref(component);
-                if let Some(fields) = self.fields_to_spawn(&component.name) {
-                    self.check_spawned_field(&component.name, &fields, name, &field.value, given);
-                }
+                self.check_spawned_field("Transform", &transform, name, &field.value, given);
             }
-            _ if own.is_some() => {
+            [component, name] if spawned.script.as_ref() == Some(&component.name) => {
+                self.record_component_ref(component);
+                self.check_spawned_field(&component.name, &spawned.fields, name, &field.value, given);
+            }
+            [component, ..] if self.is_script(&component.name) => {
                 let path: Vec<&str> = field.path.iter().map(|part| part.name.as_str()).collect();
-                self.diagnostics.push(
-                    Diagnostic::error("T0231", format!("`spawn {}` cannot write `{}`", prefab.name, path.join(".")), field.span)
-                        .with_help(format!("It writes the fields of Transform and those of `{}`", prefab.name)),
-                );
+                let help = match &spawned.script {
+                    Some(script) => format!("The script it runs is `{script}`"),
+                    None => "It runs no script".to_owned(),
+                };
+                let error = format!("`spawn {}` cannot write `{}`", spawned.name, path.join("."));
+                self.diagnostics.push(Diagnostic::error("T0231", error, field.span).with_help(help));
             }
-            _ => {}
+            [component, path @ ..] => self.check_rust_field(component, path, &spawned.components, &field.value, given),
+            [] => {}
+        }
+    }
+
+    fn is_script(&self, component: &str) -> bool {
+        [&self.components, &self.imports.components, &self.imports.scripts].iter().any(|known| known.contains_key(component))
+    }
+
+    /// A Rust component that `spawn` names; `false` if it is known not to exist.
+    fn check_rust_component(&mut self, component: &Ident, on_root: &[ComponentSchema]) -> bool {
+        self.record_component_ref(component);
+        let known = self.schema.rust_components.contains_key(&component.name) || on_root.iter().any(|c| c.name == component.name);
+        if known || component.name == MISSING_NAME {
+            return true;
+        }
+        let names = self.schema.rust_components.keys().chain(on_root.iter().map(|c| &c.name)).chain(self.components.keys()).map(String::as_str);
+        let near = closest(&component.name, names.chain(["Transform"])).map(|near| format!("Did you mean `{near}`?"));
+        if self.schema.actors_known == ActorsKnown::All {
+            let help = near.unwrap_or_else(|| "`spawn` takes Transform, a `component` written in Tarsia and the Rust components with `Reflect`".into());
+            self.diagnostics.push(Diagnostic::error("T0231", format!("There is no component `{}`", component.name), component.span).with_help(help));
+            return false;
+        }
+        // Without the game the Rust components are not known.
+        if let Some(near) = near {
+            self.diagnostics.push(Diagnostic::warning("T0233", format!("Is there a component `{}`?", component.name), component.span).with_help(near));
+        }
+        true
+    }
+
+    fn check_rust_field(&mut self, component: &Ident, path: &[Ident], on_root: &[ComponentSchema], value: &Expr, given: &Type) {
+        if !self.check_rust_component(component, on_root) {
+            return;
+        }
+        let Some(name) = path.first() else { return };
+        // What a file writes are fields of the component, but it may leave some out.
+        let certain = self.schema.rust_components.get(&component.name);
+        let Some(schema) = certain.or_else(|| on_root.iter().find(|c| c.name == component.name)) else { return };
+        let fields = Self::fields_of(schema);
+        match fields.iter().find(|field| field.name == name.name) {
+            Some(field) if path.len() == 1 => self.check_field_value(&component.name, field, name, value, given),
+            Some(_) => {}
+            None if certain.is_some() => self.check_spawned_field(&component.name, &fields, name, value, given),
+            None => {
+                let mut warning = Diagnostic::warning("T0233", format!("Has `{}` a field `{}`?", component.name, name.name), name.span);
+                if let Some(near) = closest(&name.name, fields.iter().map(|field| field.name.as_str())) {
+                    warning = warning.with_help(format!("Did you mean `{near}`?"));
+                }
+                self.diagnostics.push(warning);
+            }
         }
     }
 
     /// `Spark(life: 0.4s)` in `spawn { … }`.
     fn check_new_component(&mut self, id: &Ident, args: &[CallArg], given: &[Type], script: &mut Option<String>) {
-        self.record_component_ref(id);
-        let Some(fields) = self.fields_to_spawn(&id.name) else {
-            self.diagnostics.push(
-                Diagnostic::error("T0231", format!("`spawn` cannot put `{}` on an entity", id.name), id.span)
-                    .with_help("It can with Transform and with a `component` written in Tarsia"),
-            );
-            return;
+        let written = self.components.get(&id.name).or_else(|| self.imports.components.get(&id.name));
+        let fields = if id.name == "Transform" {
+            self.schema.components.get("Transform").map(Self::fields_of)
+        } else {
+            written.map(|component| Spawned::of_component(component, true).fields)
         };
-        if id.name != "Transform" {
-            if let Some(first) = script {
-                self.diagnostics.push(
-                    Diagnostic::error("T0231", format!("An entity runs one script: it has `{first}` already"), id.span)
-                        .with_help("Put what both do in one component, or spawn two entities"),
-                );
-                return;
+        if fields.is_some() {
+            self.record_component_ref(id);
+            if id.name != "Transform" {
+                if let Some(first) = script {
+                    self.diagnostics.push(
+                        Diagnostic::error("T0231", format!("An entity runs one script: it has `{first}` already"), id.span)
+                            .with_help("Put what both do in one component, or spawn two entities"),
+                    );
+                    return;
+                }
+                *script = Some(id.name.clone());
             }
+        } else if self.imports.scripts.contains_key(&id.name) {
             *script = Some(id.name.clone());
+            self.report_unknown_actor(&id.name, id.span, false);
+            return;
+        } else if !self.check_rust_component(id, &[]) {
+            return;
         }
         for (arg, given) in args.iter().zip(given) {
-            match &arg.name {
-                Some(name) => self.check_spawned_field(&id.name, &fields, name, &arg.value, given),
-                None => {
-                    let example = fields.iter().map(|(name, _)| name.as_str()).min().unwrap_or("field");
+            match (&arg.name, &fields) {
+                (Some(name), Some(fields)) => self.check_spawned_field(&id.name, fields, name, &arg.value, given),
+                (Some(name), None) => {
+                    if self.schema.rust_components.contains_key(&id.name) {
+                        self.check_rust_field(id, std::slice::from_ref(name), &[], &arg.value, given);
+                    }
+                }
+                (None, _) => {
+                    let first = fields.as_ref().and_then(|fields| fields.iter().map(|field| field.name.as_str()).min());
                     self.diagnostics.push(
                         Diagnostic::error("T0231", format!("Say which field of `{}` takes this value", id.name), arg.span)
-                            .with_help(format!("Like `{}({example}: …)`", id.name)),
+                            .with_help(format!("Like `{}({}: …)`", id.name, first.unwrap_or("field"))),
                     );
                 }
             }

@@ -33,6 +33,8 @@ pub enum ThumbnailKind {
     Model,
     /// A Gaussian splat (`.ply`, `.spz`), framed whole.
     Splat,
+    /// An actor (`.oxactor`): what can be seen of its objects, framed whole.
+    Actor,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

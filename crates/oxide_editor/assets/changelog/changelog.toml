@@ -10,6 +10,40 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-25"
+title = "Actors"
+summary = "Make an object once, place it a hundred times, and change it in one place."
+also = [
+    "Doors, moving platforms, jump pads, coins, trigger volumes and lamps come with the engine, in the Add menu: they work without a line of code.",
+    "Character: the animated Mannequin, ready to walk where the game tells it.",
+    "Actors in Actors, and variants that follow another Actor except for what you change.",
+    "Apply Changes: what you changed in one copy becomes the actor's, for all the others.",
+    "Add › Player Start: where the player starts, and the actor it is made from.",
+    "Actors can be declared in Rust with `app.add_actor`, and placed like the others.",
+    "Tarsia: `spawn Orc { position: here, speed: 3.0 }` makes an actor, and a field of type `actor` is chosen in Details.",
+    "The First Person and Third Person templates are small courses made of Actors.",
+    "A level with a player and no camera of its own is played through the level's camera.",
+]
+fixed = [
+    "Landscape: no more holes in the ground while the camera moves.",
+    "Water reflects the sky of the level, and what is behind it stays in place at every quality and resolution.",
+    "Objects no longer turn black for a frame when the resolution goes up in levels with water, rain, snow or dust.",
+    "With hardware ray tracing, what is in the shade is no longer reflected black in the water and on smooth materials.",
+    "Moving floors carry who stands on them.",
+    "A trigger notices the characters that walk into it.",
+    "Every Play is a new game: the score, the pause and the end of the last match do not carry over.",
+    "Stop also empties the lists that grew while playing, such as an inventory.",
+    "Importing the same model twice writes the same file.",
+    "Changing the modules of a particle effect no longer closes the game.",
+]
+
+[[release.highlight]]
+title = "Objects made once"
+text = "Right click what you have built and choose Create Actor: place it in every level, and when you change it every copy follows. Each copy can still have its own values."
+media = "actors.webp"
+docs = "gameplay/actors"
+
+[[release]]
 date = "2026-12-24"
 title = "Living forests"
 summary = "Woods that hold up from the leaf to the horizon, icons and settings for your game, and each version now tells you what it brings."

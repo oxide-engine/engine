@@ -9,13 +9,13 @@
 
 use crate::primitives::{BaseColor, Shape};
 use crate::scene;
-use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_axes::{DOWN, FORWARD, LOOK_FORWARD, UP};
 use oxide_protocol::editing::{
-    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
+    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityKind, EntityList, PartInfo, Reparent, RootInfo, SerializedEntities,
     SpawnEntities, SpawnedEntities, methods,
 };
 use oxide_remote::editor::{EditorCamera, EditorState};
@@ -49,8 +49,30 @@ fn entity(bits: u64, world: &World) -> Result<Entity, bevy::remote::BrpError> {
 fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: CreateEntity = parse_params(params)?;
     let parent = request.parent.map(|bits| entity(bits, world)).transpose()?;
+    let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
     let created = create_all(world, request.kind, parent);
+    if let Some(position) = request.position
+        && let Some(mut transform) = world.get_mut::<Transform>(created[0])
+    {
+        transform.translation = position.into();
+    }
+    // In the window of an actor, everything that came is an object of the actor.
+    if let Some(parent) = parent.filter(|parent| is_asleep(world, *parent)) {
+        for &entity in &created {
+            crate::actors::instance::adopt(world, entity, parent);
+        }
+    }
     json(EntityList { entities: created.into_iter().map(Entity::to_bits).collect() })
+}
+
+/// An object of an actor open in its window ([`crate::actors`]).
+fn is_asleep(world: &World, entity: Entity) -> bool {
+    world.get::<bevy::ecs::entity_disabling::Disabled>(entity).is_some()
+}
+
+/// Where an entity is: in the level, or in the actor whose window it is in.
+fn place_of(world: &World, entity: Entity) -> GlobalTransform {
+    if is_asleep(world, entity) { crate::actors::instance::place_of(world, entity) } else { world.get::<GlobalTransform>(entity).copied().unwrap_or_default() }
 }
 
 /// [`create_all`], without what comes with the entity.
@@ -79,6 +101,18 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
         Some(_) => Transform::default(),
         None => Transform::from_translation(world_position),
     };
+
+    #[cfg(feature = "gameplay")]
+    if matches!(kind, EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer) {
+        match make_player(world, kind, world_position, parent) {
+            Ok(made) => return made,
+            Err(err) => error!("{}: {err}", kind.label()),
+        }
+    }
+    #[cfg(feature = "gameplay")]
+    if kind == EntityKind::PlayerStart {
+        return make_start(world, world_position, parent);
+    }
 
     let mut entity = world.spawn((Name::new(kind.label()), transform, Visibility::default()));
     let gray = BaseColor(Color::srgb(0.8, 0.8, 0.8));
@@ -138,14 +172,8 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
                 });
             }
         }
-        EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer => {
-            #[cfg(feature = "gameplay")]
-            {
-                entity.insert((Name::new("Player"), gray));
-                let player = entity.id();
-                with_it.extend(entity.world_scope(|world| make_player(world, player, kind, parent.is_none())));
-            }
-        }
+        // Actors of the engine (above).
+        EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer | EntityKind::PlayerStart => {}
         // The renderer's entities: their look is given by the components of
         // `oxide_render` (without the `render` feature they stay empty).
         EntityKind::RenderSettings => {
@@ -291,7 +319,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
         }
     }
     #[cfg(feature = "physics")]
-    add_body(&mut entity, kind);
+    add_body(&mut entity, kind, parent);
     let id = entity.id();
     if let Some(parent) = parent {
         world.entity_mut(id).insert(ChildOf(parent));
@@ -300,28 +328,59 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
     with_it
 }
 
-/// Makes the entity a player ready for Play, as in the First Person and Third Person
-/// templates: a capsule to see it, standing where the view looks, its controller, and the
-/// camera that follows it, unless the level has one. The camera is not a child: the
-/// controllers place it in the world.
+/// From the feet to the middle of the engine's players, where their origin is.
 #[cfg(feature = "gameplay")]
-fn make_player(world: &mut World, player: Entity, kind: EntityKind, stand: bool) -> Option<Entity> {
-    use oxide_gameplay::prelude::{CameraRail, Cameraman, FirstPersonCamera, FirstPersonController, ThirdPersonController};
-    use oxide_physics::RigidBody;
-    const HEIGHT: f32 = 1.8;
+const PLAYER_HALF_HEIGHT: f32 = 0.9;
+
+/// A player ready for Play, as in the First Person and Third Person templates: an
+/// instance of the engine's actor standing where the view looks, and the camera that
+/// follows it, unless the level has one.
+#[cfg(feature = "gameplay")]
+fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Option<Entity>) -> Result<Vec<Entity>, String> {
+    use crate::actors::engine::{FIRST_PERSON_PLAYER, THIRD_PERSON_PLAYER};
     let third = kind == EntityKind::ThirdPersonPlayer;
-    let radius = if third { 0.35 } else { 0.4 };
-    if stand && let Some(ground) = crate::instances::surface_in_view(world) {
-        world.entity_mut(player).insert(Transform::from_translation(ground + UP * HEIGHT / 2.0));
+    let actor = if third { THIRD_PERSON_PLAYER } else { FIRST_PERSON_PLAYER };
+    if let Some(parent) = parent {
+        let asleep = is_asleep(world, parent);
+        let player = crate::actors::instance::spawn_as(world, actor, Transform::default(), asleep)?;
+        // An open actor adopts it with the rest of what was created.
+        if !asleep {
+            world.entity_mut(player).insert(ChildOf(parent));
+        }
+        return Ok(vec![player]);
     }
-    let mut entity = world.entity_mut(player);
-    entity.insert((Shape::Capsule { radius, length: HEIGHT - 2.0 * radius }, RigidBody::Kinematic));
-    if third {
-        entity.insert(ThirdPersonController::default());
-    } else {
-        entity.insert(FirstPersonController::default());
+    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
+    let player = crate::actors::instance::spawn_actor(world, actor, Transform::from_translation(place))?;
+    let mut made = vec![player];
+    made.extend(player_camera(world, place, third));
+    Ok(made)
+}
+
+/// Where the player starts. In a level without a player it makes one, the engine's
+/// seen from behind, and has the camera for it: Play works at once, and Details
+/// says which actor to use instead.
+#[cfg(feature = "gameplay")]
+fn make_start(world: &mut World, in_front: Vec3, parent: Option<Entity>) -> Vec<Entity> {
+    use oxide_gameplay::prelude::{PlayerPawn, PlayerStart};
+    let name = Name::new(EntityKind::PlayerStart.label());
+    if let Some(parent) = parent {
+        return vec![world.spawn((name, PlayerStart::default(), Transform::default(), Visibility::default(), ChildOf(parent))).id()];
     }
-    let feet = entity.get::<Transform>().map_or(Vec3::ZERO, |transform| transform.translation);
+    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
+    let lonely = world.query_filtered::<(), Or<(With<PlayerPawn>, With<PlayerStart>)>>().iter(world).next().is_none();
+    let actor = if lonely { crate::actors::engine::THIRD_PERSON_PLAYER.to_string() } else { String::new() };
+    let start = PlayerStart { actor, ..default() };
+    let mut made = vec![world.spawn((name, start, Transform::from_translation(place), Visibility::default())).id()];
+    if lonely {
+        made.extend(player_camera(world, place, true));
+    }
+    made
+}
+
+/// The camera is not a part of the player: the controllers place it in the world.
+#[cfg(feature = "gameplay")]
+fn player_camera(world: &mut World, feet: Vec3, third: bool) -> Option<Entity> {
+    use oxide_gameplay::prelude::{CameraRail, Cameraman, FirstPersonCamera, FirstPersonController};
     let has_camera = if third {
         world.query_filtered::<(), With<Cameraman>>().iter(world).next().is_some()
     } else {
@@ -355,8 +414,9 @@ fn make_player(world: &mut World, player: Entity, kind: EntityKind, stand: bool)
 /// The body of the shapes, as in Unreal: a shape placed in the level blocks
 /// (a static body with a collider as large as the shape), a physics actor is
 /// moved by the simulation. Both can be changed in Details (`RigidBody`) or removed.
+/// Below something with a body, a shape is one more piece of that body.
 #[cfg(feature = "physics")]
-fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
+fn add_body(entity: &mut EntityWorldMut, kind: EntityKind, parent: Option<Entity>) {
     use oxide_physics::RigidBody;
     let body = match kind {
         EntityKind::Cube | EntityKind::Sphere | EntityKind::Plane | EntityKind::Cylinder | EntityKind::Capsule => RigidBody::Static,
@@ -364,11 +424,17 @@ fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
         _ => return,
     };
     let Some(shape) = entity.get::<Shape>().copied() else { return };
-    entity.insert((body, shape.collider()));
+    entity.insert(shape.collider());
+    let world = entity.world();
+    let above = std::iter::successors(parent, |above| world.get::<ChildOf>(*above).map(ChildOf::parent));
+    let piece = body == RigidBody::Static && above.into_iter().any(|above| world.get::<RigidBody>(above).is_some());
+    if !piece {
+        entity.insert(body);
+    }
 }
 
 /// The roots of a set of entities: those without ancestors in the set.
-fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
+pub(crate) fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
     let set: EntityHashSet = entities.iter().copied().collect();
     entities
         .iter()
@@ -405,11 +471,39 @@ fn with_descendants(world: &World, roots: &[Entity]) -> Vec<Entity> {
     out
 }
 
+/// The new ids of the objects of instances that have been made again: they are told by
+/// their place in the actor.
+pub(crate) fn new_parts(world: &World, map: &EntityHashMap<Entity>, parts: &[PartInfo]) -> Vec<(u64, u64)> {
+    let mut objects = EntityHashMap::default();
+    let mut out = Vec::new();
+    for part in parts {
+        let Some(&new) = Entity::try_from_bits(part.instance).and_then(|old| map.get(&old)) else { continue };
+        let objects = objects.entry(new).or_insert_with(|| crate::actors::instance::objects(world, new));
+        if let Some(entity) = objects.get(&part.object) {
+            out.push((part.entity, entity.to_bits()));
+        }
+    }
+    out
+}
+
+/// The objects of the actor instances among `entities`.
+pub(crate) fn instance_parts(world: &World, entities: &[Entity]) -> Vec<PartInfo> {
+    let instances = entities.iter().filter(|entity| world.get::<crate::actors::ActorState>(**entity).is_some());
+    let parts = instances.flat_map(|&instance| {
+        let objects = crate::actors::instance::objects(world, instance).into_iter().filter(move |(_, entity)| *entity != instance);
+        objects.map(move |(object, entity)| PartInfo { instance: instance.to_bits(), object, entity: entity.to_bits() })
+    });
+    let mut parts: Vec<PartInfo> = parts.collect();
+    parts.sort_by(|a, b| (a.instance, &a.object).cmp(&(b.instance, &b.object)));
+    parts
+}
+
 /// Serializes the given entities with their descendants.
 pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEntities, String> {
     let roots = roots_of(world, entities);
     let all = with_descendants(world, &roots);
     let detach: EntityHashSet = roots.iter().copied().collect();
+    let parts = instance_parts(world, &all);
     let (data, _) = scene::serialize_entities(world, all, &detach)?;
     let roots = roots
         .iter()
@@ -418,7 +512,7 @@ pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEnt
             parent: world.get::<ChildOf>(*root).map(|child_of| child_of.parent().to_bits()),
         })
         .collect();
-    Ok(SerializedEntities { data, roots })
+    Ok(SerializedEntities { data, roots, parts })
 }
 
 fn serialize_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -430,7 +524,10 @@ fn serialize_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// Respawns a serialized group, putting each root back under the requested
 /// parent (if it still exists) and moving it by `offset`.
 pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntities, String> {
-    let map = scene::spawn_from_text(world, &request.data)?;
+    let parents = request.roots.iter().filter_map(|info| Entity::try_from_bits(info.parent?)).filter(|parent| world.get_entity(*parent).is_ok());
+    let asleep = parents.into_iter().any(|parent| is_asleep(world, parent));
+    let objects = scene::deserialize(world, &request.data)?;
+    let map = scene::spawn_scene(world, &objects, asleep)?;
     let mut roots = Vec::new();
     for info in &request.roots {
         let Some(old) = Entity::try_from_bits(info.entity) else { continue };
@@ -449,7 +546,8 @@ pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntiti
         }
         roots.push((info.entity, new.to_bits()));
     }
-    let all = map.iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    let mut all: Vec<(u64, u64)> = map.iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    all.extend(new_parts(world, &map, &request.parts));
     Ok(SpawnedEntities { roots, all })
 }
 
@@ -457,7 +555,7 @@ pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntiti
 /// Duplicate does: the pairs (original, copy) of every entity copied. Used by
 /// Alt + gizmo drag in the editor ([`oxide_remote::editor::DuplicateHook`]).
 pub fn duplicate(world: &mut World, entities: &[Entity]) -> Vec<(Entity, Entity)> {
-    let result = serialize(world, entities).and_then(|group| spawn(world, &SpawnEntities { data: group.data, roots: group.roots, offset: None }));
+    let result = serialize(world, entities).and_then(|group| spawn(world, &SpawnEntities { data: group.data, roots: group.roots, parts: Vec::new(), offset: None }));
     match result {
         Ok(spawned) => spawned
             .all
@@ -479,6 +577,9 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn despawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: EntityList = parse_params(params)?;
     let entities = request.entities.iter().map(|bits| entity(*bits, world)).collect::<Result<Vec<_>, _>>()?;
+    // The objects of an actor go with their instance, or in the window of the actor.
+    let is_root = |entity: Entity| is_asleep(world, entity) && world.get::<ChildOf>(entity).is_none();
+    let entities: Vec<Entity> = entities.into_iter().filter(|entity| world.get::<AssetPart>(*entity).is_none() && !is_root(*entity)).collect();
     let serialized = serialize(world, &entities).map_err(internal_error)?;
     for root in roots_of(world, &entities) {
         if let Ok(entity) = world.get_entity_mut(root) {
@@ -492,7 +593,17 @@ fn despawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
 /// become a child of itself or of one of its descendants.
 pub fn reparent(world: &mut World, entities: &[Entity], parent: Option<Entity>) -> Vec<Entity> {
     let mut changed = Vec::new();
+    let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
     for &entity in entities {
+        // The place of a piece is decided by what it is a piece of.
+        if world.get::<AssetPart>(entity).is_some() {
+            continue;
+        }
+        // Nothing goes from the window of an actor to the level, or back.
+        let top = |entity: Entity| std::iter::successors(Some(entity), |entity| world.get::<ChildOf>(*entity).map(ChildOf::parent)).last();
+        if is_asleep(world, entity) && parent.and_then(top) != top(entity) || parent.is_some_and(|parent| is_asleep(world, parent) != is_asleep(world, entity)) {
+            continue;
+        }
         if Some(entity) == parent || world.get::<ChildOf>(entity).map(ChildOf::parent) == parent {
             continue;
         }
@@ -510,8 +621,8 @@ pub fn reparent(world: &mut World, entities: &[Entity], parent: Option<Entity>) 
                 continue;
             }
         }
-        let global = world.get::<GlobalTransform>(entity).copied().unwrap_or_default();
-        let parent_global = parent.and_then(|parent| world.get::<GlobalTransform>(parent).copied());
+        let global = place_of(world, entity);
+        let parent_global = parent.map(|parent| place_of(world, parent));
         let local = match parent_global {
             Some(parent_global) => global.reparented_to(&parent_global),
             None => global.compute_transform(),
@@ -676,6 +787,7 @@ mod tests {
             world,
             &SpawnEntities {
                 data: serialized.data,
+                parts: Vec::new(),
                 roots: vec![RootInfo { entity: root.to_bits(), parent: None }],
                 offset: Some([0.0, 0.0, 5.0]),
             },
@@ -727,6 +839,10 @@ mod tests {
         let ball = create(world, EntityKind::PhysicsSphere, None);
         assert_eq!(world.get::<RigidBody>(ball), Some(&RigidBody::Dynamic));
         assert_eq!(world.get::<Collider>(ball), Some(&Collider::Sphere { radius: 0.5 }));
+        // Below something with a body, a shape is a piece of it.
+        let handle = create(world, EntityKind::Cube, Some(falling));
+        assert!(world.get::<RigidBody>(handle).is_none());
+        assert!(world.get::<Collider>(handle).is_some());
         // What is not a shape gets no body.
         let empty = create(world, EntityKind::Empty, None);
         assert!(world.get::<RigidBody>(empty).is_none());
@@ -737,9 +853,10 @@ mod tests {
     #[test]
     fn a_player_comes_with_a_camera_that_looks_like_the_level() {
         use oxide_gameplay::prelude::{Cameraman, FirstPersonCamera, FirstPersonController, ThirdPersonController};
-        use oxide_physics::{CharacterController, Collider, RigidBody};
+        use oxide_physics::{CharacterController, RigidBody};
         let mut app = app();
         app.register_type::<Camera3d>().register_type::<Projection>();
+        app.add_plugins((bevy::state::app::StatesPlugin, oxide_physics::OxidePhysicsPlugin, oxide_gameplay::OxideGameplayPlugin, crate::actors::plugin));
         let world = app.world_mut();
         let wide = Projection::Perspective(PerspectiveProjection { fov: 1.5, ..default() });
         let plain = world.spawn((Name::new("Camera"), Camera3d::default(), wide, Transform::default())).id();
@@ -748,8 +865,7 @@ mod tests {
         let &[player, camera] = created.as_slice() else { panic!("a player and its camera") };
         assert!(world.get::<ThirdPersonController>(player).is_some() && world.get::<CharacterController>(player).is_some());
         assert_eq!(world.get::<RigidBody>(player), Some(&RigidBody::Kinematic));
-        // What is seen is what collides.
-        assert_eq!(world.get::<Shape>(player).unwrap().collider(), *world.get::<Collider>(player).unwrap());
+        assert_eq!(world.get::<crate::actors::Actor>(player).unwrap().actor, "Third Person Player");
         assert!(world.get::<Cameraman>(camera).is_some());
         assert!(matches!(world.get::<Projection>(camera), Some(Projection::Perspective(view)) if view.fov == 1.5), "as the camera of the level");
         assert!(world.get::<Cameraman>(plain).is_none(), "the camera of the level stays as it was");
@@ -758,8 +874,28 @@ mod tests {
 
         let created = create_all(world, EntityKind::FirstPersonPlayer, None);
         assert!(world.get::<FirstPersonController>(created[0]).is_some());
-        assert_eq!(world.get::<Shape>(created[0]).unwrap().collider(), *world.get::<Collider>(created[0]).unwrap());
         assert!(world.get::<FirstPersonCamera>(created[1]).is_some() && world.get::<Cameraman>(created[1]).is_none());
+    }
+
+    #[cfg(feature = "gameplay")]
+    #[test]
+    fn a_player_start_makes_the_player_a_level_does_not_have() {
+        use oxide_gameplay::prelude::{Cameraman, PlayerPawn, PlayerStart};
+        let mut app = app();
+        app.register_type::<Camera3d>().register_type::<Projection>();
+        let world = app.world_mut();
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        let &[start, camera] = created.as_slice() else { panic!("a start and the camera of its player") };
+        assert_eq!(world.get::<PlayerStart>(start).unwrap().actor, "Third Person Player");
+        assert!(world.get::<Cameraman>(camera).is_some());
+        // Another start is only a place, and so is the first of a level with its player.
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
+        world.despawn(start);
+        world.despawn(created[0]);
+        world.spawn(PlayerPawn);
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
     }
 
     #[cfg(feature = "physics")]

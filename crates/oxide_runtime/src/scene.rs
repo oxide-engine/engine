@@ -159,6 +159,7 @@ pub fn serialize_entities(
             })
         })
         .collect();
+    let actors = crate::actors::instance::saved(world, &entities);
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     let mut scene = DynamicWorldBuilder::from_world(world, &registry)
@@ -168,6 +169,10 @@ pub fn serialize_entities(
 
     let mut skipped = Vec::new();
     for entity in &mut scene.entities {
+        // Of an instance of an actor only what is its own.
+        if let Some(saved) = actors.get(&entity.entity) {
+            crate::actors::instance::write_saved(entity, saved);
+        }
         // A mesh subdivided for Displacement saves its original.
         #[cfg(feature = "render")]
         if let Some(source) = world.get::<oxide_render::material_graph::tessellation::TessellatedMesh>(entity.entity) {
@@ -265,6 +270,9 @@ pub(crate) const CHILDREN: &str = "bevy_ecs::hierarchy::Children";
 const ASSET_INSTANCE: &str = "oxide_runtime::instances::AssetInstance";
 
 pub(crate) fn is_authoring(type_path: &str) -> bool {
+    if crate::actors::RUNTIME_TYPES.contains(&type_path) {
+        return false;
+    }
     // The internal components of the physics engine are rebuilt from ours.
     #[cfg(feature = "physics")]
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
@@ -280,7 +288,7 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
 
 /// A mesh or a material with a path (`house.gltf#Mesh0/Primitive0`): the
 /// scene saves the path and on loading the handle comes back.
-fn comes_from_file(component: &dyn PartialReflect) -> bool {
+pub(crate) fn comes_from_file(component: &dyn PartialReflect) -> bool {
     component.try_downcast_ref::<Mesh3d>().is_some_and(|mesh| mesh.0.path().is_some())
         || component.try_downcast_ref::<MeshMaterial3d<StandardMaterial>>().is_some_and(|material| material.0.path().is_some())
 }
@@ -372,15 +380,16 @@ pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
-    link_children(world, &entity_map);
+    link_children(world, &scene, &entity_map);
+    crate::actors::instance::spawn_waiting(world);
     Ok(scene.entities.len())
 }
 
 /// The children of an asset instance: its `Children` list is not saved, and
-/// when writing a Bevy scene it is not derived from `ChildOf`.
-fn link_children(world: &mut World, entities: &EntityHashMap<Entity>) {
-    let mut written: Vec<Entity> = entities.values().copied().collect();
-    written.sort();
+/// when writing a Bevy scene it is not derived from `ChildOf`. They are in the order of
+/// the file.
+fn link_children(world: &mut World, scene: &DynamicWorld, entities: &EntityHashMap<Entity>) {
+    let written: Vec<Entity> = scene.entities.iter().filter_map(|entity| entities.get(&entity.entity).copied()).collect();
     let linked: EntityHashSet =
         written.iter().filter_map(|entity| world.get::<Children>(*entity)).flat_map(|children| children.iter()).collect();
     for entity in written {
@@ -394,17 +403,28 @@ fn link_children(world: &mut World, entities: &EntityHashMap<Entity>) {
 /// Adds to the world the entities described by `text` (without removing anything).
 /// Returns the mapping between the ids in the data and the new ones.
 pub fn spawn_from_text(world: &mut World, text: &str) -> Result<EntityHashMap<Entity>, String> {
-    let scene = deserialize(world, text)?;
+    spawn_scene(world, &deserialize(world, text)?, false)
+}
+
+/// Adds the entities of `scene` to the world. `asleep`: nothing of the game sees them
+/// (the objects of an actor open in its window).
+pub(crate) fn spawn_scene(world: &mut World, scene: &DynamicWorld, asleep: bool) -> Result<EntityHashMap<Entity>, String> {
     let mut entity_map = EntityHashMap::default();
+    if asleep {
+        for entity in &scene.entities {
+            entity_map.insert(entity.entity, world.spawn(bevy::ecs::entity_disabling::Disabled).id());
+        }
+    }
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
-    link_children(world, &entity_map);
+    link_children(world, scene, &entity_map);
+    crate::actors::instance::spawn_waiting(world);
     Ok(entity_map)
 }
 
 /// Without an `AssetServer` (in tests) handles by path cannot be created.
-struct NoAssets;
+pub(crate) struct NoAssets;
 
 impl bevy::asset::LoadFromPath for NoAssets {
     fn load_from_path_erased(

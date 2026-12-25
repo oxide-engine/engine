@@ -27,6 +27,7 @@
 use crate::scene;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
+use bevy::reflect::{PartialReflect, ReflectMut, ReflectRef};
 use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, DynamicWorldBuilder, WorldAssetRoot};
 use oxide_protocol::editing::{SceneRecovered, methods};
@@ -52,6 +53,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     if world.contains_resource::<PlaySnapshot>() {
         return Err("already playing".to_owned());
     }
+    crate::actors::instance::spawn_waiting(world);
     let snapshot = snapshot(world);
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
@@ -95,6 +97,9 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         "play in editor: stopped, scene restored ({} entities, {} removed, {} recreated)",
         restored.kept, restored.removed, restored.recreated
     );
+    crate::actors::instance::changed_while_playing(world);
+    #[cfg(feature = "tarsia")]
+    crate::tarsia::follow_actors(world);
     Ok(SceneRecovered { entities })
 }
 
@@ -130,9 +135,11 @@ pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
     world.insert_resource(snapshot);
 }
 
-/// All the entities of the scene with all their reflected components.
+/// All the entities of the scene with all their reflected components, and the
+/// objects of the actor instances, which a script may move or take away.
 fn snapshot(world: &mut World) -> DynamicWorld {
-    let entities = scene::scene_entities(world);
+    let mut entities = scene::scene_entities(world);
+    entities.extend(world.query_filtered::<Entity, (With<crate::actors::ActorPart>, With<Transform>)>().iter(world));
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     DynamicWorldBuilder::from_world(world, &registry)
@@ -194,6 +201,7 @@ fn restore(world: &mut World, snapshot: DynamicWorld) -> Result<(Restored, Vec<(
         hierarchy.push((entity.entity, parents.get(&entity.entity).copied().flatten()));
         let had: Vec<String> = entity.components.iter().map(|c| c.reflect_type_path().to_owned()).collect();
         remove_added_components(world, entity.entity, &had, &registry);
+        shorten_lists(world, entity.entity, &entity.components, &registry);
         entity.components.retain(|c| {
             let path = c.reflect_type_path();
             scene::is_authoring(path) && path != scene::CHILD_OF && path != scene::CHILDREN
@@ -303,9 +311,120 @@ pub(crate) fn remove_added_components(world: &mut World, entity: Entity, had: &[
     }
 }
 
+/// Takes from the lists of `entity` what they have more than in `like`: writing a value over another with reflection makes
+/// lists longer but never shorter, and what an inventory or a score table gained would stay.
+pub(crate) fn shorten_lists(world: &mut World, entity: Entity, like: &[Box<dyn PartialReflect>], registry: &bevy::reflect::TypeRegistry) {
+    for value in like {
+        let Some(registration) = registry.get_with_type_path(value.reflect_type_path()) else { continue };
+        let Some(reflect) = registration.data::<ReflectComponent>() else { continue };
+        let mutable = world.components().get_id(registration.type_id()).and_then(|id| world.components().get_info(id)).is_some_and(|info| info.mutable());
+        if !mutable || !scene::is_authoring(value.reflect_type_path()) {
+            continue;
+        }
+        let Ok(mut entity) = world.get_entity_mut(entity) else { return };
+        if let Some(mut component) = reflect.reflect_mut(&mut entity) {
+            shorten(component.bypass_change_detection().as_partial_reflect_mut(), value.as_ref());
+        }
+    }
+}
+
+/// Cuts the lists inside `target`, at any depth, to the length they have in `like`.
+pub(crate) fn shorten(target: &mut dyn PartialReflect, like: &dyn PartialReflect) {
+    match (target.reflect_mut(), like.reflect_ref()) {
+        (ReflectMut::List(list), ReflectRef::List(like)) => {
+            while list.len() > like.len() {
+                list.pop();
+            }
+            for i in 0..list.len() {
+                if let (Some(item), Some(like)) = (list.get_mut(i), like.get(i)) {
+                    shorten(item, like);
+                }
+            }
+        }
+        (ReflectMut::Array(array), ReflectRef::Array(like)) => {
+            for i in 0..array.len() {
+                if let (Some(item), Some(like)) = (array.get_mut(i), like.get(i)) {
+                    shorten(item, like);
+                }
+            }
+        }
+        (ReflectMut::Struct(value), ReflectRef::Struct(like)) => {
+            for i in 0..value.field_len() {
+                let Some(name) = value.name_at(i).map(str::to_owned) else { continue };
+                if let (Some(field), Some(like)) = (value.field_at_mut(i), like.field(&name)) {
+                    shorten(field, like);
+                }
+            }
+        }
+        (ReflectMut::TupleStruct(value), ReflectRef::TupleStruct(like)) => {
+            for i in 0..value.field_len() {
+                if let (Some(field), Some(like)) = (value.field_mut(i), like.field(i)) {
+                    shorten(field, like);
+                }
+            }
+        }
+        (ReflectMut::Tuple(value), ReflectRef::Tuple(like)) => {
+            for i in 0..value.field_len() {
+                if let (Some(field), Some(like)) = (value.field_mut(i), like.field(i)) {
+                    shorten(field, like);
+                }
+            }
+        }
+        (ReflectMut::Map(value), ReflectRef::Map(like)) => {
+            for (key, like) in like.iter() {
+                if let Some(item) = value.get_mut(key) {
+                    shorten(item, like);
+                }
+            }
+        }
+        // Another variant is written whole.
+        (ReflectMut::Enum(value), ReflectRef::Enum(like)) if value.variant_name() == like.variant_name() => {
+            for i in 0..value.field_len() {
+                if let (Some(field), Some(like)) = (value.field_at_mut(i), like.field_at(i)) {
+                    shorten(field, like);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Reflect, Default, Clone, PartialEq, Debug)]
+    #[reflect(Default)]
+    struct Bag {
+        name: String,
+        contents: Vec<String>,
+    }
+
+    #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
+    #[reflect(Component, Default)]
+    struct Bags {
+        bags: Vec<Bag>,
+        last: Option<Vec<u32>>,
+    }
+
+    /// Lists that grew while playing are as long as before, also inside other values.
+    #[test]
+    fn stop_shortens_the_lists_that_grew() {
+        let mut world = world();
+        world.resource::<AppTypeRegistry>().write().register::<Bags>();
+        let before = Bags { bags: vec![Bag { name: "left".into(), contents: vec!["key".into()] }], last: Some(vec![1]) };
+        let player = world.spawn((Name::new("Player"), Transform::default(), before.clone())).id();
+        let empty = world.spawn((Name::new("Chest"), Transform::default(), Bags::default())).id();
+        let snapshot = snapshot(&mut world);
+        let mut bags = world.get_mut::<Bags>(player).unwrap();
+        bags.bags[0].contents.push("coin".into());
+        bags.bags.push(Bag::default());
+        bags.last = Some(vec![4, 5, 6]);
+        world.get_mut::<Bags>(empty).unwrap().bags.push(Bag::default());
+        restore(&mut world, snapshot).unwrap();
+        assert_eq!(world.get::<Bags>(player), Some(&before));
+        assert_eq!(world.get::<Bags>(empty), Some(&Bags::default()));
+    }
 
     #[derive(Component, Reflect, Default, Clone, PartialEq, Debug)]
     #[reflect(Component, Default)]

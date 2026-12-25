@@ -17,4 +17,6 @@ oxide_cvar = { workspace = true, optional = true }
 oxide_tarsia_macros = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Reads the actors of the project (`actors.rs`); same version as Bevy.
+ron = "0.12"
 thiserror = "2"
