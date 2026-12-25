@@ -74,6 +74,7 @@ struct GpuWaterReflectionParams {
     temporal: [f32; 4],
     environment_rotation: [f32; 4],
     previous_world_from_clip: [f32; 16],
+    previous_viewport: [f32; 4],
 }
 
 #[repr(C)]
@@ -409,7 +410,6 @@ fn init_gather(
                 uniform_buffer_sized(false, None),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
-                texture_cube(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
                 texture_cube(TextureSampleType::Float { filterable: true }),
             ),
@@ -613,6 +613,7 @@ pub(crate) fn patina_gather(
         Option<&RenderEnvironmentMap>,
         Option<&SceneColorHistory>,
         Has<crate::water::scene::WaterSceneSource>,
+        &ExtractedView,
     )>,
     pipelines: Option<Res<GatherPipelines>>,
     radiance_cache: Option<ResMut<RadianceCachePipelines>>,
@@ -624,10 +625,15 @@ pub(crate) fn patina_gather(
     hardware: Option<Res<HardwareRtStatus>>,
     raytracing: Option<Res<RaytracingSceneBindings>>,
     active: Res<ActiveVisualization>,
-    water: (Option<Res<crate::water::WaterScene>>, Option<Res<crate::water::scene::WaterReflectionsTraced>>, Res<RenderAssets<GpuImage>>),
+    water: (
+        Option<Res<crate::water::WaterScene>>,
+        Option<Res<crate::water::scene::WaterReflectionsTraced>>,
+        Option<Res<crate::water::scene::WaterDepthPart>>,
+        Res<RenderAssets<GpuImage>>,
+    ),
     mut ctx: RenderContext,
 ) {
-    let (prepass, view_offset, gather, cull, cache, patina, environment, history, water_view) = view.into_inner();
+    let (prepass, view_offset, gather, cull, cache, patina, environment, history, water_view, extracted) = view.into_inner();
     let quality = patina.quality;
     let (Some(pipelines), Some(mut radiance_cache)) = (pipelines, radiance_cache) else { return };
     let integrate_id = if quality == PatinaQuality::Low { pipelines.integrate_field } else { pipelines.integrate };
@@ -802,11 +808,12 @@ pub(crate) fn patina_gather(
     // The water's reflections (R08-03): from Medium (the global SDF), with
     // the SDF meshes from High, in hardware where the view traces in hardware.
     if water_view && quality >= PatinaQuality::Medium {
-        let (water_scene, water_traced, images) = &water;
+        let (water_scene, water_traced, water_part, images) = &water;
         let get = |handle: &Option<Handle<Image>>| handle.as_ref().and_then(|h| images.get(h));
         if let (Some(water_scene), Some(traced)) = (water_scene, water_traced)
             && let (Some(depth_image), Some(out)) = (get(&water_scene.water_depth), get(&water_scene.reflection))
-            && depth_image.texture_descriptor.size == out.texture_descriptor.size
+            && let Some(previous) = water_part.as_ref().and_then(|part| part.0)
+            && let Some(now) = crate::water::scene::part(extracted.viewport, out.size_2d())
             && water_scene.limits.traced_reflections
         {
             let water_hw = pipelines.water_trace_hw.and_then(|id| pipeline_cache.get_compute_pipeline(id));
@@ -816,9 +823,9 @@ pub(crate) fn patina_gather(
                 _ => pipeline_cache.get_compute_pipeline(pipelines.water_trace),
             };
             if let Some(pipeline) = pipeline {
-                let (environment_view, irradiance_view, environment_intensity, environment_rotation) = match environment {
-                    Some(env) => (&env.environment_map.texture_view, &env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
-                    None => (&pipelines.no_environment, &pipelines.no_environment, 0.0, Quat::IDENTITY),
+                let (irradiance_view, environment_intensity, environment_rotation) = match environment {
+                    Some(env) => (&env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
+                    None => (&pipelines.no_environment, 0.0, Quat::IDENTITY),
                 };
                 let water_params = GpuWaterReflectionParams {
                     counts: [frame, water_rt_mode, environment.is_some() as u32, 0],
@@ -832,6 +839,7 @@ pub(crate) fn patina_gather(
                     temporal: [0.0, 0.0, environment_intensity, 0.0],
                     environment_rotation: environment_rotation.into(),
                     previous_world_from_clip: water_scene.previous_world_from_clip.to_cols_array(),
+                    previous_viewport: previous.as_vec4().to_array(),
                 };
                 let water_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
                     label: Some("patina_water_reflection_params"),
@@ -846,7 +854,6 @@ pub(crate) fn patina_gather(
                         water_buffer.as_entire_binding(),
                         &depth_image.texture_view,
                         &out.texture_view,
-                        environment_view,
                         &pipelines.environment_sampler,
                         irradiance_view,
                     )),
@@ -864,8 +871,7 @@ pub(crate) fn patina_gather(
                     pass.set_bind_group(4, &lookup, &[]);
                     pass.set_bind_group(5, rt, &[]);
                 }
-                let size = out.texture_descriptor.size;
-                pass.dispatch_workgroups(size.width.div_ceil(8), size.height.div_ceil(8), 1);
+                pass.dispatch_workgroups(now.z.div_ceil(8), now.w.div_ceil(8), 1);
                 span.end(&mut pass);
                 traced.0.store(true, Ordering::Relaxed);
             }

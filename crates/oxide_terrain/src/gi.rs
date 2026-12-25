@@ -6,7 +6,7 @@
 
 use crate::core::Scale;
 use crate::core::data::{TerrainData, normal_of};
-use crate::render::TerrainGpus;
+use crate::render::{TerrainGpus, shown};
 use crate::store::{Terrain, Terrains, normalize};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
@@ -151,7 +151,7 @@ pub(crate) fn update_proxies(
         let place = (
             local.with_scale(local.scale * UNIT),
             transform.mul_transform(Transform::from_scale(Vec3::splat(UNIT))),
-            if visible.get() { Visibility::Visible } else { Visibility::Hidden },
+            shown(visible.get()),
         );
         if transform.is_changed() || visible.is_changed() {
             for &block in own.blocks.iter().flatten() {

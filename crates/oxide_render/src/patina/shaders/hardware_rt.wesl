@@ -7,7 +7,7 @@
 // ray queries nor the binding arrays.
 
 import bevy_render::maths::affine3_to_square;
-import package::patina::shaders::sdf_scene::{shade_global_hit, global_uvw, global_voxel_size, global_info};
+import package::patina::shaders::sdf_scene::{sample_global_hit, HitSample, global_uvw, global_voxel_size, global_info};
 
 enable wgpu_ray_query;
 enable wgpu_binding_array;
@@ -82,15 +82,22 @@ fn hw_trace(origin: vec3<f32>, dir: vec3<f32>, t_min: f32, t_max: f32) -> HwHit 
 }
 
 // Surface cache light at a hardware hit: the objects of the finest clipmap
-// that contains the point, as for the global SDF hits. `w` = weight.
-fn hw_shade(hit: HwHit) -> vec4<f32> {
+// that contains the point, as for the global SDF hits.
+fn hw_sample(hit: HwHit) -> HitSample {
     let count = u32(global_info.params.y);
     for (var clipmap = 0u; clipmap < count; clipmap++) {
         let margin = global_voxel_size(clipmap) / (2.0 * global_info.clipmaps[clipmap].w);
         let uvw = global_uvw(clipmap, hit.position);
         if all(uvw >= vec3(margin)) && all(uvw <= vec3(1.0 - margin)) {
-            return shade_global_hit(clipmap, hit.position, hit.normal);
+            return sample_global_hit(clipmap, hit.position, hit.normal);
         }
     }
-    return vec4(0.0);
+    return HitSample(vec3(0.0), vec3(0.0), 0.0);
+}
+
+// Only the light; `w` = weight. Who shows the hit in a picture (reflections) takes
+// `hw_sample` and adds the environment light, which the cache does not have.
+fn hw_shade(hit: HwHit) -> vec4<f32> {
+    let s = hw_sample(hit);
+    return vec4(s.lighting, s.weight);
 }

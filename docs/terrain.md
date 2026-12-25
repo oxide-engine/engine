@@ -239,6 +239,13 @@ oxide editor foliage.set name="Boulder" ground_blend=0.4
   Neighbours of different sizes meet on the vertices of the larger one, so there are no
   cracks. The relief fades out between 60% and 100% of the distance, and nothing pops:
   what a vertex reads is as coarse as the quads that far away.
+- **The ground is whole in every frame**: a chunk goes away in the same frame as the patches
+  that take its place arrive, and the other way round. The terrain works after Bevy's
+  visibility is propagated, because it follows the camera, so what it shows or hides writes
+  `InheritedVisibility` too (`render::shown`); and it works before the changed assets are
+  announced, so the buffer of the patches reaches the GPU with the entities that draw it
+  (`render::order_systems`). The first time the relief is in view the chunks stay until the
+  pipelines of the patches are compiled.
 - **The virtual texture of the ground** (`virtual_texture.rs`, and `ground.rs` in
   `oxide_render`): the vertices would have to mix up to eight layers each. The
   look of the ground around the camera is instead drawn once, seen from above, and kept:

@@ -11,9 +11,9 @@ use crate::core::near::{self, DIVIDED};
 use crate::core::{Rect, Scale};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
 use crate::virtual_texture::{CurrentGround, GroundEdits, choose_ground};
-use bevy::asset::{LoadState, RenderAssetUsages};
+use bevy::asset::{AssetEventSystems, LoadState, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
-use bevy::camera::visibility::NoAutoAabb;
+use bevy::camera::visibility::{NoAutoAabb, VisibilitySystems};
 use bevy::ecs::entity::EntityHashMap;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::NotShadowCaster;
@@ -23,7 +23,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
-    AsBindGroup, Extent3d, Origin3d, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TexelCopyBufferLayout,
+    AsBindGroup, CachedPipelineState, Extent3d, Origin3d, PipelineCache, PipelineDescriptor, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError, TexelCopyBufferLayout,
     TexelCopyTextureInfo, TextureAspect, TextureDimension, TextureFormat, TextureUsages,
 };
 use bevy::render::renderer::RenderQueue;
@@ -49,6 +49,9 @@ const UPLOAD_TILE: u32 = 256;
 
 /// At most this many textures across all layers (the shader's bindings).
 pub const MAX_TEXTURES: usize = 32;
+
+/// What makes the shader draw the patches.
+const NEAR_DEF: &str = "TERRAIN_NEAR";
 
 const SHADER: &str = include_str!("shaders/terrain.wesl");
 
@@ -244,7 +247,7 @@ impl MaterialExtension for TerrainShader {
         if !proxy && !horizon {
             descriptor.vertex.shader = shader;
             if key.bind_group_data.near {
-                descriptor.vertex.shader_defs.push("TERRAIN_NEAR".into());
+                descriptor.vertex.shader_defs.push(NEAR_DEF.into());
             }
             descriptor.vertex.buffers = vec![layout.0.get_layout(&[Mesh::ATTRIBUTE_UV_0.at_shader_location(0)])?];
         }
@@ -267,6 +270,49 @@ struct Upload {
 /// Queue shared with the render world.
 #[derive(Resource, Clone, Default)]
 struct TerrainUploads(Arc<Mutex<Vec<Upload>>>);
+
+/// How far the pipelines that draw the patches are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pipelines {
+    Compiling,
+    Ready,
+    Failed,
+}
+
+/// The pipelines of the patches by shader, as the render world saw them on its last frame.
+/// Without patches in view a shader has none.
+#[derive(Resource, Clone, Default)]
+struct NearPipelines(Arc<Mutex<HashMap<AssetId<Shader>, Pipelines>>>);
+
+impl NearPipelines {
+    fn of(&self, shader: Option<&Handle<Shader>>) -> Pipelines {
+        let all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        shader.and_then(|shader| all.get(&shader.id()).copied()).unwrap_or(Pipelines::Compiling)
+    }
+}
+
+/// In the render world: looks at the pipelines of the patches.
+fn watch_near_pipelines(cache: Res<PipelineCache>, near: Res<NearPipelines>) {
+    let mut all = near.0.lock().unwrap_or_else(|e| e.into_inner());
+    all.clear();
+    for pipeline in cache.pipelines() {
+        let PipelineDescriptor::RenderPipelineDescriptor(descriptor) = &pipeline.descriptor else { continue };
+        if !descriptor.vertex.shader_defs.contains(&NEAR_DEF.into()) {
+            continue;
+        }
+        let state = match &pipeline.state {
+            CachedPipelineState::Ok(_) => Pipelines::Ready,
+            CachedPipelineState::Err(_) => Pipelines::Failed,
+            CachedPipelineState::Queued | CachedPipelineState::Creating(_) => Pipelines::Compiling,
+        };
+        let known = all.entry(descriptor.vertex.shader.id()).or_insert(state);
+        *known = match (*known, state) {
+            (Pipelines::Failed, _) | (_, Pipelines::Failed) => Pipelines::Failed,
+            (Pipelines::Compiling, _) | (_, Pipelines::Compiling) => Pipelines::Compiling,
+            _ => Pipelines::Ready,
+        };
+    }
+}
 
 /// What the GPU keeps of a terrain.
 pub struct TerrainGpu {
@@ -343,6 +389,7 @@ pub(crate) struct TerrainRenderPlugin;
 impl Plugin for TerrainRenderPlugin {
     fn build(&self, app: &mut App) {
         let uploads = TerrainUploads::default();
+        let near_pipelines = NearPipelines::default();
         use oxide_render::shader_complexity::ShaderComplexityAppExt;
         app.add_plugins(MaterialPlugin::<TerrainMaterial>::default())
             // The Shader Complexity view does not replace this material, which alone knows
@@ -353,12 +400,16 @@ impl Plugin for TerrainRenderPlugin {
             })
             .skip_shader_complexity::<TerrainMaterial>()
             .insert_resource(uploads.clone())
+            .insert_resource(near_pipelines.clone())
             .init_resource::<TerrainGpus>()
             .init_resource::<Views>()
             .add_systems(Startup, create_grids)
             .add_systems(PostUpdate, (update_textures, choose_ground, update_materials, update_chunks).chain().in_set(TerrainSystems::Render));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.insert_resource(uploads).add_systems(Render, write_uploads.in_set(RenderSystems::PrepareResources));
+            render_app
+                .insert_resource(uploads)
+                .insert_resource(near_pipelines)
+                .add_systems(Render, (write_uploads.in_set(RenderSystems::PrepareResources), watch_near_pipelines.in_set(RenderSystems::Cleanup)));
         }
     }
 }
@@ -380,6 +431,33 @@ pub enum TerrainSystems {
     Follow,
     /// Textures, materials and chunks.
     Render,
+    /// What goes with the chunks: the horizon, and the stand-ins for indirect light.
+    Around,
+}
+
+/// Puts the terrain in its place in the frame.
+///
+/// It follows the camera, so it comes after the transforms of the frame, and this is also after
+/// Bevy has worked out what is visible: who shows or hides something here writes the result too
+/// ([`shown`]). It comes before the changed assets are announced: what is written here, the
+/// patches above all, reaches the GPU in the same frame as the entities that draw it.
+pub(crate) fn order_systems(app: &mut App) {
+    app.configure_sets(
+        PostUpdate,
+        (TerrainSystems::Begin, TerrainSystems::Follow, TerrainSystems::Render, TerrainSystems::Around)
+            .chain()
+            .after(TransformSystems::Propagate)
+            .after(VisibilitySystems::VisibilityPropagate)
+            .before(VisibilitySystems::CalculateBounds)
+            .before(VisibilitySystems::CheckVisibility)
+            .before(AssetEventSystems),
+    );
+}
+
+/// What shows or hides an entity without a parent in this very frame: the second component
+/// is the one that is read when it is drawn, and Bevy has already written it for this frame.
+pub(crate) fn shown(visible: bool) -> (Visibility, InheritedVisibility) {
+    if visible { (Visibility::Visible, InheritedVisibility::VISIBLE) } else { (Visibility::Hidden, InheritedVisibility::HIDDEN) }
 }
 
 fn create_grids(
@@ -1001,6 +1079,8 @@ fn patch_bounds(state: &TerrainState, patch: &near::Patch) -> Aabb {
     Aabb::from_min_max(over_ground(low, scale.height(min)) - relief, over_ground(high, scale.height(max)) + relief)
 }
 
+/// Chooses the chunks and the patches of the frame. The ground is always whole: whatever hides
+/// a piece shows, in the same frame, what takes its place.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_chunks(
     mut commands: Commands,
@@ -1008,11 +1088,15 @@ fn update_chunks(
     gpus: Res<TerrainGpus>,
     ground: Res<CurrentGround>,
     materials: Res<Assets<TerrainMaterial>>,
+    near_pipelines: Res<NearPipelines>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut views: ResMut<Views>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
     cameras: Query<(&Camera, &Projection, &GlobalTransform), SceneCamera>,
-    mut chunks: Query<(&mut Mesh3d, &mut MeshTag, &mut Aabb, &mut Transform, &mut Visibility), Or<(With<TerrainChunk>, With<TerrainPatch>)>>,
+    mut chunks: Query<
+        (&mut Mesh3d, &mut MeshTag, &mut Aabb, &mut Transform, &mut Visibility, &mut InheritedVisibility),
+        (Or<(With<TerrainChunk>, With<TerrainPatch>)>, Without<Terrain>),
+    >,
     mut globals: Query<&mut GlobalTransform, (Or<(With<TerrainChunk>, With<TerrainPatch>)>, Without<Terrain>, Without<Camera3d>)>,
 ) {
     // Chunks of terrains that disappeared or changed grid.
@@ -1031,11 +1115,12 @@ fn update_chunks(
         keep
     });
 
+    let mut patches_changed = false;
     for (entity, terrain, transform, visible) in &scene {
         let path = normalize(&terrain.asset);
         let (Some(state), Some(gpu)) = (terrains.get(&path), gpus.terrains.get(&path)) else { continue };
         let grid = state.data().chunks();
-        let visibility = if visible.get() { Visibility::Visible } else { Visibility::Hidden };
+        let visible = visible.get();
         let local_from_world = transform.affine().inverse();
         let eyes: Vec<Eye> = cameras
             .iter()
@@ -1079,9 +1164,12 @@ fn update_chunks(
                     .unwrap_or(LODS as u8 - 1)
             })
             .collect();
-        // Where the relief is seen the ground is drawn by finer patches, in place of the chunks.
+        // Where the relief is seen the ground is drawn by finer patches, in place of the chunks:
+        // until the GPU can draw them, which takes a while the first time they are in view, the
+        // chunks stay too.
+        let pipelines = near_pipelines.of(gpu.shader.as_ref());
         let patches = match ground.0.as_ref().filter(|ground| ground.terrain == entity).and_then(|ground| Some((ground.eye, ground.relief?))) {
-            Some((eye, relief)) if materials.contains(&gpu.near_material) => {
+            Some((eye, relief)) if materials.contains(&gpu.near_material) && pipelines != Pipelines::Failed => {
                 let heights = |chunk: UVec2| {
                     let info = bounds(chunk).0;
                     (info.min, info.max)
@@ -1093,7 +1181,7 @@ fn update_chunks(
         };
         // Next to the patches, as where there is nothing, all the samples are drawn.
         let level = |lod: u8| if lod == DIVIDED { 0 } else { lod as usize };
-        let shown_as = |lod: u8| if lod == DIVIDED { Visibility::Hidden } else { visibility };
+        let shown_as = |lod: u8| shown(visible && (lod != DIVIDED || pipelines != Pipelines::Ready));
         let tag = |chunk: UVec2| {
             let at = |x: i32, y: i32| {
                 let p = chunk.as_ivec2() + IVec2::new(x, y);
@@ -1109,8 +1197,9 @@ fn update_chunks(
         };
         let local = transform.compute_transform();
 
-        let Some(view) = views.0.get_mut(&entity) else {
+        let view = views.0.entry(entity).or_insert_with(|| {
             let spawned = coords
+                .clone()
                 .map(|chunk| {
                     let i = (chunk.y * grid.x + chunk.x) as usize;
                     let mut spawned = commands.spawn((
@@ -1131,20 +1220,25 @@ fn update_chunks(
                     spawned.id()
                 })
                 .collect();
-            // The patches come with the next frame: until then the chunks are whole.
-            let lods = lods.into_iter().map(|lod| if lod == DIVIDED { 0 } else { lod }).collect();
-            let view =
-                View { path, generation: state.generation, cast_shadows: terrain.cast_shadows, chunks: spawned, lods, near: Near::default() };
-            views.0.insert(entity, view);
-            continue;
-        };
+            View {
+                path,
+                generation: state.generation,
+                cast_shadows: terrain.cast_shadows,
+                chunks: spawned,
+                lods: lods.clone(),
+                near: Near::default(),
+            }
+        });
         for (i, chunk) in coords.enumerate() {
-            let Ok((mut mesh, mut current, mut bounds, mut place, mut shown)) = chunks.get_mut(view.chunks[i]) else { continue };
+            // Those just born are not here yet: they were born as they must be.
+            let Ok((mut mesh, mut current, mut bounds, mut place, mut visibility, mut inherited)) = chunks.get_mut(view.chunks[i]) else { continue };
             if level(view.lods[i]) != level(lods[i]) {
                 mesh.0 = gpus.grids[level(lods[i])].clone();
             }
             current.set_if_neq(MeshTag::new(tag(chunk)));
-            shown.set_if_neq(shown_as(lods[i]));
+            let now = shown_as(lods[i]);
+            visibility.set_if_neq(now.0);
+            inherited.set_if_neq(now.1);
             if state.current.heights.is_some() {
                 bounds.set_if_neq(aabb(chunk));
             }
@@ -1158,41 +1252,31 @@ fn update_chunks(
 
         let near = &mut view.near;
         let changed = near.assign(patches);
-        if !changed.is_empty() {
-            let mut bits = vec![UVec4::ZERO; MAX_PATCHES];
-            for (bits, slot) in bits.iter_mut().zip(&near.slots) {
-                *bits = slot.as_ref().map_or(UVec4::ZERO, patch_bits);
-            }
-            if let Some(mut buffer) = buffers.get_mut(&gpus.patches) {
-                *buffer = ShaderBuffer::new(bits, RenderAssetUsages::RENDER_WORLD);
-            }
-        }
+        patches_changed |= !changed.is_empty();
         while near.entities.len() < near.slots.len() {
+            let slot = &near.slots[near.entities.len()];
             let mut spawned = commands.spawn((
                 TerrainPatch,
                 (EditorOnly, oxide_remote::FramedWith(entity)),
                 Mesh3d(gpus.grids[0].clone()),
                 MeshMaterial3d(gpu.near_material.clone()),
                 MeshTag::new(near.entities.len() as u32),
-                Aabb::default(),
+                slot.as_ref().map_or_else(Aabb::default, |patch| patch_bounds(state, patch)),
                 NoAutoAabb,
                 local,
                 *transform,
-                Visibility::Hidden,
+                shown(visible && slot.is_some()),
             ));
             if !terrain.cast_shadows {
                 spawned.insert(NotShadowCaster);
             }
-            let id = spawned.id();
-            if let Some(patch) = &near.slots[near.entities.len()] {
-                spawned.insert((Mesh3d(gpus.grids[0].clone()), patch_bounds(state, patch), visibility));
-            }
-            near.entities.push(id);
+            near.entities.push(spawned.id());
         }
         for (i, (&patch, slot)) in near.entities.iter().zip(&near.slots).enumerate() {
-            // Those just born are not here yet.
-            let Ok((_, _, mut bounds, mut place, mut shown)) = chunks.get_mut(patch) else { continue };
-            shown.set_if_neq(if slot.is_some() { visibility } else { Visibility::Hidden });
+            let Ok((_, _, mut bounds, mut place, mut visibility, mut inherited)) = chunks.get_mut(patch) else { continue };
+            let now = shown(visible && slot.is_some());
+            visibility.set_if_neq(now.0);
+            inherited.set_if_neq(now.1);
             if place.set_if_neq(local)
                 && let Ok(mut global) = globals.get_mut(patch)
             {
@@ -1204,6 +1288,25 @@ fn update_chunks(
             }
         }
     }
+
+    // One buffer for all the terrains, of which one has patches: when the ground goes from one
+    // to another both change, and neither may write over the other.
+    if patches_changed && let Some(mut buffer) = buffers.get_mut(&gpus.patches) {
+        *buffer = ShaderBuffer::new(patch_buffer(views.0.values().map(|view| &view.near)), RenderAssetUsages::RENDER_WORLD);
+    }
+}
+
+/// The patches of all the terrains, each in its slot.
+fn patch_buffer<'a>(all: impl Iterator<Item = &'a Near>) -> Vec<UVec4> {
+    let mut bits = vec![UVec4::ZERO; MAX_PATCHES];
+    for near in all {
+        for (bits, patch) in bits.iter_mut().zip(&near.slots) {
+            if let Some(patch) = patch {
+                *bits = patch_bits(patch);
+            }
+        }
+    }
+    bits
 }
 
 #[cfg(test)]
@@ -1216,6 +1319,7 @@ mod tests {
         IntoSystem::into_system(update_textures).initialize(&mut World::new());
         IntoSystem::into_system(update_materials).initialize(&mut World::new());
         IntoSystem::into_system(update_chunks).initialize(&mut World::new());
+        IntoSystem::into_system(watch_near_pipelines).initialize(&mut World::new());
     }
 
     /// The more layers a terrain has, the more it costs in the Shader Complexity view.
@@ -1244,3 +1348,8 @@ mod tests {
         assert_eq!(tallest_canopy(&def), 0.0);
     }
 }
+
+/// The ground is whole in every frame: what the camera is given to draw, frame by frame.
+#[cfg(test)]
+#[path = "tests/whole_ground.rs"]
+mod whole_ground;

@@ -504,4 +504,32 @@ mod tests {
             }
         }
     }
+
+    /// The skies on a cube have their own axes ([`cube_direction`]): a shader turns the
+    /// direction with `.yzx`. Bevy's shaders flip Z instead, which here shows another
+    /// part of the sky, so nobody copies that line from them.
+    #[test]
+    fn the_shaders_read_the_skies_with_our_axes() {
+        fn shaders(folder: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    shaders(&path, found);
+                } else if path.extension().is_some_and(|e| e == "wesl" || e == "wgsl") {
+                    found.push(path);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        shaders(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.len() > 10, "the shaders are elsewhere");
+        for path in found {
+            let source = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in source.lines().enumerate() {
+                let code = line.split("//").next().unwrap().replace(' ', "");
+                let flipped = code.split_once(".z=-").is_some_and(|(to, from)| from.strip_suffix(".z;") == Some(to));
+                assert!(!flipped, "{}:{}: a cube is read with `.yzx`: {line}", path.display(), i + 1);
+            }
+        }
+    }
 }

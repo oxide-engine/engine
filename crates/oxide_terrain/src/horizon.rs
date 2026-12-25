@@ -10,7 +10,7 @@
 
 use crate::core::Scale;
 use crate::core::data::TerrainData;
-use crate::render::TerrainGpus;
+use crate::render::{TerrainGpus, shown};
 use crate::store::{Terrain, Terrains, normalize};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -350,7 +350,10 @@ pub(crate) fn update_horizons(
     water_materials: Option<Res<Assets<WaterMaterial>>>,
     water_meshes: Query<(&MeshMaterial3d<WaterMaterial>, &InheritedVisibility)>,
     scene: Query<(Entity, &Terrain, &GlobalTransform, &InheritedVisibility)>,
-    mut existing: Query<(&mut Transform, &mut Visibility), With<TerrainHorizon>>,
+    mut existing: Query<
+        (&mut Transform, &mut GlobalTransform, &mut Visibility, &mut InheritedVisibility),
+        (With<TerrainHorizon>, Without<Terrain>, Without<MeshMaterial3d<WaterMaterial>>),
+    >,
 ) {
     // Suppress the procedural skirt when multiple terrains are visible (so one terrain's
     // horizon never covers a neighbouring terrain) or when an ocean is present (no hills on the sea).
@@ -394,11 +397,7 @@ pub(crate) fn update_horizons(
             continue;
         }
         let transform = Transform::from_matrix(at.to_matrix());
-        let vis = if visible.get() {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
+        let vis = shown(visible.get());
 
         if let Some(entry) = horizons.0.get_mut(&terrain_entity) {
             if entry.generation != state.generation || state.current.heights.is_some() {
@@ -406,13 +405,12 @@ pub(crate) fn update_horizons(
                 let _ = meshes.insert(&entry.mesh, mesh);
                 entry.generation = state.generation;
             }
-            if let Ok((mut t, mut v)) = existing.get_mut(entry.entity) {
-                if *t != transform {
-                    *t = transform;
-                }
-                if *v != vis {
-                    *v = vis;
-                }
+            // As the chunks, in the same frame.
+            if let Ok((mut place, mut global, mut visibility, mut inherited)) = existing.get_mut(entry.entity) {
+                place.set_if_neq(transform);
+                global.set_if_neq(*at);
+                visibility.set_if_neq(vis.0);
+                inherited.set_if_neq(vis.1);
             }
             continue;
         }
@@ -430,6 +428,7 @@ pub(crate) fn update_horizons(
                 Mesh3d(mesh_handle.clone()),
                 MeshMaterial3d(gpu.horizon_material.clone()),
                 transform,
+                *at,
                 vis,
             ))
             .id();

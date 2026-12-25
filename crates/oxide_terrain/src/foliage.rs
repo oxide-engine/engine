@@ -13,6 +13,7 @@
 
 use crate::core::data::PaintedPlant;
 use crate::core::foliage::{CELL, Standing, block_cells, cell_of, grow, grow_distance, transform};
+use crate::render::shown;
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::ecs::entity::EntityHashMap;
@@ -124,6 +125,8 @@ struct Cell {
     plants: usize,
     /// To redo: the terrain or the plants under it changed.
     stale: bool,
+    /// Every piece is of Facet: its entity can be used again.
+    facet: bool,
 }
 
 /// The painted plants of a terrain, by type and by block.
@@ -164,6 +167,10 @@ pub struct Foliage {
     /// Hidden carrier entities compiling `FoliageType::material` graph overrides.
     material_carriers: HashMap<String, MaterialCarrier>,
     search: Search,
+    /// Normal meshes whose place others took in the last two frames, the latest first. A new
+    /// one is drawn only when Bevy has worked out where it is, and one with a graph material
+    /// when that has its material too: until then the old ones stay.
+    leaving: [Vec<Entity>; 2],
 }
 
 /// How far the camera goes before the blocks around it are looked for again, in
@@ -493,7 +500,11 @@ fn update_cells(
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>, &InheritedVisibility)>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
 ) {
-    let Foliage { prototypes, cells, painted, material_carriers, search } = &mut *foliage;
+    let Foliage { prototypes, cells, painted, material_carriers, search, leaving } = &mut *foliage;
+    leaving.swap(0, 1);
+    for entity in leaving[0].drain(..) {
+        commands.entity(entity).try_despawn();
+    }
     let active = cameras.iter().filter(|(camera, _)| camera.is_active).max_by_key(|(camera, _)| camera.order);
     let Some(camera) = active.map(|(_, at)| at.translation()) else { return };
     let state_of = |entity: Entity| terrains.get(&scene.get(entity).ok()?.1.asset);
@@ -650,12 +661,14 @@ fn update_cells(
         // They stand on what is seen, not on the ground of the physics.
         let relief = state.def().relief();
         let on_ground = OnGround { relief, blend: kind.ground_blend };
+        let old_facet = std::mem::replace(&mut cell.facet, false);
         let mut old = std::mem::take(&mut cell.parts).into_iter();
         let override_state = (!kind.material.is_empty())
             .then(|| material_carriers.get(&normalize(&kind.material)).map(|c| c.state.clone()))
             .flatten();
         let all_facet = parts.iter().all(|p| matches!(p.geometry, Geometry::Facet { .. }))
             && !matches!(override_state, Some(OverrideState::Plain));
+        cell.facet = all_facet;
         let top = parts.iter().fold(0.0f32, |top, part| top.max(part.top));
         for part in parts.iter().filter(|_| !plants.is_empty()) {
             let Geometry::Facet { asset, mesh, material, graph } = &part.geometry else {
@@ -689,14 +702,18 @@ fn update_cells(
                 on_ground,
             };
             // With only Facet pieces the previous entities are reused: the block does not
-            // disappear even for a frame while the terrain is edited.
-            let reused = if all_facet { old.next() } else { None };
-            let entity = reused.unwrap_or_else(|| commands.spawn(EditorOnly).id());
+            // disappear even for a frame while the terrain is edited. The new ones are seen at
+            // once, as the ground they stand on.
+            let reused = if all_facet && old_facet { old.next() } else { None };
+            let entity = reused.unwrap_or_else(|| commands.spawn((EditorOnly, shown(true))).id());
             commands.entity(entity).try_insert(instances);
             cell.parts.push(entity);
         }
-        for entity in old {
-            commands.entity(entity).try_despawn();
+        // Facet draws its new pieces at once, the others take their time.
+        if all_facet && old_facet {
+            old.for_each(|entity| commands.entity(entity).try_despawn());
+        } else {
+            leaving[0].extend(old);
         }
     }
 }
@@ -754,5 +771,64 @@ mod tests {
         assert!(search.is_due(Vec3::X * SEARCH_AGAIN, &terrain(1, false)), "the camera went on");
         assert!(search.is_due(near, &terrain(2, false)) && search.is_due(near, &terrain(1, true)) && search.is_due(near, &[]));
         assert!(Search { unfinished: true, ..search }.is_due(near, &terrain(1, false)));
+    }
+
+    /// A plant that is edited stays in view: in every frame there is the old one or the new.
+    #[test]
+    fn plants_do_not_blink_when_the_ground_is_edited() {
+        use crate::core::journal::Dirty;
+        use bevy::camera::visibility::{NoCpuCulling, VisibilityPlugin};
+
+        for facet in [true, false] {
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::transform::TransformPlugin, VisibilityPlugin));
+            crate::render::order_systems(&mut app);
+            app.init_asset::<Mesh>()
+                .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+                .init_resource::<Terrains>()
+                .init_resource::<Foliage>()
+                .add_systems(PostUpdate, crate::store::begin_frame.in_set(crate::TerrainSystems::Begin))
+                .add_systems(PostUpdate, update_cells.in_set(crate::TerrainSystems::Follow));
+            let kind = oxide_protocol::terrain::FoliageType { name: "Tree".into(), mesh: "tree.glb".into(), ..default() };
+            let def = oxide_protocol::terrain::TerrainDef { chunks: [1, 1], foliage: vec![kind], ..default() };
+            app.world_mut().resource_mut::<Terrains>().insert("t.oxterrain", def, None);
+            let geometry = if facet {
+                Geometry::Facet { asset: default(), mesh: 0, material: default(), graph: None }
+            } else {
+                Geometry::Plain { mesh: default(), material: Some(default()), graph: None }
+            };
+            let part = Part { local: Affine3A::IDENTITY, top: 1.0, geometry };
+            app.world_mut().resource_mut::<Foliage>().prototypes.insert("tree.glb".into(), Prototype::Ready(vec![part]));
+            app.world_mut().spawn(Terrain::new("t.oxterrain"));
+            app.world_mut().spawn((Camera3d::default(), NoCpuCulling, Transform::default()));
+
+            let place = Vec2::new(5.0, 6.0);
+            let mut plants = app.world_mut().query::<(&ViewVisibility, &GlobalTransform, &Mesh3d)>();
+            let mut blocks = app.world_mut().query::<(&InheritedVisibility, &FacetInstances)>();
+            let mut seen = |app: &mut App| {
+                let world = app.world();
+                let plain = plants.iter(world).filter(|(seen, at, _)| seen.get() && at.translation().truncate() == place).count();
+                plain + blocks.iter(world).filter(|(seen, block)| seen.get() && block.instances.len() == 1).count()
+            };
+            for frame in 0..14u32 {
+                if frame % 4 != 3 && frame < 10 {
+                    let mut terrains = app.world_mut().resource_mut::<Terrains>();
+                    terrains.get_mut("t.oxterrain").unwrap().edit(|data, _| {
+                        let plant = PaintedPlant { position: place, scale: 1.0 + frame as f32 * 0.1, yaw: 0.0 };
+                        data.plants.insert("Tree".into(), vec![plant]);
+                        Dirty { plants: true, ..default() }
+                    });
+                }
+                app.update();
+                let count = seen(&mut app);
+                if facet {
+                    assert_eq!(count, 1, "frame {frame}");
+                } else {
+                    // Normal meshes are there from the second frame on.
+                    assert!(count > 0 || frame == 0, "frame {frame}: no plant");
+                }
+            }
+            assert_eq!(seen(&mut app), 1, "nothing is left behind");
+        }
     }
 }
