@@ -15,9 +15,11 @@
 use bevy::asset::uuid_handle;
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::deferred::DEFERRED_PREPASS_FORMAT;
-use bevy::core_pipeline::prepass::ViewPrepassTextures;
+use bevy::core_pipeline::prepass::{DeferredPrepass, ViewPrepassTextures};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::image::ToExtents;
 use bevy::prelude::*;
+use bevy::render::camera::ExtractedCamera;
 use bevy::render::render_resource::binding_types::{texture_2d, texture_depth_2d, uniform_buffer, uniform_buffer_sized};
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
@@ -125,9 +127,13 @@ fn init_pipelines(
 }
 
 /// A copy texture as big as the G-buffer, for each view that needs one this frame.
+///
+/// The size comes from the camera, as Bevy takes that of the G-buffer: its textures are made
+/// in the same set, and here they may still be those of the frame before. When the
+/// resolution went up the copy was too small, and what fell out of it came back black.
 fn prepare_copies(
     mut commands: Commands,
-    views: Query<(Entity, &ViewPrepassTextures), With<WeatherSurfaces>>,
+    views: Query<(Entity, &ExtractedCamera), (With<WeatherSurfaces>, With<DeferredPrepass>)>,
     weather: Option<Res<WeatherDataGpu>>,
     mut cache: ResMut<TextureCache>,
     device: Res<RenderDevice>,
@@ -135,14 +141,13 @@ fn prepare_copies(
     if !weather.is_some_and(|w| w.data.touches_surfaces()) {
         return;
     }
-    for (entity, prepass) in &views {
-        let Some(deferred) = prepass.deferred.as_ref() else { continue };
-        let size = deferred.texture.texture.size();
+    for (entity, camera) in &views {
+        let Some(size) = camera.physical_target_size else { continue };
         let texture = cache.get(
             &device,
             TextureDescriptor {
                 label: Some("weather_surface_gbuffer_copy"),
-                size,
+                size: size.to_extents(),
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
@@ -241,5 +246,20 @@ mod tests {
         IntoSystem::into_system(init_pipelines).initialize(&mut World::new());
         IntoSystem::into_system(prepare_copies).initialize(&mut World::new());
         IntoSystem::into_system(surface_pass).initialize(&mut World::new());
+    }
+
+    /// Bevy makes the G-buffer in the same set, before or after: whoever looks at it there
+    /// may find the one of the frame before, with another size.
+    #[test]
+    fn the_copy_does_not_look_at_the_gbuffer_of_the_frame_before() {
+        let mut world = World::new();
+        let bevy::ecs::system::SystemAccess::Shared(access) = IntoSystem::into_system(prepare_copies).initialize(&mut world) else {
+            panic!("it reads views and makes textures");
+        };
+        let reads = |id| access.combined_access().has_read(id);
+        let gbuffer = world.register_component::<ViewPrepassTextures>();
+        let camera = world.register_component::<ExtractedCamera>();
+        assert!(!reads(gbuffer));
+        assert!(reads(camera), "the size of this frame");
     }
 }
