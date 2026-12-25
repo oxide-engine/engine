@@ -225,7 +225,7 @@ fn number_new(world: &mut World, root: Entity) {
     // Of an object and its copy, the older one keeps the number.
     let mut by_age = own;
     by_age.sort_by_key(|entity| world.entity(*entity).get_change_ticks::<Transform>().map(|ticks| ticks.added.get()));
-    let mut taken = std::collections::BTreeSet::from([0, methods::FILE_ROOT]);
+    let mut taken = std::collections::BTreeSet::from([0]);
     let new: Vec<Entity> = by_age.into_iter().filter(|entity| !world.get::<ActorObject>(*entity).is_some_and(|object| taken.insert(object.id))).collect();
     for entity in new {
         let id = std::iter::repeat_with(methods::random).find(|id| taken.insert(*id)).expect("there are many numbers");

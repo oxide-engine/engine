@@ -155,8 +155,8 @@ fn extract_emitters(
         extracted.emitters.push(ExtractedEmitter {
             entity,
             world_from_local: transform.to_matrix(),
-            def: effect.effective(overrides).into_owned(),
-            shader: shader.clone(),
+            def: shader.definition(effect, overrides),
+            shader: shader.handle.clone(),
             playing: effect.playing,
             restart,
             textures: textures.0.get(&entity).map_or_else(Vec::new, |slots| {

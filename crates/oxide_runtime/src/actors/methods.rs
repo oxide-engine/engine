@@ -453,13 +453,16 @@ pub(crate) fn file_text(world: &World, scene: DynamicWorld) -> Result<String, St
     let mut entities: EntityHashMap<DynamicEntity> = scene.entities.into_iter().map(|entity| (entity.entity, entity)).collect();
     // In the file an object is called by its number, and is in the place it has in the
     // tree: saving again what did not change gives the same text.
-    let mut taken = BTreeSet::from([0, FILE_ROOT]);
+    let own: BTreeSet<u32> = entities.values().filter_map(|entity| find::<ActorObject>(&entity.components)).map(|object| object.id).collect();
+    // The root has no number that anyone uses: the first that is free.
+    let top = (1..).find(|id| !own.contains(id)).expect("there are many numbers");
+    let mut taken = BTreeSet::from([0, top]);
     let mut ids: EntityHashMap<Entity> = EntityHashMap::default();
     let mut numbers = Vec::new();
     for (entity, parent) in &order {
         let id = find::<ActorObject>(&entities[entity].components).map(|object| object.id);
         let id = match parent {
-            None => FILE_ROOT,
+            None => top,
             Some(_) => id.filter(|id| taken.insert(*id)).unwrap_or_else(|| {
                 loop {
                     let id = random();
@@ -493,9 +496,6 @@ pub(crate) fn file_text(world: &World, scene: DynamicWorld) -> Result<String, St
     let registry = world.resource::<AppTypeRegistry>().read();
     scene.serialize(&registry).map_err(|err| err.to_string())
 }
-
-/// What the root is called in a file.
-pub(super) const FILE_ROOT: u32 = 1;
 
 /// Two people that add an object to the same actor do not pick the same number.
 pub(super) fn random() -> u32 {

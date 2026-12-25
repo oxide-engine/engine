@@ -3,6 +3,8 @@
 //! for the GPU. One table serves the game, the editor, the control API and the
 //! Live bindings.
 
+#[cfg(feature = "bevy")]
+use bevy::prelude::ReflectDefault;
 use crate::material_graph::core::Value;
 use serde::{Deserialize, Serialize};
 
@@ -305,7 +307,8 @@ macro_rules! module {
     ) => {
         $(#[$doc])*
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-        #[cfg_attr(feature = "bevy", derive(bevy::reflect::Reflect))]
+        // A field that a level does not write has its default there too, as in an `.oxfx`.
+        #[cfg_attr(feature = "bevy", derive(bevy::reflect::Reflect), reflect(Default))]
         #[serde(default)]
         pub struct $name {
             /// Off: the module stays in the stack but does nothing.
