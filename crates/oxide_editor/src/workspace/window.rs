@@ -942,7 +942,7 @@ fn command_icon_color(id: &str) -> Option<u32> {
 }
 
 /// The icon of the commands that have one, in the menus.
-fn command_icon(id: &str) -> Option<&'static str> {
+pub fn command_icon(id: &str) -> Option<&'static str> {
     Some(match id {
         "file.open_project" => "project-browser",
         "file.import_assets" => "import-settings",

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>copy</title>
+  <path d="M8 4 H36 A4 4 0 0 1 40 8 V14 H26 A8 8 0 0 0 18 22 V46 H8 A4 4 0 0 1 4 42 V8 A4 4 0 0 1 8 4 Z" fill="#ffffff" fill-opacity="0.65"/><path d="M28 18 H56 A4 4 0 0 1 60 22 V56 A4 4 0 0 1 56 60 H28 A4 4 0 0 1 24 56 V22 A4 4 0 0 1 28 18 Z" fill="#ffffff"/>
+</svg>

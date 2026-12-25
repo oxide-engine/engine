@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>actor-pickup</title>
+  <path d="M32 4 L52 24 L32 50 L12 24 Z M12 24" fill="#ffffff"/>
+  <path d="M8 52 L18 52 L18 56 L8 56 Z M46 52 L56 52 L56 56 L46 56 Z M24 56 L40 56 L40 60 L24 60 Z" fill="#ffffff"/>
+</svg>

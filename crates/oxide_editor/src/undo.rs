@@ -15,7 +15,7 @@ use crate::asset_actions::follow_moves;
 use oxide_protocol::editing::RootInfo;
 use oxide_protocol::terrain::TerrainEdit;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A write to a field of a component.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,11 +31,7 @@ pub struct Edit {
 }
 
 /// A group of entities as the game serializes it, with its roots.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Group {
-    pub data: String,
-    pub roots: Vec<RootInfo>,
-}
+pub use oxide_protocol::editing::SerializedEntities as Group;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -85,6 +81,18 @@ impl Command {
             Self::Folder { empty, .. } => Some(&empty[usize::from(!undo)]),
             Self::Batch { commands, .. } => commands.iter().find_map(|command| command.empty_folders(undo)),
             _ => None,
+        }
+    }
+
+    /// Whether it is about an entity that is so, or something that hangs from one.
+    fn concerns(&self, so: &impl Fn(u64) -> bool) -> bool {
+        match self {
+            Self::Write(edit) => so(edit.entity),
+            Self::Batch { commands, .. } => commands.iter().any(|command| command.concerns(so)),
+            Self::Spawned { group, .. } | Self::Despawned { group, .. } => group.roots.iter().any(|root| so(root.entity) || root.parent.is_some_and(so)),
+            Self::Reparent { entities, .. } => entities.iter().any(|entity| so(*entity)),
+            Self::Folder { .. } | Self::Terrain(_) => false,
+            Self::AddComponent { entity, .. } | Self::RemoveComponent { entity, .. } => so(*entity),
         }
     }
 
@@ -197,6 +205,9 @@ pub struct UndoLog {
     /// The level history, set aside while playing: the changes
     /// made while playing vanish with Stop.
     parked: Option<(Vec<Command>, Vec<Command>, u64)>,
+    /// The objects of the actors open in a window, by window: what happens to them is not
+    /// of the level, and each window has its own history.
+    elsewhere: HashMap<String, HashSet<u64>>,
 }
 
 /// Beyond this number of steps the oldest are forgotten.
@@ -213,9 +224,19 @@ impl UndoLog {
         self.changes += 1;
     }
 
+    /// The objects open in `window`: none when it closes.
+    pub fn set_elsewhere(&mut self, window: &str, objects: HashSet<u64>) {
+        if objects.is_empty() {
+            self.elsewhere.remove(window);
+        } else {
+            self.elsewhere.insert(window.to_owned(), objects);
+        }
+    }
+
     /// Records a command already executed. Erases the history to redo.
     pub fn record(&mut self, command: Command) {
-        if command.is_noop() {
+        let elsewhere = |entity: u64| self.elsewhere.values().any(|objects| objects.contains(&entity));
+        if command.is_noop() || command.concerns(&elsewhere) {
             return;
         }
         self.undone.clear();
@@ -312,7 +333,7 @@ impl UndoLog {
     /// After Play ends, the scene is as it was: and so is the history.
     pub fn unpark(&mut self, map: &HashMap<u64, u64>) {
         if let Some((done, undone, changes)) = self.parked.take() {
-            *self = Self { done, undone, changes, ..Self::default() };
+            *self = Self { done, undone, changes, elsewhere: std::mem::take(&mut self.elsewhere), ..Self::default() };
             self.remap(map);
         }
     }
@@ -373,6 +394,21 @@ mod tests {
     }
 
     #[test]
+    fn an_actor_in_its_window_is_not_the_level() {
+        let mut log = UndoLog::default();
+        log.set_elsewhere("doors/a.oxactor", HashSet::from([5]));
+        log.record(edit(5, json!(0), json!(1)));
+        let roots = vec![RootInfo { entity: 9, parent: Some(5) }];
+        log.record(Command::Spawned { label: "Add".into(), group: Group { data: String::new(), roots, parts: vec![] }, created: vec![9] });
+        assert!(!log.can_undo() && log.changes() == 0);
+        log.record(edit(1, json!(0), json!(1)));
+        assert!(log.can_undo());
+        log.set_elsewhere("doors/a.oxactor", HashSet::new());
+        log.record(edit(5, json!(0), json!(1)));
+        assert_eq!(log.changes(), 2);
+    }
+
+    #[test]
     fn the_history_of_the_level_survives_play() {
         let mut log = UndoLog::default();
         log.record(edit(1, json!(0), json!(1)));
@@ -392,7 +428,7 @@ mod tests {
         let moved = [("materials/old.oxmat".to_owned(), "materials/new.oxmat".to_owned())];
         let mut log = UndoLog::default();
         log.record(edit(1, json!("materials/chrome.oxmat"), json!({ "material": "materials/old.oxmat", "n": [1, "materials/older.oxmat"] })));
-        let group = Group { data: r#"(material: "materials/old.oxmat")"#.into(), roots: vec![] };
+        let group = Group { data: r#"(material: "materials/old.oxmat")"#.into(), roots: vec![], parts: vec![] };
         log.record(Command::Despawned { label: "Delete".into(), group, alive: vec![] });
         log.park();
         let changes = log.changes();

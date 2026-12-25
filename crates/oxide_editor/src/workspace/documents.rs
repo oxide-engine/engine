@@ -383,6 +383,7 @@ impl Workspace {
                 // The editor of a graph material is thrown away, and the game goes back to the file.
                 crate::material::closed(path, cx);
                 crate::effect::closed(path);
+                crate::actor_window::closed(path, cx);
                 crate::strings::closed(path);
                 crate::waveform::closed(path, cx);
                 asset_document::remember_layout(&doc.area, *kind, cx);

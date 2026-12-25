@@ -14,6 +14,9 @@
 //! ```
 
 mod actions;
+mod actor_tree;
+mod actor_window;
+mod actors;
 mod bar_menu;
 mod asset_actions;
 mod content_ops;
