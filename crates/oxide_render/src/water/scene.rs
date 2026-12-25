@@ -14,6 +14,13 @@
 //!   previous frame's camera;
 //! - the camera's matrices of this frame and the previous one.
 //!
+//! The images are as large as the window and hold the picture in the pixels it
+//! was drawn in, the viewport of the view: below 100 % of the resolution
+//! ([`ViewResolution`](crate::view_resolution::ViewResolution)) that is only a
+//! corner of them, which may change at every frame without making them again.
+//! Whoever reads them goes through the viewport ([`part`]), and through
+//! [`WaterDepthPart`] for the pixels of the frame before.
+//!
 //! The water material binds the images and, from the camera position they
 //! were taken at, knows whether the view it is drawing is the main one;
 //! other views (Patina's captures, thumbnails) draw the water blended over
@@ -27,7 +34,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use bevy::asset::{embedded_asset, load_embedded_asset};
+use bevy::asset::{AssetEventSystems, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
 use bevy::core_pipeline::core_3d::{main_opaque_pass_3d, main_transparent_pass_3d};
 use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
@@ -40,7 +47,7 @@ use bevy::render::render_resource::binding_types::{texture_2d, texture_depth_2d}
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
-use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
+use bevy::render::view::{ExtractedView, ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{RenderApp, RenderStartup};
 use bevy::asset::RenderAssetUsages;
 
@@ -51,7 +58,8 @@ use crate::settings::RenderInternal;
 /// Format of the colour copy: the main texture of an HDR view.
 pub const SCENE_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
-/// The images around the water for the main view.
+/// The images around the water for the main view. Without water in the level there
+/// are none.
 #[derive(Resource, Clone, Default, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct WaterScene {
@@ -61,10 +69,12 @@ pub struct WaterScene {
     pub depth: Option<Handle<Image>>,
     /// Depth of the water where it drew, 0 elsewhere, `R32Float`.
     pub water_depth: Option<Handle<Image>>,
-    /// What Patina's rays add to the water's reflection, in the view's
-    /// exposure (rgb), 1 where a water pixel was traced (a), `Rgba16Float`;
-    /// at the pixels of the previous frame.
+    /// What Patina's rays saw from the water, in the view's exposure (rgb), 1 where
+    /// it takes the place of the sky in the reflection (a), `Rgba16Float`;
+    /// at the pixels of this frame's view, for the points it showed there in
+    /// the previous one.
     pub reflection: Option<Handle<Image>>,
+    /// Of the images: the window, whatever part of it is drawn.
     pub size: UVec2,
     /// Where the main camera was: the water uses the images only in the view
     /// with the same eye.
@@ -77,7 +87,9 @@ pub struct WaterScene {
 }
 
 impl WaterScene {
-    /// For the material: the eye of the copied view, 1 when there is a copy.
+    /// For the material: the eye of the copied view, 1 when there are images. Whether
+    /// they were filled in this frame only the render world knows, and it writes it in
+    /// the alpha of the colour.
     pub fn view(&self) -> Vec4 {
         self.eye.extend(if self.image.is_some() { 1.0 } else { 0.0 })
     }
@@ -104,6 +116,26 @@ pub struct WaterSceneSource;
 #[derive(Resource, Default)]
 pub struct WaterReflectionsTraced(pub AtomicBool);
 
+/// The pixels of [`WaterScene::water_depth`] that hold the previous frame's picture: corner
+/// and size, as it was drawn then. `None` when that frame left nothing.
+#[derive(Resource, Default)]
+pub struct WaterDepthPart(pub Option<UVec4>);
+
+/// The part of images of this `size` that holds a view drawn in `viewport` (corner and size):
+/// the same pixels. `None` when they do not have room for it, as in the frame in which the
+/// window grew.
+pub(crate) fn part(viewport: UVec4, size: UVec2) -> Option<UVec4> {
+    let (corner, extent) = (viewport.xy(), viewport.zw());
+    (extent.cmpgt(UVec2::ZERO).all() && (corner + extent).cmple(size).all()).then_some(viewport)
+}
+
+/// Draws only in the given pixels.
+fn draw_part(pass: &mut bevy::render::render_phase::TrackedRenderPass, part: UVec4) {
+    let [x, y, width, height] = part.as_vec4().to_array();
+    pass.set_viewport(x, y, width, height, 0.0, 1.0);
+    pass.draw(0..3, 0..1);
+}
+
 pub struct WaterScenePlugin;
 
 impl Plugin for WaterScenePlugin {
@@ -115,10 +147,12 @@ impl Plugin for WaterScenePlugin {
                 PostUpdate,
                 follow_main_view
                     .after(bevy::camera::CameraUpdateSystems)
-                    .after(bevy::transform::TransformSystems::Propagate),
+                    .after(bevy::transform::TransformSystems::Propagate)
+                    // New images go to the GPU with the materials that bind them.
+                    .before(AssetEventSystems),
             );
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
-        render_app.init_resource::<WaterReflectionsTraced>().add_systems(RenderStartup, init_copy).add_systems(
+        render_app.init_resource::<WaterReflectionsTraced>().init_resource::<WaterDepthPart>().add_systems(RenderStartup, init_copy).add_systems(
             Core3d,
             (
                 copy_scene
@@ -141,8 +175,16 @@ pub fn follow_main_view(
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<WaterSceneSource>), (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>)>,
     mut images: ResMut<Assets<Image>>,
     scalability: Option<Res<RenderScalability>>,
+    water: Option<Res<Assets<super::WaterMaterial>>>,
 ) {
     let limits = scalability.map(|s| s.water.clone()).unwrap_or_default();
+    if water.is_some_and(|water| water.is_empty()) {
+        // Nobody reads them: no images, and nothing to copy.
+        if scene.image.is_some() || scene.limits != limits {
+            *scene = WaterScene { limits, ..default() };
+        }
+        return;
+    }
     let main = cameras.iter().filter(|(_, camera, ..)| camera.is_active).max_by_key(|(_, camera, ..)| camera.order).map(|(entity, ..)| entity);
     for (entity, camera, transform, marked) in &cameras {
         if Some(entity) == main {
@@ -246,7 +288,7 @@ fn attachment(view: &TextureView, clear: bool) -> Option<RenderPassColorAttachme
 /// Copies the main view's colour and depth for the water; clears a stale
 /// reflection.
 fn copy_scene(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, Has<WaterSceneSource>)>,
+    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, &ExtractedView, Has<WaterSceneSource>)>,
     scene: Option<Res<WaterScene>>,
     copy: Option<Res<SceneCopy>>,
     traced: Res<WaterReflectionsTraced>,
@@ -254,22 +296,13 @@ fn copy_scene(
     pipeline_cache: Res<PipelineCache>,
     mut ctx: RenderContext,
 ) {
-    let (target, depth, source) = view.into_inner();
+    let (target, depth, view, source) = view.into_inner();
     if !source {
         return;
     }
     let (Some(scene), Some(copy)) = (scene, copy) else { return };
     let get = |handle: &Option<Handle<Image>>| handle.as_ref().and_then(|h| images.get(h));
     let (Some(color), Some(opaque), Some(reflection)) = (get(&scene.image), get(&scene.depth), get(&scene.reflection)) else { return };
-    let Some(pipeline) = pipeline_cache.get_render_pipeline(copy.copy) else { return };
-    let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
-    // A frame where the window was resized and the images not yet, or a
-    // multisampled view: skip.
-    let main = target.main_texture();
-    let size = color.texture_descriptor.size;
-    if main.width() != size.width || main.height() != size.height || main.sample_count() != 1 || depth.texture().sample_count() != 1 {
-        return;
-    }
     // Patina did not trace the water this frame: no reflection to read.
     if !traced.0.swap(false, Ordering::Relaxed) {
         ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
@@ -278,59 +311,68 @@ fn copy_scene(
             ..default()
         });
     }
-    let device = ctx.render_device().clone();
-    let bind_group = device.create_bind_group(
-        "water_scene_copy",
-        &pipeline_cache.get_bind_group_layout(&copy.copy_layout),
-        &BindGroupEntries::sequential((target.main_texture_view(), depth_view)),
-    );
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+    // Without room, with a multisampled view or before the shader is ready the
+    // images are left empty: the water sees that nothing was copied.
+    let single = target.main_texture().sample_count() == 1 && depth.texture().sample_count() == 1;
+    let size = color.size_2d();
+    let drawn = part(view.viewport, size).filter(|_| single);
+    let ready = drawn.zip(pipeline_cache.get_render_pipeline(copy.copy)).zip(depth.attachment.depth_stencil_views().depth_only_view());
+    let bind_group = ready.map(|(_, depth_view)| {
+        ctx.render_device().create_bind_group(
+            "water_scene_copy",
+            &pipeline_cache.get_bind_group_layout(&copy.copy_layout),
+            &BindGroupEntries::sequential((target.main_texture_view(), depth_view)),
+        )
+    });
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("water_scene_copy"),
         color_attachments: &[attachment(&color.texture_view, true), attachment(&opaque.texture_view, true)],
         ..default()
     });
-    pass.set_pipeline(pipeline);
-    pass.set_bind_group(0, &bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    if let (Some(((drawn, pipeline), _)), Some(bind_group)) = (ready, &bind_group) {
+        pass.set_render_pipeline(pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        draw_part(&mut pass, drawn);
+    }
 }
 
 /// After the transparent pass: the depth of the water where it drew.
+#[allow(clippy::too_many_arguments)]
 fn copy_water_depth(
-    view: ViewQuery<(&ViewTarget, &ViewDepthStencilTexture, Has<WaterSceneSource>)>,
+    view: ViewQuery<(&ViewDepthStencilTexture, &ExtractedView, Has<WaterSceneSource>)>,
     scene: Option<Res<WaterScene>>,
     copy: Option<Res<SceneCopy>>,
     images: Res<RenderAssets<GpuImage>>,
     pipeline_cache: Res<PipelineCache>,
+    mut kept: ResMut<WaterDepthPart>,
     mut ctx: RenderContext,
 ) {
-    let (target, depth, source) = view.into_inner();
+    let (depth, view, source) = view.into_inner();
     if !source {
         return;
     }
+    kept.0 = None;
     let (Some(scene), Some(copy)) = (scene, copy) else { return };
     let get = |handle: &Option<Handle<Image>>| handle.as_ref().and_then(|h| images.get(h));
     let (Some(opaque), Some(water)) = (get(&scene.depth), get(&scene.water_depth)) else { return };
     let Some(pipeline) = pipeline_cache.get_render_pipeline(copy.water) else { return };
     let Some(depth_view) = depth.attachment.depth_stencil_views().depth_only_view() else { return };
-    let main = target.main_texture();
-    let size = water.texture_descriptor.size;
-    if main.width() != size.width || main.height() != size.height || depth.texture().sample_count() != 1 {
-        return;
-    }
-    let device = ctx.render_device().clone();
-    let bind_group = device.create_bind_group(
+    let size = water.size_2d();
+    let Some(drawn) = part(view.viewport, size).filter(|_| depth.texture().sample_count() == 1) else { return };
+    let bind_group = ctx.render_device().create_bind_group(
         "water_scene_water_depth",
         &pipeline_cache.get_bind_group_layout(&copy.water_layout),
         &BindGroupEntries::sequential((&opaque.texture_view, depth_view)),
     );
-    let mut pass = ctx.command_encoder().begin_render_pass(&RenderPassDescriptor {
+    let mut pass = ctx.begin_tracked_render_pass(RenderPassDescriptor {
         label: Some("water_scene_water_depth"),
         color_attachments: &[attachment(&water.texture_view, true)],
         ..default()
     });
-    pass.set_pipeline(pipeline);
+    pass.set_render_pipeline(pipeline);
     pass.set_bind_group(0, &bind_group, &[]);
-    pass.draw(0..3, 0..1);
+    draw_part(&mut pass, drawn);
+    kept.0 = Some(drawn);
 }
 
 #[cfg(test)]
@@ -340,6 +382,61 @@ mod tests {
     #[test]
     fn systems_have_compatible_access() {
         IntoSystem::into_system(follow_main_view).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn the_copies_have_compatible_access() {
+        let mut world = World::new();
+        IntoSystem::into_system(copy_scene).initialize(&mut world);
+        IntoSystem::into_system(copy_water_depth).initialize(&mut world);
+    }
+
+    /// At every percentage, and while it changes, the picture fits in the same images.
+    #[test]
+    fn a_view_drawn_smaller_than_the_window_is_copied_too() {
+        let window = UVec2::new(1351, 566);
+        for percent in [100, 99, 75, 67, 50, 33, 25] {
+            let drawn = (window * percent / 100).max(UVec2::ONE);
+            let viewport = UVec4::new(0, 0, drawn.x, drawn.y);
+            assert_eq!(part(viewport, window), Some(viewport), "{percent}%");
+        }
+        // A camera with a corner of its own, as in a split screen.
+        let right = UVec4::new(676, 0, 675, 566);
+        assert_eq!(part(right, window), Some(right));
+    }
+
+    #[test]
+    fn nothing_is_copied_where_there_is_no_room() {
+        let old = UVec2::new(800, 600);
+        assert_eq!(part(UVec4::new(0, 0, 801, 600), old), None, "the window grew, the images did not yet");
+        assert_eq!(part(UVec4::new(1, 0, 800, 600), old), None);
+        assert_eq!(part(UVec4::new(0, 0, 0, 600), old), None);
+    }
+
+    /// Without water no image is made; with it they have the size of the window.
+    #[test]
+    fn the_images_come_with_the_water() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<super::super::WaterMaterial>()
+            .init_resource::<WaterScene>()
+            .add_systems(PostUpdate, follow_main_view);
+        let mut camera = Camera::default();
+        camera.computed.target_info =
+            Some(bevy::camera::RenderTargetInfo { physical_size: UVec2::new(320, 200), scale_factor: 1.0 });
+        app.world_mut().spawn((Camera3d::default(), camera));
+        app.update();
+        assert_eq!(app.world().resource::<WaterScene>().view().w, 0.0);
+
+        let water = app.world_mut().resource_mut::<Assets<super::super::WaterMaterial>>().add(super::super::WaterMaterial::default());
+        app.update();
+        let scene = app.world().resource::<WaterScene>();
+        assert_eq!((scene.view().w, scene.size), (1.0, UVec2::new(320, 200)));
+
+        app.world_mut().resource_mut::<Assets<super::super::WaterMaterial>>().remove(&water);
+        app.update();
+        assert!(app.world().resource::<WaterScene>().image.is_none());
     }
 
     #[test]

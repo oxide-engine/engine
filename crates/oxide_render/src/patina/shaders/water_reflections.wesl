@@ -11,10 +11,14 @@
 // sky past everything. The screen trace is left to the water itself, which
 // reads this frame's colour.
 //
-// Out: what the water adds to its reflection, in the view's exposure: with an
-// environment map (whose sky Bevy's light already gives the water) the hit
-// minus the sky in that direction, nothing on a miss; without one, the hit or
-// the sky. a is 1 where a water pixel was traced.
+// The two frames may be drawn in a different number of pixels: every pixel of
+// this one looks for the water where it is in the picture of the other.
+//
+// Out: what the ray sees, in the view's exposure, and in a 1 where it takes the
+// place of the sky of the environment map: on a hit. The water takes that sky
+// away itself, as it does for what it finds on screen, because only there it is
+// known which one Bevy's light gave it (the direction of the full waves, their
+// roughness). Without an environment map there is none, and a miss is the sky.
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
@@ -38,35 +42,29 @@ struct WaterReflectionParams {
     environment_rotation: vec4<f32>,
     // The camera the water's depth was drawn with.
     previous_world_from_clip: mat4x4<f32>,
+    // The pixels it was drawn in: corner and size.
+    previous_viewport: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<uniform> params: WaterReflectionParams;
 @group(0) @binding(2) var water_depth: texture_2d<f32>;
 @group(0) @binding(3) var water_out: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(4) var sky_cube: texture_cube<f32>;
-@group(0) @binding(5) var sky_sampler: sampler;
-@group(0) @binding(6) var sky_irradiance: texture_cube<f32>;
+@group(0) @binding(4) var sky_sampler: sampler;
+@group(0) @binding(5) var sky_irradiance: texture_cube<f32>;
 
 // A water pixel of the previous frame in the world; w 0 where there is none.
-fn water_point(pixel: vec2<i32>, size: vec2<u32>) -> vec4<f32> {
-    if any(pixel < vec2(0)) || any(vec2<u32>(pixel) >= size) {
+fn water_point(pixel: vec2<i32>) -> vec4<f32> {
+    let uv = (vec2<f32>(pixel) + 0.5 - params.previous_viewport.xy) / params.previous_viewport.zw;
+    if any(uv < vec2(0.0)) || any(uv >= vec2(1.0)) {
         return vec4(0.0);
     }
     let depth = textureLoad(water_depth, pixel, 0).r;
     if depth <= 0.0 {
         return vec4(0.0);
     }
-    let uv = (vec2<f32>(pixel) + 0.5) / vec2<f32>(size);
     let w = params.previous_world_from_clip * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
     return vec4(w.xyz / w.w, 1.0);
-}
-
-fn environment_radiance(dir: vec3<f32>) -> vec3<f32> {
-    let q = params.environment_rotation;
-    let t = 2.0 * cross(q.xyz, dir);
-    let d = dir + q.w * t + cross(q.xyz, t);
-    return textureSampleLevel(sky_cube, sky_sampler, d.yzx, 0.0).rgb * params.temporal.z * params.values.x;
 }
 
 fn environment_irradiance(n: vec3<f32>) -> vec3<f32> {
@@ -78,28 +76,30 @@ fn environment_irradiance(n: vec3<f32>) -> vec3<f32> {
 
 @compute @workgroup_size(8, 8, 1)
 fn water_trace(@builtin(global_invocation_id) id: vec3<u32>) {
-    let size = vec2<u32>(textureDimensions(water_depth));
+    let size = vec2<u32>(view.viewport.zw);
     if any(id.xy >= size) {
         return;
     }
-    let pixel = vec2<i32>(id.xy);
-    let here = water_point(pixel, size);
+    let out_pixel = vec2<i32>(view.viewport.xy) + vec2<i32>(id.xy);
+    let uv = (vec2<f32>(id.xy) + 0.5) / view.viewport.zw;
+    let pixel = vec2<i32>(params.previous_viewport.xy + uv * params.previous_viewport.zw);
+    let here = water_point(pixel);
     if here.w == 0.0 {
-        textureStore(water_out, pixel, vec4(0.0));
+        textureStore(water_out, out_pixel, vec4(0.0));
         return;
     }
     let p = here.xyz;
     // The normal from the neighbours that are water too, facing up.
-    var across = water_point(pixel + vec2(1, 0), size);
+    var across = water_point(pixel + vec2(1, 0));
     var across_sign = 1.0;
     if across.w == 0.0 {
-        across = water_point(pixel - vec2(1, 0), size);
+        across = water_point(pixel - vec2(1, 0));
         across_sign = -1.0;
     }
-    var along = water_point(pixel + vec2(0, 1), size);
+    var along = water_point(pixel + vec2(0, 1));
     var along_sign = 1.0;
     if along.w == 0.0 {
-        along = water_point(pixel - vec2(0, 1), size);
+        along = water_point(pixel - vec2(0, 1));
         along_sign = -1.0;
     }
     var n = vec3(0.0, 0.0, 1.0);
@@ -135,7 +135,7 @@ fn water_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     var hardware = false;
     @if(HARDWARE_RT)
     {
-        hardware = params.counts.y == 1u || (params.counts.y == 2u && u32(pixel.x) >= size.x / 2u);
+        hardware = params.counts.y == 1u || (params.counts.y == 2u && id.x >= size.x / 2u);
         if hardware {
             let hit = hw_trace(origin, dir, 0.0, params.values.z);
             if hit.hit {
@@ -168,9 +168,10 @@ fn water_trace(@builtin(global_invocation_id) id: vec3<u32>) {
     // Intensity limit of the rays (R08-15).
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
-    if params.counts.z == 1u {
-        radiance = select(vec3(0.0), radiance - environment_radiance(dir), hit_something);
+    if params.counts.z == 1u && !hit_something {
+        textureStore(water_out, out_pixel, vec4(0.0));
+        return;
     }
     // From the cache's fixed pre-exposure to the view's exposure.
-    textureStore(water_out, pixel, vec4(radiance / params.values.x * view.exposure, 1.0));
+    textureStore(water_out, out_pixel, vec4(radiance / params.values.x * view.exposure, 1.0));
 }

@@ -86,6 +86,17 @@ Differences from the design below, to close in later phases:
   the pixel its point had on the previous frame. The rays cost one dispatch at full
   resolution over the water's pixels only; the frame Patina does not trace (turned off,
   another view), the image is cleared so a stale one is never read.
+- **At every resolution** (`r.screen_percentage`, the resolution of the viewport, TSR): the
+  images of the scene are as large as the window and hold the picture in the pixels it was
+  drawn in, the viewport of the view. Refraction, reflections, caustics, foam and shore read
+  them through that viewport, so the resolution may change at every frame without new images;
+  Patina looks for the water of the frame before in the pixels that frame was drawn in. A
+  frame without a copy (the window just grew, a multisampled view) says so in the alpha of the
+  colour, and the water blends as in the other views. A level without water has no images.
+- **The sky in a direction** is read from the environment map with the axes of the cubes
+  (`cube_direction` in `docs/axes.md`, `.yzx` in a shader), not with the flip of Bevy's shaders:
+  it is what a reflection takes away before it adds what it hit, and with another part of the
+  sky the reflections took its colour.
 - The water writes depth: a crest hides the water behind it, and things under the
   surface are seen through the blend, not through a depth-tested refraction.
 - Light under water is an approximation: the sky's share is taken as a fifth of the sun

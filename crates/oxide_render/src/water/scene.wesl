@@ -1,7 +1,8 @@
 // The scene around the water (see `water/scene.rs`).
 //
 // `copy`: the main view's colour and depth after the opaque objects, texel
-// for texel. `water_depth`: after the transparent pass, the depth where the
+// for texel, and 1 in the alpha of the colour: it is 0 where nothing was
+// copied. `water_depth`: after the transparent pass, the depth where the
 // water drew (the depth then differs from the opaque one), 0 elsewhere.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
@@ -18,7 +19,7 @@ struct Copied {
 fn copy(in: FullscreenVertexOutput) -> Copied {
     let pixel = vec2<i32>(in.position.xy);
     var out: Copied;
-    out.color = textureLoad(color_or_opaque, pixel, 0);
+    out.color = vec4<f32>(textureLoad(color_or_opaque, pixel, 0).rgb, 1.0);
     out.depth = vec4<f32>(textureLoad(depth, pixel, 0), 0.0, 0.0, 0.0);
     return out;
 }

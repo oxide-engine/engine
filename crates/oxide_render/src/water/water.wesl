@@ -664,8 +664,7 @@ fn schlick(f0: f32, cos_theta: f32) -> f32 {
 // prepass when the view has one.
 fn scene_depth(frag: vec2<f32>) -> f32 {
     if scene_ready() {
-        let size = vec2<i32>(textureDimensions(scene_depth_map));
-        return textureLoad(scene_depth_map, clamp(vec2<i32>(frag), vec2<i32>(0), size - 1), 0).r;
+        return textureLoad(scene_depth_map, vec2<i32>(frag), 0).r;
     }
 @if(DEPTH_PREPASS)
     return textureLoad(mesh_view_bindings::depth_prepass_texture, vec2<i32>(frag), 0);
@@ -676,9 +675,9 @@ fn scene_depth(frag: vec2<f32>) -> f32 {
 // ---------------------------------------------------------------------------
 // The scene around the water (`water/scene.rs`)
 
-// What Patina's reflection rays add here (traced on the previous frame from
-// the water's depth, `patina::gather`): looked up where this point was on
-// the previous frame's picture. a is 1 where a ray was traced.
+// What Patina's reflection rays saw from here (traced from the water's depth of
+// the previous frame, `patina::gather`): looked up where this point was on
+// the previous frame's picture. a is 1 where it takes the place of the sky.
 fn patina_reflection(world: vec3<f32>) -> vec4<f32> {
     let clip = water.previous_clip * vec4<f32>(world, 1.0);
     if clip.w <= 1.0e-4 {
@@ -688,17 +687,30 @@ fn patina_reflection(world: vec3<f32>) -> vec4<f32> {
     if any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0)) {
         return vec4<f32>(0.0);
     }
-    let size = textureDimensions(reflection_map);
-    return textureLoad(reflection_map, vec2<i32>(uv * vec2<f32>(size)), 0);
+    return textureLoad(reflection_map, vec2<i32>(scene_pixel(uv)), 0);
 }
 
-// Whether this view is the one whose colour was copied for the water.
+// Whether this view is the one whose colour was copied for the water, and
+// the copy was made in this frame (its alpha says so).
 fn scene_ready() -> bool {
-    return water.scene_view.w > 0.5 && distance(view.world_position, water.scene_view.xyz) < 0.05;
+    return water.scene_view.w > 0.5
+        && distance(view.world_position, water.scene_view.xyz) < 0.05
+        && textureLoad(scene_map, vec2<i32>(view.viewport.xy), 0).a > 0.5;
+}
+
+// Where a uv of the view is in the images of `water/scene.rs`, in pixels.
+// They are as large as the window and hold the picture as it was drawn, in
+// the pixels of the viewport: fewer than all of them when the resolution is
+// below 100 %. What is around it is nobody's: a filtered read must not
+// reach it, so the outermost place is the centre of the last pixel.
+fn scene_pixel(uv: vec2<f32>) -> vec2<f32> {
+    let corner = view.viewport.xy;
+    return clamp(corner + uv * view.viewport.zw, corner + 0.5, corner + view.viewport.zw - 0.5);
 }
 
 // The sky the environment map gives along a direction, as Bevy reads it
-// for the specular light (exposed, like the copy of the scene).
+// for the specular light (exposed, like the copy of the scene). The faces of
+// the map have their own axes (`cube_direction`, docs/axes.md).
 @if(ENVIRONMENT_MAP && MULTIPLE_LIGHT_PROBES_IN_ARRAY)
 fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
     let index = lights_probes_index();
@@ -706,7 +718,7 @@ fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     var dir = quat_rotate(mesh_view_bindings::light_probes.view_rotation, direction);
-    dir.z = -dir.z;
+    dir = dir.yzx;
     let levels = f32(textureNumLevels(mesh_view_bindings::specular_environment_maps[index]) - 1u);
     return textureSampleLevel(mesh_view_bindings::specular_environment_maps[index], mesh_view_bindings::environment_map_sampler, dir, perceptual_roughness * levels).rgb
         * mesh_view_bindings::light_probes.intensity_for_view * view.exposure;
@@ -718,7 +730,7 @@ fn sky_radiance(direction: vec3<f32>, perceptual_roughness: f32) -> vec3<f32> {
         return vec3<f32>(0.0);
     }
     var dir = quat_rotate(mesh_view_bindings::light_probes.view_rotation, direction);
-    dir.z = -dir.z;
+    dir = dir.yzx;
     let level = perceptual_roughness * f32(mesh_view_bindings::light_probes.smallest_specular_mip_level_for_view);
     return textureSampleLevel(mesh_view_bindings::specular_environment_map, mesh_view_bindings::environment_map_sampler, dir, level).rgb
         * mesh_view_bindings::light_probes.intensity_for_view * view.exposure;
@@ -759,9 +771,7 @@ fn to_screen(p: vec3<f32>) -> ScreenPoint {
 // opaque objects (Facet's forward pass included); none (w = 0) where nothing
 // was drawn.
 fn scene_point(uv: vec2<f32>) -> vec4<f32> {
-    let pixel = vec2<i32>(view.viewport.xy + uv * view.viewport.zw);
-    let size = vec2<i32>(textureDimensions(scene_depth_map));
-    let depth = textureLoad(scene_depth_map, clamp(pixel, vec2<i32>(0), size - 1), 0).r;
+    let depth = textureLoad(scene_depth_map, vec2<i32>(scene_pixel(uv)), 0).r;
     if depth <= 0.0 {
         return vec4<f32>(0.0);
     }
@@ -770,9 +780,7 @@ fn scene_point(uv: vec2<f32>) -> vec4<f32> {
 }
 
 fn scene_color(uv: vec2<f32>) -> vec3<f32> {
-    // The copy is the size of the target: the viewport's corner moves it.
-    let pixel = view.viewport.xy + uv * view.viewport.zw;
-    return textureSampleLevel(scene_map, scene_sampler, pixel / vec2<f32>(textureDimensions(scene_map)), 0.0).rgb;
+    return textureSampleLevel(scene_map, scene_sampler, scene_pixel(uv) / vec2<f32>(textureDimensions(scene_map)), 0.0).rgb;
 }
 
 // What is seen through the surface, bent by its slope (Crest, Waterways):
@@ -992,8 +1000,7 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
     // (the depth of the opaque scene: the water is not in it), plus the exact
     // vertical depth below the surface for shoreline contact and shore foam.
     let frag = in.position.xy;
-    let size = view.viewport.zw;
-    let uv = frag / size;
+    let uv = (frag - view.viewport.xy) / view.viewport.zw;
     let behind_depth = scene_depth(frag);
     var path = 60.0;
     var exact_depth = depth_here;
@@ -1231,15 +1238,15 @@ fn fragment(in: VertexOutput) -> FragmentOutput {
                     seen = screen_reflection(world, R);
                 }
                 let weight = fresnel * (1.0 - foam) * (1.0 - roughness / 0.35);
-                if seen.a > 0.0 {
-                    let sky_here = sky_radiance(reflect(-V, N_lit), roughness);
-                    color = max(color + (seen.rgb - sky_here) * weight * seen.a, vec3<f32>(0.0));
-                }
                 // Off screen, Patina's rays: what they hit in place of the
                 // sky (hardware ray tracing or the distance fields).
                 let traced = patina_reflection(world);
-                if traced.a > 0.5 {
-                    color = max(color + traced.rgb * weight * (1.0 - seen.a), vec3<f32>(0.0));
+                let instead = seen.rgb * seen.a + traced.rgb * traced.a * (1.0 - seen.a);
+                let hidden = seen.a + traced.a * (1.0 - seen.a);
+                if hidden > 0.0 {
+                    // The sky that goes is the one Bevy's light gave here.
+                    let sky_here = sky_radiance(reflect(-V, N_lit), roughness);
+                    color = max(color + (instead - sky_here * hidden) * weight, vec3<f32>(0.0));
                 }
             }
             // Soft shoreline contact feathering over the first few centimetres
