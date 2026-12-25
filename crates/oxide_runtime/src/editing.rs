@@ -9,13 +9,13 @@
 
 use crate::primitives::{BaseColor, Shape};
 use crate::scene;
-use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
 use oxide_axes::{DOWN, FORWARD, LOOK_FORWARD, UP};
 use oxide_protocol::editing::{
-    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityKind, EntityList, Reparent, RootInfo, SerializedEntities,
+    ComponentDefaults, ComponentDefaultsRequest, ComponentRef, CreateEntity, EntityKind, EntityList, PartInfo, Reparent, RootInfo, SerializedEntities,
     SpawnEntities, SpawnedEntities, methods,
 };
 use oxide_remote::editor::{EditorCamera, EditorState};
@@ -49,8 +49,25 @@ fn entity(bits: u64, world: &World) -> Result<Entity, bevy::remote::BrpError> {
 fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: CreateEntity = parse_params(params)?;
     let parent = request.parent.map(|bits| entity(bits, world)).transpose()?;
+    let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
     let created = create_all(world, request.kind, parent);
+    // In the window of an actor, everything that came is an object of the actor.
+    if let Some(parent) = parent.filter(|parent| is_asleep(world, *parent)) {
+        for &entity in &created {
+            crate::actors::instance::adopt(world, entity, parent);
+        }
+    }
     json(EntityList { entities: created.into_iter().map(Entity::to_bits).collect() })
+}
+
+/// An object of an actor open in its window ([`crate::actors`]).
+fn is_asleep(world: &World, entity: Entity) -> bool {
+    world.get::<bevy::ecs::entity_disabling::Disabled>(entity).is_some()
+}
+
+/// Where an entity is: in the level, or in the actor whose window it is in.
+fn place_of(world: &World, entity: Entity) -> GlobalTransform {
+    if is_asleep(world, entity) { crate::actors::instance::place_of(world, entity) } else { world.get::<GlobalTransform>(entity).copied().unwrap_or_default() }
 }
 
 /// [`create_all`], without what comes with the entity.
@@ -368,7 +385,7 @@ fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
 }
 
 /// The roots of a set of entities: those without ancestors in the set.
-fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
+pub(crate) fn roots_of(world: &World, entities: &[Entity]) -> Vec<Entity> {
     let set: EntityHashSet = entities.iter().copied().collect();
     entities
         .iter()
@@ -405,11 +422,39 @@ fn with_descendants(world: &World, roots: &[Entity]) -> Vec<Entity> {
     out
 }
 
+/// The new ids of the objects of instances that have been made again: they are told by
+/// their place in the actor.
+pub(crate) fn new_parts(world: &World, map: &EntityHashMap<Entity>, parts: &[PartInfo]) -> Vec<(u64, u64)> {
+    let mut objects = EntityHashMap::default();
+    let mut out = Vec::new();
+    for part in parts {
+        let Some(&new) = Entity::try_from_bits(part.instance).and_then(|old| map.get(&old)) else { continue };
+        let objects = objects.entry(new).or_insert_with(|| crate::actors::instance::objects(world, new));
+        if let Some(entity) = objects.get(&part.object) {
+            out.push((part.entity, entity.to_bits()));
+        }
+    }
+    out
+}
+
+/// The objects of the actor instances among `entities`.
+pub(crate) fn instance_parts(world: &World, entities: &[Entity]) -> Vec<PartInfo> {
+    let instances = entities.iter().filter(|entity| world.get::<crate::actors::ActorState>(**entity).is_some());
+    let parts = instances.flat_map(|&instance| {
+        let objects = crate::actors::instance::objects(world, instance).into_iter().filter(move |(_, entity)| *entity != instance);
+        objects.map(move |(object, entity)| PartInfo { instance: instance.to_bits(), object, entity: entity.to_bits() })
+    });
+    let mut parts: Vec<PartInfo> = parts.collect();
+    parts.sort_by(|a, b| (a.instance, &a.object).cmp(&(b.instance, &b.object)));
+    parts
+}
+
 /// Serializes the given entities with their descendants.
 pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEntities, String> {
     let roots = roots_of(world, entities);
     let all = with_descendants(world, &roots);
     let detach: EntityHashSet = roots.iter().copied().collect();
+    let parts = instance_parts(world, &all);
     let (data, _) = scene::serialize_entities(world, all, &detach)?;
     let roots = roots
         .iter()
@@ -418,7 +463,7 @@ pub fn serialize(world: &mut World, entities: &[Entity]) -> Result<SerializedEnt
             parent: world.get::<ChildOf>(*root).map(|child_of| child_of.parent().to_bits()),
         })
         .collect();
-    Ok(SerializedEntities { data, roots })
+    Ok(SerializedEntities { data, roots, parts })
 }
 
 fn serialize_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -430,7 +475,10 @@ fn serialize_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// Respawns a serialized group, putting each root back under the requested
 /// parent (if it still exists) and moving it by `offset`.
 pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntities, String> {
-    let map = scene::spawn_from_text(world, &request.data)?;
+    let parents = request.roots.iter().filter_map(|info| Entity::try_from_bits(info.parent?)).filter(|parent| world.get_entity(*parent).is_ok());
+    let asleep = parents.into_iter().any(|parent| is_asleep(world, parent));
+    let objects = scene::deserialize(world, &request.data)?;
+    let map = scene::spawn_scene(world, &objects, asleep)?;
     let mut roots = Vec::new();
     for info in &request.roots {
         let Some(old) = Entity::try_from_bits(info.entity) else { continue };
@@ -449,7 +497,8 @@ pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntiti
         }
         roots.push((info.entity, new.to_bits()));
     }
-    let all = map.iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    let mut all: Vec<(u64, u64)> = map.iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    all.extend(new_parts(world, &map, &request.parts));
     Ok(SpawnedEntities { roots, all })
 }
 
@@ -457,7 +506,7 @@ pub fn spawn(world: &mut World, request: &SpawnEntities) -> Result<SpawnedEntiti
 /// Duplicate does: the pairs (original, copy) of every entity copied. Used by
 /// Alt + gizmo drag in the editor ([`oxide_remote::editor::DuplicateHook`]).
 pub fn duplicate(world: &mut World, entities: &[Entity]) -> Vec<(Entity, Entity)> {
-    let result = serialize(world, entities).and_then(|group| spawn(world, &SpawnEntities { data: group.data, roots: group.roots, offset: None }));
+    let result = serialize(world, entities).and_then(|group| spawn(world, &SpawnEntities { data: group.data, roots: group.roots, parts: Vec::new(), offset: None }));
     match result {
         Ok(spawned) => spawned
             .all
@@ -479,6 +528,9 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn despawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: EntityList = parse_params(params)?;
     let entities = request.entities.iter().map(|bits| entity(*bits, world)).collect::<Result<Vec<_>, _>>()?;
+    // The objects of an actor go with their instance, or in the window of the actor.
+    let is_root = |entity: Entity| is_asleep(world, entity) && world.get::<ChildOf>(entity).is_none();
+    let entities: Vec<Entity> = entities.into_iter().filter(|entity| world.get::<AssetPart>(*entity).is_none() && !is_root(*entity)).collect();
     let serialized = serialize(world, &entities).map_err(internal_error)?;
     for root in roots_of(world, &entities) {
         if let Ok(entity) = world.get_entity_mut(root) {
@@ -492,7 +544,17 @@ fn despawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
 /// become a child of itself or of one of its descendants.
 pub fn reparent(world: &mut World, entities: &[Entity], parent: Option<Entity>) -> Vec<Entity> {
     let mut changed = Vec::new();
+    let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
     for &entity in entities {
+        // The place of a piece is decided by what it is a piece of.
+        if world.get::<AssetPart>(entity).is_some() {
+            continue;
+        }
+        // Nothing goes from the window of an actor to the level, or back.
+        let top = |entity: Entity| std::iter::successors(Some(entity), |entity| world.get::<ChildOf>(*entity).map(ChildOf::parent)).last();
+        if is_asleep(world, entity) && parent.and_then(top) != top(entity) || parent.is_some_and(|parent| is_asleep(world, parent) != is_asleep(world, entity)) {
+            continue;
+        }
         if Some(entity) == parent || world.get::<ChildOf>(entity).map(ChildOf::parent) == parent {
             continue;
         }
@@ -510,8 +572,8 @@ pub fn reparent(world: &mut World, entities: &[Entity], parent: Option<Entity>) 
                 continue;
             }
         }
-        let global = world.get::<GlobalTransform>(entity).copied().unwrap_or_default();
-        let parent_global = parent.and_then(|parent| world.get::<GlobalTransform>(parent).copied());
+        let global = place_of(world, entity);
+        let parent_global = parent.map(|parent| place_of(world, parent));
         let local = match parent_global {
             Some(parent_global) => global.reparented_to(&parent_global),
             None => global.compute_transform(),
@@ -676,6 +738,7 @@ mod tests {
             world,
             &SpawnEntities {
                 data: serialized.data,
+                parts: Vec::new(),
                 roots: vec![RootInfo { entity: root.to_bits(), parent: None }],
                 offset: Some([0.0, 0.0, 5.0]),
             },

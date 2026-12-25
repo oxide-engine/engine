@@ -29,7 +29,9 @@ fn copy_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let (data, _) = scene::serialize(world).map_err(internal_error)?;
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::keep_copy(world, false);
-    serde_json::to_value(SceneCopy { data, level: None }).map_err(|err| internal_error(err.to_string()))
+    let entities = scene::scene_entities(world);
+    let parts = crate::editing::instance_parts(world, &entities);
+    serde_json::to_value(SceneCopy { data, level: None, parts }).map_err(|err| internal_error(err.to_string()))
 }
 
 fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -42,7 +44,8 @@ fn recover_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
         world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(level));
     }
     info!("scene recovered ({} entities)", map.len());
-    let entities = map.into_iter().map(|(old, new)| (old.to_bits(), new.to_bits())).collect();
+    let parts = crate::editing::new_parts(world, &map, &request.parts);
+    let entities = map.into_iter().map(|(old, new)| (old.to_bits(), new.to_bits())).chain(parts).collect();
     serde_json::to_value(SceneRecovered { entities }).map_err(|err| internal_error(err.to_string()))
 }
 
@@ -82,6 +85,7 @@ fn identities(mut nodes: Vec<Node>) -> HashMap<String, Entity> {
 }
 
 fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, String> {
+    crate::actors::instance::spawn_waiting(world);
     let copy = scene::deserialize(world, data)?;
     let parents: EntityHashMap<Option<Entity>> = copy.entities.iter().map(|e| (e.entity, play::parent_of(e))).collect();
     let old = identities(
@@ -157,6 +161,8 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
             None => entity.remove::<ChildOf>(),
         };
     }
+    // The instances of the copy that were found take its changes, the new ones their objects.
+    crate::actors::instance::spawn_waiting(world);
     Ok(map)
 }
 

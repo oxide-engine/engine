@@ -392,6 +392,7 @@ pub fn import(
                 | AssetKind::Terrain
                 | AssetKind::WeatherPreset
                 | AssetKind::Climate
+                | AssetKind::Actor
         )
     }) {
         if record.kind == AssetKind::Audio {

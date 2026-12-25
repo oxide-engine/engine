@@ -15,6 +15,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_physics::{ModelCollider, ModelCollision, ModelShape, PhysicsWaits, RigidBody};
+use oxide_remote::EditorOnly;
 use oxide_project::collision::{CollisionAsset, CollisionGeometry, collision_path};
 
 use crate::assets::ProjectAssets;
@@ -72,8 +73,8 @@ fn follow_models(
     mut commands: Commands,
     assets: Option<Res<ProjectAssets>>,
     mut collisions: ResMut<ModelCollisions>,
-    changed: Query<Entity, Changed<AssetInstance>>,
-    instances: Query<(Entity, &AssetInstance, Has<ModelCollider>, Option<&RigidBody>)>,
+    changed: Query<Entity, (Changed<AssetInstance>, Without<EditorOnly>)>,
+    instances: Query<(Entity, &AssetInstance, Has<ModelCollider>, Option<&RigidBody>), Without<EditorOnly>>,
     mut removed: RemovedComponents<AssetInstance>,
     waits: Option<ResMut<PhysicsWaits>>,
 ) {

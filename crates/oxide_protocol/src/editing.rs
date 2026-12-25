@@ -217,6 +217,9 @@ pub struct SceneCopy {
     /// a game restored after a restart knows which level is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<String>,
+    /// The objects of the actor instances, which are not in `data`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -750,6 +753,26 @@ pub struct SerializedEntities {
     pub data: String,
     /// The roots, in the order of the data, with their parent.
     pub roots: Vec<RootInfo>,
+    /// The objects of the actor instances: they are not in the data (the
+    /// instance makes them again), but undo names them.
+    #[serde(default)]
+    pub parts: Vec<PartInfo>,
+}
+
+impl From<&SerializedEntities> for SpawnEntities {
+    /// The same entities again, where they were.
+    fn from(group: &SerializedEntities) -> Self {
+        Self { data: group.data.clone(), roots: group.roots.clone(), parts: group.parts.clone(), offset: None }
+    }
+}
+
+/// An object of an actor instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PartInfo {
+    pub instance: u64,
+    /// Which object of the actor.
+    pub object: String,
+    pub entity: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -759,6 +782,9 @@ pub struct SpawnEntities {
     /// listed or with a parent that no longer exists stays without a parent.
     #[serde(default)]
     pub roots: Vec<RootInfo>,
+    /// The [`SerializedEntities::parts`] of the group: the reply tells their new ids too.
+    #[serde(default)]
+    pub parts: Vec<PartInfo>,
     /// Displacement of the roots in the world (to paste next to the original).
     #[serde(default)]
     pub offset: Option<[f32; 3]>,
@@ -868,6 +894,10 @@ pub struct SpawnAsset {
     /// Name of the entity; by default the file name without extension.
     #[serde(default)]
     pub name: Option<String>,
+    /// An object of an actor open in its window: the asset goes in the actor, and
+    /// `position` is in its axes.
+    #[serde(default)]
+    pub parent: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
