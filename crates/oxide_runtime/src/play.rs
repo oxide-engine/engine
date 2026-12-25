@@ -52,6 +52,7 @@ pub fn start(world: &mut World) -> Result<(), String> {
     if world.contains_resource::<PlaySnapshot>() {
         return Err("already playing".to_owned());
     }
+    crate::actors::instance::spawn_waiting(world);
     let snapshot = snapshot(world);
     #[cfg(feature = "terrain")]
     oxide_terrain::remote::play_started(world);
@@ -95,6 +96,7 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         "play in editor: stopped, scene restored ({} entities, {} removed, {} recreated)",
         restored.kept, restored.removed, restored.recreated
     );
+    crate::actors::instance::changed_while_playing(world);
     Ok(SceneRecovered { entities })
 }
 
@@ -130,9 +132,11 @@ pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
     world.insert_resource(snapshot);
 }
 
-/// All the entities of the scene with all their reflected components.
+/// All the entities of the scene with all their reflected components, and the
+/// objects of the actor instances, which a script may move or take away.
 fn snapshot(world: &mut World) -> DynamicWorld {
-    let entities = scene::scene_entities(world);
+    let mut entities = scene::scene_entities(world);
+    entities.extend(world.query_filtered::<Entity, (With<crate::actors::ActorPart>, With<Transform>)>().iter(world));
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     DynamicWorldBuilder::from_world(world, &registry)

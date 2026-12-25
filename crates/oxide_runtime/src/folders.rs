@@ -13,6 +13,8 @@ pub struct EditorFolder {
     pub path: String,
 }
 
+pub(crate) const FOLDER_TYPE: &str = "oxide_runtime::folders::EditorFolder";
+
 pub(crate) fn plugin(app: &mut App) {
     app.register_type::<EditorFolder>();
 }

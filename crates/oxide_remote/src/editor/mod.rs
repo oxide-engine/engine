@@ -63,6 +63,7 @@ pub const EDITOR_RENDER_LAYER: usize = 31;
 #[derive(Component, Reflect, Clone, Copy)]
 #[reflect(Component)]
 pub struct AssetPart {
+    #[entities]
     pub instance: Entity,
 }
 

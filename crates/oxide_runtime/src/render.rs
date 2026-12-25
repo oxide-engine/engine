@@ -361,6 +361,7 @@ fn outline_selection(
         Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>, With<oxide_render::facet::FacetInstances>)>,
     >,
     editor_only: Query<(), With<EditorOnly>>,
+    windows: Option<Res<crate::actors::window::ActorWindows>>,
 ) {
     use oxide_render::outline::{OutlineClass, OutlineTargets, SelectionOutline};
     let state = state.filter(|state| !state.viewing_game() && state.show.outline && !state.show.game_view);
@@ -394,6 +395,12 @@ fn outline_selection(
         }
         if let Some(hovered) = state.hovered.filter(|hovered| !state.selection.contains(hovered)) {
             add(hovered, OutlineClass::Hovered);
+        }
+    }
+    // What is selected in the windows of the actors.
+    for (root, class) in windows.iter().flat_map(|windows| windows.outlined()) {
+        for entity in std::iter::once(root).chain(children.iter_descendants(root)).filter(|entity| meshes.contains(*entity)) {
+            next.insert(entity, class);
         }
     }
     if *targets != next {
