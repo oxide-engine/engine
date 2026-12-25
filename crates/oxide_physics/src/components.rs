@@ -325,7 +325,11 @@ fn sync_damping(mut commands: Commands, damping: Query<(Entity, &Damping), Chang
 
 fn sync_sensors(mut commands: Commands, sensors: Query<Entity, Added<Sensor>>) {
     for entity in &sensors {
-        commands.entity(entity).insert((rp::Sensor, rp::ActiveEvents::COLLISION_EVENTS));
+        // Rapier leaves out the pairs without a dynamic body unless asked: a character
+        // (kinematic) that walks into a volume standing still would not be noticed.
+        // Static with static stays out: the floor a volume stands on is not news.
+        let pairs = rp::ActiveCollisionTypes::default() | rp::ActiveCollisionTypes::KINEMATIC_STATIC | rp::ActiveCollisionTypes::KINEMATIC_KINEMATIC;
+        commands.entity(entity).insert((rp::Sensor, rp::ActiveEvents::COLLISION_EVENTS, pairs));
     }
 }
 
@@ -387,7 +391,7 @@ fn cleanup_removed(
     }
     for e in sensors.read() {
         with(e, &|c| {
-            c.try_remove::<(rp::Sensor, rp::ActiveEvents)>();
+            c.try_remove::<(rp::Sensor, rp::ActiveEvents, rp::ActiveCollisionTypes)>();
         });
     }
     for e in layers.read() {
