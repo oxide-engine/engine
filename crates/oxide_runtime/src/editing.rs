@@ -109,6 +109,10 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
             Err(err) => error!("{}: {err}", kind.label()),
         }
     }
+    #[cfg(feature = "gameplay")]
+    if kind == EntityKind::PlayerStart {
+        return make_start(world, world_position, parent);
+    }
 
     let mut entity = world.spawn((Name::new(kind.label()), transform, Visibility::default()));
     let gray = BaseColor(Color::srgb(0.8, 0.8, 0.8));
@@ -169,7 +173,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
             }
         }
         // Actors of the engine (above).
-        EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer => {}
+        EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer | EntityKind::PlayerStart => {}
         // The renderer's entities: their look is given by the components of
         // `oxide_render` (without the `render` feature they stay empty).
         EntityKind::RenderSettings => {
@@ -324,13 +328,16 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
     with_it
 }
 
+/// From the feet to the middle of the engine's players, where their origin is.
+#[cfg(feature = "gameplay")]
+const PLAYER_HALF_HEIGHT: f32 = 0.9;
+
 /// A player ready for Play, as in the First Person and Third Person templates: an
 /// instance of the engine's actor standing where the view looks, and the camera that
 /// follows it, unless the level has one.
 #[cfg(feature = "gameplay")]
 fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Option<Entity>) -> Result<Vec<Entity>, String> {
     use crate::actors::engine::{FIRST_PERSON_PLAYER, THIRD_PERSON_PLAYER};
-    const HALF_HEIGHT: f32 = 0.9;
     let third = kind == EntityKind::ThirdPersonPlayer;
     let actor = if third { THIRD_PERSON_PLAYER } else { FIRST_PERSON_PLAYER };
     if let Some(parent) = parent {
@@ -342,11 +349,32 @@ fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Opti
         }
         return Ok(vec![player]);
     }
-    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * HALF_HEIGHT);
+    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
     let player = crate::actors::instance::spawn_actor(world, actor, Transform::from_translation(place))?;
     let mut made = vec![player];
     made.extend(player_camera(world, place, third));
     Ok(made)
+}
+
+/// Where the player starts. In a level without a player it makes one, the engine's
+/// seen from behind, and has the camera for it: Play works at once, and Details
+/// says which actor to use instead.
+#[cfg(feature = "gameplay")]
+fn make_start(world: &mut World, in_front: Vec3, parent: Option<Entity>) -> Vec<Entity> {
+    use oxide_gameplay::prelude::{PlayerPawn, PlayerStart};
+    let name = Name::new(EntityKind::PlayerStart.label());
+    if let Some(parent) = parent {
+        return vec![world.spawn((name, PlayerStart::default(), Transform::default(), Visibility::default(), ChildOf(parent))).id()];
+    }
+    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
+    let lonely = world.query_filtered::<(), Or<(With<PlayerPawn>, With<PlayerStart>)>>().iter(world).next().is_none();
+    let actor = if lonely { crate::actors::engine::THIRD_PERSON_PLAYER.to_string() } else { String::new() };
+    let start = PlayerStart { actor, ..default() };
+    let mut made = vec![world.spawn((name, start, Transform::from_translation(place), Visibility::default())).id()];
+    if lonely {
+        made.extend(player_camera(world, place, true));
+    }
+    made
 }
 
 /// The camera is not a part of the player: the controllers place it in the world.
@@ -847,6 +875,27 @@ mod tests {
         let created = create_all(world, EntityKind::FirstPersonPlayer, None);
         assert!(world.get::<FirstPersonController>(created[0]).is_some());
         assert!(world.get::<FirstPersonCamera>(created[1]).is_some() && world.get::<Cameraman>(created[1]).is_none());
+    }
+
+    #[cfg(feature = "gameplay")]
+    #[test]
+    fn a_player_start_makes_the_player_a_level_does_not_have() {
+        use oxide_gameplay::prelude::{Cameraman, PlayerPawn, PlayerStart};
+        let mut app = app();
+        app.register_type::<Camera3d>().register_type::<Projection>();
+        let world = app.world_mut();
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        let &[start, camera] = created.as_slice() else { panic!("a start and the camera of its player") };
+        assert_eq!(world.get::<PlayerStart>(start).unwrap().actor, "Third Person Player");
+        assert!(world.get::<Cameraman>(camera).is_some());
+        // Another start is only a place, and so is the first of a level with its player.
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
+        world.despawn(start);
+        world.despawn(created[0]);
+        world.spawn(PlayerPawn);
+        let created = create_all(world, EntityKind::PlayerStart, None);
+        assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
     }
 
     #[cfg(feature = "physics")]
