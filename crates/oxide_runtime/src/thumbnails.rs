@@ -70,6 +70,8 @@ pub const EFFECT_FPS: f32 = 12.0;
 const EFFECT_PREPARE: u32 = 30;
 /// Steps to steady state: a continuous effect starts already full.
 const EFFECT_WARM_STEP: f32 = 1.0 / 30.0;
+/// How long the effects of an actor run before its picture.
+const ACTOR_EFFECTS: Duration = Duration::from_millis(2500);
 /// Finished jobs remembered (the editor asks for them again until it sees them).
 const REMEMBER: usize = 1024;
 /// Degrees of the three-quarter view.
@@ -89,6 +91,8 @@ enum Stage {
     Loading { since: u32 },
     /// The camera has been on for a few frames before reading.
     Warming(u32),
+    /// An actor's effects run since then: fire and smoke are full before the picture.
+    Playing(Instant),
     /// Images are read until they are stable.
     Capturing,
     /// Effect: clock stopped, then steady state, then the frames.
@@ -128,6 +132,9 @@ struct Slot {
     origin: Vec3,
     /// The image read is good: it gets written.
     stable: bool,
+    /// Distance of the camera from what it looks at, while the framing is a guess: the
+    /// first image tells where the subject is.
+    refit: Option<f32>,
 }
 
 #[derive(Resource)]
@@ -288,6 +295,7 @@ struct ActorParts<'w, 's> {
     failed: Query<'w, 's, &'static ActorFailed>,
     models: Query<'w, 's, Has<StudioModelReady>, With<crate::instances::AssetInstance>>,
     materials: Query<'w, 's, &'static GraphMaterial>,
+    effects: Query<'w, 's, (&'static GlobalTransform, &'static ParticleEffect)>,
 }
 
 /// The actor could not be read.
@@ -302,6 +310,25 @@ impl ActorParts<'_, '_> {
             };
             self.models.get(part).unwrap_or(true) && self.materials.get(part).map_or(true, material)
         })
+    }
+
+    fn has_effects(&self, subject: Entity) -> bool {
+        self.children.iter_descendants(subject).any(|part| self.effects.contains(part))
+    }
+
+    /// Where the effects are, for an actor with nothing else to see. As tight as the
+    /// picture of an effect: the farthest particles are few and faint.
+    fn effects_info(&self, subject: Entity) -> Option<studio::ModelInfo> {
+        const TIGHT: f32 = 0.37;
+        let mut info = studio::ModelInfo { min: Vec3::INFINITY, max: Vec3::NEG_INFINITY, ..default() };
+        for (place, effect) in self.children.iter_descendants(subject).filter_map(|part| self.effects.get(part).ok()) {
+            let (center, radius) = effect.definition.bounds();
+            let half = radius * TIGHT * place.compute_transform().scale.abs().max_element();
+            let center = place.transform_point(Vec3::from_array(center));
+            info.min = info.min.min(center - half);
+            info.max = info.max.max(center + half);
+        }
+        info.min.is_finite().then_some(info)
     }
 }
 
@@ -414,10 +441,12 @@ fn drive(
                             *since = 0;
                         } else if *since > 5 {
                             active = true;
-                            match parts.info(slot.subject) {
+                            let model = parts.info(slot.subject);
+                            match model.or_else(|| actors.effects_info(slot.subject)) {
                                 Some(info) => {
+                                    slot.refit = model.is_none().then(|| studio::fit_distance(info.radius(), FOV_DEGREES.to_radians()));
                                     frame_model(&mut cameras, slot.camera, slot.origin, info);
-                                    slot.stage = Stage::Warming(WARM_FRAMES);
+                                    slot.stage = if actors.has_effects(slot.subject) { Stage::Playing(Instant::now()) } else { Stage::Warming(WARM_FRAMES) };
                                 }
                                 // Only sounds, scripts, volumes: it has its icon.
                                 None if *since > 60 => failed = Some("there is nothing to see in it".to_owned()),
@@ -483,6 +512,19 @@ fn drive(
                 if *frames == 0 {
                     slot.stage = Stage::Capturing;
                 }
+            }
+            Stage::Playing(since) => {
+                if since.elapsed() > ACTOR_EFFECTS {
+                    slot.stage = Stage::Capturing;
+                }
+            }
+            Stage::Capturing if slot.refit.is_some() && slot.last.is_some() => {
+                let (distance, image) = (slot.refit.take().unwrap_or_default(), slot.last.take().unwrap_or_default());
+                if let (Some(area), Ok((_, mut transform))) = (covered(&image, slot.side / SUPERSAMPLE), cameras.get_mut(slot.camera)) {
+                    *transform = refit(&transform, distance, area);
+                }
+                (slot.captures, slot.stable) = (0, false);
+                slot.stage = Stage::Warming(WARM_FRAMES);
             }
             Stage::Capturing => {
                 if slot.reader.is_none() {
@@ -656,6 +698,9 @@ fn open(
         ThumbnailKind::Effect => {
             camera.insert((Hdr, DepthPrepass));
         }
+        ThumbnailKind::Actor => {
+            camera.insert((Hdr, DepthPrepass, GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() }));
+        }
         _ => {
             camera.insert(GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() });
         }
@@ -680,6 +725,7 @@ fn open(
         step: 0.0,
         origin,
         stable: false,
+        refit: None,
     }
 }
 
@@ -796,6 +842,43 @@ fn is_uniform(rgba: &[u8]) -> bool {
     rgba.chunks_exact(4).all(|pixel| pixel == first)
 }
 
+/// Where the subject is in an image, from -1 to 1 rightwards and upwards: the box of what
+/// shows well, without the few faintest pixels at its edges.
+fn covered(rgba: &[u8], side: u32) -> Option<(Vec2, Vec2)> {
+    let background = rgba.first_chunk::<4>()?;
+    let shows = |pixel: &[u8]| pixel.iter().zip(background).any(|(a, b)| a.abs_diff(*b) > 40);
+    let (mut columns, mut rows) = (vec![0u32; side as usize], vec![0u32; side as usize]);
+    for (at, _) in rgba.chunks_exact(4).enumerate().filter(|(_, pixel)| shows(pixel)) {
+        columns[at % side as usize] += 1;
+        rows[at / side as usize] += 1;
+    }
+    let range = |counts: &[u32]| {
+        let edge = counts.iter().sum::<u32>() / 100;
+        let past_edge = || {
+            let mut sum = 0;
+            move |count: &u32| {
+                sum += count;
+                sum > edge
+            }
+        };
+        let (low, high) = (counts.iter().position(past_edge())?, counts.len() - counts.iter().rev().position(past_edge())?);
+        Some((low as f32 / side as f32 * 2.0 - 1.0, high as f32 / side as f32 * 2.0 - 1.0))
+    };
+    let ((left, right), (top, bottom)) = (range(&columns)?, range(&rows)?);
+    Some((Vec2::new(left, -bottom), Vec2::new(right, -top)))
+}
+
+/// The camera moved so that this area of its picture fills it.
+fn refit(camera: &Transform, distance: f32, (min, max): (Vec2, Vec2)) -> Transform {
+    const FILL: f32 = 0.85;
+    let half = distance * (FOV_DEGREES.to_radians() * 0.5).tan();
+    let center = (min + max) * 0.5 * half;
+    let closer = ((max - min).max_element() * 0.5 / FILL).clamp(0.05, 1.5);
+    let look = oxide_render::axes::look_direction(camera.rotation);
+    let aside = oxide_render::axes::look_right(camera.rotation) * center.x + camera.up() * center.y;
+    camera.with_translation(camera.translation + aside + look * distance * (1.0 - closer))
+}
+
 /// How many pixels are not the background (the one in the top left corner).
 fn coverage(rgba: &[u8]) -> usize {
     let Some(first) = rgba.first_chunk::<4>() else { return 0 };
@@ -847,6 +930,19 @@ mod tests {
         let small = downsample(&pixels, 4, 2);
         assert_eq!(small.len(), 2 * 2 * 4);
         assert_eq!(&small[..4], &[100, 50, 0, 128]);
+    }
+
+    #[test]
+    fn the_camera_goes_where_the_subject_is() {
+        // 8 x 8, with a bright square in the lower right quarter.
+        let image: Vec<u8> = (0..64).flat_map(|at| if at % 8 >= 4 && at / 8 >= 4 { [200, 200, 200, 255] } else { [10, 10, 12, 255] }).collect();
+        let area = covered(&image, 8).unwrap();
+        assert_eq!(area, (Vec2::new(0.0, -1.0), Vec2::new(1.0, 0.0)));
+        assert_eq!(covered(&[10, 10, 12, 255].repeat(64), 8), None);
+        // Looking along +X, the right of the picture is +Y.
+        let camera = Transform::from_xyz(-10.0, 0.0, 0.0).looking_at(Vec3::ZERO, oxide_render::axes::UP);
+        let moved = refit(&camera, 10.0, area).translation;
+        assert!(moved.x > -10.0 && moved.x < 0.0 && moved.y > 0.0 && moved.z < 0.0, "{moved}");
     }
 
     #[test]

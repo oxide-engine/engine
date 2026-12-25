@@ -4,23 +4,7 @@
     1: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Campfire",
-        "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.0, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-        "oxide_runtime::actors::ActorClass": (
-          icon: "effect",
-          category: "Props",
-          description: "Flames, smoke and sparks",
-        ),
-      },
-    ),
-    2: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (1),
+        "bevy_ecs::hierarchy::ChildOf": (4),
         "bevy_ecs::name::Name": "Fire",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.05),
@@ -98,6 +82,8 @@
                 stretch: 0.0,
                 blend: Additive,
                 soft_distance: 0.25,
+                lighting: Unlit,
+                wrap: 0.5,
               )),
               Light((
                 enabled: true,
@@ -115,10 +101,10 @@
         ),
       },
     ),
-    3: (
+    2: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (1),
+        "bevy_ecs::hierarchy::ChildOf": (4),
         "bevy_ecs::name::Name": "Smoke",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.9),
@@ -196,6 +182,8 @@
                 stretch: 0.0,
                 blend: Alpha,
                 soft_distance: 0.8,
+                lighting: Unlit,
+                wrap: 0.5,
               )),
             ],
           ),
@@ -205,10 +193,10 @@
         ),
       },
     ),
-    4: (
+    3: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (1),
+        "bevy_ecs::hierarchy::ChildOf": (4),
         "bevy_ecs::name::Name": "Sparks",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.1),
@@ -272,12 +260,30 @@
                 stretch: 0.06,
                 blend: Additive,
                 soft_distance: 0.0,
+                lighting: Unlit,
+                wrap: 0.5,
               )),
             ],
           ),
         ),
         "oxide_runtime::actors::ActorObject": (
           id: 3,
+        ),
+      },
+    ),
+    4: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Campfire",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::ActorClass": (
+          icon: "effect",
+          category: "Props",
+          description: "Flames, smoke and sparks",
         ),
       },
     ),

@@ -1201,7 +1201,7 @@ pub mod methods {
     /// `{ "path" }`: the thumbnail (PNG) if it is ready.
     pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
     /// `{ "path", "x"?, "y"? (0..1 in the viewport), "position"?: [x, y, z] }`:
-    /// puts the asset (a glTF) in the scene as if dragged into the viewport, with undo.
+    /// puts the asset (or an actor made in code, by name) in the scene as if dragged into the viewport, with undo.
     pub const CONTENT_SPAWN: &str = "content.spawn";
 
     /// `{ "path": <.oxui> }`: opens the UI Editor on the document (like the double
@@ -1628,7 +1628,7 @@ pub mod methods {
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
-        (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui, .oxactor or splat (.ply, .spz) content path> | <name of an actor made in code>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
         (TERRAIN_LIST, "{}"),
         (TERRAIN_CREATE, r#"{ "size"?: meters, "heightmap"?: <file>, "asset"?: <content path .oxterrain> }"#),
         (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, y], "spacing"?: m, "min_height"?: m, "max_height"?: m, "height_blend"?: 0..1, "horizon"?: bool }"#),

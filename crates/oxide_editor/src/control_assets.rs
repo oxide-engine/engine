@@ -762,7 +762,8 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
     {
         let state = ProjectState::global(cx);
         let s = state.read(cx);
-        open_project(s.current.as_ref())?.record(&path).with_context(|| format!("no asset {path:?} in Content"))?;
+        let known = open_project(s.current.as_ref())?.record(&path).is_some() || Session::global(cx).read(cx).actors.iter().any(|entry| entry.actor == path);
+        anyhow::ensure!(known, "no asset {path:?} in Content, and no actor with this name");
     }
     if Session::global(cx).read(cx).playing {
         bail!("stop Play In Editor before placing assets");

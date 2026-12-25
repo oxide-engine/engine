@@ -640,6 +640,8 @@ fn make_studio(world: &mut World, index: usize, size: UVec2, environment: &Handl
     let camera = world
         .spawn((
             (Name::new("Actor Window Camera"), PreviewCamera, RenderInternal, EditorOnly, Camera3d::default()),
+            // Soft particles read the depth.
+            (bevy::camera::Hdr, bevy::core_pipeline::prepass::DepthPrepass),
             Camera { order: -84, clear_color: ClearColorConfig::Custom(BACKGROUND), ..default() },
             RenderTarget::Image(image.clone().into()),
             Msaa::Off,
@@ -748,7 +750,8 @@ fn draw(world: &mut World, view: &mut View, outline: &SelectionOutline) {
             view.settle = view.settle.max(SETTLE_FRAMES);
         }
     }
-    let (center, radius) = studio.bounds.map_or((Vec3::ZERO, 1.0), |info| (info.center() - origin, info.radius()));
+    // Without a model (effects, lights) what there is to see is above the floor.
+    let (center, radius) = studio.bounds.map_or((Vec3::Z * 0.6, 1.0), |info| (info.center() - origin, info.radius()));
     let fov = FOV_DEGREES.to_radians();
     view.fit = (center, studio::fit_distance(radius, fov));
     let target = view.params.target.map_or(center, Vec3::from_array);
