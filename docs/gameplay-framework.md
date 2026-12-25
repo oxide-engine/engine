@@ -106,7 +106,8 @@ The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A sy
   - `time_limit_secs` and `on_time_up` (outcome when time runs out);
   - `score_to_win`;
   - `lives` and `respawn_delay_secs`;
-  - `start_in_menu`.
+  - `start_in_menu`: false for a game without a main menu, whose match begins with the game, as soon as its level is there.
+  - In the editor a match belongs to one Play: it begins at Play and Stop ends it, so every Play is a new game.
 - **`MatchState`** (resource): the match in progress.
   - time, score, lives left, respawn countdown;
   - result and reason;
