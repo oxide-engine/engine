@@ -477,6 +477,27 @@ pub enum BinaryOp {
     Or,
 }
 
+/// What `spawn` puts in the world.
+#[derive(Debug, Clone)]
+pub enum SpawnWhat {
+    /// `spawn Orc`: an actor by its name, or a component written in Tarsia.
+    Name(Ident),
+    /// `spawn "enemies/orc.oxactor"`.
+    Path(String, Span),
+    /// `spawn (self.kind)`: the actor a value names.
+    Value(Box<Expr>),
+}
+
+impl SpawnWhat {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Name(name) => name.span,
+            Self::Path(_, span) => *span,
+            Self::Value(value) => value.span(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Int(i64, Span),
@@ -530,8 +551,9 @@ pub enum Expr {
         span: Span,
     },
     Spawn {
-        prefab: Option<Ident>,
-        overrides: Vec<SpawnField>,
+        /// `None`: an entity made of `components`.
+        what: Option<SpawnWhat>,
+        fields: Vec<SpawnField>,
         components: Vec<Expr>,
         span: Span,
     },
