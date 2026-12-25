@@ -706,7 +706,8 @@ What exists (`hardware_rt.rs`, `hardware_rt.wesl`):
   probe trace, in place of SDF meshes and global SDF:
   - geometric normal from the hit triangle, no culling;
   - light from the surface cache with the objects of the finest clipmap's cell
-    (like the global SDF hits).
+    (like the global SDF hits). A hit seen in a reflection also gets the light of
+    the environment map, which the cache does not have.
 - **Pipeline variants** with `HARDWARE_RT`: the `hardware_rt.wesl` module is
   imported only with `@if(HARDWARE_RT)`, so without RT the shaders contain
   neither ray queries nor binding arrays.
