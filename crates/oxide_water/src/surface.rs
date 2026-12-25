@@ -14,7 +14,7 @@
 
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
-use bevy::asset::RenderAssetUsages;
+use bevy::asset::{AssetEventSystems, RenderAssetUsages};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::MeshTag;
 use bevy::platform::collections::HashMap;
@@ -53,14 +53,14 @@ pub(crate) fn build(app: &mut App) {
             Update,
             (drop_orphans, update_shapes, update_shore, draw_oceans, draw_meshes).chain().in_set(WaterSystems::Draw),
         )
-        .add_systems(PostUpdate, sync_water_scene.after(oxide_render::water::scene::follow_main_view));
+        .add_systems(PostUpdate, sync_water_scene.after(oxide_render::water::scene::follow_main_view).before(AssetEventSystems));
 }
 
 /// Keeps every water material's `scene_view`, `previous_clip`, scene textures,
 /// weather rain intensity, and the deferred shoreline wetness band in sync
 /// with the current frame's main camera (after `follow_main_view` runs in
-/// `PostUpdate`), so moving with WASD or steering a boat never lags
-/// `scene_ready()` behind by a frame.
+/// `PostUpdate`, before the changed materials are announced), so moving with
+/// WASD or steering a boat never lags `scene_ready()` behind by a frame.
 fn sync_water_scene(
     scene: Res<WaterScene>,
     foam_atlas: Option<Res<water::WaterFoamAtlas>>,
