@@ -19,11 +19,12 @@ use oxide_cvar::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::bytecode::{BytecodeModule, CompiledUnit};
+use crate::actors::{ActorSchema, ActorsKnown};
+use crate::bytecode::{BytecodeModule, CompiledField, CompiledUnit};
 use crate::diagnostic::Severity;
 use crate::project::TarsiaProject;
 use crate::types::{ComponentSchema, FieldSchema, Type, WorldSchema};
-use crate::vm::{HostBridge, TarsiaFnBinding, TaskInstance, Value, Vm, mix_values};
+use crate::vm::{HostBridge, Spawn, TarsiaFnBinding, TaskInstance, Value, Vm, mix_values};
 
 const MAX_HISTORY_TICKS: usize = 600;
 
@@ -149,6 +150,32 @@ pub fn answer_physics_with<P: ScriptPhysics>(app: &mut App) {
     app.insert_resource(PhysicsAnswers).add_systems(FixedUpdate, step_tarsia_scripts::<P>.in_set(TarsiaSchedule::StepScripts));
 }
 
+/// What gives the scripts the actors of the game: `oxide_runtime` implements it and
+/// puts it in [`TarsiaActors`].
+pub trait ScriptActors: Send + Sync + 'static {
+    /// The actors and the components of the game, to check the scripts with. What an actor
+    /// has on its root is only needed for the ones that `spawned` names.
+    fn describe(&self, world: &mut World, spawned: &[String]) -> GameActors;
+
+    /// Makes `entity` an instance of an actor. `Ok` holds what is wrong with the fields that
+    /// could not be written; with an error there is no instance.
+    fn spawn(&self, world: &mut World, entity: Entity, actor: &str, fields: Vec<(String, Value)>) -> Result<Vec<String>, String>;
+
+    /// Puts a Rust component, by short name, on `entity`: its default with these fields.
+    fn insert(&self, world: &mut World, entity: Entity, component: &str, fields: Vec<(String, Value)>) -> Result<(), String>;
+}
+
+/// What [`ScriptActors::describe`] tells.
+#[derive(Default)]
+pub struct GameActors {
+    pub actors: Vec<ActorSchema>,
+    pub components: HashMap<String, ComponentSchema>,
+}
+
+/// See [`ScriptActors`]. Without it a script can spawn only what is written in Tarsia.
+#[derive(Resource, Clone)]
+pub struct TarsiaActors(pub Arc<dyn ScriptActors>);
+
 /// Hooks the host can extend (e.g. `oxide_runtime` with `NavAgent`).
 #[derive(Resource, Default, Clone)]
 pub struct TarsiaNativeHooks {
@@ -260,7 +287,7 @@ impl TarsiaRegistry {
                 .iter()
                 .map(|f| FieldSchema {
                     name: f.name.clone(),
-                    ty: value_to_type(&f.default),
+                    ty: f.ty.clone(),
                     doc: f.doc.clone(),
                     unit: f.unit.clone(),
                     range: f.range,
@@ -283,7 +310,7 @@ impl TarsiaRegistry {
     }
 }
 
-fn value_to_type(v: &Value) -> Type {
+pub fn type_of_value(v: &Value) -> Type {
     match v {
         Value::Bool(_) => Type::Bool,
         Value::Int(_) => Type::Int,
@@ -325,6 +352,8 @@ pub struct TarsiaRuntime {
     pub generation: u64,
     pub cvar_generation: u64,
     pub last_errors: Vec<(Entity, String)>,
+    /// What the log already says of the entities that scripts spawn: a script can ask at every tick.
+    logged: HashSet<String>,
     pub next_ask_id: u64,
     /// Compiled Live patches (signals and binds), by name.
     pub patches: HashMap<String, crate::live::PatchProgram>,
@@ -367,6 +396,7 @@ impl Default for TarsiaRuntime {
             generation: 0,
             cvar_generation: 0,
             last_errors: Vec::new(),
+            logged: HashSet::new(),
             next_ask_id: 1,
             patches: HashMap::new(),
             disabled_systems: HashSet::new(),
@@ -423,8 +453,14 @@ impl TarsiaRuntime {
         Some(unsafe { ptr.deref::<DynamicTarsiaData>() })
     }
 
-    /// Scans a `Content/` folder and compiles all `.ox` scripts.
+    /// Scans a `Content/` folder and compiles all `.ox` scripts, with the actors that
+    /// are known: [`load_scripts`] asks the game for them.
     pub fn load_content_dir(&mut self, content_dir: &Path) -> Result<usize, Vec<String>> {
+        self.read_content_dir(content_dir)?;
+        self.rebuild_project()
+    }
+
+    fn read_content_dir(&mut self, content_dir: &Path) -> Result<(), Vec<String>> {
         if let Err(e) = self.project.load_dir(content_dir) {
             return Err(vec![e.to_string()]);
         }
@@ -432,7 +468,13 @@ impl TarsiaRuntime {
         if let Some(root) = content_dir.parent() {
             self.schema.add_rust_fns(root);
         }
-        self.rebuild_project()
+        Ok(())
+    }
+
+    /// Gives a value to a field of the script of `entity`, which has not started
+    /// yet: for the values that an override cannot write, an entity or a list.
+    pub fn give(&mut self, entity: Entity, field: impl Into<String>, value: Value) {
+        self.given.entry(entity).or_default().push((field.into(), value));
     }
 
     /// Compiles and hot-reloads an `.ox` script, preserving the existing fields of the active entities.
@@ -574,6 +616,7 @@ impl TarsiaRuntime {
         self.history.clear();
         self.system_history.clear();
         self.last_errors.clear();
+        self.logged.clear();
         self.late_sends.clear();
         self.random_seed = new_random_seed();
     }
@@ -591,6 +634,40 @@ impl TarsiaRuntime {
             false
         }
     }
+}
+
+/// Asks the game for its actors, if the scripts have to do with them. Returns whether they
+/// are not the ones that the scripts were compiled with.
+fn read_actors(world: &mut World) -> bool {
+    let Some(TarsiaActors(hook)) = world.get_resource::<TarsiaActors>().cloned() else { return false };
+    let Some(spawned) = world.resource::<TarsiaRuntime>().project.spawned() else { return false };
+    let GameActors { actors, components } = hook.describe(world, &spawned);
+    let schema = &mut world.resource_mut::<TarsiaRuntime>().schema;
+    let text = |actors: &[ActorSchema]| serde_json::to_string(actors).ok();
+    let changed = schema.actors_known != ActorsKnown::All || text(&schema.actors) != text(&actors);
+    schema.actors = actors;
+    schema.rust_components = components;
+    schema.actors_known = ActorsKnown::All;
+    changed
+}
+
+/// Compiles the scripts of a `Content/` folder, checked against the actors of the game.
+pub fn load_scripts(world: &mut World, content_dir: &Path) -> Result<usize, Vec<String>> {
+    world.resource_mut::<TarsiaRuntime>().read_content_dir(content_dir)?;
+    read_actors(world);
+    world.resource_mut::<TarsiaRuntime>().rebuild_project()
+}
+
+/// Compiles the scripts again with a new text for one of them (see [`load_scripts`]).
+pub fn load_script(world: &mut World, path: &str, source: &str) -> Result<usize, Vec<String>> {
+    world.resource_mut::<TarsiaRuntime>().project.add_or_update(path, source);
+    read_actors(world);
+    world.resource_mut::<TarsiaRuntime>().rebuild_project()
+}
+
+/// Some actors changed: compiles the scripts again if they spawn them. `None` if there was nothing to do.
+pub fn actors_changed(world: &mut World) -> Option<Result<usize, Vec<String>>> {
+    read_actors(world).then(|| world.resource_mut::<TarsiaRuntime>().rebuild_project())
 }
 
 pub struct TarsiaPlugin;
@@ -686,7 +763,7 @@ impl CvarAccess for TarsiaFieldCvarAccess {
             .fields
             .iter()
             .find(|f| f.name == self.field)
-            .and_then(|f| type_to_cvar_kind(&value_to_type(&f.default)))?;
+            .and_then(|f| type_to_cvar_kind(&type_of_value(&f.default)))?;
         let val = if self.is_system {
             rt.system_instances
                 .get(&self.owner)
@@ -942,8 +1019,10 @@ struct PendingAsk {
 
 struct PendingSpawn {
     entity: Entity,
-    prefab: Option<String>,
+    what: Spawn,
     fields: Vec<(String, Value)>,
+    /// The entity whose script asked for it, and the name of the component or system.
+    by: (Entity, String),
 }
 
 /// Where an entity is: position, rotation and scale.
@@ -977,6 +1056,8 @@ struct Outcome {
 
 struct BevyHostBridge<'a> {
     entity: Entity,
+    /// The component or the system that runs.
+    unit: &'a str,
     scene: &'a Scene<'a>,
     new_entity: &'a mut dyn FnMut() -> Entity,
     random: u64,
@@ -996,7 +1077,7 @@ struct BevyHostBridge<'a> {
 impl<'a> BevyHostBridge<'a> {
     /// The host of the script of `entity`, which stands at `place`.
     fn new(
-        entity: Entity,
+        (entity, unit): (Entity, &'a str),
         place: Place,
         scene: &'a Scene<'a>,
         random_seed: u64,
@@ -1005,6 +1086,7 @@ impl<'a> BevyHostBridge<'a> {
     ) -> Self {
         Self {
             entity,
+            unit,
             scene,
             new_entity,
             random: random_seed ^ entity.to_bits().rotate_left(32) ^ u64::from(scene.time.to_bits()),
@@ -1335,9 +1417,9 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
         ask_id
     }
 
-    fn emit_spawn(&mut self, prefab: Option<&str>, fields: Vec<(String, Value)>) -> u64 {
+    fn emit_spawn(&mut self, what: Spawn, fields: Vec<(String, Value)>) -> u64 {
         let entity = (self.new_entity)();
-        self.spawns.push(PendingSpawn { entity, prefab: prefab.map(str::to_string), fields });
+        self.spawns.push(PendingSpawn { entity, what, fields, by: (self.entity, self.unit.to_owned()) });
         entity.to_bits()
     }
 
@@ -1409,10 +1491,10 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
         if !runtime.instances.contains_key(&entity) {
             let mut instance = TaskInstance::from_unit(&unit);
             for over in &script.overrides {
-                if let Some(current) = instance.fields.get_mut(&over.name)
-                    && let Some(parsed) = parse_override_value(&over.value, current)
+                if let Some(field) = unit.fields.iter().find(|field| field.name == over.name)
+                    && let Some(parsed) = parse_field_value(&over.value, field)
                 {
-                    *current = parsed;
+                    instance.fields.insert(over.name.clone(), parsed);
                 }
             }
             // What `spawn` gave that has no text: an entity, a list.
@@ -1471,7 +1553,7 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
     // Phase 1: states and tasks. A script writes only its own entity.
     for (entity, unit) in &running {
         let place = snapshot.get(&entity.to_bits()).map_or(NO_PLACE, |snap| (snap.pos, snap.rot, snap.scale));
-        let mut host = BevyHostBridge::new(*entity, place, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
+        let mut host = BevyHostBridge::new((*entity, &unit.name), place, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
         let Some(instance) = runtime.instances.get_mut(entity) else { continue };
         let result = advance(&runtime.vm, unit, instance, &mut host);
         host.finish(&mut outcome);
@@ -1494,7 +1576,7 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
         let Some(unit) = runtime.units.get(name) else { continue };
         let instance = runtime.system_instances.entry(name.clone()).or_insert_with(|| TaskInstance::from_unit(unit));
         let mut host =
-            BevyHostBridge::new(Entity::PLACEHOLDER, NO_PLACE, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
+            BevyHostBridge::new((Entity::PLACEHOLDER, name), NO_PLACE, &scene, runtime.random_seed, &mut new_entity, &mut runtime.next_ask_id);
         let result = advance(&runtime.vm, unit, instance, &mut host);
         host.finish(&mut outcome);
         if let Err(err) = result {
@@ -1553,51 +1635,9 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
         }
     }
 
-    for spawn in outcome.spawns {
-        let is_script = |name: &str| runtime.units.get(name).is_some_and(|unit| !unit.is_system);
-        let named = spawn.prefab.is_some();
-        let mut script_name = spawn.prefab;
-        let mut transform = Transform::default();
-        let mut overrides = Vec::new();
-        let mut given = Vec::new();
-        for (path, value) in spawn.fields {
-            // `Transform.position`, `Spark.life`, or a field of what is spawned.
-            let (component, field) = match path.split_once('.') {
-                Some((component, field)) => (Some(component), field),
-                None => (None, path.as_str()),
-            };
-            match (component.unwrap_or("Transform"), field, &value) {
-                ("Transform", "position", Value::Vec3(p)) => transform.translation = Vec3::from_array(*p),
-                ("Transform", "rotation", Value::Quat(q)) => transform.rotation = Quat::from_array(*q),
-                ("Transform", "scale", Value::Vec3(s)) => transform.scale = Vec3::from_array(*s),
-                ("Transform", "Transform", _) => {}
-                _ if component.is_none() && !named => {
-                    if is_script(field) {
-                        script_name = Some(field.to_owned());
-                    }
-                }
-                _ => {
-                    let text = format_value_override(&value);
-                    if text.is_empty() {
-                        given.push((field.to_owned(), value));
-                    } else {
-                        overrides.push(TarsiaFieldOverride { name: field.to_owned(), value: text });
-                    }
-                }
-            }
-        }
-        if !given.is_empty() {
-            runtime.given.insert(spawn.entity, given);
-        }
-        let mut entity = commands.entity(spawn.entity);
-        entity.insert(transform);
-        if let Some(prefab) = script_name {
-            if runtime.units.get(&prefab).is_some_and(|u| !u.is_system) {
-                let script = runtime.unit_scripts.get(&prefab).cloned().unwrap_or_default();
-                entity.insert(TarsiaScript { script, component: prefab.clone(), enabled: true, overrides });
-            }
-            entity.insert(Name::new(prefab));
-        }
+    if !outcome.spawns.is_empty() {
+        let spawns = outcome.spawns;
+        commands.queue(move |world: &mut World| spawns.into_iter().for_each(|spawn| apply_spawn(world, spawn)));
     }
 
     for bits in outcome.despawns {
@@ -1617,6 +1657,107 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
         runtime.history.push_back(runtime.instances.clone());
         runtime.system_history.push_back(runtime.system_instances.clone());
     }
+}
+
+/// Fills the entity of a `spawn`. The instance of an actor is whole at the end of the step,
+/// and its script runs in the next one.
+fn apply_spawn(world: &mut World, spawn: PendingSpawn) {
+    let (entity, by) = (spawn.entity, spawn.by);
+    let actors = world.get_resource::<TarsiaActors>().cloned();
+    let done = match spawn.what {
+        Spawn::Actor(actor) => {
+            let done = match &actors {
+                _ if actor.is_empty() => Err("no actor is chosen".to_owned()),
+                Some(TarsiaActors(hook)) => hook.spawn(world, entity, &actor, spawn.fields),
+                None => Err("this game has no actors".to_owned()),
+            };
+            if done.is_err() {
+                world.resource_mut::<TarsiaRuntime>().given.remove(&entity);
+                world.despawn(entity);
+            }
+            let what = if actor.is_empty() { "spawn (…)".to_owned() } else { format!("spawn {actor}") };
+            done.unwrap_or_else(|err| vec![err]).into_iter().map(|err| format!("`{what}`: {err}")).collect()
+        }
+        Spawn::Component(component) => spawn_script(world, entity, Some(component), spawn.fields, actors),
+        Spawn::Components => spawn_script(world, entity, None, spawn.fields, actors),
+    };
+    for err in done {
+        let err = format!("{}: {err}", by.1);
+        let mut runtime = world.resource_mut::<TarsiaRuntime>();
+        if runtime.logged.insert(err.clone()) {
+            error!(target: "tarsia", "{err}");
+        }
+        runtime.last_errors.push((by.0, err));
+    }
+}
+
+/// An entity made of components: the one written in Tarsia that `spawn` names, or the
+/// ones listed between the braces. Returns what is wrong.
+fn spawn_script(world: &mut World, entity: Entity, named: Option<String>, fields: Vec<(String, Value)>, actors: Option<TarsiaActors>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let runtime = world.resource_mut::<TarsiaRuntime>().into_inner();
+    let is_script = |name: &str| runtime.units.get(name).is_some_and(|unit| !unit.is_system);
+    let is_named = named.is_some();
+    let mut script_name = named;
+    let mut transform = Transform::default();
+    let mut overrides = Vec::new();
+    let mut given = Vec::new();
+    // The Rust components, in the order they are written.
+    let mut rust: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+    for (path, value) in fields {
+        // `Transform.position`, `Spark.life`, or a field of what is spawned.
+        let (component, field) = match path.split_once('.') {
+            Some((component, field)) => (Some(component), field),
+            None => (None, path.as_str()),
+        };
+        match (component.unwrap_or("Transform"), field, &value) {
+            ("Transform", "position", Value::Vec3(p)) => transform.translation = Vec3::from_array(*p),
+            ("Transform", "rotation", Value::Quat(q)) => transform.rotation = Quat::from_array(*q),
+            ("Transform", "scale", Value::Vec3(s)) => transform.scale = Vec3::from_array(*s),
+            ("Transform", "Transform", _) => {}
+            // The component by its name alone, before its fields.
+            _ if component.is_none() && !is_named => {
+                if is_script(field) {
+                    script_name = Some(field.to_owned());
+                } else {
+                    rust.push((field.to_owned(), Vec::new()));
+                }
+            }
+            (component, field, _) if component != "Transform" && !is_script(component) => {
+                let place = rust.iter().position(|(name, _)| name == component).unwrap_or_else(|| {
+                    rust.push((component.to_owned(), Vec::new()));
+                    rust.len() - 1
+                });
+                rust[place].1.push((field.to_owned(), value));
+            }
+            _ => match field_value_text(&value) {
+                Some(text) => overrides.push(TarsiaFieldOverride { name: field.to_owned(), value: text }),
+                None => given.push((field.to_owned(), value)),
+            },
+        }
+    }
+    let script = script_name.as_ref().filter(|name| is_script(name)).map(|component| TarsiaScript {
+        script: runtime.unit_scripts.get(component).cloned().unwrap_or_default(),
+        component: component.clone(),
+        enabled: true,
+        overrides,
+    });
+    if !given.is_empty() {
+        runtime.given.insert(entity, given);
+    }
+    let Ok(mut target) = world.get_entity_mut(entity) else { return problems };
+    match (script, script_name) {
+        (Some(script), Some(name)) => target.insert((transform, Name::new(name), script)),
+        _ => target.insert(transform),
+    };
+    for (component, fields) in rust {
+        let done = match &actors {
+            Some(TarsiaActors(hook)) => hook.insert(world, entity, &component, fields),
+            None => Err(format!("there is no component `{component}`")),
+        };
+        problems.extend(done.err().map(|err| format!("`spawn`: {err}")));
+    }
+    problems
 }
 
 /// One tick of a script: its state, then its `on tick`.
@@ -1654,7 +1795,7 @@ fn deliver(
         Some(entity) => runtime.instances.get_mut(&entity)?,
         None => runtime.system_instances.get_mut(&unit.name)?,
     };
-    let mut host = BevyHostBridge::new(entity, place, scene, runtime.random_seed, new_entity, &mut runtime.next_ask_id);
+    let mut host = BevyHostBridge::new((entity, &unit.name), place, scene, runtime.random_seed, new_entity, &mut runtime.next_ask_id);
     let result = runtime.vm.invoke_handler(unit, instance, entry, args, &mut host);
     host.finish(outcome);
     match result {
@@ -1705,6 +1846,20 @@ fn segment_hits_aabb(from: [f32; 3], to: [f32; 3], center: [f32; 3], half: [f32;
         }
     }
     true
+}
+
+/// The value of a field written in `text`; an empty one is no actor.
+pub fn parse_field_value(text: &str, field: &CompiledField) -> Option<Value> {
+    if !field.is_actor() {
+        return parse_override_value(text, &field.default);
+    }
+    let actor = parse_override_value(text, &Value::String(String::new()))?;
+    Some(if actor == Value::String(String::new()) { field.default.clone() } else { actor })
+}
+
+/// The text that [`parse_field_value`] reads back; `None` for the values without one.
+pub fn field_value_text(value: &Value) -> Option<String> {
+    Some(format_value_override(value)).filter(|text| !text.is_empty() || matches!(value, Value::String(_)))
 }
 
 pub fn parse_override_value(text: &str, template: &Value) -> Option<Value> {

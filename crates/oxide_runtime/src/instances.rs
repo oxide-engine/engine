@@ -468,6 +468,8 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     #[cfg(feature = "tarsia")]
     if crate::tarsia::reload_changed_scripts(world, &request.paths) {
         reloaded.push("tarsia.oxbc".to_owned());
+    } else if reloaded.iter().any(|path| oxide_protocol::actors::is_actor_file(path)) {
+        crate::tarsia::follow_actors(world);
     }
     // The instances of changed glTFs are regenerated from a new version.
     let assets = world.get_resource::<ProjectAssets>().cloned();

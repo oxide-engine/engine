@@ -63,7 +63,7 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
     match (project_arg, file.as_ref()) {
         (Some(_), _) | (None, None) => {
             let project = open_project(project_arg, file.as_deref())?;
-            root = Some(project.root.clone());
+            root = Some((project.root.clone(), project.content_dir()));
             let content_dir = project.content_dir();
             proj.load_dir(&content_dir)?;
             if let Some(f) = file {
@@ -80,7 +80,7 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
         }
         (None, Some(f)) => {
             if let Ok(project) = open_project(None, Some(f)) {
-                root = Some(project.root.clone());
+                root = Some((project.root.clone(), project.content_dir()));
                 let content_dir = project.content_dir();
                 proj.load_dir(&content_dir)?;
                 let abs = if f.is_absolute() { f.clone() } else { content_dir.join(f) };
@@ -101,8 +101,9 @@ fn check(file: Option<PathBuf>, project_arg: Option<&str>, as_json: bool) -> any
     }
 
     let mut schema = WorldSchema::with_oxide_builtins();
-    if let Some(root) = root {
+    if let Some((root, content)) = root {
         schema.add_rust_fns(&root);
+        schema.add_actors(&content);
     }
     let build = proj.check_and_compile(&schema);
     let error_count = build.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
@@ -311,6 +312,7 @@ fn pack(out: &Path, project_arg: Option<&str>) -> anyhow::Result<()> {
     proj.load_dir(&project.content_dir())?;
     let mut schema = WorldSchema::with_oxide_builtins();
     schema.add_rust_fns(&project.root);
+    schema.add_actors(&project.content_dir());
     let build = proj.check_and_compile(&schema);
     let errors = build.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
     if errors > 0 {

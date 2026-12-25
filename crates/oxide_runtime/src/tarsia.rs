@@ -8,8 +8,9 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use oxide_remote::{OxideRemotePlugin, internal_error};
 use oxide_tarsia::bevy_runtime::{
-    TarsiaFieldOverride, TarsiaNativeHooks, TarsiaPlugin, TarsiaRegistry, TarsiaRuntime,
-    TarsiaSchedule, TarsiaScript, parse_override_value,
+    TarsiaActors, TarsiaFieldOverride, TarsiaNativeHooks, TarsiaPlugin, TarsiaRegistry,
+    TarsiaRuntime, TarsiaSchedule, TarsiaScript, actors_changed, load_script, load_scripts,
+    parse_field_value,
 };
 use serde_json::{Value, json};
 
@@ -33,6 +34,7 @@ impl Plugin for TarsiaGluePlugin {
             .add_systems(Update, natives::apply_native_requests);
         #[cfg(feature = "physics")]
         oxide_tarsia::bevy_runtime::answer_physics_with::<EnginePhysics>(app);
+        app.insert_resource(TarsiaActors(std::sync::Arc::new(crate::tarsia_actors::EngineActors)));
         app.add_plugins(TarsiaPlugin)
             .add_systems(Startup, autoload_scripts)
             .add_systems(
@@ -115,19 +117,16 @@ fn apply_changed_overrides(
             applied.insert(entity, script.overrides.clone());
             continue;
         }
-        let defaults = runtime
-            .resolve_unit(&script.script, &script.component)
-            .map(|unit| unit.fields.iter().map(|field| (field.name.clone(), field.default.clone())).collect::<Vec<_>>())
-            .unwrap_or_default();
+        let fields = runtime.resolve_unit(&script.script, &script.component).map(|unit| unit.fields.clone()).unwrap_or_default();
         if let Some(instance) = runtime.instances.get_mut(&entity) {
             for old in previous.iter().filter(|old| !script.overrides.iter().any(|new| new.name == old.name)) {
-                if let (Some(current), Some((_, default))) = (instance.fields.get_mut(&old.name), defaults.iter().find(|(name, _)| *name == old.name)) {
-                    *current = default.clone();
+                if let (Some(current), Some(field)) = (instance.fields.get_mut(&old.name), fields.iter().find(|field| field.name == old.name)) {
+                    *current = field.default.clone();
                 }
             }
             for new in script.overrides.iter().filter(|new| !previous.contains(new)) {
-                if let Some(current) = instance.fields.get_mut(&new.name)
-                    && let Some(parsed) = parse_override_value(&new.value, current)
+                if let (Some(current), Some(field)) = (instance.fields.get_mut(&new.name), fields.iter().find(|field| field.name == new.name))
+                    && let Some(parsed) = parse_field_value(&new.value, field)
                 {
                     *current = parsed;
                 }
@@ -165,7 +164,7 @@ fn fields_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             let value = current.and_then(|instance| instance.fields.get(&field.name)).unwrap_or(&field.default);
             json!({
                 "name": field.name,
-                "kind": value_kind(&field.default),
+                "kind": if field.is_actor() { "actor" } else { value_kind(&field.default) },
                 "doc": field.doc,
                 "unit": field.unit,
                 "range": field.range.map(|(min, max)| [min, max]),
@@ -234,20 +233,17 @@ fn apply_nav_intents(
     hooks.pending_nav.clear();
 }
 
-fn autoload_scripts(
-    assets: Option<Res<ProjectAssets>>,
-    mut runtime: ResMut<TarsiaRuntime>,
-) {
-    let Some(assets) = assets else { return };
+fn autoload_scripts(world: &mut World) {
+    let Some(assets) = world.get_resource::<ProjectAssets>().cloned() else { return };
     if let Some(content_dir) = assets.content_dir() {
-        match runtime.load_content_dir(content_dir) {
+        match load_scripts(world, content_dir) {
             Ok(n) if n > 0 => info!("Tarsia: loaded {n} components and systems from {}", content_dir.display()),
             Ok(_) => {}
             Err(errs) => warn!("Tarsia: the scripts did not load: {}", errs.join("; ")),
         }
     } else if assets.contains("tarsia.oxbc") {
         match assets.read("tarsia.oxbc") {
-            Ok(bytes) => match runtime.load_oxbc_bytes(&bytes) {
+            Ok(bytes) => match world.resource_mut::<TarsiaRuntime>().load_oxbc_bytes(&bytes) {
                 Ok(n) if n > 0 => info!("Tarsia: loaded {n} components and systems from tarsia.oxbc"),
                 Ok(_) => {}
                 Err(err) => warn!("Tarsia: tarsia.oxbc did not load: {err}"),
@@ -265,16 +261,31 @@ pub(crate) fn reload_changed_scripts(world: &mut World, paths: &[String]) -> boo
         return false;
     }
     let Some(assets) = world.get_resource::<ProjectAssets>().cloned() else { return false };
-    let Some(mut runtime) = world.get_resource_mut::<TarsiaRuntime>() else { return false };
+    if !world.contains_resource::<TarsiaRuntime>() {
+        return false;
+    }
     let result = match assets.content_dir() {
-        Some(content_dir) => runtime.load_content_dir(content_dir).map_err(|errs| errs.join("; ")),
-        None => assets.read("tarsia.oxbc").map_err(|err| err.to_string()).and_then(|bytes| runtime.load_oxbc_bytes(&bytes)),
+        Some(content_dir) => load_scripts(world, content_dir).map_err(|errs| errs.join("; ")),
+        None => assets
+            .read("tarsia.oxbc")
+            .map_err(|err| err.to_string())
+            .and_then(|bytes| world.resource_mut::<TarsiaRuntime>().load_oxbc_bytes(&bytes)),
     };
     match result {
         Ok(n) => info!("Tarsia: reloaded {n} components and systems"),
         Err(err) => warn!("Tarsia: the scripts did not reload: {err}"),
     }
     true
+}
+
+/// Some actors changed: the scripts that spawn them are checked and compiled again.
+pub(crate) fn follow_actors(world: &mut World) {
+    if !world.contains_resource::<TarsiaRuntime>() {
+        return;
+    }
+    if let Some(Err(errs)) = actors_changed(world) {
+        warn!("Tarsia: after a change of an actor the scripts did not reload: {}", errs.join("; "));
+    }
 }
 
 fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -290,8 +301,7 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         .ok_or_else(|| internal_error("missing `source`"))?
         .to_string();
 
-    let mut runtime = world.resource_mut::<TarsiaRuntime>();
-    match runtime.reload_source(&script, &source) {
+    match load_script(world, &script, &source) {
         Ok(units) => Ok(json!({ "ok": true, "units": units, "script": script })),
         Err(errors) => Err(internal_error(format!(
             "{script} does not compile: {}",
@@ -381,13 +391,13 @@ fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 
     let mut applied_runtime = false;
     let mut rt = world.resource_mut::<TarsiaRuntime>();
-    if let Some(inst) = rt.instances.get_mut(&entity) {
-        if let Some(cur) = inst.fields.get_mut(&field_name) {
-            if let Some(parsed) = parse_override_value(&value_str, cur) {
-                *cur = parsed;
-                applied_runtime = true;
-            }
-        }
+    let unit = rt.instance_units.get(&entity).and_then(|name| rt.units.get(name));
+    let field = unit.and_then(|unit| unit.fields.iter().find(|field| field.name == field_name)).cloned();
+    if let Some(parsed) = field.and_then(|field| parse_field_value(&value_str, &field))
+        && let Some(cur) = rt.instances.get_mut(&entity).and_then(|inst| inst.fields.get_mut(&field_name))
+    {
+        *cur = parsed;
+        applied_runtime = true;
     }
 
     Ok(json!({
@@ -823,6 +833,24 @@ mod tests {
     use oxide_tarsia::vm::Value as V;
 
     #[test]
+    fn autoload_has_valid_access() {
+        IntoSystem::into_system(autoload_scripts).initialize(&mut World::new());
+    }
+
+    /// Details shows the list of the actors for these fields, also when no actor is chosen.
+    #[test]
+    fn a_field_for_an_actor_says_so() {
+        let mut world = World::new();
+        let mut runtime = TarsiaRuntime::default();
+        runtime.reload_source("den.ox", "component Den { guard: actor other: actor? = none name: string = \"\" }").unwrap();
+        world.insert_resource(runtime);
+        let den = world.spawn(TarsiaScript { script: "den.ox".into(), ..default() }).id();
+        let reply = fields_method(In(Some(json!({ "entity": den.to_bits() }))), &mut world).unwrap();
+        let kinds: Vec<&Value> = reply["fields"].as_array().unwrap().iter().map(|field| &field["kind"]).collect();
+        assert_eq!(kinds, ["actor", "actor", "string"]);
+    }
+
+    #[test]
     fn override_sync_has_valid_access() {
         let mut world = World::new();
         let mut system = IntoSystem::into_system(apply_changed_overrides);
@@ -889,7 +917,7 @@ mod tests {
         assert_eq!(value_text(&V::Vec3([1.0, 0.5, -2.0])), "1, 0.5, -2");
         assert_eq!(value_text(&V::Color([1.0, 0.5, 0.0, 1.0])), "1, 0.5, 0, 1");
         for value in [V::Float(3.3), V::Bool(true), V::Int(4), V::Vec3([1.0, 2.0, 3.0]), V::String("a b".into()), V::Color([0.25, 0.5, 1.0, 0.75])] {
-            assert_eq!(parse_override_value(&value_text(&value), &value), Some(value.clone()), "{value:?}");
+            assert_eq!(oxide_tarsia::bevy_runtime::parse_override_value(&value_text(&value), &value), Some(value.clone()), "{value:?}");
         }
         assert_eq!(value_kind(&V::Duration(1.0)), "duration");
         assert_eq!(value_kind(&V::List(Vec::new())), "other");
