@@ -1,0 +1,71 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_animation::animator::Animator": (
+          graph: "characters/mannequin/mannequin.oxanim",
+          params: [],
+          speed: 1.0,
+          paused: false,
+          root_motion: Apply,
+        ),
+        "oxide_animation::locomotion::CharacterAnimation": (
+          fastest_clip: 8.25,
+        ),
+        "oxide_gameplay::character::ThirdPersonController": (
+          walk_speed: 2.0,
+          run_speed: 5.5,
+          jump_speed: 6.0,
+          turn_rate: 12.0,
+        ),
+        "oxide_gameplay::flow::PlayerPawn": (),
+        "oxide_gameplay::mechanisms::Inventory": (
+          items: [],
+        ),
+        "oxide_physics::character::CharacterController": (
+          max_slope_degrees: 45.0,
+          step_height: 0.3,
+          gravity: 20.0,
+          snap_distance: 0.2,
+          push_mass: 80.0,
+        ),
+        "oxide_physics::components::Collider": Capsule(
+          radius: 0.35,
+          height: 1.8,
+        ),
+        "oxide_physics::components::RigidBody": Kinematic,
+        "oxide_runtime::actors::ActorClass": (
+          icon: "player-third-person",
+          category: "Characters",
+          description: "The Mannequin steered by the player",
+        ),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (1),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, -0.9),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::ActorObject": (
+          id: 1,
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "characters/mannequin/Mannequin.glb",
+        ),
+      },
+    ),
+  },
+)

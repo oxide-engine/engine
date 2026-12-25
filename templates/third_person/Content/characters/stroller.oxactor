@@ -1,0 +1,60 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Stroller",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_animation::animator::Animator": (
+          graph: "characters/mannequin/mannequin.oxanim",
+          params: [
+            (
+              name: "speed",
+              value: Float(0.0),
+            ),
+            (
+              name: "wave",
+              value: Bool(true),
+            ),
+          ],
+          speed: 1.0,
+          paused: false,
+          root_motion: Apply,
+        ),
+        "oxide_runtime::actors::ActorClass": (
+          icon: "character",
+          category: "Characters",
+          description: "The Mannequin that walks in circles and stops to wave",
+        ),
+        "{{name}}::stroller::Stroller": (
+          center: (1.0, 2.0, 0.0),
+          radius: 2.5,
+          time: 0.0,
+        ),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (1),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::ActorObject": (
+          id: 1,
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "characters/mannequin/Mannequin.glb",
+        ),
+      },
+    ),
+  },
+)

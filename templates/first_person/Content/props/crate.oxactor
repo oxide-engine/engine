@@ -1,0 +1,34 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Dynamic,
+        "oxide_runtime::actors::ActorClass": (
+          icon: "",
+          category: "Props",
+          description: "A crate that can be pushed",
+        ),
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.86,
+          green: 0.36,
+          blue: 0.16,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+  },
+)

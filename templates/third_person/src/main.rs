@@ -1,14 +1,13 @@
 //! {{title}}: made from the Third Person template of OxideEngine.
 //!
 //! The level is `Content/levels/main.scn.ron`: open it in the editor to change
-//! it. The player is the Mannequin with a `ThirdPersonController` (WASD to
-//! walk, Shift to run, Space to jump) and the camera has a `Cameraman` (the
+//! it. The player is an Actor (`Content/characters/player.oxactor`): the
+//! Mannequin with a `ThirdPersonController` (WASD to walk, Shift to run, Space
+//! to jump), animated by how it moves. The camera has a `Cameraman` (the
 //! mouse orbits, the wheel zooms; it also looks from above and walks the
-//! player where you click): both come with the engine and are set up in the
-//! level, in the Details panel. This code only adds what is specific to this
-//! game:
+//! player where you click): all of these come with the engine and are set
+//! up in the Details panel. This code only adds what is specific to this game:
 //!
-//! - [`player`]: the Mannequin's animation follows the character controller;
 //! - [`rotator`]: the spinning cube (an example of a game component);
 //! - [`stroller`]: the Mannequin that strolls around the campfire;
 //! - the standard main menu and pause menu (`Content/ui/screens/*.oxui`, to
@@ -24,14 +23,13 @@ use oxide_runtime::OxidePlugins;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::ui::prelude::*;
 
-mod player;
 mod rotator;
 mod stroller;
 
 fn main() {
     App::new()
         .add_plugins(OxidePlugins::new("{{title}}"))
-        .add_plugins((player::plugin, rotator::plugin, stroller::plugin))
+        .add_plugins((rotator::plugin, stroller::plugin))
         .insert_resource(StandardScreens { hud: None, match_over: None, ..default() })
         .add_input_context("gameplay", 0, true)
         .add_input_action(ActionDef::new("pause", ActionKind::Button, "gameplay").bind(KeyCode::Escape).bind(GamepadButton::Start))

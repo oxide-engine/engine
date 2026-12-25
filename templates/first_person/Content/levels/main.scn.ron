@@ -34,7 +34,7 @@
         ),
       },
     ),
-    4294966451: (
+    4294966464: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Player",
@@ -43,56 +43,54 @@
           rotation: (0.0, 0.0, 0.0, 1.0),
           scale: (1.0, 1.0, 1.0),
         ),
-        "oxide_gameplay::character::FirstPersonController": (
-          walk_speed: 5.0,
-          run_speed: 10.0,
-          jump_speed: 6.0,
-          eye_height: 0.7,
+        "oxide_runtime::actors::Actor": (
+          actor: "First Person Player",
+          changes: [],
         ),
-        "oxide_physics::character::CharacterController": (
-          max_slope_degrees: 45.0,
-          step_height: 0.3,
-          gravity: 20.0,
-          snap_distance: 0.2,
-          push_mass: 80.0,
-        ),
-        "oxide_physics::character::CharacterInput": (
-          velocity: (0.0, 0.0, 0.0),
-          jump_speed: 0.0,
-        ),
-        "oxide_physics::character::CharacterState": (
-          grounded: false,
-          ground_normal: (0.0, 0.0, 1.0),
-          velocity: (0.0, 0.0, 0.0),
-        ),
-        "oxide_physics::components::Collider": Capsule(
-          radius: 0.4,
-          height: 1.8,
-        ),
-        "oxide_physics::components::RigidBody": Kinematic,
       },
     ),
-    4294966452: (
+    4294966465: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Crate",
+        "bevy_ecs::name::Name": "Crate 1",
         "bevy_transform::components::transform::Transform": (
-          translation: (2.0, 1.5, 0.5),
-          rotation: (0.0, 0.0, -0.198669, 0.980067),
+          translation: (1.5, 1.0, 0.5),
+          rotation: (0.0, 0.0, -0.173648, 0.984808),
           scale: (1.0, 1.0, 1.0),
         ),
-        "oxide_physics::components::Collider": Cuboid(
-          size: (1.0, 1.0, 1.0),
+        "oxide_runtime::actors::Actor": (
+          actor: "props/crate.oxactor",
+          changes: [],
         ),
-        "oxide_physics::components::RigidBody": Static,
-        "oxide_runtime::primitives::BaseColor": (Srgba((
-          red: 0.86,
-          green: 0.36,
-          blue: 0.16,
-          alpha: 1.0,
-        ))),
-        "oxide_runtime::primitives::Shape": Cuboid(
-          size: (1.0, 1.0, 1.0),
+      },
+    ),
+    4294966466: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.7, -0.4, 0.5),
+          rotation: (0.0, 0.0, 0.087156, 0.996195),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "props/crate.oxactor",
+          changes: [],
+        ),
+      },
+    ),
+    4294966467: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Crate 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (1.6, 0.3, 1.5),
+          rotation: (0.0, 0.0, 0.300706, 0.953717),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "props/crate.oxactor",
+          changes: [],
         ),
       },
     ),
@@ -144,14 +142,29 @@
         ),
       },
     ),
-    4294966455: (
+    4294966468: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::name::Name": "Wall",
+        "bevy_ecs::name::Name": "Door",
         "bevy_transform::components::transform::Transform": (
-          translation: (7.0, 0.0, 0.5),
+          translation: (7.0, 0.0, 0.0),
           rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (0.5, 6.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Door",
+          changes: [],
+        ),
+      },
+    ),
+    4294966469: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Wall Left",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, -2.17, 1.16),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.3, 3.0, 2.32),
         ),
         "oxide_physics::components::Collider": Cuboid(
           size: (1.0, 1.0, 1.0),
@@ -165,6 +178,161 @@
         ))),
         "oxide_runtime::primitives::Shape": Cuboid(
           size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966470: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Wall Right",
+        "bevy_transform::components::transform::Transform": (
+          translation: (7.0, 2.17, 1.16),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (0.3, 3.0, 2.32),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966471: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Moving Platform",
+        "bevy_transform::components::transform::Transform": (
+          translation: (5.6, -4.0, 1.95),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Moving Platform",
+          changes: [
+            (
+              object: "",
+              component: "oxide_gameplay::mechanisms::Mover",
+              field: ".offset",
+              value: "(5.0, 0.0, 0.0)",
+              removed: false,
+              entity: None,
+            ),
+            (
+              object: "",
+              component: "oxide_gameplay::mechanisms::Mover",
+              field: ".wait",
+              value: "1.5",
+              removed: false,
+              entity: None,
+            ),
+          ],
+        ),
+      },
+    ),
+    4294966472: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Lookout",
+        "bevy_transform::components::transform::Transform": (
+          translation: (14.0, -4.0, 1.125),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (3.6, 4.0, 2.25),
+        ),
+        "oxide_physics::components::Collider": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::primitives::BaseColor": (Srgba((
+          red: 0.72,
+          green: 0.72,
+          blue: 0.74,
+          alpha: 1.0,
+        ))),
+        "oxide_runtime::primitives::Shape": Cuboid(
+          size: (1.0, 1.0, 1.0),
+        ),
+      },
+    ),
+    4294966473: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Coin 1",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.5, -5.0, 2.25),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Pickup",
+          changes: [],
+        ),
+      },
+    ),
+    4294966474: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Coin 2",
+        "bevy_transform::components::transform::Transform": (
+          translation: (13.5, -3.0, 2.25),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Pickup",
+          changes: [],
+        ),
+      },
+    ),
+    4294966475: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Jump Pad",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.0, 4.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Jump Pad",
+          changes: [],
+        ),
+      },
+    ),
+    4294966476: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Coin 3",
+        "bevy_transform::components::transform::Transform": (
+          translation: (8.0, 4.0, 1.8),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Pickup",
+          changes: [],
+        ),
+      },
+    ),
+    4294966477: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Coin 4",
+        "bevy_transform::components::transform::Transform": (
+          translation: (10.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::Actor": (
+          actor: "Pickup",
+          changes: [],
         ),
       },
     ),
