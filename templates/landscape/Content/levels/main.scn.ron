@@ -34,7 +34,7 @@
         ),
       },
     ),
-    4294966460: (
+    4294966467: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Player",
@@ -43,33 +43,10 @@
           rotation: (0.0, 0.0, 0.866025, -0.5),
           scale: (1.0, 1.0, 1.0),
         ),
-        "oxide_gameplay::character::FirstPersonController": (
-          walk_speed: 5.0,
-          run_speed: 10.0,
-          jump_speed: 6.0,
-          eye_height: 0.7,
+        "oxide_runtime::actors::Actor": (
+          actor: "First Person Player",
+          changes: [],
         ),
-        "oxide_physics::character::CharacterController": (
-          max_slope_degrees: 45.0,
-          step_height: 0.3,
-          gravity: 20.0,
-          snap_distance: 0.2,
-          push_mass: 80.0,
-        ),
-        "oxide_physics::character::CharacterInput": (
-          velocity: (0.0, 0.0, 0.0),
-          jump_speed: 0.0,
-        ),
-        "oxide_physics::character::CharacterState": (
-          grounded: false,
-          ground_normal: (0.0, 0.0, 1.0),
-          velocity: (0.0, 0.0, 0.0),
-        ),
-        "oxide_physics::components::Collider": Capsule(
-          radius: 0.4,
-          height: 1.8,
-        ),
-        "oxide_physics::components::RigidBody": Kinematic,
       },
     ),
     4294966461: (
