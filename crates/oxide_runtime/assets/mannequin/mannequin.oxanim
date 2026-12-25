@@ -1,0 +1,69 @@
+// The movements of the engine's Character (Quaternius, Universal Animation Library, CC0).
+// The blend space positions are the root-motion speeds of the clips: at those speeds the
+// feet do not slide. `CharacterAnimation` sets the parameters.
+(
+    model: "embedded://oxide_runtime/mannequin/Mannequin.glb",
+    root_bone: "root",
+    parameters: [
+        (name: "speed", default: Float(0.0)),
+        (name: "rate", default: Float(1.0)),
+        (name: "grounded", default: Bool(true)),
+        (name: "jump", default: Trigger),
+        (name: "wave", default: Bool(false)),
+    ],
+    clips: [
+        (name: "idle", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Idle_Loop"),
+        (name: "walk", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Walk_Loop", events: [
+            (time: 0.033, name: "footstep"),
+            (time: 0.7, name: "footstep"),
+        ]),
+        (name: "jog", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Jog_Fwd_Loop", events: [
+            (time: 0.1, name: "footstep"),
+            (time: 0.533, name: "footstep"),
+        ]),
+        (name: "sprint", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Sprint_Loop", events: [
+            (time: 0.1, name: "footstep"),
+            (time: 0.433, name: "footstep"),
+        ]),
+        (name: "jump_start", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Jump_Start", looping: false, speed: 2.0),
+        (name: "jump_loop", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Jump_Loop"),
+        (name: "jump_land", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Jump_Land", looping: false, speed: 1.4, events: [
+            (time: 0.08, name: "footstep"),
+        ]),
+        (name: "wave", source: "embedded://oxide_runtime/mannequin/Mannequin.glb#Wave"),
+    ],
+    layers: [
+        (
+            name: "Base",
+            default_state: "Locomotion",
+            states: [
+                (
+                    name: "Locomotion",
+                    motion: BlendSpace1D(param: "speed", points: [(0.0, "idle"), (0.975, "walk"), (5.26, "jog"), (8.25, "sprint")]),
+                    speed_param: "rate",
+                ),
+                (name: "JumpStart", motion: Clip("jump_start")),
+                (name: "Fall", motion: Clip("jump_loop")),
+                (name: "Land", motion: Clip("jump_land")),
+            ],
+            transitions: [
+                (from: "Locomotion", to: "JumpStart", when: [(param: "jump", test: Triggered)], duration: 0.06),
+                (from: "Locomotion", to: "Fall", when: [(param: "grounded", test: IsFalse)], duration: 0.2),
+                (from: "JumpStart", to: "Land", when: [(param: "grounded", test: IsTrue)], exit_time: Some(0.5), duration: 0.08),
+                (from: "JumpStart", to: "Fall", exit_time: Some(0.8), duration: 0.15),
+                (from: "Fall", to: "Land", when: [(param: "grounded", test: IsTrue)], duration: 0.06),
+                (from: "Land", to: "Locomotion", when: [(param: "speed", test: Greater(1.0))], duration: 0.15),
+                (from: "Land", to: "Locomotion", exit_time: Some(0.4), duration: 0.25),
+            ],
+        ),
+        (
+            // A wave of the right arm (the strolling Mannequin, when it stops).
+            name: "Wave",
+            weight_param: "wave",
+            fade: 0.4,
+            mask: ["clavicle_r"],
+            default_state: "Wave",
+            states: [(name: "Wave", motion: Clip("wave"))],
+        ),
+    ],
+)

@@ -225,7 +225,10 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
         {
             return Err(format!("{} cannot go inside {open}: it contains it", request.path));
         }
-        let position = place(world, request, inside.is_some())?;
+        let mut position = place(world, request, inside.is_some())?;
+        if request.position.is_none() && inside.is_none() {
+            position.z += feet_below(&definition);
+        }
         let entity = crate::actors::instance::spawn_as(world, &definition.actor, Transform::from_translation(position), inside.is_some())?;
         let name = request.name.clone().unwrap_or_else(|| crate::actors::methods::label(&request.path).to_owned());
         world.entity_mut(entity).insert(Name::new(name));
@@ -293,6 +296,24 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
         .id();
     info!("placed {} at {position}", request.path);
     Ok(entity)
+}
+
+/// How far below its origin an actor touches the ground: a character has it in the middle of
+/// its body.
+fn feet_below(definition: &crate::actors::Definition) -> f32 {
+    #[cfg(feature = "physics")]
+    {
+        use crate::actors::definition::find;
+        use oxide_physics::{CharacterController, Collider};
+        let components = definition.components(0);
+        if find::<CharacterController>(components).is_some()
+            && let Some(Collider::Capsule { height, .. } | Collider::Cylinder { height, .. }) = find::<Collider>(components)
+        {
+            return height / 2.0;
+        }
+    }
+    let _ = definition;
+    0.0
 }
 
 /// The point a request asks for, on the grid. `inside` an actor, its origin if it does not say.

@@ -543,7 +543,7 @@ impl EntityKind {
     /// The English name, also used as the name of the new entity.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Empty => "Empty Actor",
+            Self::Empty => "Empty",
             Self::Cube => "Cube",
             Self::Sphere => "Sphere",
             Self::Plane => "Plane",
