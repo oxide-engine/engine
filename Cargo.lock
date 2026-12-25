@@ -8417,6 +8417,7 @@ dependencies = [
  "bevy",
  "oxide_cvar",
  "oxide_tarsia_macros",
+ "ron",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

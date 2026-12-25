@@ -49,6 +49,14 @@ impl Schema {
             .map(|(path, _)| path.clone())
     }
 
+    /// The short name of a type and its fields, each with the path of its type.
+    pub fn fields_of(&self, type_path: &str) -> (String, Vec<(String, Option<String>)>) {
+        let schema = self.get(type_path);
+        let short = schema.and_then(|schema| schema.get("shortPath")).and_then(Value::as_str);
+        let short = short.unwrap_or_else(|| type_path.rsplit("::").next().unwrap_or(type_path));
+        (short.to_owned(), schema.map(ordered_properties).unwrap_or_default())
+    }
+
     /// The components that can be added from "Add Component": registered
     /// with `ReflectComponent` and `ReflectDefault`, in short name order.
     pub fn addable_components(&self) -> Vec<String> {

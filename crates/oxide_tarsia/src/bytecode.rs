@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::*;
+use crate::checker::type_of_expr;
+use crate::types::{Type, WorldSchema};
 use crate::vm::{Value, WatchKind};
 
 pub const OXBC_MAGIC: &[u8; 4] = b"OXBC";
-pub const OXBC_VERSION: u32 = 5;
+pub const OXBC_VERSION: u32 = 6;
 
 pub type Reg = u16;
 
@@ -76,9 +78,21 @@ pub enum Op {
     BecomeState { state_id: u16, args_start: Reg, arg_count: u8 },
     EmitSend { event_idx: u32, args_start: Reg, arg_count: u8, target_reg: Option<Reg> },
     EmitAsk { dst: Reg, req_idx: u32, args_start: Reg, arg_count: u8, target_reg: Reg },
-    EmitSpawn { dst: Reg, prefab_idx: Option<u32>, fields_start: u32, field_count: u16 },
+    EmitSpawn { dst: Reg, what: SpawnOp, fields_start: u32, field_count: u16 },
     EmitDespawn { target_reg: Reg },
     Return { src: Option<Reg> },
+}
+
+/// What an [`Op::EmitSpawn`] puts in the world (see [`crate::vm::Spawn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpawnOp {
+    Components,
+    /// The name of a component written in Tarsia.
+    Component(u32),
+    /// The path of an actor, or a name that only the game knows.
+    Actor(u32),
+    /// The actor named by a register.
+    Value(Reg),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +106,7 @@ pub struct CompiledState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompiledField {
     pub name: String,
+    pub ty: Type,
     pub default: Value,
     pub is_private: bool,
     #[serde(default)]
@@ -134,6 +149,13 @@ pub struct CompiledUnit {
     pub reg_count: u16,
 }
 
+impl CompiledField {
+    /// It holds the name of an actor.
+    pub fn is_actor(&self) -> bool {
+        self.ty.unwrap_optional().unwrap_or(&self.ty) == &Type::Actor
+    }
+}
+
 impl CompiledUnit {
     /// The fields of other components that the code reads, as `(component, field)`.
     pub fn component_reads(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -158,10 +180,11 @@ pub struct BytecodeModule {
 
 impl BytecodeModule {
     pub fn compile(module: &Module) -> Self {
-        Self::compile_project(std::slice::from_ref(module))
+        Self::compile_project(std::slice::from_ref(module), &WorldSchema::default())
     }
 
-    pub fn compile_project(modules: &[Module]) -> Self {
+    /// `schema` says which actors the names after `spawn` are.
+    pub fn compile_project(modules: &[Module], schema: &WorldSchema) -> Self {
         let mut shared_fns: Vec<&FnDecl> = Vec::new();
         let mut shared_tasks: Vec<&TaskDecl> = Vec::new();
 
@@ -175,13 +198,20 @@ impl BytecodeModule {
             }
         }
 
+        let mut names = SpawnNames { schema, components: HashSet::new() };
+        for item in modules.iter().flat_map(|module| &module.items) {
+            if let Item::Component(component) = item {
+                names.components.insert(&component.name.name);
+            }
+        }
+
         let mut units = Vec::new();
         let mut patches = Vec::new();
         for m in modules {
             for item in &m.items {
                 match item {
                     Item::Patch(p) => {
-                        let mut unit = compile_unit(&p.name.name, true, &[], &p.members, &shared_fns, &shared_tasks);
+                        let mut unit = compile_unit(&p.name.name, true, &[], &p.members, &shared_fns, &shared_tasks, &names);
                         unit.is_patch = true;
                         units.push(unit);
                         patches.push(crate::live::compile_patch(p).0);
@@ -193,6 +223,7 @@ impl BytecodeModule {
                         &c.members,
                         &shared_fns,
                         &shared_tasks,
+                        &names,
                     )),
                     Item::System(s) => units.push(compile_unit(
                         &s.name.name,
@@ -201,6 +232,7 @@ impl BytecodeModule {
                         &s.members,
                         &shared_fns,
                         &shared_tasks,
+                        &names,
                     )),
                     _ => {}
                 }
@@ -234,6 +266,24 @@ impl BytecodeModule {
     }
 }
 
+/// What the names after `spawn` can be.
+struct SpawnNames<'a> {
+    schema: &'a WorldSchema,
+    /// The components of all the scripts.
+    components: HashSet<&'a str>,
+}
+
+impl SpawnNames<'_> {
+    /// An actor comes before a component: with the same name, it is the one that runs it.
+    fn resolve(&self, name: &str) -> Result<String, String> {
+        match self.schema.actors_named(name)[..] {
+            [actor] => Ok(actor.actor.clone()),
+            _ if self.components.contains(name) => Err(name.to_owned()),
+            _ => Ok(name.to_owned()),
+        }
+    }
+}
+
 fn compile_unit(
     name: &str,
     is_system: bool,
@@ -241,8 +291,10 @@ fn compile_unit(
     members: &[Member],
     shared_fns: &[&FnDecl],
     shared_tasks: &[&TaskDecl],
+    names: &SpawnNames,
 ) -> CompiledUnit {
     let mut compiler = UnitCompiler {
+        names,
         code: Vec::new(),
         constants: Vec::new(),
         strings: Vec::new(),
@@ -269,6 +321,7 @@ fn compile_unit(
             compiler.self_fields.insert(sig.name.name.clone());
             fields.push(CompiledField {
                 name: sig.name.name.clone(),
+                ty: Type::Float,
                 default: Value::Float(0.0),
                 is_private: false,
                 doc: sig.doc.clone(),
@@ -278,7 +331,10 @@ fn compile_unit(
             });
         }
         if let Member::Field(f) = m {
-            let mut def = f.default.as_ref().and_then(eval_const).unwrap_or(Value::None);
+            let ty = type_of_expr(&f.ty);
+            // An actor not chosen yet is an empty name, which Details can fill in.
+            let missing = if ty == Type::Actor { Value::String(String::new()) } else { Value::None };
+            let mut def = f.default.as_ref().and_then(eval_const).unwrap_or(missing);
             if let Value::Float(v) = def {
                 if let TypeExpr::Named { name, .. } = &f.ty {
                     if name.name == "duration" {
@@ -292,6 +348,7 @@ fn compile_unit(
             compiler.self_fields.insert(f.name.name.clone());
             fields.push(CompiledField {
                 name: f.name.name.clone(),
+                ty,
                 default: def,
                 is_private: f.is_private,
                 doc: f.doc.clone(),
@@ -412,7 +469,8 @@ struct LoopScope {
     continue_jumps: Vec<usize>,
 }
 
-struct UnitCompiler {
+struct UnitCompiler<'a> {
+    names: &'a SpawnNames<'a>,
     code: Vec<Op>,
     constants: Vec<Value>,
     strings: Vec<String>,
@@ -429,7 +487,7 @@ struct UnitCompiler {
     max_reg: Reg,
 }
 
-impl UnitCompiler {
+impl UnitCompiler<'_> {
     fn alloc_reg(&mut self) -> Reg {
         let r = self.next_reg;
         self.next_reg += 1;
@@ -1303,10 +1361,18 @@ impl UnitCompiler {
                 });
                 dst
             }
-            Expr::Spawn { prefab, overrides, components, .. } => {
-                let prefab_idx = prefab.as_ref().map(|p| self.intern_str(&p.name));
+            Expr::Spawn { what, fields: given, components, .. } => {
+                let what = match what {
+                    None => SpawnOp::Components,
+                    Some(SpawnWhat::Name(name)) => match self.names.resolve(&name.name) {
+                        Ok(actor) => SpawnOp::Actor(self.intern_str(&actor)),
+                        Err(component) => SpawnOp::Component(self.intern_str(&component)),
+                    },
+                    Some(SpawnWhat::Path(path, _)) => SpawnOp::Actor(self.intern_str(path)),
+                    Some(SpawnWhat::Value(value)) => SpawnOp::Value(self.compile_expr(value)),
+                };
                 let mut fields = Vec::new();
-                for ov in overrides {
+                for ov in given {
                     let path = ov.path.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(".");
                     let k_idx = self.intern_str(&path);
                     let v_reg = self.compile_expr(&ov.value);
@@ -1338,7 +1404,7 @@ impl UnitCompiler {
                 let dst = self.alloc_reg();
                 self.emit(Op::EmitSpawn {
                     dst,
-                    prefab_idx,
+                    what,
                     fields_start,
                     field_count,
                 });

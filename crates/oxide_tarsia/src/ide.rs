@@ -3,13 +3,13 @@
 
 use crate::ast::*;
 use crate::checker::{
-    check_module_with_imports, CheckResult, ImportedSymbols, ReferenceTarget, SymbolKind,
+    check_module_with_imports, CheckResult, ImportedSymbols, ReferenceTarget, Spawned, SymbolKind,
 };
 use crate::diagnostic::Diagnostic;
-use crate::lexer::{lex, LexResult, TokenKind};
+use crate::lexer::{lex, Keyword, LexResult, Token, TokenKind};
 use crate::parser::parse;
 use crate::span::{FileId, LineIndex, Span};
-use crate::types::WorldSchema;
+use crate::types::{ComponentSchema, WorldSchema};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticKind {
@@ -47,7 +47,7 @@ pub enum CompletionKind {
     Task,
     Event,
     Request,
-    Prefab,
+    Actor,
     Entity,
     Variable,
     Attribute,
@@ -103,6 +103,7 @@ pub struct IdeAnalysis<'a> {
     pub diagnostics: Vec<Diagnostic>,
     pub semantic_tokens: Vec<SemanticToken>,
     pub schema: &'a WorldSchema,
+    imports: ImportedSymbols,
 }
 
 impl<'a> IdeAnalysis<'a> {
@@ -136,6 +137,7 @@ impl<'a> IdeAnalysis<'a> {
             diagnostics,
             semantic_tokens,
             schema,
+            imports: imports.clone(),
         }
     }
 
@@ -208,6 +210,10 @@ impl<'a> IdeAnalysis<'a> {
                 insert_text: "cvar(\"game.\")".into(),
             });
             return out;
+        }
+
+        if let Some(items) = self.spawn_completions(trimmed) {
+            return items;
         }
 
         if let Some(base_ident) = trailing_dot_ident(trimmed) {
@@ -317,19 +323,6 @@ impl<'a> IdeAnalysis<'a> {
             return out;
         }
 
-        if ends_with_keyword(trimmed, "spawn") {
-            for pf in self.schema.prefabs.values() {
-                out.push(CompletionItem {
-                    label: pf.name.clone(),
-                    kind: CompletionKind::Prefab,
-                    detail: pf.asset_path.clone(),
-                    documentation: pf.doc.clone(),
-                    insert_text: format!("{} {{ }}", pf.name),
-                });
-            }
-            return out;
-        }
-
         // Generic context: functions, components, events, scene entities and keywords
         for f in self.schema.functions.values().chain(self.check.functions.values()) {
             out.push(CompletionItem {
@@ -375,6 +368,139 @@ impl<'a> IdeAnalysis<'a> {
         out
     }
 
+    /// What can follow `before`, if it ends in a `spawn`: what to spawn, or a
+    /// field between its braces.
+    fn spawn_completions(&self, before: &str) -> Option<Vec<CompletionItem>> {
+        let line = before.rsplit('\n').next().unwrap_or(before);
+        if let Some((code, path)) = line.rsplit_once('"')
+            && ends_with_keyword(code, "spawn")
+        {
+            // Only the last word is replaced: what is before it stays.
+            let rest = self.schema.actors.iter().filter_map(|actor| Some((actor, actor.actor.strip_prefix(path)?)));
+            return Some(
+                rest.map(|(actor, rest)| CompletionItem {
+                    label: actor.actor.clone(),
+                    kind: CompletionKind::Actor,
+                    detail: "actor".into(),
+                    documentation: actor.doc.clone(),
+                    insert_text: rest.to_owned(),
+                })
+                .collect(),
+            );
+        }
+
+        let tokens: Vec<&Token> =
+            self.lex.tokens.iter().take_while(|token| (token.span.start as usize) < before.len() && token.kind != TokenKind::Eof).collect();
+        if matches!(tokens.last()?.kind, TokenKind::Keyword(Keyword::Spawn)) {
+            return Some(self.spawnable());
+        }
+        let (component, tokens) = match &tokens[..] {
+            [rest @ .., Token { kind: TokenKind::Ident(name), .. }, Token { kind: TokenKind::Dot, .. }] => (Some(name), rest),
+            all => (None, all),
+        };
+        let open = enclosing(tokens)?;
+        if !matches!(tokens.last()?.kind, TokenKind::Comma) && open + 1 != tokens.len() {
+            return None;
+        }
+        // `spawn { PointLight(…) }`
+        if tokens[open].kind == TokenKind::LParen
+            && let Some(TokenKind::Ident(name)) = tokens[..open].last().map(|token| &token.kind)
+            && enclosing(&tokens[..open - 1]).is_some_and(|outer| tokens[outer].kind == TokenKind::LBrace && is_spawn(tokens[..outer].last()))
+        {
+            return Some(self.component_fields(name, &[]));
+        }
+        if tokens[open].kind != TokenKind::LBrace {
+            return None;
+        }
+        let spawned = match &tokens[..open] {
+            [.., last] if is_spawn(Some(last)) => return component.is_none().then(|| self.components_to_spawn()),
+            [.., spawn, Token { kind: TokenKind::Ident(name) | TokenKind::String(name), .. }] if is_spawn(Some(spawn)) => {
+                Spawned::named(name, self.schema, &self.imports, &self.check.components).unwrap_or_default()
+            }
+            [rest @ .., Token { kind: TokenKind::RParen, .. }] if is_spawn(enclosing(rest).and_then(|paren| rest[..paren].last())) => Spawned::default(),
+            _ => return None,
+        };
+        if let Some(component) = component {
+            if spawned.script.as_ref() == Some(component) {
+                return Some(spawned.fields.iter().map(|field| field_item(&field.name, field.ty.to_string(), field.doc.clone())).collect());
+            }
+            return Some(self.component_fields(component, &spawned.components));
+        }
+        let mut out: Vec<CompletionItem> = spawned.fields.iter().map(|field| field_item(&field.name, field.ty.to_string(), field.doc.clone())).collect();
+        for place in self.component_fields("Transform", &[]) {
+            if !out.iter().any(|item| item.label == place.label) {
+                out.push(place);
+            }
+        }
+        out.extend(spawned.components.iter().filter(|component| component.name != "Transform").map(|component| CompletionItem {
+            label: component.name.clone(),
+            kind: CompletionKind::Component,
+            detail: "component (Rust)".into(),
+            documentation: component.doc.clone(),
+            insert_text: format!("{}.", component.name),
+        }));
+        Some(out)
+    }
+
+    /// What can be written after `spawn`: the actors, then the components written in Tarsia.
+    fn spawnable(&self) -> Vec<CompletionItem> {
+        let mut out: Vec<CompletionItem> = Vec::new();
+        for actor in &self.schema.actors {
+            let label = crate::actors::label(&actor.actor);
+            let word: String = label.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect();
+            let is_word = matches!(&lex(self.file, &word).tokens[..], [Token { kind: TokenKind::Ident(_), .. }, ..]);
+            // By name if it is enough to say which one.
+            let text = if is_word && self.schema.actors_named(&word).len() == 1 { word } else { format!("\"{}\"", actor.actor) };
+            out.push(CompletionItem {
+                label: label.to_owned(),
+                kind: CompletionKind::Actor,
+                detail: actor.actor.clone(),
+                documentation: actor.doc.clone(),
+                insert_text: format!("{text} {{ }}"),
+            });
+        }
+        out.sort_by(|a, b| a.label.cmp(&b.label).then(a.detail.cmp(&b.detail)));
+        let own = self.check.components.values().chain(self.imports.components.values());
+        let mut components: Vec<_> = own.filter(|component| self.schema.actors_named(&component.name).is_empty()).collect();
+        components.sort_by(|a, b| a.name.cmp(&b.name));
+        out.extend(components.into_iter().map(|component| CompletionItem {
+            label: component.name.clone(),
+            kind: CompletionKind::Component,
+            detail: "component (.ox)".into(),
+            documentation: component.doc.clone(),
+            insert_text: format!("{} {{ }}", component.name),
+        }));
+        out
+    }
+
+    fn components_to_spawn(&self) -> Vec<CompletionItem> {
+        let item = |name: &str, detail: &str, doc: &Option<String>| CompletionItem {
+            label: name.to_owned(),
+            kind: CompletionKind::Component,
+            detail: detail.into(),
+            documentation: doc.clone(),
+            insert_text: format!("{name}()"),
+        };
+        let mut out: Vec<CompletionItem> = self.schema.components.get("Transform").map(|c| item(&c.name, "component (Rust)", &c.doc)).into_iter().collect();
+        out.extend(self.check.components.values().chain(self.imports.components.values()).map(|c| item(&c.name, "component (.ox)", &c.doc)));
+        let rust = self.schema.rust_components.values().filter(|c| c.name != "Transform");
+        out.extend(rust.map(|c| item(&c.name, "component (Rust)", &c.doc)));
+        out.sort_by(|a, b| (a.label != "Transform", &a.detail, &a.label).cmp(&(b.label != "Transform", &b.detail, &b.label)));
+        out
+    }
+
+    /// The fields that can be written of a component, which may be one of `on_root`.
+    fn component_fields(&self, name: &str, on_root: &[ComponentSchema]) -> Vec<CompletionItem> {
+        if let Some(script) = self.check.components.get(name).or_else(|| self.imports.components.get(name)) {
+            let mut fields: Vec<_> = script.fields.iter().collect();
+            fields.sort_by_key(|(_, (_, span, _, _))| span.start);
+            return fields.into_iter().map(|(name, (ty, _, doc, _))| field_item(name, ty.to_string(), doc.clone())).collect();
+        }
+        let schema = if name == "Transform" { self.schema.components.get(name) } else { self.schema.rust_components.get(name) };
+        let schema = schema.or_else(|| on_root.iter().find(|component| component.name == name));
+        schema.into_iter().flat_map(|c| &c.fields).map(|field| field_item(&field.name, field.ty.to_string(), field.doc.clone())).collect()
+    }
+
     pub fn state_graphs(&self) -> Vec<StateGraph> {
         let mut graphs = Vec::new();
         for item in &self.module.items {
@@ -405,6 +531,35 @@ impl<'a> IdeAnalysis<'a> {
         }
         graphs
     }
+}
+
+/// A field to give a value to.
+fn field_item(name: &str, ty: String, documentation: Option<String>) -> CompletionItem {
+    CompletionItem {
+        label: name.to_owned(),
+        kind: CompletionKind::Field,
+        detail: if ty == "?" { String::new() } else { ty },
+        documentation,
+        insert_text: format!("{name}: "),
+    }
+}
+
+fn is_spawn(token: Option<&&Token>) -> bool {
+    token.is_some_and(|token| matches!(token.kind, TokenKind::Keyword(Keyword::Spawn)))
+}
+
+/// The bracket that is open at the end of `tokens`.
+fn enclosing(tokens: &[&Token]) -> Option<usize> {
+    let mut depth = 0;
+    for (index, token) in tokens.iter().enumerate().rev() {
+        match token.kind {
+            TokenKind::RBrace | TokenKind::RParen | TokenKind::RBracket => depth += 1,
+            TokenKind::LBrace | TokenKind::LParen | TokenKind::LBracket if depth == 0 => return Some(index),
+            TokenKind::LBrace | TokenKind::LParen | TokenKind::LBracket => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 fn build_semantic_tokens(lex: &LexResult, check: &CheckResult) -> Vec<SemanticToken> {

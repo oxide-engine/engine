@@ -8,7 +8,7 @@ use crate::ast::{Item, Module, UseDecl};
 use crate::bytecode::BytecodeModule;
 use crate::checker::{check_module_with_imports, CheckResult, ImportedSymbols};
 use crate::diagnostic::{Diagnostic, Severity};
-use crate::lexer::lex;
+use crate::lexer::{lex, Keyword, TokenKind};
 use crate::parser::parse;
 use crate::span::FileId;
 use crate::types::WorldSchema;
@@ -86,6 +86,13 @@ impl TarsiaProject {
         Ok(count)
     }
 
+    /// The names and paths that the scripts spawn, or `None` if no script has to do
+    /// with actors.
+    pub fn spawned(&self) -> Option<Vec<String>> {
+        let found: Vec<Vec<String>> = self.files.iter().filter_map(|file| spawned_in(&file.source)).collect();
+        (!found.is_empty()).then(|| found.concat())
+    }
+
     pub fn files(&self) -> &[SourceFile] {
         &self.files
     }
@@ -114,6 +121,17 @@ impl TarsiaProject {
 
         let mut imports = ImportedSymbols::default();
         let mut diags = Vec::new();
+        for f in &self.files {
+            let first = |module: &Module| module.items.iter().find_map(|item| if let Item::Component(c) = item { Some(c.name.name.clone()) } else { None });
+            let first = match parsed_modules.get(&f.id) {
+                Some((module, _)) => first(module),
+                None => first(&parse(f.id, &lex(f.id, &f.source)).module),
+            };
+            imports.first_components.extend(first.map(|first| (f.path.clone(), first)));
+        }
+        for (_, check) in parsed_modules.values() {
+            imports.scripts.extend(check.components.iter().map(|(name, info)| (name.clone(), info.clone())));
+        }
 
         for u in uses {
             let full_segs: Vec<&str> = u.path.iter().map(|i| i.name.as_str()).collect();
@@ -199,7 +217,7 @@ impl TarsiaProject {
                 }
             }
             let script_of = |name: &str| scripts.get(name).cloned().unwrap_or_default();
-            let bc = BytecodeModule::compile_project(&modules);
+            let bc = BytecodeModule::compile_project(&modules, schema);
             units = bc.units;
             patches = bc.patches;
             for unit in &mut units {
@@ -224,6 +242,28 @@ impl TarsiaProject {
 pub struct ProjectBuild {
     pub diagnostics: Vec<Diagnostic>,
     pub bytecode: BytecodeModule,
+}
+
+/// The names and paths after the `spawn`s of a script, or `None` if it does
+/// not spawn anything and no field of it holds an actor.
+pub fn spawned_in(source: &str) -> Option<Vec<String>> {
+    let tokens = lex(FileId(0), source).tokens;
+    let mut found = None;
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            TokenKind::Keyword(Keyword::Spawn) => {
+                let names: &mut Vec<String> = found.get_or_insert_default();
+                if let Some(TokenKind::Ident(name) | TokenKind::String(name)) = tokens.get(index + 1).map(|next| &next.kind) {
+                    names.push(name.clone());
+                }
+            }
+            TokenKind::Ident(ty) if ty == "actor" => {
+                found.get_or_insert_default();
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 fn path_to_module(rel_path: &str) -> String {

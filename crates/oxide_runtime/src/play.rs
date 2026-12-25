@@ -97,6 +97,8 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
         restored.kept, restored.removed, restored.recreated
     );
     crate::actors::instance::changed_while_playing(world);
+    #[cfg(feature = "tarsia")]
+    crate::tarsia::follow_actors(world);
     Ok(SceneRecovered { entities })
 }
 

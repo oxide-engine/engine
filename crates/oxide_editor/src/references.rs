@@ -80,6 +80,7 @@ impl ReferenceIndex {
     pub fn build(input: IndexInput) -> Self {
         let mut index = Self { kinds: input.assets.iter().map(|asset| (asset.path.clone(), asset.kind)).collect(), ..Self::default() };
         let modules = script_modules(input.assets.iter().filter(|asset| asset.kind == AssetKind::Script).map(|asset| asset.path.as_str()));
+        let actors: Vec<&str> = input.assets.iter().filter(|asset| asset.kind == AssetKind::Actor).map(|asset| asset.path.as_str()).collect();
         for asset in &input.assets {
             let from = RefNode::asset(&asset.path);
             for dependency in &asset.dependencies {
@@ -93,6 +94,12 @@ impl ReferenceIndex {
                 for module in script_uses(text) {
                     if let Some(path) = resolve_module(&modules, &module) {
                         index.link(&from, path);
+                    }
+                }
+                // `spawn Orc`: the actor whose file has that name.
+                for name in oxide_tarsia::project::spawned_in(text).unwrap_or_default() {
+                    if let [actor] = oxide_tarsia::actors::named(&name, actors.iter().copied())[..] {
+                        index.link(&from, actor);
                     }
                 }
             }
@@ -405,6 +412,17 @@ mod tests {
         assert_eq!(index.uses(&RefNode::asset("props/rock.glb")).cloned().collect::<Vec<_>>(), [RefNode::asset("props/rock.png")]);
         // Only the assets that exist.
         assert_eq!(index.uses(&RefNode::Entity { id: 7, name: "Hunter".into() }).count(), 1);
+    }
+
+    #[test]
+    fn a_script_uses_the_actors_it_spawns() {
+        let source = "component Den { initial state S { spawn Orc { speed: 3 } spawn Lamp spawn \"b/lamp.oxactor\" } }";
+        let actor = |path: &str| asset(path, AssetKind::Actor, &[], None);
+        let assets = vec![asset("den.ox", AssetKind::Script, &[], Some(source)), actor("enemies/orc.oxactor"), actor("a/lamp.oxactor"), actor("b/lamp.oxactor")];
+        let index = ReferenceIndex::build(IndexInput { assets, ..Default::default() });
+        // Two files are called lamp: only the one written by its path is used.
+        let used: Vec<_> = index.uses(&RefNode::asset("den.ox")).cloned().collect();
+        assert_eq!(used, [RefNode::asset("b/lamp.oxactor"), RefNode::asset("enemies/orc.oxactor")]);
     }
 
     #[test]
