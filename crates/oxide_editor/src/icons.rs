@@ -619,10 +619,6 @@ impl EntityIcon {
     pub fn is_shape(self) -> bool {
         matches!(self, Self::Cube | Self::Sphere | Self::Plane | Self::Cylinder | Self::Capsule)
     }
-
-    pub fn element(self, size: f32) -> impl IntoElement {
-        icon(self.svg_name(), self.color(), size)
-    }
 }
 
 /// The icon of an actor by the name it gives (`door`, `character`…). Without one of its
@@ -642,23 +638,6 @@ pub fn actor_icon(name: &str) -> &'static str {
         _ => "actor",
     }
 }
-
-/// The names an actor can choose its icon from.
-pub const ACTOR_ICONS: &[&str] = &[
-    "character",
-    "player-third-person",
-    "player-first-person",
-    "door",
-    "platform",
-    "jump-pad",
-    "pickup",
-    "trigger",
-    "turret",
-    "light",
-    "camera",
-    "effect",
-    "sound",
-];
 
 /// The full path of every recognized type, looked up in the schema by
 /// short name. Only the registered components: an unknown type would make

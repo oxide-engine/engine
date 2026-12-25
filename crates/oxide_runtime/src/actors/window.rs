@@ -92,18 +92,22 @@ struct Copy {
     components: Vec<TypeId>,
 }
 
+/// What is seen of an actor: a copy of each object, below `content`.
+struct Copies {
+    content: Entity,
+    by_object: EntityHashMap<Copy>,
+    /// Up to when the objects were copied.
+    seen: Option<Tick>,
+}
+
 struct Studio {
     root: Entity,
-    /// What the copies hang from.
-    content: Entity,
+    copies: Copies,
     camera: Entity,
     floor: Entity,
     reader: Entity,
     image: Handle<Image>,
     size: UVec2,
-    copies: EntityHashMap<Copy>,
-    /// Up to when the objects were copied.
-    seen: Option<Tick>,
     bounds: Option<ModelInfo>,
 }
 
@@ -146,7 +150,7 @@ pub struct ActorWindows {
 impl ActorWindows {
     /// The copy that shows an object, if its window draws it.
     pub(crate) fn copy_of(&self, object: Entity) -> Option<Entity> {
-        self.studios().find_map(|(_, studio)| studio.copies.get(&object)).map(|copy| copy.entity)
+        self.studios().find_map(|(_, studio)| studio.copies.by_object.get(&object)).map(|copy| copy.entity)
     }
 
     fn studios(&self) -> impl Iterator<Item = (&View, &Studio)> {
@@ -158,7 +162,7 @@ impl ActorWindows {
         self.studios().flat_map(|(view, studio)| {
             let last = view.params.selection.last().copied();
             view.params.selection.iter().filter_map(move |bits| {
-                let copy = studio.copies.get(&Entity::try_from_bits(*bits)?)?;
+                let copy = studio.copies.by_object.get(&Entity::try_from_bits(*bits)?)?;
                 Some((copy.entity, if Some(*bits) == last { OutlineClass::Primary } else { OutlineClass::Selected }))
             })
         })
@@ -467,7 +471,7 @@ pub(crate) fn view_method(In(params): In<Option<Value>>, world: &mut World) -> B
 fn places(world: &World, session: &str, root: Entity, selection: &[u64]) -> Vec<ObjectPlace> {
     let Some(studio) = world.resource::<ActorWindows>().open.get(session).and_then(|window| window.view.as_ref()?.studio.as_ref()) else { return Vec::new() };
     let mut out = Vec::new();
-    for (&object, copy) in &studio.copies {
+    for (&object, copy) in &studio.copies.by_object {
         let hidden = object != root && !has_picture(world, copy.entity);
         if !hidden && !selection.contains(&object.to_bits()) {
             continue;
@@ -573,7 +577,7 @@ pub(super) fn drive(world: &mut World) {
                 share(view, blocks);
             }
             let studio = view.studio.as_mut().expect("just made");
-            if copy_objects(world, window.root, studio, view.index) {
+            if copy_objects(world, window.root, &mut studio.copies, FIRST_LAYER + view.index) {
                 view.settle = view.settle.max(LOADED_FRAMES);
             }
             draw(world, view, &outline);
@@ -643,17 +647,27 @@ fn make_studio(world: &mut World, index: usize, size: UVec2, environment: &Handl
         .id();
     let reader = spawn_reader(world, root);
     let content = world.spawn((Name::new("Actor Window Content"), Transform::default(), Visibility::default(), RenderInternal, EditorOnly, ChildOf(root))).id();
-    Studio { root, content, camera, floor, reader, image, size, copies: EntityHashMap::default(), seen: None, bounds: None }
+    let copies = Copies { content, by_object: EntityHashMap::default(), seen: None };
+    Studio { root, copies, camera, floor, reader, image, size, bounds: None }
+}
+
+/// Shows an actor below `content`, once: what a thumbnail needs.
+pub(crate) fn show(world: &mut World, actor: &str, content: Entity, layer: usize) -> Result<(), String> {
+    let text = definition::text(world, actor)?;
+    let root = spawn_document(world, actor, &text)?;
+    copy_objects(world, root, &mut Copies { content, by_object: EntityHashMap::default(), seen: None }, layer);
+    world.entity_mut(root).despawn();
+    Ok(())
 }
 
 /// Brings the copies to what the objects are. `true` if something changed.
-fn copy_objects(world: &mut World, root: Entity, studio: &mut Studio, index: usize) -> bool {
+fn copy_objects(world: &mut World, root: Entity, copies: &mut Copies, layer: usize) -> bool {
     let now = world.change_tick();
-    let last = studio.seen.replace(now);
+    let last = copies.seen.replace(now);
     let objects = objects_of(world, root);
     let here: EntityHashSet = objects.iter().map(|(entity, _)| *entity).collect();
     let mut changed = false;
-    studio.copies.retain(|object, copy| {
+    copies.by_object.retain(|object, copy| {
         let stays = here.contains(object);
         if !stays {
             changed = true;
@@ -667,10 +681,10 @@ fn copy_objects(world: &mut World, root: Entity, studio: &mut Studio, index: usi
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();
     for (object, parent) in objects {
-        let parent = parent.and_then(|parent| studio.copies.get(&parent)).map_or(studio.content, |copy| copy.entity);
-        let new = !studio.copies.contains_key(&object);
-        let copy = studio.copies.entry(object).or_insert_with(|| {
-            let marks = (Name::new("Shown Object"), ShownObject(object), StudioModel { layer: FIRST_LAYER + index, lights: true }, studio::layers(FIRST_LAYER + index), RenderInternal, EditorOnly);
+        let parent = parent.and_then(|parent| copies.by_object.get(&parent)).map_or(copies.content, |copy| copy.entity);
+        let new = !copies.by_object.contains_key(&object);
+        let copy = copies.by_object.entry(object).or_insert_with(|| {
+            let marks = (Name::new("Shown Object"), ShownObject(object), StudioModel { layer, lights: true }, studio::layers(layer), RenderInternal, EditorOnly);
             Copy { entity: world.spawn((marks, ChildOf(parent))).id(), components: Vec::new() }
         });
         if world.get::<ChildOf>(copy.entity).map(ChildOf::parent) != Some(parent) {
@@ -721,7 +735,7 @@ fn draw(world: &mut World, view: &mut View, outline: &SelectionOutline) {
     view.settle = view.settle.saturating_sub(1);
     if drawing || studio.bounds.is_none() {
         let mut state: SystemState<ModelParts> = SystemState::new(world);
-        let bounds = state.get(world).ok().and_then(|parts| parts.info(studio.content));
+        let bounds = state.get(world).ok().and_then(|parts| parts.info(studio.copies.content));
         if bounds != studio.bounds {
             studio.bounds = bounds;
             view.settle = view.settle.max(SETTLE_FRAMES);

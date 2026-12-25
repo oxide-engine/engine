@@ -184,7 +184,7 @@ impl EditorWindow {
             command("edit.preferences", true),
             command("edit.project_settings", true),
         ];
-        let add: Vec<MenuEntry> = [
+        let mut add: Vec<MenuEntry> = [
             "add.empty",
             "",
             "add.third_person_player",
@@ -237,6 +237,7 @@ impl EditorWindow {
         .into_iter()
         .map(|id| if id.is_empty() { MenuEntry::Separator } else { command(id, connected && !state.playing) })
         .collect();
+        add.extend(actor_entries(&state.actors, connected && !state.playing));
         let mut windows: Vec<MenuEntry> = PanelKind::ALL
             .into_iter()
             .map(|kind| {
@@ -939,6 +940,29 @@ fn command_icon_color(id: &str) -> Option<u32> {
         "file.new_scene" | "file.open_scene" | "file.save_scene" | "file.save_scene_as" => colors::SCENE,
         _ => return None,
     })
+}
+
+/// The actors at the end of the Add menu, by category.
+fn actor_entries(actors: &[oxide_protocol::actors::ActorEntry], enabled: bool) -> Vec<MenuEntry> {
+    let mut out = Vec::new();
+    for entry in actors.iter().filter(|entry| entry.error.is_none()) {
+        if out.is_empty() {
+            out.push(MenuEntry::Separator);
+        }
+        let actor = entry.actor.clone();
+        let category = (!entry.category.is_empty()).then(|| crate::i18n::tr_dyn(&entry.category));
+        out.push(MenuEntry::Item {
+            label: entry.label.clone().into(),
+            icon: Some(crate::icons::actor_icon(&entry.icon)),
+            icon_color: Some(crate::icons::ACTOR_COLOR),
+            shortcut: category,
+            tooltip: (!entry.description.is_empty()).then(|| crate::i18n::tr_dyn(&entry.description)),
+            checked: false,
+            enabled,
+            action: Rc::new(move |_, cx| Session::global(cx).update(cx, |session, cx| session.spawn_asset(actor.clone(), None, None, cx))),
+        });
+    }
+    out
 }
 
 /// The icon of the commands that have one, in the menus.

@@ -32,6 +32,7 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
+mod actor_class;
 mod animator;
 mod camera_rail;
 mod live;
@@ -647,6 +648,7 @@ impl DetailsPanel {
                 let input = self.input(&key(""), binding(Slot::Int, value.to_string()), window, cx);
                 self.number_field(key(""), &input, None, cx)
             }
+            FieldKind::Text(text) if component == actor_class::CLASS && field.path.trim_start_matches('.') == "icon" => self.actor_icon(entity, field, text, cx),
             FieldKind::Text(text) if let Some(kinds) = crate::asset_picker::kinds(component, &field.path, text, cx) => {
                 let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
                 let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {

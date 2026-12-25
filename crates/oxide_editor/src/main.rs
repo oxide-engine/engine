@@ -30,6 +30,7 @@ mod changelog;
 mod cli;
 mod component_info;
 mod control;
+mod control_actor;
 mod control_assets;
 mod control_blender;
 mod control_track;

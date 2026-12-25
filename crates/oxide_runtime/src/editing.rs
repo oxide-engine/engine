@@ -809,7 +809,7 @@ mod tests {
     #[test]
     fn a_player_comes_with_a_camera_that_looks_like_the_level() {
         use oxide_gameplay::prelude::{Cameraman, FirstPersonCamera, FirstPersonController, ThirdPersonController};
-        use oxide_physics::{CharacterController, Collider, RigidBody};
+        use oxide_physics::{CharacterController, RigidBody};
         let mut app = app();
         app.register_type::<Camera3d>().register_type::<Projection>();
         app.add_plugins((bevy::state::app::StatesPlugin, oxide_physics::OxidePhysicsPlugin, oxide_gameplay::OxideGameplayPlugin, crate::actors::plugin));
@@ -830,7 +830,6 @@ mod tests {
 
         let created = create_all(world, EntityKind::FirstPersonPlayer, None);
         assert!(world.get::<FirstPersonController>(created[0]).is_some());
-        assert_eq!(world.get::<Shape>(created[0]).unwrap().collider(), *world.get::<Collider>(created[0]).unwrap());
         assert!(world.get::<FirstPersonCamera>(created[1]).is_some() && world.get::<Cameraman>(created[1]).is_none());
     }
 

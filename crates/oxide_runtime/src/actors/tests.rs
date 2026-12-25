@@ -407,3 +407,29 @@ fn systems_initialize() {
     IntoSystem::into_system(instance::any_waiting).initialize(&mut world);
     IntoSystem::into_system(instance::spawn_waiting).initialize(&mut world);
 }
+
+#[test]
+fn a_renamed_actor_keeps_its_instances_and_their_changes() {
+    let mut app = app();
+    let door = app.world_mut().spawn((Actor::new(DOOR), Transform::default())).id();
+    let house = app.world_mut().spawn((Actor::new(HOUSE), Transform::from_xyz(9.0, 0.0, 0.0))).id();
+    app.update();
+    let world = app.world_mut();
+    world.get_mut::<Door>(door).unwrap().speed = 7.0;
+    let (before, inside) = (objects(world, door), objects(world, house));
+    let moved = [(DOOR.to_owned(), "gates/old.oxactor".to_owned())];
+    crate::used_assets::follow_moves(world, &moved);
+    super::definition::follow_moves(world, &moved);
+    app.update();
+    let world = app.world_mut();
+    assert_eq!((objects(world, door), objects(world, house)), (before, inside), "nothing was made again");
+    assert_eq!(changes(world, door).len(), 1);
+    assert_eq!(changes(world, house), [], "the door inside is the same door");
+    let text = save(world);
+    assert!(text.contains("gates/old.oxactor") && !text.contains(DOOR), "{text}");
+    // It still follows its file; the editor has written the new name in the others.
+    world.resource_mut::<ActorLibrary>().add_text(HOUSE, HOUSE_TEXT.replace(DOOR, "gates/old.oxactor"));
+    let new = DOOR_TEXT.replace("speed: 2.0", "speed: 3.0");
+    assert_eq!(super::instance::changed(world, "gates/old.oxactor", Some(new)), 2);
+    assert_eq!(world.get::<Door>(door).unwrap().speed, 7.0);
+}

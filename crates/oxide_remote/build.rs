@@ -30,6 +30,9 @@ const ICONS: &[&str] = &[
     "fixture",
     "projector",
     "laser",
+    "player-first-person",
+    "actor-trigger",
+    "actor",
 ];
 
 const SIZE: u32 = 64;

@@ -7,6 +7,7 @@
 //! - **material**: a sphere with the material, light and environment map as
 //!   in the Materia Editor preview;
 //! - **model**: the first scene of the glTF, framed whole;
+//! - **actor**: all that can be seen of its objects, framed whole;
 //! - **effect**: the effect let run to steady state with a clock of its own, then
 //!   24 frames 1/12 of a second apart (a two-second
 //!   animation that the editor plays under the mouse); the still thumbnail is the
@@ -25,6 +26,7 @@ use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
 use bevy::platform::collections::{HashMap, HashSet};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
@@ -279,6 +281,31 @@ fn light_studios(mut commands: Commands, studio: Res<ThumbnailStudio>, mut light
 }
 
 #[allow(clippy::too_many_arguments)]
+/// What an actor's thumbnail waits for: its models, and the materials of its shapes.
+#[derive(SystemParam)]
+struct ActorParts<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    failed: Query<'w, 's, &'static ActorFailed>,
+    models: Query<'w, 's, Has<StudioModelReady>, With<crate::instances::AssetInstance>>,
+    materials: Query<'w, 's, &'static GraphMaterial>,
+}
+
+/// The actor could not be read.
+#[derive(Component)]
+struct ActorFailed(String);
+
+impl ActorParts<'_, '_> {
+    fn are_ready(&self, subject: Entity, graph: Option<&GraphMaterials>) -> bool {
+        self.children.iter_descendants(subject).all(|part| {
+            let material = |material: &GraphMaterial| {
+                graph.and_then(|graph| graph.status(&material.material)).is_some_and(|status| status.state != MaterialState::Pending)
+            };
+            self.models.get(part).unwrap_or(true) && self.materials.get(part).map_or(true, material)
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn drive(
     mut commands: Commands,
     mut studio: ResMut<ThumbnailStudio>,
@@ -292,6 +319,7 @@ fn drive(
     mut cameras: Query<(&mut Camera, &mut Transform), With<ThumbnailCamera>>,
     ready: Query<(), With<StudioModelReady>>,
     parts: ModelParts,
+    actors: ActorParts,
     splats: (Res<SplatHandles>, Res<Assets<SplatAsset>>),
 ) {
     let studio = studio.as_mut();
@@ -377,6 +405,24 @@ fn drive(
                             }
                         } else {
                             *since = 0;
+                        }
+                    }
+                    ThumbnailKind::Actor => {
+                        if let Ok(ActorFailed(error)) = actors.failed.get(slot.subject) {
+                            failed = Some(error.clone());
+                        } else if !actors.are_ready(slot.subject, graph.as_deref()) {
+                            *since = 0;
+                        } else if *since > 5 {
+                            active = true;
+                            match parts.info(slot.subject) {
+                                Some(info) => {
+                                    frame_model(&mut cameras, slot.camera, slot.origin, info);
+                                    slot.stage = Stage::Warming(WARM_FRAMES);
+                                }
+                                // Only sounds, scripts, volumes: it has its icon.
+                                None if *since > 60 => failed = Some("there is nothing to see in it".to_owned()),
+                                None => {}
+                            }
                         }
                     }
                     ThumbnailKind::Splat => {
@@ -563,6 +609,18 @@ fn open(
             let (entity, handle) = studio::spawn_model(commands, server, assets, root, &job.path, layer, false);
             scene = Some(handle);
             entity
+        }
+        ThumbnailKind::Actor => {
+            let subject = commands.spawn((Name::new("Thumbnail Actor"), Transform::default(), Visibility::default(), RenderInternal, EditorOnly, ChildOf(root))).id();
+            let actor = job.path.clone();
+            commands.queue(move |world: &mut World| {
+                if let Err(error) = crate::actors::window::show(world, &actor, subject, layer)
+                    && let Ok(mut subject) = world.get_entity_mut(subject)
+                {
+                    subject.insert(ActorFailed(error));
+                }
+            });
+            subject
         }
         ThumbnailKind::Splat => commands
             .spawn((

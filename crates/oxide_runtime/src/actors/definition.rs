@@ -75,6 +75,35 @@ fn open(world: &mut World, actor: &str, inside: &mut Vec<String>) -> Result<Arc<
     Ok(definition)
 }
 
+/// Assets have a new path: the actors read so far name them by it, as the levels do. Without
+/// this their instances would seem to have changed those values, or to come from nowhere.
+pub(crate) fn follow_moves(world: &mut World, moved: &[(String, String)]) {
+    let to = |path: &String| moved.iter().find(|(from, _)| from == path).map_or_else(|| path.clone(), |(_, to)| to.clone());
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let server = world.get_resource::<AssetServer>().cloned();
+    let imported = world.contains_resource::<crate::assets::ProjectAssets>();
+    let mut library = world.get_resource_or_init::<ActorLibrary>();
+    if imported {
+        library.texts.retain(|path, _| !moved.iter().any(|(from, _)| from == path));
+    }
+    library.texts = std::mem::take(&mut library.texts).into_iter().map(|(path, text)| (to(&path), text)).collect();
+    library.waiting.iter_mut().for_each(|(path, _)| *path = to(path));
+    for (path, mut definition) in std::mem::take(&mut library.definitions) {
+        // Nobody holds one for longer than a comparison.
+        if let Some(definition) = Arc::get_mut(&mut definition) {
+            definition.actor = to(&definition.actor);
+            definition.base = definition.base.as_ref().map(to);
+            definition.uses = definition.uses.iter().map(to).collect();
+            definition.objects.iter_mut().for_each(|object| object.actor = object.actor.as_ref().map(to));
+            for component in definition.scene.entities.iter_mut().flat_map(|entity| &mut entity.components) {
+                crate::used_assets::rename(&mut **component, &registry, server.as_ref(), 0, moved);
+            }
+        }
+        library.definitions.insert(to(&path), definition);
+    }
+}
+
 /// The text of an actor's file: the one just saved, or the imported one.
 pub(crate) fn text(world: &World, path: &str) -> Result<String, String> {
     if let Some(text) = world.get_resource::<ActorLibrary>().and_then(|library| library.texts.get(path)) {
