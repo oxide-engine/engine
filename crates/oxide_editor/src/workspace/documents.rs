@@ -155,7 +155,10 @@ impl Workspace {
             self.focus_document(Some(id), cx);
             return Some(id);
         }
-        let kind = ProjectState::global(cx).read(cx).current.as_ref()?.record(&path)?.kind;
+        let state = ProjectState::global(cx).read(cx);
+        let project = state.current.as_ref()?;
+        // A file made a moment ago is not in the list of the project yet.
+        let kind = project.record(&path).map(|record| record.kind).or_else(|| AssetKind::from_path(&path).filter(|_| project.content_dir().join(&path).is_file()))?;
         let id = self.add_document(DocumentKind::Asset(path, kind), cx)?;
         self.focus_document(Some(id), cx);
         Some(id)

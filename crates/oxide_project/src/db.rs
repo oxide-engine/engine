@@ -434,7 +434,7 @@ impl AssetDatabase {
             record.joints = gltf::joint_count(&doc);
         }
         // State machines depend on the glTFs they name (model and clips);
-        // terrains, levels, materials, effects and UI documents on the assets
+        // terrains, levels, actors, materials, effects and UI documents on the assets
         // they name: the package carries them along.
         let graphs: Vec<_> = self
             .assets
@@ -445,6 +445,7 @@ impl AssetDatabase {
                     AssetKind::AnimGraph
                         | AssetKind::Terrain
                         | AssetKind::Scene
+                        | AssetKind::Actor
                         | AssetKind::Material
                         | AssetKind::MaterialInstance
                         | AssetKind::MaterialFunction
@@ -469,7 +470,7 @@ impl AssetDatabase {
                     Some(_) => {}
                     // A text that looks like a file but is not (a name, a
                     // key): only the formats with certain references report it.
-                    None if matches!(kind, AssetKind::Terrain | AssetKind::Scene) => missing.push(target),
+                    None if matches!(kind, AssetKind::Terrain | AssetKind::Scene | AssetKind::Actor) => missing.push(target),
                     None => {}
                 }
             }
@@ -632,6 +633,22 @@ mod tests {
         assert_eq!(report.unchanged, 3);
         assert_eq!(report.hashed_bytes, 0);
         assert_eq!(again.by_path("tex/color.png").unwrap().guid, color);
+    }
+
+    /// A level names an actor, and the actor what it is made of.
+    #[test]
+    fn an_actor_carries_what_it_uses() {
+        let project = temp_project("actor");
+        populate(&project);
+        let content = project.content_dir();
+        std::fs::write(content.join("lamp.oxactor"), r#"(entities: { 1: (components: { "AssetInstance": (path: "scene.gltf"), "Sound": "gone.wav" }) })"#).unwrap();
+        std::fs::write(content.join("main.scn.ron"), r#"(entities: { 1: (components: { "Actor": (actor: "lamp.oxactor") }) })"#).unwrap();
+        let (db, _) = AssetDatabase::scan(&project).unwrap();
+        let guid = |path: &str| db.by_path(path).unwrap().guid;
+        assert_eq!(db.by_path("lamp.oxactor").unwrap().dependencies, [guid("scene.gltf")]);
+        assert_eq!(db.by_path("lamp.oxactor").unwrap().missing, ["gone.wav"]);
+        let carried = db.closure([guid("main.scn.ron")]);
+        assert!(["lamp.oxactor", "scene.gltf", "scene.bin", "tex/color.png"].iter().all(|path| carried.contains(&guid(path))));
     }
 
     #[test]

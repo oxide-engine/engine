@@ -120,10 +120,13 @@ impl MatchState {
 #[require(Transform)]
 pub struct PlayerStart {
     pub order: i32,
+    /// The actor the player is made from, by path or by name (`characters/player.oxactor`).
+    /// Empty: the game's [`PlayerSpawner`], or the [`PlayerPawn`] already in the level.
+    pub actor: String,
 }
 
-/// The player's character. If the game does not register a
-/// [`PlayerSpawner`], the entities with this component are moved back to the
+/// The player's character. If no [`PlayerStart`] names an actor and the game does not
+/// register a [`PlayerSpawner`], the entities with this component are moved back to the
 /// [`PlayerStart`] at every new match and after every death.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
@@ -144,6 +147,18 @@ pub struct PlayerSpawner(pub Box<SpawnFn>);
 
 impl PlayerSpawner {
     pub fn new(spawn: impl Fn(&mut Commands, Transform) -> Entity + Send + Sync + 'static) -> Self {
+        Self(Box::new(spawn))
+    }
+}
+
+type SpawnActorFn = dyn Fn(&mut Commands, &str, Transform) -> Entity + Send + Sync;
+
+/// How the actor of a [`PlayerStart`] is made: the runtime, which knows the actors, gives it.
+#[derive(Resource)]
+pub struct PlayerActorSpawner(pub Box<SpawnActorFn>);
+
+impl PlayerActorSpawner {
+    pub fn new(spawn: impl Fn(&mut Commands, &str, Transform) -> Entity + Send + Sync + 'static) -> Self {
         Self(Box::new(spawn))
     }
 }
@@ -243,9 +258,8 @@ fn handle_flow(
     mut matches: ResMut<MatchState>,
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
-    scoped: Query<Entity, With<MatchScoped>>,
-    pawns: Query<Entity, With<PlayerPawn>>,
-    spawner: Option<Res<PlayerSpawner>>,
+    scoped: Query<(Entity, Has<PlayerPawn>), With<MatchScoped>>,
+    (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
     mut pawn_transforms: Query<&mut Transform, With<PlayerPawn>>,
 ) {
@@ -254,12 +268,12 @@ fn handle_flow(
     for message in messages.read() {
         match message {
             GameFlow::StartMatch => {
-                for entity in &scoped {
+                for (entity, _) in &scoped {
                     commands.entity(entity).despawn();
                 }
                 let index = matches.match_index + 1;
                 *matches = MatchState { match_index: index, lives_left: mode.lives, ..default() };
-                place_player(&mut commands, spawner.as_deref(), &starts, &mut pawn_transforms);
+                place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawn_transforms);
                 current = GameState::Playing;
                 next.set(current);
                 info!("flow: match {index} ({})", mode.name);
@@ -274,7 +288,7 @@ fn handle_flow(
                 next.set(current);
             }
             GameFlow::ToMenu => {
-                for entity in &scoped {
+                for (entity, _) in &scoped {
                     commands.entity(entity).despawn();
                 }
                 matches.result = None;
@@ -293,11 +307,9 @@ fn handle_flow(
                     end_match(&mut commands, &mut matches, &mut next, MatchResult::Lost, "no lives left".into());
                     current = GameState::MatchOver;
                 } else {
-                    // Without a spawner the character stays (it is only moved).
-                    if spawner.is_some() {
-                        for pawn in &pawns {
-                            commands.entity(pawn).despawn();
-                        }
+                    // One made for the match goes; one of the level stays (it is only moved).
+                    for (pawn, _) in scoped.iter().filter(|(_, is_pawn)| *is_pawn) {
+                        commands.entity(pawn).despawn();
                     }
                     matches.respawn_in = Some(mode.respawn_delay_secs);
                 }
@@ -329,15 +341,24 @@ fn end_match(
     commands.trigger(MatchEnded { result, reason });
 }
 
-/// Creates the player with the spawner, or moves the [`PlayerPawn`]s back to the
+/// Creates the player from the actor of the start or with the spawner, or moves the [`PlayerPawn`]s back to the
 /// starting point.
 fn place_player(
     commands: &mut Commands,
     spawner: Option<&PlayerSpawner>,
+    actors: Option<&PlayerActorSpawner>,
     starts: &Query<(&PlayerStart, &GlobalTransform)>,
     pawns: &mut Query<&mut Transform, With<PlayerPawn>>,
 ) {
-    let start = starts.iter().min_by_key(|(start, _)| start.order).map(|(_, global)| global.compute_transform());
+    let start = starts.iter().min_by_key(|(start, _)| start.order);
+    let actor = start.map_or("", |(start, _)| &start.actor);
+    let start = start.map(|(_, global)| global.compute_transform());
+    if let (false, Some(actors)) = (actor.is_empty(), actors) {
+        // The size is the actor's.
+        let entity = (actors.0)(commands, actor, start.unwrap_or_default().with_scale(Vec3::ONE));
+        commands.entity(entity).insert((PlayerPawn, MatchScoped));
+        return;
+    }
     match spawner {
         Some(spawner) => {
             let entity = (spawner.0)(commands, start.unwrap_or_default());
@@ -375,7 +396,7 @@ fn respawn_player(
     time: Res<Time>,
     state: Res<State<GameState>>,
     mut matches: ResMut<MatchState>,
-    spawner: Option<Res<PlayerSpawner>>,
+    (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
     mut pawns: Query<&mut Transform, With<PlayerPawn>>,
 ) {
@@ -391,7 +412,7 @@ fn respawn_player(
         return;
     }
     matches.respawn_in = None;
-    place_player(&mut commands, spawner.as_deref(), &starts, &mut pawns);
+    place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawns);
 }
 
 fn mirror_state(state: Res<State<GameState>>, next: Res<NextState<GameState>>, mut matches: ResMut<MatchState>) {
@@ -474,6 +495,30 @@ mod tests {
         let matches = app.world().resource::<MatchState>();
         assert_eq!(matches.result, Some(MatchResult::Won));
         assert_eq!(matches.reason, "time up");
+    }
+
+    /// The Player Start says which actor the player is; a character already in the level is another one.
+    #[test]
+    fn the_start_chooses_the_actor() {
+        let mut app = app(GameMode { lives: 0, respawn_delay_secs: 0.2, ..default() });
+        app.insert_resource(PlayerActorSpawner::new(|commands, actor, at| commands.spawn((Name::new(actor.to_owned()), at)).id()));
+        app.insert_resource(PlayerSpawner::new(|_, _| panic!("the start comes first")));
+        let mut starts = app.world_mut().query::<&mut PlayerStart>();
+        starts.single_mut(app.world_mut()).unwrap().actor = "hero.oxactor".to_owned();
+        let heroes = |app: &mut App| -> Vec<(String, Vec3)> {
+            app.world_mut().query_filtered::<(&Name, &Transform), With<PlayerPawn>>().iter(app.world()).map(|(name, at)| (name.to_string(), at.translation)).collect()
+        };
+        let hero = vec![("hero.oxactor".to_owned(), Vec3::new(1.0, 0.0, 2.0))];
+        send(&mut app, GameFlow::StartMatch);
+        assert_eq!(heroes(&mut app), hero);
+        send(&mut app, GameFlow::PlayerDied);
+        assert_eq!(heroes(&mut app), []);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(heroes(&mut app), hero, "it comes back");
+        send(&mut app, GameFlow::StartMatch);
+        assert_eq!(heroes(&mut app), hero, "one per match");
     }
 
     #[test]

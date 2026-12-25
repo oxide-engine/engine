@@ -778,6 +778,7 @@ impl ContentBrowserPanel {
             )
             .child(filter_button("filter-all", "All", None))
             .child(filter_button("filter-scene", "Scenes", Some(AssetKind::Scene)))
+            .child(filter_button("filter-actor", "Actors", Some(AssetKind::Actor)))
             .child(filter_button("filter-gltf", "glTF", Some(AssetKind::Gltf)))
             .child(filter_button("filter-material", "Materials", Some(AssetKind::Material)))
             .child(filter_button("filter-texture", "Textures", Some(AssetKind::Texture)))

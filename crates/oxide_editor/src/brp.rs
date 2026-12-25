@@ -470,12 +470,12 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        self.create_entities(kind, parent)?.first().copied().context("nothing was created")
+        self.create_entities(kind, parent, None)?.first().copied().context("nothing was created")
     }
 
     /// The new entity, then what came with it.
-    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<Vec<u64>> {
-        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position })?;
         Ok(created.entities)
     }
 

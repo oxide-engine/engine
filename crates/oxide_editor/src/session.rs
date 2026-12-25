@@ -1762,7 +1762,7 @@ impl Session {
             "Add",
             cx,
             move |client| {
-                let created = client.create_entities(kind, parent)?;
+                let created = client.create_entities(kind, parent, None)?;
                 let group = client.serialize_entities(&created)?;
                 Ok((created, group))
             },
@@ -2429,6 +2429,12 @@ fn execute(client: &BrpClient, command: &mut Command, undo: bool, remap: &mut Ha
             let position = if undo { edit.before } else { edit.after };
             let seek = terrain::SeekTerrain { asset: edit.asset.clone(), epoch: edit.epoch, position };
             client.call(terrain::methods::SEEK, Some(serde_json::to_value(seek)?)).map(|_| ())
+        }
+        Command::ActorFile { content, path, before, after, .. } => {
+            let text = if undo { before } else { after };
+            std::fs::write(content.join(&*path), &*text)?;
+            let params = oxide_protocol::actors::ActorText { path: path.clone(), text: text.clone() };
+            client.call(oxide_protocol::actors::methods::TEXT, Some(serde_json::to_value(params)?)).map(|_| ())
         }
         Command::Reparent { entities, before, after, .. } => {
             if undo {

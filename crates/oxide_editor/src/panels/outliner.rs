@@ -1071,6 +1071,10 @@ fn actor_items(entity: u64, cx: &App) -> Vec<Option<MenuItem>> {
             Some(tr("Opens the actor: what you change there changes all its copies, in every level.")),
         )));
     }
+    if let Some((_, place)) = crate::actors::declared(&actor, cx) {
+        let actor = actor.clone();
+        items.push(Some(("code", tr("Open Source"), true, Rc::new(move |_, _, cx| crate::actors::edit(&actor, cx)), Some(place))));
+    }
     let base = actor.clone();
     items.push(Some((
         "duplicate",
@@ -1089,6 +1093,15 @@ fn actor_items(entity: u64, cx: &App) -> Vec<Option<MenuItem>> {
         run("edit.create_actor"),
         Some(tr("Makes a variant with what this copy changes.")),
     )));
+    if oxide_protocol::actors::is_actor_file(&actor) {
+        items.push(Some((
+            "actor-apply",
+            trf("Apply Changes to {name}", &[("name", &name)]).into(),
+            can_edit,
+            run("edit.apply_actor"),
+            Some(tr("What this copy changes becomes the actor's: all its copies get it, in every level.")),
+        )));
+    }
     items.push(Some((
         "reset-default",
         tr("Reset All Changes"),

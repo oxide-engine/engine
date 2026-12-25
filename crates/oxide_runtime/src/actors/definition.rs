@@ -116,6 +116,12 @@ pub(crate) fn text(world: &World, path: &str) -> Result<String, String> {
     String::from_utf8(assets.read(path).map_err(|err| format!("{err:#}"))?).map_err(|err| format!("{path}: {err}"))
 }
 
+/// Whether the text of `actor` can be opened, without keeping what comes out.
+pub(crate) fn reads(world: &mut World, actor: &str) -> Result<(), String> {
+    let raw = read(world, actor)?;
+    build(world, actor, raw, &mut vec![actor.to_owned()]).map(|_| ())
+}
+
 fn read(world: &mut World, actor: &str) -> Result<DynamicWorld, String> {
     if let Some(code) = world.resource::<ActorLibrary>().code.get(actor).cloned() {
         return Ok(build_code(world, &code));

@@ -49,10 +49,12 @@ fn follow(
 ) {
     let playing = editor.is_none_or(|editor| editor.playing);
     for (settings, state, mut last, mut animator) in &mut characters {
-        // In the editor, and until its first step, it stands.
+        // While the level is edited the state machine keeps its own values, which a save must not find changed.
         if !playing {
-            last.landed = false;
+            *last = CharacterMoves::default();
+            continue;
         }
+        // Until its first step it stands.
         last.landed |= state.grounded || state.velocity != Vec3::ZERO;
         let (speed, grounded) = if last.landed { (ground(state.velocity).length(), state.grounded) } else { (0.0, true) };
         animator.set_float("speed", speed);
@@ -95,6 +97,19 @@ mod tests {
         assert_eq!(at(Vec3::new(5.0, 0.0, 4.0), false).3, None, "once per jump");
         at(Vec3::ZERO, true);
         assert_eq!(at(Vec3::new(5.0, 0.0, -0.5), false).3, None, "walking off a ledge");
+    }
+
+    #[test]
+    fn the_animator_of_a_level_being_edited_is_left_alone() {
+        let mut app = App::new();
+        app.init_resource::<EditorState>().add_systems(PostUpdate, follow);
+        let entity = app.world_mut().spawn((CharacterController::default(), CharacterAnimation::default(), Animator::default())).id();
+        app.world_mut().resource_mut::<EditorState>().playing = false;
+        app.update();
+        assert!(app.world().get::<Animator>(entity).unwrap().params.is_empty());
+        app.world_mut().resource_mut::<EditorState>().playing = true;
+        app.update();
+        assert!(!app.world().get::<Animator>(entity).unwrap().params.is_empty());
     }
 
     #[test]

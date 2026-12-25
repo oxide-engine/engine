@@ -262,6 +262,14 @@ fn is_taken_over(component: &dyn PartialReflect) -> bool {
     component.represents::<Mesh3d>() || component.represents::<MeshMaterial3d<StandardMaterial>>()
 }
 
+/// An effect that names a `.oxfx` copies its definition from the file: what
+/// differs there is what the file says.
+fn is_copied(live: &dyn PartialReflect, field: &str) -> bool {
+    live.reflect_type_path() == "oxide_render::vfx::ParticleEffect"
+        && field.starts_with(".definition")
+        && live.reflect_ref().as_struct().is_ok_and(|effect| effect.field("effect").and_then(|file| file.try_downcast_ref::<String>()).is_some_and(|file| !file.trim().is_empty()))
+}
+
 pub(crate) fn compare(world: &World, root: Entity, definition: &Definition) -> Vec<ActorChange> {
     let registry = world.resource::<AppTypeRegistry>().read();
     let here = objects(world, root);
@@ -286,7 +294,7 @@ pub(crate) fn compare(world: &World, root: Entity, definition: &Definition) -> V
                 out.extend(changed_root(&**base, live, change, &registry));
                 continue;
             }
-            for difference in value::differences(&**base, live, &map, &registry) {
+            for difference in value::differences(&**base, live, &map, &registry).into_iter().filter(|difference| !is_copied(live, &difference.field)) {
                 out.push(ActorChange {
                     field: difference.field,
                     removed: difference.value.is_none() && difference.entity.is_none(),

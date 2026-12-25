@@ -252,6 +252,10 @@ animator.trigger("jump");
   are `Reflect`: they are in scenes, in the inspector and in hot-restart
   snapshots. The internal state (`AnimatorRuntime`) is rebuilt.
 
+### Characters that animate themselves
+
+`CharacterAnimation` (`locomotion.rs`) drives the `Animator` of a character with how it really moves, whoever steers it: a player, the game, a path. The state machine gets `speed` (over the ground, m/s), `rate` (1, and more when the character is faster than `fastest_clip`, so that the feet do not slide), `grounded`, and the trigger `jump` when it leaves the ground upwards. The engine Actor **Character** and the players have it (see [actors.md](actors.md)); while the level is edited it does nothing, so the values of the `Animator` stay those of the level.
+
 ### Feet on the ground
 
 Clips are made on a flat floor: the plane of the model origin (the parent of

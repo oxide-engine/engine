@@ -8,16 +8,19 @@ use crate::workspace::Workspace;
 use anyhow::{Context as _, Result, bail, ensure};
 use gpui::{App, Context, Entity};
 use oxide_axes::glam::Vec3;
-use oxide_protocol::actors::{self, ActorTree};
+use oxide_protocol::actors::{self, ActorList, ActorTree};
 use oxide_protocol::editing::{EntityId, EntityKind};
 use oxide_protocol::editor_control::methods;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::sync::mpsc::channel;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The game has to load what an actor is made of.
 const DONE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A new file has to be found, imported and read by the game.
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// `Some` if the method belongs here.
 pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Step>> {
@@ -65,14 +68,10 @@ fn state(editor: &ActorEditor) -> Value {
 }
 
 /// Asks something of the window; the answer comes when the game has done it.
-fn command(params: &Value, cx: &mut App, ask: impl FnOnce(&mut ActorEditor, &mut Context<ActorEditor>) -> Result<()>) -> Result<Step> {
+fn command(params: &Value, cx: &mut App, ask: impl FnOnce(&mut ActorEditor, &mut Context<ActorEditor>) -> Result<()> + 'static) -> Result<Step> {
     let editor = editor(params, cx)?;
     let (done, answer) = channel();
-    editor.update(cx, |editor, cx| {
-        ask(editor, cx)?;
-        editor.report(done, cx);
-        anyhow::Ok(())
-    })?;
+    editor.update(cx, |editor, cx| editor.ask(ask, done, cx));
     let path = path_of(params)?;
     Ok(Step::Finish {
         work: Box::new(move || {
@@ -108,7 +107,19 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
                     session.update(cx, |session, cx| session.refresh_actors(cx));
                 }
             }
-            Ok(Step::Done(json!({ "path": path })))
+            // It can be used as soon as the game has read it.
+            let client = session.read(cx).client();
+            let work = move || {
+                let end = Instant::now() + READ_TIMEOUT;
+                while let Some(client) = &client
+                    && !client.call_as::<ActorList>(actors::methods::LIST, json!({}))?.actors.iter().any(|entry| entry.actor == path)
+                {
+                    ensure!(Instant::now() < end, "{path} is written, but the level does not know it yet");
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(json!({ "path": path }))
+            };
+            Ok(Step::Offload { work: Box::new(work), after: None })
         }
         methods::ACTOR_TREE => {
             let request = EntityId { entity: required(params, "entity")? };
@@ -120,15 +131,24 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
             session.update(cx, |session, cx| session.reset_actor(entity, component, cx));
             Ok(Step::Done(json!({ "entity": entity })))
         }
+        methods::ACTOR_APPLY => {
+            let entity = required(params, "entity")?;
+            session.update(cx, |session, cx| session.apply_actor(entity, cx))?;
+            Ok(Step::Done(json!({ "entity": entity })))
+        }
         methods::ACTOR_UNPACK => {
             let entity = required(params, "entity")?;
             session.update(cx, |session, cx| session.unpack_actor(entity, cx));
             Ok(Step::Done(json!({ "entity": entity })))
         }
-        methods::ACTOR_OPEN => command(params, cx, |_, _| Ok(())),
+        methods::ACTOR_OPEN => {
+            let (path, workspace) = (path_of(params)?, Workspace::try_global(cx).context("no project is open")?);
+            workspace.update(cx, |workspace, cx| workspace.open_asset_document(path, cx));
+            command(params, cx, |_, _| Ok(()))
+        }
         methods::ACTOR_SELECT => {
             let entities = entities.context("entities required")?;
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 editor.select(entities, cx);
                 Ok(())
             })
@@ -136,11 +156,11 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
         methods::ACTOR_ADD => {
             let (kind, asset): (Option<String>, Option<String>) = (optional(params, "kind")?, optional(params, "asset")?);
             let (parent, position) = (optional(params, "parent")?, optional::<[f32; 3]>(params, "position")?);
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 match (kind, asset) {
                     (Some(kind), None) => {
                         let kind = EntityKind::from_key(&kind).with_context(|| format!("unknown kind {kind:?}"))?;
-                        editor.add(kind, parent, cx);
+                        editor.add(kind, parent, position, cx);
                     }
                     (None, Some(asset)) => editor.add_asset(asset, parent, position, cx),
                     _ => bail!("kind or asset required"),
@@ -150,7 +170,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
         }
         methods::ACTOR_DUPLICATE | methods::ACTOR_DELETE => {
             let duplicate = method == methods::ACTOR_DUPLICATE;
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 if let Some(entities) = entities {
                     editor.select(entities, cx);
                 }
@@ -160,14 +180,14 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
         }
         methods::ACTOR_RENAME => {
             let (entity, name) = (required(params, "entity")?, required(params, "name")?);
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 editor.rename(entity, name, cx);
                 Ok(())
             })
         }
         methods::ACTOR_REPARENT => {
             let (entities, parent) = (entities.context("entities required")?, required(params, "parent")?);
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 editor.reparent(entities, parent, cx);
                 Ok(())
             })
@@ -184,7 +204,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
                 turn: turn.map(|turn| (Vec3::from(turn.axis), turn.degrees.to_radians())),
                 scale: optional::<[f32; 3]>(params, "scale")?.map(Vec3::from),
             };
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 if let Some(entities) = entities {
                     editor.select(entities, cx);
                 }
@@ -195,7 +215,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
         methods::ACTOR_VIEW => {
             let (yaw, pitch, distance, floor) = (optional(params, "yaw")?, optional(params, "pitch")?, optional(params, "distance")?, optional(params, "floor")?);
             let frame: Option<String> = optional(params, "frame")?;
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 match frame.as_deref() {
                     None => {}
                     Some("all") => editor.view.show_all(),
@@ -218,7 +238,7 @@ fn run(method: &str, params: &Value, cx: &mut App) -> Result<Step> {
                 methods::ACTOR_SAVE => ActorEditor::save,
                 _ => ActorEditor::revert,
             };
-            command(params, cx, |editor, cx| {
+            command(params, cx, move |editor, cx| {
                 run(editor, cx);
                 Ok(())
             })

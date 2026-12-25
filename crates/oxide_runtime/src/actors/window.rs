@@ -472,7 +472,9 @@ fn places(world: &World, session: &str, root: Entity, selection: &[u64]) -> Vec<
     let Some(studio) = world.resource::<ActorWindows>().open.get(session).and_then(|window| window.view.as_ref()?.studio.as_ref()) else { return Vec::new() };
     let mut out = Vec::new();
     for (&object, copy) in &studio.copies.by_object {
-        let hidden = object != root && !has_picture(world, copy.entity);
+        // An actor inside is seen through its objects.
+        let inner = world.get::<Actor>(object).is_some() && world.get::<Children>(copy.entity).is_some_and(|children| children.iter().any(|child| shows(world, child)));
+        let hidden = object != root && !inner && !has_picture(world, copy.entity);
         if !hidden && !selection.contains(&object.to_bits()) {
             continue;
         }
@@ -481,6 +483,11 @@ fn places(world: &World, session: &str, root: Entity, selection: &[u64]) -> Vec<
     }
     out.sort_by_key(|place| place.entity);
     out
+}
+
+/// It, or something below it, has a picture.
+fn shows(world: &World, copy: Entity) -> bool {
+    has_picture(world, copy) || world.get::<Children>(copy).is_some_and(|children| children.iter().any(|child| shows(world, child)))
 }
 
 fn has_picture(world: &World, copy: Entity) -> bool {
@@ -748,7 +755,10 @@ fn draw(world: &mut World, view: &mut View, outline: &SelectionOutline) {
     let distance = view.params.distance.filter(|distance| distance.is_finite()).unwrap_or(view.fit.1).clamp(0.02, 10_000.0);
     view.camera = studio::orbit(target, view.params.yaw, view.params.pitch, distance);
 
-    let floor = (Transform::from_scale(Vec3::splat((radius * 4.0).max(5.0))), if view.params.floor { Visibility::Inherited } else { Visibility::Hidden });
+    // Under what is there: the origin of a character is at its middle.
+    let ground = studio.bounds.map_or(0.0, |info| (info.min.z - origin.z).min(0.0));
+    let floor = Transform::from_xyz(0.0, 0.0, ground).with_scale(Vec3::splat((radius * 4.0).max(5.0)));
+    let floor = (floor, if view.params.floor { Visibility::Inherited } else { Visibility::Hidden });
     if let Ok(mut entity) = world.get_entity_mut(studio.floor) {
         if entity.get::<Transform>() != Some(&floor.0) || entity.get::<Visibility>() != Some(&floor.1) {
             entity.insert(floor);

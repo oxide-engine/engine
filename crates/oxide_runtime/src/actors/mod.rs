@@ -257,6 +257,10 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(SpawnScene, instance::spawn_waiting.run_if(instance::any_waiting));
     #[cfg(feature = "physics")]
     engine::plugin(app);
+    #[cfg(feature = "gameplay")]
+    app.insert_resource(oxide_gameplay::prelude::PlayerActorSpawner::new(|commands, actor, at| {
+        commands.spawn((Name::new(methods::label(actor).to_owned()), Actor::new(actor), at)).id()
+    }));
     #[cfg(feature = "render")]
     window::plugin(app);
 }

@@ -269,6 +269,67 @@ fn a_variant_follows_its_base() {
     assert_eq!(*world.get::<Door>(root).unwrap(), Door { speed: 7.0, tags: vec!["red".into()] });
 }
 
+/// The values one instance changes become the actor's, and the others follow.
+#[test]
+fn an_instance_gives_its_changes_to_its_actor() {
+    let mut app = app();
+    let world = app.world_mut();
+    let level = world.spawn(Name::new("Outside")).id();
+    let one = world.spawn_actor(DOOR, Transform::from_xyz(5.0, 0.0, 0.0)).unwrap();
+    let other = world.spawn_actor(DOOR, Transform::default()).unwrap();
+    let (frame, lamp) = (part(world, one, "10"), part(world, one, "20"));
+    world.get_mut::<Door>(one).unwrap().speed = 7.0;
+    world.get_mut::<Transform>(lamp).unwrap().translation.z = 4.0;
+    world.get_mut::<Target>(lamp).unwrap().entity = Some(level);
+    world.entity_mut(other).get_mut::<Door>().unwrap().tags = vec!["mine".into()];
+
+    // Only an object of it.
+    let done = methods::apply(world, lamp).unwrap();
+    assert_eq!(done.path, DOOR);
+    assert_eq!(done.left.len(), 1, "a value that names an object of the level stays: {:?}", done.left);
+    assert_eq!(world.get::<Transform>(part(world, other, "20")).unwrap().translation.z, 4.0);
+    assert_eq!(world.get::<Door>(other).unwrap().speed, 2.0);
+    assert_eq!(world.get::<Target>(lamp).unwrap().entity, Some(level));
+
+    // All of it.
+    let done = methods::apply(world, one).unwrap();
+    assert_eq!(*world.get::<Door>(other).unwrap(), Door { speed: 7.0, tags: vec!["mine".into()] });
+    assert_eq!(world.get::<Transform>(one).unwrap().translation.x, 5.0);
+    assert!(done.text.contains("id: 10") && done.text.contains("id: 20") && !done.text.contains("ActorPart"), "{}", done.text);
+    assert_eq!(changes(world, one).len(), 1);
+    world.get_mut::<Target>(lamp).unwrap().entity = Some(frame);
+    assert_eq!(changes(world, one), []);
+    assert!(methods::apply(world, one).is_err(), "nothing is left to give");
+}
+
+/// What is changed in an actor inside another one, or in what a variant takes from its
+/// base, stays out of their files.
+#[test]
+fn changes_go_to_the_actor_that_was_placed() {
+    let mut app = app();
+    let world = app.world_mut();
+    let house = world.spawn_actor(HOUSE, Transform::default()).unwrap();
+    world.get_mut::<Door>(part(world, house, "5")).unwrap().speed = 4.0;
+    world.get_mut::<Transform>(part(world, house, "5/20")).unwrap().translation.z = 6.0;
+    let done = methods::apply(world, house).unwrap();
+    assert_eq!(done.path, HOUSE);
+    assert!(done.text.contains("4.0") && !done.text.contains("9.0"), "the change takes the place of the old one: {}", done.text);
+    let again = world.spawn_actor(HOUSE, Transform::default()).unwrap();
+    assert_eq!(world.get::<Door>(part(world, again, "5")).unwrap().speed, 4.0);
+    assert_eq!(world.get::<Transform>(part(world, again, "5/20")).unwrap().translation.z, 6.0);
+    let door = world.spawn_actor(DOOR, Transform::default()).unwrap();
+    assert_eq!(world.get::<Door>(door).unwrap().speed, 2.0);
+
+    world.get_mut::<Door>(door).unwrap().speed = 7.0;
+    let fast = Entity::from_bits(methods::create(world, &[door], "doors/fast.oxactor").unwrap().entity);
+    world.get_mut::<Transform>(part(world, fast, "20")).unwrap().translation.z = 1.0;
+    let done = methods::apply(world, fast).unwrap();
+    assert_eq!(done.path, "doors/fast.oxactor");
+    assert_eq!(changes(world, fast), []);
+    let base = world.spawn_actor(DOOR, Transform::default()).unwrap();
+    assert_eq!(world.get::<Transform>(part(world, base, "20")).unwrap().translation.z, 2.0);
+}
+
 #[test]
 fn an_actor_cannot_contain_itself() {
     let mut app = app();
