@@ -357,7 +357,7 @@ component Overlook {
 
 - **Scalars and math:** `bool`, `int` (64 bit), `float` (32 bit, aligned with Bevy/`glam`), `string`, `vec2`, `vec3`, `vec4`, `quat`, `color`.
 - **Dedicated units:** `Duration` (`1.5s`, `200ms`, `tick`) and `Angle` (`90deg`, `0.5rad`). Distances and speeds stay `float` / `vec3`, 1:1 compatible with `glam`, with `@unit("m")` / `@range(...)` as metadata for the Inspector.
-- **ECS and asset references:** `entity`, `entity<A, B>` (refined), `asset<T>`, `actor` (an Actor to spawn: Details offers the ones of the project).
+- **ECS and asset references:** `entity`, `entity<A, B>` (refined), `asset<T>`, `actor` (an Actor to spawn: Details offers the ones of the project, those made in code included).
 - **No `null`:** `T?` represents an optional value (`none` when absent). You extract it with `if let x = expr`, `let x = expr else { return }`, `expr?` or `expr ?? default`.
 - **Value composites (zero GC):** `struct`, `enum` with data, lists `[T]` and maps `{K: V}` have **value semantics**: assigning them never creates shared mutable aliases. Internally, lists, maps and strings use *small-buffer optimization* + *Copy-on-Write* (`Arc`), so copying them costs $O(1)$ and they can never form cycles (`entity` values are numeric IDs with a generation, not pointers).
 - **Non-recursive tasks:** async `task`s cannot call themselves or form async call cycles (checked by the compiler on the call graph). As a result, the maximum async stack size of each `component` and `system` is a **constant known at compile time**: zero heap allocations during gameplay.

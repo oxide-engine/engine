@@ -20,6 +20,7 @@ also = [
     "Apply Changes: what you changed in one copy becomes the actor's, for all the others.",
     "Player Start chooses the actor the player is made from.",
     "Actors can be declared in Rust with `app.add_actor`, and placed like the others.",
+    "Tarsia: `spawn Orc { position: here, speed: 3.0 }` makes an actor, and a field of type `actor` is chosen in Details.",
     "The First Person and Third Person templates are small courses made of Actors.",
     "A level with a player and no camera of its own is played through the level's camera.",
 ]
@@ -30,6 +31,7 @@ fixed = [
     "A trigger notices the characters that walk into it.",
     "Stop also empties the lists that grew while playing, such as an inventory.",
     "Importing the same model twice writes the same file.",
+    "Changing the modules of a particle effect no longer closes the game.",
 ]
 
 [[release.highlight]]

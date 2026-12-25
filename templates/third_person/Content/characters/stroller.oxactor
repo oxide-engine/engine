@@ -4,6 +4,24 @@
     1: (
       components: {
         "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (2),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (
+          translation: (0.0, 0.0, 0.0),
+          rotation: (0.0, 0.0, 0.0, 1.0),
+          scale: (1.0, 1.0, 1.0),
+        ),
+        "oxide_runtime::actors::ActorObject": (
+          id: 1,
+        ),
+        "oxide_runtime::instances::AssetInstance": (
+          path: "characters/mannequin/Mannequin.glb",
+        ),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
         "bevy_ecs::name::Name": "Stroller",
         "bevy_transform::components::transform::Transform": (
           translation: (0.0, 0.0, 0.0),
@@ -35,24 +53,6 @@
           center: (1.0, 2.0, 0.0),
           radius: 2.5,
           time: 0.0,
-        ),
-      },
-    ),
-    2: (
-      components: {
-        "bevy_camera::visibility::Visibility": Inherited,
-        "bevy_ecs::hierarchy::ChildOf": (1),
-        "bevy_ecs::name::Name": "Model",
-        "bevy_transform::components::transform::Transform": (
-          translation: (0.0, 0.0, 0.0),
-          rotation: (0.0, 0.0, 0.0, 1.0),
-          scale: (1.0, 1.0, 1.0),
-        ),
-        "oxide_runtime::actors::ActorObject": (
-          id: 1,
-        ),
-        "oxide_runtime::instances::AssetInstance": (
-          path: "characters/mannequin/Mannequin.glb",
         ),
       },
     ),

@@ -261,7 +261,7 @@ fn handle_flow(
     scoped: Query<(Entity, Has<PlayerPawn>), With<MatchScoped>>,
     (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
-    mut pawn_transforms: Query<&mut Transform, With<PlayerPawn>>,
+    mut pawn_transforms: Pawns,
 ) {
     // The state "after" this frame's commands, for commands in a row.
     let mut current = *state.get();
@@ -341,6 +341,9 @@ fn end_match(
     commands.trigger(MatchEnded { result, reason });
 }
 
+/// The players, and whether the match made them (or they are in the level).
+type Pawns<'w, 's> = Query<'w, 's, (&'static mut Transform, Has<MatchScoped>), With<PlayerPawn>>;
+
 /// Creates the player from the actor of the start or with the spawner, or moves the [`PlayerPawn`]s back to the
 /// starting point.
 fn place_player(
@@ -348,12 +351,15 @@ fn place_player(
     spawner: Option<&PlayerSpawner>,
     actors: Option<&PlayerActorSpawner>,
     starts: &Query<(&PlayerStart, &GlobalTransform)>,
-    pawns: &mut Query<&mut Transform, With<PlayerPawn>>,
+    pawns: &mut Pawns,
 ) {
     let start = starts.iter().min_by_key(|(start, _)| start.order);
     let actor = start.map_or("", |(start, _)| &start.actor);
     let start = start.map(|(_, global)| global.compute_transform());
     if let (false, Some(actors)) = (actor.is_empty(), actors) {
+        if pawns.iter().any(|(_, scoped)| !scoped) {
+            warn!("the level has a player of its own and its Player Start makes another one: both move with the same keys. Delete the first, or clear the actor of the Player Start");
+        }
         // The size is the actor's.
         let entity = (actors.0)(commands, actor, start.unwrap_or_default().with_scale(Vec3::ONE));
         commands.entity(entity).insert((PlayerPawn, MatchScoped));
@@ -367,7 +373,7 @@ fn place_player(
         // In a level without a `PlayerStart` the player starts where it was put.
         None => {
             let Some(start) = start else { return };
-            for mut transform in pawns.iter_mut() {
+            for (mut transform, _) in pawns.iter_mut() {
                 transform.translation = start.translation;
                 transform.rotation = start.rotation;
             }
@@ -398,7 +404,7 @@ fn respawn_player(
     mut matches: ResMut<MatchState>,
     (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
-    mut pawns: Query<&mut Transform, With<PlayerPawn>>,
+    mut pawns: Pawns,
 ) {
     if *state.get() != GameState::Playing {
         return;
@@ -500,7 +506,7 @@ mod tests {
     /// The Player Start says which actor the player is; a character already in the level is another one.
     #[test]
     fn the_start_chooses_the_actor() {
-        let mut app = app(GameMode { lives: 0, respawn_delay_secs: 0.2, ..default() });
+        let mut app = app(GameMode { lives: 0, respawn_delay_secs: 0.5, ..default() });
         app.insert_resource(PlayerActorSpawner::new(|commands, actor, at| commands.spawn((Name::new(actor.to_owned()), at)).id()));
         app.insert_resource(PlayerSpawner::new(|_, _| panic!("the start comes first")));
         let mut starts = app.world_mut().query::<&mut PlayerStart>();
