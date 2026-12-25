@@ -400,6 +400,8 @@ fn walkable_ground(
         flags: engine.filter_flags,
         groups: engine.filter_groups,
         exclude_collider: Some(character),
+        // What hangs from the character (a hat, a sword) is part of it.
+        exclude_rigid_body: Some(character),
         ..default()
     };
     let mut manifolds: Vec<ContactManifold<(), ()>> = Vec::new();

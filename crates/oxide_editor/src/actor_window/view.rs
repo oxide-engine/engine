@@ -359,6 +359,8 @@ impl ActorEditor {
                     },
                 )
                 .absolute()
+                .top_0()
+                .left_0()
                 .size_full(),
             )
             .children(self.view_note())

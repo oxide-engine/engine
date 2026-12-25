@@ -26,7 +26,7 @@ use gpui::{
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::menu::PopupMenu;
-use oxide_axes::glam::{Vec2, Vec3};
+use oxide_axes::glam::Vec2;
 use oxide_project::AssetKind;
 use oxide_protocol::GizmoMode;
 use oxide_protocol::actors::{ActorSession, ActorTree, ActorViewParams, ActorViewReply, MoveObjects, OpenActor, OpenedActor, SavedActor, methods};
@@ -60,6 +60,9 @@ pub const ADD: &[&[EntityKind]] = &[
 /// Asks the game something about the objects. The replies are what becomes selected.
 type Call = Box<dyn FnOnce(&BrpClient) -> Result<Option<Vec<u64>>> + Send>;
 
+/// Commands given when the objects are known.
+type Ask = Box<dyn FnOnce(&mut ActorEditor, &mut Context<ActorEditor>) -> Result<()>>;
+
 enum Command {
     Call { what: SharedString, call: Call },
     Undo,
@@ -70,6 +73,7 @@ enum Command {
     Reopen,
     /// Answers when everything before is done, with what the objects are.
     Report,
+    Ask(Ask),
 }
 
 struct Queued {
@@ -109,6 +113,8 @@ pub struct ActorEditor {
     queue: VecDeque<Queued>,
     /// The objects are read before the next command that needs to know them.
     fresh: bool,
+    /// What went wrong since the last [`Command::Ask`], for who asked.
+    failed: Option<String>,
     /// The change of the objects read last, the last one seen, and when.
     revision: u64,
     seen: (u64, Instant),
@@ -171,6 +177,7 @@ impl ActorEditor {
             game: None,
             queue: VecDeque::new(),
             fresh: false,
+            failed: None,
             revision: 0,
             seen: (0, Instant::now()),
             moving: None,
@@ -295,6 +302,15 @@ impl ActorEditor {
             Some(_) if !self.fresh => return Step::Read(client, self.doc.path.clone()),
             Some(_) => {
                 let Queued { command, done } = self.queue.pop_front().expect("there is one");
+                if let Command::Ask(ask) = command {
+                    self.failed = None;
+                    match (ask(self, cx), done) {
+                        (Ok(()), done) => self.queue(Command::Report, done, cx),
+                        (Err(error), Some(done)) => _ = done.send(Err(error)),
+                        (Err(_), None) => {}
+                    }
+                    return Step::Wait(Duration::ZERO);
+                }
                 let result = self.run(command, cx);
                 let again = result.as_ref().ok().cloned().flatten();
                 if let Some(done) = done {
@@ -351,7 +367,11 @@ impl ActorEditor {
                 self.write(cx)?;
                 None
             }
-            Command::Revert | Command::Report | Command::Call { .. } => None,
+            Command::Report => match self.failed.take() {
+                Some(error) => anyhow::bail!(error),
+                None => None,
+            },
+            Command::Revert | Command::Ask(_) | Command::Call { .. } => None,
         };
         self.doc.sync_draft();
         cx.notify();
@@ -433,6 +453,7 @@ impl ActorEditor {
                     }
                     Err(error) => {
                         Toast::error(trf("{what} failed", &[("what", &what)])).text(format!("{error:#}")).show(cx);
+                        self.failed = Some(format!("{error:#}"));
                         Err(error)
                     }
                 };
@@ -515,9 +536,9 @@ impl ActorEditor {
         self.queue(Command::Call { what: what.into(), call: Box::new(call) }, None, cx);
     }
 
-    /// Answers on `done` when everything asked before has been done and read.
-    pub fn report(&mut self, done: Sender<Result<()>>, cx: &mut Context<Self>) {
-        self.queue(Command::Report, Some(done), cx);
+    /// Runs `ask` as soon as the objects are known, and answers on `done` when what it asked has been done and read.
+    pub fn ask(&mut self, ask: impl FnOnce(&mut Self, &mut Context<Self>) -> Result<()> + 'static, done: Sender<Result<()>>, cx: &mut Context<Self>) {
+        self.queue(Command::Ask(Box::new(ask)), Some(done), cx);
     }
 
     // ----- commands
@@ -585,11 +606,11 @@ impl ActorEditor {
         self.selection.iter().copied().filter(|entity| *entity != self.tree.root).collect()
     }
 
-    pub fn add(&mut self, kind: EntityKind, parent: Option<u64>, cx: &mut Context<Self>) {
+    pub fn add(&mut self, kind: EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, cx: &mut Context<Self>) {
         let parent = parent.unwrap_or_else(|| self.parent());
         self.call(trf("Add {kind}", &[("kind", &tr(kind.label()))]), cx, move |client| {
             // What a kind brings along (the sun of a sky) is not what was asked for.
-            Ok(Some(client.create_entities(kind, Some(parent))?.into_iter().take(1).collect()))
+            Ok(Some(client.create_entities(kind, Some(parent), position)?.into_iter().take(1).collect()))
         });
     }
 
@@ -996,7 +1017,7 @@ impl ActorEditor {
         let error = self.error.clone().filter(|_| self.view.known.1 > 0);
         let text: SharedString = match error {
             Some(error) => error.into(),
-            None if self.tree.objects.len() == 1 && self.tree.objects[0].actor.is_none() && self.view.reply.places.is_empty() && self.view.known.1 > 0 => {
+            None if self.view.known.1 > 0 && nothing_in(&self.tree) => {
                 tr("This actor is empty. Add objects from the bar, or drag them here from the Content Browser.")
             }
             None => return None,
@@ -1069,7 +1090,7 @@ fn add_menu(mut menu: PopupMenu, editor: &Entity<ActorEditor>, path: &str, windo
         for kind in *group {
             let (kind, editor) = (*kind, editor.clone());
             let icon = crate::workspace::command_icon(&format!("add.{}", kind.key())).unwrap_or("create");
-            menu = menu.item(context_menu::item(icon, tr(kind.label()), None).on_click(move |_, _, cx| editor.update(cx, |this, cx| this.add(kind, None, cx))));
+            menu = menu.item(context_menu::item(icon, tr(kind.label()), None).on_click(move |_, _, cx| editor.update(cx, |this, cx| this.add(kind, None, None, cx))));
         }
     }
     let actors: Vec<_> = Session::global(cx).read(cx).actors.iter().filter(|entry| entry.actor != path && entry.error.is_none()).cloned().collect();
@@ -1195,4 +1216,11 @@ impl Render for ActorEditor {
             .children(self.menu.as_ref().map(ContextMenu::render))
             .child(Self::resize_listeners(cx))
     }
+}
+
+/// An actor just made: one object, with only what every object has.
+fn nothing_in(tree: &ActorTree) -> bool {
+    const PLAIN: [&str; 6] = ["Name", "Transform", "Visibility", "ActorClass", "ActorObject", "ActorDocument"];
+    let [root] = tree.objects.as_slice() else { return false };
+    root.actor.is_none() && root.components.iter().all(|component| PLAIN.contains(&component.rsplit("::").next().unwrap_or_default()))
 }

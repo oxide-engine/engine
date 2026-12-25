@@ -51,6 +51,11 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     let parent = request.parent.map(|bits| entity(bits, world)).transpose()?;
     let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
     let created = create_all(world, request.kind, parent);
+    if let Some(position) = request.position
+        && let Some(mut transform) = world.get_mut::<Transform>(created[0])
+    {
+        transform.translation = position.into();
+    }
     // In the window of an actor, everything that came is an object of the actor.
     if let Some(parent) = parent.filter(|parent| is_asleep(world, *parent)) {
         for &entity in &created {
@@ -310,7 +315,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
         }
     }
     #[cfg(feature = "physics")]
-    add_body(&mut entity, kind);
+    add_body(&mut entity, kind, parent);
     let id = entity.id();
     if let Some(parent) = parent {
         world.entity_mut(id).insert(ChildOf(parent));
@@ -381,8 +386,9 @@ fn player_camera(world: &mut World, feet: Vec3, third: bool) -> Option<Entity> {
 /// The body of the shapes, as in Unreal: a shape placed in the level blocks
 /// (a static body with a collider as large as the shape), a physics actor is
 /// moved by the simulation. Both can be changed in Details (`RigidBody`) or removed.
+/// Below something with a body, a shape is one more piece of that body.
 #[cfg(feature = "physics")]
-fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
+fn add_body(entity: &mut EntityWorldMut, kind: EntityKind, parent: Option<Entity>) {
     use oxide_physics::RigidBody;
     let body = match kind {
         EntityKind::Cube | EntityKind::Sphere | EntityKind::Plane | EntityKind::Cylinder | EntityKind::Capsule => RigidBody::Static,
@@ -390,7 +396,13 @@ fn add_body(entity: &mut EntityWorldMut, kind: EntityKind) {
         _ => return,
     };
     let Some(shape) = entity.get::<Shape>().copied() else { return };
-    entity.insert((body, shape.collider()));
+    entity.insert(shape.collider());
+    let world = entity.world();
+    let above = std::iter::successors(parent, |above| world.get::<ChildOf>(*above).map(ChildOf::parent));
+    let piece = body == RigidBody::Static && above.into_iter().any(|above| world.get::<RigidBody>(above).is_some());
+    if !piece {
+        entity.insert(body);
+    }
 }
 
 /// The roots of a set of entities: those without ancestors in the set.
@@ -799,6 +811,10 @@ mod tests {
         let ball = create(world, EntityKind::PhysicsSphere, None);
         assert_eq!(world.get::<RigidBody>(ball), Some(&RigidBody::Dynamic));
         assert_eq!(world.get::<Collider>(ball), Some(&Collider::Sphere { radius: 0.5 }));
+        // Below something with a body, a shape is a piece of it.
+        let handle = create(world, EntityKind::Cube, Some(falling));
+        assert!(world.get::<RigidBody>(handle).is_none());
+        assert!(world.get::<Collider>(handle).is_some());
         // What is not a shape gets no body.
         let empty = create(world, EntityKind::Empty, None);
         assert!(world.get::<RigidBody>(empty).is_none());

@@ -92,7 +92,7 @@ pub mod prelude {
     };
     pub use crate::flow::{
         GameFlow, GameMode, GameState, GameplaySystems, InMatch, MatchEnded, MatchResult, MatchScoped, MatchStarted,
-        MatchState, PlayerPawn, PlayerSpawner, PlayerStart,
+        MatchState, PlayerActorSpawner, PlayerPawn, PlayerSpawner, PlayerStart,
     };
     pub use crate::input::{
         ActionDef, ActionKind, ActionState, Binding, BindingsFile, InjectedInput, InputAppExt, InputMap, InputSource,

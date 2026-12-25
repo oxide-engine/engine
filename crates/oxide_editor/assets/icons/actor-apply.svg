@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>actor-apply</title>
+  <path d="M8 34 L30 45 L30 61 L8 50 Z M56 34 L34 45 L34 61 L56 50 Z" fill="#ffffff"/>
+  <path d="M32 40 L52 29.500 L41 24 L32 33 L23 24 L12 29.500 Z" fill="#ffffff" fill-opacity="0.650"/>
+  <path d="M28 3 L36 3 L36 14 L44 14 L32 27 L20 14 L28 14 Z" fill="#ffffff"/>
+</svg>

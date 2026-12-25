@@ -212,11 +212,7 @@ fn set(target: &mut dyn PartialReflect, value: Box<dyn PartialReflect>) -> Resul
         (_, Ok(value)) => value.into_partial_reflect(),
         (_, Err(value)) => value,
     };
-    if let (ReflectMut::List(list), ReflectRef::List(new)) = (target.reflect_mut(), value.reflect_ref()) {
-        while list.len() > new.len() {
-            list.pop();
-        }
-    }
+    crate::play::shorten(target, &*value);
     target.try_apply(&*value).map_err(|err| err.to_string())
 }
 

@@ -134,6 +134,7 @@ fn recover(world: &mut World, data: &str) -> Result<EntityHashMap<Entity>, Strin
             Some(target) => {
                 let had: Vec<String> = entity.components.iter().map(|c| c.reflect_type_path().to_owned()).collect();
                 play::remove_added_components(world, target, &had, &registry);
+                play::shorten_lists(world, target, &entity.components, &registry);
             }
             None if play::below(entity.entity, &roots, &parents) => continue,
             // It was under an entity removed a moment ago: it is recreated.

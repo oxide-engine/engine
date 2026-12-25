@@ -7,8 +7,9 @@ use crate::project::ProjectState;
 use crate::session::Session;
 use crate::undo::Command;
 use anyhow::{Context as _, Result};
+use std::path::{Path, PathBuf};
 use gpui::{App, Context, SharedString};
-use oxide_protocol::actors::{ActorEntry, ActorList, CreateActor, CreatedActor, EXTENSION, Replaced, ResetActor, methods};
+use oxide_protocol::actors::{ActorEntry, ActorList, ActorTree, AppliedActor, CreateActor, CreatedActor, EXTENSION, Replaced, ResetActor, methods};
 use oxide_protocol::editing::EntityId;
 
 /// The icon (SVG name) of the actor called `actor`: a content path or a name of the code.
@@ -114,6 +115,46 @@ impl Session {
         self.set_selection(vec![made.entity], cx);
     }
 
+    /// What the instance (or an object of it) changes becomes its actor's, and the other
+    /// instances follow, in every level.
+    pub fn apply_actor(&mut self, entity: u64, cx: &mut Context<Self>) -> Result<()> {
+        anyhow::ensure!(!self.playing, tr("Stop Play first"));
+        let content = asset_actions::open(cx)?;
+        // What is not saved yet in the window of an actor would be lost.
+        let unsaved: Vec<String> = self.actors.iter().map(|entry| entry.actor.clone()).filter(|path| crate::panels::asset_document::is_dirty(path)).collect();
+        self.run_brp(
+            "Apply to Actor",
+            cx,
+            move |client| {
+                let tree = client.call_as::<ActorTree>(methods::TREE, EntityId { entity })?;
+                anyhow::ensure!(
+                    !unsaved.contains(&tree.actor),
+                    trf("{name} has changes in its window: save them first", &[("name", &label(&tree.actor))])
+                );
+                let done = client.call_as::<AppliedActor>(methods::APPLY, EntityId { entity })?;
+                std::fs::write(content.join(&done.path), &done.text)?;
+                Ok((done, content))
+            },
+            |this, (done, content), cx| {
+                let name = label(&done.path).to_owned();
+                let step = trf("Apply to {name}", &[("name", &name)]);
+                let Command::Batch { mut commands, .. } = replaced(step.clone(), done.replaced) else { return };
+                // Last, so that an undo gives the file its text back before the instance its changes.
+                commands.push(Command::ActorFile { label: step.clone(), content, path: done.path, before: done.before, after: done.text });
+                this.undo.record(Command::Batch { label: step, commands });
+                let text = match done.left.len() {
+                    0 => tr("Every copy has these values now."),
+                    _ => tr("The values that name an object of the level stay in this copy."),
+                };
+                crate::toasts::Toast::info(trf("{name} changed", &[("name", &name)])).text(text.to_string()).show(cx);
+                this.refresh_actors(cx);
+                this.refresh_entities(cx);
+                this.refresh_details(cx);
+            },
+        );
+        Ok(())
+    }
+
     /// The instance becomes ordinary objects of the level.
     pub fn unpack_actor(&mut self, entity: u64, cx: &mut Context<Self>) {
         self.run_brp(
@@ -161,6 +202,41 @@ pub fn selected_instances(cx: &App) -> Vec<(u64, String)> {
     let session = Session::global(cx).read(cx);
     let actor = |id: &u64| session.entities.iter().find(|row| row.id == *id).and_then(|row| Some((*id, row.actor.clone()?)));
     session.selection.iter().filter_map(actor).collect()
+}
+
+/// The source of an actor declared in the game's code: relative to the game folder as the
+/// Reference Viewer names it, and the line.
+pub fn source_of(entry: &ActorEntry, game: &Path) -> Option<(String, u32)> {
+    let source = entry.source.as_ref().filter(|_| !entry.engine)?;
+    // As the compiler was given it: from the folder of the workspace the game is in.
+    let file = game.ancestors().map(|dir| dir.join(&source.file)).find(|file| file.is_file())?;
+    let file = file.strip_prefix(game).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+    Some((file, source.line))
+}
+
+/// Where `actor` is declared, if it is in the game's code.
+pub fn declared(actor: &str, cx: &App) -> Option<(PathBuf, SharedString)> {
+    let game = crate::project::ProjectState::global(cx).read(cx).current.as_ref()?.game_dir.clone().ok()?;
+    let session = Session::global(cx).read(cx);
+    let (file, line) = source_of(session.actors.iter().find(|entry| entry.actor == actor)?, &game)?;
+    let place = trf("{file}, line {line}", &[("file", &file), ("line", &line)]);
+    Some((game.join(file), place.into()))
+}
+
+/// Opens an actor where it is made: its window, or its source in the program for the `.rs` files.
+pub fn edit(actor: &str, cx: &mut App) {
+    if oxide_protocol::actors::is_actor_file(actor) {
+        return asset_actions::open_asset(actor, cx);
+    }
+    match declared(actor, cx) {
+        Some((file, place)) => {
+            crate::toasts::Toast::info(place).show(cx);
+            cx.open_with_system(&file);
+        }
+        None => {
+            crate::toasts::Toast::info(tr("This actor comes with the engine: make a variant to change it")).show(cx);
+        }
+    }
 }
 
 /// What an actor is, for a tooltip.

@@ -800,6 +800,9 @@ pub mod methods {
     /// `{ "entity", "component"? }`: back to the values of the actor: a component, an
     /// object, or all the instance (its root). With undo.
     pub const ACTOR_RESET: &str = "actor.reset";
+    /// `{ "entity" }`: what an instance (or one of its objects) changes becomes its actor's: the
+    /// file is written and every other instance follows. With undo.
+    pub const ACTOR_APPLY: &str = "actor.apply";
     /// `{ "entity" }`: an instance becomes ordinary objects. With undo.
     pub const ACTOR_UNPACK: &str = "actor.unpack";
     /// `{ "path" }`: opens the window of an actor and reports its objects, the selection
@@ -1461,6 +1464,7 @@ pub mod methods {
         (ACTOR_CREATE, r#"{ "path": <.oxactor>, "entities"?: [id], "base"?: <actor> }"#),
         (ACTOR_TREE, r#"{ "entity" }"#),
         (ACTOR_RESET, r#"{ "entity", "component"?: <type> }"#),
+        (ACTOR_APPLY, r#"{ "entity" }"#),
         (ACTOR_UNPACK, r#"{ "entity" }"#),
         (ACTOR_OPEN, r#"{ "path": <.oxactor> }"#),
         (ACTOR_SELECT, r#"{ "path", "entities": [id] }"#),

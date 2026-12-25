@@ -635,12 +635,15 @@ impl EntityKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct CreateEntity {
     pub kind: EntityKind,
     /// Parent; without it, the entity is a root in front of the editor camera.
     #[serde(default)]
     pub parent: Option<u64>,
+    /// Where, in the axes of the parent; without it, at the parent or in front of the camera.
+    #[serde(default)]
+    pub position: Option<[f32; 3]>,
 }
 
 /// The shapes an object can take with Change Mesh.

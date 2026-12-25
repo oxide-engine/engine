@@ -38,6 +38,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("actor-light", include_bytes!("../assets/icons/actor-light.svg")),
     ("actor-turret", include_bytes!("../assets/icons/actor-turret.svg")),
     ("unpack", include_bytes!("../assets/icons/unpack.svg")),
+    ("actor-apply", include_bytes!("../assets/icons/actor-apply.svg")),
     ("camera", include_bytes!("../assets/icons/camera.svg")),
     // The shapes of the Add menu (icons-shapes.ps1).
     ("shape-cube", include_bytes!("../assets/icons/shape-cube.svg")),

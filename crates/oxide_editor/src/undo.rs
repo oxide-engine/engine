@@ -58,6 +58,8 @@ pub enum Command {
     /// A brush stroke or a terrain setting: the history is kept by the
     /// game, here there is only where to go.
     Terrain(TerrainEdit),
+    /// The text of an actor's file, written by a command of the level (Apply to the actor).
+    ActorFile { label: String, content: std::path::PathBuf, path: String, before: String, after: String },
 }
 
 impl Command {
@@ -69,7 +71,8 @@ impl Command {
             | Self::Spawned { label, .. }
             | Self::Despawned { label, .. }
             | Self::Reparent { label, .. }
-            | Self::Folder { label, .. } => label.clone(),
+            | Self::Folder { label, .. }
+            | Self::ActorFile { label, .. } => label.clone(),
             Self::AddComponent { component, .. } => format!("Add {}", short(component)),
             Self::RemoveComponent { component, .. } => format!("Remove {}", short(component)),
         }
@@ -91,7 +94,7 @@ impl Command {
             Self::Batch { commands, .. } => commands.iter().any(|command| command.concerns(so)),
             Self::Spawned { group, .. } | Self::Despawned { group, .. } => group.roots.iter().any(|root| so(root.entity) || root.parent.is_some_and(so)),
             Self::Reparent { entities, .. } => entities.iter().any(|entity| so(*entity)),
-            Self::Folder { .. } | Self::Terrain(_) => false,
+            Self::Folder { .. } | Self::Terrain(_) | Self::ActorFile { .. } => false,
             Self::AddComponent { entity, .. } | Self::RemoveComponent { entity, .. } => so(*entity),
         }
     }
@@ -124,7 +127,7 @@ impl Command {
         };
         match self {
             Self::Write(edit) => id(&mut edit.entity),
-            Self::Terrain(_) => {}
+            Self::Terrain(_) | Self::ActorFile { .. } => {}
             Self::Batch { commands, .. } => commands.iter_mut().for_each(|command| command.remap(map)),
             Self::Spawned { group, created, .. } => {
                 group.roots.iter_mut().for_each(root);
@@ -158,6 +161,13 @@ impl Command {
             Self::Batch { commands, .. } => commands.iter_mut().for_each(|command| command.follow_moves(moved)),
             Self::Spawned { group, .. } | Self::Despawned { group, .. } => group.data = follow_moves(&group.data, moved),
             Self::AddComponent { value, .. } | Self::RemoveComponent { value, .. } => rename_in(value, moved),
+            Self::ActorFile { path, before, after, .. } => {
+                if let Some((_, to)) = moved.iter().find(|(from, _)| from == path) {
+                    path.clone_from(to);
+                }
+                *before = follow_moves(before, moved);
+                *after = follow_moves(after, moved);
+            }
             Self::Reparent { .. } | Self::Folder { .. } | Self::Terrain(_) => {}
         }
     }

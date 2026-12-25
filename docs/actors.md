@@ -60,6 +60,12 @@ objects of the level (`ActorChange::entity`).
 are read against the old Actor, then the instance is brought to the new one and the changes put back. Objects are matched
 by id and keep their entity, so selection and undo go on working.
 
+An instance can give its changes to its Actor (`actors::methods::apply`, Apply Changes in the menu of the Outliner,
+`actor.apply` in the CLI): they are written in the text of the file, `changed` brings it to the other instances, and the
+editor saves the file. The instance keeps its place, size, name and visibility, and the values that name an object of the level. A
+change to an object of an Actor inside goes in the list of changes of the outer one: only its file is written. The undo
+step gives back both the file and the instance.
+
 ## In code
 
 ```rust
@@ -87,7 +93,8 @@ Actor is not in the level: the game keeps the objects being edited as entities t
 and physics never run on them, not even during Play, and draws a copy of what can be seen in a studio far from the level.
 Because the objects are entities, the window uses the same Details, the same undo and the same commands as the level.
 
-Saving writes the file and updates the instances. An Actor declared in code opens its source instead.
+Saving writes the file and updates the instances. For an Actor declared in the code of the game, Edit Asset (Ctrl+E) and Open
+Source open its source instead, and the Reference Viewer shows that file as what the level uses.
 
 ## Actors of the engine
 
@@ -113,6 +120,10 @@ with `OXIDE_BLESS=1`.
 A player brings no camera: it follows it from outside. Add › Third Person Player makes one next to it; a level with a player
 and no camera for it is played through the level's own camera, which goes back to its place at Stop
 (`oxide_gameplay::character`). The components of the mechanisms are in `docs/gameplay-framework.md`.
+
+The player does not have to be in the level: `PlayerStart.actor` names the Actor to make it from when a match starts and
+after every death. `oxide_gameplay` does not know the actors, so the runtime gives it the way to make one
+(`PlayerActorSpawner`).
 
 ## Names and files
 

@@ -114,8 +114,9 @@ The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A sy
 - **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` and `AddScore(n)`.
 - **Events** (observers): `MatchStarted { match_index }`, to reset the level, and `MatchEnded { result, reason }`.
 - **Player.** It spawns on the `PlayerStart` with the lowest `order`.
-  - With a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
-  - Without a spawner, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
+  - If the `PlayerStart` names an Actor (`actor`, chosen in Details), the framework spawns that one, with `PlayerPawn` and `MatchScoped`, and destroys it on death.
+  - Otherwise, with a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
+  - Without either, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
 - **`MatchScoped`.** Entities with this component are destroyed at every new match and when returning to the menu.
 
 ## Saves
@@ -305,9 +306,7 @@ only during Play, so the level does not change while it is edited. While they
 play they capture the mouse (with a Cameraman, only in third person); Shift+F1 frees it in the editor, Esc in a game
 running on its own (a click captures it again). `PlayerControls` turns the
 player's keys off and frees the mouse from code, for a dialog or a map
-([camera-rail.md](camera-rail.md)). Animation stays in the game:
-the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
-`grounded` and `jump` from `CharacterState`. The First Person, Third Person
+([camera-rail.md](camera-rail.md)). The First Person, Third Person
 and Landscape templates use them ([gameplay.md](gameplay.md)).
 
 A level with a player and none of these cameras is played through its own camera: the

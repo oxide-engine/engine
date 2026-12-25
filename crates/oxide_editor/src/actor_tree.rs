@@ -55,7 +55,10 @@ pub fn row(prefix: &str, tree: &ActorTree, index: usize, selected: &[u64], label
     let object = &tree.objects[index];
     let entity = object.entity;
     let has_children = tree.objects.get(index + 1).is_some_and(|next| next.depth > object.depth);
-    let (icon, color) = icon_of(object, has_children, cx);
+    let (icon, color) = match index {
+        0 if !tree.actor.is_empty() => (crate::actors::icon(&tree.actor, cx), icons::ACTOR_COLOR),
+        _ => icon_of(object, has_children, cx),
+    };
     let is_selected = selected.contains(&entity);
     let changed = (!object.changed.is_empty()).then(|| describe_changes(&object.changed));
     let (select, reset, menu) = (actions.select.clone(), actions.reset.clone(), actions.menu.clone());
@@ -129,6 +132,10 @@ pub fn section(tree: &ActorTree, selected: u64, cx: &App) -> AnyElement {
                 .child(name.clone())
                 .tooltip(ui::tooltip(crate::actors::describe(&tree.actor, cx))),
         )
+        .children(crate::actors::declared(&tree.actor, cx).map(|(_, place)| {
+            let actor = tree.actor.clone();
+            ui::tool_button("details-actor-source", tr("Open Source"), false, move |_, _, cx| crate::actors::edit(&actor, cx)).tooltip(ui::tooltip(place))
+        }))
         .child(match file {
             Some(path) => ui::tool_button("details-edit-actor", tr("Edit Actor"), false, move |_, _, cx| crate::asset_actions::open_asset(&path, cx)).into_any_element(),
             None => ui::tool_button("details-actor-variant", tr("Create Variant"), false, move |_, _, cx| {

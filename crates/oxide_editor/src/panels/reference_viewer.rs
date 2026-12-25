@@ -163,7 +163,7 @@ impl ReferenceViewerPanel {
     pub fn rebuild(&mut self, cx: &mut Context<Self>) {
         let prepared = {
             let state = ProjectState::global(cx).read(cx);
-            state.current.as_ref().map(|open| (IndexJob::new(open, state.start_level().map(str::to_owned)), open.db.clone()))
+            state.current.as_ref().map(|open| (IndexJob::new(open, state.start_level().map(str::to_owned), Session::global(cx).read(cx)), open.db.clone()))
         };
         let Some((job, db)) = prepared else { return };
         self.indexed_db = Some(db);
@@ -775,15 +775,21 @@ struct IndexJob {
     content: PathBuf,
     game: Option<PathBuf>,
     start_level: Option<String>,
+    actors: Vec<(String, String)>,
+    instances: Vec<(u64, String, String)>,
 }
 
 impl IndexJob {
-    fn new(open: &OpenProject, start_level: Option<String>) -> Self {
+    fn new(open: &OpenProject, start_level: Option<String>, session: &Session) -> Self {
+        let game = open.game_dir.clone().ok();
+        let declared = |entry| Some((entry, crate::actors::source_of(entry, game.as_deref()?)?.0));
         Self {
+            actors: session.actors.iter().filter_map(declared).map(|(entry, file)| (entry.actor.clone(), file)).collect(),
+            instances: session.entities.iter().filter_map(|row| Some((row.id, row.name.clone().unwrap_or_default(), row.actor.clone()?))).collect(),
             db: open.db.clone(),
             manifest: open.manifest.clone(),
             content: open.content_dir(),
-            game: open.game_dir.clone().ok(),
+            game,
             start_level,
         }
     }
@@ -821,7 +827,7 @@ impl IndexJob {
                     .collect()
             })
             .unwrap_or_default();
-        IndexInput { assets, code, start_level: self.start_level.clone(), entities }
+        IndexInput { assets, code, start_level: self.start_level.clone(), entities, actors: self.actors.clone(), instances: self.instances.clone() }
     }
 
     /// The Content asset that a file loaded by the game comes from.
@@ -837,7 +843,7 @@ impl IndexJob {
 /// The assets that name other assets in their text.
 fn names_assets(kind: AssetKind) -> bool {
     use AssetKind::*;
-    matches!(kind, Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | AnimGraph | AudioMixer | Terrain | Script)
+    matches!(kind, Scene | Actor | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | AnimGraph | AudioMixer | Terrain | Script)
 }
 
 fn rust_files(dir: &Path, visit: &mut dyn FnMut(&Path, &str)) {

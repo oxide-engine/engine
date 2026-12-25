@@ -257,6 +257,83 @@ mod tests {
         }
     }
 
+    /// The actors of the project templates can be read, and their levels name only actors that exist.
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_actors_of_the_templates_are_complete() {
+        /// The files below `folder` whose name ends with `end`.
+        fn files(folder: &std::path::Path, end: &str, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    files(&path, end, out);
+                } else if path.to_string_lossy().ends_with(end) {
+                    out.push(path);
+                }
+            }
+        }
+        // The components of the template's own code are not here.
+        fn without_own_components(text: &str) -> String {
+            let mut inside = false;
+            let keep = |line: &&str| {
+                let begins = line.starts_with("        \"{{name}}::");
+                let skip = begins || inside;
+                inside = (begins && !line.ends_with("),")) || (inside && *line != "        ),");
+                !skip
+            };
+            text.lines().filter(keep).collect::<Vec<_>>().join("\n")
+        }
+        let templates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates");
+        let mut seen = 0;
+        for template in std::fs::read_dir(templates).unwrap().flatten() {
+            let content = template.path().join("Content");
+            let mut app = app();
+            app.register_type::<oxide_render::vfx::ParticleEffect>();
+            let world = app.world_mut();
+            let (mut actors, mut levels) = (Vec::new(), Vec::new());
+            files(&content, ".oxactor", &mut actors);
+            files(&content, ".scn.ron", &mut levels);
+            for file in &actors {
+                let path = file.strip_prefix(&content).unwrap().to_string_lossy().replace('\\', "/");
+                let text = without_own_components(&std::fs::read_to_string(file).unwrap());
+                world.resource_mut::<crate::actors::ActorLibrary>().texts.insert(path, text);
+            }
+            let named = levels.iter().chain(&actors).flat_map(|file| {
+                let text = std::fs::read_to_string(file).unwrap();
+                text.lines().filter_map(|line| line.trim().strip_prefix("actor: \"")?.strip_suffix("\",").map(str::to_owned)).collect::<Vec<_>>()
+            });
+            let own = world.resource::<crate::actors::ActorLibrary>().texts.keys().cloned().collect::<Vec<_>>();
+            for actor in named.chain(own).collect::<std::collections::BTreeSet<_>>() {
+                let made = crate::actors::definition::get(world, &actor);
+                assert!(made.is_ok(), "{}: {:?}", template.path().display(), made.err());
+                seen += 1;
+            }
+        }
+        assert!(seen > 10, "{seen}");
+    }
+
+    /// What an effect copies from its `.oxfx` is not a change of the instance; the
+    /// values of an effect of its own are.
+    #[cfg(feature = "render")]
+    #[test]
+    fn the_file_of_an_effect_is_not_a_change() {
+        use crate::actors::{ActorAppExt, ActorInfo};
+        use oxide_render::vfx::ParticleEffect;
+        let mut app = app();
+        app.register_type::<ParticleEffect>();
+        app.add_actor(ActorInfo::new("Fire"), |actor| {
+            actor.insert(ParticleEffect { effect: "effects/fire.oxfx".into(), ..default() });
+        });
+        let world = app.world_mut();
+        let fire = world.spawn_actor("Fire", Transform::default()).unwrap();
+        world.get_mut::<ParticleEffect>(fire).unwrap().definition.modules.pop();
+        assert_eq!(crate::actors::changes(world, fire), []);
+        world.get_mut::<ParticleEffect>(fire).unwrap().playing = false;
+        assert_eq!(crate::actors::changes(world, fire).len(), 1);
+        world.get_mut::<ParticleEffect>(fire).unwrap().effect.clear();
+        assert_eq!(crate::actors::changes(world, fire).len(), 3);
+    }
+
     /// The state machine in the executable is good, and names only what is there too.
     #[test]
     fn the_mannequin_is_complete() {

@@ -20,6 +20,13 @@ pub mod methods {
     /// Parameters: [`super::ResetActor`]. The values of the instance go back
     /// to those of the actor. Replies with [`super::Replaced`].
     pub const RESET: &str = "oxide.actor.reset";
+    /// Parameters: [`crate::editing::EntityId`], an instance or one of its objects. What it
+    /// changes becomes the actor's, and every other instance follows. The
+    /// file is not written: that is for who asks. Replies with [`super::AppliedActor`].
+    pub const APPLY: &str = "oxide.actor.apply";
+    /// Parameters: [`super::ActorText`]. The instances follow the new text of a file at
+    /// once, without waiting for it to be read again.
+    pub const TEXT: &str = "oxide.actor.text";
     /// Parameters: [`crate::editing::EntityId`]. The instance becomes ordinary
     /// objects of the level. Replies with [`super::Replaced`].
     pub const UNPACK: &str = "oxide.actor.unpack";
@@ -102,6 +109,26 @@ pub struct CreatedActor {
 pub struct Replaced {
     pub before: SerializedEntities,
     pub after: SerializedEntities,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppliedActor {
+    /// Content path of the actor.
+    pub path: String,
+    pub before: String,
+    /// What to write in the file.
+    pub text: String,
+    pub replaced: Replaced,
+    /// The values that only make sense in the level (they name one of its objects): the
+    /// instance keeps them.
+    #[serde(default)]
+    pub left: Vec<ChangedValue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ActorText {
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

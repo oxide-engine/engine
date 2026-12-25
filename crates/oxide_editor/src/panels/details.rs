@@ -649,6 +649,7 @@ impl DetailsPanel {
                 self.number_field(key(""), &input, None, cx)
             }
             FieldKind::Text(text) if component == actor_class::CLASS && field.path.trim_start_matches('.') == "icon" => self.actor_icon(entity, field, text, cx),
+            FieldKind::Text(text) if component == actor_class::PLAYER_START && field.path.trim_start_matches('.') == "actor" => self.player_actor(entity, field, text, cx),
             FieldKind::Text(text) if let Some(kinds) = crate::asset_picker::kinds(component, &field.path, text, cx) => {
                 let (panel, component, field) = (cx.entity().downgrade(), component.to_owned(), field.clone());
                 let pick = move |path: String, _: &mut Window, cx: &mut gpui::App| {
@@ -1174,6 +1175,15 @@ fn row_button(id: SharedString, icon: &str, hint: SharedString) -> gpui::Statefu
 /// The section of the computed values, in `DetailsPanel::collapsed` when it is open.
 const ADVANCED: &str = "advanced";
 
+/// How objects are tied together: the tree and the commands show and change it.
+const TIES: &[&str] = &[
+    crate::brp::CHILD_OF,
+    "oxide_runtime::actors::Actor",
+    "oxide_runtime::actors::ActorObject",
+    "oxide_runtime::actors::ActorPart",
+    "oxide_runtime::actors::ActorState",
+];
+
 /// Components computed by Bevy: they are shown closed and read-only,
 /// like the advanced properties of Unreal.
 const DERIVED: &[&str] = &[
@@ -1558,7 +1568,7 @@ impl Render for DetailsPanel {
                 }
                 // What the engine computes goes at the bottom, closed, like the
                 // advanced properties of Unreal.
-                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().partition(|(name, _)| DERIVED.contains(&name.as_str()));
+                let (derived, values): (Vec<_>, Vec<_>) = values.into_iter().filter(|(name, _)| !TIES.contains(&name.as_str())).partition(|(name, _)| DERIVED.contains(&name.as_str()));
                 let mut shown = 0;
                 self.looker = values.iter().any(|(name, _)| LOOKERS.contains(&short(name)));
                 for (component, value) in values {

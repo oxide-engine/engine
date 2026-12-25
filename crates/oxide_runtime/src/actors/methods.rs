@@ -8,12 +8,12 @@ use bevy::prelude::*;
 use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld};
 use oxide_protocol::actors::{
-    ActorEntry, ActorList, ActorTree, ActorTreeObject, ChangedValue, CreateActor, CreatedActor, Replaced, ResetActor, is_actor_file, methods,
+    ActorEntry, ActorList, ActorText, ActorTree, ActorTreeObject, AppliedActor, ChangedValue, CreateActor, CreatedActor, Replaced, ResetActor, is_actor_file, methods,
 };
 use oxide_protocol::editing::EntityId;
 use oxide_remote::{AssetPart, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
     #[cfg(feature = "render")]
@@ -31,6 +31,8 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::CREATE, create_method)
         .with_method(methods::TREE, tree_method)
         .with_method(methods::RESET, reset_method)
+        .with_method(methods::APPLY, apply_method)
+        .with_method(methods::TEXT, text_method)
         .with_method(methods::UNPACK, unpack_method)
 }
 
@@ -244,6 +246,105 @@ fn reset_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     instance::bring(world, root, &definition, Some(&definition), &changes).map_err(internal_error)?;
     let after = editing::serialize(world, &[root]).map_err(internal_error)?;
     json(Replaced { before, after })
+}
+
+fn text_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let ActorText { path, text } = parse_params(params)?;
+    json(instance::changed(world, &path, Some(text)))
+}
+
+fn apply_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: EntityId = parse_params(params)?;
+    let object = entity(request.entity, world)?;
+    json(apply(world, object).map_err(invalid_params)?)
+}
+
+/// What the instance changes becomes its actor's. With an object of it, only what
+/// is changed there. Its place, its size and its name stay its own.
+pub fn apply(world: &mut World, object: Entity) -> Result<AppliedActor, String> {
+    let root = instance::owner(world, object);
+    let definition = instance::definition_of(world, root).ok_or("not an instance of an actor")?;
+    let path = definition.actor.clone();
+    if !is_actor_file(&path) {
+        return Err(format!("{path} is declared in code: make a variant of it to change it"));
+    }
+    let only = (object != root).then(|| world.get::<ActorPart>(object).map(|part| part.object.clone())).flatten();
+    let changes: Vec<ActorChange> = instance::compare(world, root, &definition)
+        .into_iter()
+        .filter(|change| only.as_ref().is_none_or(|only| *only == change.object))
+        .filter(|change| change.object != ROOT || !["Transform", "Visibility", "Name"].contains(&change.component.rsplit("::").next().unwrap_or_default()))
+        .collect();
+    if changes.is_empty() {
+        return Err("nothing is changed here".to_owned());
+    }
+    let before = definition::text(world, &path)?;
+    let mut raw = scene::deserialize(world, &before)?;
+    definition::number_objects(&mut raw)?;
+    // The objects of the file, by number: the root has none.
+    let place: BTreeMap<String, usize> = {
+        let key = |entity: &DynamicEntity| crate::play::parent_of(entity).and_then(|_| find::<ActorObject>(&entity.components)).map_or(ROOT.to_owned(), |object| object.id.to_string());
+        raw.entities.iter().enumerate().map(|(index, entity)| (key(entity), index)).collect()
+    };
+    let here: EntityHashMap<String> = instance::objects(world, root).into_iter().map(|(key, entity)| (entity, key)).collect();
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let mut left = Vec::new();
+    for change in changes {
+        // An object the change names: one of the file, or it stays with the instance.
+        let named = change.entity.map(|entity| here.get(&entity).and_then(|key| place.get(key)).map(|index| raw.entities[*index].entity));
+        if named == Some(None) {
+            left.push(ChangedValue { component: change.component, field: change.field });
+            continue;
+        }
+        let named = named.flatten();
+        let own = place.get(&change.object).copied();
+        let component = own.and_then(|index| Some((index, raw.entities[index].components.iter().position(|c| c.reflect_type_path() == change.component)?)));
+        if let Some((index, component)) = component {
+            let components = &mut raw.entities[index].components;
+            if change.removed && change.field.is_empty() {
+                components.remove(component);
+                // What the actor inside has of it goes too.
+                if find::<Actor>(components).is_none() {
+                    continue;
+                }
+            } else {
+                let target = &mut *components[component];
+                match named {
+                    Some(entity) => super::value::write_entity(target, &change.field, entity),
+                    None => definition::with_assets(world, |assets| super::value::write(target, &change.field, (!change.removed).then_some(change.value.as_str()), &registry, assets)),
+                }
+                .map_err(|err| format!("{}{}: {err}", change.component, change.field))?;
+                continue;
+            }
+        }
+        // It is of an actor inside this one, or of the one this is a variant of: a change of theirs.
+        let (index, inner) = match own {
+            Some(index) => (index, ROOT.to_owned()),
+            None => match change.object.split_once('/').and_then(|(holder, inner)| Some((*place.get(holder)?, inner.to_owned()))) {
+                Some(found) => found,
+                None => (place[ROOT], change.object.clone()),
+            },
+        };
+        let components = &mut raw.entities[index].components;
+        let mut actor = find::<Actor>(components).ok_or_else(|| format!("{path}: the object {} is not there any more", change.object))?;
+        actor.changes.retain(|other| (&other.object, &other.component) != (&inner, &change.component) || !other.field.starts_with(&change.field));
+        actor.changes.push(ActorChange { object: inner, entity: named, ..change });
+        put(components, actor);
+    }
+    drop(registry);
+    let text = file_text(world, raw)?;
+    let replaced = editing::serialize(world, &[root])?;
+    // Read before the instances are touched.
+    let mut library = world.resource_mut::<ActorLibrary>();
+    let old = library.texts.insert(path.clone(), text.clone());
+    let opened = definition::reads(world, &path);
+    let mut library = world.resource_mut::<ActorLibrary>();
+    library.texts.remove(&path);
+    library.texts.extend(old.map(|old| (path.clone(), old)));
+    opened?;
+    instance::changed(world, &path, Some(text.clone()));
+    let after = editing::serialize(world, &[root])?;
+    Ok(AppliedActor { path, before, text, replaced: Replaced { before: replaced, after }, left })
 }
 
 fn unpack_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
