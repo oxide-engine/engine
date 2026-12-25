@@ -11,7 +11,7 @@
 //! packed in one buffer: sources share, interleave and compress their accessors
 //! in too many ways to change them in place.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, bail};
 use oxide_axes::y_up;
@@ -329,7 +329,8 @@ impl<'a> Document<'a> {
         for animation in 0..array(&self.doc["animations"]).len() {
             let mut entry = self.doc["animations"][animation].take();
             // A sampler belongs to one path in practice; the first one decides.
-            let mut roles: HashMap<usize, Role> = HashMap::new();
+            // In order: the same model always gives the same file.
+            let mut roles: BTreeMap<usize, Role> = BTreeMap::new();
             for channel in array(&entry["channels"]) {
                 let role = match channel["target"]["path"].as_str() {
                     Some("translation") => Role::Point,
