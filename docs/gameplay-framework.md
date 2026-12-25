@@ -310,6 +310,28 @@ the Third Person template's `src/player.rs` sets the Mannequin's `speed`,
 `grounded` and `jump` from `CharacterState`. The First Person, Third Person
 and Landscape templates use them ([gameplay.md](gameplay.md)).
 
+A level with a player and none of these cameras is played through its own camera: the
+controllers borrow it for the time of the game, and Stop puts it back. A player that is an Actor therefore needs no camera
+placed for it.
+
+`CharacterAnimation` (in `oxide_animation`) drives the `Animator` of any character with how it really moves: the
+parameters `speed`, `rate`, `grounded` and `jump`, whoever steers it.
+
+## Mechanisms
+
+What moves and reacts in a level without any code (`oxide_gameplay::mechanisms`). The engine's Actors (`docs/actors.md`)
+are made of these components, and a game's own can be too.
+
+| Component | Where | What it does |
+|---|---|---|
+| `Door` | on the door | opens its leaves for the characters inside the sensors below it, or when the game sets `open`; `locked` stops everybody |
+| `DoorLeaf` | on each part that moves | how far it turns or slides; its origin is the hinge |
+| `Mover` | on a kinematic body | goes to `offset` and back, once, or round; may wait for someone to stand on it |
+| `JumpPad` | on a sensor, or above one | throws characters and bodies up to `height` |
+| `Pickup` | on a sensor, or above one | taken by the player who touches it: a `PickedUp` message and one more item in its `Inventory` |
+
+They run during Play, and the place an entity has when Play begins is its place at rest.
+
 ## The demo: `games/gameplay_demo`
 
 | what | where |

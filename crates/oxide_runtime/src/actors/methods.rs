@@ -56,7 +56,10 @@ pub fn list(world: &mut World) -> Vec<ActorEntry> {
     if let Some(assets) = world.get_resource::<crate::assets::ProjectAssets>() {
         names.extend(assets.list("").into_iter().filter(|path| is_actor_file(path)));
     }
-    names.into_iter().map(|name| entry(world, name)).collect()
+    let mut entries: Vec<ActorEntry> = names.into_iter().map(|name| entry(world, name)).collect();
+    // Those of the project first, then by category.
+    entries.sort_by(|a, b| (a.engine, &a.category, &a.label).cmp(&(b.engine, &b.category, &b.label)));
+    entries
 }
 
 fn entry(world: &mut World, actor: String) -> ActorEntry {
