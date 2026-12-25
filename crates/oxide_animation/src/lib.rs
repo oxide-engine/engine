@@ -30,6 +30,8 @@ pub mod curves;
 pub mod foot_ik;
 pub mod ik;
 pub mod library;
+#[cfg(feature = "physics")]
+pub mod locomotion;
 pub mod machine;
 pub mod preview;
 pub mod retarget;
@@ -48,13 +50,15 @@ pub use ik::{IkChain, LookAt, TwoBoneIk};
 #[cfg(feature = "physics")]
 pub use foot_ik::{FootIk, FootIkLeg};
 pub use library::AnimGraphLibrary;
+#[cfg(feature = "physics")]
+pub use locomotion::CharacterAnimation;
 pub use oxide_protocol::animation::{AnimGraphDef, ParamValue};
 pub use preview::{AnimPreview, AnimPreviewCamera, PREVIEW_LAYER};
 
 pub mod prelude {
     pub use crate::{AnimNotify, Animator, IkChain, LookAt, RootMotionMode, TwoBoneIk};
     #[cfg(feature = "physics")]
-    pub use crate::{FootIk, FootIkLeg};
+    pub use crate::{CharacterAnimation, FootIk, FootIkLeg};
 }
 
 /// Types to keep across hot-restarts (besides those of scenes).
@@ -124,6 +128,8 @@ impl Plugin for OxideAnimationPlugin {
             PostUpdate,
             foot_ik::solve_foot_ik.after(animator::apply_root_motion).before(ik::solve_ik).in_set(AnimationControlSystems::Post),
         );
+        #[cfg(feature = "physics")]
+        locomotion::plugin(app);
         if app.is_plugin_added::<bevy::render::RenderPlugin>() {
             preview::plugin(app);
             bone_view::plugin(app);

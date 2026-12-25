@@ -13,6 +13,9 @@
 //!   top-down views the keys walk the player only while the camera follows
 //!   it, and in Point and Click clicks walk it instead.
 //!
+//! A level with a player and none of these cameras is played through its own camera, which
+//! follows the player until the game ends (one of an actor needs no camera placed for it).
+//!
 //! Movement is relative to where the camera looks. The keys are input
 //! actions ([`actions`], context [`CONTEXT`]), so they can be rebound like any
 //! other, work with a gamepad and can be injected (`oxide.input.inject`); the
@@ -26,12 +29,14 @@
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use oxide_physics::{CharacterController, CharacterInput, CharacterState, Collider};
-use oxide_axes::{UP, angles_of, facing, look_angles, over_ground};
+use oxide_axes::{UP, angles_of, facing, front, look, look_angles, over_ground};
 use oxide_remote::editor::EditorState;
 
-use crate::cameraman::{CameraMode, Cameraman};
+use crate::camera_rail::CameraRail;
+use crate::cameraman::{CameraMode, Cameraman, ThirdPersonView};
 use crate::flow::{GameState, GameplaySystems};
 use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputAppExt, InputMap, InputSource};
+use crate::view::GameView;
 
 /// The input context of the controllers' actions.
 pub const CONTEXT: &str = "character";
@@ -187,6 +192,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(PreUpdate, (reset_controls.run_if(not(game_running)), activate_context).chain().in_set(PlayerControlSystems))
         .add_systems(OnEnter(GameState::MainMenu), reset_controls)
         .configure_sets(Update, CharacterControlSystems.in_set(GameplaySystems).run_if(game_running))
+        .add_systems(Update, lend_camera.before(CharacterControlSystems).in_set(GameplaySystems).run_if(game_running))
         .add_systems(
             Update,
             (
@@ -206,6 +212,45 @@ pub fn game_running(editor: Option<Res<EditorState>>) -> bool {
 
 fn reset_controls(mut controls: ResMut<PlayerControls>) {
     controls.set_if_neq(PlayerControls::default());
+}
+
+/// The frames a level can take to say which its camera is, before one is made.
+const FRAMES_WITHOUT_CAMERA: u32 = 10;
+
+/// A player without a camera of its own gets the level's, which has the look of the
+/// level (indirect light, field of view, effects); in a level without cameras, a new one.
+/// Stop gives the level back its camera as it was.
+#[allow(clippy::type_complexity)]
+fn lend_camera(
+    view: Option<Res<GameView>>,
+    third_person: Query<&GlobalTransform, With<ThirdPersonController>>,
+    first_person: Query<&GlobalTransform, With<FirstPersonController>>,
+    following: Query<(), Or<(With<Cameraman>, With<FirstPersonCamera>)>>,
+    rails: Query<(), With<CameraRail>>,
+    mut without: Local<u32>,
+    mut commands: Commands,
+) {
+    let player = third_person.iter().next().map(|player| (true, player)).or_else(|| first_person.iter().next().map(|player| (false, player)));
+    let (Some(view), Some((third, player)), true) = (view, player, following.is_empty()) else {
+        *without = 0;
+        return;
+    };
+    *without += 1;
+    let camera = match view.own_camera().filter(|camera| !rails.contains(*camera)) {
+        Some(camera) => camera,
+        None if *without > FRAMES_WITHOUT_CAMERA => commands.spawn((Name::new("Player Camera"), Camera3d::default(), Transform::default())).id(),
+        None => return,
+    };
+    let forward = front(player.rotation());
+    let mut camera = commands.entity(camera);
+    // Both controllers write a place in the world.
+    camera.remove::<ChildOf>();
+    if third {
+        let yaw_degrees = forward.y.atan2(forward.x).to_degrees();
+        camera.insert(Cameraman { third_person: ThirdPersonView { yaw_degrees, ..default() }, ..default() });
+    } else {
+        camera.insert((FirstPersonCamera::default(), Transform::from_translation(player.translation()).with_rotation(look(forward))));
+    }
 }
 
 /// The controllers' input context is on only while a level has one and the
@@ -362,6 +407,7 @@ mod tests {
     #[test]
     fn systems_have_no_access_conflicts() {
         initializes(first_person_look);
+        initializes(lend_camera);
         initializes(first_person_move);
         initializes(first_person_follow);
         initializes(third_person_move);
@@ -430,6 +476,32 @@ mod tests {
         app.insert_resource(EditorState::default());
         app.update();
         assert!(app.world().resource::<PlayerControls>().enabled);
+    }
+
+    /// The level's own camera follows a player that has none; without any, one is made.
+    #[test]
+    fn a_player_without_a_camera_gets_one() {
+        for (third, with_camera) in [(true, true), (false, true), (true, false)] {
+            let mut app = app();
+            app.add_plugins(crate::view::plugin);
+            let level = with_camera.then(|| app.world_mut().spawn((Camera3d::default(), Camera::default(), Transform::from_xyz(50.0, 0.0, 9.0))).id());
+            let place = Transform::from_xyz(1.0, 2.0, 0.9).with_rotation(facing(RIGHT));
+            let mut player = app.world_mut().spawn((CharacterInput::default(), CharacterState::default(), place, GlobalTransform::from(place)));
+            if third {
+                player.insert(ThirdPersonController::default());
+            } else {
+                player.insert(FirstPersonController::default());
+            }
+            for _ in 0..20 {
+                app.update();
+            }
+            let (camera, at) = app.world_mut().query_filtered::<(Entity, &Transform), With<Camera3d>>().single(app.world()).unwrap();
+            let what = format!("third person: {third}, camera in the level: {with_camera}");
+            assert!(level.is_none_or(|level| level == camera), "{what}");
+            assert_eq!(app.world().get::<Cameraman>(camera).is_some(), third, "{what}");
+            assert!(look_direction(at.rotation).dot(RIGHT) > 0.8, "{what}: behind the player, looking where it does");
+            assert!(at.translation.distance(place.translation) < 6.0, "{what}: {}", at.translation);
+        }
     }
 
     #[test]

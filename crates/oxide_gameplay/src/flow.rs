@@ -337,17 +337,15 @@ fn place_player(
     starts: &Query<(&PlayerStart, &GlobalTransform)>,
     pawns: &mut Query<&mut Transform, With<PlayerPawn>>,
 ) {
-    let start = starts
-        .iter()
-        .min_by_key(|(start, _)| start.order)
-        .map(|(_, global)| global.compute_transform())
-        .unwrap_or_default();
+    let start = starts.iter().min_by_key(|(start, _)| start.order).map(|(_, global)| global.compute_transform());
     match spawner {
         Some(spawner) => {
-            let entity = (spawner.0)(commands, start);
+            let entity = (spawner.0)(commands, start.unwrap_or_default());
             commands.entity(entity).insert((PlayerPawn, MatchScoped));
         }
+        // In a level without a `PlayerStart` the player starts where it was put.
         None => {
+            let Some(start) = start else { return };
             for mut transform in pawns.iter_mut() {
                 transform.translation = start.translation;
                 transform.rotation = start.rotation;
