@@ -16,6 +16,7 @@
 //!   camera the game is seen through, with the smooth way from one to another;
 //!   [`camera_tour`]: a rail the player goes into and out of with a key
 //!   (`docs/camera-rail.md`);
+//! - [`mechanisms`]: doors, moving platforms, jump pads and things to pick up;
 //! - BRP methods for the editor ([`register_methods`]).
 //!
 //! `oxide_runtime` adds it by itself with the `gameplay` feature (on by
@@ -30,6 +31,7 @@ pub mod cameraman;
 pub mod character;
 pub mod flow;
 pub mod input;
+pub mod mechanisms;
 pub mod nav;
 mod rail_gizmos;
 pub mod save;
@@ -47,6 +49,7 @@ pub struct OxideGameplayPlugin;
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
+        app.add_plugins(mechanisms::plugin);
     }
 }
 
@@ -59,6 +62,7 @@ pub fn persistent_type_paths() -> Vec<&'static str> {
         ai::BehaviorTreeRunner::type_path(),
         ai::StateMachine::type_path(),
         nav::NavAgent::type_path(),
+        mechanisms::Inventory::type_path(),
     ]
 }
 
@@ -94,6 +98,7 @@ pub mod prelude {
         ActionDef, ActionKind, ActionState, Binding, BindingsFile, InjectedInput, InputAppExt, InputMap, InputSource,
         Rebinding,
     };
+    pub use crate::mechanisms::{Door, DoorLeaf, Inventory, InventoryItem, JumpPad, MechanismSystems, Mover, MoverRun, MoverStart, PickedUp, Pickup};
     pub use crate::nav::{
         CurrentNavMesh, NavAgent, NavMeshIgnore, NavMeshSettings, NavMeshStatus, NavPath, NavPathStatus, NavSystems,
         RebuildNavMesh,
