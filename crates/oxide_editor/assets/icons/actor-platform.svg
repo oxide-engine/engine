@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>actor-platform</title>
+  <path d="M6 40 L32 30 L58 40 L58 46 L32 56 L6 46 Z" fill="#ffffff"/>
+  <path d="M32 6 L32 23" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M32 2 L43 14 L21 14 Z" fill="#ffffff"/>
+</svg>

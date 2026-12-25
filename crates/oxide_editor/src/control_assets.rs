@@ -9,7 +9,7 @@ use crate::i18n::tr;
 use crate::project::{self, OpenProject, ProjectState};
 use crate::project_browser;
 use crate::session::Session;
-use crate::undo::{Command, Group};
+use crate::undo::Command;
 use crate::win32;
 use crate::workspace::Workspace;
 use anyhow::{Context as _, Result, bail};
@@ -783,7 +783,7 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
         None => None,
     };
     let client = client(cx)?;
-    let request = SpawnAsset { path: path.clone(), viewport, position, name: None };
+    let request = SpawnAsset { path: path.clone(), viewport, position, name: None, parent: None };
     Ok(Step::Offload {
         work: Box::new(move || {
             let entity = client.spawn_asset(&request)?;
@@ -796,7 +796,7 @@ fn content_spawn(params: &Value, cx: &mut App) -> Result<Step> {
             Session::global(cx).update(cx, |session, cx| {
                 session.undo.record(Command::Spawned {
                     label: format!("Place {}", project::file_name(&path)),
-                    group: Group { data: group.data, roots: group.roots },
+                    group,
                     created: vec![entity],
                 });
                 session.refresh_entities(cx);

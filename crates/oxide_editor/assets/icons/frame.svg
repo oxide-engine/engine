@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>frame</title>
+  <path d="M6 22 V11 A5 5 0 0 1 11 6 H22 V13 H13 V22 Z" transform="rotate(0 32 32)" fill="#ffffff"/><path d="M6 22 V11 A5 5 0 0 1 11 6 H22 V13 H13 V22 Z" transform="rotate(90 32 32)" fill="#ffffff"/><path d="M6 22 V11 A5 5 0 0 1 11 6 H22 V13 H13 V22 Z" transform="rotate(180 32 32)" fill="#ffffff"/><path d="M6 22 V11 A5 5 0 0 1 11 6 H22 V13 H13 V22 Z" transform="rotate(270 32 32)" fill="#ffffff"/><circle cx="32" cy="32" r="9" fill="#ffffff"/>
+</svg>

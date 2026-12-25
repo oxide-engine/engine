@@ -1515,6 +1515,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Script => 0x56d4dd,
         // The Sky family's blue (`oxide_protocol::icon_colors`).
         AssetKind::WeatherPreset | AssetKind::Climate => oxide_protocol::icon_colors::SKY,
+        AssetKind::Actor => crate::icons::ACTOR_COLOR,
     }
 }
 
@@ -1544,6 +1545,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Script => "script",
         AssetKind::WeatherPreset => "weather-preset",
         AssetKind::Climate => "climate",
+        AssetKind::Actor => "actor",
     }
 }
 

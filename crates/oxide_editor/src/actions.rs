@@ -48,6 +48,8 @@ actions!(
         SelectAll,
         SelectNone,
         Rename,
+        CreateActor,
+        UnpackActor,
         BrowseToAsset,
         EditAsset,
         CommandPalette,
@@ -166,6 +168,8 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("edit.rename", "Rename", "Edit", Some("f2"), Rename),
     command!("edit.browse", "Show in Content Browser", "Edit", Some("ctrl-b"), BrowseToAsset),
     command!("edit.edit_asset", "Edit Asset", "Edit", Some("ctrl-e"), EditAsset),
+    command!("edit.create_actor", "Create Actor…", "Edit", None, CreateActor),
+    command!("edit.unpack_actor", "Unpack Actor", "Edit", None, UnpackActor),
     command!("edit.references", "Show References", "Edit", Some("alt-shift-r"), ShowReferences),
     command!("edit.select_all", "Select All", "Edit", Some("ctrl-a"), SelectAll),
     command!("edit.select_none", "Select None", "Edit", None, SelectNone),
@@ -502,6 +506,12 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(move |_: &SelectNone, cx| session(cx).update(cx, |session, cx| session.set_selection(Vec::new(), cx)));
     cx.on_action(|_: &Rename, cx| crate::panels::OutlinerPanel::start_rename_selected(cx));
+    cx.on_action(|_: &CreateActor, cx| crate::actors::ask_create(cx));
+    cx.on_action(|_: &UnpackActor, cx| {
+        for (entity, _) in crate::actors::selected_instances(cx) {
+            Session::global(cx).update(cx, |session, cx| session.unpack_actor(entity, cx));
+        }
+    });
     cx.on_action(|_: &BrowseToAsset, cx| match crate::asset_actions::assets_of_selected(cx).first() {
         Some(path) => crate::asset_actions::show_in_content_browser(path, cx),
         None => {

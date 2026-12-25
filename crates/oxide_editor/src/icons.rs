@@ -20,8 +20,24 @@ pub const SPLAT_COLOR: u32 = colors::SPLAT;
 /// The color of Tarsia scripts (Content Browser, Outliner, Reference Viewer).
 pub const SCRIPT_COLOR: u32 = colors::SCRIPT;
 
+/// Actors: their files, their instances in the Outliner, their window.
+pub const ACTOR_COLOR: u32 = colors::ACTOR;
+/// The same blue for text: lighter, to be read on the panels.
+pub const ACTOR_NAME_COLOR: u32 = 0x8fb0ff;
+
 /// The embedded SVGs, by name.
 const ICONS: &[(&str, &[u8])] = &[
+    // Actors (docs/actors.md), drawn by hand: one for each kind that says it.
+    ("actor", include_bytes!("../assets/icons/actor.svg")),
+    ("actor-character", include_bytes!("../assets/icons/actor-character.svg")),
+    ("actor-door", include_bytes!("../assets/icons/actor-door.svg")),
+    ("actor-platform", include_bytes!("../assets/icons/actor-platform.svg")),
+    ("actor-jump-pad", include_bytes!("../assets/icons/actor-jump-pad.svg")),
+    ("actor-pickup", include_bytes!("../assets/icons/actor-pickup.svg")),
+    ("actor-trigger", include_bytes!("../assets/icons/actor-trigger.svg")),
+    ("actor-light", include_bytes!("../assets/icons/actor-light.svg")),
+    ("actor-turret", include_bytes!("../assets/icons/actor-turret.svg")),
+    ("unpack", include_bytes!("../assets/icons/unpack.svg")),
     ("camera", include_bytes!("../assets/icons/camera.svg")),
     // The shapes of the Add menu (icons-shapes.ps1).
     ("shape-cube", include_bytes!("../assets/icons/shape-cube.svg")),
@@ -142,6 +158,13 @@ const ICONS: &[(&str, &[u8])] = &[
     // Drawn by hand (no VectorCraft source): Reset to Default, the scale lock,
     // the colour picker's eyedropper, material parameters.
     ("reset-default", include_bytes!("../assets/icons/reset-default.svg")),
+    ("undo", include_bytes!("../assets/icons/undo.svg")),
+    ("redo", include_bytes!("../assets/icons/redo.svg")),
+    ("frame", include_bytes!("../assets/icons/frame.svg")),
+    ("copy", include_bytes!("../assets/icons/copy.svg")),
+    ("paste", include_bytes!("../assets/icons/paste.svg")),
+    ("axes-actor", include_bytes!("../assets/icons/axes-actor.svg")),
+    ("axes-local", include_bytes!("../assets/icons/axes-local.svg")),
     ("scale-lock", include_bytes!("../assets/icons/scale-lock.svg")),
     ("scale-unlock", include_bytes!("../assets/icons/scale-unlock.svg")),
     ("eyedropper", include_bytes!("../assets/icons/eyedropper.svg")),
@@ -332,6 +355,8 @@ pub fn is_colored(name: &str) -> bool {
 /// The type of an Outliner entity, deduced from its components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum EntityIcon {
+    /// An instance of an actor (`Actor`): the actor says which icon (`actor_icon`).
+    Actor,
     /// A camera on a rail (`CameraRail`).
     CameraRail,
     Camera,
@@ -391,7 +416,8 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 35] = [
+    pub const DETECTED: [EntityIcon; 36] = [
+        Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
         Self::Camera,
@@ -434,6 +460,7 @@ impl EntityIcon {
     /// Bevy versions and OxideEngine crates).
     pub fn component_names(self) -> &'static [&'static str] {
         match self {
+            Self::Actor => &["Actor"],
             Self::CameraRail => &["CameraRail"],
             Self::Camera => &["Camera3d", "Camera2d"],
             Self::DirectionalLight => &["DirectionalLight"],
@@ -474,6 +501,7 @@ impl EntityIcon {
 
     pub fn svg_name(self) -> &'static str {
         match self {
+            Self::Actor => "actor",
             Self::CameraRail => "camera-rail",
             Self::Camera => "camera",
             Self::DirectionalLight => "light-directional",
@@ -519,6 +547,7 @@ impl EntityIcon {
     /// environment, violet sound and effects, cyan UI, coral stage devices.
     pub fn color(self) -> u32 {
         match self {
+            Self::Actor => colors::ACTOR,
             Self::Camera | Self::CameraRail => colors::CAMERA,
             Self::DirectionalLight | Self::PointLight | Self::SpotLight => colors::LIGHT,
             Self::RenderSettings => colors::RENDER_SETTINGS,
@@ -546,6 +575,7 @@ impl EntityIcon {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Actor => oxide_protocol::actors::LABEL,
             Self::CameraRail => "Camera Rail",
             Self::Camera => "Camera",
             Self::DirectionalLight => "Directional Light",
@@ -595,6 +625,41 @@ impl EntityIcon {
     }
 }
 
+/// The icon of an actor by the name it gives (`door`, `character`…). Without one of its
+/// own it is that of any actor.
+pub fn actor_icon(name: &str) -> &'static str {
+    let own = |icon: &&(&'static str, &[u8])| icon.0.strip_prefix("actor-") == Some(name);
+    if let Some((icon, _)) = ICONS.iter().find(own) {
+        return icon;
+    }
+    match name {
+        "camera" => "camera",
+        "effect" => "particles",
+        "sound" => "audio",
+        "player" => "player-start",
+        "player-third-person" => "player-third-person",
+        "player-first-person" => "player-first-person",
+        _ => "actor",
+    }
+}
+
+/// The names an actor can choose its icon from.
+pub const ACTOR_ICONS: &[&str] = &[
+    "character",
+    "player-third-person",
+    "player-first-person",
+    "door",
+    "platform",
+    "jump-pad",
+    "pickup",
+    "trigger",
+    "turret",
+    "light",
+    "camera",
+    "effect",
+    "sound",
+];
+
 /// The full path of every recognized type, looked up in the schema by
 /// short name. Only the registered components: an unknown type would make
 /// the whole BRP query fail.
@@ -617,6 +682,10 @@ pub fn detection_types(type_paths: impl Iterator<Item = String>) -> Vec<(EntityI
 /// The other recognized types besides the icon one, for the badges.
 pub fn extras(found: &[EntityIcon], primary: EntityIcon) -> Vec<EntityIcon> {
     let mut out: Vec<EntityIcon> = Vec::new();
+    // What an actor is made of is its own business.
+    if primary == EntityIcon::Actor {
+        return out;
+    }
     for kind in EntityIcon::DETECTED {
         // A decal also has internal mesh components, and a shape makes its
         // own mesh, and a Camera Rail is a camera: they do not count.

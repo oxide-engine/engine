@@ -31,6 +31,24 @@ pub fn open(what: Option<NewAsset>, cx: &mut App) {
     open_for(what, None, cx);
 }
 
+/// Opens the window to make an actor of these objects of the level.
+pub fn open_for_objects(objects: Vec<u64>, name: Option<String>, cx: &mut App) {
+    let then: Then = std::rc::Rc::new(|_, _, _| {});
+    open_for(Some(NewAsset::Actor), Some((vec![NewAsset::Actor], then)), cx);
+    if let Some((handle, view)) = cx.try_global::<OpenCreate>().map(|open| (open.0, open.1.clone())) {
+        let _ = handle.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| {
+                view.objects = objects;
+                if let Some(name) = name.filter(|name| asset_actions::check_name(name).is_ok()) {
+                    view.name.update(cx, |input, cx| input.set_value(name, window, cx));
+                }
+                view.name.update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+            })
+        });
+    }
+}
+
 /// Opens the window for a field that wants a new asset: only the types in
 /// `only` can be chosen, the folder is the one where assets of that type
 /// already are, and `then` gets the new asset's path.
@@ -56,6 +74,7 @@ fn open_for(what: Option<NewAsset>, pick: Option<(Vec<NewAsset>, Then)>, cx: &mu
                 view.update(cx, |view, cx| {
                     view.folder = folder.clone();
                     view.pick = pick.clone();
+                    view.objects.clear();
                     view.choose(what.unwrap_or(view.what), window, cx);
                 });
             })
@@ -97,6 +116,8 @@ struct CreateView {
     error: Option<SharedString>,
     /// Opened by a field: the types it takes and what it does with the new asset.
     pick: Option<(Vec<NewAsset>, Then)>,
+    /// The objects of the level the new actor is made of.
+    objects: Vec<u64>,
     scroll: ScrollHandle,
     _subscriptions: [Subscription; 2],
 }
@@ -142,6 +163,7 @@ impl CreateView {
             parent,
             error: None,
             pick: None,
+            objects: Vec::new(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         };
@@ -180,6 +202,21 @@ impl CreateView {
     fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         let parent = self.parent.clone().filter(|_| needs_parent(self.what).is_some());
+        if self.what == NewAsset::Actor && !self.objects.is_empty() {
+            match asset_actions::check_new(self.what, &self.folder, &name, None, cx) {
+                Ok(()) => {
+                    let path = asset_actions::join(&self.folder, &format!("{name}.{}", self.what.extension()));
+                    let objects = std::mem::take(&mut self.objects);
+                    crate::session::Session::global(cx).update(cx, |session, cx| session.create_actor(objects, path, cx));
+                    window.remove_window();
+                }
+                Err(err) => {
+                    self.error = Some(format!("{err:#}").into());
+                    cx.notify();
+                }
+            }
+            return;
+        }
         match asset_actions::create(self.what, &self.folder, &name, parent.as_deref(), cx) {
             Ok(path) => {
                 if let Some((_, then)) = self.pick.take() {
