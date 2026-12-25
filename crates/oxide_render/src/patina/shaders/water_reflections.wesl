@@ -26,7 +26,7 @@ import package::patina::shaders::sdf_scene::{
     cull_slice, cull_cell, cull_objects,
 };
 @if(HARDWARE_RT)
-import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
+import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
 // As `reflections.wesl`'s, with the previous frame's camera.
 struct WaterReflectionParams {
@@ -139,8 +139,8 @@ fn water_trace(@builtin(global_invocation_id) id: vec3<u32>) {
         if hardware {
             let hit = hw_trace(origin, dir, 0.0, params.values.z);
             if hit.hit {
-                let shaded = hw_shade(hit);
-                radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+                let s = hw_sample(hit);
+                radiance = select(vec3(0.0), s.lighting + s.albedo * environment_irradiance(hit.normal), s.weight > 0.0);
                 hit_something = true;
             }
         }
