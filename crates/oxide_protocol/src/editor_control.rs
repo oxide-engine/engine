@@ -1384,7 +1384,7 @@ pub mod methods {
         (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
         (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
         (PLAY_RELEASE, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),

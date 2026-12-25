@@ -361,6 +361,8 @@ pub enum EntityIcon {
     /// A camera on a rail (`CameraRail`).
     CameraRail,
     Camera,
+    /// Where the player starts (`PlayerStart`).
+    PlayerStart,
     DirectionalLight,
     PointLight,
     SpotLight,
@@ -417,11 +419,12 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 36] = [
+    pub const DETECTED: [EntityIcon; 37] = [
         Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
         Self::Camera,
+        Self::PlayerStart,
         Self::DirectionalLight,
         Self::PointLight,
         Self::SpotLight,
@@ -464,6 +467,7 @@ impl EntityIcon {
             Self::Actor => &["Actor"],
             Self::CameraRail => &["CameraRail"],
             Self::Camera => &["Camera3d", "Camera2d"],
+            Self::PlayerStart => &["PlayerStart"],
             Self::DirectionalLight => &["DirectionalLight"],
             Self::PointLight => &["PointLight"],
             Self::SpotLight => &["SpotLight"],
@@ -505,6 +509,7 @@ impl EntityIcon {
             Self::Actor => "actor",
             Self::CameraRail => "camera-rail",
             Self::Camera => "camera",
+            Self::PlayerStart => "player-start",
             Self::DirectionalLight => "light-directional",
             Self::PointLight => "light-point",
             Self::SpotLight => "light-spot",
@@ -550,6 +555,7 @@ impl EntityIcon {
         match self {
             Self::Actor => colors::ACTOR,
             Self::Camera | Self::CameraRail => colors::CAMERA,
+            Self::PlayerStart => colors::PLAYER_START,
             Self::DirectionalLight | Self::PointLight | Self::SpotLight => colors::LIGHT,
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::Sky => colors::SKY,
@@ -579,6 +585,7 @@ impl EntityIcon {
             Self::Actor => oxide_protocol::actors::LABEL,
             Self::CameraRail => "Camera Rail",
             Self::Camera => "Camera",
+            Self::PlayerStart => "Player Start",
             Self::DirectionalLight => "Directional Light",
             Self::PointLight => "Point Light",
             Self::SpotLight => "Spot Light",

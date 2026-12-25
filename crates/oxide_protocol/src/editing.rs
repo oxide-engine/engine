@@ -444,6 +444,8 @@ pub enum EntityKind {
     ThirdPersonPlayer,
     /// A player seen through its eyes (`FirstPersonController`), and its camera.
     FirstPersonPlayer,
+    /// Where the player starts (`PlayerStart`), and the actor it is made from.
+    PlayerStart,
     /// Global rendering settings (post-processing, sky, fog).
     RenderSettings,
     /// Volumetric fog box.
@@ -498,7 +500,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 39] = [
+    pub const ALL: [EntityKind; 40] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -514,6 +516,7 @@ impl EntityKind {
         Self::CameraRail,
         Self::ThirdPersonPlayer,
         Self::FirstPersonPlayer,
+        Self::PlayerStart,
         Self::RenderSettings,
         Self::FogVolume,
         Self::ReflectionProbe,
@@ -558,6 +561,7 @@ impl EntityKind {
             Self::CameraRail => "Camera Rail",
             Self::ThirdPersonPlayer => "Third Person Player",
             Self::FirstPersonPlayer => "First Person Player",
+            Self::PlayerStart => "Player Start",
             Self::RenderSettings => "Render Settings",
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
@@ -603,6 +607,7 @@ impl EntityKind {
             Self::CameraRail => "camera_rail",
             Self::ThirdPersonPlayer => "third_person_player",
             Self::FirstPersonPlayer => "first_person_player",
+            Self::PlayerStart => "player_start",
             Self::RenderSettings => "render_settings",
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",

@@ -113,7 +113,7 @@ The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A sy
   - the game state, copied here so that it is saved and passes through hot-restart.
 - **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` and `AddScore(n)`.
 - **Events** (observers): `MatchStarted { match_index }`, to reset the level, and `MatchEnded { result, reason }`.
-- **Player.** It spawns on the `PlayerStart` with the lowest `order`.
+- **Player.** It spawns on the `PlayerStart` with the lowest `order`. "Add Player Start" (`entity.create kind=player_start`), in a level without a player, chooses the Third Person Player and makes its camera.
   - If the `PlayerStart` names an Actor (`actor`, chosen in Details), the framework spawns that one, with `PlayerPawn` and `MatchScoped`, and destroys it on death.
   - Otherwise, with a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
   - Without either, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
