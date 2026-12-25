@@ -14,6 +14,9 @@
 //! ```
 
 mod actions;
+mod actor_tree;
+mod actor_window;
+mod actors;
 mod bar_menu;
 mod asset_actions;
 mod content_ops;
@@ -27,6 +30,7 @@ mod changelog;
 mod cli;
 mod component_info;
 mod control;
+mod control_actor;
 mod control_assets;
 mod control_blender;
 mod control_track;

@@ -334,6 +334,17 @@ impl DetailsPanel {
                 let input = self.input(&key, binding(Slot::ScriptText(row.name.clone()), row.value.clone()), window, cx);
                 crate::material::fields::text_box(&input).into_any_element()
             }
+            "actor" => {
+                let (panel, whole, name) = (cx.entity().downgrade(), field.clone(), row.name.clone());
+                let pick = move |path: String, _: &mut Window, cx: &mut App| {
+                    let after = with_override(&whole.raw, &name, Some(path).filter(|path| !path.is_empty()));
+                    let named = Field { label: name.clone(), ..whole.clone() };
+                    let _ = panel.update(cx, |this, cx| this.write(entity, TARSIA_SCRIPT, &named, after, cx));
+                };
+                // `actor?` has no actor as `none`.
+                let current = if row.value == "none" { "" } else { &row.value };
+                crate::asset_picker::field(key.clone(), current, vec![oxide_project::AssetKind::Actor], pick, cx)
+            }
             "vec3" if let Some(values) = vector(&row.value) => {
                 let mut axes = div().flex().flex_wrap().gap_1().flex_1();
                 for (axis, value) in values.iter().enumerate() {

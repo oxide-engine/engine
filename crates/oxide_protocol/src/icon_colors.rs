@@ -3,7 +3,11 @@
 //! the icons the game draws over the viewport. The icons are one-colour masks:
 //! these colours tint them, so they are light enough for the dark theme.
 
-/// An actor with nothing in it: neutral.
+/// Actors made to be used many times (`docs/actors.md`): the blue of the Content
+/// Browser, of the names in the Outliner and of their window.
+pub const ACTOR: u32 = 0x4f7dff;
+
+/// An object with nothing in it: neutral.
 pub const EMPTY: u32 = 0x8c8c8c;
 /// An empty actor with children.
 pub const GROUP: u32 = 0xa89a7a;

@@ -84,6 +84,8 @@ pub struct Level {
     /// The executable that is running: that one is relaunched.
     pub(super) executable: Option<PathBuf>,
     copy: Option<Arc<str>>,
+    /// The objects of the actor instances of the copy: undo names them.
+    copy_parts: Vec<oxide_protocol::editing::PartInfo>,
     /// `undo.changes()` of the copy.
     copied: Option<u64>,
     last_change: Option<(u64, Instant)>,
@@ -396,6 +398,7 @@ impl Session {
                 match result {
                     Ok(copy) => {
                         this.level.copy = Some(copy.data.into());
+                        this.level.copy_parts = copy.parts;
                         this.level.copied = Some(changes);
                     }
                     // Nothing to lose: the level is the one in the file, which is read again.
@@ -469,6 +472,7 @@ impl Session {
         // Until the scene is back, the one just created is not copied.
         self.level.copied = Some(self.undo.changes());
         let copy = self.level.copy.clone();
+        let parts = self.level.copy_parts.clone();
         let level = self.scene_path.as_ref().map(|path| path.to_string_lossy().into_owned());
         let camera = self.level.camera.clone();
         let selection = std::mem::take(&mut self.selection);
@@ -483,7 +487,7 @@ impl Session {
                         client.set_editor_camera(&camera)?;
                     }
                     match copy {
-                        Some(copy) => client.recover_scene(&SceneCopy { data: copy.to_string(), level }).map(|recovered| Some(recovered.entities)),
+                        Some(copy) => client.recover_scene(&SceneCopy { data: copy.to_string(), level, parts }).map(|recovered| Some(recovered.entities)),
                         None => Ok(None),
                     }
                 })
@@ -599,7 +603,7 @@ impl Session {
             cx,
             move |client| {
                 let level = saved.scene_path.as_ref().map(|path| path.to_string_lossy().into_owned());
-                client.recover_scene(&SceneCopy { data: saved.data, level }).map(|_| saved.scene_path)
+                client.recover_scene(&SceneCopy { data: saved.data, level, parts: Vec::new() }).map(|_| saved.scene_path)
             },
             |this, scene_path, cx| {
                 match scene_path {

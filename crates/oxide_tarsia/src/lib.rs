@@ -1,6 +1,7 @@
 //! `oxide_tarsia`: compiler, capability-based VM and IDE engine for the
 //! Tarsia gameplay language (`.ox`).
 
+pub mod actors;
 pub mod ast;
 pub mod bytecode;
 pub mod checker;

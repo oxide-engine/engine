@@ -392,6 +392,7 @@ pub fn import(
                 | AssetKind::Terrain
                 | AssetKind::WeatherPreset
                 | AssetKind::Climate
+                | AssetKind::Actor
         )
     }) {
         if record.kind == AssetKind::Audio {
@@ -1115,13 +1116,19 @@ fn compile_tarsia_scripts(
         proj.add_or_update(&record.path, src);
     }
 
+    // What the scripts spawn is checked with them, and its name becomes a path.
+    let mut schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
+    if proj.spawned().is_some() {
+        schema.add_actors(content);
+        hasher.update(&serde_json::to_vec(&schema.actors)?);
+    }
+
     let hash = hasher.finalize().to_hex()[..32].to_string();
     let blob = format!("{hash}.oxbc");
     let out = imported.join(&blob);
     let compiled = if !errors.is_empty() {
         None
     } else if force || !out.is_file() {
-        let mut schema = oxide_tarsia::types::WorldSchema::with_oxide_builtins();
         if let Some(root) = content.parent() {
             schema.add_rust_fns(root);
         }

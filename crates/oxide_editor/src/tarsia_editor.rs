@@ -33,7 +33,8 @@ use oxide_tarsia::diagnostic::{Diagnostic as TarsiaDiagnostic, Severity};
 use oxide_tarsia::ide::{CompletionKind, IdeAnalysis, SemanticKind, SemanticToken, StateGraph};
 use oxide_tarsia::project::TarsiaProject;
 use oxide_tarsia::span::{FileId, LineIndex, Span};
-use oxide_tarsia::types::{ComponentSchema, PrefabSchema, WorldSchema};
+use oxide_tarsia::actors::{ActorSchema, ActorsKnown};
+use oxide_tarsia::types::{ComponentSchema, FieldSchema, RustLocation, WorldSchema};
 use ropey::Rope;
 
 use crate::i18n::{tr, trf};
@@ -51,23 +52,26 @@ fn current_doc_uri() -> Uri {
     Uri::from_str("file:///tarsia/current.ox").expect("valid uri")
 }
 
-/// The functions of the game's Rust code (`#[tarsia_fn]`). The sources are read again
-/// after a few seconds, not at every key: this runs while the user types.
-fn add_rust_fns(schema: &mut WorldSchema, root: Option<&std::path::Path>) {
+/// What the files of the project tell: the functions of the game's Rust code
+/// (`#[tarsia_fn]`) and the actors. They are read again after a few seconds, not
+/// at every key: this runs while the user types.
+fn add_project_files(schema: &mut WorldSchema, content: &std::path::Path) {
     use std::time::{Duration, Instant};
     thread_local! {
         static LAST: std::cell::RefCell<Option<(std::path::PathBuf, Instant, WorldSchema)>> = const { std::cell::RefCell::new(None) };
     }
-    let Some(root) = root else { return };
     LAST.with_borrow_mut(|last| {
-        let fresh = last.as_ref().is_some_and(|(of, at, _)| of == root && at.elapsed() < Duration::from_secs(5));
+        let fresh = last.as_ref().is_some_and(|(of, at, _)| of == content && at.elapsed() < Duration::from_secs(5));
         if !fresh {
-            let mut with_fns = WorldSchema::with_oxide_builtins();
-            with_fns.add_rust_fns(root);
-            *last = Some((root.to_owned(), Instant::now(), with_fns));
+            let mut read = WorldSchema::with_oxide_builtins();
+            if let Some(root) = content.parent() {
+                read.add_rust_fns(root);
+            }
+            read.add_actors(content);
+            *last = Some((content.to_owned(), Instant::now(), read));
         }
-        if let Some((_, _, with_fns)) = last {
-            *schema = with_fns.clone();
+        if let Some((_, _, read)) = last {
+            *schema = read.clone();
         }
     });
 }
@@ -76,19 +80,7 @@ fn add_rust_fns(schema: &mut WorldSchema, root: Option<&std::path::Path>) {
 fn build_world_schema(cx: &App) -> WorldSchema {
     let mut schema = WorldSchema::with_oxide_builtins();
     if let Some(open) = ProjectState::global(cx).read(cx).current.as_ref() {
-        add_rust_fns(&mut schema, open.content_dir().parent());
-        for record in open.db.assets.values() {
-            if record.path.ends_with(".scn.ron") {
-                let name = crate::project::file_name(&record.path)
-                    .trim_end_matches(".scn.ron")
-                    .to_string();
-                schema.register_prefab(PrefabSchema {
-                    name,
-                    asset_path: record.path.clone(),
-                    doc: Some(trf("Scene/Prefab `{path}`", &[("path", &record.path)])),
-                });
-            }
-        }
+        add_project_files(&mut schema, &open.content_dir());
     }
     let session = Session::global(cx).read(cx);
     for row in &session.entities {
@@ -107,8 +99,51 @@ fn build_world_schema(cx: &App) -> WorldSchema {
             methods: Vec::new(),
             rust_source: None,
         });
+        let (name, fields) = session.schema.fields_of(&path);
+        let field = |(name, ty)| FieldSchema { name, ty: script_type(ty), doc: None, unit: None, range: None, cvar: None };
+        let fields: Vec<FieldSchema> = fields.into_iter().map(field).collect();
+        // Two components can have the same short name: the fields of either are good.
+        let known = schema.rust_components.entry(name.clone());
+        known.or_insert_with(|| ComponentSchema { name, doc: None, fields: Vec::new(), methods: Vec::new(), rust_source: None }).fields.extend(fields);
+    }
+    // Both lists come from the game, one after the other: with only one what is missing would be an error.
+    if !session.actors.is_empty() && !schema.rust_components.is_empty() {
+        add_game_actors(&mut schema, &session.actors);
     }
     schema
+}
+
+/// The game also knows the actors made in code, and those of the engine.
+fn add_game_actors(schema: &mut WorldSchema, actors: &[oxide_protocol::actors::ActorEntry]) {
+    for entry in actors {
+        let source = entry.source.as_ref().map(|source| RustLocation { file: source.file.clone(), line: source.line });
+        let doc = Some(entry.description.clone()).filter(|text| !text.is_empty());
+        match schema.actors.iter_mut().find(|actor| actor.actor == entry.actor) {
+            Some(known) => {
+                known.doc = doc.or(known.doc.take());
+                known.source = source.or(known.source.take());
+            }
+            None => schema.actors.push(ActorSchema { actor: entry.actor.clone(), doc, root: None, source }),
+        }
+    }
+    schema.actors_known = ActorsKnown::All;
+}
+
+/// What the type of a field of a Rust component is for a script; unknown types are not checked.
+fn script_type(path: Option<String>) -> oxide_tarsia::types::Type {
+    use oxide_tarsia::types::Type;
+    match path.as_deref() {
+        Some("f32" | "f64") => Type::Float,
+        Some("i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize") => Type::Int,
+        Some("bool") => Type::Bool,
+        Some("alloc::string::String") => Type::String,
+        Some("glam::Vec2") => Type::Vec2,
+        Some("glam::Vec3") => Type::Vec3,
+        Some("glam::Quat") => Type::Quat,
+        Some("bevy_color::color::Color" | "bevy_color::linear_rgba::LinearRgba" | "bevy_color::srgba::Srgba") => Type::Color,
+        Some("core::time::Duration") => Type::Duration,
+        _ => Type::Unknown,
+    }
 }
 
 struct ProjectContext {
@@ -321,7 +356,7 @@ impl CompletionProvider for TarsiaCompletionProvider {
                     CompletionKind::Field => CompletionItemKind::FIELD,
                     CompletionKind::Function | CompletionKind::Task => CompletionItemKind::FUNCTION,
                     CompletionKind::Event | CompletionKind::Request => CompletionItemKind::EVENT,
-                    CompletionKind::Prefab | CompletionKind::Entity => CompletionItemKind::MODULE,
+                    CompletionKind::Actor | CompletionKind::Entity => CompletionItemKind::MODULE,
                     CompletionKind::Variable => CompletionItemKind::VARIABLE,
                     CompletionKind::Attribute => CompletionItemKind::PROPERTY,
                 };
@@ -440,9 +475,13 @@ impl DefinitionProvider for TarsiaDefinitionProvider {
                     (current_doc_uri(), lsp_types::Range::default())
                 }
             }
-            ReferenceTarget::Prefab { asset_path, .. } => {
-                let encoded = asset_path.replace(' ', "%20");
-                let uri = Uri::from_str(&format!("tarsia://asset/{encoded}"))
+            ReferenceTarget::Actor { actor, source } => {
+                // The file, or the line of the code that makes it.
+                let target = match source.filter(|_| !oxide_tarsia::actors::is_file(&actor)) {
+                    Some(source) => format!("tarsia://source/{}:{}", source.file.replace('\\', "/"), source.line),
+                    None => format!("tarsia://asset/{actor}"),
+                };
+                let uri = Uri::from_str(&target.replace(' ', "%20"))
                     .unwrap_or_else(|_| current_doc_uri());
                 (uri, lsp_types::Range::default())
             }
@@ -704,7 +743,14 @@ impl TarsiaEditorPanel {
                         Workspace::global(cx).update(cx, |ws, cx| {
                             ws.open_asset_document(decoded, cx);
                         });
+                    } else if oxide_tarsia::actors::is_file(&decoded) {
+                        crate::asset_actions::open_asset(&decoded, cx);
                     }
+                    return true;
+                }
+                if let Some(place) = uri.strip_prefix("tarsia://source/") {
+                    let place = place.replace("%20", " ");
+                    Toast::info(trf("This actor is made in code: {place}", &[("place", &place)])).show(cx);
                     return true;
                 }
                 if let Some(rust_target) = uri.strip_prefix("tarsia://rust/") {

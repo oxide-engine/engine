@@ -787,6 +787,51 @@ pub mod methods {
     /// `{ "entity" }`: spawns a Flow domain sized along a River water body's
     /// spline path.
     pub const FLOW_PROPOSE_DOMAIN: &str = "flow.propose_domain";
+    /// No parameters: the actors that can be placed: their file (or name, if the code or
+    /// the engine declares them), label, category, base, error.
+    pub const ACTOR_LIST: &str = "actor.list";
+    /// `{ "path", "entities"? , "base"? }`: a new `.oxactor`. `entities`: objects of the
+    /// level become it and an instance takes their place, with undo. `base`: a variant of
+    /// that actor. Neither: an empty one.
+    pub const ACTOR_CREATE: &str = "actor.create";
+    /// `{ "entity" }`: the objects of an instance of the level (or of an open actor), with
+    /// the values they change.
+    pub const ACTOR_TREE: &str = "actor.tree";
+    /// `{ "entity", "component"? }`: back to the values of the actor: a component, an
+    /// object, or all the instance (its root). With undo.
+    pub const ACTOR_RESET: &str = "actor.reset";
+    /// `{ "entity" }`: what an instance (or one of its objects) changes becomes its actor's: the
+    /// file is written and every other instance follows. With undo.
+    pub const ACTOR_APPLY: &str = "actor.apply";
+    /// `{ "entity" }`: an instance becomes ordinary objects. With undo.
+    pub const ACTOR_UNPACK: &str = "actor.unpack";
+    /// `{ "path" }`: opens the window of an actor and reports its objects, the selection
+    /// and whether there is something to save. The others below report the same. The ids of
+    /// the objects work with `entity.components`, `entity.set_field`, `component.add`….
+    pub const ACTOR_OPEN: &str = "actor.open";
+    /// `{ "path", "entities" }`: selects objects in the window (the main one last).
+    pub const ACTOR_SELECT: &str = "actor.select";
+    /// `{ "path", "kind" | "asset", "parent"?, "position"? }`: adds an object of a kind of
+    /// `entity.create`, or a model, a sound, another actor.
+    pub const ACTOR_ADD: &str = "actor.add";
+    /// `{ "path", "entities"? }`: the selected ones without `entities`.
+    pub const ACTOR_DUPLICATE: &str = "actor.duplicate";
+    pub const ACTOR_DELETE: &str = "actor.delete";
+    /// `{ "path", "entity", "name" }`.
+    pub const ACTOR_RENAME: &str = "actor.rename";
+    /// `{ "path", "entities", "parent" }`.
+    pub const ACTOR_REPARENT: &str = "actor.reparent";
+    /// `{ "path", "entities"?, "by"?, "turn"?: { "axis", "degrees" }, "scale"? }`: moves
+    /// objects as the handles do, in the axes of the actor.
+    pub const ACTOR_MOVE: &str = "actor.move";
+    /// `{ "path", "yaw"?, "pitch"?, "distance"?, "floor"?, "frame"?: "all" | "selected" }`.
+    pub const ACTOR_VIEW: &str = "actor.view";
+    /// `{ "path" }`.
+    pub const ACTOR_UNDO: &str = "actor.undo";
+    pub const ACTOR_REDO: &str = "actor.redo";
+    /// `{ "path" }`: writes the file (every instance follows) / goes back to it.
+    pub const ACTOR_SAVE: &str = "actor.save";
+    pub const ACTOR_REVERT: &str = "actor.revert";
     /// No parameters: the open effect editors (`[{ path, dirty }]`).
     pub const EFFECT_LIST: &str = "effect.list";
     /// `{ "path" }`: opens the effect document and reports its fields,
@@ -1156,7 +1201,7 @@ pub mod methods {
     /// `{ "path" }`: the thumbnail (PNG) if it is ready.
     pub const CONTENT_THUMBNAIL: &str = "content.thumbnail";
     /// `{ "path", "x"?, "y"? (0..1 in the viewport), "position"?: [x, y, z] }`:
-    /// puts the asset (a glTF) in the scene as if dragged into the viewport, with undo.
+    /// puts the asset (or an actor made in code, by name) in the scene as if dragged into the viewport, with undo.
     pub const CONTENT_SPAWN: &str = "content.spawn";
 
     /// `{ "path": <.oxui> }`: opens the UI Editor on the document (like the double
@@ -1339,7 +1384,7 @@ pub mod methods {
         (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
         (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
         (PLAY_RELEASE, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1415,6 +1460,25 @@ pub mod methods {
         (ANIMATION_OPEN, r#"{ "path": <.oxanim or glTF with clips> }"#),
         (ANIMATION_PREVIEW, r#"{ "clip"?: <name, "" = state machine>, "playing"?, "looping"?, "time"?, "speed"?, "params"?: {..}, "orbit"?: [yaw, pitch, dist], "in_place"?, "restart"? }"#),
         (ASSET_OPEN, r#"{ "path": <content path>, "force"?: bool } | { "close": <content path> }"#),
+        (ACTOR_LIST, "{}"),
+        (ACTOR_CREATE, r#"{ "path": <.oxactor>, "entities"?: [id], "base"?: <actor> }"#),
+        (ACTOR_TREE, r#"{ "entity" }"#),
+        (ACTOR_RESET, r#"{ "entity", "component"?: <type> }"#),
+        (ACTOR_APPLY, r#"{ "entity" }"#),
+        (ACTOR_UNPACK, r#"{ "entity" }"#),
+        (ACTOR_OPEN, r#"{ "path": <.oxactor> }"#),
+        (ACTOR_SELECT, r#"{ "path", "entities": [id] }"#),
+        (ACTOR_ADD, r#"{ "path", "kind"?: <kind, see entity.create>, "asset"?: <model, sound, actor…>, "parent"?: id, "position"?: [x, y, z] }"#),
+        (ACTOR_DUPLICATE, r#"{ "path", "entities"?: [id] }"#),
+        (ACTOR_DELETE, r#"{ "path", "entities"?: [id] }"#),
+        (ACTOR_RENAME, r#"{ "path", "entity", "name" }"#),
+        (ACTOR_REPARENT, r#"{ "path", "entities": [id], "parent": id }"#),
+        (ACTOR_MOVE, r#"{ "path", "entities"?: [id], "by"?: [x, y, z], "turn"?: { "axis": [x, y, z], "degrees": number }, "scale"?: [x, y, z] }"#),
+        (ACTOR_VIEW, r#"{ "path", "yaw"?, "pitch"?: degrees, "distance"?: metres, "floor"?: bool, "frame"?: "all" | "selected" }"#),
+        (ACTOR_UNDO, r#"{ "path" }"#),
+        (ACTOR_REDO, r#"{ "path" }"#),
+        (ACTOR_SAVE, r#"{ "path" }"#),
+        (ACTOR_REVERT, r#"{ "path" }"#),
         (EFFECT_LIST, "{}"),
         (EFFECT_STATE, r#"{ "path": <.oxfx> }"#),
         (EFFECT_SET, r#"{ "path", "field": "<module id>.<param>" | "<module id>" | "capacity", "value": <json> }"#),
@@ -1564,7 +1628,7 @@ pub mod methods {
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
         (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
-        (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui or splat (.ply, .spz) content path>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
+        (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui, .oxactor or splat (.ply, .spz) content path> | <name of an actor made in code>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
         (TERRAIN_LIST, "{}"),
         (TERRAIN_CREATE, r#"{ "size"?: meters, "heightmap"?: <file>, "asset"?: <content path .oxterrain> }"#),
         (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, y], "spacing"?: m, "min_height"?: m, "max_height"?: m, "height_blend"?: 0..1, "horizon"?: bool }"#),

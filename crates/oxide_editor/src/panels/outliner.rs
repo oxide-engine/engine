@@ -123,6 +123,8 @@ pub struct TreeRow {
     pub extras: Vec<crate::icons::EntityIcon>,
     /// The Tarsia script the entity runs, next to the name.
     pub script: Option<String>,
+    /// The actor it is an instance of.
+    pub actor: Option<String>,
     /// An Outliner folder (its path) instead of an entity.
     pub folder: Option<String>,
 }
@@ -228,6 +230,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
                 icon: crate::icons::EntityIcon::Group,
                 extras: Vec::new(),
                 script: None,
+                actor: None,
                 folder: Some(path.to_owned()),
             },
             Node::Entity(row) => TreeRow {
@@ -244,6 +247,7 @@ pub fn flatten(entities: &[EntityRow], folders: &BTreeSet<String>, collapsed: &H
                     .filter(|kind| *kind != crate::icons::EntityIcon::Script || row.script.is_none())
                     .collect(),
                 script: row.script.clone(),
+                actor: row.actor.clone(),
                 folder: None,
             },
         });
@@ -588,6 +592,8 @@ impl OutlinerPanel {
                     )));
                 }
                 items.push(None);
+                items.extend(actor_items(entity, cx));
+                items.push(None);
                 items.push(Some((
                     "folder",
                     tr("Move to New Folder"),
@@ -769,11 +775,12 @@ impl Render for OutlinerPanel {
             .into_iter()
             .map(|index| {
                 let row = &rows[index];
-                StickyRow { index, depth: row.depth + usize::from(rooted), label: row.label.clone(), icon: row.icon, folder: row.folder.is_some() }
+                StickyRow { index, depth: row.depth + usize::from(rooted), label: row.label.clone(), icon: row_icon(row, cx), color: row.icon.color(), folder: row.folder.is_some() }
             })
             .collect();
         let renaming = self.renaming.as_ref().map(|(id, input, _)| (*id, input.clone()));
 
+        let instance = Session::global(cx).read(cx).details.as_ref().and_then(|details| details.components.actor.as_ref()).map(|tree| tree.root);
         let items: Vec<AnyElement> = rows
             .into_iter()
             .map(|row| {
@@ -782,9 +789,11 @@ impl Render for OutlinerPanel {
                 let is_folder = folder.is_some();
                 let is_selected = match &folder {
                     Some(path) => self.selected_folder.as_ref() == Some(path),
-                    None => selection.contains(&id),
+                    // One of its objects, chosen in Details: the instance is what is selected.
+                    None => selection.contains(&id) || instance == Some(id),
                 };
-                let is_primary = folder.is_some() || selection.last() == Some(&id);
+                let is_primary = folder.is_some() || selection.last() == Some(&id) || instance == Some(id);
+                let icon = row_icon(&row, cx);
                 let collapsed = self.collapsed.contains(&id);
                 let order = order.clone();
                 let (drag_entities, drag_folders) = match &folder {
@@ -806,7 +815,16 @@ impl Render for OutlinerPanel {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(row.label.clone()))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .overflow_hidden()
+                                .text_ellipsis()
+                                .whitespace_nowrap()
+                                // An instance of an actor stands out among the objects of the level.
+                                .when(row.actor.is_some() && !is_selected, |name| name.text_color(rgb(crate::icons::ACTOR_NAME_COLOR)))
+                                .child(row.label.clone()),
+                        )
                         // The Tarsia script, in view: whoever runs it is recognized at once.
                         .when_some(row.script.clone(), |this, script| {
                             let name = script.rsplit('/').next().unwrap_or(&script).trim_end_matches(".ox").to_owned();
@@ -881,13 +899,16 @@ impl Render for OutlinerPanel {
                         let kind = row.icon;
                         let tip: Vec<String> =
                             std::iter::once(kind).chain(row.extras.iter().copied()).map(|k| tr(k.label()).to_string()).collect();
-                        let tip = tip.join(" · ");
+                        let tip = match &row.actor {
+                            Some(actor) => crate::actors::describe(actor, cx).to_string(),
+                            None => tip.join(" · "),
+                        };
                         div()
                             .id(("outliner-icon", id))
                             .mr(px(6.))
                             .flex()
                             .items_center()
-                            .child(kind.element(14.))
+                            .child(crate::icons::icon(icon, kind.color(), 14.))
                             .tooltip(ui::tooltip(tip.clone()))
                     }))
                     .child(label)
@@ -1019,14 +1040,102 @@ impl Render for OutlinerPanel {
     }
 }
 
+/// The entries about actors in the menu of an object.
+fn actor_items(entity: u64, cx: &App) -> Vec<Option<MenuItem>> {
+    let session = Session::global(cx).read(cx);
+    let actor = session.entities.iter().find(|row| row.id == entity).and_then(|row| row.actor.clone());
+    let can_edit = !session.playing;
+    let run = |id: &'static str| -> MenuRun {
+        Rc::new(move |_, _, cx| {
+            actions::run(id, cx);
+        })
+    };
+    let Some(actor) = actor else {
+        return vec![Some((
+            "actor",
+            tr("Create Actor…"),
+            can_edit,
+            run("edit.create_actor"),
+            Some(tr("Makes an actor of the selected objects: place it many times, and change them all at once.")),
+        ))];
+    };
+    let name = crate::actors::label(&actor).to_owned();
+    let mut items: Vec<Option<MenuItem>> = Vec::new();
+    if oxide_protocol::actors::is_actor_file(&actor) {
+        let path = actor.clone();
+        items.push(Some((
+            "actor",
+            trf("Edit {name}", &[("name", &name)]).into(),
+            true,
+            Rc::new(move |_, _, cx| crate::asset_actions::open_asset(&path, cx)),
+            Some(tr("Opens the actor: what you change there changes all its copies, in every level.")),
+        )));
+    }
+    if let Some((_, place)) = crate::actors::declared(&actor, cx) {
+        let actor = actor.clone();
+        items.push(Some(("code", tr("Open Source"), true, Rc::new(move |_, _, cx| crate::actors::edit(&actor, cx)), Some(place))));
+    }
+    let base = actor.clone();
+    items.push(Some((
+        "duplicate",
+        tr("Create Variant"),
+        true,
+        Rc::new(move |_, _, cx| {
+            let made = crate::actors::create_variant(&base, cx);
+            crate::asset_actions::report(made, tr("Cannot create the variant"), cx);
+        }),
+        Some(tr("A new actor that follows this one, except for what you change in it.")),
+    )));
+    items.push(Some((
+        "actor",
+        tr("Create Actor from This…"),
+        can_edit,
+        run("edit.create_actor"),
+        Some(tr("Makes a variant with what this copy changes.")),
+    )));
+    if oxide_protocol::actors::is_actor_file(&actor) {
+        items.push(Some((
+            "actor-apply",
+            trf("Apply Changes to {name}", &[("name", &name)]).into(),
+            can_edit,
+            run("edit.apply_actor"),
+            Some(tr("What this copy changes becomes the actor's: all its copies get it, in every level.")),
+        )));
+    }
+    items.push(Some((
+        "reset-default",
+        tr("Reset All Changes"),
+        can_edit,
+        Rc::new(move |_, _, cx| Session::global(cx).update(cx, |session, cx| session.reset_actor(entity, None, cx))),
+        Some(trf("This copy goes back to what {name} says.", &[("name", &name)]).into()),
+    )));
+    items.push(Some((
+        "unpack",
+        tr("Unpack Actor"),
+        can_edit,
+        run("edit.unpack_actor"),
+        Some(tr("Turns this copy into ordinary objects, which do not follow the actor any more.")),
+    )));
+    items
+}
+
 /// A parent pinned at the top of the Outliner while its children scroll.
 struct StickyRow {
     /// Its place among the rows.
     index: usize,
     depth: usize,
     label: String,
-    icon: crate::icons::EntityIcon,
+    icon: &'static str,
+    color: u32,
     folder: bool,
+}
+
+/// The icon of a row: an instance has the one of its actor.
+fn row_icon(row: &TreeRow, cx: &App) -> &'static str {
+    match &row.actor {
+        Some(actor) => crate::actors::icon(actor, cx),
+        None => row.icon.svg_name(),
+    }
 }
 
 /// The rows to pin above the row `top`: its ancestors, from the outermost,
@@ -1068,7 +1177,7 @@ fn sticky_rows(rows: Vec<StickyRow>, cx: &mut Context<OutlinerPanel>) -> AnyElem
             let icon: AnyElement = if row.folder {
                 crate::icons::icon("folder-open", FOLDER_COLOR, 14.).into_any_element()
             } else {
-                row.icon.element(14.).into_any_element()
+                crate::icons::icon(row.icon, row.color, 14.).into_any_element()
             };
             div()
                 .id(("outliner-sticky", id))
@@ -1225,6 +1334,7 @@ mod tests {
             icon: crate::icons::EntityIcon::Empty,
             extras: Vec::new(),
             script: None,
+            actor: None,
             folder: None,
         };
         // 0 House, 1 Wall, 2 Window, 3 Pane, 4 Door, 5 Garden
@@ -1243,6 +1353,7 @@ mod tests {
             parent,
             kinds: Vec::new(),
             script: None,
+            actor: None,
             folder: None,
         }
     }

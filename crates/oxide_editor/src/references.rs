@@ -66,6 +66,10 @@ pub struct IndexInput {
     pub start_level: Option<String>,
     /// The entities of the level: (id, name, assets used as Content paths).
     pub entities: Vec<(u64, String, Vec<String>)>,
+    /// The actors declared in the game's code: (name, code file).
+    pub actors: Vec<(String, String)>,
+    /// The instances of those in the level: (id, name, actor).
+    pub instances: Vec<(u64, String, String)>,
 }
 
 /// All the references of the project, in both directions.
@@ -80,6 +84,7 @@ impl ReferenceIndex {
     pub fn build(input: IndexInput) -> Self {
         let mut index = Self { kinds: input.assets.iter().map(|asset| (asset.path.clone(), asset.kind)).collect(), ..Self::default() };
         let modules = script_modules(input.assets.iter().filter(|asset| asset.kind == AssetKind::Script).map(|asset| asset.path.as_str()));
+        let actors: Vec<&str> = input.assets.iter().filter(|asset| asset.kind == AssetKind::Actor).map(|asset| asset.path.as_str()).collect();
         for asset in &input.assets {
             let from = RefNode::asset(&asset.path);
             for dependency in &asset.dependencies {
@@ -89,10 +94,22 @@ impl ReferenceIndex {
             for quoted in quoted_paths(text) {
                 index.link(&from, &quoted);
             }
+            if matches!(asset.kind, AssetKind::Scene | AssetKind::Actor) {
+                // `actor: "Turret"`, as the levels and the actors write it.
+                for named in text.split("actor:").skip(1).filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next()) {
+                    index.link_code(&from, named, &input.actors);
+                }
+            }
             if asset.kind == AssetKind::Script {
                 for module in script_uses(text) {
                     if let Some(path) = resolve_module(&modules, &module) {
                         index.link(&from, path);
+                    }
+                }
+                // `spawn Orc`: the actor whose file has that name.
+                for name in oxide_tarsia::project::spawned_in(text).unwrap_or_default() {
+                    if let [actor] = oxide_tarsia::actors::named(&name, actors.iter().copied())[..] {
+                        index.link(&from, actor);
                     }
                 }
             }
@@ -112,7 +129,18 @@ impl ReferenceIndex {
                 index.link(&from, asset);
             }
         }
+        for (id, name, actor) in &input.instances {
+            index.link_code(&RefNode::Entity { id: *id, name: name.clone() }, actor, &input.actors);
+        }
         index
+    }
+
+    /// `from` uses the actor called `actor`, if the game's code declares it.
+    fn link_code(&mut self, from: &RefNode, actor: &str, declared: &[(String, String)]) {
+        let Some((_, file)) = declared.iter().find(|(name, _)| name == actor) else { return };
+        let to = RefNode::Code { path: file.clone() };
+        self.uses.entry(from.clone()).or_default().insert(to.clone());
+        self.used_by.entry(to).or_default().insert(from.clone());
     }
 
     /// `from` uses the asset `path`, if it exists and is another one.
@@ -239,6 +267,7 @@ fn kind_rank(kind: AssetKind) -> u8 {
     match kind {
         Scene => 0,
         Script => 1,
+        Actor => 1,
         Gltf => 2,
         Material | MaterialInstance | MaterialFunction => 3,
         Texture | HdrTexture => 4,
@@ -383,7 +412,24 @@ mod tests {
             code: vec![("src/hunter.rs".into(), r#"const S: &str = include_str!("../Content/ai/hunter.ox"); "missing/thing.ox""#.into())],
             start_level: Some("levels/main.scn.ron".into()),
             entities: vec![(7, "Hunter".into(), vec!["ai/hunter.ox".into(), "not/an/asset.png".into()])],
+            ..Default::default()
         })
+    }
+
+    /// An actor declared in code is used by the levels, the actors and the objects that name it.
+    #[test]
+    fn actors_in_code_are_their_file() {
+        let index = ReferenceIndex::build(IndexInput {
+            assets: vec![
+                asset("levels/main.scn.ron", AssetKind::Scene, &[], Some(r#"(actor: "Turret", changes: [])"#)),
+                asset("props/tower.oxactor", AssetKind::Actor, &[], Some(r#"(actor:"Turret") (actor: "Door")"#)),
+            ],
+            actors: vec![("Turret".into(), "src/turret.rs".into())],
+            instances: vec![(3, "Turret 2".into(), "Turret".into()), (4, "Door".into(), "Door".into())],
+            ..Default::default()
+        });
+        let users: Vec<_> = index.used_by(&RefNode::Code { path: "src/turret.rs".into() }).cloned().collect();
+        assert_eq!(users, [RefNode::asset("levels/main.scn.ron"), RefNode::asset("props/tower.oxactor"), RefNode::Entity { id: 3, name: "Turret 2".into() }]);
     }
 
     #[test]
@@ -404,6 +450,17 @@ mod tests {
         assert_eq!(index.uses(&RefNode::asset("props/rock.glb")).cloned().collect::<Vec<_>>(), [RefNode::asset("props/rock.png")]);
         // Only the assets that exist.
         assert_eq!(index.uses(&RefNode::Entity { id: 7, name: "Hunter".into() }).count(), 1);
+    }
+
+    #[test]
+    fn a_script_uses_the_actors_it_spawns() {
+        let source = "component Den { initial state S { spawn Orc { speed: 3 } spawn Lamp spawn \"b/lamp.oxactor\" } }";
+        let actor = |path: &str| asset(path, AssetKind::Actor, &[], None);
+        let assets = vec![asset("den.ox", AssetKind::Script, &[], Some(source)), actor("enemies/orc.oxactor"), actor("a/lamp.oxactor"), actor("b/lamp.oxactor")];
+        let index = ReferenceIndex::build(IndexInput { assets, ..Default::default() });
+        // Two files are called lamp: only the one written by its path is used.
+        let used: Vec<_> = index.uses(&RefNode::asset("den.ox")).cloned().collect();
+        assert_eq!(used, [RefNode::asset("b/lamp.oxactor"), RefNode::asset("enemies/orc.oxactor")]);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::bytecode::{CompiledUnit, Op};
+use crate::bytecode::{CompiledUnit, Op, SpawnOp};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
@@ -324,6 +324,17 @@ impl TarsiaNativeRegistry {
     }
 }
 
+/// What a script asks to put in the world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Spawn {
+    /// An entity made of the components in the braces.
+    Components,
+    /// An entity that runs a component written in Tarsia.
+    Component(String),
+    /// An instance of an actor, by path or by name; empty if none was chosen.
+    Actor(String),
+}
+
 /// Bridge to the outside world (Bevy ECS or a mock in tests) with a capability model.
 pub trait HostBridge {
     fn self_entity(&self) -> u64 {
@@ -365,8 +376,8 @@ pub trait HostBridge {
         let _ = (request_name, args, target);
         0
     }
-    fn emit_spawn(&mut self, prefab: Option<&str>, fields: Vec<(String, Value)>) -> u64 {
-        let _ = (prefab, fields);
+    fn emit_spawn(&mut self, what: Spawn, fields: Vec<(String, Value)>) -> u64 {
+        let _ = (what, fields);
         0
     }
     fn emit_despawn(&mut self, entity: u64) {
@@ -1274,14 +1285,22 @@ impl Vm {
                     let ask_id = host.emit_ask(req, args, target);
                     return Ok(RunSignal::WaitAsk(ask_id));
                 }
-                Op::EmitSpawn { dst, prefab_idx, fields_start, field_count } => {
-                    let prefab = prefab_idx.map(|i| unit.strings[i as usize].as_str());
+                Op::EmitSpawn { dst, what, fields_start, field_count } => {
+                    let what = match what {
+                        SpawnOp::Components => Spawn::Components,
+                        SpawnOp::Component(name) => Spawn::Component(unit.strings[*name as usize].clone()),
+                        SpawnOp::Actor(name) => Spawn::Actor(unit.strings[*name as usize].clone()),
+                        SpawnOp::Value(reg) => match &frame.registers[*reg as usize] {
+                            Value::String(actor) => Spawn::Actor(actor.clone()),
+                            _ => Spawn::Actor(String::new()),
+                        },
+                    };
                     let mut pairs = Vec::with_capacity(*field_count as usize);
                     for i in 0..*field_count as usize {
                         let (k_idx, v_reg) = unit.spawn_fields[*fields_start as usize + i];
                         pairs.push((unit.strings[k_idx as usize].clone(), frame.registers[v_reg as usize].clone()));
                     }
-                    let eid = host.emit_spawn(prefab, pairs);
+                    let eid = host.emit_spawn(what, pairs);
                     frame.registers[*dst as usize] = Value::Entity(eid);
                 }
                 Op::EmitDespawn { target_reg } => {

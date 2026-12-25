@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod actors;
 pub mod animation;
 pub mod audio;
 pub mod cvar;

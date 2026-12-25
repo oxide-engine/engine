@@ -10,13 +10,17 @@
 //! - The player spawns on a [`PlayerStart`]: either the game's
 //!   [`PlayerSpawner`] creates it, or (without a spawner) the [`PlayerPawn`] entities
 //!   already in the level are moved there.
+//! - In the editor a match belongs to one Play: it begins there (at the menu, or
+//!   playing with `start_in_menu: false`), and Stop ends it.
 //! - The game drives the flow with the [`GameFlow`] message and listens to the
 //!   [`MatchStarted`] and [`MatchEnded`] events (observers).
 //!
 //! Gameplay systems go in [`GameplaySystems`]: they run only in
 //! [`GameState::Playing`], both in `Update` and in `FixedUpdate`.
 
+use crate::character::game_running;
 use bevy::prelude::*;
+use oxide_remote::editor::EditorState;
 use serde::{Deserialize, Serialize};
 
 /// Where in the flow the game is.
@@ -120,10 +124,13 @@ impl MatchState {
 #[require(Transform)]
 pub struct PlayerStart {
     pub order: i32,
+    /// The actor the player is made from, by path or by name (`characters/player.oxactor`).
+    /// Empty: the game's [`PlayerSpawner`], or the [`PlayerPawn`] already in the level.
+    pub actor: String,
 }
 
-/// The player's character. If the game does not register a
-/// [`PlayerSpawner`], the entities with this component are moved back to the
+/// The player's character. If no [`PlayerStart`] names an actor and the game does not
+/// register a [`PlayerSpawner`], the entities with this component are moved back to the
 /// [`PlayerStart`] at every new match and after every death.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
@@ -144,6 +151,18 @@ pub struct PlayerSpawner(pub Box<SpawnFn>);
 
 impl PlayerSpawner {
     pub fn new(spawn: impl Fn(&mut Commands, Transform) -> Entity + Send + Sync + 'static) -> Self {
+        Self(Box::new(spawn))
+    }
+}
+
+type SpawnActorFn = dyn Fn(&mut Commands, &str, Transform) -> Entity + Send + Sync;
+
+/// How the actor of a [`PlayerStart`] is made: the runtime, which knows the actors, gives it.
+#[derive(Resource)]
+pub struct PlayerActorSpawner(pub Box<SpawnActorFn>);
+
+impl PlayerActorSpawner {
+    pub fn new(spawn: impl Fn(&mut Commands, &str, Transform) -> Entity + Send + Sync + 'static) -> Self {
         Self(Box::new(spawn))
     }
 }
@@ -192,6 +211,11 @@ pub struct GameFlowSystems;
 #[derive(Resource, Default)]
 struct PausedByFlow(bool);
 
+/// The match began before the level was there: the player is made when its
+/// [`PlayerStart`] arrives.
+#[derive(Resource, Default)]
+struct PlayerDue(bool);
+
 pub(crate) fn plugin(app: &mut App) {
     if !app.is_plugin_added::<bevy::state::app::StatesPlugin>() {
         app.add_plugins(bevy::state::app::StatesPlugin);
@@ -201,23 +225,45 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<GameMode>()
         .init_resource::<MatchState>()
         .init_resource::<PausedByFlow>()
+        .init_resource::<PlayerDue>()
         .add_message::<GameFlow>()
         .configure_sets(Update, GameFlowSystems.before(GameplaySystems))
         .configure_sets(Update, GameplaySystems.run_if(in_state(GameState::Playing)))
         .configure_sets(FixedUpdate, GameplaySystems.run_if(in_state(GameState::Playing)))
-        .add_systems(PostStartup, start_without_menu)
         .add_systems(
             Update,
-            (sync_restored_state, handle_flow, tick_match, respawn_player, mirror_state).chain().in_set(GameFlowSystems),
+            (follow_play, sync_restored_state.run_if(game_running), handle_flow, tick_match, respawn_player, make_late_player, mirror_state).chain().in_set(GameFlowSystems),
         )
         .add_systems(OnEnter(GameState::Paused), pause_time)
         .add_systems(OnExit(GameState::Paused), resume_time);
 }
 
-fn start_without_menu(mode: Res<GameMode>, mut flow: MessageWriter<GameFlow>) {
-    if !mode.start_in_menu {
-        flow.write(GameFlow::StartMatch);
+/// The match of a game without a menu begins with the game, or with Play in the
+/// editor. Stop goes back to the beginning, so that the next Play is a new game:
+/// what the match made is gone with the rest of what Play made.
+fn follow_play(
+    editor: Option<Res<EditorState>>,
+    mode: Res<GameMode>,
+    mut was_running: Local<bool>,
+    mut flow: MessageWriter<GameFlow>,
+    (mut matches, mut next): (ResMut<MatchState>, ResMut<NextState<GameState>>),
+    (mut paused, mut due): (ResMut<PausedByFlow>, ResMut<PlayerDue>),
+) {
+    let running = game_running(editor);
+    if std::mem::replace(&mut *was_running, running) == running {
+        return;
     }
+    if running {
+        if !mode.start_in_menu {
+            flow.write(GameFlow::StartMatch);
+        }
+        return;
+    }
+    // The time stands still in the editor: leaving the pause must not start it.
+    paused.0 = false;
+    due.0 = false;
+    *matches = MatchState { match_index: matches.match_index, ..default() };
+    next.set(GameState::MainMenu);
 }
 
 /// After a hot-restart or a load `MatchState.state` may say a state
@@ -243,23 +289,24 @@ fn handle_flow(
     mut matches: ResMut<MatchState>,
     state: Res<State<GameState>>,
     mut next: ResMut<NextState<GameState>>,
-    scoped: Query<Entity, With<MatchScoped>>,
-    pawns: Query<Entity, With<PlayerPawn>>,
-    spawner: Option<Res<PlayerSpawner>>,
+    scoped: Query<(Entity, Has<PlayerPawn>), With<MatchScoped>>,
+    (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
-    mut pawn_transforms: Query<&mut Transform, With<PlayerPawn>>,
+    mut pawn_transforms: Pawns,
+    mut due: ResMut<PlayerDue>,
 ) {
     // The state "after" this frame's commands, for commands in a row.
     let mut current = *state.get();
     for message in messages.read() {
         match message {
             GameFlow::StartMatch => {
-                for entity in &scoped {
+                for (entity, _) in &scoped {
                     commands.entity(entity).despawn();
                 }
                 let index = matches.match_index + 1;
                 *matches = MatchState { match_index: index, lives_left: mode.lives, ..default() };
-                place_player(&mut commands, spawner.as_deref(), &starts, &mut pawn_transforms);
+                place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawn_transforms);
+                due.0 = starts.is_empty() && spawner.is_none();
                 current = GameState::Playing;
                 next.set(current);
                 info!("flow: match {index} ({})", mode.name);
@@ -274,7 +321,7 @@ fn handle_flow(
                 next.set(current);
             }
             GameFlow::ToMenu => {
-                for entity in &scoped {
+                for (entity, _) in &scoped {
                     commands.entity(entity).despawn();
                 }
                 matches.result = None;
@@ -293,11 +340,9 @@ fn handle_flow(
                     end_match(&mut commands, &mut matches, &mut next, MatchResult::Lost, "no lives left".into());
                     current = GameState::MatchOver;
                 } else {
-                    // Without a spawner the character stays (it is only moved).
-                    if spawner.is_some() {
-                        for pawn in &pawns {
-                            commands.entity(pawn).despawn();
-                        }
+                    // One made for the match goes; one of the level stays (it is only moved).
+                    for (pawn, _) in scoped.iter().filter(|(_, is_pawn)| *is_pawn) {
+                        commands.entity(pawn).despawn();
                     }
                     matches.respawn_in = Some(mode.respawn_delay_secs);
                 }
@@ -329,26 +374,39 @@ fn end_match(
     commands.trigger(MatchEnded { result, reason });
 }
 
-/// Creates the player with the spawner, or moves the [`PlayerPawn`]s back to the
+/// The players, and whether the match made them (or they are in the level).
+type Pawns<'w, 's> = Query<'w, 's, (&'static mut Transform, Has<MatchScoped>), With<PlayerPawn>>;
+
+/// Creates the player from the actor of the start or with the spawner, or moves the [`PlayerPawn`]s back to the
 /// starting point.
 fn place_player(
     commands: &mut Commands,
     spawner: Option<&PlayerSpawner>,
+    actors: Option<&PlayerActorSpawner>,
     starts: &Query<(&PlayerStart, &GlobalTransform)>,
-    pawns: &mut Query<&mut Transform, With<PlayerPawn>>,
+    pawns: &mut Pawns,
 ) {
-    let start = starts
-        .iter()
-        .min_by_key(|(start, _)| start.order)
-        .map(|(_, global)| global.compute_transform())
-        .unwrap_or_default();
+    let start = starts.iter().min_by_key(|(start, _)| start.order);
+    let actor = start.map_or("", |(start, _)| &start.actor);
+    let start = start.map(|(_, global)| global.compute_transform());
+    if let (false, Some(actors)) = (actor.is_empty(), actors) {
+        if pawns.iter().any(|(_, scoped)| !scoped) {
+            warn!("the level has a player of its own and its Player Start makes another one: both move with the same keys. Delete the first, or clear the actor of the Player Start");
+        }
+        // The size is the actor's.
+        let entity = (actors.0)(commands, actor, start.unwrap_or_default().with_scale(Vec3::ONE));
+        commands.entity(entity).insert((PlayerPawn, MatchScoped));
+        return;
+    }
     match spawner {
         Some(spawner) => {
-            let entity = (spawner.0)(commands, start);
+            let entity = (spawner.0)(commands, start.unwrap_or_default());
             commands.entity(entity).insert((PlayerPawn, MatchScoped));
         }
+        // In a level without a `PlayerStart` the player starts where it was put.
         None => {
-            for mut transform in pawns.iter_mut() {
+            let Some(start) = start else { return };
+            for (mut transform, _) in pawns.iter_mut() {
                 transform.translation = start.translation;
                 transform.rotation = start.rotation;
             }
@@ -377,9 +435,9 @@ fn respawn_player(
     time: Res<Time>,
     state: Res<State<GameState>>,
     mut matches: ResMut<MatchState>,
-    spawner: Option<Res<PlayerSpawner>>,
+    (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
-    mut pawns: Query<&mut Transform, With<PlayerPawn>>,
+    mut pawns: Pawns,
 ) {
     if *state.get() != GameState::Playing {
         return;
@@ -393,7 +451,26 @@ fn respawn_player(
         return;
     }
     matches.respawn_in = None;
-    place_player(&mut commands, spawner.as_deref(), &starts, &mut pawns);
+    place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawns);
+}
+
+/// The player of a level that arrived after the beginning of the match. Only the one
+/// that an actor makes: one that is in the level is already where it was put.
+fn make_late_player(
+    mut commands: Commands,
+    mut due: ResMut<PlayerDue>,
+    actors: Option<Res<PlayerActorSpawner>>,
+    starts: Query<(&PlayerStart, &GlobalTransform)>,
+    mut pawns: Pawns,
+) {
+    if !due.0 || starts.is_empty() {
+        return;
+    }
+    due.0 = false;
+    let by_actor = starts.iter().min_by_key(|(start, _)| start.order).is_some_and(|(start, _)| !start.actor.is_empty());
+    if by_actor && !pawns.iter_mut().any(|(_, scoped)| scoped) {
+        place_player(&mut commands, None, actors.as_deref(), &starts, &mut pawns);
+    }
 }
 
 fn mirror_state(state: Res<State<GameState>>, next: Res<NextState<GameState>>, mut matches: ResMut<MatchState>) {
@@ -446,6 +523,61 @@ mod tests {
         app.update();
     }
 
+    fn spawner() -> PlayerActorSpawner {
+        PlayerActorSpawner::new(|commands, actor, at| commands.spawn((Name::new(actor.to_owned()), at)).id())
+    }
+
+    fn made(app: &mut App) -> Vec<Vec3> {
+        app.world_mut().query_filtered::<&Transform, (With<PlayerPawn>, With<MatchScoped>)>().iter(app.world()).map(|at| at.translation).collect()
+    }
+
+    #[test]
+    fn every_play_is_a_new_game() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameMode { start_in_menu: false, ..default() })
+            .insert_resource(EditorState::default())
+            .insert_resource(spawner())
+            .add_plugins(plugin);
+        let at = Transform::from_xyz(1.0, 0.0, 2.0);
+        app.world_mut().spawn((PlayerStart { actor: "hero".into(), ..default() }, at, GlobalTransform::from(at)));
+        app.update();
+        app.update();
+        assert_eq!((state(&app), made(&mut app).len()), (GameState::MainMenu, 0), "nothing begins while the level is edited");
+        for play in 1..=2 {
+            app.world_mut().resource_mut::<EditorState>().playing = true;
+            app.update();
+            app.update();
+            assert_eq!((state(&app), made(&mut app)), (GameState::Playing, vec![at.translation]), "play {play}");
+            send(&mut app, GameFlow::AddScore(3));
+            send(&mut app, GameFlow::Pause);
+            // Stop: the scene goes back, and the time stands still.
+            let hero = app.world_mut().query_filtered::<Entity, With<PlayerPawn>>().single(app.world()).unwrap();
+            app.world_mut().despawn(hero);
+            app.world_mut().resource_mut::<EditorState>().playing = false;
+            app.world_mut().resource_mut::<Time<Virtual>>().pause();
+            app.update();
+            app.update();
+            assert_eq!((state(&app), app.world().resource::<MatchState>().score), (GameState::MainMenu, 0));
+            assert!(app.world().resource::<Time<Virtual>>().is_paused());
+            app.world_mut().resource_mut::<Time<Virtual>>().unpause();
+        }
+    }
+
+    #[test]
+    fn the_player_of_a_level_that_arrives_late() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).insert_resource(GameMode { start_in_menu: false, ..default() }).insert_resource(spawner()).add_plugins(plugin);
+        app.update();
+        app.update();
+        assert_eq!((state(&app), made(&mut app).len()), (GameState::Playing, 0));
+        let at = Transform::from_xyz(4.0, 5.0, 1.0);
+        app.world_mut().spawn((PlayerStart { actor: "hero".into(), ..default() }, at, GlobalTransform::from(at)));
+        app.update();
+        app.update();
+        assert_eq!(made(&mut app), [at.translation], "one, and only once");
+    }
+
     #[test]
     fn menu_play_pause_and_time_limit() {
         let mut app = app(GameMode { time_limit_secs: 1.0, on_time_up: MatchResult::Won, ..default() });
@@ -476,6 +608,30 @@ mod tests {
         let matches = app.world().resource::<MatchState>();
         assert_eq!(matches.result, Some(MatchResult::Won));
         assert_eq!(matches.reason, "time up");
+    }
+
+    /// The Player Start says which actor the player is; a character already in the level is another one.
+    #[test]
+    fn the_start_chooses_the_actor() {
+        let mut app = app(GameMode { lives: 0, respawn_delay_secs: 0.5, ..default() });
+        app.insert_resource(PlayerActorSpawner::new(|commands, actor, at| commands.spawn((Name::new(actor.to_owned()), at)).id()));
+        app.insert_resource(PlayerSpawner::new(|_, _| panic!("the start comes first")));
+        let mut starts = app.world_mut().query::<&mut PlayerStart>();
+        starts.single_mut(app.world_mut()).unwrap().actor = "hero.oxactor".to_owned();
+        let heroes = |app: &mut App| -> Vec<(String, Vec3)> {
+            app.world_mut().query_filtered::<(&Name, &Transform), With<PlayerPawn>>().iter(app.world()).map(|(name, at)| (name.to_string(), at.translation)).collect()
+        };
+        let hero = vec![("hero.oxactor".to_owned(), Vec3::new(1.0, 0.0, 2.0))];
+        send(&mut app, GameFlow::StartMatch);
+        assert_eq!(heroes(&mut app), hero);
+        send(&mut app, GameFlow::PlayerDied);
+        assert_eq!(heroes(&mut app), []);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!(heroes(&mut app), hero, "it comes back");
+        send(&mut app, GameFlow::StartMatch);
+        assert_eq!(heroes(&mut app), hero, "one per match");
     }
 
     #[test]

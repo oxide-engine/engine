@@ -16,6 +16,7 @@ use super::{AssetPart, EditorCamera, EditorOnly, EditorState};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::archetype::ArchetypeId;
 use bevy::prelude::*;
+use bevy::reflect::TypeRegistry;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use std::collections::HashMap;
 
@@ -54,10 +55,14 @@ pub enum ActorIcon {
     Fixture,
     Projector,
     Laser,
+    FirstPersonPlayer,
+    Trigger,
+    /// An instance of an actor, when nothing of it can be seen.
+    Actor,
 }
 
 impl ActorIcon {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::PointLight,
         Self::SpotLight,
         Self::DirectionalLight,
@@ -81,6 +86,9 @@ impl ActorIcon {
         Self::Fixture,
         Self::Projector,
         Self::Laser,
+        Self::FirstPersonPlayer,
+        Self::Trigger,
+        Self::Actor,
     ];
 
     /// The component that gives the icon (its type name without the path).
@@ -110,6 +118,9 @@ impl ActorIcon {
             Self::Fixture => "Fixture",
             Self::Projector => "Projector",
             Self::Laser => "LaserProjector",
+            Self::FirstPersonPlayer => "FirstPersonController",
+            Self::Trigger => "Sensor",
+            Self::Actor => "Actor",
         }
     }
 
@@ -139,6 +150,9 @@ impl ActorIcon {
             Self::Fixture => "fixture",
             Self::Projector => "projector",
             Self::Laser => "laser",
+            Self::FirstPersonPlayer => "player-first-person",
+            Self::Trigger => "actor-trigger",
+            Self::Actor => "actor",
         }
     }
 
@@ -172,6 +186,9 @@ impl ActorIcon {
             Self::Fixture => mask!("fixture"),
             Self::Projector => mask!("projector"),
             Self::Laser => mask!("laser"),
+            Self::FirstPersonPlayer => mask!("player-first-person"),
+            Self::Trigger => mask!("actor-trigger"),
+            Self::Actor => mask!("actor"),
         }
     }
 
@@ -192,7 +209,7 @@ impl ActorIcon {
         let rgb = match self {
             Self::PointLight | Self::SpotLight | Self::DirectionalLight => colors::LIGHT,
             Self::Camera | Self::Cameraman | Self::CameraRail => colors::CAMERA,
-            Self::PlayerStart => colors::PLAYER_START,
+            Self::PlayerStart | Self::FirstPersonPlayer => colors::PLAYER_START,
             Self::Audio => colors::AUDIO,
             Self::Particles => colors::PARTICLES,
             Self::Splat => colors::SPLAT,
@@ -205,6 +222,7 @@ impl ActorIcon {
             Self::RenderSettings => colors::RENDER_SETTINGS,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Laser => colors::LIVE,
+            Self::Trigger | Self::Actor => colors::ACTOR,
         };
         Color::srgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
     }
@@ -293,6 +311,9 @@ fn collect(world: &mut World, mut kinds: Local<HashMap<ArchetypeId, Option<Actor
             let Some(icon) = icon else { continue };
             for entity in archetype.entities() {
                 let entity = entity.id();
+                if icon == ActorIcon::Actor && has_geometry(world, entity, &registry) {
+                    continue;
+                }
                 let Some(place) = world.get::<GlobalTransform>(entity) else { continue };
                 let color = match icon {
                     ActorIcon::PointLight => world.get::<PointLight>(entity).map(|light| light.color),
@@ -305,6 +326,20 @@ fn collect(world: &mut World, mut kinds: Local<HashMap<ArchetypeId, Option<Actor
         }
     }
     world.resource_mut::<Actors>().0 = actors;
+}
+
+/// Something below `entity` can be seen.
+fn has_geometry(world: &World, entity: Entity, registry: &TypeRegistry) -> bool {
+    let below = world.get::<Children>(entity).into_iter().flat_map(|children| children.iter());
+    below.into_iter().any(|child| {
+        let seen = world.inspect_entity(child).is_ok_and(|mut components| {
+            components.any(|(_, info)| {
+                let kind = info.type_id().and_then(|id| registry.get(id)).and_then(|kind| kind.type_info().type_path_table().ident());
+                kind.is_some_and(|kind| GEOMETRY.contains(&kind))
+            })
+        });
+        seen || has_geometry(world, child, registry)
+    })
 }
 
 /// The colour of a light as an icon colour: as bright as it can be, so a
@@ -450,6 +485,21 @@ mod tests {
         // A decal's mesh is the box it projects into.
         assert_eq!(classify(["Decal", "Mesh3d", "ForwardDecal"]), Some(ActorIcon::Decal));
         assert_eq!(classify(["Transform", "Name"]), None);
+    }
+
+    /// An instance of an actor keeps its icon only while nothing of it is seen.
+    #[test]
+    fn an_actor_with_something_to_see_has_no_icon() {
+        assert_eq!(classify(["Transform", "Actor"]), Some(ActorIcon::Actor));
+        assert_eq!(classify(["Transform", "Actor", "FirstPersonController"]), Some(ActorIcon::FirstPersonPlayer));
+        let mut world = World::new();
+        let mut registry = TypeRegistry::new();
+        registry.register::<Mesh3d>();
+        let root = world.spawn(Transform::default()).id();
+        let middle = world.spawn((Transform::default(), ChildOf(root))).id();
+        assert!(!has_geometry(&world, root, &registry));
+        world.spawn((Mesh3d::default(), ChildOf(middle)));
+        assert!(has_geometry(&world, root, &registry));
     }
 
     #[test]

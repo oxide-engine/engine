@@ -197,11 +197,49 @@ fn spawn_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// Creates the instance: at the given point, where the ray from the viewport point
 /// meets the scene (or the plane at height 0), or in front of the camera.
 pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> {
+    let parent = request.parent.map(|bits| {
+        let parent = Entity::try_from_bits(bits).filter(|entity| world.get_entity(*entity).is_ok()).ok_or_else(|| format!("entity {bits} does not exist"))?;
+        Ok::<_, String>(crate::actors::methods::parent_for(world, parent))
+    });
+    let parent = parent.transpose()?;
+    let asleep = parent.is_some_and(|parent| world.get::<bevy::ecs::entity_disabling::Disabled>(parent).is_some());
+    let entity = spawn_object(world, request, asleep.then_some(parent).flatten())?;
+    match parent {
+        Some(parent) if asleep => crate::actors::instance::adopt(world, entity, parent),
+        Some(parent) => {
+            world.entity_mut(entity).insert(ChildOf(parent));
+        }
+        None => {}
+    }
+    Ok(entity)
+}
+
+/// `inside`: the object of an open actor the new one will hang from.
+fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>) -> Result<Entity, String> {
+    // An actor: a file, or one declared in code (which has no file to look for).
+    if oxide_protocol::actors::is_actor_file(&request.path) || !request.path.contains('.') {
+        let definition = crate::actors::definition::get(world, &request.path)?;
+        #[cfg(feature = "render")]
+        if let Some(open) = inside.and_then(|parent| crate::actors::window::path_of(world, parent))
+            && (definition.actor == open || definition.uses.contains(&open))
+        {
+            return Err(format!("{} cannot go inside {open}: it contains it", request.path));
+        }
+        let mut position = place(world, request, inside.is_some())?;
+        if request.position.is_none() && inside.is_none() {
+            position.z += feet_below(&definition);
+        }
+        let entity = crate::actors::instance::spawn_as(world, &definition.actor, Transform::from_translation(position), inside.is_some())?;
+        let name = request.name.clone().unwrap_or_else(|| crate::actors::methods::label(&request.path).to_owned());
+        world.entity_mut(entity).insert(Name::new(name));
+        info!("placed {} at {position}", request.path);
+        return Ok(entity);
+    }
     let sound = is_sound(&request.path);
     let ui = is_ui_document(&request.path);
     let splat = is_splat(&request.path);
     if !is_instantiable(&request.path) && !sound && !ui && !splat {
-        return Err(format!("{}: only glTF scenes, sounds, UI documents and Gaussian splats can be placed in the level", request.path));
+        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents and Gaussian splats can be placed in the level", request.path));
     }
     // A splat is imported to `<source>.oxsplat`.
     let imported = if splat { format!("{}.oxsplat", request.path) } else { request.path.clone() };
@@ -210,15 +248,7 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
     {
         return Err(format!("{} is not among the imported assets of the project", request.path));
     }
-    let position = match (request.position, request.viewport) {
-        (Some(position), _) => Vec3::from_array(position),
-        (None, viewport) => point_at(world, viewport.map(Vec2::from_array))?,
-    };
-    let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
-    let position = match snap {
-        Some(step) if step > 0.0 => (position / step).round() * step,
-        _ => position,
-    };
+    let position = place(world, request, inside.is_some())?;
     let name = request.name.clone().unwrap_or_else(|| file_stem(&request.path));
     // A sound becomes an Audio Emitter with that clip.
     #[cfg(feature = "audio")]
@@ -266,6 +296,38 @@ pub fn spawn(world: &mut World, request: &SpawnAsset) -> Result<Entity, String> 
         .id();
     info!("placed {} at {position}", request.path);
     Ok(entity)
+}
+
+/// How far below its origin an actor touches the ground: a character has it in the middle of
+/// its body.
+fn feet_below(definition: &crate::actors::Definition) -> f32 {
+    #[cfg(feature = "physics")]
+    {
+        use crate::actors::definition::find;
+        use oxide_physics::{CharacterController, Collider};
+        let components = definition.components(0);
+        if find::<CharacterController>(components).is_some()
+            && let Some(Collider::Capsule { height, .. } | Collider::Cylinder { height, .. }) = find::<Collider>(components)
+        {
+            return height / 2.0;
+        }
+    }
+    let _ = definition;
+    0.0
+}
+
+/// The point a request asks for, on the grid. `inside` an actor, its origin if it does not say.
+fn place(world: &mut World, request: &SpawnAsset, inside: bool) -> Result<Vec3, String> {
+    let position = match (request.position, request.viewport) {
+        (Some(position), _) => Vec3::from_array(position),
+        (None, _) if inside => Vec3::ZERO,
+        (None, viewport) => point_at(world, viewport.map(Vec2::from_array))?,
+    };
+    let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
+    Ok(match snap {
+        Some(step) if step > 0.0 => (position / step).round() * step,
+        _ => position,
+    })
 }
 
 /// Where something dropped at `viewport` (0..1 in the game window) goes.
@@ -357,6 +419,9 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     // Assets with a new name: the level follows them now that the manifest has
     // it. A moved model is then spawned again from the new path.
     let followed = crate::used_assets::follow_moves(world, &request.moved);
+    if !request.moved.is_empty() {
+        crate::actors::definition::follow_moves(world, &request.moved);
+    }
     crate::play::follow_moves(world, &request.moved);
     if followed > 0 {
         info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());
@@ -383,6 +448,16 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();
+    // The actors that changed: their instances follow them.
+    request.paths.retain(|path| {
+        let actor = oxide_protocol::actors::is_actor_file(path);
+        if actor {
+            let count = crate::actors::instance::changed(world, path, None);
+            info!("actor reloaded: {path} ({count} instances)");
+            reloaded.push(path.clone());
+        }
+        !actor
+    });
     request.paths.retain(|path| {
         let collision = path.ends_with(".collision");
         if collision {
@@ -393,6 +468,8 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     #[cfg(feature = "tarsia")]
     if crate::tarsia::reload_changed_scripts(world, &request.paths) {
         reloaded.push("tarsia.oxbc".to_owned());
+    } else if reloaded.iter().any(|path| oxide_protocol::actors::is_actor_file(path)) {
+        crate::tarsia::follow_actors(world);
     }
     // The instances of changed glTFs are regenerated from a new version.
     let assets = world.get_resource::<ProjectAssets>().cloned();

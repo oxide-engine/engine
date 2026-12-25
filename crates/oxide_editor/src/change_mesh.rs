@@ -139,7 +139,7 @@ mod tests {
     use serde_json::json;
 
     fn row(id: u64, kinds: Vec<EntityIcon>) -> EntityRow {
-        EntityRow { id, name: Some(format!("Object {id}")), parent: None, kinds, script: None, folder: None }
+        EntityRow { id, name: Some(format!("Object {id}")), parent: None, kinds, script: None, actor: None, folder: None }
     }
 
     #[test]

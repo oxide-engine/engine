@@ -64,6 +64,9 @@ pub enum AssetKind {
     WeatherPreset,
     /// Climate (`.oxclimate`, RON): the presets of each season, for the forecast.
     Climate,
+    /// Actor (`.oxactor`, RON): objects made once and placed in the levels many
+    /// times (`docs/actors.md`).
+    Actor,
 }
 
 /// The files that go with an asset, if its kind has any: the data of a
@@ -96,7 +99,7 @@ impl AssetKind {
         use AssetKind::*;
         matches!(
             self,
-            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | Actor
         )
     }
 
@@ -129,6 +132,7 @@ impl AssetKind {
             "oxterrain" => Self::Terrain,
             "oxweather" => Self::WeatherPreset,
             "oxclimate" => Self::Climate,
+            "oxactor" => Self::Actor,
             _ => return None,
         })
     }

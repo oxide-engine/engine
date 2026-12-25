@@ -50,10 +50,12 @@ impl Picker<'_, '_> {
             .with_filter(&filter);
         let (hit, distance) = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance))?;
         // A piece of an asset (a mesh of a glTF): the whole instance is selected.
-        Some(match self.parts.get(hit) {
-            Ok(part) => (part.instance, distance, Some(hit)),
-            Err(_) => (hit, distance, None),
-        })
+        // The asset may be itself a piece of something: the outermost.
+        let mut owner = hit;
+        while let Ok(part) = self.parts.get(owner) {
+            owner = part.instance;
+        }
+        Some((owner, distance, (owner != hit).then_some(hit)))
     }
 }
 

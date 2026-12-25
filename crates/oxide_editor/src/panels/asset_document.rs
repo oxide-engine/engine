@@ -53,6 +53,14 @@ pub fn save_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     if crate::waveform::editor_for(path).is_some() {
         return crate::waveform::save(path, cx);
     }
+    if let Some(saved) = crate::actor_window::save(path, cx) {
+        return saved;
+    }
+    write_draft(path, cx)
+}
+
+/// Writes the draft as it is, whoever edits it.
+pub fn write_draft(path: &str, cx: &mut App) -> anyhow::Result<()> {
     let Some(text) = DRAFTS.with(|drafts| drafts.borrow().get(path).cloned()) else { return Ok(()) };
     let file = ProjectState::global(cx)
         .read(cx)
@@ -117,6 +125,10 @@ pub fn register(cx: &mut App) {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::material::MaterialPanel::new(path, cx)))
     });
+    register_panel(cx, crate::actor_window::PANEL_NAME, |_, _, cx| {
+        let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
+        panel_handle(cx.new(|cx| crate::actor_window::ActorPanel::new(path, cx)))
+    });
     register_panel(cx, crate::effect::PANEL_NAME, |_, _, cx| {
         let path = BUILDING.with(|building| building.borrow().clone()).unwrap_or_default();
         panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path, cx)))
@@ -160,6 +172,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
     // Particle effects: a single panel, the editor with the preview.
     if kind == AssetKind::Effect {
         let editor = panel_handle(cx.new(|cx| crate::effect::EffectPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
+    // Actors: tree, picture and Details in one panel.
+    if kind == AssetKind::Actor {
+        let editor = panel_handle(cx.new(|cx| crate::actor_window::ActorPanel::new(path.to_owned(), cx)));
         let layout = DockLayout::tabs().panel_view(editor, cx);
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
@@ -521,6 +540,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::AnimGraph
         | AssetKind::WeatherPreset
         | AssetKind::Climate
+        | AssetKind::Actor
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::MaterialFunction => source_view(&source),

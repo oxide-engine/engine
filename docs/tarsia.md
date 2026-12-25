@@ -168,8 +168,6 @@ A `system` is not attached to an entity: it lives at world/scene level (visible 
 
 ```rust
 // Content/scripts/waves.ox
-use enemies.HunterPrefab
-
 system WaveDirector {
     @range(1s..60s)
     rest_time: Duration = 8s
@@ -189,7 +187,7 @@ system WaveDirector {
         let total = enemies_per_wave * current_wave
 
         for sp in entities(with: EnemySpawnPoint).shuffled().cycled().take(total) {
-            spawn HunterPrefab { Transform.position: sp.Transform.position }
+            spawn Hunter { position: sp.Transform.position }
             wait 0.25s
         }
         become Fighting
@@ -277,21 +275,48 @@ Every `.ox` file under `Content/scripts/` is a module (e.g. `Content/scripts/ai/
 
 ### 6. Entity creation (`spawn`)
 
-You can instantiate a component written in Tarsia with its fields, or name the components of the entity one by one:
+`spawn` makes an instance of an Actor ([actors.md](actors.md)), with everything that is in it:
+
+```rust
+component Den {
+    /// Chosen in Details among the Actors of the project.
+    guard: actor = "enemies/orc.oxactor"
+
+    initial state Ready {
+        let orc = spawn Orc { position: Transform.position, speed: 3, target: self }
+        spawn "enemies/orc.oxactor" { Health.current: 50.0 }
+        spawn (guard) { position: vec3(2.0, 0.0, 0.0) }
+        wait forever
+    }
+}
+```
+
+- **By name**: the name of the file without its extension, or the one an Actor made in code is declared with (`Turret` for `"Enemies/Turret"`). An exact name comes first; otherwise upper case, spaces and `_` do not count. If more than one Actor has it, it is an error that lists them (T0234): write the path.
+- **By path**, from `Content/`.
+- **By value**, in parentheses: a field of type `actor`, or a string that holds a name or a path.
+
+Between the braces, for the root of the Actor: `position`, `rotation`, `scale`; the exported fields of its script (`speed`, or `Orc.speed`); the fields of its Rust components, by the short name of the component (`Health.current`). A component that the Actor does not have is added with its default. The variants of a Rust enum are written as strings (`Health.kind: "Boss"`). These values are the changes of the instance: for everything else it follows its Actor.
+
+The entity can be used at once, sent an event, given to another `spawn`. Its objects are there at the end of the tick, and its script starts in the next one.
+
+What is wrong is an error of the compiler when it can be known: an Actor that does not exist (T0235), a value in parentheses that cannot be one (T0236), a field that is not there (T0231) or has another type (T0229). Outside the running game (import, `oxide tarsia check`) a name that no file has is only a warning, because the engine and the game may declare it in code. While the game runs, a field that cannot be written is reported in the log and the Actor is spawned without it; an Actor that cannot be found is reported and the entity is removed.
+
+Without an Actor, you can name a component written in Tarsia, or the components of the entity one by one:
 
 ```rust
 let rocket = spawn Rocket {
-    Transform.position: muzzle_pos,
+    position: muzzle_pos,
     owner: self,
 }
 
 let spark = spawn {
     Transform(position: hit_pos),
     Spark(life: 0.4s),
+    PointLight(intensity: 800.0),
 }
 ```
 
-The entity can have Transform (`position`, `rotation`, `scale`) and one component written in Tarsia, the script that it runs; every value names its field. Anything else is an error (T0231): the components of the engine and those written in Rust cannot be put on it yet.
+An entity has one component written in Tarsia, the script that it runs; the Rust ones start from their default (`#[reflect(Component, Default)]`), and every value names its field. If an Actor and a component have the same name, `spawn Orc` means the Actor; `spawn { Orc(speed: 3.0) }` is the component alone.
 
 ### 7. The camera (`camera.*`)
 
@@ -332,7 +357,7 @@ component Overlook {
 
 - **Scalars and math:** `bool`, `int` (64 bit), `float` (32 bit, aligned with Bevy/`glam`), `string`, `vec2`, `vec3`, `vec4`, `quat`, `color`.
 - **Dedicated units:** `Duration` (`1.5s`, `200ms`, `tick`) and `Angle` (`90deg`, `0.5rad`). Distances and speeds stay `float` / `vec3`, 1:1 compatible with `glam`, with `@unit("m")` / `@range(...)` as metadata for the Inspector.
-- **ECS and asset references:** `entity`, `entity<A, B>` (refined), `asset<T>`, `prefab<T>`.
+- **ECS and asset references:** `entity`, `entity<A, B>` (refined), `asset<T>`, `actor` (an Actor to spawn: Details offers the ones of the project, those made in code included).
 - **No `null`:** `T?` represents an optional value (`none` when absent). You extract it with `if let x = expr`, `let x = expr else { return }`, `expr?` or `expr ?? default`.
 - **Value composites (zero GC):** `struct`, `enum` with data, lists `[T]` and maps `{K: V}` have **value semantics**: assigning them never creates shared mutable aliases. Internally, lists, maps and strings use *small-buffer optimization* + *Copy-on-Write* (`Arc`), so copying them costs $O(1)$ and they can never form cycles (`entity` values are numeric IDs with a generation, not pointers).
 - **Non-recursive tasks:** async `task`s cannot call themselves or form async call cycles (checked by the compiler on the call graph). As a result, the maximum async stack size of each `component` and `system` is a **constant known at compile time**: zero heap allocations during gameplay.

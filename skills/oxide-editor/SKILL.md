@@ -77,6 +77,8 @@ much faster.
 | Change a value, as in Details | `entity.set_field`, `entity.reset_field`, `edit.undo`, `edit.redo` |
 | Add things | `entity.create kind=cube`, `component.types`, `component.add`, `content.spawn path=<glTF>` |
 | Save and open levels | `scene.save path=<levels/x.scn.ron>`, `level.open path=<levels/x.scn.ron>`, `level.current` |
+| Actors: objects made once and placed many times (`.oxactor`, or declared in the game's code; the engine has some) | `actor.list`, `content.spawn path=<actor>`, `actor.create path=<x.oxactor> entities=[…]`, `actor.tree entity=<id>`, `actor.reset`, `actor.unpack` |
+| Edit an Actor in its window | `actor.open path=<x.oxactor>`, `actor.add`, `actor.move`, `entity.set_field` on its objects, `actor.save` |
 | Assets in `Content/` | `content.list`, `content.search text=<words>`, `content.create kind=<kind> name=<name>`, `asset.open path=<path>` |
 | Play | `play.start`, `play.stop` |
 | Run a menu command | `command.run command=<id>` |

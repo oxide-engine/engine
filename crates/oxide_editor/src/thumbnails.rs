@@ -243,6 +243,7 @@ fn rendered(kind: AssetKind) -> Option<ThumbnailKind> {
         AssetKind::Effect => Some(ThumbnailKind::Effect),
         AssetKind::Gltf => Some(ThumbnailKind::Model),
         AssetKind::Splat => Some(ThumbnailKind::Splat),
+        AssetKind::Actor => Some(ThumbnailKind::Actor),
         _ => None,
     }
 }
@@ -269,6 +270,7 @@ fn key(record: &AssetRecord, db: &AssetDatabase) -> String {
         ThumbnailKind::Effect => "fx",
         ThumbnailKind::Model => "mdl",
         ThumbnailKind::Splat => "splat",
+        ThumbnailKind::Actor => "actor",
     };
     format!("{prefix}-{:016x}", hash.0)
 }

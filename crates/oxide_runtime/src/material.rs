@@ -345,9 +345,12 @@ fn slots_method(
     models: Query<&ModelMaterials>,
     parts: Query<(Entity, &oxide_remote::AssetPart, PartMaterial), Or<(With<Mesh3d>, With<oxide_render::facet::FacetMesh3d>)>>,
     materials: Res<Assets<StandardMaterial>>,
+    windows: Option<Res<crate::actors::window::ActorWindows>>,
 ) -> BrpResult {
     let request: protocol::SlotsParams = parse_params(params)?;
     let entity = Entity::try_from_bits(request.entity).ok_or_else(|| invalid_params("invalid entity"))?;
+    // The model of an object of an actor's window is on what the window shows.
+    let entity = windows.and_then(|windows| windows.copy_of(entity)).unwrap_or(entity);
     let model = models.get(entity).ok();
     let mut reply = protocol::Slots::default();
     for (part, owner, material) in &parts {

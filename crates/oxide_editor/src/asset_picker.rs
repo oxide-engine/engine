@@ -62,7 +62,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         return Some(known.to_vec());
     }
     // A game component: if the text is an asset, it is a reference.
-    let kind = record(value, cx)?.kind;
+    let kind = file_record(value, cx)?.kind;
     Some(same_family(kind))
 }
 
@@ -76,10 +76,39 @@ fn same_family(kind: AssetKind) -> Vec<AssetKind> {
 }
 
 fn record(path: &str, cx: &App) -> Option<AssetRecord> {
+    file_record(path, cx).or_else(|| in_code(cx).find(|record| record.path == path))
+}
+
+fn file_record(path: &str, cx: &App) -> Option<AssetRecord> {
     if path.is_empty() {
         return None;
     }
     ProjectState::global(cx).read(cx).current.as_ref()?.record(path).cloned()
+}
+
+/// The actors without a file, declared in the code of the game or of the engine: they
+/// are chosen like those of the project, with their name in place of a path.
+fn in_code(cx: &App) -> impl Iterator<Item = AssetRecord> {
+    let actors = &crate::session::Session::global(cx).read(cx).actors;
+    actors.iter().filter(|entry| is_in_code(&entry.actor, AssetKind::Actor) && entry.error.is_none()).map(|entry| AssetRecord {
+        guid: oxide_project::AssetGuid::new(),
+        path: entry.actor.clone(),
+        kind: AssetKind::Actor,
+        size: 0,
+        modified: 0,
+        hash: String::new(),
+        dependencies: Vec::new(),
+        missing: Vec::new(),
+        texture: None,
+        gltf: None,
+        splat: None,
+        animations: Vec::new(),
+        joints: 0,
+    })
+}
+
+fn is_in_code(path: &str, kind: AssetKind) -> bool {
+    kind == AssetKind::Actor && !oxide_protocol::actors::is_actor_file(path)
 }
 
 /// The name of an asset without extension: icon and color tell the type.
@@ -125,6 +154,9 @@ fn details(path: &str, cx: &mut App) -> AnyElement {
             .child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(path.to_owned()))
             .into_any_element();
     };
+    if is_in_code(path, record.kind) {
+        return div().p_1().max_w(px(420.)).text_sm().child(crate::actors::describe(path, cx)).into_any_element();
+    }
     let folder = parent_folder(path).filter(|folder| !folder.is_empty()).map_or("Content".to_owned(), |folder| format!("Content / {}", folder.replace('/', " / ")));
     let line = |label: SharedString, value: String| {
         div()
@@ -175,6 +207,9 @@ pub fn open_button(id: impl Into<gpui::ElementId>, path: String) -> impl IntoEle
 /// Opens an asset of a field in its editor, the list of the field closed first.
 fn open_in_editor(path: &str, cx: &mut App) {
     AssetPicker::close(cx);
+    if record(path, cx).is_some_and(|record| is_in_code(path, record.kind)) {
+        return crate::actors::edit(path, cx);
+    }
     crate::asset_actions::open_asset(path, cx);
 }
 
@@ -252,6 +287,7 @@ pub fn field_with(
     };
     let creatable = creatable(&kinds);
     let openable = found.is_some().then(|| current.to_owned());
+    let has_file = found.as_ref().is_some_and(|record| !is_in_code(current, record.kind));
     let new_pick = pick.clone();
     let dropped = (kinds, pick);
     let accepts = dropped.0.clone();
@@ -318,7 +354,7 @@ pub fn field_with(
         )
         .when(found.is_some(), |this| {
             this.child(open_button(SharedString::from(format!("asset-open|{id}")), current.to_owned()))
-                .child(show_button(SharedString::from(format!("asset-show|{id}")), current.to_owned()))
+                .when(has_file, |this| this.child(show_button(SharedString::from(format!("asset-show|{id}")), current.to_owned())))
         })
         .when(!creatable.is_empty(), |this| {
             let label = tr(kind_label(creatable[0].kind()));
@@ -500,12 +536,13 @@ impl AssetPicker {
             .db
             .assets
             .values()
+            .cloned()
+            .chain(in_code(cx))
             .filter(|record| open.kinds.contains(&record.kind) && own != Some(record.path.as_str()))
             .filter(|record| {
                 let path = record.path.to_lowercase();
                 words.iter().all(|word| path.contains(word))
             })
-            .cloned()
             .collect();
         found.sort_by_key(|record| (display_name(&record.path).to_lowercase(), record.path.clone()));
         found
@@ -521,7 +558,8 @@ impl AssetPicker {
         let what = open.kinds.first().map(|kind| tr(kind_label(*kind))).unwrap_or_default();
         let count = found.len();
         let height = ROW * count.clamp(1, ROWS) as f32;
-        let known = record(&current, cx).is_some();
+        let known = record(&current, cx).map(|record| record.kind);
+        let has_file = known.is_some_and(|kind| !is_in_code(&current, kind));
 
         let rows = {
             let (found, current) = (found.clone(), current.clone());
@@ -580,7 +618,7 @@ impl AssetPicker {
                         .p_1()
                         .border_t_1()
                         .border_color(rgb(0x3a3a3a))
-                        .when(known, |this| {
+                        .when(known.is_some(), |this| {
                             this.child(action(
                                 "asset-picker-open",
                                 Some("open"),
@@ -588,13 +626,18 @@ impl AssetPicker {
                                 Rc::new(move |_, cx| {
                                     Self::close(cx);
                                     let path = edited.clone();
+                                    if !has_file {
+                                        return crate::actors::edit(&path, cx);
+                                    }
                                     let workspace = crate::workspace::Workspace::global(cx);
                                     cx.defer(move |cx| {
                                         workspace.update(cx, |workspace, cx| workspace.open_asset_document(path, cx));
                                     });
                                 }),
                             ))
-                            .child(action(
+                        })
+                        .when(has_file, |this| {
+                            this.child(action(
                                 "asset-picker-show",
                                 Some("browse"),
                                 tr("Show in Content Browser"),
@@ -632,7 +675,7 @@ fn row(index: usize, record: &AssetRecord, highlighted: bool, current: bool, win
             .into_any_element(),
         None => picture(&record.path, record.kind, 32., cx),
     };
-    let folder = parent_folder(&record.path).filter(|folder| !folder.is_empty()).unwrap_or("Content").to_owned();
+    let folder = parent_folder(&record.path).filter(|folder| !folder.is_empty()).unwrap_or(if is_in_code(&record.path, record.kind) { "" } else { "Content" }).to_owned();
     div()
         .id(("asset-picker-row", index))
         .w_full()

@@ -24,6 +24,11 @@ pub const TARSIA_SCRIPT: &str = "oxide_tarsia::bevy_runtime::TarsiaScript";
 pub const EDITOR_FOLDER: &str = "oxide_runtime::folders::EditorFolder";
 /// The pieces of an asset instance (the nodes of a glTF): the Outliner shows the instance.
 pub const ASSET_PART: &str = "oxide_remote::editor::AssetPart";
+/// On an instance of an actor whose objects are in the world, and on those objects.
+const ACTOR_STATE: &str = "oxide_runtime::actors::ActorState";
+const ACTOR_PART: &str = "oxide_runtime::actors::ActorPart";
+/// On the objects of an actor open in its window.
+const DISABLED: &str = "bevy_ecs::entity_disabling::Disabled";
 
 pub struct BrpClient {
     agent: ureq::Agent,
@@ -57,6 +62,8 @@ pub struct EntityRow {
     pub kinds: Vec<crate::icons::EntityIcon>,
     /// The Tarsia script of the entity (`TarsiaScript.script`), if it has one.
     pub script: Option<String>,
+    /// The actor it is an instance of (`Actor.actor`).
+    pub actor: Option<String>,
     /// The Outliner folder (`EditorFolder`), for the roots.
     pub folder: Option<String>,
 }
@@ -76,6 +83,8 @@ pub struct EntityComponents {
     pub material_slots: Option<Vec<oxide_protocol::material::Slot>>,
     /// The default value of the components that have one (Reset to Default).
     pub defaults: std::collections::HashMap<String, Value>,
+    /// The objects of the actor instance it is, or is a piece of.
+    pub actor: Option<oxide_protocol::actors::ActorTree>,
 }
 
 impl BrpClient {
@@ -117,6 +126,11 @@ impl BrpClient {
     fn call_typed<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
         let value = self.call(method, Some(serde_json::to_value(params)?))?;
         serde_json::from_value(value).with_context(|| format!("{method}: unexpected response"))
+    }
+
+    /// [`Self::call`] with typed parameters and reply.
+    pub fn call_as<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
+        self.call_typed(method, params)
     }
 
     fn call_level<R: DeserializeOwned>(&self, method: &str, params: impl Serialize) -> Result<R> {
@@ -205,12 +219,15 @@ impl BrpClient {
         let script = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Script).map(|(_, path)| path.clone());
         // So is the shape: the Outliner shows a sphere as a sphere.
         let shape = detect.iter().find(|(kind, _)| kind.is_shape()).map(|(_, path)| path.clone());
+        // And the actor: its name decides the icon.
+        let actor = detect.iter().find(|(kind, _)| *kind == crate::icons::EntityIcon::Actor).map(|(_, path)| path.clone());
         let mut option = vec![NAME.to_owned(), CHILD_OF.to_owned()];
         if folders {
             option.push(EDITOR_FOLDER.to_owned());
         }
         option.extend(script.clone());
         option.extend(shape.clone());
+        option.extend(actor.clone());
         let result = self.call(
             "world.query",
             Some(json!({
@@ -235,6 +252,10 @@ impl BrpClient {
                     for kind in entity.kinds.iter_mut().filter(|kind| kind.is_shape()) {
                         *kind = crate::icons::shape_from_value(value);
                     }
+                }
+                if let Some(path) = &actor {
+                    let value = row.get("components").and_then(|components| components.get(path));
+                    entity.actor = value.and_then(|value| value.get("actor")).and_then(Value::as_str).map(str::to_owned);
                 }
                 if let Some(path) = &script {
                     entity.script = row
@@ -297,6 +318,14 @@ impl BrpClient {
         }
         let names: Vec<String> = out.values.iter().map(|(name, _)| name.clone()).collect();
         out.defaults = self.component_defaults(&names);
+        // An object of an actor goes back to what the actor says.
+        if names.iter().any(|name| name == ACTOR_STATE || name == ACTOR_PART)
+            && let Ok(mut tree) = self.call_typed::<oxide_protocol::actors::ActorTree>(oxide_protocol::actors::methods::TREE, editing::EntityId { entity })
+        {
+            out.defaults.extend(std::mem::take(&mut tree.values));
+            out.actor = Some(tree);
+        }
+        out.values.retain(|(name, _)| ![ACTOR_STATE, ACTOR_PART, ASSET_PART, DISABLED].contains(&name.as_str()));
         out.values.sort_by(|a, b| a.0.cmp(&b.0));
         out.unreadable.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(out)
@@ -362,7 +391,7 @@ fn parse_row(row: &Value) -> Option<EntityRow> {
         .and_then(Value::as_str)
         .map(crate::folders::normalize)
         .filter(|path| !path.is_empty());
-    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, folder })
+    Some(EntityRow { id, name, parent, kinds: Vec::new(), script: None, actor: None, folder })
 }
 
 /// Label of an unnamed entity, in the Bevy format (`index v generation`).
@@ -393,11 +422,11 @@ mod tests {
         });
         assert_eq!(
             parse_row(&named),
-            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, folder: None })
+            Some(EntityRow { id: 7, name: Some("Cube".into()), parent: Some(3), kinds: Vec::new(), script: None, actor: None, folder: None })
         );
 
         let unnamed = json!({ "entity": 9, "components": {} });
-        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, folder: None }));
+        assert_eq!(parse_row(&unnamed), Some(EntityRow { id: 9, name: None, parent: None, kinds: Vec::new(), script: None, actor: None, folder: None }));
     }
 
     #[test]
@@ -441,12 +470,12 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        self.create_entities(kind, parent)?.first().copied().context("nothing was created")
+        self.create_entities(kind, parent, None)?.first().copied().context("nothing was created")
     }
 
     /// The new entity, then what came with it.
-    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<Vec<u64>> {
-        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent })?;
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position })?;
         Ok(created.entities)
     }
 
