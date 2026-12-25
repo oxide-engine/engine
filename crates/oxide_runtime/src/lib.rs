@@ -56,6 +56,8 @@ pub mod thumbnails;
 pub mod scene;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;
+#[cfg(feature = "tarsia")]
+mod tarsia_actors;
 
 use bevy::app::PluginGroupBuilder;
 use bevy::log::LogPlugin;

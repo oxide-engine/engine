@@ -1,11 +1,13 @@
+use oxide_tarsia::actors::{ActorRoot, ActorSchema, ActorScript, ActorsKnown};
 use oxide_tarsia::bytecode::BytecodeModule;
 use oxide_tarsia::checker::ReferenceTarget;
 use oxide_tarsia::diagnostic::Severity;
 use oxide_tarsia::ide::{CompletionKind, IdeAnalysis, SemanticKind};
 use oxide_tarsia::lexer::lex;
 use oxide_tarsia::parser::parse;
+use oxide_tarsia::project::TarsiaProject;
 use oxide_tarsia::span::FileId;
-use oxide_tarsia::types::WorldSchema;
+use oxide_tarsia::types::{ComponentSchema, FieldSchema, Type, WorldSchema};
 use oxide_tarsia::vm::{NullHost, StepOutcome, TaskInstance, Value, Vm, VmError};
 
 const HUNTER_SRC: &str = r#"
@@ -319,8 +321,6 @@ component Guard {
 
 #[test]
 fn multi_file_use_and_live_patch_check_cleanly() {
-    use oxide_tarsia::project::TarsiaProject;
-
     let mut proj = TarsiaProject::new();
     let math_id = proj.add_or_update(
         "scripts/math_ext.ox",
@@ -483,7 +483,6 @@ fn errors_of(source: &str) -> Vec<String> {
 }
 
 fn errors_with(source: &str, schema: &WorldSchema) -> Vec<String> {
-    use oxide_tarsia::project::TarsiaProject;
     use oxide_tarsia::span::LineIndex;
 
     let mut project = TarsiaProject::new();
@@ -625,7 +624,7 @@ fn spawn_says_what_it_cannot_do() {
         assert_eq!(errors_of(&source(fine)), Vec::<String>::new(), "{fine}");
     }
     for (wrong, error) in [
-        ("spawn { Lifetime(0.4s) }", "3 [T0231] `spawn` cannot put `Lifetime` on an entity"),
+        ("spawn { Lifetime(0.4s) }", "3 [T0231] Say which field of `Lifetime` takes this value"),
         ("spawn { Spark(0.4s) }", "3 [T0231] Say which field of `Spark` takes this value"),
         ("spawn { Spark(lite: 0.4s) }", "3 [T0231] `Spark` has no field `lite`"),
         ("spawn { Spark(life: true) }", "3 [T0229] `life` of `Spark` is `Duration`, found `bool`"),
@@ -670,8 +669,6 @@ fn the_length_of_a_list_is_read_also_as_a_call() {
 /// Every script of the demo games and of the templates compiles without errors.
 #[test]
 fn the_scripts_of_the_repository_have_no_errors() {
-    use oxide_tarsia::project::TarsiaProject;
-
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut scripts = 0;
     for folder in ["games", "templates"] {
@@ -779,4 +776,204 @@ fn the_arguments_of_a_function_are_checked() {
     let source = "event Hit(power: float)\ncomponent Test { initial state Run {\nsend Hit(\"hard\")\nsend Hit()\nsend Hit(2.0)\nwait forever } }";
     let errors = errors_of(source);
     assert_eq!(errors.len(), 2, "{errors:?}");
+}
+
+/// Two orcs' actors, a door, and what the game says of its Rust components.
+fn schema_with_actors(known: ActorsKnown) -> WorldSchema {
+    let field = |name: &str, ty: Type| FieldSchema { name: name.into(), ty, doc: None, unit: None, range: None, cvar: None };
+    let health = ComponentSchema { name: "Health".into(), doc: None, fields: vec![field("current", Type::Float)], methods: vec![], rust_source: None };
+    let actor = |actor: &str, script: &str| ActorSchema {
+        actor: actor.into(),
+        doc: Some("Green and angry.".into()),
+        root: Some(ActorRoot { script: Some(ActorScript { script: script.into(), component: String::new() }), components: vec![health.clone()] }),
+        source: None,
+    };
+    let mut schema = WorldSchema::with_oxide_builtins();
+    schema.actors = vec![
+        actor("enemies/orc.oxactor", "ai/orc.ox"),
+        actor("a/Lamp.oxactor", ""),
+        actor("b/Lamp.oxactor", ""),
+        ActorSchema { actor: "Enemies/Turret".into(), ..Default::default() },
+    ];
+    schema.actors_known = known;
+    if known == ActorsKnown::All {
+        schema.rust_components.insert("Health".into(), health);
+        let light = ComponentSchema { name: "PointLight".into(), doc: None, fields: vec![field("intensity", Type::Float)], methods: vec![], rust_source: None };
+        schema.rust_components.insert("PointLight".into(), light);
+    }
+    schema
+}
+
+const ORC: &str = "component Orc {\n    /// Metres per second.\n    speed: float = 1.0\n    target: entity? = none\n    private anger: int = 0\n}\n";
+
+/// The diagnostics of a script that spawns actors, beside the script of the orc.
+fn spawning(body: &str, known: ActorsKnown) -> (Vec<String>, oxide_tarsia::bytecode::BytecodeModule) {
+    let mut project = TarsiaProject::new();
+    project.add_or_update("ai/orc.ox", ORC);
+    project.add_or_update("spawner.ox", format!("component Spawner {{ kind: actor = \"\" number: int = 1 initial state S {{ {body} wait forever }} }}"));
+    let build = project.check_and_compile(&schema_with_actors(known));
+    let shown = build.diagnostics.iter().filter(|d| d.code.starts_with("T02"));
+    let mark = |d: &oxide_tarsia::diagnostic::Diagnostic| if d.severity == Severity::Error { "" } else { "warning " };
+    (shown.map(|d| format!("{}[{}] {}", mark(d), d.code, d.message)).collect(), build.bytecode)
+}
+
+#[test]
+fn spawn_knows_the_actors_and_their_fields() {
+    for fine in [
+        "spawn Orc",
+        "let orc = spawn Orc { position: vec3(1.0, 0.0, 0.0), speed: 3, target: self }",
+        "spawn Orc { Orc.speed: 3.0, Health.current: 5, Transform.scale: vec3(2.0, 2.0, 2.0) }",
+        "spawn \"enemies/orc.oxactor\" { speed: 3.0 }",
+        "spawn \"a/Lamp.oxactor\" { rotation: Transform.rotation }",
+        "spawn Turret { ammo: 3 }",
+        "spawn (kind) { speed: 3.0, whatever: true }",
+        "spawn (\"Orc\")",
+        "spawn { PointLight(intensity: 800.0) }",
+        "spawn Orc { PointLight.intensity: 800.0 }",
+    ] {
+        assert_eq!(spawning(fine, ActorsKnown::All).0, Vec::<String>::new(), "{fine}");
+    }
+    for (wrong, error) in [
+        ("spawn Orc { sped: 3.0 }", "[T0231] `orc` has no field `sped`"),
+        ("spawn Orc { anger: 3 }", "[T0231] `orc` has no field `anger`"),
+        ("spawn Orc { speed: true }", "[T0229] `speed` of `orc` is `float`, found `bool`"),
+        ("spawn Orc { position: 3.0 }", "[T0229] `position` of `Transform` is `vec3`, found `float`"),
+        ("spawn Orc { current: 3.0 }", "[T0231] `orc` has no field `current`"),
+        ("spawn Orc { Health.curent: 3.0 }", "[T0231] `Health` has no field `curent`"),
+        ("spawn Orc { Health.current: self }", "[T0229] `current` of `Health` is `float`, found `entity<Spawner>`"),
+        ("spawn Orc { Helth.current: 3.0 }", "[T0231] There is no component `Helth`"),
+        ("spawn Orc { Spawner.number: 3 }", "[T0231] `spawn orc` cannot write `Spawner.number`"),
+        ("spawn Lamp", "[T0234] `Lamp` can be 2 actors: `a/Lamp.oxactor`, `b/Lamp.oxactor`"),
+        ("spawn Goblin", "[T0235] There is no actor `Goblin`"),
+        ("spawn \"enemies/ork.oxactor\"", "[T0235] There is no actor `enemies/ork.oxactor`"),
+        ("spawn (number)", "[T0236] `spawn (…)` takes an `actor`, found `int`"),
+        ("spawn { PointLight(brightness: 1.0) }", "[T0231] `PointLight` has no field `brightness`"),
+    ] {
+        assert_eq!(spawning(wrong, ActorsKnown::All).0, [error], "{wrong}");
+    }
+}
+
+/// Without the game some actors and the Rust components are not known: what may be right
+/// does not stop an import.
+#[test]
+fn without_the_game_only_what_is_certain_is_an_error() {
+    let of = |body: &str| spawning(body, ActorsKnown::Files).0;
+    assert_eq!(of("spawn Goblin { rage: 3 }"), ["warning [T0235] There is no actor `Goblin` among the files of the project"]);
+    assert_eq!(of("spawn \"enemies/ork.oxactor\""), ["[T0235] There is no actor `enemies/ork.oxactor`"]);
+    assert_eq!(of("spawn Orc { Health.max: 3.0 }"), ["warning [T0233] Has `Health` a field `max`?"]);
+    assert_eq!(of("spawn Orc { PointLight.intensity: 3.0 }"), Vec::<String>::new());
+    assert_eq!(of("spawn Orc { speed: true }"), ["[T0229] `speed` of `orc` is `float`, found `bool`"]);
+}
+
+#[test]
+fn the_name_of_an_actor_becomes_its_path() {
+    use oxide_tarsia::bytecode::{Op, SpawnOp};
+    let spawned = |body: &str| {
+        let bytecode = spawning(body, ActorsKnown::Files).1;
+        let unit = bytecode.units.iter().find(|unit| unit.name == "Spawner").unwrap();
+        let what = unit.code.iter().find_map(|op| if let Op::EmitSpawn { what, .. } = op { Some(*what) } else { None }).unwrap();
+        match what {
+            SpawnOp::Actor(name) => format!("actor {}", unit.strings[name as usize]),
+            SpawnOp::Component(name) => format!("component {}", unit.strings[name as usize]),
+            other => format!("{other:?}").split('(').next().unwrap().to_owned(),
+        }
+    };
+    // The component of the same name is what the actor runs.
+    assert_eq!(spawned("spawn Orc"), "actor enemies/orc.oxactor");
+    assert_eq!(spawned("spawn Turret { }"), "actor Enemies/Turret");
+    assert_eq!(spawned("spawn Goblin"), "actor Goblin");
+    assert_eq!(spawned("spawn Spawner"), "component Spawner");
+    assert_eq!(spawned("spawn (kind)"), "Value");
+    assert_eq!(spawned("spawn { Orc(speed: 2.0) }"), "Components");
+}
+
+/// What the VM asks of the game.
+#[test]
+fn the_vm_asks_for_the_actor_with_its_values() {
+    use oxide_tarsia::vm::{HostBridge, Spawn, TaskInstance, Vm};
+    #[derive(Default)]
+    struct Host(Vec<(Spawn, Vec<(String, Value)>)>);
+    impl HostBridge for Host {
+        fn call_native(&mut self, _: &str, _: &[Value]) -> Value {
+            Value::None
+        }
+        fn emit_send(&mut self, _: &str, _: Vec<Value>, _: Option<u64>) {}
+        fn emit_spawn(&mut self, what: Spawn, fields: Vec<(String, Value)>) -> u64 {
+            self.0.push((what, fields));
+            self.0.len() as u64
+        }
+    }
+    let (_, bytecode) = spawning("let orc = spawn Orc { speed: 1.0 + 2.0, target: self } kind = \"Enemies/Turret\" spawn (kind) spawn Orc { target: orc }", ActorsKnown::All);
+    let unit = bytecode.units.iter().find(|unit| unit.name == "Spawner").unwrap();
+    let mut host = Host::default();
+    Vm::default().step_tick(unit, &mut TaskInstance::from_unit(unit), 0.1, &mut host).unwrap();
+    let orc = Spawn::Actor("enemies/orc.oxactor".into());
+    assert_eq!(
+        host.0,
+        [
+            (orc.clone(), vec![("speed".into(), Value::Float(3.0)), ("target".into(), Value::Entity(0))]),
+            (Spawn::Actor("Enemies/Turret".into()), vec![]),
+            (orc, vec![("target".into(), Value::Entity(1))]),
+        ]
+    );
+}
+
+#[test]
+fn a_field_can_hold_an_actor() {
+    let (diagnostics, bytecode) = spawning("wait tick", ActorsKnown::All);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let unit = bytecode.units.iter().find(|unit| unit.name == "Spawner").unwrap();
+    let kind = unit.fields.iter().find(|field| field.name == "kind").unwrap();
+    assert!(kind.is_actor());
+
+    let errors = |field: &str| errors_with(&format!("component Spawner {{ {field} }}"), &schema_with_actors(ActorsKnown::All));
+    assert_eq!(errors("kind: actor"), Vec::<String>::new());
+    assert_eq!(errors("kind: actor = \"enemies/orc.oxactor\""), Vec::<String>::new());
+    assert_eq!(errors("kind: actor? = none"), Vec::<String>::new());
+    assert_eq!(errors("kind: actor = \"enemies/ork.oxactor\""), ["1 [T0235] There is no actor `enemies/ork.oxactor`"]);
+    assert_eq!(errors("kind: actor = 3"), ["1 [T0203] Initial value of `kind` has type `int`, expected `actor`"]);
+}
+
+/// The editor beside the text: what can be written, what it is and where it is.
+#[test]
+fn the_editor_knows_the_actors() {
+    let schema = schema_with_actors(ActorsKnown::All);
+    let mut project = TarsiaProject::new();
+    let orc = project.add_or_update("ai/orc.ox", ORC);
+    let at_cursor = |body: &str| {
+        let mut project = TarsiaProject::new();
+        project.add_or_update("ai/orc.ox", ORC);
+        let text = format!("component Spawner {{ initial state S {{ {body}");
+        let file = project.add_or_update("spawner.ox", text.replace('|', ""));
+        let (imports, _) = project.resolve_imports_for(file, &[], &schema);
+        let source = text.replace('|', "");
+        let analysis = IdeAnalysis::analyze_with_imports(file, &source, &schema, &imports);
+        let items = analysis.completions_at(text.find('|').unwrap() as u32);
+        items.into_iter().map(|item| item.insert_text).collect::<Vec<_>>()
+    };
+    assert_eq!(at_cursor("spawn |"), ["\"a/Lamp.oxactor\" { }", "\"b/Lamp.oxactor\" { }", "Turret { }", "orc { }", "Spawner { }"]);
+    assert_eq!(at_cursor("spawn \"enemies/o|"), ["orc.oxactor"]);
+    let fields = ["speed: ", "target: ", "position: ", "rotation: ", "scale: ", "Health."];
+    assert_eq!(at_cursor("spawn Orc { |"), fields);
+    assert_eq!(at_cursor("spawn Orc { speed: max(1.0, 2.0), po|"), fields);
+    assert_eq!(at_cursor("spawn \"enemies/orc.oxactor\" { |"), fields);
+    assert_eq!(at_cursor("spawn Orc { Health.|"), ["current: "]);
+    assert_eq!(at_cursor("spawn (kind) { |"), fields[2..5]);
+    assert_eq!(at_cursor("spawn { |"), ["Transform()", "Spawner()", "Health()", "PointLight()"]);
+    assert_eq!(at_cursor("spawn { PointLight(|"), ["intensity: "]);
+    assert!(at_cursor("spawn Orc { speed: |").contains(&"distance()".to_owned()), "a value, not a field");
+
+    let source = "component Spawner { initial state S { spawn Orc { speed: 3.0, Health.current: 2.0 } wait forever } }";
+    let file = project.add_or_update("spawner.ox", source);
+    let (imports, _) = project.resolve_imports_for(file, &[], &schema);
+    let analysis = IdeAnalysis::analyze_with_imports(file, source, &schema, &imports);
+    let on = |word: &str| source.find(word).unwrap() as u32 + 1;
+    let hover = analysis.hover_at(on("Orc")).unwrap();
+    assert_eq!((hover.title.as_str(), hover.type_sig.as_str()), ("actor orc", "actor"));
+    assert!(hover.documentation.unwrap().contains("Green and angry."));
+    assert!(matches!(analysis.goto_definition(on("Orc")), Some(ReferenceTarget::Actor { actor, .. }) if actor == "enemies/orc.oxactor"));
+    let hover = analysis.hover_at(on("speed")).unwrap();
+    assert_eq!((hover.title.as_str(), hover.documentation.as_deref()), ("speed: float", Some("Metres per second.")));
+    assert!(matches!(analysis.goto_definition(on("speed")), Some(ReferenceTarget::ScriptFile { file, .. }) if file == orc));
+    assert!(matches!(analysis.goto_definition(on("current")), Some(ReferenceTarget::RustComponent { member: Some(member), .. }) if member == "current"));
 }

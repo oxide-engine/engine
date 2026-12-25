@@ -59,7 +59,7 @@ pub(crate) fn spawn_waiting(world: &mut World) {
     }
 }
 
-fn make(world: &mut World, root: Entity) -> Result<(), String> {
+pub(crate) fn make(world: &mut World, root: Entity) -> Result<(), String> {
     let Some(actor) = world.get::<Actor>(root).cloned() else { return Ok(()) };
     let new = definition::get(world, &actor.actor)?;
     let old = match world.get::<ActorState>(root).cloned() {

@@ -1,13 +1,23 @@
-//! Finds the functions a game exposes to its scripts with `#[tarsia_fn]` by reading
-//! its Rust sources, without compiling them.
+//! Finds the functions a game exposes to its scripts with `#[tarsia_fn]` and the actors
+//! it declares with `add_actor` by reading its Rust sources, without compiling them.
 
 use std::path::Path;
 
 use crate::types::RustLocation;
 
 /// The name each `#[tarsia_fn]` under `root` has in the scripts, and where it is.
-/// Skips what is not source of the game: `target`, `Content` and hidden folders.
 pub fn scan(root: &Path) -> Vec<(String, RustLocation)> {
+    search(root, names_in)
+}
+
+/// The names of the actors that the sources under `root` declare, and where.
+pub fn scan_actors(root: &Path) -> Vec<(String, RustLocation)> {
+    search(root, actors_in)
+}
+
+/// What `names` finds in each source under `root`, by name. Skips what is not
+/// source of the game: `target`, `Content` and hidden folders.
+fn search(root: &Path, names: fn(&str) -> Vec<(String, u32)>) -> Vec<(String, RustLocation)> {
     let mut found = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -23,13 +33,35 @@ pub fn scan(root: &Path) -> Vec<(String, RustLocation)> {
             } else if name.ends_with(".rs")
                 && let Ok(source) = std::fs::read_to_string(&path)
             {
-                found.extend(names_in(&source).into_iter().map(|(name, line)| {
+                found.extend(names(&source).into_iter().map(|(name, line)| {
                     (name, RustLocation { file: path.to_string_lossy().into_owned(), line })
                 }));
             }
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+/// Names and lines of the actors one source declares: `add_actor("Enemies/Turret", …)` or
+/// `add_actor(ActorInfo::new("Enemies/Turret").icon(…), …)`.
+fn actors_in(source: &str) -> Vec<(String, u32)> {
+    let mut found = Vec::new();
+    for (at, call) in source.match_indices("add_actor(") {
+        let line_start = source[..at].rfind('\n').map_or(0, |i| i + 1);
+        if source[line_start..at].contains("//") {
+            continue;
+        }
+        let mut argument = source[at + call.len()..].trim_start();
+        if let Some(end) = argument.find("ActorInfo::new(")
+            && argument[..end].chars().all(|c| c.is_alphanumeric() || c == '_' || c == ':')
+        {
+            argument = argument[end + "ActorInfo::new(".len()..].trim_start();
+        }
+        if let Some((name, _)) = argument.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+            found.push((name.to_owned(), line_of(source, at)));
+        }
+    }
     found
 }
 
@@ -90,6 +122,20 @@ fn line_of(source: &str, at: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_actors_the_game_declares() {
+        let source = r#"
+app.add_actor("Enemies/Turret", |root| {});
+app.add_actor(
+    actors::ActorInfo::new("Door").icon("door"),
+    |root| {},
+);
+// app.add_actor("Gone", |root| {});
+app.add_actor(info, |root| {});
+"#;
+        assert_eq!(actors_in(source), [("Enemies/Turret".to_owned(), 2), ("Door".to_owned(), 3)]);
+    }
 
     #[test]
     fn finds_the_functions_the_game_exposes() {

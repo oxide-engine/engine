@@ -1630,52 +1630,49 @@ impl<'a> Parser<'a> {
 
     fn parse_spawn(&mut self, start: Span) -> Expr {
         self.advance(); // spawn
-        let mut prefab = None;
-        let mut overrides = Vec::new();
+        let mut fields = Vec::new();
         let mut components = Vec::new();
 
-        if matches!(self.cur().kind, TokenKind::Ident(_)) {
-            prefab = Some(self.expect_ident("prefab name"));
-        }
+        let what = match self.cur().kind.clone() {
+            TokenKind::Ident(_) => Some(SpawnWhat::Name(self.expect_ident("name of an actor"))),
+            TokenKind::String(path) => {
+                let span = self.cur().span;
+                self.advance();
+                Some(SpawnWhat::Path(path, span))
+            }
+            TokenKind::LParen => {
+                self.advance();
+                let value = self.parse_expr();
+                self.expect(&TokenKind::RParen, "Expected `)` after the actor to spawn");
+                Some(SpawnWhat::Value(Box::new(value)))
+            }
+            _ => None,
+        };
 
         if self.eat(&TokenKind::LBrace) {
-            if prefab.is_some() {
-                while !self.at(&TokenKind::RBrace) && !self.at_eof() {
-                    let f_start = self.cur().span;
-                    let mut path = vec![self.expect_ident("prefab field")];
-                    while self.eat(&TokenKind::Dot) {
-                        path.push(self.expect_ident("prefab subfield"));
-                    }
-                    self.expect(&TokenKind::Colon, "Expected `:` in the prefab override");
-                    let value = self.parse_expr();
-                    let f_end = value.span();
-                    overrides.push(SpawnField {
-                        path,
-                        value,
-                        span: f_start.merge(f_end),
-                    });
-                    if !self.eat(&TokenKind::Comma) {
-                        break;
-                    }
-                }
-            } else {
-                while !self.at(&TokenKind::RBrace) && !self.at_eof() {
+            while !self.at(&TokenKind::RBrace) && !self.at_eof() {
+                if what.is_none() {
                     components.push(self.parse_expr());
-                    if !self.eat(&TokenKind::Comma) {
-                        break;
+                } else {
+                    let f_start = self.cur().span;
+                    let mut path = vec![self.expect_ident("field of what is spawned")];
+                    while self.eat(&TokenKind::Dot) {
+                        path.push(self.expect_ident("field of the component"));
                     }
+                    self.expect(&TokenKind::Colon, "Expected `:` between a field and its value");
+                    let value = self.parse_expr();
+                    let span = f_start.merge(value.span());
+                    fields.push(SpawnField { path, value, span });
+                }
+                if !self.eat(&TokenKind::Comma) {
+                    break;
                 }
             }
             self.expect(&TokenKind::RBrace, "Expected `}` at the end of `spawn`");
         }
 
         let end = self.tokens[self.pos.saturating_sub(1)].span;
-        Expr::Spawn {
-            prefab,
-            overrides,
-            components,
-            span: start.merge(end),
-        }
+        Expr::Spawn { what, fields, components, span: start.merge(end) }
     }
 
     fn parse_call_args(&mut self) -> Vec<CallArg> {

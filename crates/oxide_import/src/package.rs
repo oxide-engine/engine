@@ -312,4 +312,51 @@ component Guard {
         assert!(entry.is_some_and(|entry| entry.blob != good.blob));
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    /// A script names an actor, the bytecode holds its path: it is compiled again when
+    /// the actors change, though its text does not.
+    #[test]
+    fn scripts_follow_the_actors_they_spawn() {
+        use oxide_project::{AssetDatabase, Manifest, manifest::MANIFEST_FILE};
+        use oxide_tarsia::bytecode::{BytecodeModule, Op, SpawnOp};
+        let root = std::env::temp_dir().join(format!("oxide_tarsia_actors_{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        let project = Project::create(&root, "TarsiaActors").unwrap();
+        let content = project.content_dir();
+        std::fs::create_dir_all(content.join("enemies")).unwrap();
+        std::fs::write(content.join("den.ox"), "component Den { initial state S { spawn Orc { speed: 3.0 } wait forever } }").unwrap();
+        std::fs::write(content.join("orc_brain.ox"), "component Brain { speed: float = 1.0 }").unwrap();
+        let actor = |script: &str| {
+            format!(r#"(resources: {{}}, entities: {{ 1: (components: {{ "oxide_tarsia::bevy_runtime::TarsiaScript": (script: "{script}", component: "", enabled: true, overrides: []) }}) }})"#)
+        };
+        std::fs::write(content.join("enemies/orc.oxactor"), actor("orc_brain.ox")).unwrap();
+        let import = || {
+            let (db, _) = AssetDatabase::scan(&project).unwrap();
+            db.save(&project).unwrap();
+            let options = ImportOptions { quality: crate::import::Quality::UltraFast, force: false };
+            let errors = crate::import::import(&project, &db, &options).unwrap().script_errors;
+            let manifest = Manifest::read(&project.imported_dir().join(MANIFEST_FILE)).unwrap();
+            let blob = &manifest.entries[crate::import::TARSIA_BYTECODE_ASSET].blob;
+            let module = BytecodeModule::from_oxbc_bytes(&std::fs::read(project.imported_dir().join(blob)).unwrap()).unwrap();
+            let den = module.units.iter().find(|unit| unit.name == "Den").unwrap();
+            let spawned = den.code.iter().find_map(|op| match op {
+                Op::EmitSpawn { what: SpawnOp::Actor(name), .. } => Some(den.strings[*name as usize].clone()),
+                _ => None,
+            });
+            (errors, spawned.unwrap())
+        };
+        assert_eq!(import(), (vec![], "enemies/orc.oxactor".to_owned()));
+
+        // Moved: the same script now names another file.
+        std::fs::rename(content.join("enemies/orc.oxactor"), content.join("orc.oxactor")).unwrap();
+        std::fs::remove_file(content.join("enemies/orc.oxactor.meta")).ok();
+        assert_eq!(import(), (vec![], "orc.oxactor".to_owned()));
+
+        // It runs something else: the field is no longer there.
+        std::fs::write(content.join("orc.oxactor"), actor("den.ox")).unwrap();
+        let (errors, _) = import();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("den.ox:1: [T0231]"), "{errors:?}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }
