@@ -990,3 +990,79 @@ fn a_kinematic_body_moved_in_update_pushes() {
 fn the_system_that_keeps_moved_bodies_starts() {
     IntoSystem::into_system(reset_easing_on_teleport).initialize(&mut World::new());
 }
+
+/// A platform that slides, turns, goes up and comes down takes along who stands on it,
+/// who walks on it at their own speed.
+#[test]
+fn a_moving_platform_carries_a_character() {
+    #[derive(Component)]
+    struct Moves(Vec3, f32);
+    for (speed, turn, child) in [(RIGHT * 2.0, 0.0, false), (UP * 2.0, 0.0, false), (-UP * 2.0, 0.0, false), (Vec3::ZERO, 0.5, false), (RIGHT * 3.0 + UP, 0.0, true)] {
+        let mut app = app();
+        app.add_systems(
+            FixedUpdate,
+            (|mut platforms: Query<(&mut Transform, &Moves)>, time: Res<Time>| {
+                for (mut transform, moves) in &mut platforms {
+                    transform.translation += moves.0 * time.delta_secs();
+                    transform.rotate_z(moves.1 * time.delta_secs());
+                }
+            })
+            .before(CharacterSystems),
+        );
+        let platform = app.world_mut().spawn((Moves(Vec3::ZERO, 0.0), RigidBody::Kinematic, Transform::from_xyz(0.0, 0.0, 10.0))).id();
+        let slab = Collider::Cuboid { size: Vec3::new(6.0, 6.0, 0.4) };
+        if child {
+            app.world_mut().spawn((slab, Transform::from_xyz(0.0, 0.0, -0.2), ChildOf(platform)));
+        } else {
+            app.world_mut().entity_mut(platform).insert(slab);
+        }
+        let top = if child { 10.0 } else { 10.2 };
+        let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(1.0, 0.0, top + 0.95))).id();
+        steps(&mut app, 40);
+        let place = |app: &App, entity: Entity| *app.world().get::<Transform>(entity).unwrap();
+        let on = |app: &App| place(app, platform).compute_affine().inverse().transform_point3(place(app, character).translation);
+        let before = on(&app);
+        app.world_mut().get_mut::<Moves>(platform).unwrap().0 = speed;
+        app.world_mut().get_mut::<Moves>(platform).unwrap().1 = turn;
+        let what = format!("{speed} turning {turn}, child {child}");
+        for step in 0..90 {
+            app.update();
+            assert!(app.world().get::<CharacterState>(character).unwrap().grounded, "{what}: in the air at step {step}");
+        }
+        let after = on(&app);
+        assert!(after.distance(before) < 0.08, "{what}: stood at {before}, now at {after}");
+        let state = *app.world().get::<CharacterState>(character).unwrap();
+        assert!(state.velocity.length() < 0.05, "{what}: {state:?}");
+        // Walking across it, at its own speed.
+        app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = -FORWARD;
+        steps(&mut app, 60);
+        let walked = on(&app) - after;
+        let own = app.world().get::<CharacterState>(character).unwrap().velocity;
+        assert!((own + FORWARD).length() < 0.05, "{what}: {own}");
+        if turn == 0.0 {
+            assert!((walked + FORWARD).length() < 0.1, "{what}: walked {walked}");
+        }
+    }
+}
+
+/// A volume that stands still notices a character, which is kinematic.
+#[test]
+fn a_character_sets_off_a_volume() {
+    let mut app = app();
+    floor(&mut app);
+    let volume = app.world_mut().spawn((Sensor, Collider::Cuboid { size: Vec3::splat(2.0) }, Transform::from_xyz(3.0, 0.0, 1.0))).id();
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 0.95))).id();
+    #[derive(Resource, Default)]
+    struct Seen(Vec<(bool, Entity, Entity)>);
+    app.init_resource::<Seen>().add_systems(
+        Update,
+        |mut entered: MessageReader<TriggerEntered>, mut exited: MessageReader<TriggerExited>, mut seen: ResMut<Seen>| {
+            seen.0.extend(entered.read().map(|m| (true, m.sensor, m.other)));
+            seen.0.extend(exited.read().map(|m| (false, m.sensor, m.other)));
+        },
+    );
+    steps(&mut app, 10);
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 4.0;
+    steps(&mut app, 120);
+    assert_eq!(app.world().resource::<Seen>().0, [(true, volume, character), (false, volume, character)]);
+}
