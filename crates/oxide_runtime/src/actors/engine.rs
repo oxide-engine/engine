@@ -114,9 +114,8 @@ fn characters(app: &mut App) {
     .add_actor(
         engine(FIRST_PERSON_PLAYER, "player-first-person", "Players", "A player seen through its own eyes"),
         |root| {
-            // Seen in the editor, and by the others: the camera is inside it.
-            let shape = Shape::Capsule { radius: 0.4, length: HEIGHT - 0.8 };
-            root.insert((FirstPersonController::default(), shape.collider(), PlayerPawn, Inventory::default(), shape, BaseColor(STRUCTURE)));
+            // Nothing to see, not even its shadow: the editor shows an icon.
+            root.insert((FirstPersonController::default(), Collider::Capsule { radius: 0.4, height: HEIGHT }, PlayerPawn, Inventory::default()));
         },
     );
 }

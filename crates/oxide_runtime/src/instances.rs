@@ -419,6 +419,9 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     // Assets with a new name: the level follows them now that the manifest has
     // it. A moved model is then spawned again from the new path.
     let followed = crate::used_assets::follow_moves(world, &request.moved);
+    if !request.moved.is_empty() {
+        crate::actors::definition::follow_moves(world, &request.moved);
+    }
     crate::play::follow_moves(world, &request.moved);
     if followed > 0 {
         info!("{} assets moved: {followed} entities of the level follow them", request.moved.len());

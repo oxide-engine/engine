@@ -181,7 +181,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("help.changelog", "Changelog", "Help", None, ShowChangelog),
     command!("help.check_updates", "Check for Updates", "Help", None, CheckForUpdates),
     command!("help.about", "About OxideEngine", "Help", None, ShowAbout),
-    command!("add.empty", "Add Empty Actor", "Add", None, AddEmpty),
+    command!("add.empty", "Add Empty", "Add", None, AddEmpty),
     command!("add.cube", "Add Cube", "Add", None, AddCube),
     command!("add.sphere", "Add Sphere", "Add", None, AddSphere),
     command!("add.plane", "Add Plane", "Add", None, AddPlane),

@@ -259,6 +259,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(result) = crate::control_wave::dispatch(method, &params, cx) {
         return result.map(Step::Done);
     }
+    // Actors: those of the project, their instances and their windows.
+    if let Some(step) = crate::control_actor::dispatch(method, &params, cx) {
+        return step;
+    }
     // Particle effects: the modules of the open document.
     if let Some(result) = crate::control_effect::dispatch(method, &params, cx) {
         return result.map(Step::Done);

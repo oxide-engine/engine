@@ -151,13 +151,14 @@ impl Gizmo {
             return Some(Handle::Center);
         }
         if self.mode == GizmoMode::Translate {
-            for across in 0..3 {
-                let corners = self.plane(across).map(|corner| lens.project(corner));
-                if let [Some(a), Some(b), Some(c), Some(d)] = corners
-                    && inside([a, b, c, d], at)
-                {
-                    return Some(Handle::Plane(across));
-                }
+            // From some sides one square is behind another: the one whose middle is closer.
+            let far = |across: usize| {
+                let [Some(a), Some(b), Some(c), Some(d)] = self.plane(across).map(|corner| lens.project(corner)) else { return None };
+                inside([a, b, c, d], at).then(|| at.distance((a + b + c + d) / 4.))
+            };
+            let over = (0..3).filter_map(|across| Some((across, far(across)?))).min_by(|a, b| a.1.total_cmp(&b.1));
+            if let Some((across, _)) = over {
+                return Some(Handle::Plane(across));
             }
         }
         let near = |axis: usize| {

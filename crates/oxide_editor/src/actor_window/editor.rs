@@ -1058,10 +1058,6 @@ impl ActorEditor {
         .absolute()
         .size_0()
     }
-
-    pub fn place_at(&self, entity: u64) -> Option<Vec3> {
-        self.view.reply.places.iter().find(|place| place.entity == entity).map(|place| place.at.into())
-    }
 }
 
 /// The shapes, lights and the rest, then the other actors.
