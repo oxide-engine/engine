@@ -33,6 +33,7 @@ fixed = [
     "A trigger notices the characters that walk into it.",
     "Every Play is a new game: the score, the pause and the end of the last match do not carry over.",
     "Stop also empties the lists that grew while playing, such as an inventory.",
+    "A project can be called Final, Match or Loop: the level of its template opens.",
     "Importing the same model twice writes the same file.",
     "Changing the modules of a particle effect no longer closes the game.",
 ]

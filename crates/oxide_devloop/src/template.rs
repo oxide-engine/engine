@@ -251,13 +251,24 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
     Ok(project)
 }
 
+/// Names a game's crate cannot have: the words of Rust (the levels name the game's
+/// components by path, `final::Door`), and the crates it is built with.
+const TAKEN_NAMES: &[&str] = &[
+    "_", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else", "enum",
+    "extern", "false", "final", "fn", "for", "gen", "if", "impl", "in", "let", "loop", "macro", "match", "mod", "move", "mut",
+    "override", "priv", "pub", "ref", "return", "self", "static", "struct", "super", "trait", "true", "try", "type", "typeof",
+    "union", "unsafe", "unsized", "use", "virtual", "where", "while", "yield", "alloc", "bevy", "core", "log", "proc_macro", "rand",
+    "serde", "std", "test",
+];
+
 /// A folder name made into a valid crate name.
 fn crate_name(folder: &str) -> String {
     let mut name: String = folder
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
         .collect();
-    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+    let taken = TAKEN_NAMES.contains(&name.as_str()) || name.starts_with("oxide_");
+    if name.is_empty() || taken || name.starts_with(|c: char| c.is_ascii_digit()) {
         name.insert_str(0, "game_");
     }
     name
@@ -313,6 +324,11 @@ mod tests {
     fn crate_names() {
         assert_eq!(crate_name("My Game"), "my_game");
         assert_eq!(crate_name("3d-demo"), "game_3d_demo");
+        // The words of Rust, and the crates of the game.
+        assert_eq!(crate_name("Final"), "game_final");
+        assert_eq!(crate_name("Match"), "game_match");
+        assert_eq!(crate_name("Bevy"), "game_bevy");
+        assert_eq!(crate_name("Finale"), "finale");
     }
 
     #[test]
