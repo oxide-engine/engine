@@ -119,8 +119,11 @@ fn build_code(world: &World, code: &CodeActor) -> DynamicWorld {
     }
     let mut lost = BTreeSet::new();
     for &entity in &entities {
-        for id in scratch.entity(entity).archetype().iter_components() {
-            let Some(info) = scratch.components().get_info(id) else { continue };
+        let ids: Vec<_> = scratch.entity(entity).archetype().iter_components().collect();
+        // What another component brings with it comes with that one in the instances too.
+        let brought: BTreeSet<_> = ids.iter().filter_map(|id| scratch.components().get_info(*id)).flat_map(|info| info.required_components().iter_ids()).collect();
+        for id in ids {
+            let Some(info) = scratch.components().get_info(id).filter(|_| !brought.contains(&id)) else { continue };
             let reflected = info.type_id().is_some_and(|id| registry.get_type_data::<ReflectComponent>(id).is_some());
             let name = info.name().to_string();
             if !reflected && !name.starts_with("bevy_") {

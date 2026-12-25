@@ -10,6 +10,7 @@
 //! - [`value`]: comparing and writing single values of components;
 //! - [`instance`]: making an instance, finding what it changes, bringing it to
 //!   a new version of its actor;
+//! - [`engine`]: the actors that come with the engine;
 //! - [`methods`]: what the editor asks.
 
 use bevy::ecs::entity::MapEntities;
@@ -20,6 +21,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 pub mod definition;
+#[cfg(feature = "physics")]
+pub mod engine;
 pub mod instance;
 pub(crate) mod methods;
 pub mod value;
@@ -252,6 +255,8 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<ActorState>()
         .register_type::<oxide_remote::AssetPart>()
         .add_systems(SpawnScene, instance::spawn_waiting.run_if(instance::any_waiting));
+    #[cfg(feature = "physics")]
+    engine::plugin(app);
     #[cfg(feature = "render")]
     window::plugin(app);
 }
