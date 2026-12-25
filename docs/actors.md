@@ -78,7 +78,8 @@ An Actor declared in code is built once in a world of its own and becomes data l
 reflected reach the instances. For the rest there is `ActorInfo::on_spawn`. `ActorReady` is triggered on an instance when all
 its objects are there; `World::spawn_actor` returns with the objects in place.
 
-In Tarsia: `spawn "doors/wooden.oxactor" { Door.speed: 3.0 }` (`docs/tarsia.md`).
+In Tarsia: `spawn Wooden { position: here, Door.speed: 3.0 }`, by name, or `spawn "doors/wooden.oxactor"` by path
+(`docs/tarsia.md`). The values become changes of the instance.
 
 ## The window
 
