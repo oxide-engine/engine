@@ -91,4 +91,31 @@ Saving writes the file and updates the instances. An Actor declared in code open
 
 ## Actors of the engine
 
-Declared in code by the runtime, they are in every project: see `crates/oxide_runtime/src/actors/native.rs`.
+Declared in code by the runtime (`crates/oxide_runtime/src/actors/engine.rs`), they are in every project, listed in
+Add after the project's own. A project makes a variant of one to change it everywhere.
+
+| Actor | What it is made of |
+|---|---|
+| Character | the Mannequin with a `CharacterController`, animated by `CharacterAnimation` |
+| Third Person Player | the same with `ThirdPersonController`, `PlayerPawn`, `Inventory` |
+| First Person Player | `FirstPersonController`, `PlayerPawn`, `Inventory`; nothing to see |
+| Door | `Door` with a hinged `DoorLeaf`, the frame, the zone that opens it |
+| Moving Platform | `Mover` on a kinematic body |
+| Jump Pad | `JumpPad` with its zone |
+| Pickup | `Pickup`: a coin that turns and goes into the `Inventory` |
+| Trigger Volume | a box `Sensor`, for the scripts of the game |
+| Lamp | a post with a `SpotLight` |
+
+The Mannequin (Quaternius, Universal Animation Library, CC0) is in the executable, as the import writes it:
+`crates/oxide_import/tests/mannequin.rs` checks it against the model of the Third Person template and writes it again
+with `OXIDE_BLESS=1`.
+
+A player brings no camera: it follows it from outside. Add › Third Person Player makes one next to it; a level with a player
+and no camera for it is played through the level's own camera, which goes back to its place at Stop
+(`oxide_gameplay::character`). The components of the mechanisms are in `docs/gameplay-framework.md`.
+
+## Names and files
+
+Renaming or moving a `.oxactor` changes its name in the levels and in the other Actors, and the open level follows without
+reloading: the instances stay the same entities, with their changes. The Reference Viewer shows what an Actor uses and who
+uses it, like any other asset.

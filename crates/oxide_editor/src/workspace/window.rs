@@ -942,10 +942,11 @@ fn command_icon_color(id: &str) -> Option<u32> {
     })
 }
 
-/// The actors at the end of the Add menu, by category.
+/// The actors at the end of the Add menu, by category. The players of the engine have
+/// commands of their own, which bring a camera too.
 fn actor_entries(actors: &[oxide_protocol::actors::ActorEntry], enabled: bool) -> Vec<MenuEntry> {
     let mut out = Vec::new();
-    for entry in actors.iter().filter(|entry| entry.error.is_none()) {
+    for entry in actors.iter().filter(|entry| entry.error.is_none() && !(entry.engine && entry.category == "Players")) {
         if out.is_empty() {
             out.push(MenuEntry::Separator);
         }

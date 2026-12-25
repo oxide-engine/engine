@@ -314,6 +314,12 @@ full app (after `App::finish`) the controller lost about 40% of the
 movement (6 m/s became ~3.7). Found and measured by the gameplay
 framework; the exact cause between bevy_rapier and interpolation is still to be understood.
 
+Moving floors carry the characters: `StandingOn` (on every character) names what is under the feet, and the
+character moves and turns with it before its own step. Kinematic floors are held still for the time of Rapier's
+controller, which would otherwise add their speed a second time. The velocity in `CharacterState` is the character's own,
+without the floor's. A `Sensor` notices characters and other kinematic bodies too, so a walking character sets
+off a volume.
+
 ### Fixed step and interpolation
 
 Physics runs in Bevy's `FixedUpdate`, 64 Hz by default. Rapier's step
