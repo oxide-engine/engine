@@ -274,6 +274,7 @@ pub fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, String> {
     let report = world::apply(world, file)?;
     players::expect(world, file.players.clone(), &file.host);
     players::give_back(world);
+    crate::flow::players_are_due(world);
     Ok(report)
 }
 

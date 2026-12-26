@@ -370,6 +370,32 @@ fn a_world_that_lasts() {
     assert!(place(&again.clients[0], pawn).translation.distance(Vec3::new(-14.0, 14.0, 0.92)) < 0.1);
 }
 
+/// *Continue* in the main menu: the match goes on, and who plays has their character.
+#[test]
+fn a_world_opened_from_the_menu() {
+    use oxide_gameplay::save::{apply, capture};
+    let mut first = Match::new();
+    let mine = my_pawn(&mut first.server).unwrap();
+    first.server.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(9.0, -9.0, 0.92);
+    first.run(10);
+    let file = capture(first.server.world_mut(), "a", "");
+    let mut again = app();
+    again.insert_resource(GameMode { start_in_menu: true, ..again.world().resource::<GameMode>().clone() });
+    // The level is opened by the save, from the file that Play wrote.
+    again.world_mut().insert_resource(PlayedLevel { level: LEVEL.to_owned(), file: first.file.clone() });
+    for _ in 0..10 {
+        again.update();
+    }
+    assert!(my_pawn(&mut again).is_none(), "in the menu there is nobody");
+    apply(again.world_mut(), &file).unwrap();
+    for _ in 0..20 {
+        again.update();
+    }
+    assert_eq!(*again.world().resource::<State<GameState>>().get(), GameState::Playing);
+    let mine = my_pawn(&mut again).expect("a character");
+    assert!(place(&again, mine).translation.distance(Vec3::new(9.0, -9.0, 0.92)) < 0.1, "{}", place(&again, mine).translation);
+}
+
 /// A script goes on from where it was, in the middle of a wait.
 #[cfg(feature = "tarsia")]
 #[test]
@@ -447,6 +473,27 @@ fn another_level() {
     assert!(my_pawn(&mut all.clients[0]).is_some());
 }
 
+/// A server of a game with a menu plays without anybody at it, one match after the other.
+#[test]
+fn a_dedicated_server_begins_by_itself() {
+    let mut app = app();
+    app.insert_resource(GameMode { start_in_menu: true, ..default() }).add_systems(Update, begin_by_itself);
+    let matches = |app: &App| (*app.world().resource::<State<GameState>>().get(), app.world().resource::<MatchState>().match_index);
+    for _ in 0..10 {
+        app.update();
+    }
+    assert_eq!(matches(&app), (GameState::Playing, 1));
+    app.world_mut().write_message(GameFlow::End { result: MatchResult::Won, reason: String::new() });
+    for _ in 0..64 * 10 {
+        app.update();
+    }
+    assert_eq!(matches(&app), (GameState::MatchOver, 1));
+    for _ in 0..64 * 6 {
+        app.update();
+    }
+    assert_eq!(matches(&app), (GameState::Playing, 2));
+}
+
 #[test]
 fn a_server_cannot_name_any_file() {
     let level = |path: &str, file: Option<&str>| MatchLevel { path: path.to_owned(), generation: 1, file: file.map(str::to_owned) };
@@ -474,6 +521,7 @@ fn systems_have_no_access_conflicts() {
     fn initializes<M>(system: impl IntoSystem<(), (), M>) {
         IntoSystem::into_system(system).initialize(&mut World::new());
     }
+    initializes(begin_by_itself);
     initializes(name_objects);
     initializes(take_away_gone);
     initializes(follow_level);

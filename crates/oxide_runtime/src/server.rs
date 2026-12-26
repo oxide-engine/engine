@@ -28,6 +28,9 @@ impl Plugin for ServerPlugin {
     }
 
     fn finish(&self, app: &mut App) {
+        if !app.world().contains_resource::<crate::assets::ProjectAssets>() {
+            warn!("server: the assets of the game are not next to the program (the file .oxpak with its name): there are no levels and no actors");
+        }
         // The last loader of a kind of file is the one that is used.
         app.register_asset_loader(NoPictures);
         // What only a picture needs: which objects a camera sees, which light reaches where,

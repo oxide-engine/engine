@@ -58,11 +58,20 @@ impl Kind {
         }
     }
 
+    /// What is built is called differently from the game. The assets too: a program looks for
+    /// the archive that has its own name.
+    pub fn product(self, mut product: ProductInfo) -> ProductInfo {
+        if self.is_server() {
+            product.executable.push_str("Server");
+        }
+        product
+    }
+
+    /// The file of the program, for a product of [`Self::product`].
     pub fn program(self, product: &ProductInfo) -> String {
         match self {
-            Self::Game => format!("{}.exe", product.executable),
-            Self::ServerWindows => format!("{}Server.exe", product.executable),
-            Self::ServerLinux => format!("{}Server", product.executable),
+            Self::Game | Self::ServerWindows => format!("{}.exe", product.executable),
+            Self::ServerLinux => product.executable.clone(),
         }
     }
 
@@ -161,6 +170,13 @@ pub fn missing_libraries(game: &GamePackage, work_dir: &Path) -> anyhow::Result<
         options.push(format!("{key}.rustc-link-search=[\"native={folder}\"]"));
     }
     Ok(options)
+}
+
+/// The program without what only a debugger reads, which is most of it, and that apart in
+/// `symbols`.
+pub fn split_symbols(built: &Path, program: &Path, symbols: &Path) -> anyhow::Result<()> {
+    let _ = std::fs::remove_file(symbols);
+    run(quiet("zig").args(["objcopy", "--strip-all", "--extract-to"]).arg(symbols).arg(built).arg(program))
 }
 
 fn run(command: &mut Command) -> anyhow::Result<()> {
@@ -330,10 +346,11 @@ mod tests {
 
     #[test]
     fn names() {
-        let product = ProductInfo::resolve(None, "my-game", "1.2.0");
-        assert_eq!(Kind::Game.program(&product), "my-game.exe");
-        assert_eq!(Kind::ServerLinux.program(&product), "my-gameServer");
-        for kind in [Kind::Game, Kind::ServerWindows, Kind::ServerLinux] {
+        let game = ProductInfo::resolve(None, "my-game", "1.2.0");
+        for (kind, program) in [(Kind::Game, "my-game.exe"), (Kind::ServerWindows, "my-gameServer.exe"), (Kind::ServerLinux, "my-gameServer")] {
+            let product = kind.product(game.clone());
+            assert_eq!(kind.program(&product), program);
+            assert!(program.starts_with(&product.executable), "the archive of the assets has the name of the program");
             assert!(!kind.is_server() || readme(kind, &product).contains("--world"));
         }
         assert_eq!(Kind::parse("server-linux"), Some(Kind::ServerLinux));
