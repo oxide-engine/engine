@@ -9,7 +9,8 @@
 //!          -C link-arg=/MANIFEST:NO -C link-arg=<resources.res>
 //! ```
 //!
-//! with `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static`.
+//! with `CARGO_ENCODED_RUSTFLAGS=-Ctarget-feature=+crt-static` and the names of the
+//! folders of this computer (see [`super::paths`]).
 //!
 //! - The arguments after `--` apply only to the final binary: GUI subsystem
 //!   (no console) and resources are obtained without touching `main.rs`.
@@ -43,6 +44,8 @@ pub struct GamePackage {
     pub binaries: Vec<String>,
     pub workspace_root: PathBuf,
     pub target_dir: PathBuf,
+    /// Where cargo keeps the intermediate files, when it is not the target directory.
+    pub build_dir: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +53,7 @@ struct Metadata {
     packages: Vec<MetaPackage>,
     workspace_root: PathBuf,
     target_directory: PathBuf,
+    build_directory: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +109,7 @@ impl GamePackage {
             binaries,
             workspace_root: meta.workspace_root,
             target_dir: meta.target_directory,
+            build_dir: meta.build_directory,
         })
     }
 
@@ -211,7 +216,9 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
         cmd.arg("-C").arg(format!("link-arg={arg}"));
     }
     // Separator of CARGO_ENCODED_RUSTFLAGS: 0x1f.
-    cmd.env("CARGO_ENCODED_RUSTFLAGS", "-Ctarget-feature=+crt-static");
+    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    flags.extend(super::paths::rustflags(request.package));
+    cmd.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
     cmd.env_remove("RUSTFLAGS");
     // The game reads the profile with `option_env!`: in Shipping (`dist`) the
     // DEV console variables are rejected.

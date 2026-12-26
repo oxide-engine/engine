@@ -412,7 +412,7 @@ When an `.ox` is saved, the editor (or `oxide-dev`) recompiles the touched modul
 
 - **Compilation error:** a clickable diagnostic in the Output Log; the game keeps running with the previous code.
 - **Component fields:** fields with the same name and type keep their value; `int` ↔ `float` convert; new fields take the default; removed ones are discarded by migrating the column in bulk.
-- **Running states and tasks:** every suspension point (`wait`, `ask`, `over`) has a stable structural ID in the `state`. If the signature of the active state and the types of the variables alive at that `wait` match, the task resumes from there with the new code. Otherwise the VM runs the `defer` blocks of the current state and **restarts cleanly only that `state`** (without resetting the component's fields), noting it in the Output Log.
+- **Running states and tasks:** a component or system whose code did not change goes on from where it is, in the middle of a `wait` too. If its code changed, the VM **starts again only the `state` it is in** (without resetting the component's fields); it starts from the initial state when that one is gone or takes parameters. The `defer` blocks of the interrupted state do not run, and the rewind buffer starts again.
 
 ### Time-Travel debug in the editor
 

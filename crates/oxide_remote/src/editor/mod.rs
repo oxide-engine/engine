@@ -107,6 +107,8 @@ pub struct EditorState {
     pub ejected: bool,
     /// In Play with the mouse free (Shift+F1): input does not go to the game.
     pub mouse_released: bool,
+    /// The user works in the editor now, not in another program.
+    pub in_front: bool,
     /// Where the editor camera was before detaching: it goes back there on Stop.
     pub camera_before_eject: Option<Transform>,
     /// The viewport shows what a camera of the level sees ([`look_through`]).

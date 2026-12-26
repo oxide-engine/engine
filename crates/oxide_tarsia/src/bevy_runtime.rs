@@ -487,11 +487,11 @@ impl TarsiaRuntime {
     pub fn load_oxbc_bytes(&mut self, bytes: &[u8]) -> Result<usize, String> {
         let module = BytecodeModule::from_oxbc_bytes(bytes)?;
         let count = module.units.len();
-        let old_defaults = self.field_defaults();
+        let old = std::mem::take(&mut self.units);
         self.set_units(module.units);
         self.patches = module.patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
         self.registry.update_from_units(&self.units);
-        self.sync_runtime_instances(&old_defaults);
+        self.sync_runtime_instances(&old);
         self.generation += 1;
         Ok(count)
     }
@@ -535,50 +535,51 @@ impl TarsiaRuntime {
 
         let BytecodeModule { units, patches, .. } = build.bytecode;
         let count = units.len();
-        let old_defaults = self.field_defaults();
+        let old = std::mem::take(&mut self.units);
         self.set_units(units);
         self.registry.update_from_project(&self.project, &self.schema);
         self.patches = patches.into_iter().map(|patch| (patch.name.clone(), patch)).collect();
-        self.sync_runtime_instances(&old_defaults);
+        self.sync_runtime_instances(&old);
         self.generation += 1;
         Ok(count)
     }
 
-    /// The default of every field of every unit, by unit name.
-    fn field_defaults(&self) -> HashMap<String, HashMap<String, Value>> {
-        self.units
-            .iter()
-            .map(|(name, unit)| (name.clone(), unit.fields.iter().map(|field| (field.name.clone(), field.default.clone())).collect()))
-            .collect()
-    }
-
-    /// After new code is loaded, running instances keep the values the game
-    /// gave their fields. A field still at the old default takes the new
-    /// default, a new field starts at its default and a removed one goes.
-    fn sync_runtime_instances(&mut self, old_defaults: &HashMap<String, HashMap<String, Value>>) {
-        let units = &self.units;
+    /// After new code is loaded, running instances keep the values the game gave
+    /// their fields. A field still at the old default takes the new default, a new
+    /// field starts at its default and a removed one goes.
+    ///
+    /// A script whose code is the same goes on from where it is, in the middle of a
+    /// wait too. One whose code changed starts the state it is in again: where it was
+    /// is a place in instructions that are no longer there.
+    fn sync_runtime_instances(&mut self, old: &HashMap<String, CompiledUnit>) {
+        let mut restarted = false;
+        let mut follow = |inst: &mut TaskInstance, unit: &CompiledUnit| {
+            let old = old.get(&unit.name);
+            if !old.is_some_and(|old| old.same_code(unit)) {
+                *inst = inst.restarted(old, unit);
+                restarted = true;
+            }
+            migrate_fields(&mut inst.fields, unit, old);
+        };
         for (entity, inst) in self.instances.iter_mut() {
-            inst.wait_remaining = 0.0;
-            let Some(unit) = self.instance_units.get(entity).and_then(|name| units.get(name)) else {
-                continue;
-            };
-            migrate_fields(&mut inst.fields, unit, old_defaults.get(&unit.name));
+            if let Some(unit) = self.instance_units.get(entity).and_then(|name| self.units.get(name)) {
+                follow(inst, unit);
+            }
         }
         // Initialization / migration of the singleton `system`s
-        self.system_instances.retain(|name, _| {
-            self.units.get(name).is_some_and(|u| u.is_system)
-        });
-        for (name, unit) in &self.units {
-            if !unit.is_system {
-                continue;
+        self.system_instances.retain(|name, _| self.units.get(name).is_some_and(|unit| unit.is_system));
+        for (name, unit) in self.units.iter().filter(|(_, unit)| unit.is_system) {
+            match self.system_instances.get_mut(name) {
+                Some(inst) => follow(inst, unit),
+                None => {
+                    self.system_instances.insert(name.clone(), TaskInstance::from_unit(unit));
+                }
             }
-            if let Some(inst) = self.system_instances.get_mut(name) {
-                inst.wait_remaining = 0.0;
-                migrate_fields(&mut inst.fields, unit, old_defaults.get(name));
-            } else {
-                self.system_instances
-                    .insert(name.clone(), TaskInstance::from_unit(unit));
-            }
+        }
+        if restarted {
+            // The ticks before are places in the old code.
+            self.history.clear();
+            self.system_history.clear();
         }
     }
 
@@ -831,11 +832,13 @@ fn script_key(path: &str) -> String {
 
 /// The fields of an instance after a reload of its unit (see
 /// [`TarsiaRuntime::sync_runtime_instances`]).
-fn migrate_fields(fields: &mut HashMap<String, Value>, unit: &CompiledUnit, old_defaults: Option<&HashMap<String, Value>>) {
+fn migrate_fields(fields: &mut HashMap<String, Value>, unit: &CompiledUnit, old: Option<&CompiledUnit>) {
     fields.retain(|name, _| unit.fields.iter().any(|field| field.name == *name));
     for field in &unit.fields {
         match fields.get_mut(&field.name) {
-            Some(value) if old_defaults.and_then(|old| old.get(&field.name)) == Some(&*value) => *value = field.default.clone(),
+            Some(value) if old.and_then(|old| old.fields.iter().find(|old| old.name == field.name)).is_some_and(|old| old.default == *value) => {
+                *value = field.default.clone();
+            }
             Some(_) => {}
             None => {
                 fields.insert(field.name.clone(), field.default.clone());
@@ -1488,7 +1491,8 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
             }
             continue;
         };
-        if !runtime.instances.contains_key(&entity) {
+        // Another component also when the first one of the script is no longer the same.
+        if !runtime.instances.contains_key(&entity) || runtime.instance_units.get(&entity).is_some_and(|name| *name != unit.name) {
             let mut instance = TaskInstance::from_unit(&unit);
             for over in &script.overrides {
                 if let Some(field) = unit.fields.iter().find(|field| field.name == over.name)
