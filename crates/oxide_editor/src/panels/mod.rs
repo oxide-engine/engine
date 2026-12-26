@@ -28,6 +28,7 @@ mod log_map;
 pub mod outliner;
 pub mod output_log;
 pub mod particles;
+pub mod players;
 pub mod profiler;
 pub mod reference_viewer;
 pub mod render_settings;
@@ -51,6 +52,7 @@ pub use lights::LightsPanel;
 pub use live::LivePanel;
 pub use outputs::OutputsPanel;
 pub use particles::ParticlesPanel;
+pub use players::PlayersPanel;
 pub use profiler::ProfilerPanel;
 pub use reference_viewer::ReferenceViewerPanel;
 pub use render_settings::RenderSettingsPanel;
@@ -84,10 +86,11 @@ pub enum PanelKind {
     LevelSettings,
     Water,
     VertexPaint,
+    Players,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 22] = [
+    pub const ALL: [PanelKind; 23] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -110,6 +113,7 @@ impl PanelKind {
         Self::LevelSettings,
         Self::Water,
         Self::VertexPaint,
+        Self::Players,
     ];
 
     /// Name in the saved layout. Once chosen it never changes.
@@ -137,6 +141,7 @@ impl PanelKind {
             Self::LevelSettings => "oxide.level_settings",
             Self::Water => "oxide.water",
             Self::VertexPaint => "oxide.vertex_paint",
+            Self::Players => "oxide.players",
         }
     }
 
@@ -164,6 +169,7 @@ impl PanelKind {
             Self::LevelSettings => "Level Settings",
             Self::Water => "Water",
             Self::VertexPaint => "Vertex Paint",
+            Self::Players => "Players",
         }
     }
 
@@ -192,6 +198,7 @@ impl PanelKind {
             Self::LevelSettings => "level-settings",
             Self::Water => "water-ocean",
             Self::VertexPaint => "vertex-paint",
+            Self::Players => "players",
         }
     }
 
@@ -224,6 +231,7 @@ pub struct Panels {
     pub level_settings: Entity<LevelSettingsPanel>,
     pub water: Entity<WaterPanel>,
     pub vertex_paint: Entity<VertexPaintPanel>,
+    pub players: Entity<PlayersPanel>,
 }
 
 impl Global for Panels {}
@@ -253,6 +261,7 @@ impl Panels {
             level_settings: cx.new(LevelSettingsPanel::new),
             water: cx.new(WaterPanel::new),
             vertex_paint: cx.new(VertexPaintPanel::new),
+            players: cx.new(PlayersPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -290,6 +299,7 @@ impl Panels {
             PanelKind::LevelSettings => panel_handle(panels.level_settings.clone()),
             PanelKind::Water => panel_handle(panels.water.clone()),
             PanelKind::VertexPaint => panel_handle(panels.vertex_paint.clone()),
+            PanelKind::Players => panel_handle(panels.players.clone()),
         }
     }
 
@@ -318,6 +328,7 @@ impl Panels {
             PanelKind::LevelSettings => panels.level_settings.entity_id(),
             PanelKind::Water => panels.water.entity_id(),
             PanelKind::VertexPaint => panels.vertex_paint.entity_id(),
+            PanelKind::Players => panels.players.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -416,6 +427,10 @@ impl Panels {
             }
             PanelKind::VertexPaint => {
                 let panel = panels.vertex_paint.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::Players => {
+                let panel = panels.players.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

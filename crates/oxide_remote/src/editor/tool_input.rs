@@ -146,7 +146,7 @@ impl ToolInput {
     }
 }
 
-pub(super) fn plugin(app: &mut App) {
+pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<ToolInput>()
         // Bevy's picking reads the messages in `First`, everyone else later.
         .add_systems(First, (follow_the_user, play).chain().after(MessageUpdateSystems).before(PickingSystems::Input))
@@ -265,9 +265,15 @@ fn follow_the_user(mut tool: ResMut<ToolInput>, mut moves: MessageReader<CursorM
     }
 }
 
+/// Whether the game runs, and whether what is pressed is for the editor around it. A game
+/// in a window of its own (that of another player of Play) always gets everything.
+fn for_the_game(state: Option<&EditorState>) -> (bool, bool) {
+    state.map_or((true, false), |state| (state.playing, state.input_is_for_editor()))
+}
+
 fn play(
     mut tool: ResMut<ToolInput>,
-    state: Res<EditorState>,
+    state: Option<Res<EditorState>>,
     time: Res<Time<Real>>,
     mut window: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     pads: Query<(), With<EditorOnly>>,
@@ -281,16 +287,17 @@ fn play(
         return;
     }
     let Ok((entity, mut window)) = window.single_mut() else { return };
-    if !state.playing {
+    let (playing, for_editor) = for_the_game(state.as_deref());
+    if !playing {
         tool.interrupt("Play ended");
-    } else if state.input_is_for_editor() {
+    } else if for_editor {
         tool.interrupt("the game no longer receives the input (`play.possess` gives it back)");
     } else if tool.heard.elapsed() > EDITOR_GONE {
         tool.interrupt("the editor went away");
     }
     if std::mem::take(&mut tool.release) {
         out.let_go(tool, entity);
-        if !state.playing
+        if !playing
             && std::mem::take(&mut tool.connected)
             && let Some(gamepad) = tool.gamepad.filter(|gamepad| pads.contains(*gamepad))
         {
@@ -378,8 +385,8 @@ fn play(
 
 /// The user going to another window makes Bevy let go of every key; the ones a tool
 /// holds stay down.
-fn keep_held(tool: Res<ToolInput>, state: Res<EditorState>, mut keys: ResMut<ButtonInput<KeyCode>>) {
-    if !state.viewing_game() || state.input_is_for_editor() {
+fn keep_held(tool: Res<ToolInput>, state: Option<Res<EditorState>>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+    if state.is_some_and(|state| !state.viewing_game() || state.input_is_for_editor()) {
         return;
     }
     for key in &tool.keys {
@@ -405,12 +412,12 @@ fn give_the_pointer_back(mut tool: ResMut<ToolInput>, mut window: Query<&mut Win
 
 pub(super) fn input(
     In(params): In<Option<Value>>,
-    state: Option<ResMut<EditorState>>,
+    state: Option<Res<EditorState>>,
     tool: Option<ResMut<ToolInput>>,
     window: Query<(&Window, Option<&RawHandleWrapper>), With<PrimaryWindow>>,
 ) -> BrpResult {
     let request: PlayInput = crate::parse_params(params)?;
-    let state = super::editor_state(state)?;
+    let (playing, for_editor) = for_the_game(state.as_deref());
     let mut tool = tool.ok_or_else(|| crate::internal_error("editor tools are not active"))?;
     tool.editor_is_there();
     if request.release {
@@ -419,10 +426,10 @@ pub(super) fn input(
     if request.steps.is_empty() {
         return super::to_json(PlayInputState { id: tool.finished, done: true, ..default() });
     }
-    if !state.playing {
+    if !playing {
         return Err(crate::invalid_params("the game receives input only during Play: use `play.start`"));
     }
-    if state.input_is_for_editor() {
+    if for_editor {
         return Err(crate::invalid_params(
             "the game does not receive input now: its camera is detached (F8) or the mouse is free (Shift+F1); `play.possess` gives it back",
         ));

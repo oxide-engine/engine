@@ -84,9 +84,6 @@ oxide_terrain = { workspace = true, optional = true }
 oxide_water = { workspace = true, optional = true }
 oxide_live = { workspace = true, optional = true }
 anyhow.workspace = true
-# Not used by itself: Bevy's handler of Ctrl+C also hears a server being stopped by the
-# machine (SIGTERM, the console that is closed), so that the world is saved before.
-ctrlc = { version = "3.4", features = ["termination"] }
 
 [dev-dependencies]
 # To write [cvars] in the console variables tests.
@@ -99,3 +96,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_Fil
 # is looked for only when one is opened, and nothing has to be installed for it.
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }
+
+# A server that is stopped by its machine saves the world first.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

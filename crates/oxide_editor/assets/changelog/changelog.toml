@@ -10,6 +10,25 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-27"
+title = "Play together"
+summary = "Your game is played by several people: one of them hosts, or a server that you put on a machine, Windows or Linux. You write the game once."
+also = [
+    "Play with 1 to 8 players (the button beside Play): the viewport is the first one, the others are windows of their own. Try a slow network from the same menu.",
+    "Window > Players: who plays, the delay of each, the traffic, and how often a character had to be corrected.",
+    "Your character answers at once also when the server is far away.",
+    "Doors, platforms, coins, actors and Tarsia scripts are the same for everybody without a line of code. For a component of your own: `app.share::<Health>()`.",
+    "Whoever hosts saves the world for everybody. Who leaves finds their character, their place and their things on coming back.",
+    "Saves remember objects made during play, broken pieces, what was taken away and where every script was, without marking anything `Saveable`.",
+    "The game can save by itself while it is played (`SaveSettings::autosave_minutes`).",
+    "`oxide package --server linux` (or `windows`): a dedicated server, compiled on your PC. A password keeps strangers out and encrypts the connection.",
+    "Tarsia: `find_nearest(Player)`, for games with more than one.",
+]
+fixed = [
+    "A level opened in the middle of a match gives a character to who plays.",
+]
+
+[[release]]
 date = "2026-12-26"
 title = "Paint on the level"
 summary = "A brush that paints on the objects of the level, and the first complete game made with the engine found, and removed, what got in its way."

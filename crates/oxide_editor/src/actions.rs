@@ -58,6 +58,7 @@ actions!(
         ShowLandscape,
         ShowConsoleVariables,
         ShowWater,
+        ShowPlayers,
         ShowVertexPaint,
         ShowReferenceViewer,
         ShowLive,
@@ -258,6 +259,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
     command!("window.water", "Water", "Window", Some("shift-7"), ShowWater),
+    command!("window.players", "Players", "Window", None, ShowPlayers),
     command!("window.vertex_paint", "Vertex Paint", "Window", Some("shift-3"), ShowVertexPaint),
     command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.live", "Live", "Window", Some("shift-5"), ShowLive),
@@ -425,6 +427,7 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &ShowVertexPaint, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::VertexPaint, cx)));
     cx.on_action(|_: &ShowWater, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Water, cx)));
+    cx.on_action(|_: &ShowPlayers, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Players, cx)));
     cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
     cx.on_action(move |_: &ToggleShow, cx| {
         session(cx).update(cx, |session, cx| {

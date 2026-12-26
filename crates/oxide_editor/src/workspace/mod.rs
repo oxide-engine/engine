@@ -370,7 +370,7 @@ impl Workspace {
                 // meters) goes under the viewport, next to the Content Browser.
                 let neighbour = match kind {
                     PanelKind::Landscape | PanelKind::LevelSettings | PanelKind::VertexPaint => Some(PanelKind::Details),
-                    PanelKind::Live | PanelKind::Outputs | PanelKind::FindInProject | PanelKind::TrackTimeline | PanelKind::Water => Some(PanelKind::ContentBrowser),
+                    PanelKind::Live | PanelKind::Outputs | PanelKind::FindInProject | PanelKind::TrackTimeline | PanelKind::Water | PanelKind::Players => Some(PanelKind::ContentBrowser),
                     _ => None,
                 };
                 if let Some(node) = neighbour.and_then(|neighbour| find_group(area, Panels::id(neighbour, cx))) {

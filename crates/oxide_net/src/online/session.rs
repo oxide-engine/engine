@@ -124,6 +124,8 @@ pub struct Peer {
     pub identity: u64,
     /// The newest step for which their input arrived.
     pub newest_input: Option<u32>,
+    /// Since which leap of its clock; `None`: nothing was heard yet.
+    pub leap: Option<u8>,
     /// They have the level, and see the world.
     pub ready: bool,
 }
@@ -580,7 +582,7 @@ fn let_in(
     let name: String = hello.name.chars().filter(|letter| !letter.is_control()).take(LONGEST_NAME).collect();
     let name = name.trim().to_owned();
     info!("match: {} joined", shown(&name));
-    commands.entity(client).insert(Peer { name, identity: hello.identity, newest_input: None, ready: false });
+    commands.entity(client).insert(Peer { name, identity: hello.identity, newest_input: None, leap: None, ready: false });
     commands.server_trigger(ToClients { targets, message: Welcome { level: level.clone(), step: step.0 } });
     commands.trigger(PeerJoined { peer: client });
 }

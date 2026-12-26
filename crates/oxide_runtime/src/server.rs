@@ -3,9 +3,12 @@
 
 use bevy::app::{FixedMainScheduleOrder, MainScheduleOrder};
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::ecs::schedule::SingleThreadedExecutor;
 use bevy::image::{ImageLoader, ImageLoaderSettings};
+use bevy::light::SimulationLightSystems;
 use bevy::prelude::*;
+use bevy::ui::UiSystems;
 use std::convert::Infallible;
 
 /// What Bevy says of a renderer that is not there: that is how it has to be.
@@ -15,11 +18,40 @@ pub(crate) const QUIET: &str = ",bevy_extract=off,bevy_gizmos_render=error,bevy_
 pub(crate) struct ServerPlugin;
 
 impl Plugin for ServerPlugin {
-    fn build(&self, _: &mut App) {}
+    fn build(&self, app: &mut App) {
+        #[cfg(unix)]
+        {
+            listen_to_the_machine();
+            app.add_systems(Update, stop_when_asked);
+        }
+        let _ = app;
+    }
 
     fn finish(&self, app: &mut App) {
         // The last loader of a kind of file is the one that is used.
         app.register_asset_loader(NoPictures);
+        // What only a picture needs: which objects a camera sees, which light reaches where,
+        // the places of the UI.
+        app.configure_sets(
+            PostUpdate,
+            (
+                VisibilitySystems::UpdateFrusta,
+                VisibilitySystems::CheckVisibility,
+                VisibilitySystems::MarkNewlyHiddenEntitiesInvisible,
+                SimulationLightSystems::UpdateBounds,
+                SimulationLightSystems::AssignLightsToClusters,
+                SimulationLightSystems::UpdateDirectionalLightCascades,
+                SimulationLightSystems::UpdateLightFrusta,
+                SimulationLightSystems::CheckLightVisibility,
+                UiSystems::Prepare,
+                UiSystems::Propagate,
+                UiSystems::Content,
+                UiSystems::Layout,
+                UiSystems::PostLayout,
+                UiSystems::Stack,
+            )
+                .run_if(|| false),
+        );
         // Hundreds of short systems, most with nothing to do: waking the other threads for
         // them costs more than the systems (at rest, 1.4 cores against a fraction of one),
         // and rented machines have one or two. The physics has threads of its own.
@@ -31,6 +63,34 @@ impl Plugin for ServerPlugin {
                 schedule.set_executor(SingleThreadedExecutor::new());
             });
         }
+    }
+}
+
+/// `kill`, systemd, Docker and Ctrl+C all ask politely: the game ends its frame, saves its
+/// world and closes. Bevy listens to Ctrl+C alone, and not at all when the program is
+/// started with `nohup`.
+#[cfg(unix)]
+fn listen_to_the_machine() {
+    extern "C" fn stop(signal: libc::c_int) {
+        ASKED_TO_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+        // Who asks twice does not want to wait.
+        // SAFETY: `signal` may be called from a handler.
+        unsafe { libc::signal(signal, libc::SIG_DFL) };
+    }
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: `stop` has the signature of a handler, and does only what one may do.
+        unsafe { libc::signal(signal, stop as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+}
+
+#[cfg(unix)]
+static ASKED_TO_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+fn stop_when_asked(mut exit: MessageWriter<AppExit>) {
+    if ASKED_TO_STOP.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        info!("the machine asks the server to close");
+        exit.write(AppExit::Success);
     }
 }
 
