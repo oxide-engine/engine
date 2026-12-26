@@ -13,6 +13,8 @@ Things decided or reported, not yet started.
 
 ## Other
 
+- Multiplayer (`docs/multiplayer.md`, #133): a player who hosts or a dedicated server (Windows, then Linux), with one way to write the game. Designed, nothing built; it starts with a trial of the replication library and with the split of player, input and character.
+
 - Blender add-on (`docs/blender.md`), after Send to Oxide: send a whole Blender scene as a level (each object or linked instance an entity with its transform), then a live link that moves objects in the editor's viewport while they move in Blender.
 
 - The game's Rust code recompiles and restarts, but it does not hot-update.
