@@ -24,6 +24,7 @@ pub mod forces;
 pub mod heightfield;
 pub mod model;
 pub mod query;
+pub mod replay;
 mod volumes;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,7 @@ pub use forces::Forces;
 pub use heightfield::{ColliderOf, Heightfield, HeightfieldCollider};
 pub use model::{ModelCollider, ModelCollision, ModelShape, NoCollision};
 pub use query::{PhysicsQuery, QueryFilter, RayHit, ShapeHit};
+pub use replay::{CharacterHistory, CharacterNow};
 
 /// Prefixes of the type paths of the engine's internal types. They must not be saved
 /// in scenes nor preserved by hot-restart: they are rebuilt from our
@@ -166,7 +168,7 @@ impl Plugin for OxidePhysicsPlugin {
             .add_systems(FixedUpdate, (|mut stepped: ResMut<SteppedSinceShown>| stepped.0 = true).in_set(rp::PhysicsSet::StepSimulation))
             .register_type::<PhysicsSettings>()
             .init_resource::<PhysicsSettings>()
-            .add_plugins((components::plugin, character::plugin, forces::plugin, volumes::plugin))
+            .add_plugins((components::plugin, character::plugin, forces::plugin, volumes::plugin, replay::plugin))
             .add_systems(PreUpdate, apply_settings)
             // While the game is stopped (the editor between two Plays) or waits,
             // colliders still reach Rapier and the queries see them.

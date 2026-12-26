@@ -1,15 +1,13 @@
 //! A server and its clients in one program, step by step, over the network of this machine.
 
 use super::*;
-use crate::character::ThirdPersonController;
 use crate::flow::{GameFlow, GameMode, PlayerPawn, PlayerSpawner, PlayerStart};
 use crate::input::InjectedInput;
-use crate::player::Controls;
 use bevy::time::TimeUpdateStrategy;
 use oxide_axes::{FORWARD, RIGHT};
 use oxide_net::online::{HostOptions, JoinOptions, LevelReady, Places, Session, SessionRequest, SessionState, SlowNetwork};
 use oxide_net::Shared;
-use oxide_physics::{CharacterController, Collider, OxidePhysicsPlugin};
+use oxide_physics::{Collider, OxidePhysicsPlugin};
 use std::time::Duration;
 
 /// What a game would write: one shared component, and the rest follows from it.
@@ -157,6 +155,50 @@ fn a_client_walks() {
     assert!((walked.length() - 2.0).abs() < 0.15, "walked {walked}");
     for client in &mut all.clients {
         assert!(at(client, number).distance(truth) < 0.03, "{} {truth}", at(client, number));
+    }
+}
+
+/// 150 ms there and back: the character answers in the frame after the key, the server
+/// agrees with nearly every step, and in the end it is where the server has it.
+#[test]
+fn a_character_answers_at_once_far_from_the_server() {
+    for slow in [SlowNetwork { delay_ms: 150.0, ..default() }, SlowNetwork { delay_ms: 150.0, jitter_ms: 20.0, lost_percent: 3.0 }] {
+        let mut all = Match::new(1, slow);
+        all.run(200);
+        let mine = pawn_of_me(&mut all.clients[0]).unwrap();
+        let start = at(&mut all.clients[0], 2);
+        hold(&mut all.clients[0], crate::character::actions::MOVE, Vec2::Y);
+        all.run(3);
+        let moved = at(&mut all.clients[0], 2).distance(start);
+        assert!(moved > 0.05, "it moves within three frames: {moved}");
+        let mut worst: f32 = 0.0;
+        let mut shown = all.clients[0].world().get::<GlobalTransform>(mine).unwrap().translation();
+        for frame in 0..400 {
+            // Turns, stops, jumps, and pushes against the crate of the level.
+            let way = match frame / 50 % 4 {
+                0 => Vec2::Y,
+                1 => Vec2::new(0.7, 0.7),
+                2 => Vec2::ZERO,
+                _ => Vec2::new(-1.0, 0.0),
+            };
+            hold(&mut all.clients[0], crate::character::actions::MOVE, way);
+            if frame % 70 == 10 {
+                all.clients[0].world_mut().resource_mut::<InjectedInput>().tap(crate::character::actions::JUMP);
+            }
+            all.run(1);
+            let now = all.clients[0].world().get::<GlobalTransform>(mine).unwrap().translation();
+            worst = worst.max(now.distance(shown));
+            shown = now;
+        }
+        // At 2 m/s, or jumping at 6 m/s, a frame is a few centimetres: the picture never jumps.
+        assert!(worst < 0.2, "{slow:?}: {worst} m in a frame");
+        hold(&mut all.clients[0], crate::character::actions::MOVE, Vec2::ZERO);
+        all.run(80);
+        let (here, there) = (at(&mut all.clients[0], 2), at(&mut all.server, 2));
+        assert!(here.distance(there) < 0.02, "{slow:?}: {here} {there}");
+        let history = all.clients[0].world().get::<CharacterHistory>(mine).unwrap();
+        println!("{slow:?}: {} corrections in 7 s, {worst:.3} m at most in a frame", history.corrections);
+        assert!(history.corrections < 40, "{slow:?}: {} corrections", history.corrections);
     }
 }
 
@@ -311,8 +353,10 @@ fn systems_have_no_access_conflicts() {
     initializes(take_my_place);
     initializes(whose_is_what);
     initializes(show_characters);
+    initializes(tell_owners);
+    initializes(hear_of_my_pawn);
     initializes(send_input);
-    let _ = (FORWARD, CharacterController::default());
+    let _ = FORWARD;
 }
 
 /// A server for two has no place for a third.

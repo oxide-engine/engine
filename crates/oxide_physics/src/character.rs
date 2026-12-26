@@ -107,9 +107,9 @@ pub struct StandingOn {
     /// The collider under the feet; `None` in the air.
     pub entity: Option<Entity>,
     /// Where that collider was at the last step.
-    pose: GlobalTransform,
+    pub(crate) pose: GlobalTransform,
     /// How far it took the character at the last step.
-    carried: Vec3,
+    pub(crate) carried: Vec3,
 }
 
 /// The controller systems in `FixedUpdate`, before the physics step.
@@ -199,10 +199,10 @@ fn follow_layers(
 /// teleport (new game, respawn, loading a save).
 #[derive(Component, Default)]
 pub(crate) struct CharacterSync {
-    written: Option<Vec3>,
+    pub(crate) written: Option<Vec3>,
     /// Where the step before the last one left the character: the picture
     /// goes from here to `written` while the next step is due.
-    previous: Option<Vec3>,
+    pub(crate) previous: Option<Vec3>,
     /// The real position, while the `Transform` holds the one that is shown.
     held: Option<Vec3>,
     /// Where the character was last shown.
@@ -214,7 +214,10 @@ pub(crate) struct CharacterSync {
     held_turn: Option<Quat>,
     shown_turn: Option<Quat>,
     /// Distance from the ground under the feet at the last step (m); 0 in the air.
-    gap: f32,
+    pub(crate) gap: f32,
+    /// How far from where it is the character is drawn, for a moment after it was put right:
+    /// it glides to its place instead of jumping there (m).
+    pub(crate) astray: Vec3,
 }
 
 /// The picture is drawn more often than the fixed step runs, so a character
@@ -227,7 +230,7 @@ pub(crate) struct CharacterSync {
 /// game and the physics always read where the character really is. (An
 /// interpolation that leaves the in-between position in the `Transform` makes
 /// Rapier's controller lose part of every step.)
-pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<(&mut Transform, &mut CharacterSync), Without<Copied>>) {
+pub(crate) fn show_between_steps((fixed, frame): (Res<Time<Fixed>>, Res<Time>), mut characters: Query<(&mut Transform, &mut CharacterSync), Without<Copied>>) {
     let part = fixed.overstep_fraction().clamp(0.0, 1.0);
     for (mut transform, mut sync) in &mut characters {
         let real = transform.translation;
@@ -240,6 +243,11 @@ pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<
                 real
             }
         };
+        if sync.astray != Vec3::ZERO {
+            let left = sync.astray * (-frame.delta_secs() / PUT_RIGHT_SECONDS).exp();
+            sync.astray = if left.length_squared() < 1e-6 { Vec3::ZERO } else { left };
+        }
+        let wanted = wanted + sync.astray;
         if wanted != real {
             transform.translation = wanted;
             sync.held = Some(real);
@@ -264,6 +272,9 @@ pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<
     }
 }
 
+/// How long most of the way takes to a place that was put right (s).
+const PUT_RIGHT_SECONDS: f32 = 0.08;
+
 pub(crate) fn put_back_after_showing(mut characters: Query<(&mut Transform, &mut CharacterSync)>) {
     for (mut transform, mut sync) in &mut characters {
         if let Some(real) = sync.held.take() {
@@ -282,7 +293,7 @@ pub(crate) const TELEPORT_DISTANCE: f32 = 0.25;
 /// Rapier's controller starts from the position of its collider, which the
 /// engine updates from the `Transform` only after moving it: without this
 /// system a teleport would be undone at the next step.
-fn apply_teleports(
+pub(crate) fn apply_teleports(
     mut context: rp::WriteRapierContext,
     mut characters: Query<
         (&Transform, &mut GlobalTransform, &CharacterSync, &rp::RapierRigidBodyHandle, Option<&rp::RapierColliderHandle>),
@@ -313,6 +324,70 @@ fn apply_teleports(
             collider.set_position(pose);
         }
     }
+}
+
+/// What the controller of Rapier is asked for in a step.
+pub(crate) struct Asked {
+    pub translation: Vec3,
+    pub snap: Option<rp::CharacterLength>,
+}
+
+/// Wanted velocity, jump and gravity → the movement of a step. `gap`: how far the ground was
+/// at the end of the last one; `carried`: how far the floor takes the character.
+pub(crate) fn ask(controller: &CharacterController, input: &CharacterInput, state: &mut CharacterState, gap: f32, carried: Vec3, dt: f32) -> Asked {
+    let mut vertical = state.velocity.z;
+    if state.grounded && input.jump_speed > 0.0 {
+        vertical = input.jump_speed;
+        state.grounded = false;
+    } else if state.grounded {
+        vertical = 0.0;
+    }
+    // Snapping to the ground keeps a walking character on slopes and steps
+    // going down. In the air it would pull a falling (or jumping)
+    // character onto whatever it brushes past. Standing still there is
+    // nothing to follow, and Rapier's snap does harm: asked to move by
+    // zero, every third step it sinks the capsule 12 cm into the floor
+    // and the next one pushes it back out (seen from the height a level
+    // starts at, for as long as the character does not walk).
+    // It still has to come down the last centimetres after a landing,
+    // which counts as "on the ground" a little above it.
+    let wanted = input.wanted();
+    let walking = wanted != Vec2::ZERO;
+    let snap = (state.grounded && (walking || gap > RESTING_GAP) && controller.snap_distance > 0.0)
+        .then_some(rp::CharacterLength::Absolute(controller.snap_distance));
+    // Gravity acts only in the air. On the ground we do not ask to go down:
+    // Rapier's controller, with a downward movement within its
+    // margin (`offset`), sometimes accepts it and the character sinks
+    // by a few millimetres per step. Going downhill `snap_to_ground`
+    // keeps it down; if the ground disappears, the next step is in the air.
+    if !state.grounded {
+        vertical -= controller.gravity * dt;
+    }
+    state.velocity.z = vertical;
+    Asked { translation: over_ground(wanted, vertical) * dt + carried, snap }
+}
+
+/// How far a character goes in a step, and what it is standing on then, become its state.
+/// `asked` and `went` are movements of the step.
+pub(crate) fn settle(state: &mut CharacterState, asked: Vec3, went: Vec3, carried: Vec3, floor: Option<&Floor>, dt: f32) {
+    // The speed of the character is its own, not that of what carries it.
+    let moved = (went - carried) / dt;
+    state.grounded = floor.is_some();
+    state.ground_normal = floor.map_or(UP, |floor| floor.normal);
+    // Floors and ceilings stop the vertical speed.
+    let vertical = if state.grounded {
+        0.0
+    } else if went.z.abs() < asked.z.abs() - 1e-4 {
+        moved.z
+    } else {
+        state.velocity.z
+    };
+    state.velocity = over_ground(ground(moved), vertical);
+}
+
+/// The slope that a controller walks on, as the least upward part of a normal.
+pub(crate) fn walkable_slope(controller: &CharacterController) -> f32 {
+    controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos()
 }
 
 /// Desired velocity plus gravity → movement asked of Rapier's controller.
@@ -350,38 +425,10 @@ fn request_movement(
             }
         }
 
-        let mut vertical = state.velocity.z;
-        if state.grounded && input.jump_speed > 0.0 {
-            vertical = input.jump_speed;
-            state.grounded = false;
-        } else if state.grounded {
-            vertical = 0.0;
-        }
+        let asked = ask(controller, &input, &mut state, sync.map_or(0.0, |sync| sync.gap), standing.carried, dt);
         input.jump_speed = 0.0;
-        // Snapping to the ground keeps a walking character on slopes and steps
-        // going down. In the air it would pull a falling (or jumping)
-        // character onto whatever it brushes past. Standing still there is
-        // nothing to follow, and Rapier's snap does harm: asked to move by
-        // zero, every third step it sinks the capsule 12 cm into the floor
-        // and the next one pushes it back out (seen from the height a level
-        // starts at, for as long as the character does not walk).
-        // It still has to come down the last centimetres after a landing,
-        // which counts as "on the ground" a little above it.
-        let wanted = input.wanted();
-        let walking = wanted != Vec2::ZERO;
-        let above = sync.is_some_and(|sync| sync.gap > RESTING_GAP);
-        engine.snap_to_ground = (state.grounded && (walking || above) && controller.snap_distance > 0.0)
-            .then_some(rp::CharacterLength::Absolute(controller.snap_distance));
-        // Gravity acts only in the air. On the ground we do not ask to go down:
-        // Rapier's controller, with a downward movement within its
-        // margin (`offset`), sometimes accepts it and the character sinks
-        // by a few millimetres per step. Going downhill `snap_to_ground`
-        // keeps it down; if the ground disappears, the next step is in the air.
-        if !state.grounded {
-            vertical -= controller.gravity * dt;
-        }
-        state.velocity.z = vertical;
-        engine.translation = Some(over_ground(wanted, vertical) * dt + standing.carried);
+        engine.snap_to_ground = asked.snap;
+        engine.translation = Some(asked.translation);
     }
 }
 
@@ -430,17 +477,17 @@ const CARRY_DISTANCE: f32 = 1.0;
 
 /// How close (m) a walkable surface must be to count as ground: Rapier's own
 /// prediction for an absolute `offset` of 0.01 (`offset + 0.05`).
-const GROUND_PREDICTION: f32 = 0.06;
+pub(crate) const GROUND_PREDICTION: f32 = 0.06;
 
 /// A character at rest stands this far from the ground at most (m): the
 /// controller's `offset` of 0.01 and some slack.
 const RESTING_GAP: f32 = 0.015;
 
-struct Floor {
+pub(crate) struct Floor {
     /// The one with the collider.
-    entity: Entity,
-    normal: Vec3,
-    gap: f32,
+    pub entity: Entity,
+    pub normal: Vec3,
+    pub gap: f32,
 }
 
 /// The most upright walkable surface the character's collider touches (or
@@ -451,16 +498,16 @@ struct Floor {
 /// next to the character, or a steep slope. Coming down from a jump next to
 /// a rock, the character stopped on the rock's steep flank, in mid-air and
 /// "grounded", for good; rising next to it, the jump ended after one step.
-fn walkable_ground(
+pub(crate) fn walkable_ground(
     context: &rp::RapierContext,
     character: Entity,
     collider: &bevy_rapier3d::rapier::geometry::Collider,
+    pose: bevy_rapier3d::rapier::math::Pose,
     engine: &rp::KinematicCharacterController,
     walkable: f32,
     reach: f32,
 ) -> Option<Floor> {
-    let pose = *collider.position();
-    let aabb = collider.compute_aabb().loosened(reach);
+    let aabb = collider.shape().compute_aabb(&pose).loosened(reach);
     let filter = rp::QueryFilter {
         flags: engine.filter_flags,
         groups: engine.filter_groups,
@@ -488,7 +535,7 @@ fn walkable_ground(
 }
 
 /// After the step: on the ground or not, actual velocity, ground normal.
-fn read_results(
+pub(crate) fn read_results(
     time: Res<Time>,
     context: rp::ReadRapierContext,
     places: TransformHelper,
@@ -526,9 +573,6 @@ fn read_results(
             sync.turned_before = if teleported { None } else { sync.turned };
             sync.turned = Some(transform.rotation);
         }
-        let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
-        // The speed of the character is its own, not that of what carries it.
-        let moved = (output.effective_translation - standing.carried) / dt;
         // A character on its way up (a jump) is not on the ground, even if
         // the floor is still within reach.
         let rising = state.velocity.z > 0.0;
@@ -536,22 +580,12 @@ fn read_results(
             .and_then(|h| context.colliders.colliders.get(h.0))
             .filter(|_| !rising)
             // A platform on its way down is already lower: the character gets there at the next step.
-            .and_then(|collider| walkable_ground(&context, entity, collider, engine, walkable, GROUND_PREDICTION + (-standing.carried.z).max(0.0)));
-        state.grounded = floor.is_some();
-        state.ground_normal = floor.as_ref().map_or(UP, |floor| floor.normal);
+            .and_then(|collider| walkable_ground(&context, entity, collider, *collider.position(), engine, walkable_slope(controller), GROUND_PREDICTION + (-standing.carried.z).max(0.0)));
+        settle(&mut state, output.desired_translation, output.effective_translation, standing.carried, floor.as_ref(), dt);
         if let Some(sync) = sync.as_mut() {
             sync.gap = floor.as_ref().map_or(0.0, |floor| floor.gap);
         }
         standing.entity = floor.map(|floor| floor.entity);
         standing.pose = standing.entity.and_then(|floor| places.compute_global_transform(floor).ok()).unwrap_or_default();
-        // Floors and ceilings stop the vertical speed.
-        let vertical = if state.grounded {
-            0.0
-        } else if output.effective_translation.z.abs() < output.desired_translation.z.abs() - 1e-4 {
-            moved.z
-        } else {
-            state.velocity.z
-        };
-        state.velocity = over_ground(ground(moved), vertical);
     }
 }
