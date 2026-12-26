@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-use super::cargo::{GamePackage, TARGET};
+use super::cargo::GamePackage;
 
 #[derive(Deserialize)]
 struct Metadata {
@@ -77,12 +77,12 @@ pub struct LicenseReport {
 }
 
 /// Writes the licenses file and returns the summary.
-pub fn write_third_party(game: &GamePackage, product: &str, out: &Path) -> anyhow::Result<LicenseReport> {
+pub fn write_third_party(game: &GamePackage, target: &str, product: &str, out: &Path) -> anyhow::Result<LicenseReport> {
     let mut command = Command::new(std::env::var_os("CARGO").map(std::path::PathBuf::from).unwrap_or_else(oxide_devloop::cargo::cargo_program));
     oxide_devloop::cargo::no_console_window(&mut command);
     let output = command
         .current_dir(&game.dir)
-        .args(["metadata", "--format-version", "1", "--filter-platform", TARGET, "--manifest-path"])
+        .args(["metadata", "--format-version", "1", "--filter-platform", target, "--manifest-path"])
         .arg(&game.manifest_path)
         .stderr(Stdio::inherit())
         .output()

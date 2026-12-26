@@ -19,6 +19,7 @@ pub mod live;
 pub mod outputs;
 pub mod paint;
 pub mod profiler;
+#[cfg_attr(not(windows), path = "shared_image_none.rs")]
 pub mod shared_image;
 pub mod splat;
 pub mod spline;
@@ -345,6 +346,13 @@ pub struct LaunchArgs {
     /// Several games of the same person on one machine (`--oxide-player <n>`): the second is
     /// somebody else for the server.
     pub player: u32,
+    /// The world that whoever hosts keeps (`--oxide-world <slot>`): it goes on from there,
+    /// and saves it.
+    pub world: Option<String>,
+    /// Of the match, for whoever hosts and for whoever joins (`--oxide-password`).
+    pub password: Option<String>,
+    /// Whoever hosts included (`--oxide-max-players`).
+    pub max_players: Option<u32>,
 }
 
 const ARG_HOST: &str = "--oxide-host";
@@ -352,6 +360,9 @@ const ARG_SERVER: &str = "--oxide-server";
 const ARG_JOIN: &str = "--oxide-join";
 const ARG_PLAYER_NAME: &str = "--oxide-player-name";
 const ARG_PLAYER: &str = "--oxide-player";
+const ARG_WORLD: &str = "--oxide-world";
+const ARG_PASSWORD: &str = "--oxide-password";
+const ARG_MAX_PLAYERS: &str = "--oxide-max-players";
 const ARG_SHOW: &str = "--oxide-show";
 const ARG_PARENT_HWND: &str = "--oxide-parent-hwnd";
 const ARG_BRP_PORT: &str = "--oxide-brp-port";
@@ -382,6 +393,15 @@ impl LaunchArgs {
         if self.player != 0 {
             args.extend([ARG_PLAYER.to_owned(), self.player.to_string()]);
         }
+        if let Some(world) = &self.world {
+            args.extend([ARG_WORLD.to_owned(), world.clone()]);
+        }
+        if let Some(password) = &self.password {
+            args.extend([ARG_PASSWORD.to_owned(), password.clone()]);
+        }
+        if let Some(players) = self.max_players {
+            args.extend([ARG_MAX_PLAYERS.to_owned(), players.to_string()]);
+        }
         args
     }
 
@@ -398,6 +418,9 @@ impl LaunchArgs {
                 ARG_JOIN => out.into_match = args.next().map(|address| net::MatchLaunch::Join { address }),
                 ARG_PLAYER_NAME => out.player_name = args.next(),
                 ARG_PLAYER => out.player = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+                ARG_WORLD => out.world = args.next(),
+                ARG_PASSWORD => out.password = args.next(),
+                ARG_MAX_PLAYERS => out.max_players = args.next().and_then(|v| v.parse().ok()),
                 ARG_PARENT_HWND => out.parent_hwnd = args.next().and_then(|v| v.parse().ok()),
                 ARG_BRP_PORT => out.brp_port = args.next().and_then(|v| v.parse().ok()),
                 ARG_SHOW => out.show = true,
@@ -409,6 +432,25 @@ impl LaunchArgs {
 
     pub fn from_env() -> Self {
         Self::parse(std::env::args().skip(1))
+    }
+
+    /// Of a dedicated server: a program that is started by hand, or by a machine, with
+    /// words of its own. It opens a match whatever they are.
+    pub fn parse_server(args: impl IntoIterator<Item = String>) -> Self {
+        let words = args.into_iter().map(|arg| match arg.as_str() {
+            "--port" => ARG_SERVER.to_owned(),
+            "--world" => ARG_WORLD.to_owned(),
+            "--password" => ARG_PASSWORD.to_owned(),
+            "--max-players" => ARG_MAX_PLAYERS.to_owned(),
+            _ => arg,
+        });
+        let mut out = Self::parse(words);
+        let port = match out.into_match {
+            Some(net::MatchLaunch::Serve { port } | net::MatchLaunch::Host { port }) => port,
+            _ => net::DEFAULT_PORT,
+        };
+        out.into_match = Some(net::MatchLaunch::Serve { port });
+        out
     }
 }
 
@@ -425,8 +467,20 @@ mod tests {
             into_match: Some(net::MatchLaunch::Join { address: "10.0.0.2:4000".to_owned() }),
             player_name: Some("Ada".to_owned()),
             player: 2,
+            world: Some("island".to_owned()),
+            password: Some("a b".to_owned()),
+            max_players: Some(16),
         };
         assert_eq!(LaunchArgs::parse(args.to_args()), args);
+    }
+
+    #[test]
+    fn a_server_has_words_of_its_own() {
+        let args = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let port = |port| Some(net::MatchLaunch::Serve { port });
+        assert_eq!(LaunchArgs::parse_server(args("")).into_match, port(net::DEFAULT_PORT));
+        let server = LaunchArgs::parse_server(args("--port 9000 --world island --max-players 16 --password dwarfs --data /data"));
+        assert_eq!((server.into_match, server.world.as_deref(), server.max_players, server.password.as_deref()), (port(9000), Some("island"), Some(16), Some("dwarfs")));
     }
 
     #[test]

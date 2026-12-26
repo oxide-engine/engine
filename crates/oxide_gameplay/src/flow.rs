@@ -399,7 +399,7 @@ fn handle_flow(
     scoped: Query<(Entity, Has<PlayerPawn>), With<MatchScoped>>,
     mut placing: Placing,
     mut players: Query<(Entity, &mut PlayerState, Option<&Controls>, Has<LocalPlayer>)>,
-    (mut due, editor, role): (ResMut<PlayerDue>, Option<Res<EditorState>>, Res<Role>),
+    (mut due, editor, role, mut away): (ResMut<PlayerDue>, Option<Res<EditorState>>, Res<Role>, Option<ResMut<crate::save::AwayPlayers>>),
 ) {
     // The state "after" this frame's commands, for commands in a row.
     let mut current = *state.get();
@@ -413,6 +413,9 @@ fn handle_flow(
             GameFlow::StartMatch => {
                 for (entity, _) in &scoped {
                     commands.entity(entity).despawn();
+                }
+                if let Some(away) = &mut away {
+                    crate::save::forget(away);
                 }
                 let index = matches.match_index + 1;
                 *matches = MatchState { match_index: index, ..default() };
@@ -652,6 +655,15 @@ fn respawn_players(
     }
     for (number, player, pawn) in back {
         placing.place(&mut commands, number, player, pawn, true);
+    }
+}
+
+/// Another level in the middle of a match: the characters of the old one are gone with it,
+/// and everybody gets one at the starts of this one.
+pub(crate) fn level_opened(world: &mut World) {
+    let playing = world.get_resource::<State<GameState>>().is_some_and(|state| matches!(state.get(), GameState::Playing | GameState::Paused));
+    if playing && let Some(mut due) = world.get_resource_mut::<PlayerDue>().filter(|due| **due == PlayerDue::No) {
+        *due = PlayerDue::WithTheLevel;
     }
 }
 

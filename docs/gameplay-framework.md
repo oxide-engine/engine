@@ -123,28 +123,32 @@ The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A sy
 ## Saves
 
 ```rust
-commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
-
 saves.write(SaveRequest::save("quick"));
 saves.write(SaveRequest::load("quick"));
+
+// An object with a name of its own, whatever it has.
+commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
 ```
 
-- **What is saved.**
-  - Entities with `Saveable`, identified by `Saveable::id` or, if empty, by `Name`.
-  - For each, the components accepted by `SavePolicy`: by default the game's own (type path outside the engine), plus `Transform`, `Visibility` and the framework state (`MatchState`, `Blackboard`, `BehaviorTreeRunner`, `StateMachine`, `NavAgent`).
-  - Resources with the same criterion.
-- **Loading.**
-  - An entity that no longer exists is recreated.
-  - With `SaveSettings::despawn_missing`, `Saveable` entities absent from the file are destroyed.
-  - A loaded `MatchState` also restores the game state: you resume paused if you saved from the pause.
-- **Format.** JSON with a header: `oxide-save` format, `format_version`, the game's `data_version`, slot, date and label.
-  - A file with older data goes through the game's `SaveMigrations` (`add(from_version, |file| ...)`), applied in sequence.
-  - A newer one is rejected.
-- **Threads.** Capturing the `Reflect` values is on the main thread, because it needs the world, and it costs little. JSON encoding, atomic write (temporary file and rename), reading, decoding and migrations run in the IO pool. Applying to the world returns to the main thread.
+- **What is saved.** The world as play changed it (`save/world.rs`), without a word in most games:
+  - what the other players of a match see (`app.share::<T>()`: doors, movers, pickups, scores, inventories), the components and resources of the game (type path outside the engine), the framework state (`MatchState`, `Blackboard`, `BehaviorTreeRunner`, `StateMachine`, `NavAgent`), the sky, and where bodies that move are. `SavePolicy` includes or excludes a type;
+  - objects made during play: an actor comes back as a whole actor, with what was changed of it, and the pieces that were broken stay broken;
+  - what the match took away from the level, and components that it removed;
+  - where every script is, in the middle of a wait too (Tarsia).
+- **What is not saved.** What is in the level and in the actors. Only values that changed since the level was opened are written, so a level that is corrected later is corrected in the worlds that players already have.
+- **Names.** An object is found again by `Saveable::id`, else by its `Name` if it is `Saveable`, else by its `ObjectId`, which the engine gives. An entity inside a component is written by name too, and a step (`oxide_net::Step`) becomes a step of the match that goes on.
+- **The people.** Each player has their own things (score, character, where it is, its inventory) under an identity that is the same every time they play. Who leaves, or is away when the world is opened again, is still in it and finds everything on coming back.
+- **Who saves.** Whoever decides what happens: the game played alone, the host of a match, a dedicated server. On the machine of a player who joined, a save is refused with a message.
+- **Loading** opens the level again and then puts the changes back. A loaded `MatchState` also restores the game state: you resume paused if you saved from the pause.
+- **By itself.** `SaveSettings::autosave_minutes` saves in the slot `autosave` (or in `autosave_slot`). What changed is read one millisecond a frame; the save itself reads again only what changed meanwhile, so it is the world of one moment.
+- **Format.** `<slot>.oxsave`: a small header (slot, date, label, level, who played) that a menu reads by itself, and the world, compressed.
+  - A file with older data goes through the game's `SaveMigrations` (`add(from_version, |file| ...)`), applied in sequence. A newer one is rejected.
+- **Threads.** Reading the world is on the main thread. Encoding, atomic write (temporary file and rename), reading, decoding and migrations run in the IO pool. Applying to the world returns to the main thread.
 - **Result.** It comes in two forms:
   - `SaveFinished` and `LoadFinished` messages and observers;
   - the `SaveStatus` resource, with the operations in progress, the slots on disk and the last message.
-- **Where.** `oxide_runtime` puts the slots in `%LOCALAPPDATA%\<title>\saves\<slot>.json`.
+- **Where.** `oxide_runtime` puts the slots in `%LOCALAPPDATA%\<title>\saves\`, on a Linux server in `~/.local/share/<title>/saves/`.
+- **Not saved yet:** the ground changed by play (#100), the weather chosen by a script, and the state of Live water.
 
 ## Navmesh and paths
 

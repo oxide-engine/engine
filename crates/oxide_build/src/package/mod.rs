@@ -43,6 +43,7 @@ pub mod icon;
 pub mod licenses;
 pub mod paths;
 pub mod resources;
+pub mod server;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -53,6 +54,7 @@ use serde::Serialize;
 pub use assets::{AssetContext, AssetPackager, AssetReport, CopyDirPackager};
 pub use cancel::{Cancel, Canceled};
 pub use config::ProductInfo;
+pub use server::Kind;
 
 pub const LICENSES_FILE: &str = "THIRD_PARTY_LICENSES.txt";
 pub const REPORT_FILE: &str = "package-report.json";
@@ -63,6 +65,8 @@ pub struct PackageOptions {
     /// The project of the game: its name, icon and version, and what to build. Without it,
     /// everything comes from the `Cargo.toml`.
     pub project: Option<oxide_project::Project>,
+    /// The game, or a dedicated server.
+    pub kind: Kind,
     /// Output folder. Default: `<target>/package`.
     pub out_dir: Option<PathBuf>,
     pub zip: bool,
@@ -82,7 +86,7 @@ pub struct PackageOptions {
 impl PackageOptions {
     /// Default options for the game with this `Cargo.toml`.
     pub fn new(manifest: impl Into<PathBuf>) -> Self {
-        Self { manifest: manifest.into(), project: None, out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
+        Self { manifest: manifest.into(), project: None, kind: Kind::Game, out_dir: None, zip: true, profile: cargo::PROFILE.to_owned(), assets: None, progress: None, on_cargo: None, cancel: Cancel::default() }
     }
 }
 
@@ -99,7 +103,11 @@ pub struct PackageReport {
     pub diagnostics: Vec<cargo::Diagnostic>,
     pub assets: AssetReport,
     pub licenses: licenses::LicenseReport,
-    pub dlls: dlls::DllReport,
+    pub kind: Kind,
+    /// Of a program for Windows.
+    pub dlls: Option<dlls::DllReport>,
+    /// Of a program for Linux: the libraries it wants on the machine.
+    pub libraries: Vec<String>,
     /// The personal folder of whoever made the package, if the game contains it.
     pub personal_paths: paths::PersonalPaths,
 }
@@ -150,33 +158,46 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     let binary = game.pick_binary(build_options.binary.as_deref())?;
 
     let out_dir = options.out_dir.clone().unwrap_or_else(|| game.target_dir.join("package"));
-    let bundle = product.bundle_name();
-    let work_dir = game.target_dir.join(cargo::TARGET).join("oxide-package").join(&bundle);
+    let kind = options.kind;
+    let bundle = product.bundle_of(kind);
+    let work_dir = game.target_dir.join(kind.target()).join("oxide-package").join(&bundle);
     std::fs::create_dir_all(&out_dir)?;
 
-    step(&format!("resources of {} ({})", product.name, product.version))?;
-    let res = resources::compile(&product, &work_dir)?;
+    let mut link_args = Vec::new();
+    let mut cargo_options = Vec::new();
+    if kind == Kind::ServerLinux {
+        step("tools for Linux")?;
+        server::prepare_linux(&game, &|what| progress(&format!("[oxide-package] {what}")))?;
+        cargo_options = server::missing_libraries(&game, &work_dir)?;
+    } else {
+        step(&format!("resources of {} ({})", product.name, product.version))?;
+        let res = resources::compile(&product, &work_dir)?;
+        if kind == Kind::Game {
+            // GUI application: Windows does not open a console. The entry
+            // point stays the CRT one that calls `main`.
+            link_args.extend(["/SUBSYSTEM:WINDOWS".to_owned(), "/ENTRY:mainCRTStartup".to_owned()]);
+        }
+        link_args.extend([
+            // The manifest is already in the resources: the linker must not generate another.
+            "/MANIFEST:NO".to_owned(),
+            // The name of the symbols file, not the folder it was made in.
+            "/PDBALTPATH:%_PDB%".to_owned(),
+            res.display().to_string(),
+        ]);
+    }
 
     step(&format!("building {}/{binary}", game.name))?;
     let build = cargo::build(&cargo::BuildRequest {
         package: &game,
+        kind,
+        options: cargo_options,
         binary: &binary,
         features: &build_options.features,
         profile: &options.profile,
         on_cargo: options.on_cargo.as_deref(),
         cancel: &cancel,
         on_diagnostic: &|rendered: &str| progress(rendered.trim_end()),
-        link_args: vec![
-            // GUI application: Windows does not open a console. The entry
-            // point stays the CRT one that calls `main`.
-            "/SUBSYSTEM:WINDOWS".into(),
-            "/ENTRY:mainCRTStartup".into(),
-            // The manifest is already in the resources: the linker must not generate another.
-            "/MANIFEST:NO".into(),
-            // The name of the symbols file, not the folder it was made in.
-            "/PDBALTPATH:%_PDB%".into(),
-            res.display().to_string(),
-        ],
+        link_args,
     })?;
 
     step("distribution folder")?;
@@ -187,15 +208,21 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         std::fs::remove_dir_all(&dist_dir).with_context(|| format!("cleaning {}", dist_dir.display()))?;
     }
     std::fs::create_dir_all(&dist_dir)?;
-    let exe = dist_dir.join(format!("{}.exe", product.executable));
+    let exe = dist_dir.join(kind.program(&product));
     std::fs::copy(&build.executable, &exe)?;
+    if kind.is_server() {
+        std::fs::write(dist_dir.join("README.txt"), server::readme(kind, &product))?;
+    }
+    if kind == Kind::ServerLinux {
+        std::fs::write(dist_dir.join("Dockerfile"), server::dockerfile(&product))?;
+    }
 
     let assets = options.assets.unwrap_or_else(|| Box::new(CopyDirPackager::default()));
     step(&format!("assets ({})", assets.name()))?;
     let asset_report = assets.package(&AssetContext { game_dir: &game.dir, dist_dir: &dist_dir, product: &product })?;
 
     step("third-party licenses")?;
-    let licenses = licenses::write_third_party(&game, &product.name, &dist_dir.join(LICENSES_FILE))?;
+    let licenses = licenses::write_third_party(&game, kind.target(), &product.name, &dist_dir.join(LICENSES_FILE))?;
 
     let symbols = match &build.pdb {
         Some(pdb) => {
@@ -210,8 +237,11 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         None => None,
     };
 
-    step("checking the DLLs")?;
-    let dlls = dlls::check(&exe)?;
+    step("checking the libraries")?;
+    let (dlls, libraries) = match kind {
+        Kind::ServerLinux => (None, server::needed_libraries(&exe)?),
+        _ => (Some(dlls::check(&exe)?), Vec::new()),
+    };
     let personal_paths = paths::check(&exe)?;
     if let Some(first) = &personal_paths.first {
         progress(&format!(
@@ -250,7 +280,9 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         diagnostics: build.diagnostics,
         assets: asset_report,
         licenses,
+        kind,
         dlls,
+        libraries,
         personal_paths,
     };
     std::fs::write(out_dir.join(REPORT_FILE), serde_json::to_vec_pretty(&report)?)?;

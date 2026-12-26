@@ -18,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub mod editor;
+#[cfg_attr(not(windows), path = "host_window_none.rs")]
 pub mod host_window;
 mod keyboard;
 mod mutate;

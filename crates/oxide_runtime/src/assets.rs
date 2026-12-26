@@ -191,7 +191,7 @@ impl oxide_render::facet::FacetPageReader for ProjectPageReader {
                 let mut bytes = vec![0; len as usize];
                 let mut done = 0;
                 while done < bytes.len() {
-                    let n = std::os::windows::fs::FileExt::seek_read(&file, &mut bytes[done..], offset + done as u64)?;
+                    let n = oxide_project::pack::read_at(&file, &mut bytes[done..], offset + done as u64)?;
                     if n == 0 {
                         return Err(std::io::ErrorKind::UnexpectedEof.into());
                     }

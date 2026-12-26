@@ -9,7 +9,7 @@
 //! oxide find <words…> [--project <folder>] [--kind <kind>] [--json]
 //! oxide facet <glTF in Content> [--project <folder>]
 //! oxide pack    [--project <folder>] [--out <file.oxpak>]
-//! oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip]
+//! oxide package [--project <folder>] [--game <folder or Cargo.toml>] [--no-zip] [--server windows|linux]
 //! oxide material new|check|wesl|nodes|examples …      (see `material.rs`)
 //! oxide track   analyze|show|edit <track> …           (see `track.rs`)
 //! oxide blender list|install|zip …                   (see `blender.rs`)
@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{Context, bail};
-use oxide_build::package::{PackageOptions, package};
+use oxide_build::package::{Kind, PackageOptions, package};
 use oxide_import::import::parse_quality;
 use oxide_import::package::PACK_EXTENSION;
 use oxide_import::{ImportOptions, OxpakPackager, import, pack_project};
@@ -331,7 +331,14 @@ fn run() -> anyhow::Result<()> {
                 project: Some(project.root.clone()),
                 import: import_options(&args, &project)?,
             };
+            let kind = match args.value("server") {
+                None => Kind::Game,
+                Some("windows") => Kind::ServerWindows,
+                Some("linux") => Kind::ServerLinux,
+                Some(other) => bail!("--server {other}: it is `windows` or `linux`"),
+            };
             let report = package(PackageOptions {
+                kind,
                 out_dir: Some(project.output_dir()),
                 project: Some(project),
                 zip: !args.flag("no-zip"),

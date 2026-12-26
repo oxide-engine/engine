@@ -69,6 +69,12 @@ pub(crate) fn net_core(app: &mut App) {
     }
 }
 
+/// Whoever opens levels says so, when the objects of the level are in the world.
+pub fn level_opened(world: &mut World) {
+    save::level_opened(world, true);
+    flow::level_opened(world);
+}
+
 /// The components of this crate that are the state of a match: a level does not keep them.
 pub const RUNTIME_TYPES: &[&str] = &[
     "oxide_gameplay::player::PlayerState",

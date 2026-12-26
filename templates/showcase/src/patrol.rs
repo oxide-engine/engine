@@ -16,6 +16,7 @@ use oxide_runtime::axes::facing;
 use oxide_runtime::editor_tools::component_handles::component_edit;
 use oxide_runtime::editor_tools::{EditorGizmos, EditorState, Ghosts, Handle, HandleId, HandleSystems, Handles, Motion};
 use oxide_runtime::gameplay::prelude::*;
+use oxide_runtime::multiplayer::ShareAppExt;
 
 /// Goes round its stops and back to where it started, over and over.
 #[derive(Component, Reflect, Debug, Clone, PartialEq)]
@@ -53,6 +54,8 @@ struct Round {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(FixedUpdate, walk.in_set(GameplaySystems).run_if(game_running));
+    // Whoever plays with others sees it go round: it walks on the machine that hosts.
+    app.share::<Patrol>();
     // The editor reads the mouse between the two.
     app.init_resource::<BeforeDrag>()
         .add_systems(Update, (offer.in_set(HandleSystems::Offer), apply.in_set(HandleSystems::Apply)));

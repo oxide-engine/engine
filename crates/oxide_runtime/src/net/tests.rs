@@ -9,6 +9,30 @@ use std::time::Duration;
 
 const LEVEL: &str = "levels/test.scn.ron";
 
+#[cfg(feature = "tarsia")]
+const WATCHER: &str = "
+component Watcher {
+    players: int = 0
+    nearest: entity? = none
+    private steps: int = 0
+    on tick(dt) {
+        steps = steps + 1
+        players = count(Player)
+        nearest = find_nearest(Player)
+        Transform.position = Transform.position + vec3(0.0, 0.01, 0.0)
+        if steps == 5 {
+            spawn Spark { life: 7 }
+        }
+        if steps == 200 {
+            controls.player(false)
+        }
+    }
+}
+component Spark {
+    life: int = 1
+}
+";
+
 fn app() -> App {
     let mut app = crate::actors::tests::app();
     app.add_plugins((bevy::state::app::StatesPlugin, bevy::input::InputPlugin, oxide_physics::OxidePhysicsPlugin))
@@ -18,6 +42,11 @@ fn app() -> App {
         .add_plugins(oxide_gameplay::OxideGameplayPlugin)
         .add_plugins(NetGluePlugin { launch: default(), title: format!("Oxide Net Tests {}", std::process::id()) })
         .insert_resource(WhoIAm::default());
+    #[cfg(feature = "tarsia")]
+    {
+        app.add_plugins(crate::tarsia::TarsiaGluePlugin);
+        oxide_tarsia::bevy_runtime::load_script(app.world_mut(), "watcher.ox", WATCHER).unwrap();
+    }
     #[cfg(feature = "animation")]
     app.register_type::<oxide_animation::Animator>().register_type::<oxide_animation::CharacterAnimation>();
     app.finish();
@@ -37,6 +66,13 @@ fn level() -> String {
         let entity = world.spawn_actor(actor, Transform::from_translation(at)).unwrap();
         world.entity_mut(entity).insert(Name::new(name));
     }
+    #[cfg(feature = "tarsia")]
+    world.spawn((
+        Name::new("Watcher"),
+        oxide_tarsia::bevy_runtime::TarsiaScript { script: "watcher.ox".to_owned(), component: "Watcher".to_owned(), enabled: true, overrides: Vec::new() },
+        Transform::from_xyz(5.0, -8.0, 0.0),
+        Visibility::default(),
+    ));
     crate::scene::serialize(world).unwrap().0
 }
 
@@ -54,10 +90,14 @@ impl Drop for Match {
 
 impl Match {
     fn new() -> Self {
+        Self::in_level(level())
+    }
+
+    fn in_level(level: String) -> Self {
         static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let file = std::env::temp_dir().join(format!("oxide-net-{}-{count}.scn.ron", std::process::id()));
-        std::fs::write(&file, level()).unwrap();
+        std::fs::write(&file, level).unwrap();
         let mut server = app();
         open(server.world_mut(), &file);
         server.world_mut().write_message(SessionRequest::Host(HostOptions { port: 0, this_machine_only: true, ..default() }));
@@ -68,9 +108,14 @@ impl Match {
     }
 
     fn join(&mut self) {
+        self.join_as(WhoIAm::default());
+    }
+
+    fn join_as(&mut self, who: WhoIAm) {
         let port = self.server.world().resource::<Session>().port;
         let mut client = app();
-        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}") }));
+        client.insert_resource(who);
+        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
         self.clients.push(client);
         for _ in 0..300 {
             self.run(1);
@@ -185,6 +230,169 @@ fn doors_platforms_and_coins() {
     assert_eq!(all.clients[0].world().get::<Visibility>(coin), Some(&Visibility::Hidden));
     let inventories: Vec<f32> = all.clients[0].world_mut().query::<&Inventory>().iter(all.clients[0].world()).map(|inventory| inventory.amount("coin")).collect();
     assert_eq!(inventories.iter().sum::<f32>(), 1.0);
+}
+
+/// Scripts run on the server; the others see their fields, where they go and what they
+/// make, without a word about the network in them.
+#[cfg(feature = "tarsia")]
+#[test]
+fn scripts_run_on_the_server() {
+    use oxide_tarsia::bevy_runtime::TarsiaRuntime;
+    use oxide_tarsia::vm::Value;
+    let mut all = Match::new();
+    all.join();
+    let field = |app: &App, entity: Entity, name: &str| app.world().resource::<TarsiaRuntime>().instances[&entity].fields[name].clone();
+    let (watcher, copy) = (the(&mut all.server, "Watcher"), the(&mut all.clients[0], "Watcher"));
+    assert_eq!(field(&all.server, watcher, "players"), Value::Int(2), "Player is whoever is moved by a player");
+    assert_eq!(field(&all.clients[0], copy, "players"), Value::Int(2));
+    assert_eq!(field(&all.clients[0], copy, "steps"), Value::Int(0), "the script does not run here, and what is private stays there");
+
+    // An entity in a field is the same object, not the same number.
+    let pawn = my_pawn(&mut all.clients[0]).unwrap();
+    let mine = *all.clients[0].world().get::<ObjectId>(pawn).unwrap();
+    let there = all.server.world_mut().query::<(Entity, &ObjectId)>().iter(all.server.world()).find(|(_, id)| **id == mine).unwrap().0;
+    all.server.world_mut().get_mut::<Transform>(there).unwrap().translation = place(&all.server, watcher).translation + Vec3::new(1.0, 0.0, 0.92);
+    all.run(30);
+    assert_eq!(field(&all.server, watcher, "nearest"), Value::Entity(there.to_bits()));
+    assert_eq!(field(&all.clients[0], copy, "nearest"), Value::Entity(pawn.to_bits()));
+
+    // Where it goes, and what it makes.
+    assert!(place(&all.server, watcher).translation.y > -7.5);
+    assert!(place(&all.clients[0], copy).translation.distance(place(&all.server, watcher).translation) < 0.2);
+    let spark = the(&mut all.clients[0], "Spark");
+    assert_eq!(field(&all.clients[0], spark, "life"), Value::Int(7));
+
+    // What it asks of the controls and of the camera happens to everybody.
+    all.run(200);
+    assert!(!all.server.world().resource::<PlayerControls>().enabled);
+    assert!(!all.clients[0].world().resource::<PlayerControls>().enabled);
+
+    // Who leaves goes on alone: the scripts run there from the start.
+    all.clients[0].world_mut().write_message(SessionRequest::Leave);
+    all.run(20);
+    let steps = field(&all.clients[0], copy, "steps");
+    assert!(matches!(steps, Value::Int(1..=20)), "{steps:?}");
+}
+
+/// A world that two people built, closed and opened again on another day.
+#[test]
+fn a_world_that_lasts() {
+    use oxide_gameplay::save::{apply, capture};
+    let bea = || WhoIAm { name: "Bea".to_owned(), identity: 77 };
+    let ada = || WhoIAm { name: "Ada".to_owned(), identity: 11 };
+    let mut first = Match::new();
+    first.server.insert_resource(ada());
+    first.join_as(bea());
+
+    // The host builds: a door of its own, a crate, a coin that is taken away; the crate of
+    // the level is pushed aside.
+    let world = first.server.world_mut();
+    let door = world.spawn_actor("Door", Transform::from_xyz(-20.0, 5.0, 0.0)).unwrap();
+    world.entity_mut(door).insert(Name::new("My Door"));
+    let chest = world.spawn((Name::new("Chest"), RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(-20.0, -5.0, 0.5), Visibility::default())).id();
+    let crate_ = the(&mut first.server, "Crate");
+    first.server.world_mut().get_mut::<Transform>(crate_).unwrap().translation = Vec3::new(-9.0, 3.0, 0.5);
+    let far = the(&mut first.server, "Far Coin");
+    first.server.world_mut().entity_mut(far).despawn();
+    first.run(20);
+    // A piece of the door is broken.
+    let leaf = first.server.world_mut().query::<(Entity, &ActorPart, &Name)>().iter(first.server.world()).find(|(_, part, name)| part.instance == door && name.as_str() == "Leaf").unwrap().0;
+    first.server.world_mut().entity_mut(leaf).despawn();
+    // Bea takes the coin that is near and goes somewhere.
+    let pawn = my_pawn(&mut first.clients[0]).unwrap();
+    let hers = *first.clients[0].world().get::<ObjectId>(pawn).unwrap();
+    let there = first.server.world_mut().query::<(Entity, &ObjectId)>().iter(first.server.world()).find(|(_, id)| **id == hers).unwrap().0;
+    first.server.world_mut().get_mut::<Transform>(there).unwrap().translation = Vec3::new(-2.5, 0.0, 0.92);
+    first.run(30);
+    first.server.world_mut().get_mut::<Transform>(there).unwrap().translation = Vec3::new(-14.0, 14.0, 0.92);
+    let mine = my_pawn(&mut first.server).unwrap();
+    first.server.world_mut().get_mut::<Transform>(mine).unwrap().translation = Vec3::new(9.0, -9.0, 0.92);
+    first.run(40);
+    let was = census(&mut first.server);
+    let chest_at = place(&first.server, chest).translation;
+
+    let file = capture(first.server.world_mut(), "island", "Day 1");
+    assert_eq!(file.level, LEVEL);
+    assert_eq!(file.players.len(), 2, "{:?}", file.players.keys());
+    // Written and read, as a file does.
+    let file: oxide_gameplay::save::SaveFile = serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    // The floor, the lift and what nobody touched are in the level.
+    let names: Vec<_> = file.entities.iter().filter_map(|entity| entity.components.get("bevy_ecs::name::Name")).collect();
+    assert!(!names.iter().any(|name| *name == "Floor"), "{names:?}");
+    drop(first);
+
+    // Another day: the program starts again, at another step. Ada is alone at first.
+    let mut again = Match::new();
+    again.server.insert_resource(ada());
+    again.run(500);
+    let report = apply(again.server.world_mut(), &file).unwrap();
+    assert!(report.skipped.is_empty(), "{report:?}");
+    again.run(10);
+    let check = |app: &mut App, step: &str| {
+        assert!(named(app, "Far Coin").is_empty(), "{step}: it was taken away");
+        let my_door = the(app, "My Door");
+        assert!(place(app, my_door).translation.distance(Vec3::new(-20.0, 5.0, 0.0)) < 0.01, "{step}");
+        assert!(app.world().get::<oxide_gameplay::mechanisms::Door>(my_door).is_some(), "{step}: a whole door");
+        let leaves = app.world_mut().query::<(&ActorPart, &Name)>().iter(app.world()).filter(|(part, name)| part.instance == my_door && name.as_str() == "Leaf").count();
+        assert_eq!(leaves, 0, "{step}: its leaf is still broken");
+        let (chest, crate_) = (the(app, "Chest"), the(app, "Crate"));
+        assert!(place(app, chest).translation.distance(chest_at) < 0.05, "{step}");
+        assert!(app.world().get::<Collider>(chest).is_some(), "{step}");
+        assert!(place(app, crate_).translation.distance(Vec3::new(-9.0, 3.0, 0.5)) < 0.05, "{step}");
+    };
+    check(&mut again.server, "the host");
+    let mine = my_pawn(&mut again.server).unwrap();
+    assert!(place(&again.server, mine).translation.distance(Vec3::new(9.0, -9.0, 0.92)) < 0.1, "{}", place(&again.server, mine).translation);
+
+    // Bea comes back: where she was, with her coin. The one near the start is hers.
+    again.join_as(bea());
+    check(&mut again.clients[0], "Bea");
+    let pawn = my_pawn(&mut again.clients[0]).unwrap();
+    assert!(place(&again.clients[0], pawn).translation.distance(Vec3::new(-14.0, 14.0, 0.92)) < 0.1, "{}", place(&again.clients[0], pawn).translation);
+    assert_eq!(again.clients[0].world().get::<Inventory>(pawn).map(|inventory| inventory.amount("coin")), Some(1.0));
+    let coin = the(&mut again.clients[0], "Near Coin");
+    assert_eq!(again.clients[0].world().get::<Visibility>(coin), Some(&Visibility::Hidden));
+    assert_eq!(census(&mut again.server), was, "nothing twice and nothing missing");
+    assert_eq!(census(&mut again.clients[0]), was);
+
+    // Saved again it is the same world.
+    let second = capture(again.server.world_mut(), "island", "Day 1");
+    let ids = |file: &oxide_gameplay::save::SaveFile| file.entities.iter().map(|entity| entity.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&second), ids(&file));
+
+    // Who leaves is still in the world, and finds their things.
+    again.clients[0].world_mut().write_message(SessionRequest::Leave);
+    again.run(30);
+    again.clients.clear();
+    assert!(capture(again.server.world_mut(), "island", "").players.contains_key("000000000000004d"));
+    again.join_as(bea());
+    let pawn = my_pawn(&mut again.clients[0]).unwrap();
+    assert!(place(&again.clients[0], pawn).translation.distance(Vec3::new(-14.0, 14.0, 0.92)) < 0.1);
+}
+
+/// A script goes on from where it was, in the middle of a wait.
+#[cfg(feature = "tarsia")]
+#[test]
+fn scripts_in_a_saved_world() {
+    use oxide_gameplay::save::{apply, capture};
+    use oxide_tarsia::bevy_runtime::TarsiaRuntime;
+    use oxide_tarsia::vm::Value;
+    let field = |app: &mut App, name: &str| {
+        let watcher = the(app, "Watcher");
+        app.world().resource::<TarsiaRuntime>().instances[&watcher].fields[name].clone()
+    };
+    let mut first = Match::new();
+    first.run(60);
+    let Value::Int(steps) = field(&mut first.server, "steps") else { panic!() };
+    assert!(steps > 40);
+    let file = capture(first.server.world_mut(), "a", "");
+    let mut again = Match::new();
+    apply(again.server.world_mut(), &file).unwrap();
+    assert_eq!(field(&mut again.server, "steps"), Value::Int(steps), "what is private too");
+    again.run(5);
+    let nearest = field(&mut again.server, "nearest");
+    assert_eq!(nearest, Value::Entity(my_pawn(&mut again.server).unwrap().to_bits()));
+    assert_eq!(named(&mut again.server, "Spark").len(), 1, "the one it made, and not another");
 }
 
 /// What the match took away and what it made are right also for who comes later.

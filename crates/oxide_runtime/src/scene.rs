@@ -361,7 +361,7 @@ impl Plugin for StartLevelPlugin {
     fn build(&self, app: &mut App) {
         if !self.hosted {
             // Who joins a match opens the level of the match.
-            let joins = matches!(oxide_protocol::LaunchArgs::from_env().into_match, Some(oxide_protocol::net::MatchLaunch::Join { .. }));
+            let joins = matches!(crate::launch_args().into_match, Some(oxide_protocol::net::MatchLaunch::Join { .. }));
             app.add_systems(PostStartup, load_start_level.run_if(move || !joins).in_set(StartLevelSystems).before(crate::hot_restart::restore_at_startup));
         }
     }
@@ -407,6 +407,8 @@ pub fn replace_scene(world: &mut World, text: &str, level: &str) -> Result<usize
     crate::net::name_level(world, level, entity_map.iter().map(|(in_file, entity)| (*in_file, *entity)));
     let _ = level;
     crate::actors::instance::spawn_waiting(world);
+    #[cfg(feature = "gameplay")]
+    oxide_gameplay::level_opened(world);
     Ok(scene.entities.len())
 }
 

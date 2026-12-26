@@ -111,7 +111,8 @@ impl RtMeshCopies {
 
 pub(super) fn build(app: &mut App) {
     bevy::shader::load_shader_library!(app, "shaders/hardware_rt.wesl");
-    if !app.is_plugin_added::<RaytracingScenePlugin>() {
+    // Without a renderer (a server) there are no rays, and the plugin would not start.
+    if app.get_sub_app(RenderApp).is_some() && !app.is_plugin_added::<RaytracingScenePlugin>() {
         app.add_plugins(RaytracingScenePlugin);
     }
     app.init_resource::<HardwareRtStatus>()

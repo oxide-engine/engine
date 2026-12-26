@@ -53,10 +53,28 @@ pub(crate) fn init(title: &str, hosted: bool) {
     }
 }
 
-/// Per-user data folder of the game: `%LOCALAPPDATA%\<title>`
-/// (without `LOCALAPPDATA`, the current folder).
+/// Where the data of who uses this machine are kept.
+fn data_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    }
+    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
+}
+
+/// The folder that whoever starts the program chose for its data (`--data`, `OXIDE_DATA_DIR`).
+fn given_dir() -> Option<PathBuf> {
+    let mut args = std::env::args_os().skip_while(|arg| arg != "--data").skip(1);
+    args.next().or_else(|| std::env::var_os("OXIDE_DATA_DIR")).map(PathBuf::from)
+}
+
+/// Per-user data folder of the game: `%LOCALAPPDATA%\<title>`, on Linux
+/// `~/.local/share/<title>` (`--data` and `OXIDE_DATA_DIR` say another one; without any of
+/// them, the current folder).
 pub fn user_data_dir(title: &str) -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map_or_else(|| PathBuf::from("."), |base| PathBuf::from(base).join(sanitize(title)))
+    if let Some(dir) = given_dir() {
+        return dir;
+    }
+    data_dir().map_or_else(|| PathBuf::from("."), |base| base.join(sanitize(title)))
 }
 
 /// Log folder for this game, if it can be derived.
@@ -64,8 +82,10 @@ pub fn log_dir(title: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OXIDE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
-    let base = std::env::var_os("LOCALAPPDATA")?;
-    Some(PathBuf::from(base).join(sanitize(title)).join("logs"))
+    if given_dir().is_none() {
+        data_dir()?;
+    }
+    Some(user_data_dir(title).join("logs"))
 }
 
 /// The path of the current log, if file logging is active.
@@ -198,7 +218,14 @@ fn panic_report(
     out
 }
 
+/// The symbols are in the program itself: the backtrace above says it all.
+#[cfg(not(windows))]
+fn raw_frames() -> Vec<String> {
+    Vec::new()
+}
+
 /// Return addresses of the current stack, as `module+0xoffset`.
+#[cfg(windows)]
 fn raw_frames() -> Vec<String> {
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
@@ -237,6 +264,25 @@ fn raw_frames() -> Vec<String> {
         .collect()
 }
 
+/// In UTC: the clock of a server.
+#[cfg(not(windows))]
+fn local_timestamp() -> String {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
+    let (days, time) = (secs / 86_400, secs % 86_400);
+    // Days from the civil calendar (Howard Hinnant's algorithm), counted from 1 March 0000.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z % 146_097;
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", time / 3600, time / 60 % 60, time % 60)
+}
+
+#[cfg(windows)]
 fn local_timestamp() -> String {
     // SAFETY: GetLocalTime has no preconditions.
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
@@ -246,6 +292,12 @@ fn local_timestamp() -> String {
     )
 }
 
+#[cfg(not(windows))]
+fn show_error(title: &str, text: &str) {
+    eprintln!("{title}: {text}");
+}
+
+#[cfg(windows)]
 fn show_error(title: &str, text: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW};
     use windows::core::HSTRING;

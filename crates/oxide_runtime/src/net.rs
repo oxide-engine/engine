@@ -17,6 +17,7 @@ use bevy::remote::BrpResult;
 use oxide_gameplay::flow::MatchScoped;
 use oxide_gameplay::online::RemotePlayer;
 use oxide_gameplay::prelude::*;
+use oxide_gameplay::save::AsMade;
 use oxide_net::online::replicon::prelude::*;
 use oxide_net::online::{
     HostOptions, JoinOptions, LevelReady, MatchLevel, NetClock, PlaceSystems, Session, SessionRequest, SessionState, SlowNetwork, WhoIAm,
@@ -65,7 +66,7 @@ struct Making {
 struct Replacing;
 
 /// The components of this module that are state of the world, not of the level.
-pub(crate) const RUNTIME_TYPES: &[&str] = &["oxide_runtime::net::MadeActor", "oxide_net::id::ObjectId"];
+pub(crate) const RUNTIME_TYPES: &[&str] = &["oxide_runtime::net::MadeActor", "oxide_net::id::ObjectId", "oxide_runtime::net::scripts::ScriptFields", "oxide_runtime::net::scripts::SavedScript"];
 
 pub(crate) struct NetGluePlugin {
     pub launch: LaunchArgs,
@@ -100,16 +101,25 @@ impl Plugin for NetGluePlugin {
             // Before what the server says of them arrives.
             .add_systems(Last, name_parts.run_if(is_client))
             .add_systems(PostUpdate, follow_level.before(ServerSystems::Send).run_if(oxide_net::has_authority));
+        #[cfg(feature = "render")]
+        app.add_plugins(world_times::plugin);
+        #[cfg(feature = "tarsia")]
+        app.add_plugins(scripts::plugin);
+        saves::plugin(app, &self.launch);
         if let Some(into) = self.launch.into_match.clone() {
             // From the first frame: nothing of a game played alone may begin.
             if matches!(into, MatchLaunch::Join { .. }) {
                 app.insert_resource(Role::Client);
             }
+            // A password on the command line can be read by whoever looks at the programs that run.
+            let password = self.launch.password.clone().or_else(|| std::env::var("OXIDE_PASSWORD").ok()).unwrap_or_default();
+            let max_players = self.launch.max_players.unwrap_or(HostOptions::default().max_players);
             app.add_systems(PostStartup, (move |mut requests: MessageWriter<SessionRequest>| {
+                let host = |port, dedicated| HostOptions { port, dedicated, max_players, password: password.clone(), ..default() };
                 requests.write(match &into {
-                    MatchLaunch::Host { port } => SessionRequest::Host(HostOptions { port: *port, ..default() }),
-                    MatchLaunch::Serve { port } => SessionRequest::Host(HostOptions { port: *port, dedicated: true, ..default() }),
-                    MatchLaunch::Join { address } => SessionRequest::Join(JoinOptions { address: address.clone() }),
+                    MatchLaunch::Host { port } => SessionRequest::Host(host(*port, false)),
+                    MatchLaunch::Serve { port } => SessionRequest::Host(host(*port, true)),
+                    MatchLaunch::Join { address } => SessionRequest::Join(JoinOptions { address: address.clone(), password: password.clone() }),
                 });
             })
             .after(crate::scene::StartLevelSystems));
@@ -140,7 +150,7 @@ fn who_i_am(folder: &Path, launch: &LaunchArgs) -> WhoIAm {
     });
     // Several games of the same person, to try a match on one machine.
     let identity = if launch.player == 0 { identity } else { ObjectId(identity).part(&launch.player.to_string()).0 };
-    let name = launch.player_name.clone().unwrap_or_else(|| if launch.player == 0 { "Player".to_owned() } else { format!("Player {}", launch.player) });
+    let name = launch.player_name.clone().unwrap_or_default();
     WhoIAm { name, identity }
 }
 
@@ -193,6 +203,11 @@ type NewActors = (With<Actor>, With<ActorState>, Without<ObjectId>, Without<Acto
 
 /// On the server: everything that the others are told of gets the id by which they know it.
 fn name_objects(world: &mut World, mut told: Local<bool>) {
+    name_all(world, &mut told);
+}
+
+/// `told`: the warning about what cannot have one was given.
+fn name_all(world: &mut World, told: &mut bool) {
     // An actor that the match made is always for everybody.
     let actors: Vec<Entity> = world.query_filtered::<Entity, NewActors>().iter(world).collect();
     for root in actors {
@@ -200,6 +215,7 @@ fn name_objects(world: &mut World, mut told: Local<bool>) {
         let actor = world.get::<Actor>(root).map(|actor| actor.actor.clone()).unwrap_or_default();
         let made = MadeActor { actor, changes: crate::actors::changes(world, root), at: world.get::<Transform>(root).copied().unwrap_or_default() };
         world.entity_mut(root).insert((id, Made, made, Replicated));
+        saves::mark(world, root);
     }
     name_parts(world);
     let unnamed: Vec<(Entity, bool)> = world
@@ -230,7 +246,7 @@ fn name_objects(world: &mut World, mut told: Local<bool>) {
             if world.get::<ObjectId>(parent).is_some() {
                 world.entity_mut(parent).insert(Replicated);
             } else {
-                if !std::mem::replace(&mut *told, true) {
+                if !std::mem::replace(told, true) {
                     let name = |entity: Entity| world.get::<Name>(entity).map_or_else(|| entity.to_string(), |name| name.as_str().to_owned());
                     warn!("match: the others are not told of {}: it hangs from {}, which only this machine knows", name(child), name(parent));
                 }
@@ -248,25 +264,52 @@ fn next_id(world: &mut World) -> ObjectId {
 
 /// The pieces of an actor are named after it.
 fn name_parts(world: &mut World) {
-    let parts: Vec<(Entity, ObjectId)> = world
+    let parts: Vec<(Entity, ObjectId, Option<AsMade>)> = world
         .query_filtered::<(Entity, &ActorPart), Without<ObjectId>>()
         .iter(world)
-        .filter_map(|(entity, part)| Some((entity, world.get::<ObjectId>(part.instance)?.part(&part.object))))
+        .filter_map(|(entity, part)| {
+            let root = world.get_entity(part.instance).ok()?;
+            let as_made = root.get::<AsMade>().map(|made| AsMade { part: part.object.clone(), ..made.clone() });
+            Some((entity, root.get::<ObjectId>()?.part(&part.object), as_made))
+        })
         .collect();
-    for (entity, id) in parts {
-        world.entity_mut(entity).insert(id);
+    for (entity, id, as_made) in parts {
+        let mut entity = world.entity_mut(entity);
+        entity.insert(id);
+        if let Some(as_made) = as_made {
+            entity.insert(as_made);
+        }
     }
 }
 
 /// An object of the level that is no more: who joins later has to know.
-fn taken_away(removed: On<Remove<ObjectId>>, ids: Query<&ObjectId>, role: Res<Role>, replacing: Option<Res<Replacing>>, editor: Option<Res<crate::EditorState>>, gone: Option<ResMut<GoneObjects>>) {
+#[allow(clippy::too_many_arguments)]
+fn taken_away(
+    removed: On<Remove<ObjectId>>,
+    ids: Query<&ObjectId>,
+    parts: Query<&ActorPart>,
+    role: Res<Role>,
+    replacing: Option<Res<Replacing>>,
+    editor: Option<Res<crate::EditorState>>,
+    gone: Option<ResMut<GoneObjects>>,
+    mut commands: Commands,
+) {
     if !role.has_authority() || replacing.is_some() || editor.is_some_and(|editor| !editor.playing) {
         return;
     }
-    if let (Ok(id), Some(mut gone)) = (ids.get(removed.entity), gone)
-        && !id.is_made()
-    {
-        gone.objects.push(id.0);
+    let Ok(id) = ids.get(removed.entity).copied() else { return };
+    if !id.is_made() {
+        gone.into_iter().for_each(|mut gone| gone.objects.push(id.0));
+        return;
+    }
+    // A piece of an actor made during play, when the actor stays: whoever makes it again,
+    // from its file, must take that piece away.
+    if let Ok(root) = parts.get(removed.entity).map(|part| part.instance) {
+        commands.queue(move |world: &mut World| {
+            if world.get_entity(root).is_ok_and(|root| root.contains::<ObjectId>()) {
+                world.resource_mut::<GoneObjects>().objects.push(id.0);
+            }
+        });
     }
 }
 
@@ -320,6 +363,30 @@ fn may_open(level: &MatchLevel, address: &str) -> bool {
     let inside = !level.path.contains("..") && !level.path.contains(':') && !level.path.starts_with(['/', '\\']);
     let here = address.starts_with("127.") || address.starts_with("localhost");
     if level.file.is_some() { here } else { inside }
+}
+
+/// Play in the editor with several players: the level as it is now is written for the other
+/// games, and they can join. Answers with where.
+pub(crate) fn open_play(world: &mut World, players: u32) -> Result<String, String> {
+    let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone()).unwrap_or_else(|| "untitled".to_owned());
+    let entities = crate::scene::scene_entities(world);
+    let (text, _) = crate::scene::serialize(world)?;
+    let file = std::env::temp_dir().join(format!("oxide-play-{}.{}", std::process::id(), crate::scene::SCENE_EXTENSION));
+    std::fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
+    // In the text the entities have the numbers they have here.
+    name_level(world, &level, entities.into_iter().map(|entity| (entity, entity)));
+    world.insert_resource(PlayedLevel { level, file });
+    let options = HostOptions { port: 0, max_players: players.max(2), this_machine_only: true, ..default() };
+    let port = oxide_net::online::host_now(world, options)?;
+    Ok(format!("127.0.0.1:{port}"))
+}
+
+/// Stop: the others are sent home.
+pub(crate) fn close_play(world: &mut World) {
+    if let Some(play) = world.remove_resource::<PlayedLevel>() {
+        let _ = std::fs::remove_file(play.file);
+        world.write_message(SessionRequest::Leave);
+    }
 }
 
 /// On a client: opens the level that the server is in.
@@ -450,6 +517,7 @@ fn host_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         port: params.port.unwrap_or(defaults.port),
         max_players: params.max_players.unwrap_or(defaults.max_players),
         this_machine_only: params.this_machine_only,
+        password: params.password,
         dedicated: false,
     }));
     Ok(json!({ "queued": true }))
@@ -457,7 +525,7 @@ fn host_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 fn join_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let params: NetJoin = parse_params(params)?;
-    world.write_message(SessionRequest::Join(JoinOptions { address: params.address }));
+    world.write_message(SessionRequest::Join(JoinOptions { address: params.address, password: params.password }));
     Ok(json!({ "queued": true }))
 }
 
@@ -487,6 +555,12 @@ fn kick_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// The default port, for whoever writes it in a menu.
 pub const DEFAULT_PORT: u16 = protocol::DEFAULT_PORT;
+
+#[cfg(feature = "tarsia")]
+mod scripts;
+mod saves;
+#[cfg(feature = "render")]
+mod world_times;
 
 #[cfg(test)]
 mod tests;

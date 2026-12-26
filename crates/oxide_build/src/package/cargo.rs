@@ -180,6 +180,9 @@ pub enum CargoOutput {
 
 pub struct BuildRequest<'a> {
     pub package: &'a GamePackage,
+    pub kind: super::Kind,
+    /// More options for cargo.
+    pub options: Vec<String>,
     pub binary: &'a str,
     pub features: &'a [String],
     pub profile: &'a str,
@@ -199,9 +202,11 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     oxide_devloop::cargo::no_console_window(&mut cmd);
     // The toolchain and `.cargo/config.toml` depend on the working directory.
     cmd.current_dir(&request.package.dir);
-    cmd.args(["rustc", "--manifest-path"])
+    let linux = request.kind == super::Kind::ServerLinux;
+    let target = if linux { super::server::zig_target() } else { request.kind.target().to_owned() };
+    cmd.args([if linux { "zigbuild" } else { "rustc" }, "--manifest-path"])
         .arg(&request.package.manifest_path)
-        .args(["--bin", request.binary, "--profile", request.profile, "--target", TARGET])
+        .args(["--bin", request.binary, "--profile", request.profile, "--target", &target])
         .args(["--message-format", "json-diagnostic-rendered-ansi"]);
     if !request.package.has_dist_profile()? {
         for value in DIST_DEFAULTS {
@@ -211,12 +216,26 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     if !request.features.is_empty() {
         cmd.args(["--features", &request.features.join(",")]);
     }
-    cmd.arg("--");
+    for option in &request.options {
+        cmd.args(["--config", option]);
+    }
+    if !request.link_args.is_empty() {
+        cmd.arg("--");
+    }
     for arg in &request.link_args {
         cmd.arg("-C").arg(format!("link-arg={arg}"));
     }
+    if request.kind.is_server() {
+        // Read by the runtime: the program is a server without being told so.
+        cmd.env("OXIDE_DEDICATED", "1");
+    } else {
+        cmd.env_remove("OXIDE_DEDICATED");
+    }
     // Separator of CARGO_ENCODED_RUSTFLAGS: 0x1f.
-    let mut flags = vec!["-Ctarget-feature=+crt-static".to_owned()];
+    let mut flags = Vec::new();
+    if !linux {
+        flags.push("-Ctarget-feature=+crt-static".to_owned());
+    }
     flags.extend(super::paths::rustflags(request.package));
     cmd.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
     cmd.env_remove("RUSTFLAGS");
@@ -381,7 +400,7 @@ fn parse_diagnostic(msg: &serde_json::Value) -> Option<Diagnostic> {
     })
 }
 
-fn cargo() -> PathBuf {
+pub(super) fn cargo() -> PathBuf {
     std::env::var_os("CARGO").map(PathBuf::from).unwrap_or_else(oxide_devloop::cargo::cargo_program)
 }
 

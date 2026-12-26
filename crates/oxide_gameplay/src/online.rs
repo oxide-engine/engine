@@ -13,7 +13,7 @@ use bevy::ecs::entity::MapEntities;
 use bevy::prelude::*;
 use oxide_net::online::replicon::prelude::*;
 use oxide_net::online::{MatchLevel, NetClock, NetPlugin, Peer, PeerLeft, PeerReady, SEND_EVERY, SessionEnded, WhoIAm};
-use oxide_net::{Copied, ObjectId, OnlyHere, Predicted, Role, ShareAppExt, Step, StepSystems, StillPlace};
+use oxide_net::{Copied, ObjectId, OnlyHere, Predicted, Role, ShareAppExt, Step, StepSystems, StillPlace, has_authority};
 use oxide_physics::{CharacterController, CharacterHistory, CharacterNow, CharacterState, RigidBody};
 use oxide_remote::EditorOnly;
 use serde::{Deserialize, Serialize};
@@ -216,6 +216,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(that_is_me)
         .add_observer(back_alone)
         .add_observer(another_level)
+        .add_systems(Update, my_name.run_if(resource_changed::<WhoIAm>.or_else(any_match_filter::<Added<LocalPlayer>>)).run_if(has_authority))
         .add_systems(PreUpdate, hear_input.after(ServerSystems::Receive).run_if(in_state(ServerState::Running)))
         .add_systems(PreUpdate, (hear_of_my_pawn, take_my_place, whose_is_what, show_characters).chain().after(oxide_net::online::PlaceSystems::Show).run_if(is_client))
         .add_systems(FixedFirst, input_of_the_others.in_set(PlayerSystems::Step).after(StepSystems).run_if(in_state(ServerState::Running)))
@@ -252,7 +253,7 @@ fn somebody_is_ready(
             let number = free_number(players.iter().map(|(_, player, _)| player));
             commands.spawn((
                 Name::new(format!("Player {number}")),
-                PlayerState { name: peer.name.clone(), number, ..default() },
+                PlayerState { name: if peer.name.is_empty() { format!("Player {number}") } else { peer.name.clone() }, number, ..default() },
                 PlayerIdentity(peer.identity),
                 RemotePlayer { peer: ready.peer },
                 InputQueue::default(),
@@ -266,7 +267,23 @@ fn somebody_is_ready(
 
 fn somebody_left(left: On<PeerLeft>, players: Query<(Entity, &RemotePlayer)>, mut commands: Commands) {
     for (player, _) in players.iter().filter(|(_, remote)| remote.peer == left.peer) {
-        commands.entity(player).despawn();
+        commands.queue(move |world: &mut World| {
+            // What they had is theirs when they come back.
+            crate::save::remember(world, player);
+            world.despawn(player);
+        });
+    }
+}
+
+/// Who sits at the server has their name too.
+fn my_name(who: Res<WhoIAm>, mut here: Query<&mut PlayerState, With<LocalPlayer>>) {
+    if who.name.is_empty() {
+        return;
+    }
+    if let Some(mut first) = here.iter_mut().min_by_key(|player| player.number)
+        && first.name != who.name
+    {
+        first.name = who.name.clone();
     }
 }
 

@@ -446,6 +446,7 @@ pub(crate) fn apply_root_motion(
     globals: Query<&GlobalTransform>,
     mut transforms: Query<&mut Transform>,
     parents: Query<&ChildOf>,
+    copies: Query<(), With<oxide_net::Copied>>,
     #[cfg(feature = "physics")] mut inputs: Query<&mut oxide_physics::CharacterInput>,
 ) {
     for (entity, animator, mut runtime) in &mut animators {
@@ -493,6 +494,10 @@ pub(crate) fn apply_root_motion(
             }
         }
         let _ = &parents;
+        // In somebody else's match it goes where the server takes it, with the same clip.
+        if copies.contains(entity) {
+            continue;
+        }
         if let Ok(mut t) = transforms.get_mut(entity) {
             t.translation += world;
             if yaw != 0.0 {
