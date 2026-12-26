@@ -24,7 +24,7 @@ const LIVE_SYMBOLS: &[&str] = &[
     "ThirdPerson", "TopDown", "PointAndClick",
 ];
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Op {
     LoadConst { dst: Reg, idx: u32 },
     Move { dst: Reg, src: Reg },
@@ -95,12 +95,14 @@ pub enum SpawnOp {
     Value(Reg),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompiledState {
     pub id: u16,
     pub name: String,
     pub is_initial: bool,
     pub entry_pc: u32,
+    /// How many values `become` gives it.
+    pub params: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,7 +121,7 @@ pub struct CompiledField {
     pub cvar: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CompiledFn {
     pub name: String,
     pub entry_pc: u32,
@@ -157,6 +159,20 @@ impl CompiledField {
 }
 
 impl CompiledUnit {
+    /// A script in the middle of one can go on in the other: every instruction, value and
+    /// register is where it was. Only the fields and their defaults may differ.
+    pub fn same_code(&self, other: &Self) -> bool {
+        self.code == other.code
+            && self.constants == other.constants
+            && self.strings == other.strings
+            && self.states == other.states
+            && self.functions == other.functions
+            && self.handlers == other.handlers
+            && self.branch_pcs == other.branch_pcs
+            && self.spawn_fields == other.spawn_fields
+            && self.reg_count == other.reg_count
+    }
+
     /// The fields of other components that the code reads, as `(component, field)`.
     pub fn component_reads(&self) -> impl Iterator<Item = (&str, &str)> {
         self.code.iter().filter_map(|op| match op {
@@ -427,6 +443,7 @@ fn compile_unit(
                     name: st.name.name.clone(),
                     is_initial: st.is_initial,
                     entry_pc,
+                    params: st.params.len() as u16,
                 });
             }
             Member::Handler(h) => {

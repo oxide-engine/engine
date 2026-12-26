@@ -1,6 +1,6 @@
 ---
 name: oxide-editor
-description: Drive the OxideEngine editor from the command line with `oxide editor <method>`. Use it to look at or change the open level (entities, components, fields), create and open assets, start and stop Play, read the Output Log, take screenshots of the editor, or check that a change works in the running game. Use it whenever you work on an OxideEngine project (a folder with a `.oxideprj` file).
+description: Drive the OxideEngine editor from the command line with `oxide editor <method>`. Use it to look at or change the open level (entities, components, fields), create and open assets, start and stop Play, press the keys and the mouse of the running game, read the Output Log, take screenshots of the editor, or check that a change works in the running game. Use it whenever you work on an OxideEngine project (a folder with a `.oxideprj` file).
 ---
 
 # Driving the OxideEngine editor
@@ -64,7 +64,12 @@ every process with the same name.
 After a change that rebuilds the game, run `oxide editor wait`: it returns when the game
 built from the current code shows the level. Until then the previous game stays on
 screen. The first build of a new project can take 15 minutes or more; later ones are
-much faster.
+much faster. `wait` gives up after two minutes, and what you try after that runs in the old
+game: give it the time the build needs, and check that it succeeded.
+
+```powershell
+oxide editor wait --timeout 1800
+```
 
 ## Everyday methods
 
@@ -74,13 +79,21 @@ much faster.
 | See the editor | `editor.screenshot path=<file.png>` (screenshots of the desktop show the editor as a plain grey window) |
 | Read errors and messages | `log.read`, `log.read min_level=warn` |
 | Entities of the level | `entity.list`, `entity.select`, `entity.components entity=<id>` |
+| Rename, group, copy | `entity.rename`, `entity.reparent`, `entity.duplicate`, `entity.delete`, `folder.create`, `folder.move_entities` |
 | Change a value, as in Details | `entity.set_field`, `entity.reset_field`, `edit.undo`, `edit.redo` |
 | Add things | `entity.create kind=cube`, `component.types`, `component.add`, `content.spawn path=<glTF>` |
+| Where the player starts | `entity.create kind=player_start`; its `actor` field names the Actor (`.oxactor`) the player is made from |
 | Save and open levels | `scene.save path=<levels/x.scn.ron>`, `level.open path=<levels/x.scn.ron>`, `level.current` |
 | Actors: objects made once and placed many times (`.oxactor`, or declared in the game's code; the engine has some) | `actor.list`, `content.spawn path=<actor>`, `actor.create path=<x.oxactor> entities=[…]`, `actor.tree entity=<id>`, `actor.reset`, `actor.unpack` |
 | Edit an Actor in its window | `actor.open path=<x.oxactor>`, `actor.add`, `actor.move`, `entity.set_field` on its objects, `actor.save` |
 | Assets in `Content/` | `content.list`, `content.search text=<words>`, `content.create kind=<kind> name=<name>`, `asset.open path=<path>` |
-| Play | `play.start`, `play.stop` |
+| Play | `play.start`, `play.stop`, `play.eject`, `play.possess`; keys and mouse of the game below |
+| Collision of a model | `mesh.collision.get`, `mesh.collision.set`, `mesh.collision.regenerate` |
+| Paths of characters | `viewport.show navmesh=true colliders=true` draws the map they walk on and what makes it |
+| Settings of the project and of the editor | `project.settings`, `project.set`, `project.start_level`, `preferences.list`, `preferences.set` |
+| Console variables and commands of the game | `cvar.list prefix=<text>`, `cvar.set name=<name> value=<value>`, `console.run line="stat fps"` |
+| How long a frame takes | `viewport.stats`, `profiler.snapshot`, `profiler.capture frames=120` |
+| Make the game to give to others | `project.package`, then `project.package_status` until it is `done` |
 | Run a menu command | `command.run command=<id>` |
 
 Paths of assets are relative to the project's `Content/` folder, with forward slashes:
@@ -88,15 +101,43 @@ Paths of assets are relative to the project's `Content/` folder, with forward sl
 
 ## During Play
 
-There is no way to press game keys from the command line. Drive the game through the
-Bevy Remote Protocol instead: move an entity, or write a component that the game's
-controller reads.
+Play the game as a person would: keys, mouse, text and gamepad go to the running game only,
+never to the user's own keyboard and pointer. Each call answers when it is over.
+
+```powershell
+oxide editor play.start
+oxide editor play.key key=KeyW seconds=1.5          # hold W; without seconds it is a tap
+oxide editor play.key key=ShiftLeft press=down      # held until press=up or play.release
+oxide editor play.mouse by=[300,0] seconds=0.5      # look right, in a game that holds the mouse
+oxide editor play.mouse button=Left                 # shoot
+oxide editor play.mouse at=[640,360] button=Left    # click a menu, in the pixels of editor.screenshot
+oxide editor play.text text=Ann
+oxide editor play.gamepad axis=LeftStickX value=1 seconds=1
+oxide editor play.release                           # let go of everything
+oxide editor play.stop
+```
+
+For something that needs exact times (a jump while running) send it as one
+`play.sequence`, whose `steps` run one after the other with the times kept by the game:
+
+```powershell
+oxide editor play.sequence '{"steps": [{"do": "key", "key": "KeyW", "press": "down"}, {"do": "wait", "seconds": 0.5}, {"do": "key", "key": "Space"}, {"do": "wait", "seconds": 1}, {"do": "key", "key": "KeyW", "press": "up"}]}'
+```
+
+These methods do not move the pointer of the computer: what depends on it (where it is after
+a real click on Play, going back to the editor with Shift+F1) is for the user to try. Say so
+instead of calling it tested.
+
+To read or change what the game holds in memory, use the Bevy Remote Protocol:
 
 ```powershell
 oxide editor game.brp method=world.query params='{"data": {"components": ["bevy_transform::components::transform::Transform"]}}'
 oxide editor game.brp method=world.get_components params='{"entity": 42, "components": ["…"]}'
 oxide editor game.brp method=world.mutate_components params='{"entity": 42, "component": "…", "path": ".translation.x", "value": 3.0}'
 ```
+
+Play works on a copy: `play.stop` puts the level back as it was, and changes made during
+Play with it.
 
 ## A game without the editor
 
@@ -121,10 +162,15 @@ body turns its front, which is its local +X. Cameras and lights look along their
 
 ## Checking your work
 
-1. `log.read min_level=warn` after every change: import errors, script errors and
+1. `oxide editor wait` after a change to Rust code, with a `--timeout` long enough.
+2. `log.read min_level=warn` after every change: import errors, script errors and
    build errors all end up there.
-2. `oxide editor wait` after a change to Rust code.
-3. `editor.screenshot` to see the result, and `entity.components` to read exact values.
-4. `scene.save path=<the level>` when the level should keep the change (`level.current` tells which level is open).
+3. `play.start`, then do with `play.key` and `play.mouse` what the player will do.
+4. `editor.screenshot` to see the result, and `entity.components` to read exact values.
+5. `scene.save path=<the level>` when the level should keep the change (`level.current` tells which level is open).
 
 For gameplay scripts in `.ox` files, see the `oxide-tarsia` skill.
+
+These instructions come with the engine and change with it. Opening the project in the editor
+brings the copies in the project up to date; `oxide skills update` does it by hand, with
+`--user` for those in the home folder.

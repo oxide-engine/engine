@@ -148,7 +148,8 @@ saves.write(SaveRequest::load("quick"));
 
 ## Navmesh and paths
 
-- **Source.** The `oxide_physics` colliders that are static or have no `RigidBody`. Dynamic and kinematic bodies, sensors, characters and entities with `NavMeshIgnore` are left out.
+- **Source.** The `oxide_physics` colliders that are static or have no `RigidBody`. Dynamic and kinematic bodies, what hangs from them or from a character, sensors, characters and entities with `NavMeshIgnore` are left out.
+  - A static collider that is being moved by the game (it keeps changing for more than a second) is left out too, until it stops.
   - Supported shapes: boxes (also rotated), spheres, capsules, cylinders and meshes (`ConvexFromMesh`, `TrimeshFromMesh`, taken as triangles).
 - **`NavMeshSettings`:**
   - `cell_size` (0.25 m);
@@ -162,7 +163,7 @@ saves.write(SaveRequest::load("quick"));
 - **Generation.** It is described in `nav/build.rs`. The game does nothing:
   1. the geometry is copied on the main thread;
   2. the computation runs in the async pool, and the rows of columns run in parallel on the compute pool;
-  3. it regenerates by itself when a static collider changes, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame;
+  3. it regenerates by itself when a static collider changes, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
   4. the `RebuildNavMesh` message forces it;
   5. until the new one is ready, the old one applies.
 - **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP.

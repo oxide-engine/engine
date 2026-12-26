@@ -816,3 +816,65 @@ fn a_shuffle_changes_at_every_play_and_not_when_time_goes_back() {
     }
     assert!(orders.len() > 1);
 }
+
+/// Saving a script while it waits: with more or fewer registers than before it read
+/// one that was not there and the game closed (#124).
+#[test]
+fn a_script_saved_in_the_middle_of_a_wait_starts_again() {
+    let short = "component Lamp {\n    hits: int = 0\n    initial state On {\n        hits += 1\n        wait 10s\n        hits += 100\n    }\n}\nsystem Rules {\n    turns: int = 0\n    initial state Go {\n        turns += 1\n        wait 10s\n        turns += 100\n    }\n}\n";
+    // Many values alive at once: more registers, and other instructions before the wait.
+    let sum = (0..40).map(|n| format!("        let v{n} = hits + {n}\n")).collect::<String>();
+    let total = (0..40).map(|n| format!("v{n}")).collect::<Vec<_>>().join(" + ");
+    let long = short.replace("        hits += 1\n", &format!("{sum}        hits += 1\n        let total = {total}\n        hits = total - total + hits\n"));
+    for (first, second) in [(short.to_owned(), long.clone()), (long, short.to_owned())] {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TarsiaPlugin));
+        app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("lamp.ox", &first).expect("compiles");
+        let entity = app.world_mut().spawn(TarsiaScript { script: "lamp.ox".into(), ..default() }).id();
+        let hits = |app: &App| app.world().resource::<TarsiaRuntime>().instances[&entity].fields["hits"].clone();
+        for _ in 0..3 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        assert_eq!(hits(&app), Value::Int(1));
+
+        // The same code again: it goes on waiting.
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("lamp.ox", &first).expect("compiles");
+        app.world_mut().run_schedule(FixedUpdate);
+        assert_eq!(hits(&app), Value::Int(1));
+
+        // Other code: the state starts again, with the values it had.
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("lamp.ox", &second).expect("compiles");
+        for _ in 0..3 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        assert_eq!(hits(&app), Value::Int(2));
+        let runtime = app.world().resource::<TarsiaRuntime>();
+        assert_eq!(runtime.system_instances["Rules"].fields["turns"], Value::Int(1), "its code did not change");
+        assert!(runtime.last_errors.is_empty(), "{:?}", runtime.last_errors);
+    }
+}
+
+/// New code starts again the state the script is in, not the whole script; the first one
+/// when that state is gone or needs what `become` gave it.
+#[test]
+fn new_code_starts_again_only_the_state_in_course() {
+    let code = "component Door {\n    opened: int = 0\n    asked: int = 0\n    initial state Closed {\n        asked += 1\n        wait tick\n        become Open\n    }\n    state Open {\n        opened += 1\n        wait 10s\n        become Closed\n    }\n}\n";
+    let fields_after = |second: &str| {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TarsiaPlugin));
+        app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("door.ox", code).expect("compiles");
+        let entity = app.world_mut().spawn(TarsiaScript { script: "door.ox".into(), ..default() }).id();
+        for _ in 0..4 {
+            app.world_mut().run_schedule(FixedUpdate);
+        }
+        app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("door.ox", second).expect("compiles");
+        app.world_mut().run_schedule(FixedUpdate);
+        let fields = &app.world().resource::<TarsiaRuntime>().instances[&entity].fields;
+        (fields["asked"].clone(), fields["opened"].clone())
+    };
+    assert_eq!(fields_after(code), (Value::Int(1), Value::Int(1)), "nothing changed");
+    assert_eq!(fields_after(&code.replace("wait 10s", "wait 20s")), (Value::Int(1), Value::Int(2)));
+    assert_eq!(fields_after(&code.replace("Open", "Ajar")), (Value::Int(2), Value::Int(1)));
+}

@@ -22,6 +22,8 @@ mod path;
 
 use std::sync::Arc;
 
+use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_axes::{UP, facing, ground, over_ground};
@@ -261,10 +263,21 @@ struct NavBuild {
     task: Option<Task<(NavMesh, NavCache)>>,
     /// The columns of the last generation (the task takes them and returns them).
     cache: NavCache,
-    /// Moment (real time) of the last change not yet generated.
-    dirty_since: Option<f32>,
+    /// Moments (real time) of the first and of the last change not yet generated.
+    dirty: Option<(f32, f32)>,
+    /// The colliders that changed place a moment ago.
+    moving: EntityHashMap<Moving>,
     generation: u64,
     shapes: usize,
+}
+
+/// A collider without a moving body of its own that changes place: moved by a script, by
+/// an animation, by hand in the editor.
+struct Moving {
+    since: f32,
+    last: f32,
+    /// It never stops: the map does without it until it does.
+    left_out: bool,
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -285,7 +298,7 @@ pub(crate) fn plugin(app: &mut App) {
 type StaticColliders<'w, 's> = Query<
     'w,
     's,
-    (&'static Collider, Option<&'static RigidBody>, &'static GlobalTransform, Option<&'static Mesh3d>),
+    (Entity, &'static Collider, &'static GlobalTransform, Option<&'static Mesh3d>),
     (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>),
 >;
 
@@ -295,31 +308,55 @@ type Heightfields<'w, 's> = Query<'w, 's, (&'static HeightfieldCollider, &'stati
 type Models<'w, 's> = Query<
     'w,
     's,
-    (&'static ModelCollider, Option<&'static RigidBody>, &'static GlobalTransform),
+    (Entity, &'static ModelCollider, &'static GlobalTransform),
     (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>, Without<Collider>, Without<NoCollision>),
 >;
 
-fn is_static(body: Option<&RigidBody>) -> bool {
-    matches!(body, None | Some(RigidBody::Static))
+/// Which body a collider belongs to.
+#[derive(SystemParam)]
+struct Bodies<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    bodies: Query<'w, 's, (Option<&'static RigidBody>, Has<CharacterController>)>,
 }
 
-/// Copies the geometry of the static colliders (main thread).
-pub fn gather_geometry(colliders: &StaticColliders, heightfields: &Heightfields, models: &Models, meshes: Option<&Assets<Mesh>>) -> NavGeometry {
+impl Bodies<'_, '_> {
+    /// It is part of the level: neither it nor what it hangs from is a body that moves or
+    /// a character (a hat, a sword, the pieces of a mannequin).
+    fn stands_still(&self, collider: Entity) -> bool {
+        for entity in std::iter::once(collider).chain(self.parents.iter_ancestors(collider)) {
+            match self.bodies.get(entity) {
+                Ok((_, true)) => return false,
+                Ok((Some(body), _)) => return *body == RigidBody::Static,
+                _ => {}
+            }
+        }
+        true
+    }
+}
+
+/// Copies the geometry of the colliders that `in_map` takes (main thread).
+fn gather_geometry(
+    colliders: &StaticColliders,
+    heightfields: &Heightfields,
+    models: &Models,
+    meshes: Option<&Assets<Mesh>>,
+    in_map: impl Fn(Entity) -> bool,
+) -> NavGeometry {
     // Pieces of terrain are shared, not copied.
     let mut shapes: Vec<NavShape> = heightfields
         .iter()
         .filter_map(|(collider, global)| NavShape::heightfield(collider.field.clone(), global.affine()))
         .collect();
-    for (model, body, global) in models.iter() {
-        if is_static(body) && !model.0.is_empty() {
+    for (entity, model, global) in models.iter() {
+        if !model.0.is_empty() && in_map(entity) {
             // A mirrored model keeps its outside outside.
             let mirrored = global.affine().matrix3.determinant() < 0.0;
             let place = |[a, b, c]: &[Vec3; 3]| if mirrored { [*a, *c, *b] } else { [*a, *b, *c] }.map(|point| global.transform_point(point));
             shapes.push(NavShape::Triangles(model.0.faces().iter().map(place).collect()));
         }
     }
-    for (collider, body, global, mesh) in colliders.iter() {
-        if !is_static(body) {
+    for (entity, collider, global, mesh) in colliders.iter() {
+        if !in_map(entity) {
             continue;
         }
         let (scale, rotation, center) = global.to_scale_rotation_translation();
@@ -370,32 +407,50 @@ fn mesh_triangles(mesh: &Mesh, global: &GlobalTransform) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn mark_dirty(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
-    changed: Query<Option<&RigidBody>, (With<Collider>, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    bodies: Bodies,
+    changed: Query<Entity, (With<Collider>, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     terrain: Query<(), Or<(Changed<HeightfieldCollider>, (With<HeightfieldCollider>, Changed<GlobalTransform>))>>,
-    models: Query<Option<&RigidBody>, (With<ModelCollider>, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    models: Query<Entity, (With<ModelCollider>, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     mut removed_models: RemovedComponents<ModelCollider>,
     mut removed: RemovedComponents<Collider>,
     mut removed_terrain: RemovedComponents<HeightfieldCollider>,
     mut requests: MessageReader<RebuildNavMesh>,
     mut build: ResMut<NavBuild>,
 ) {
-    let explicit = requests.read().count() > 0;
-    let auto = settings.auto_rebuild
-        && (settings.is_changed()
-            || changed.iter().any(is_static)
-            || models.iter().any(is_static)
-            || removed_models.read().count() > 0
-            || !terrain.is_empty()
-            || removed.read().count() + removed_terrain.read().count() > 0);
-    if explicit || auto {
-        build.dirty_since = Some(time.elapsed_secs());
+    let build = &mut *build;
+    let now = time.elapsed_secs();
+    let mut dirty = settings.is_changed() || !terrain.is_empty();
+    for entity in removed_models.read().chain(removed.read()).chain(removed_terrain.read()) {
+        build.moving.remove(&entity);
+        dirty = true;
     }
-    if explicit {
+    for entity in changed.iter().chain(&models).filter(|&entity| bodies.stands_still(entity)) {
+        let moving = build.moving.entry(entity).or_insert(Moving { since: now, last: now, left_out: false });
+        moving.last = now;
+        // Something that moves and moves is not part of the ground: with a new map at each
+        // of its steps there would never be one.
+        if !moving.left_out {
+            moving.left_out = now - moving.since > ALWAYS_MOVING_SECS;
+            dirty = true;
+        }
+    }
+    build.moving.retain(|_, moving| {
+        let still = now - moving.last > SETTLE_SECS;
+        // It stopped: the map takes it back.
+        dirty |= still && moving.left_out;
+        !still
+    });
+    if dirty && settings.auto_rebuild {
+        let first = build.dirty.map_or(now, |(first, _)| first);
+        build.dirty = Some((first, now));
+    }
+    if requests.read().count() > 0 {
         // An explicit request does not wait for calm.
-        build.dirty_since = Some(f32::MIN);
+        build.dirty = Some((f32::MIN, f32::MIN));
     }
 }
 
@@ -403,22 +458,34 @@ fn mark_dirty(
 /// the editor drags a wall.
 const SETTLE_SECS: f32 = 0.25;
 
+/// A collider that has been moving for this long is left out of the map until it stops.
+const ALWAYS_MOVING_SECS: f32 = 1.0;
+
+/// The most a change waits while others keep coming (a level that arrives piece by piece,
+/// many doors): less for the first map of a level, without which nobody walks.
+const LONGEST_WAIT_SECS: f32 = 2.0;
+const LONGEST_FIRST_WAIT_SECS: f32 = 0.5;
+
 fn start_build(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
     colliders: StaticColliders,
     heightfields: Heightfields,
     models: Models,
+    bodies: Bodies,
     meshes: Option<Res<Assets<Mesh>>>,
     mut build: ResMut<NavBuild>,
     mut status: ResMut<NavMeshStatus>,
 ) {
-    let Some(since) = build.dirty_since else { return };
-    if build.task.is_some() || time.elapsed_secs() - since < SETTLE_SECS {
+    let Some((first, last)) = build.dirty else { return };
+    let now = time.elapsed_secs();
+    let longest = if status.walkable == 0 { LONGEST_FIRST_WAIT_SECS } else { LONGEST_WAIT_SECS };
+    if build.task.is_some() || (now - last < SETTLE_SECS && now - first < longest) {
         return;
     }
-    build.dirty_since = None;
-    let geometry = gather_geometry(&colliders, &heightfields, &models, meshes.as_deref());
+    build.dirty = None;
+    let in_map = |entity| bodies.stands_still(entity) && !build.moving.get(&entity).is_some_and(|moving| moving.left_out);
+    let geometry = gather_geometry(&colliders, &heightfields, &models, meshes.as_deref(), in_map);
     build.shapes = geometry.shapes.len();
     let settings = settings.clone();
     let mut cache = std::mem::take(&mut build.cache);
@@ -439,7 +506,7 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
     let (width, depth, _) = mesh.grid_size().unwrap_or((0, 0, 0.0));
     *status = NavMeshStatus {
         generation: mesh.generation,
-        building: build.dirty_since.is_some(),
+        building: build.dirty.is_some(),
         shapes: build.shapes,
         width,
         depth,
@@ -591,7 +658,7 @@ mod tests {
         let wall = oxide_physics::ModelCollision::new(vec![(Vec3::Z * 1.5, Quat::IDENTITY, wall)]);
         world.spawn((ModelCollider(Arc::new(wall)), GlobalTransform::from_xyz(7.0, 7.0, 0.0)));
         let geometry = world
-            .run_system_once(|colliders: StaticColliders, terrain: Heightfields, models: Models| gather_geometry(&colliders, &terrain, &models, None))
+            .run_system_once(|colliders: StaticColliders, terrain: Heightfields, models: Models| gather_geometry(&colliders, &terrain, &models, None, |_| true))
             .unwrap();
         let mesh = build::build(&geometry, &NavMeshSettings::default());
         assert!(!mesh.is_on_mesh(Vec3::new(0.0, 1.2, 0.0)) && mesh.is_on_mesh(Vec3::new(0.0, 1.8, 0.0)));
@@ -615,5 +682,69 @@ mod tests {
         let at = *world.get::<Transform>(agent).unwrap();
         assert!(front(at.rotation).dot(first.normalize()) > 0.99 && (at.rotation * UP).z > 0.999, "{at:?}");
         assert!((at.translation.y + 5.0) > 2.0 && (at.translation.z - 0.5).abs() < 0.01, "{at:?}");
+    }
+
+    fn nav_app() -> App {
+        use bevy::time::TimeUpdateStrategy;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin))
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+        plugin(&mut app);
+        app.world_mut().spawn((Collider::Cuboid { size: Vec3::new(20.0, 20.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5)));
+        app
+    }
+
+    /// `secs` of game; the maps are made while it runs.
+    fn run(app: &mut App, secs: f32) {
+        for _ in 0..(secs * 60.0) as usize {
+            app.update();
+            while app.world().resource::<NavBuild>().task.as_ref().is_some_and(|task| !task.is_finished()) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    fn map(app: &App) -> (u64, NavMesh) {
+        let mesh = &app.world().resource::<CurrentNavMesh>().0;
+        (mesh.generation, NavMesh::clone(mesh))
+    }
+
+    /// Something that moved at every frame put the map off for ever (#126).
+    #[test]
+    fn a_collider_that_never_stops_does_not_keep_the_map_away() {
+        let mut app = nav_app();
+        let fan = app.world_mut().spawn((Collider::Cuboid { size: Vec3::new(2.0, 2.0, 3.0) }, Transform::from_xyz(4.0, 4.0, 1.5))).id();
+        #[derive(Resource)]
+        struct Turns(bool);
+        app.insert_resource(Turns(true)).add_systems(Update, move |mut places: Query<&mut Transform>, turns: Res<Turns>| {
+            if turns.0 {
+                places.get_mut(fan).unwrap().rotate_z(0.05);
+            }
+        });
+        run(&mut app, 0.7);
+        assert!(app.world().resource::<NavMeshStatus>().walkable > 0, "the first map does not wait");
+        run(&mut app, 1.5);
+        let (made, mesh) = map(&app);
+        assert!(mesh.is_on_mesh(Vec3::new(4.0, 4.0, 0.0)), "the fan is not part of the ground");
+        run(&mut app, 2.0);
+        assert_eq!(map(&app).0, made, "and does not make the map again and again");
+        app.world_mut().resource_mut::<Turns>().0 = false;
+        run(&mut app, 0.7);
+        let (again, mesh) = map(&app);
+        assert!(again > made && !mesh.is_on_mesh(Vec3::new(4.0, 4.0, 0.0)), "it stopped: it is an obstacle");
+    }
+
+    /// The pieces of a character or of a body that moves are not the level.
+    #[test]
+    fn what_hangs_from_a_moving_body_is_not_in_the_map() {
+        let mut app = nav_app();
+        for (x, body) in [(4.0, RigidBody::Kinematic), (-4.0, RigidBody::Static)] {
+            let body = app.world_mut().spawn((body, Transform::from_xyz(x, 0.0, 1.5))).id();
+            let joint = app.world_mut().spawn((Transform::default(), ChildOf(body))).id();
+            app.world_mut().spawn((Collider::Cuboid { size: Vec3::new(2.0, 2.0, 3.0) }, Transform::default(), ChildOf(joint)));
+        }
+        run(&mut app, 0.7);
+        let mesh = map(&app).1;
+        assert!(mesh.is_on_mesh(Vec3::new(4.0, 0.0, 0.0)) && !mesh.is_on_mesh(Vec3::new(-4.0, 0.0, 0.0)));
     }
 }

@@ -234,8 +234,10 @@ pub(crate) fn plugin(app: &mut App) {
         )
         // The velocity written by the game enters before the step; the computed one
         // goes out right after, so `Update` and `FixedUpdate` systems see it.
-        .add_systems(FixedUpdate, push_velocity.before(rp::PhysicsSet::SyncBackend))
-        .add_systems(FixedUpdate, (pull_velocity, trigger_messages).after(rp::PhysicsSet::Writeback));
+        // Both inside the physics step: a game system `.before(PhysicsSystems)` that writes a
+        // velocity is read in this step, one `.after(PhysicsSystems)` reads the new one.
+        .add_systems(FixedUpdate, push_velocity.in_set(crate::PhysicsSystems).before(rp::PhysicsSet::SyncBackend))
+        .add_systems(FixedUpdate, (pull_velocity, trigger_messages).in_set(crate::PhysicsSystems).after(rp::PhysicsSet::Writeback));
 }
 
 fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<CharacterController>), Changed<RigidBody>>) {
