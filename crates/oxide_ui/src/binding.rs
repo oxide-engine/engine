@@ -13,6 +13,7 @@ use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
 use bevy::prelude::*;
 use bevy::reflect::enums::{DynamicEnum, DynamicVariant};
+use oxide_gameplay::player::{Controls, LocalPlayer, PlayerState};
 use bevy::reflect::{GetPath, PartialReflect, ReflectMut, ReflectRef, TypeRegistry};
 
 /// A value as seen by the UI.
@@ -87,6 +88,8 @@ pub enum Owner {
     SelfEntity,
     /// The entity with this `Name`.
     Named(String),
+    /// Who plays at this machine: their `PlayerState`, or the character they move.
+    LocalPlayer,
 }
 
 /// A path that has been read: type, owner and field (reflection syntax).
@@ -103,6 +106,8 @@ impl Source {
         let path = path.trim();
         let (owner, rest) = if let Some(rest) = path.strip_prefix("self:") {
             (Owner::SelfEntity, rest)
+        } else if let Some(rest) = path.strip_prefix("player:") {
+            (Owner::LocalPlayer, rest)
         } else if let Some(rest) = path.strip_prefix('#') {
             let (name, rest) = rest.split_once(':').ok_or_else(|| format!("{path:?}: expected #Name:Type.field"))?;
             (Owner::Named(name.to_owned()), rest)
@@ -160,6 +165,11 @@ fn owner_entity(world: &mut World, source: &Source, component: ComponentId, root
                 current = entity_ref.get::<ChildOf>().map(ChildOf::parent);
             }
             None
+        }
+        Owner::LocalPlayer => {
+            let mut players = world.query_filtered::<(Entity, &PlayerState, Option<&Controls>), With<LocalPlayer>>();
+            let (player, _, controls) = players.iter(world).min_by_key(|(_, player, _)| player.number)?;
+            std::iter::once(player).chain(controls.into_iter().flat_map(Controls::iter)).find(|entity| world.entity(*entity).contains_id(component))
         }
         Owner::Named(name) => {
             let mut names = world.query::<(Entity, &Name)>();
@@ -455,6 +465,8 @@ mod tests {
         assert_eq!((s.type_name.as_str(), s.field.as_str()), ("my_game::game::Score", ".collected"));
         let s = Source::parse("self:Health.0").unwrap();
         assert_eq!((s.owner, s.type_name.as_str()), (Owner::SelfEntity, "Health"));
+        let s = Source::parse("player:PlayerState.lives_left").unwrap();
+        assert_eq!((s.owner, s.type_name.as_str(), s.field.as_str()), (Owner::LocalPlayer, "PlayerState", ".lives_left"));
         let s = Source::parse("#Player:Health").unwrap();
         assert_eq!((s.owner, s.field.as_str()), (Owner::Named("Player".into()), ""));
         let s = Source::parse("SaveStatus.slots[2].slot").unwrap();
@@ -496,6 +508,22 @@ mod tests {
         assert_eq!(read_path(&mut world, "#Boss:Health.0", bar), Some(UiValue::Number(75.0)));
         write(&mut world, &Source::parse("self:Health.0").unwrap(), bar, &UiValue::Number(10.0)).unwrap();
         assert_eq!(world.get::<Health>(enemy).unwrap().0, 10.0);
+    }
+
+    /// Everybody sees their own: what is on the player, and what is on their character.
+    #[test]
+    fn the_player_of_this_machine() {
+        use oxide_gameplay::player::ControlledBy;
+        let mut world = world();
+        world.resource_mut::<AppTypeRegistry>().write().register::<PlayerState>();
+        let root = world.spawn_empty().id();
+        assert_eq!(read_path(&mut world, "player:PlayerState.score", root), None);
+        world.spawn(PlayerState { number: 1, score: 9, ..default() });
+        let here = world.spawn((PlayerState { number: 2, score: 4, ..default() }, LocalPlayer::default())).id();
+        world.spawn((Health(75.0), ControlledBy(here)));
+        world.spawn(Health(1.0));
+        assert_eq!(read_path(&mut world, "player:PlayerState.score", root), Some(UiValue::Number(4.0)));
+        assert_eq!(read_path(&mut world, "player:Health.0", root), Some(UiValue::Number(75.0)));
     }
 
     #[test]

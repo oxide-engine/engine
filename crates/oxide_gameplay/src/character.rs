@@ -20,8 +20,9 @@
 //! actions ([`actions`], context [`CONTEXT`]), so they can be rebound like any
 //! other, work with a gamepad and can be injected (`oxide.input.inject`); the
 //! context is active only while a level has one of these controllers, so
-//! other games keep their keys. The controllers run in [`GameplaySystems`]
-//! (only in [`GameState::Playing`]) and, inside the editor, only during Play.
+//! other games keep their keys. The controllers run in `FixedUpdate`
+//! (only in a match) and, inside the editor, only during Play: each moves its
+//! character with the [`PlayerInput`] of the player who controls it.
 //! While they run they capture the mouse (in third person only while the
 //! Cameraman orbits: from above the pointer stays); the editor frees it with
 //! Shift+F1, a game running on its own with Esc (a click captures it again).
@@ -29,14 +30,15 @@
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
-use oxide_physics::{CharacterController, CharacterInput, CharacterState, Collider};
+use oxide_physics::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, Collider};
 use oxide_axes::{UP, angles_of, facing, front, look, look_angles, over_ground};
 use oxide_remote::editor::EditorState;
 
 use crate::camera_rail::CameraRail;
-use crate::cameraman::{CameraMode, Cameraman, ThirdPersonView};
+use crate::cameraman::{CameraMode, Cameraman, CameramanRig, ThirdPersonView};
 use crate::flow::{GameState, GameplaySystems};
 use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputAppExt, InputMap, InputSource};
+use crate::player::{ControlledBy, LocalPawns, LocalPlayer, PlayerInput};
 use crate::view::GameView;
 
 /// The input context of the controllers' actions.
@@ -170,14 +172,15 @@ impl PlayerControls {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PlayerControlSystems;
 
-/// The controllers' systems, in [`GameplaySystems`].
+/// The controllers' systems, in `FixedUpdate` before the characters move: each character
+/// is moved by the [`PlayerInput`] of its player.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CharacterControlSystems;
 
 pub(crate) fn plugin(app: &mut App) {
     app.add_input_context(CONTEXT, 0, false)
         .add_input_action(ActionDef::new(actions::MOVE, ActionKind::Axis2D, CONTEXT).bind(InputSource::WASD).bind(InputSource::LeftStick))
-        .add_input_action(ActionDef::new(actions::LOOK, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion))
+        .add_input_action(ActionDef::new(actions::LOOK, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion).local())
         .add_input_action(
             ActionDef::new(actions::RUN, ActionKind::Button, CONTEXT)
                 .bind(KeyCode::ShiftLeft)
@@ -185,22 +188,30 @@ pub(crate) fn plugin(app: &mut App) {
                 .bind(GamepadButton::LeftThumb),
         )
         .add_input_action(ActionDef::new(actions::JUMP, ActionKind::Button, CONTEXT).bind(KeyCode::Space).bind(GamepadButton::South))
-        .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)))
+        .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)).local())
         .init_resource::<FreedCursor>()
         .register_type::<PlayerControls>()
         .init_resource::<PlayerControls>()
         .configure_sets(PreUpdate, PlayerControlSystems.before(crate::input::InputActionSystems))
         .add_systems(PreUpdate, (reset_controls.run_if(not(game_running)), activate_context).chain().in_set(PlayerControlSystems))
         .add_systems(OnEnter(GameState::MainMenu), reset_controls)
-        .configure_sets(Update, CharacterControlSystems.in_set(GameplaySystems).run_if(game_running))
-        .add_systems(Update, lend_camera.before(CharacterControlSystems).in_set(GameplaySystems).run_if(game_running))
+        .configure_sets(
+            FixedUpdate,
+            CharacterControlSystems.before(oxide_physics::CharacterSystems).before(oxide_physics::PhysicsSystems).run_if(crate::flow::rules_run).run_if(game_running),
+        )
+        .add_systems(Update, lend_camera.in_set(GameplaySystems).run_if(game_running))
         .add_systems(
-            Update,
-            (
-                (first_person_look, first_person_move, first_person_follow).chain(),
-                third_person_move,
-            )
-                .in_set(CharacterControlSystems),
+            RunFixedMainLoop,
+            (first_person_look, aim).chain().run_if(crate::flow::rules_run).run_if(game_running).in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+        )
+        .add_systems(FixedUpdate, (first_person_move, third_person_move).in_set(CharacterControlSystems))
+        .add_systems(
+            PostUpdate,
+            first_person_follow
+                .run_if(game_running)
+                .after(CharacterPresentationSystems)
+                .before(crate::view::GameViewSystems)
+                .before(TransformSystems::Propagate),
         )
         .add_systems(OnEnter(GameState::Playing), |mut freed: ResMut<FreedCursor>| freed.0 = false)
         .add_systems(Last, capture_cursor);
@@ -224,14 +235,16 @@ const FRAMES_WITHOUT_CAMERA: u32 = 10;
 #[allow(clippy::type_complexity)]
 fn lend_camera(
     view: Option<Res<GameView>>,
-    third_person: Query<&GlobalTransform, With<ThirdPersonController>>,
-    first_person: Query<&GlobalTransform, With<FirstPersonController>>,
+    pawns: LocalPawns,
+    third_person: Query<(Entity, &GlobalTransform), With<ThirdPersonController>>,
+    first_person: Query<(Entity, &GlobalTransform), With<FirstPersonController>>,
     following: Query<(), Or<(With<Cameraman>, With<FirstPersonCamera>)>>,
     rails: Query<(), With<CameraRail>>,
     mut without: Local<u32>,
     mut commands: Commands,
 ) {
-    let player = third_person.iter().next().map(|player| (true, player)).or_else(|| first_person.iter().next().map(|player| (false, player)));
+    let third = third_person.iter().find(|(pawn, _)| pawns.may_follow(*pawn)).map(|(_, place)| (true, place));
+    let player = third.or_else(|| first_person.iter().find(|(pawn, _)| pawns.may_follow(*pawn)).map(|(_, place)| (false, place)));
     let (Some(view), Some((third, player)), true) = (view, player, following.is_empty()) else {
         *without = 0;
         return;
@@ -259,24 +272,37 @@ fn lend_camera(
 fn activate_context(
     controls: Res<PlayerControls>,
     controllers: Query<(), Or<(With<FirstPersonController>, With<ThirdPersonController>)>>,
+    state: Option<Res<State<GameState>>>,
     map: Option<ResMut<InputMap>>,
 ) {
     let Some(mut map) = map else { return };
-    let wanted = !controllers.is_empty() && controls.active();
+    // The menu of the pause has the keys, also when the match goes on behind it.
+    let paused = state.is_some_and(|state| *state.get() == GameState::Paused);
+    let wanted = !controllers.is_empty() && controls.active() && !paused;
     if map.is_context_active(CONTEXT) != wanted {
         map.set_context_active(CONTEXT, wanted);
     }
 }
 
-/// The move action as a direction on the ground plane relative to `view`
-/// (length ≤ 1), and whether run is held. A camera looking straight down
-/// still has a forward: the top of its picture.
-fn wish_direction(input: &ActionState, view: &Transform) -> (Vec3, bool) {
+/// Where a player wants to go on the ground (length ≤ 1), from where they look, and whether
+/// run is held.
+fn wish_direction(input: &PlayerInput) -> (Vec3, bool) {
     let axis = input.axis2d(actions::MOVE).clamp_length_max(1.0);
-    let (yaw, _) = angles_of(view.rotation);
-    let forward = Vec2::from_angle(yaw);
+    let forward = Vec2::from_angle(input.yaw());
     let right = forward.perp();
     (over_ground(forward * axis.y + right * axis.x, 0.0), input.pressed(actions::RUN))
+}
+
+/// The velocity on the ground a player asks for.
+fn wish_velocity(input: &PlayerInput, walk_speed: f32, run_speed: f32) -> Vec3 {
+    match input.steer() {
+        // Sent by a machine that is not ours: no faster than the keys.
+        Some(steer) => over_ground(steer.clamp_length_max(walk_speed.max(run_speed)), 0.0),
+        None => {
+            let (wish, running) = wish_direction(input);
+            wish * if running { run_speed } else { walk_speed }
+        }
+    }
 }
 
 fn first_person_look(input: Res<ActionState>, freed: Res<FreedCursor>, mut cameras: Query<(&FirstPersonCamera, &mut Transform)>) {
@@ -293,59 +319,84 @@ fn first_person_look(input: Res<ActionState>, freed: Res<FreedCursor>, mut camer
     }
 }
 
-fn first_person_move(
-    input: Res<ActionState>,
-    camera: Query<&Transform, (With<FirstPersonCamera>, Without<FirstPersonController>)>,
-    mut players: Query<(&FirstPersonController, &mut CharacterInput, &CharacterState)>,
+/// The players of this machine look where their camera does. A camera looking straight down
+/// still has a forward: the top of its picture.
+fn aim(
+    first_person: Query<&Transform, With<FirstPersonCamera>>,
+    cameramen: Query<(&Transform, &Cameraman, &Camera, &CameramanRig)>,
+    pawns: LocalPawns,
+    first_person_pawns: Query<(), With<FirstPersonController>>,
+    mut players: Query<(Entity, &mut LocalPlayer)>,
 ) {
-    let Some(view) = camera.iter().next() else { return };
-    let (wish, running) = wish_direction(&input, view);
-    for (controller, mut character, state) in &mut players {
-        let speed = if running { controller.run_speed } else { controller.walk_speed };
-        character.velocity = wish * speed;
-        if state.grounded && input.just_pressed(actions::JUMP) && controller.jump_speed > 0.0 {
+    let cameraman = cameramen.iter().find(|(_, _, camera, _)| camera.is_active);
+    for (player, mut local) in &mut players {
+        let eyes = pawns.of(player).is_some_and(|pawn| first_person_pawns.contains(pawn));
+        let (view, steer) = match (first_person.iter().next().filter(|_| eyes || cameraman.is_none()), cameraman) {
+            (Some(view), _) => (view, None),
+            // The keys move the camera, or the clicks move the player.
+            (None, Some((view, cameraman, _, rig))) if !cameraman.keys_move_target() => (view, Some(rig.steer())),
+            (None, Some((view, ..))) => (view, None),
+            (None, None) => continue,
+        };
+        let (yaw, pitch) = angles_of(view.rotation);
+        if (local.yaw, local.pitch, local.steer) != (yaw, pitch, steer) {
+            (local.yaw, local.pitch, local.steer) = (yaw, pitch, steer);
+        }
+    }
+}
+
+/// A character is moved where it is decided, and where its own player predicts it.
+type Moved = Without<oxide_net::Copied>;
+
+fn first_person_move(
+    players: Query<&PlayerInput>,
+    mut pawns: Query<(&FirstPersonController, &ControlledBy, &mut CharacterInput, &CharacterState, &mut Transform), Moved>,
+) {
+    for (controller, controlled, mut character, state, mut transform) in &mut pawns {
+        let Ok(input) = players.get(controlled.0) else { continue };
+        character.velocity = wish_velocity(input, controller.walk_speed, controller.run_speed);
+        if input.steer().is_none() && state.grounded && input.just_pressed(actions::JUMP) && controller.jump_speed > 0.0 {
             character.jump_speed = controller.jump_speed;
+        }
+        // The body faces where the eyes look: who sees it from outside knows.
+        let faces = Quat::from_rotation_z(input.yaw());
+        if transform.rotation != faces {
+            transform.rotation = faces;
         }
     }
 }
 
 fn first_person_follow(
-    players: Query<(&FirstPersonController, &Transform), Without<FirstPersonCamera>>,
+    pawns: LocalPawns,
+    players: Query<(Entity, &FirstPersonController, &Transform), Without<FirstPersonCamera>>,
     mut cameras: Query<&mut Transform, With<FirstPersonCamera>>,
 ) {
-    let Some((controller, player)) = players.iter().next() else { return };
+    let Some((_, controller, player)) = players.iter().find(|(pawn, ..)| pawns.may_follow(*pawn)) else { return };
     for mut camera in &mut cameras {
         camera.translation = player.translation + UP * controller.eye_height;
     }
 }
 
-/// Walks the player with the keys, relative to the Cameraman, when the
-/// Cameraman lets the keys walk it; from a free top-down camera it stands
-/// still, and in Point and Click the clicks walk it
+/// Walks a character relative to where its player looks, or where they clicked
 /// ([`crate::cameraman`]).
-pub(crate) fn third_person_move(
+fn third_person_move(
     time: Res<Time>,
-    input: Res<ActionState>,
-    camera: Query<(&Transform, &Cameraman, &Camera), Without<ThirdPersonController>>,
-    mut players: Query<(&ThirdPersonController, &mut CharacterInput, &CharacterState, &mut Transform)>,
+    players: Query<&PlayerInput>,
+    mut pawns: Query<(&ThirdPersonController, &ControlledBy, &mut CharacterInput, &CharacterState, &mut Transform), Moved>,
 ) {
-    let Some((view, cameraman, _)) = camera.iter().find(|(_, _, camera)| camera.is_active) else { return };
-    if cameraman.mode == CameraMode::PointAndClick {
-        return;
-    }
-    let (wish, running) = if cameraman.keys_move_target() { wish_direction(&input, view) } else { (Vec3::ZERO, false) };
-    for (controller, mut character, state, mut transform) in &mut players {
-        let speed = if running { controller.run_speed } else { controller.walk_speed };
-        if character.velocity != wish * speed {
-            character.velocity = wish * speed;
+    for (controller, controlled, mut character, state, mut transform) in &mut pawns {
+        let Ok(input) = players.get(controlled.0) else { continue };
+        let wanted = wish_velocity(input, controller.walk_speed, controller.run_speed);
+        if character.velocity != wanted {
+            character.velocity = wanted;
         }
-        if cameraman.keys_move_target() && state.grounded && input.just_pressed(actions::JUMP) && controller.jump_speed > 0.0 {
+        if input.steer().is_none() && state.grounded && input.just_pressed(actions::JUMP) && controller.jump_speed > 0.0 {
             character.jump_speed = controller.jump_speed;
         }
         // Its front (+X) goes where it walks.
-        if wish.length_squared() > 1e-4 {
+        if wanted.length_squared() > 1e-4 {
             let t = 1.0 - (-controller.turn_rate.max(0.0) * time.delta_secs()).exp();
-            transform.rotation = transform.rotation.slerp(facing(wish), t);
+            transform.rotation = transform.rotation.slerp(facing(wanted), t);
         }
     }
 }
@@ -368,7 +419,7 @@ fn capture_cursor(
     controls: Res<PlayerControls>,
     keys: Res<ButtonInput<KeyCode>>,
     buttons: Res<ButtonInput<MouseButton>>,
-    first_person: Query<(), With<FirstPersonController>>,
+    (first_person, pawns): (Query<Entity, With<FirstPersonController>>, LocalPawns),
     cameras: Query<(&Cameraman, &Camera)>,
     mut freed: ResMut<FreedCursor>,
     mut window: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
@@ -391,7 +442,7 @@ fn capture_cursor(
         }
     };
     let orbiting = cameras.iter().any(|(cameraman, camera)| camera.is_active && cameraman.mode == CameraMode::ThirdPerson);
-    let wanted = wanted && playing && !controls.mouse_shown() && window.focused && (!first_person.is_empty() || orbiting);
+    let wanted = wanted && playing && !controls.mouse_shown() && window.focused && (first_person.iter().any(|pawn| pawns.may_follow(pawn)) || orbiting);
     if wanted {
         if cursor.grab_mode != CursorGrabMode::Locked && !*centred && window.physical_width() > 0 {
             // Windows locks the mouse where it is: after a click on Play that is the button,
@@ -433,6 +484,7 @@ mod tests {
         initializes(lend_camera);
         initializes(first_person_move);
         initializes(first_person_follow);
+        initializes(aim);
         initializes(third_person_move);
         initializes(capture_cursor);
         initializes(activate_context);
@@ -445,7 +497,10 @@ mod tests {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin, bevy::input::InputPlugin))
             .init_state::<GameState>()
-            .add_plugins(crate::input::plugin)
+            // Every frame is a step.
+            .insert_resource(Time::<Fixed>::from_hz(60.0))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)))
+            .add_plugins((crate::input::plugin, crate::player::plugin))
             .configure_sets(Update, GameplaySystems.run_if(in_state(GameState::Playing)))
             .add_plugins((plugin, crate::cameraman::plugin));
         app.world_mut().resource_mut::<NextState<GameState>>().set(GameState::Playing);
@@ -606,13 +661,66 @@ mod tests {
         app.update();
         app.world_mut().resource_mut::<crate::input::InjectedInput>().hold(actions::MOVE, Vec2::X);
         for _ in 0..3 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
             app.update();
         }
         let velocity = app.world().get::<CharacterInput>(player).unwrap().velocity;
         assert!((velocity - RIGHT * 2.0).length() < 1e-4, "{velocity}");
         let body = app.world().get::<Transform>(player).unwrap().rotation;
         assert!(front(body).dot(RIGHT) > 0.99 && (body * UP).dot(UP) > 0.999, "{body}");
+    }
+
+    /// Two people at one machine: the keys move the first, the gamepad the second.
+    #[test]
+    fn two_players_move_their_own_characters() {
+        let mut app = app();
+        app.insert_resource(crate::player::LocalPlayers(2));
+        let bundle = || (ThirdPersonController::default(), CharacterInput::default(), CharacterState { grounded: true, ..default() }, Transform::default());
+        let mut pawns = [app.world_mut().spawn(bundle()).id(), app.world_mut().spawn(bundle()).id()];
+        app.world_mut().spawn((Cameraman::default(), Transform::default()));
+        let gamepad = app.world_mut().spawn(Gamepad::default()).id();
+        for _ in 0..3 {
+            app.update();
+        }
+        let number = |app: &App, pawn: Entity| app.world().get::<crate::player::PlayerState>(app.world().get::<ControlledBy>(pawn).unwrap().0).unwrap().number;
+        pawns.sort_by_key(|pawn| number(&app, *pawn));
+        assert_eq!(pawns.map(|pawn| number(&app, pawn)), [1, 2]);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+        app.world_mut().get_mut::<Gamepad>(gamepad).unwrap().analog_mut().set(GamepadAxis::LeftStickX, 1.0);
+        app.update();
+        app.update();
+        let velocity = |app: &App, pawn: Entity| app.world().get::<CharacterInput>(pawn).unwrap().velocity;
+        assert!((velocity(&app, pawns[0]) - FORWARD * 2.0).length() < 0.01, "{}", velocity(&app, pawns[0]));
+        assert!((velocity(&app, pawns[1]) - RIGHT * 2.0).length() < 0.01, "{}", velocity(&app, pawns[1]));
+    }
+
+    /// More frames than steps, and more steps than frames: a press is there in one step, and
+    /// only in one.
+    #[test]
+    fn a_press_is_in_one_step() {
+        #[derive(Resource, Default)]
+        struct Jumps(u32, u32);
+        for frames_a_second in [240.0, 60.0, 15.0] {
+            let mut app = app();
+            app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / frames_a_second)))
+                .init_resource::<Jumps>()
+                .add_systems(FixedUpdate, |players: Query<&PlayerInput>, mut jumps: ResMut<Jumps>| {
+                    for input in &players {
+                        jumps.0 += input.just_pressed(actions::JUMP) as u32;
+                        jumps.1 += input.just_released(actions::JUMP) as u32;
+                    }
+                });
+            app.world_mut().spawn((ThirdPersonController::default(), Transform::default()));
+            for _ in 0..8 {
+                app.update();
+            }
+            // Pressed for one frame.
+            app.world_mut().resource_mut::<crate::input::InjectedInput>().tap(actions::JUMP);
+            for _ in 0..16 {
+                app.update();
+            }
+            let jumps = app.world().resource::<Jumps>();
+            assert_eq!((jumps.0, jumps.1), (1, 1), "{frames_a_second} frames a second");
+        }
     }
 
     #[test]

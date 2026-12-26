@@ -150,6 +150,8 @@ pub struct AnimatorRuntime {
     pub root_weight: f32,
     /// Root motion speed in the world (m/s), after it is applied.
     pub root_velocity: Vec3,
+    /// The character that the root motion was given to, until it is taken back.
+    pub root_given: Option<Entity>,
     /// Events fired in the last update.
     pub fired: Vec<FiredEvent>,
     /// The latest events, for the editor.
@@ -448,6 +450,10 @@ pub(crate) fn apply_root_motion(
 ) {
     for (entity, animator, mut runtime) in &mut animators {
         runtime.root_velocity = Vec3::ZERO;
+        #[cfg(feature = "physics")]
+        if let Some(mut input) = runtime.root_given.take().and_then(|given| inputs.get_mut(given).ok()) {
+            input.root_motion = default();
+        }
         let Some(compiled) = runtime.compiled.clone() else { continue };
         let Some(root) = compiled.root_bone else { continue };
         if animator.root_motion == RootMotionMode::Ignore || runtime.in_place || runtime.root_weight <= 0.0 || runtime.dt <= 0.0 {
@@ -469,10 +475,9 @@ pub(crate) fn apply_root_motion(
             let mut moved = false;
             while let Some(e) = cursor {
                 if let Ok(mut input) = inputs.get_mut(e) {
-                    let w = runtime.root_weight;
-                    let wanted = input.velocity.with_z(0.0);
-                    let mixed = wanted * (1.0 - w) + velocity;
-                    input.velocity = mixed.with_z(input.velocity.z);
+                    // Mixed at the step with what the character wants by then.
+                    input.root_motion = oxide_physics::RootMotion { velocity, weight: runtime.root_weight };
+                    runtime.root_given = Some(e);
                     if yaw != 0.0
                         && let Ok(mut t) = transforms.get_mut(e)
                     {

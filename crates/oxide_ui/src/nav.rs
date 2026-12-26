@@ -69,21 +69,23 @@ pub(crate) fn plugin(app: &mut App) {
             ActionDef::new(NAVIGATE, ActionKind::Axis2D, UI_CONTEXT)
                 .bind(InputSource::ARROWS)
                 .bind(InputSource::DPad)
-                .bind(InputSource::LeftStick),
+                .bind(InputSource::LeftStick)
+                .local(),
         )
         .add_input_action(
             ActionDef::new(CONFIRM, ActionKind::Button, UI_CONTEXT)
                 .bind(KeyCode::Enter)
                 .bind(KeyCode::NumpadEnter)
                 .bind(KeyCode::Space)
-                .bind(GamepadButton::South),
+                .bind(GamepadButton::South)
+                .local(),
         )
-        .add_input_action(ActionDef::new(BACK, ActionKind::Button, UI_CONTEXT).bind(KeyCode::Escape).bind(GamepadButton::East))
+        .add_input_action(ActionDef::new(BACK, ActionKind::Button, UI_CONTEXT).bind(KeyCode::Escape).bind(GamepadButton::East).local())
         .add_input_action(
-            ActionDef::new(NEXT_TAB, ActionKind::Button, UI_CONTEXT).bind(KeyCode::PageDown).bind(GamepadButton::RightTrigger),
+            ActionDef::new(NEXT_TAB, ActionKind::Button, UI_CONTEXT).bind(KeyCode::PageDown).bind(GamepadButton::RightTrigger).local(),
         )
         .add_input_action(
-            ActionDef::new(PREV_TAB, ActionKind::Button, UI_CONTEXT).bind(KeyCode::PageUp).bind(GamepadButton::LeftTrigger),
+            ActionDef::new(PREV_TAB, ActionKind::Button, UI_CONTEXT).bind(KeyCode::PageUp).bind(GamepadButton::LeftTrigger).local(),
         )
         .add_observer(click_focus)
         .add_observer(text_changed)

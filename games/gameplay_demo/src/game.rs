@@ -18,6 +18,8 @@
 //! in the inspector, ends up in the saves and survives hot-restart.
 //! For the same reason the collected coins are not destroyed but hidden.
 
+use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::physics::{CharacterController, CharacterInput, CharacterState, Collider, Velocity};
@@ -44,7 +46,7 @@ pub fn guard_script() -> TarsiaScript {
 /// The character controlled by the player.
 #[derive(Component, Reflect, Debug, Clone)]
 #[reflect(Component, Default)]
-pub struct Player {
+pub struct Hero {
     /// Metres per second.
     pub speed: f32,
     pub radius: f32,
@@ -54,7 +56,7 @@ pub struct Player {
     pub invulnerable_secs: f32,
 }
 
-impl Default for Player {
+impl Default for Hero {
     fn default() -> Self {
         Self { speed: 6.0, radius: 0.5, jump_speed: 6.5, invulnerable_secs: 0.0 }
     }
@@ -153,21 +155,28 @@ pub struct Score {
     pub total: u32,
 }
 
-/// What the player wants to do in this frame. It is written by `input.rs` (or a
-/// test), the rules consume it.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
-pub struct PlayerIntent {
-    /// Direction as on a stick: x to the right (+Y of the world), y forward
-    /// (+X). Length ≤ 1.
-    pub movement: Vec2,
-    pub jump: bool,
-    /// Uses the nearby object (the shrine).
-    pub interact: bool,
+/// The heroes in the match, each with the person who plays it: there can be several, here
+/// or on other machines, and the rules are the same for all.
+#[derive(SystemParam)]
+pub struct Playing<'w, 's> {
+    players: Query<'w, 's, (&'static PlayerState, &'static PlayerInput)>,
+}
+
+impl Playing<'_, '_> {
+    /// What the player of a hero does in this step. `None` while they wait to respawn.
+    pub fn input(&self, controlled: Option<&ControlledBy>) -> Option<&PlayerInput> {
+        let (player, input) = self.players.get(controlled?.0).ok()?;
+        player.respawn_in.is_none().then_some(input)
+    }
+
+    pub fn alive(&self, controlled: Option<&ControlledBy>) -> bool {
+        self.input(controlled).is_some()
+    }
 }
 
 /// The character: rules, kinematic controller, capsule, respawn point of
 /// the game flow and saving.
-pub fn player_bundle(player: Player) -> impl Bundle {
+pub fn player_bundle(player: Hero) -> impl Bundle {
     let radius = player.radius - 0.1;
     (
         Name::new("Player"),
@@ -183,10 +192,8 @@ pub fn player_bundle(player: Player) -> impl Bundle {
 /// Order of the systems in the frame.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum GameSet {
-    /// Reading the input → [`PlayerIntent`].
+    /// The keys of this machine: pause, saves.
     Input,
-    /// Game rules.
-    Simulate,
     /// Camera, UI and other things that show the state.
     Present,
 }
@@ -200,7 +207,6 @@ impl Plugin for GameRulesPlugin {
             app.add_plugins(TarsiaPlugin);
         }
         app.init_resource::<Score>()
-            .init_resource::<PlayerIntent>()
             .insert_resource(GameMode {
                 name: "Coin Rush".into(),
                 time_limit_secs: 150.0,
@@ -208,17 +214,18 @@ impl Plugin for GameRulesPlugin {
                 score_to_win: 0, // whoever collects all the coins wins (`collect_coins`)
                 lives: 3,
                 respawn_delay_secs: 1.0,
-                start_in_menu: true,
+                ..default()
             })
             .add_systems(Startup, load_guard_script)
-            .configure_sets(Update, (GameSet::Input, GameSet::Simulate, GameSet::Present).chain())
-            .configure_sets(Update, GameplaySystems.in_set(GameSet::Simulate))
+            .add_plugins(crate::input::actions)
+            .configure_sets(Update, (GameSet::Input, GameSet::Present).chain())
+            // The rules: in the fixed step, where the match is decided.
             .add_systems(
-                Update,
-                (grant_invulnerability, move_player, sense_for_guards, move_enemies, collect_coins, check_defeat)
-                    .chain()
-                    .in_set(GameplaySystems),
+                FixedUpdate,
+                (grant_invulnerability, sense_for_guards, move_enemies, collect_coins, check_defeat).chain().in_set(GameplaySystems),
             )
+            // Also where the player of the hero is, so that it answers at once.
+            .add_systems(FixedUpdate, move_hero.in_set(CharacterControlSystems))
             .add_systems(OnExit(GameState::Playing), stop_player)
             .add_systems(Update, (count_coins, spin).in_set(GameSet::Present))
             .add_observer(reset_level)
@@ -234,23 +241,20 @@ fn load_guard_script(mut runtime: ResMut<TarsiaRuntime>) {
     }
 }
 
-/// The real movement is done by the character controller in the fixed step: here only
-/// the wanted speed and the direction to look at are chosen.
-fn move_player(
-    time: Res<Time>,
-    matches: Res<MatchState>,
-    intent: Res<PlayerIntent>,
-    mut players: Query<(&mut Player, &mut CharacterInput, &CharacterState, &mut Transform)>,
+/// The real movement is done by the character controller: here only the wanted speed and
+/// the direction to look at are chosen.
+fn move_hero(
+    playing: Playing,
+    mut heroes: Query<(&Hero, Option<&ControlledBy>, &mut CharacterInput, &CharacterState, &mut Transform), Without<Copied>>,
 ) {
-    // While waiting to respawn the character stands still.
-    let alive = matches.respawn_in.is_none();
-    let movement = if alive { intent.movement.clamp_length_max(1.0) } else { Vec2::ZERO };
-    for (mut player, mut input, state, mut transform) in &mut players {
-        player.invulnerable_secs = (player.invulnerable_secs - time.delta_secs()).max(0.0);
+    for (hero, controlled, mut input, state, mut transform) in &mut heroes {
+        // While waiting to respawn the character stands still.
+        let wish = playing.input(controlled);
+        let movement = wish.map_or(Vec2::ZERO, |wish| wish.axis2d("move").clamp_length_max(1.0));
         let direction = FORWARD * movement.y + RIGHT * movement.x;
-        input.velocity = direction * player.speed;
-        if alive && intent.jump && state.grounded {
-            input.jump_speed = player.jump_speed;
+        input.velocity = direction * hero.speed;
+        if state.grounded && wish.is_some_and(|wish| wish.just_pressed("jump")) {
+            input.jump_speed = hero.jump_speed;
         }
         if direction != Vec3::ZERO {
             // Faces the direction it moves in.
@@ -262,13 +266,12 @@ fn move_player(
 /// Updates the perception fields of the guards inside `TarsiaRuntime`.
 fn sense_for_guards(
     mut runtime: ResMut<TarsiaRuntime>,
-    player: Query<&Transform, (With<Player>, Without<Enemy>)>,
+    heroes: Query<&Transform, (With<Hero>, Without<Enemy>)>,
     guards: Query<(Entity, &Enemy, &Transform)>,
 ) {
-    let player = player.single().ok().map(|t| planar(t.translation));
     for (entity, enemy, transform) in &guards {
         let here = planar(transform.translation);
-        let sees = player.is_some_and(|p| p.distance(here) <= enemy.sight);
+        let sees = heroes.iter().any(|hero| planar(hero.translation).distance(here) <= enemy.sight);
         let on_patrol = here.distance(patrol_point(enemy)) < 0.3;
         if let Some(inst) = runtime.instances.get_mut(&entity) {
             inst.fields.insert("sees_player".into(), Value::Bool(sees));
@@ -291,18 +294,18 @@ fn guard_state_of(runtime: &TarsiaRuntime, entity: Entity) -> &str {
 fn move_enemies(
     time: Res<Time>,
     runtime: Res<TarsiaRuntime>,
-    player: Query<&Transform, (With<Player>, Without<Enemy>)>,
-    mut enemies: Query<(Entity, &mut Enemy, &mut Transform, Option<&crate::combat::Stunned>), Without<Player>>,
-    obstacles: Query<(&Obstacle, &Transform), (Without<Player>, Without<Enemy>)>,
+    heroes: Query<&Transform, (With<Hero>, Without<Enemy>)>,
+    mut enemies: Query<(Entity, &mut Enemy, &mut Transform, Option<&crate::combat::Stunned>), Without<Hero>>,
+    obstacles: Query<(&Obstacle, &Transform), (Without<Hero>, Without<Enemy>)>,
 ) {
     let dt = time.delta_secs();
-    let player = player.single().ok().map(|t| planar(t.translation));
     for (entity, mut enemy, mut transform, stunned) in &mut enemies {
         if crate::combat::is_stunned(stunned) {
             continue;
         }
         let here = planar(transform.translation);
-        let next = match (guard_state_of(&runtime, entity), player) {
+        let nearest = heroes.iter().map(|hero| planar(hero.translation)).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+        let next = match (guard_state_of(&runtime, entity), nearest) {
             ("Chase", Some(target)) => here + (target - here).clamp_length_max(enemy.chase_speed * dt),
             ("Return", _) => here + (patrol_point(&enemy) - here).clamp_length_max(enemy.patrol_speed * dt),
             _ => {
@@ -330,25 +333,20 @@ pub fn patrol_point(enemy: &Enemy) -> Vec2 {
 }
 
 fn collect_coins(
-    matches: Res<MatchState>,
-    player: Query<(&Player, &Transform)>,
+    playing: Playing,
+    heroes: Query<(Entity, &Hero, &Transform, Option<&ControlledBy>)>,
     mut coins: Query<(&mut Coin, &Transform, &mut Visibility)>,
     mut flow: MessageWriter<GameFlow>,
 ) {
-    if matches.respawn_in.is_some() {
-        return;
-    }
-    let Ok((player, player_transform)) = player.single() else {
-        return;
-    };
-    let here = planar(player_transform.translation);
     let mut picked = false;
-    for (mut coin, transform, mut visibility) in &mut coins {
-        if !coin.collected && here.distance(planar(transform.translation)) <= player.radius + 0.45 {
+    for (mut coin, transform, mut visibility) in coins.iter_mut().filter(|(coin, ..)| !coin.collected) {
+        let near = |hero: &Hero, at: &Transform| planar(at.translation).distance(planar(transform.translation)) <= hero.radius + 0.45;
+        let taker = heroes.iter().find(|(_, hero, at, controlled)| near(hero, at) && playing.alive(*controlled));
+        if let Some((taker, ..)) = taker {
             coin.collected = true;
             *visibility = Visibility::Hidden;
             picked = true;
-            flow.write(GameFlow::AddScore(1));
+            flow.write(GameFlow::AddScore { points: 1, player: Some(taker) });
         }
     }
     let total = coins.iter().count();
@@ -372,36 +370,32 @@ fn count_coins(mut score: ResMut<Score>, coins: Query<&Coin>) {
 pub const HUNTER_RADIUS: f32 = 0.45;
 
 pub(crate) fn check_defeat(
-    matches: Res<MatchState>,
-    player: Query<(&Player, &Transform)>,
+    playing: Playing,
+    heroes: Query<(Entity, &Hero, &Transform, Option<&ControlledBy>)>,
     enemies: Query<(&Enemy, &Transform, Option<&crate::combat::Stunned>)>,
     hunters: Query<&Transform, With<crate::hunter::Hunter>>,
     mut flow: MessageWriter<GameFlow>,
     mut commands: Commands,
 ) {
-    if matches.respawn_in.is_some() {
-        return;
-    }
-    let Ok((player, player_transform)) = player.single() else {
-        return;
-    };
-    if player.invulnerable_secs > 0.0 {
-        return;
-    }
-    let here = planar(player_transform.translation);
-    let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
-        // Above the guard's head one is not caught: it is the jump that stuns it.
-        let above = player_transform.translation.z > t.translation.z + enemy.radius * 0.9;
-        !crate::combat::is_stunned(stunned) && !above && here.distance(planar(t.translation)) < player.radius + enemy.radius
-    });
-    let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < player.radius + HUNTER_RADIUS);
-    if by_guard || by_hunter {
-        info!("caught by {}", if by_hunter { "the hunter" } else { "a guard" });
-        flow.write(GameFlow::PlayerDied);
-        if by_hunter {
-            // The hunter goes back to its den: it does not wait for the player at the
-            // point where he respawns.
-            commands.trigger(crate::hunter::ResetHunters);
+    for (entity, hero, at, controlled) in &heroes {
+        if hero.invulnerable_secs > 0.0 || !playing.alive(controlled) {
+            continue;
+        }
+        let here = planar(at.translation);
+        let by_guard = enemies.iter().any(|(enemy, t, stunned)| {
+            // Above the guard's head one is not caught: it is the jump that stuns it.
+            let above = at.translation.z > t.translation.z + enemy.radius * 0.9;
+            !crate::combat::is_stunned(stunned) && !above && here.distance(planar(t.translation)) < hero.radius + enemy.radius
+        });
+        let by_hunter = hunters.iter().any(|t| here.distance(planar(t.translation)) < hero.radius + HUNTER_RADIUS);
+        if by_guard || by_hunter {
+            info!("caught by {}", if by_hunter { "the hunter" } else { "a guard" });
+            flow.write(GameFlow::PlayerDied(Some(entity)));
+            if by_hunter {
+                // The hunter goes back to its den: it does not wait for the player at the
+                // point where he respawns.
+                commands.trigger(crate::hunter::ResetHunters);
+            }
         }
     }
 }
@@ -412,10 +406,10 @@ pub(crate) fn check_defeat(
 fn reset_level(
     started: On<MatchStarted>,
     mut runtime: ResMut<TarsiaRuntime>,
-    mut players: Query<(&mut Player, &mut CharacterState, &mut CharacterInput)>,
-    mut enemies: Query<(Entity, &mut Enemy, &mut Transform), (Without<Player>, Without<Pushable>)>,
+    mut players: Query<(&mut Hero, &mut CharacterState, &mut CharacterInput)>,
+    mut enemies: Query<(Entity, &mut Enemy, &mut Transform), (Without<Hero>, Without<Pushable>)>,
     mut coins: Query<(&mut Coin, &mut Visibility)>,
-    mut pushables: Query<(&Pushable, &mut Transform, Option<&mut Velocity>), (Without<Player>, Without<Enemy>)>,
+    mut pushables: Query<(&Pushable, &mut Transform, Option<&mut Velocity>), (Without<Hero>, Without<Enemy>)>,
     mut commands: Commands,
 ) {
     for (mut player, mut state, mut input) in &mut players {
@@ -444,22 +438,28 @@ fn reset_level(
 
 /// Outside the match (pause, end) the character must not continue with
 /// the last speed asked.
-fn stop_player(mut players: Query<&mut CharacterInput, With<Player>>) {
+fn stop_player(mut players: Query<&mut CharacterInput, With<Hero>>) {
     for mut input in &mut players {
         *input = CharacterInput::default();
     }
 }
 
-/// After respawning the player is invulnerable for a while. It runs before
-/// `check_defeat`, in the same frame in which the flow respawns him.
-fn grant_invulnerability(mut players: Query<&mut Player>, matches: Res<MatchState>, mut was_waiting: Local<bool>) {
-    let waiting = matches.respawn_in.is_some();
-    if *was_waiting && !waiting {
-        for mut player in &mut players {
-            player.invulnerable_secs = 2.5;
+/// Who comes back after being caught is invulnerable for a while. It runs before
+/// `check_defeat`, in the first step in which they are there again.
+fn grant_invulnerability(
+    time: Res<Time>,
+    mode: Res<GameMode>,
+    players: Query<(Entity, &PlayerState)>,
+    mut heroes: Query<(&mut Hero, &ControlledBy)>,
+    mut waited: Local<EntityHashSet>,
+) {
+    for (mut hero, controlled) in &mut heroes {
+        hero.invulnerable_secs = (hero.invulnerable_secs - time.delta_secs()).max(0.0);
+        if waited.remove(&controlled.0) && players.get(controlled.0).is_ok_and(|(_, player)| player.respawn_in.is_none() && player.lives_left < mode.lives) {
+            hero.invulnerable_secs = 2.5;
         }
     }
-    *was_waiting = waiting;
+    waited.extend(players.iter().filter(|(_, player)| player.respawn_in.is_some()).map(|(entity, _)| entity));
 }
 
 fn spin(time: Res<Time>, mut spinners: Query<(&Spinner, &mut Transform)>) {
@@ -542,13 +542,52 @@ pub(crate) mod tests {
         app.cleanup();
         spawn_box(&mut app, Vec3::new(0.0, 0.0, -0.1), Vec3::new(30.0, 30.0, 0.2));
         app.world_mut().spawn((PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
-        app.world_mut().spawn(player_bundle(Player::default()));
+        app.world_mut().spawn(player_bundle(Hero::default()));
         app.update(); // the first frame has zero delta
         app.world_mut().write_message(GameFlow::StartMatch);
         app.update();
         app.update();
         assert_eq!(state(&app), GameState::Playing);
+        // As `crate::input` does in a match.
+        app.world_mut().resource_mut::<InputMap>().set_context_active("gameplay", true);
+        app.update();
         app
+    }
+
+    /// Two heroes: each does what its player says, and falls alone.
+    #[test]
+    fn two_players_collect_and_fall_alone() {
+        let mut app = app();
+        app.insert_resource(PlayerSpawner::new(|commands, at| commands.spawn(player_bundle(Hero::default())).insert(at).id()));
+        app.insert_resource(LocalPlayers(2));
+        app.world_mut().write_message(GameFlow::StartMatch);
+        run(&mut app, 5, Vec2::ZERO);
+        let mut both: Vec<(u32, Entity, Entity)> = app
+            .world_mut()
+            .query::<(&PlayerState, Entity, &Controls)>()
+            .iter(app.world())
+            .map(|(player, entity, controls)| (player.number, entity, controls.pawn().unwrap()))
+            .collect();
+        both.sort();
+        let at = |app: &App, index: usize| app.world().get::<Transform>(both[index].2).unwrap().translation;
+        app.world_mut().get_mut::<LocalPlayer>(both[1].1).unwrap().injected.hold("move", Vec2::Y);
+        let before = (at(&app, 0), at(&app, 1));
+        let coin = spawn_coin(&mut app, before.1 + FORWARD * 3.0);
+        // Not the last one: that would be the end of the match.
+        spawn_coin(&mut app, Vec3::new(-8.0, -8.0, 0.5));
+        run(&mut app, 30, Vec2::ZERO);
+        assert!(at(&app, 0).distance(before.0) < 0.1 && at(&app, 1).x > before.1.x + 2.5, "{} {}", at(&app, 0), at(&app, 1));
+        assert!(app.world().get::<Coin>(coin).unwrap().collected);
+        let scores = |app: &mut App| {
+            let mut all: Vec<(u32, i64, u32)> = app.world_mut().query::<&PlayerState>().iter(app.world()).map(|player| (player.number, player.score, player.lives_left)).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(scores(&mut app), [(1, 0, 3), (2, 1, 3)]);
+        app.world_mut().write_message(GameFlow::PlayerDied(Some(both[1].2)));
+        run(&mut app, 2, Vec2::ZERO);
+        assert_eq!(scores(&mut app), [(1, 0, 3), (2, 1, 2)]);
+        assert!(app.world().get_entity(both[0].2).is_ok());
     }
 
     pub fn state(app: &App) -> GameState {
@@ -563,20 +602,25 @@ pub(crate) mod tests {
 
     /// Radius of the player's capsule.
     fn capsule_radius() -> f32 {
-        Player::default().radius - 0.1
+        Hero::default().radius - 0.1
     }
 
     fn spawn_coin(app: &mut App, at: Vec3) -> Entity {
         app.world_mut().spawn((Coin::default(), Transform::from_translation(at), Visibility::Inherited)).id()
     }
 
+    /// Who plays.
+    pub fn person(app: &mut App) -> Mut<'_, PlayerState> {
+        app.world_mut().query::<&mut PlayerState>().single_mut(app.world_mut()).unwrap()
+    }
+
     pub fn player_position(app: &mut App) -> Vec3 {
-        app.world_mut().query_filtered::<&Transform, With<Player>>().single(app.world()).unwrap().translation
+        app.world_mut().query_filtered::<&Transform, With<Hero>>().single(app.world()).unwrap().translation
     }
 
     pub fn run(app: &mut App, frames: u32, movement: Vec2) {
         for _ in 0..frames {
-            app.world_mut().resource_mut::<PlayerIntent>().movement = movement;
+            app.world_mut().resource_mut::<InjectedInput>().hold("move", movement);
             app.update();
         }
     }
@@ -595,12 +639,11 @@ pub(crate) mod tests {
         assert!((position.y - 6.0).abs() < 0.2 && position.x.abs() < 0.1, "{position}");
         run(&mut app, 50, Vec2::new(0.0, 1.0)); // 1 s forward = +X
         assert!(player_position(&mut app).x > 5.5);
-        let rotation = app.world_mut().query_filtered::<&Transform, With<Player>>().single(app.world()).unwrap().rotation;
+        let rotation = app.world_mut().query_filtered::<&Transform, With<Hero>>().single(app.world()).unwrap().rotation;
         assert!((rotation * FORWARD).abs_diff_eq(FORWARD, 1e-3), "faces where it goes");
 
-        app.world_mut().resource_mut::<PlayerIntent>().jump = true;
+        app.world_mut().resource_mut::<InjectedInput>().tap("jump");
         run(&mut app, 10, Vec2::ZERO);
-        app.world_mut().resource_mut::<PlayerIntent>().jump = false;
         assert!(player_position(&mut app).z > 0.9, "jumps: {}", player_position(&mut app));
         run(&mut app, 60, Vec2::ZERO);
         assert!((player_position(&mut app).z - 0.5).abs() < 0.05, "lands again");
@@ -665,18 +708,18 @@ pub(crate) mod tests {
             "sees it at 3 m"
         );
         run(&mut app, 100, Vec2::ZERO);
-        assert_eq!(app.world().resource::<MatchState>().lives_left, 2, "one life lost");
+        assert_eq!(person(&mut app).lives_left, 2, "one life lost");
         assert_eq!(state(&app), GameState::Playing);
 
         // Respawned at the start point and invulnerable: the guard does not
         // catch it again at once even though it is there.
         run(&mut app, 60, Vec2::ZERO);
-        assert!(app.world().resource::<MatchState>().respawn_in.is_none());
-        assert_eq!(app.world().resource::<MatchState>().lives_left, 2);
+        assert!(person(&mut app).respawn_in.is_none());
+        assert_eq!(person(&mut app).lives_left, 2);
 
         // With no lives left the match is lost.
-        app.world_mut().resource_mut::<MatchState>().lives_left = 1;
-        app.world_mut().query::<&mut Player>().single_mut(app.world_mut()).unwrap().invulnerable_secs = 0.0;
+        person(&mut app).lives_left = 1;
+        app.world_mut().query::<&mut Hero>().single_mut(app.world_mut()).unwrap().invulnerable_secs = 0.0;
         run(&mut app, 100, Vec2::ZERO);
         assert_eq!(state(&app), GameState::MatchOver);
         assert_eq!(app.world().resource::<MatchState>().result, Some(MatchResult::Lost));

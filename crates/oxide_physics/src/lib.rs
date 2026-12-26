@@ -43,7 +43,7 @@ use oxide_remote::{OxideRemotePlugin, internal_error, parse_params};
 use serde_json::Value;
 use std::sync::Arc;
 
-pub use character::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, CharacterSystems, StandingOn};
+pub use character::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, CharacterSystems, RootMotion, StandingOn};
 pub use components::{
     Collider, CollisionLayers, Damping, Mass, PhysicsMaterial, RigidBody, Sensor, TriggerEntered, TriggerExited,
     Velocity,

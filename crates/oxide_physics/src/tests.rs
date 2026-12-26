@@ -1131,7 +1131,7 @@ fn a_character_walks_through_what_its_layers_ignore() {
         .spawn((
             CharacterController::default(),
             Collider::Capsule { radius: 0.4, height: 1.8 },
-            CharacterInput { velocity: FORWARD * 3.0, jump_speed: 0.0 },
+            CharacterInput { velocity: FORWARD * 3.0, ..default() },
             Transform::from_xyz(0.0, 0.0, 0.95),
         ))
         .id();
@@ -1175,4 +1175,50 @@ fn a_velocity_written_before_the_step_moves_the_body_in_it() {
     let seen = app.world().resource::<Steps>();
     assert!((seen.1 - 0.1).abs() < 0.01, "{} after the first of {} steps", seen.1, seen.0);
     let _ = body;
+}
+
+/// A character that the game turns at the fixed step is drawn turning at every frame; one
+/// that is turned between the steps is drawn as it is.
+#[test]
+fn a_character_is_drawn_turning_between_fixed_steps() {
+    #[derive(Resource)]
+    struct Turning(bool);
+    let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 240.0)));
+    floor(&mut app);
+    app.insert_resource(Turning(true)).add_systems(
+        FixedUpdate,
+        (|mut characters: Query<&mut Transform, With<CharacterController>>, turning: Res<Turning>| {
+            for mut transform in characters.iter_mut().filter(|_| turning.0) {
+                transform.rotate_z(0.1);
+            }
+        })
+        .before(CharacterSystems),
+    );
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 60);
+    let shown = |app: &App| app.world().get::<GlobalTransform>(character).unwrap().rotation();
+    let mut before = shown(&app);
+    for frame in 0..60 {
+        app.update();
+        let turn = before.angle_between(shown(&app));
+        assert!((turn - 0.025).abs() < 0.004, "frame {frame}: {turn}");
+        before = shown(&app);
+    }
+    app.insert_resource(Turning(false));
+    steps(&mut app, 12);
+    let asked = Quat::from_rotation_z(2.0);
+    app.world_mut().get_mut::<Transform>(character).unwrap().rotation = asked;
+    app.update();
+    assert!(shown(&app).angle_between(asked) < 1e-3);
+    steps(&mut app, 8);
+    assert!(shown(&app).angle_between(asked) < 1e-3);
+}
+
+/// The clip moves the character as much as it weighs, and the game the rest.
+#[test]
+fn root_motion_is_mixed_with_what_the_character_wants() {
+    let input = CharacterInput { velocity: FORWARD * 4.0, root_motion: RootMotion { velocity: RIGHT * 2.0, weight: 0.5 }, ..default() };
+    assert_eq!(input.wanted(), Vec2::new(2.0, 2.0));
+    assert_eq!(CharacterInput { velocity: FORWARD * 4.0, ..default() }.wanted(), Vec2::new(4.0, 0.0));
 }

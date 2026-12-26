@@ -8363,6 +8363,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "oxide_axes",
+ "oxide_net",
  "oxide_physics",
  "oxide_protocol",
  "oxide_remote",

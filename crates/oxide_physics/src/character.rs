@@ -61,6 +61,25 @@ pub struct CharacterInput {
     /// If greater than zero and the character is on the ground, it jumps with
     /// this speed along Z. The next step consumes it.
     pub jump_speed: f32,
+    /// What the animation adds, until it says otherwise.
+    pub root_motion: RootMotion,
+}
+
+/// The way that a clip goes by itself, given to the character that plays it.
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Default)]
+pub struct RootMotion {
+    /// On the ground (m/s).
+    pub velocity: Vec3,
+    /// How much it counts instead of [`CharacterInput::velocity`], 0 to 1.
+    pub weight: f32,
+}
+
+impl CharacterInput {
+    /// The velocity on the ground that the next step gives to the character, root motion included.
+    pub fn wanted(&self) -> Vec2 {
+        ground(self.velocity) * (1.0 - self.root_motion.weight.clamp(0.0, 1.0)) + ground(self.root_motion.velocity)
+    }
 }
 
 /// The state computed by the controller after every step.
@@ -187,6 +206,12 @@ pub(crate) struct CharacterSync {
     held: Option<Vec3>,
     /// Where the character was last shown.
     shown: Option<Vec3>,
+    /// The same for the way it faces: the last step, the one before, the real one. A game
+    /// that turns the character between the steps is shown as it is.
+    turned: Option<Quat>,
+    turned_before: Option<Quat>,
+    held_turn: Option<Quat>,
+    shown_turn: Option<Quat>,
     /// Distance from the ground under the feet at the last step (m); 0 in the air.
     gap: f32,
 }
@@ -196,7 +221,7 @@ pub(crate) struct CharacterSync {
 /// shown part of the way from the step before to the last one.
 ///
 /// Only the `GlobalTransform` (what is drawn, and what children hang from)
-/// gets the in-between position: the `Transform` holds it just while the
+/// gets the in-between place: the `Transform` holds it just while the
 /// transforms are propagated and [`put_back_after_showing`] restores it, so the
 /// game and the physics always read where the character really is. (An
 /// interpolation that leaves the in-between position in the `Transform` makes
@@ -222,6 +247,19 @@ pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<
             transform.set_changed();
         }
         sync.shown = Some(wanted);
+
+        let real = transform.rotation;
+        let wanted = match (sync.turned_before, sync.turned) {
+            (Some(before), Some(turned)) if real == turned && before != turned => before.slerp(turned, part),
+            _ => real,
+        };
+        if wanted != real {
+            transform.rotation = wanted;
+            sync.held_turn = Some(real);
+        } else if sync.shown_turn != Some(wanted) {
+            transform.set_changed();
+        }
+        sync.shown_turn = Some(wanted);
     }
 }
 
@@ -229,6 +267,9 @@ pub(crate) fn put_back_after_showing(mut characters: Query<(&mut Transform, &mut
     for (mut transform, mut sync) in &mut characters {
         if let Some(real) = sync.held.take() {
             transform.bypass_change_detection().translation = real;
+        }
+        if let Some(real) = sync.held_turn.take() {
+            transform.bypass_change_detection().rotation = real;
         }
     }
 }
@@ -322,7 +363,8 @@ fn request_movement(
         // starts at, for as long as the character does not walk).
         // It still has to come down the last centimetres after a landing,
         // which counts as "on the ground" a little above it.
-        let walking = ground(input.velocity) != Vec2::ZERO;
+        let wanted = input.wanted();
+        let walking = wanted != Vec2::ZERO;
         let above = sync.is_some_and(|sync| sync.gap > RESTING_GAP);
         engine.snap_to_ground = (state.grounded && (walking || above) && controller.snap_distance > 0.0)
             .then_some(rp::CharacterLength::Absolute(controller.snap_distance));
@@ -335,7 +377,7 @@ fn request_movement(
             vertical -= controller.gravity * dt;
         }
         state.velocity.z = vertical;
-        engine.translation = Some(over_ground(ground(input.velocity), vertical) * dt + standing.carried);
+        engine.translation = Some(over_ground(wanted, vertical) * dt + standing.carried);
     }
 }
 
@@ -474,6 +516,8 @@ fn read_results(
             let teleported = sync.written.is_none_or(|w| w.distance(started) > TELEPORT_DISTANCE);
             sync.previous = if teleported { None } else { sync.written };
             sync.written = Some(transform.translation);
+            sync.turned_before = if teleported { None } else { sync.turned };
+            sync.turned = Some(transform.rotation);
         }
         let walkable = controller.max_slope_degrees.clamp(0.0, 89.0).to_radians().cos();
         // The speed of the character is its own, not that of what carries it.

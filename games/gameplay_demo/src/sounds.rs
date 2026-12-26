@@ -16,7 +16,7 @@ use oxide_runtime::audio::prelude::*;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::animation::AnimNotify;
 
-use crate::game::{Coin, GameSet, Player};
+use crate::game::{Coin, GameSet, Hero};
 use crate::hunter::Hunter;
 
 pub const MUSIC: &str = "audio/music.wav";
@@ -57,7 +57,7 @@ fn footsteps(
     clips: Res<Clips>,
     mut sounds: MessageWriter<PlaySound>,
     mut notifies: MessageReader<AnimNotify>,
-    players: Query<(), With<Player>>,
+    players: Query<(), With<Hero>>,
     mut left: Local<bool>,
 ) {
     for notify in notifies.read() {
@@ -81,12 +81,15 @@ fn coin_sounds(clips: Res<Clips>, mut sounds: MessageWriter<PlaySound>, coins: Q
 fn hurt_sounds(
     clips: Res<Clips>,
     mut sounds: MessageWriter<PlaySound>,
-    mut flow: MessageReader<GameFlow>,
-    players: Query<&Transform, With<Player>>,
+    players: Query<(Entity, &PlayerState, Option<&Controls>)>,
+    places: Query<&GlobalTransform>,
+    mut down: Local<bevy::ecs::entity::EntityHashSet>,
 ) {
-    for message in flow.read() {
-        if matches!(message, GameFlow::PlayerDied) {
-            let at = players.single().map(|t| t.translation).unwrap_or_default();
+    for (entity, player, controls) in &players {
+        if player.respawn_in.is_none() {
+            down.remove(&entity);
+        } else if down.insert(entity) {
+            let at = controls.and_then(Controls::pawn).and_then(|pawn| places.get(pawn).ok()).map_or(Vec3::ZERO, GlobalTransform::translation);
             sounds.write(PlaySound::new(clips.hurt.clone(), "SFX").at(at));
         }
     }

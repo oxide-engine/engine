@@ -10,6 +10,8 @@ bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
+# Who decides, and what the other players see (docs/multiplayer.md).
+oxide_net.workspace = true
 # The navmesh is generated from the physics colliders.
 oxide_physics.workspace = true
 # The path of a Camera Rail and the curves of the transitions.
