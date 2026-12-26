@@ -299,7 +299,7 @@ impl WorldSchema {
 
         s.register_component(ComponentSchema {
             name: "Player".into(),
-            doc: Some("Marker of the character controlled by the player.".into()),
+            doc: Some("The character that a player moves. In a match there are several: `find_nearest(Player)`, `for p in entities with Player`.".into()),
             fields: vec![],
             methods: vec![],
             rust_source: None,
@@ -480,6 +480,17 @@ impl WorldSchema {
                 ret: Type::Optional(Box::new(Type::Entity(vec![]))),
                 is_task: false,
                 doc: Some("Finds the only entity with that component in the scene.".into()),
+                rust_source: None,
+            },
+            FnSchema {
+                name: "find_nearest".into(),
+                params: vec![FnParamSchema {
+                    name: "component".into(),
+                    ty: Type::Unknown,
+                }],
+                ret: Type::Optional(Box::new(Type::Entity(vec![]))),
+                is_task: false,
+                doc: Some("Finds the entity with that component that is nearest to this one: `find_nearest(Player)`, when several people play.".into()),
                 rust_source: None,
             },
             FnSchema {

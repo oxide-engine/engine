@@ -188,6 +188,8 @@ pub struct TarsiaNativeHooks {
     /// Arrival state `(arrived, goal)` read from an external `NavPath` for each entity.
     pub external_nav_status: HashMap<Entity, (bool, [f32; 3])>,
     pub pending_nav: Vec<TarsiaNavIntent>,
+    /// The characters that players move: `Player` in the scripts, whatever they are called.
+    pub players: HashSet<Entity>,
 }
 
 /// Data stored in the dynamic ECS columns (`ComponentDescriptor::new_with_layout`).
@@ -605,6 +607,31 @@ impl TarsiaRuntime {
         }
     }
 
+    /// The fields of the script of `entity` that others may read, in the order they are
+    /// written. `None` if it has no script that runs.
+    pub fn public_fields(&self, entity: Entity) -> Option<(&str, Vec<(&str, &Value)>)> {
+        let instance = self.instances.get(&entity)?;
+        let unit = self.units.get(self.instance_units.get(&entity)?)?;
+        let fields = unit.fields.iter().filter(|field| !field.is_private);
+        Some((&unit.name, fields.filter_map(|field| Some((field.name.as_str(), instance.fields.get(&field.name)?))).collect()))
+    }
+
+    /// Where the script itself does not run (on the machine of a player who joined): what
+    /// its fields are where it does.
+    pub fn follow_fields(&mut self, entity: Entity, component: &str, values: impl IntoIterator<Item = (String, Value)>) {
+        let Some(unit) = self.units.get(component) else { return };
+        if self.instance_units.get(&entity).is_none_or(|name| name != component) {
+            self.instances.insert(entity, TaskInstance::from_unit(unit));
+            self.instance_units.insert(entity, component.to_owned());
+        }
+        let Some(instance) = self.instances.get_mut(&entity) else { return };
+        for (name, value) in values {
+            if let Some(field) = instance.fields.get_mut(&name) {
+                *field = value;
+            }
+        }
+    }
+
     /// Every script starts again from its first state, with the values of its
     /// fields as they are written: a new Play knows nothing of the last one.
     /// (New code loaded while playing keeps the values instead.)
@@ -996,10 +1023,20 @@ struct EntitySnapshot {
     rot: [f32; 4],
     scale: [f32; 3],
     name: Option<String>,
+    /// A player moves it.
+    is_player: bool,
     /// The component of its script, by name also when the entity leaves it to be the first one.
     script_component: Option<String>,
     /// The fields of its script that other scripts read.
     script_fields: Vec<(String, Value)>,
+}
+
+impl EntitySnapshot {
+    /// What `find_single`, `count` and `with` ask for: a component of a script, the name of
+    /// an entity, or `Player`.
+    fn is_a(&self, wanted: &str) -> bool {
+        self.script_component.as_deref() == Some(wanted) || self.name.as_deref() == Some(wanted) || (self.is_player && wanted == "Player")
+    }
 }
 
 #[derive(Clone)]
@@ -1284,28 +1321,24 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
                     Some(Value::String(s)) => s.as_str(),
                     _ => return Value::None,
                 };
-                for snap in self.scene.snapshot.values() {
-                    if snap.script_component.as_deref() == Some(target)
-                        || snap.name.as_deref() == Some(target)
-                    {
-                        return Value::Entity(snap.entity.to_bits());
-                    }
-                }
-                Value::None
+                // Of several, always the same one.
+                let found = self.scene.snapshot.values().filter(|snap| snap.is_a(target)).map(|snap| snap.entity.to_bits()).min();
+                found.map_or(Value::None, Value::Entity)
+            }
+            "find_nearest" => {
+                let Some(Value::String(target)) = args.first() else { return Value::None };
+                let here = Vec3::from_array(self.self_pos);
+                let far = |snap: &EntitySnapshot| Vec3::from_array(snap.pos).distance_squared(here);
+                let others = self.scene.snapshot.values().filter(|snap| snap.entity != self.entity && snap.is_a(target));
+                let nearest = others.min_by(|a, b| far(a).total_cmp(&far(b)).then(a.entity.to_bits().cmp(&b.entity.to_bits())));
+                nearest.map_or(Value::None, |snap| Value::Entity(snap.entity.to_bits()))
             }
             "count" => {
                 let target = match args.first() {
                     Some(Value::String(s)) => s.as_str(),
                     _ => return Value::Int(0),
                 };
-                let c = self.scene.snapshot
-                    .values()
-                    .filter(|s| {
-                        s.script_component.as_deref() == Some(target)
-                            || s.name.as_deref() == Some(target)
-                    })
-                    .count() as i64;
-                Value::Int(c)
+                Value::Int(self.scene.snapshot.values().filter(|snap| snap.is_a(target)).count() as i64)
             }
             _ => name
                 .split_once('.')
@@ -1369,11 +1402,7 @@ impl<'a> HostBridge for BevyHostBridge<'a> {
     ) -> Vec<u64> {
         let mut out = Vec::new();
         for snap in self.scene.snapshot.values() {
-            let matches_term = |term: &str| {
-                term == "Transform"
-                    || snap.script_component.as_deref() == Some(term)
-                    || snap.name.as_deref() == Some(term)
-            };
+            let matches_term = |term: &str| term == "Transform" || snap.is_a(term);
             if !with.iter().all(|t| matches_term(t)) {
                 continue;
             }
@@ -1473,6 +1502,7 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
     let natives = hooks.natives.clone();
     let external_nav = hooks.external_nav_entities.clone();
     let external_nav_status = hooks.external_nav_status.clone();
+    let players = hooks.players.clone();
 
     runtime.instances.retain(|e, _| all_entities.contains(*e));
     runtime.instance_units.retain(|e, _| all_entities.contains(*e));
@@ -1524,7 +1554,7 @@ fn step_tarsia_scripts<P: ScriptPhysics>(
             boxes.push((entity.to_bits(), pos, collider.half_extents.to_array()));
         }
         let name = name.map(|name| name.as_str().to_owned());
-        snapshot.insert(entity.to_bits(), EntitySnapshot { entity, pos, rot, scale, name, script_component: None, script_fields: Vec::new() });
+        snapshot.insert(entity.to_bits(), EntitySnapshot { entity, pos, rot, scale, name, is_player: players.contains(&entity), script_component: None, script_fields: Vec::new() });
     }
     for (entity, unit) in &running {
         let Some(snap) = snapshot.get_mut(&entity.to_bits()) else { continue };

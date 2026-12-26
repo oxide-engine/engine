@@ -1253,9 +1253,9 @@ impl UnitCompiler<'_> {
                 dst
             }
             Expr::Call { callee, args, .. } => {
-                // `find_single(Player)` -> passes the component name as a string
+                // `find_nearest(Player)` -> passes the component name as a string
                 if let Expr::Ident(id) = callee.as_ref() {
-                    if id.name == "find_single" || id.name == "count" {
+                    if matches!(id.name.as_str(), "find_single" | "find_nearest" | "count") {
                         let comp_name = args
                             .first()
                             .and_then(|a| match &a.value {
