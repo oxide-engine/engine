@@ -24,7 +24,7 @@ use crate::character::game_running;
 use crate::player::{ControlledBy, Controls, LocalPlayer, PlayerState};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use oxide_net::{Role, has_authority};
+use oxide_net::{Role, ShareAppExt, has_authority};
 use oxide_remote::editor::EditorState;
 use serde::{Deserialize, Serialize};
 
@@ -297,6 +297,7 @@ fn simulating(editor: &Option<Res<EditorState>>) -> bool {
 }
 
 pub(crate) fn plugin(app: &mut App) {
+    crate::net_core(app);
     if !app.is_plugin_added::<bevy::state::app::StatesPlugin>() {
         app.add_plugins(bevy::state::app::StatesPlugin);
     }
@@ -306,8 +307,9 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<MatchState>()
         .init_resource::<PausedByFlow>()
         .init_resource::<PlayerDue>()
-        .init_resource::<Role>()
         .add_message::<GameFlow>()
+        .share_resource::<GameMode>()
+        .share_resource::<MatchState>()
         .configure_sets(Update, GameFlowSystems.before(GameplaySystems))
         .configure_sets(Update, GameplaySystems.run_if(rules_run))
         .configure_sets(FixedUpdate, GameplaySystems.run_if(rules_run).run_if(has_authority))
@@ -318,7 +320,7 @@ pub(crate) fn plugin(app: &mut App) {
                 sync_restored_state.run_if(game_running),
                 handle_flow,
                 (tick_match, respawn_players, make_late_players).chain().run_if(has_authority),
-                mirror_state,
+                mirror_state.run_if(has_authority),
             )
                 .chain()
                 .in_set(GameFlowSystems),
@@ -693,11 +695,13 @@ fn make_late_players(
     }
 }
 
-fn mirror_state(state: Res<State<GameState>>, next: Res<NextState<GameState>>, mut matches: ResMut<MatchState>) {
+fn mirror_state(state: Res<State<GameState>>, next: Res<NextState<GameState>>, time: Res<Time<Virtual>>, role: Res<Role>, mut matches: ResMut<MatchState>) {
     let current = match next.as_ref() {
         NextState::Pending(pending) | NextState::PendingIfDifferent(pending) => *pending,
         NextState::Unchanged => *state.get(),
     };
+    // Whoever hosts has the menu open, and the others play on: for them there is no pause.
+    let current = if current == GameState::Paused && role.is_online() && !time.is_paused() { GameState::Playing } else { current };
     if matches.state != current {
         matches.state = current;
     }

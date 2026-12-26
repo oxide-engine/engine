@@ -8439,6 +8439,7 @@ dependencies = [
  "bevy_rapier3d",
  "bevy_transform_interpolation",
  "oxide_axes",
+ "oxide_net",
  "oxide_protocol",
  "oxide_remote",
  "rayon",

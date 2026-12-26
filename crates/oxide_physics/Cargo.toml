@@ -14,6 +14,8 @@ bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
+# Which bodies are only copies of those of a server (docs/multiplayer.md).
+oxide_net.workspace = true
 serde_json.workspace = true
 # The engine: chosen with the numbers of docs/physics.md. `parallel` uses rayon
 # (global pool) for the solver; `simd8` the wide SIMD vectors.

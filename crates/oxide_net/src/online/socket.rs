@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Makes the network of this program slower and worse than it is, to see how a game plays
 /// far from the server. It counts for what this program sends and for what it receives:
@@ -28,22 +28,23 @@ impl SlowNetwork {
     }
 }
 
-/// The settings as the socket reads them.
+/// The settings as the socket reads them, and what time it is for the program: tests make
+/// time pass by hand.
 #[derive(Clone, Default, Debug)]
-pub(crate) struct SharedSlowness(Arc<Mutex<SlowNetwork>>);
+pub(crate) struct SharedSlowness(Arc<Mutex<(SlowNetwork, Duration)>>);
 
 impl SharedSlowness {
-    pub(crate) fn set(&self, slow: SlowNetwork) {
-        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = slow;
+    pub(crate) fn set(&self, slow: SlowNetwork, now: Duration) {
+        *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (slow, now);
     }
 
-    fn get(&self) -> SlowNetwork {
+    fn get(&self) -> (SlowNetwork, Duration) {
         *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 struct Packet {
-    due: Instant,
+    due: Duration,
     address: SocketAddr,
     bytes: Vec<u8>,
 }
@@ -67,7 +68,10 @@ impl Socket {
     pub(crate) fn new(socket: std::net::UdpSocket, slow: SharedSlowness) -> Result<Self, String> {
         ignore_closed_ports(&socket);
         let inner = NativeSocket::new(socket).map_err(|err| err.to_string())?;
-        Ok(Self { inner, slow, random: 0x2545_f491_4f6c_dd1d, outgoing: VecDeque::new(), incoming: VecDeque::new() })
+        // Each socket loses other packets: one that tries again is not lost again.
+        static SOCKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let random = SOCKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        Ok(Self { inner, slow, random, outgoing: VecDeque::new(), incoming: VecDeque::new() })
     }
 
     /// 0 to 1.
@@ -79,26 +83,25 @@ impl Socket {
     }
 
     /// When a packet arrives, if it does.
-    fn delayed(&mut self, slow: SlowNetwork) -> Option<Instant> {
+    fn delayed(&mut self, slow: SlowNetwork, now: Duration) -> Option<Duration> {
         if self.random() * 100.0 < slow.lost_percent {
             return None;
         }
         let late = slow.delay_ms.max(0.0) * 0.5 + self.random() * slow.jitter_ms.max(0.0);
-        Some(Instant::now() + Duration::from_secs_f32(late / 1000.0))
+        Some(now + Duration::from_secs_f32(late / 1000.0))
     }
 
     fn receive(&mut self, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        let slow = self.slow.get();
+        let (slow, now) = self.slow.get();
         if slow.is_off() && self.incoming.is_empty() {
             return ServerSocket::try_recv(&mut self.inner, buffer);
         }
         while let Ok((length, address)) = ServerSocket::try_recv(&mut self.inner, buffer) {
-            if let Some(due) = self.delayed(slow) {
+            if let Some(due) = self.delayed(slow, now) {
                 self.incoming.push_back(Packet { due, address, bytes: buffer[..length].to_vec() });
             }
         }
         // With jitter the later one can come first, as on a real network.
-        let now = Instant::now();
         let Some(ready) = self.incoming.iter().position(|packet| packet.due <= now) else {
             return Err(io::ErrorKind::WouldBlock.into());
         };
@@ -108,11 +111,11 @@ impl Socket {
     }
 
     fn dispatch(&mut self, address: SocketAddr, packet: &[u8]) -> Result<(), NetcodeTransportError> {
-        let slow = self.slow.get();
+        let (slow, now) = self.slow.get();
         if slow.is_off() && self.outgoing.is_empty() {
             return ServerSocket::send(&mut self.inner, address, packet);
         }
-        if let Some(due) = self.delayed(slow) {
+        if let Some(due) = self.delayed(slow, now) {
             self.outgoing.push_back(Packet { due, address, bytes: packet.to_vec() });
         }
         self.flush();
@@ -120,7 +123,7 @@ impl Socket {
     }
 
     fn flush(&mut self) {
-        let now = Instant::now();
+        let (_, now) = self.slow.get();
         let mut index = 0;
         while index < self.outgoing.len() {
             if self.outgoing[index].due <= now {

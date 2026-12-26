@@ -12,7 +12,7 @@ use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
 use oxide_net::online::replicon::prelude::*;
 use oxide_net::online::*;
-use oxide_net::{NetCorePlugin, Role, ShareAppExt};
+use oxide_net::{NetCorePlugin, Role, ShareAppExt, Step};
 use oxide_physics::{Collider, OxidePhysicsPlugin, RigidBody, Velocity};
 use std::time::{Duration, Instant};
 
@@ -57,9 +57,9 @@ fn server() {
         requests.write(SessionRequest::Host(HostOptions { port: 0, max_players: count, dedicated: true, this_machine_only: true }));
     });
     // Nothing ever rests: the worst case.
-    app.add_systems(FixedUpdate, |clock: Res<NetClock>, mut bodies: Query<(&Body, &mut Velocity, &Transform)>| {
+    app.add_systems(FixedUpdate, |step: Res<Step>, mut bodies: Query<(&Body, &mut Velocity, &Transform)>| {
         for (body, mut velocity, at) in &mut bodies {
-            if (clock.step + body.number * 7).is_multiple_of(96) {
+            if (step.0 + body.number * 7).is_multiple_of(96) {
                 velocity.linear = Vec3::new(-at.translation.x, -at.translation.y, 0.0).normalize_or_zero() * 3.0 + Vec3::Z * 4.0;
                 velocity.angular = Vec3::new(1.0, 2.0, 0.5);
             }
@@ -154,9 +154,10 @@ fn clients() {
         let world = app.world_mut();
         let entities = world.query::<(&Body, &Transform, &Places)>().iter(world).count();
         let clock = *world.resource::<NetClock>();
+        let step = *world.resource::<Step>();
         let session = world.resource::<Session>().clone();
         let received = world.resource::<ClientStats>().received_bps / 1000.0;
-        println!("client {index}: {:?} {:?}, sees {entities} bodies, receives {received:.1} kB/s, clock ahead {} steps, jitter {:.2} steps, {}", session.state, *world.resource::<Role>(), clock.step.wrapping_sub(clock.heard), clock.jitter, session.error);
+        println!("client {index}: {:?} {:?}, sees {entities} bodies, receives {received:.1} kB/s, clock ahead {} steps, jitter {:.2} steps, {}", session.state, *world.resource::<Role>(), step.since(clock.heard), clock.jitter, session.error);
     }
     behind.sort_by(f64::total_cmp);
     println!("clients: {:.2} ms a frame each; drawn {:.1} steps in the past (median)", spent.as_secs_f64() * 1000.0 / frames as f64 / count as f64, behind.get(behind.len() / 2).copied().unwrap_or_default());

@@ -18,6 +18,7 @@ use bevy_rapier3d::parry::query::{ContactManifold, DefaultQueryDispatcher, Persi
 use bevy_rapier3d::prelude as rp;
 use bevy_rapier3d::rapier::dynamics::RigidBodyType;
 use oxide_axes::{UP, ground, over_ground};
+use oxide_net::Copied;
 
 /// Controller parameters. Requires a kinematic body and a collider
 /// (a capsule, if there is not one already).
@@ -226,7 +227,7 @@ pub(crate) struct CharacterSync {
 /// game and the physics always read where the character really is. (An
 /// interpolation that leaves the in-between position in the `Transform` makes
 /// Rapier's controller lose part of every step.)
-pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<(&mut Transform, &mut CharacterSync)>) {
+pub(crate) fn show_between_steps(fixed: Res<Time<Fixed>>, mut characters: Query<(&mut Transform, &mut CharacterSync), Without<Copied>>) {
     let part = fixed.overstep_fraction().clamp(0.0, 1.0);
     for (mut transform, mut sync) in &mut characters {
         let real = transform.translation;
@@ -285,7 +286,7 @@ fn apply_teleports(
     mut context: rp::WriteRapierContext,
     mut characters: Query<
         (&Transform, &mut GlobalTransform, &CharacterSync, &rp::RapierRigidBodyHandle, Option<&rp::RapierColliderHandle>),
-        (With<CharacterController>, Without<ChildOf>),
+        (With<CharacterController>, Without<ChildOf>, Without<Copied>),
     >,
 ) {
     let Ok(mut context) = context.single_mut() else {
@@ -319,15 +320,18 @@ fn request_movement(
     time: Res<Time>,
     // The platforms moved in this very step: their `GlobalTransform` is not there yet.
     places: TransformHelper,
-    mut characters: Query<(
-        Entity,
-        &CharacterController,
-        &mut CharacterInput,
-        &mut CharacterState,
-        &mut StandingOn,
-        &mut rp::KinematicCharacterController,
-        Option<&CharacterSync>,
-    )>,
+    mut characters: Query<
+        (
+            Entity,
+            &CharacterController,
+            &mut CharacterInput,
+            &mut CharacterState,
+            &mut StandingOn,
+            &mut rp::KinematicCharacterController,
+            Option<&CharacterSync>,
+        ),
+        Without<Copied>,
+    >,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {
@@ -488,17 +492,20 @@ fn read_results(
     time: Res<Time>,
     context: rp::ReadRapierContext,
     places: TransformHelper,
-    mut characters: Query<(
-        Entity,
-        &CharacterController,
-        &mut CharacterState,
-        &mut StandingOn,
-        &rp::KinematicCharacterController,
-        &rp::KinematicCharacterControllerOutput,
-        &Transform,
-        Option<&rp::RapierColliderHandle>,
-        Option<&mut CharacterSync>,
-    )>,
+    mut characters: Query<
+        (
+            Entity,
+            &CharacterController,
+            &mut CharacterState,
+            &mut StandingOn,
+            &rp::KinematicCharacterController,
+            &rp::KinematicCharacterControllerOutput,
+            &Transform,
+            Option<&rp::RapierColliderHandle>,
+            Option<&mut CharacterSync>,
+        ),
+        Without<Copied>,
+    >,
 ) {
     let dt = time.delta_secs();
     if dt <= 0.0 {

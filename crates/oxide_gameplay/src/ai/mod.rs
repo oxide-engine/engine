@@ -198,7 +198,7 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<StateMachines>()
         .add_message::<StateChanged>()
         .configure_sets(Update, AiSystems.before(GameplaySystems))
-        .add_systems(Update, (fsm::tick_machines, bt::tick_trees).chain().in_set(AiSystems));
+        .add_systems(Update, (fsm::tick_machines, bt::tick_trees).chain().in_set(AiSystems).run_if(oxide_net::has_authority));
 }
 
 /// Convenience for registering definitions while building the app.

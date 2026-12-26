@@ -11,7 +11,7 @@ use bevy_replicon::prelude::*;
 use bevy_replicon::shared::replicon_tick::RepliconTick;
 use bevy_replicon_renet2::RenetChannelsExt;
 use bevy_replicon_renet2::netcode::{
-    ClientAuthentication, NetcodeClientTransport, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
+    ClientAuthentication, NetcodeClientTransport, NetcodeDisconnectReason, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
 };
 use bevy_replicon_renet2::renet2::{ConnectionConfig, RenetClient, RenetServer};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::clock::NetClock;
 use super::socket::{SharedSlowness, SlowNetwork, Socket};
-use crate::{ObjectId, Role};
+use crate::{ObjectId, Role, Step};
 
 /// The port of a match when nobody chose another.
 pub const DEFAULT_PORT: u16 = 7777;
@@ -236,29 +236,12 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(say_ready)
         .add_observer(forget_the_old_level)
         .add_systems(OnEnter(ClientState::Connected), say_hello)
-        .add_systems(PreUpdate, watch_the_connection.after(ClientSystems::Receive))
+        .add_systems(PreUpdate, (watch_the_connection, knock_again).chain().after(ClientSystems::Receive))
         .add_systems(First, (slow_down, answer_requests, close).chain())
-        .add_systems(PostUpdate, change_level.before(ServerSystems::Send))
-        .add_systems(Last, say_goodbye_at_the_end);
+        .add_systems(PostUpdate, change_level.before(ServerSystems::Send));
 }
 
-/// The program closes: the others know at once, not when they give up waiting.
-fn say_goodbye_at_the_end(
-    exit: MessageReader<AppExit>,
-    server: Option<ResMut<RenetServer>>,
-    hosting: Option<ResMut<NetcodeServerTransport>>,
-    joined: Option<ResMut<NetcodeClientTransport>>,
-) {
-    if exit.is_empty() {
-        return;
-    }
-    if let (Some(mut server), Some(mut transport)) = (server, hosting) {
-        transport.disconnect_all(&mut server);
-    }
-    if let Some(mut transport) = joined {
-        transport.disconnect();
-    }
-}
+
 
 fn random() -> u64 {
     // A new hasher is seeded by the system: enough to tell people apart, not a secret.
@@ -270,10 +253,8 @@ fn now() -> Duration {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
-fn slow_down(slow: Res<SlowNetwork>, shared: Res<Slowness>) {
-    if slow.is_changed() {
-        shared.0.set(*slow);
-    }
+fn slow_down(slow: Res<SlowNetwork>, shared: Res<Slowness>, time: Res<Time<Real>>) {
+    shared.0.set(*slow, time.elapsed());
 }
 
 fn answer_requests(world: &mut World) {
@@ -302,6 +283,7 @@ fn answer_requests(world: &mut World) {
 }
 
 fn begin(world: &mut World, request: SessionRequest) {
+    super::share::name_resources(world);
     match request {
         SessionRequest::Host(options) => {
             let hosted = host(world, &options);
@@ -326,6 +308,8 @@ fn begin(world: &mut World, request: SessionRequest) {
                     info!("match: joining {address}");
                     *session = Session { state: SessionState::Connecting, address: options.address, ..default() };
                     world.resource_mut::<Told>().0.clear();
+                    let since = world.resource::<Time<Real>>().elapsed();
+                    world.insert_resource(Knocking { at: address, since, times: 1 });
                     // From now on what happens is decided over there.
                     world.insert_resource(Role::Client);
                     world.resource_mut::<NetClock>().start_over();
@@ -382,8 +366,51 @@ fn resolve(address: &str) -> Result<SocketAddr, String> {
     found.into_iter().find(SocketAddr::is_ipv4).ok_or_else(|| format!("\"{address}\" has no IPv4 address"))
 }
 
+/// Nobody has let us in yet.
+///
+/// The handshake of netcode has a hole: when the server's last word of it is lost on the way
+/// (one packet), what the server sends next keeps it from being said again, and the two wait
+/// for each other until they give up. Knocking again closes it, and finds a server that
+/// starts a moment later than its clients too.
+#[derive(Resource)]
+struct Knocking {
+    at: SocketAddr,
+    since: Duration,
+    times: u32,
+}
+
+const BETWEEN_KNOCKS: Duration = Duration::from_millis(1500);
+const MOST_KNOCKS: u32 = 8;
+
+fn knock_again(world: &mut World) {
+    let Some(knocking) = world.get_resource::<Knocking>() else { return };
+    let inside = *world.resource::<State<ClientState>>().get() == ClientState::Connected;
+    if inside || world.resource::<Session>().state != SessionState::Connecting {
+        world.remove_resource::<Knocking>();
+        return;
+    }
+    let now = world.resource::<Time<Real>>().elapsed();
+    if now.saturating_sub(knocking.since) < BETWEEN_KNOCKS || knocking.times >= MOST_KNOCKS {
+        return;
+    }
+    let (at, times) = (knocking.at, knocking.times + 1);
+    // The place that the server may have kept for us is free again.
+    if let Some(mut transport) = world.get_resource_mut::<NetcodeClientTransport>() {
+        transport.disconnect();
+    }
+    match connect(world, at) {
+        Ok(()) => world.insert_resource(Knocking { at, since: now, times }),
+        Err(err) => end(world, err),
+    }
+}
+
 fn join(world: &mut World, options: &JoinOptions) -> Result<SocketAddr, String> {
     let server_addr = resolve(&options.address)?;
+    connect(world, server_addr)?;
+    Ok(server_addr)
+}
+
+fn connect(world: &mut World, server_addr: SocketAddr) -> Result<(), String> {
     let from = if server_addr.ip().is_loopback() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
     let socket = UdpSocket::bind((from, 0)).map_err(|err| err.to_string())?;
     let socket = Socket::new(socket, world.resource::<Slowness>().0.clone())?;
@@ -393,7 +420,7 @@ fn join(world: &mut World, options: &JoinOptions) -> Result<SocketAddr, String> 
     let client = RenetClient::new(channels(world), false);
     world.insert_resource(client);
     world.insert_resource(transport);
-    Ok(server_addr)
+    Ok(())
 }
 
 /// The match is over for this program. What is left of the connection closes in the next frames.
@@ -502,7 +529,7 @@ fn let_in(
 /// until they have.
 fn change_level(
     level: Res<MatchLevel>,
-    clock: Res<NetClock>,
+    now: Res<Step>,
     role: Res<Role>,
     mut step: ResMut<LevelStep>,
     mut seen: Local<Option<u32>>,
@@ -513,7 +540,7 @@ fn change_level(
         return;
     }
     // Everything that leaves from now on has a newer number.
-    step.0 = clock.step.wrapping_add(1);
+    step.0 = now.0.wrapping_add(1);
     for (entity, mut peer) in &mut peers {
         peer.ready = false;
         peer.newest_input = None;
@@ -586,8 +613,11 @@ fn watch_the_connection(world: &mut World) {
         return;
     }
     let told = std::mem::take(&mut world.resource_mut::<Told>().0);
+    let denied = world.get_resource::<NetcodeClientTransport>().and_then(|transport| transport.disconnect_reason());
     let reason = if !told.is_empty() {
         told
+    } else if denied == Some(NetcodeDisconnectReason::ConnectionDenied) {
+        "the match is full".to_owned()
     } else if world.resource::<Session>().state == SessionState::Connecting {
         "nobody answered".to_owned()
     } else {

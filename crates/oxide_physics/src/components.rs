@@ -10,6 +10,7 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TranslationInterpolation};
 use oxide_axes::{over_ground, y_up};
+use oxide_net::Copied;
 use std::f32::consts::TAU;
 
 /// How a body moves.
@@ -240,12 +241,22 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(FixedUpdate, (pull_velocity, trigger_messages).in_set(crate::PhysicsSystems).after(rp::PhysicsSet::Writeback));
 }
 
-fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<CharacterController>), Changed<RigidBody>>) {
-    for (entity, body, character) in &bodies {
+type BodyChanged = Or<(Changed<RigidBody>, Added<Copied>)>;
+
+/// A body that is only a copy of the server's is not simulated here, or it would leave the
+/// way that arrives: it is put along it, and pushes and stops who meets it.
+#[allow(clippy::type_complexity)]
+fn sync_bodies(
+    mut commands: Commands,
+    changed: Query<Entity, (With<RigidBody>, BodyChanged)>,
+    mut no_longer_copied: RemovedComponents<Copied>,
+    bodies: Query<(Entity, &RigidBody, Has<CharacterController>, Has<Copied>)>,
+) {
+    for (entity, body, character, copied) in bodies.iter_many(changed.iter().chain(no_longer_copied.read())).flatten() {
         let engine = match body {
-            RigidBody::Dynamic => rp::RigidBody::Dynamic,
             RigidBody::Static => rp::RigidBody::Fixed,
-            RigidBody::Kinematic => rp::RigidBody::KinematicPositionBased,
+            RigidBody::Dynamic if !copied => rp::RigidBody::Dynamic,
+            _ => rp::RigidBody::KinematicPositionBased,
         };
         let mut entity = commands.entity(entity);
         entity.insert(engine);
@@ -257,11 +268,9 @@ fn sync_bodies(mut commands: Commands, bodies: Query<(Entity, &RigidBody, Has<Ch
         // movement at every step (6 m/s become ~3.7). Until the exact
         // point of the interaction between bevy_rapier and interpolation is found
         // the right speed is preferred over smoothness.
-        match (body, character) {
-            (RigidBody::Static, _) | (_, true) => {}
-            (_, false) => {
-                entity.insert(TransformInterpolation);
-            }
+        // A copy is already put at every frame where it was at that moment.
+        if *body != RigidBody::Static && !character && !copied {
+            entity.insert(TransformInterpolation);
         }
     }
 }

@@ -18,6 +18,8 @@
 //!   [`camera_tour`]: a rail the player goes into and out of with a key
 //!   (`docs/camera-rail.md`);
 //! - [`mechanisms`]: doors, moving platforms, jump pads and things to pick up;
+//! - `online`, with the feature of the same name: the players of other machines
+//!   (`docs/multiplayer.md`);
 //! - BRP methods for the editor ([`register_methods`]).
 //!
 //! `oxide_runtime` adds it by itself with the `gameplay` feature (on by
@@ -34,6 +36,8 @@ pub mod flow;
 pub mod input;
 pub mod mechanisms;
 pub mod nav;
+#[cfg(feature = "online")]
+pub mod online;
 pub mod player;
 mod mover_ghost;
 mod rail_gizmos;
@@ -53,8 +57,30 @@ impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((input::plugin, player::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
         app.add_plugins((mechanisms::plugin, mover_ghost::plugin));
+        #[cfg(feature = "online")]
+        app.add_plugins(online::plugin);
     }
 }
+
+/// Who decides and what is shared, for every part that asks: any of them can be used alone.
+pub(crate) fn net_core(app: &mut App) {
+    if !app.is_plugin_added::<oxide_net::NetCorePlugin>() {
+        app.add_plugins(oxide_net::NetCorePlugin);
+    }
+}
+
+/// The components of this crate that are the state of a match: a level does not keep them.
+pub const RUNTIME_TYPES: &[&str] = &[
+    "oxide_gameplay::player::PlayerState",
+    "oxide_gameplay::player::LocalPlayer",
+    "oxide_gameplay::player::PlayerInput",
+    "oxide_gameplay::player::ControlledBy",
+    "oxide_gameplay::player::Controls",
+    "oxide_gameplay::mechanisms::DoorState",
+    "oxide_gameplay::mechanisms::MoverState",
+    "oxide_gameplay::mechanisms::Taken",
+    "oxide_gameplay::online::CharacterNews",
+];
 
 /// The types of this crate that are game state: they end up in saves
 /// and the hot-restart preserves them (normally the engine's types stay out).

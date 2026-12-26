@@ -1222,3 +1222,37 @@ fn root_motion_is_mixed_with_what_the_character_wants() {
     assert_eq!(input.wanted(), Vec2::new(2.0, 2.0));
     assert_eq!(CharacterInput { velocity: FORWARD * 4.0, ..default() }.wanted(), Vec2::new(4.0, 0.0));
 }
+
+/// On a client a body goes where the server says: no gravity, no push moves it, and it
+/// still stops who walks into it. When it is no longer a copy it falls again.
+#[test]
+fn a_copied_body_is_only_shown() {
+    let mut app = app();
+    floor(&mut app);
+    let place = Transform::from_xyz(3.0, 0.0, 4.0);
+    let crate_ = app.world_mut().spawn((RigidBody::Dynamic, Collider::Cuboid { size: Vec3::splat(2.0) }, oxide_net::Copied, place)).id();
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.0))).id();
+    steps(&mut app, 30);
+    assert_eq!(app.world().get::<Transform>(crate_).unwrap().translation, place.translation);
+    app.world_mut().get_mut::<Transform>(crate_).unwrap().translation.z = 1.0;
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 5.0;
+    steps(&mut app, 60);
+    let at = app.world().get::<Transform>(character).unwrap().translation;
+    assert!((1.4..1.7).contains(&at.x), "stopped by it: {at}");
+    assert_eq!(app.world().get::<Transform>(crate_).unwrap().translation, Vec3::new(3.0, 0.0, 1.0));
+    app.world_mut().get_mut::<Transform>(crate_).unwrap().translation.z = 4.0;
+    app.world_mut().entity_mut(crate_).remove::<oxide_net::Copied>();
+    steps(&mut app, 60);
+    assert!(app.world().get::<Transform>(crate_).unwrap().translation.z < 1.1);
+}
+
+/// A copied character goes where it is put, whatever its input says.
+#[test]
+fn a_copied_character_does_not_walk() {
+    let mut app = app();
+    floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), oxide_net::Copied, Transform::from_xyz(0.0, 0.0, 3.0))).id();
+    app.world_mut().get_mut::<CharacterInput>(character).unwrap().velocity = FORWARD * 5.0;
+    steps(&mut app, 30);
+    assert_eq!(app.world().get::<Transform>(character).unwrap().translation, Vec3::new(0.0, 0.0, 3.0));
+}

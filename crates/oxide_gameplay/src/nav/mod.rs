@@ -287,7 +287,7 @@ pub(crate) fn plugin(app: &mut App) {
         .insert_resource(CurrentNavMesh(Arc::new(NavMesh::empty(NavMeshSettings::default()))))
         .add_message::<RebuildNavMesh>()
         .configure_sets(Update, NavSystems.after(GameplaySystems))
-        .add_systems(Update, (finish_build, plan_paths, follow_paths).chain().in_set(NavSystems))
+        .add_systems(Update, (finish_build, (plan_paths, follow_paths).chain().run_if(oxide_net::has_authority)).chain().in_set(NavSystems))
         // After transform propagation: the real `GlobalTransform`s are needed.
         .add_systems(PostUpdate, (mark_dirty, start_build).chain().after(TransformSystems::Propagate));
     if app.is_plugin_added::<bevy::gizmos::GizmoPlugin>() {

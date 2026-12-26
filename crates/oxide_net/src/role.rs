@@ -53,3 +53,32 @@ pub fn has_authority(role: Option<Res<Role>>) -> bool {
 /// The character of who plays here does not have it: it answers at once.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Copied;
+
+/// On a machine that joined somebody else's match: this entity is moved here at once, with
+/// the same code as on the server, and put right when the server disagrees. The character of
+/// who plays here has it.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Predicted;
+
+/// Which step the match is at, the same number on every machine: what is a function of time
+/// (waves, wind, platforms) is the same for everybody without sending it. The server counts
+/// its steps; a client is ahead by as much as its input takes to get there. Alone it counts
+/// from the start of the program.
+#[derive(Resource, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Resource, Default)]
+pub struct Step(pub u32);
+
+impl Step {
+    /// How many steps after `other` this one is; negative if it comes before.
+    pub fn since(self, other: u32) -> i32 {
+        self.0.wrapping_sub(other) as i32
+    }
+}
+
+/// In `FixedFirst`: the new step has its number.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StepSystems;
+
+pub(crate) fn count(mut step: ResMut<Step>) {
+    step.0 = step.0.wrapping_add(1);
+}

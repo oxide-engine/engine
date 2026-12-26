@@ -18,14 +18,14 @@ pub mod online;
 pub mod place;
 
 pub use id::ObjectId;
-pub use role::{Copied, Role, has_authority};
-pub use share::{ShareAppExt, SharedTypes};
+pub use role::{Copied, Predicted, Role, Step, StepSystems, has_authority};
+pub use share::{Made, OnlyHere, ShareAppExt, Shared, SharedTypes, StillPlace};
 
 use bevy::prelude::*;
 
 /// Everything a game needs.
 pub mod prelude {
-    pub use crate::{Copied, ObjectId, Role, ShareAppExt, has_authority};
+    pub use crate::{Copied, ObjectId, OnlyHere, Predicted, Role, ShareAppExt, Shared, Step, StillPlace, has_authority};
 }
 
 /// The vocabulary: every game has it, also one without the network.
@@ -33,6 +33,14 @@ pub struct NetCorePlugin;
 
 impl Plugin for NetCorePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Role>().init_resource::<SharedTypes>().register_type::<Role>().register_type::<ObjectId>();
+        app.init_resource::<Role>()
+            .init_resource::<Step>()
+            .init_resource::<SharedTypes>()
+            .register_type::<Role>()
+            .register_type::<Step>()
+            .register_type::<ObjectId>()
+            .register_type::<OnlyHere>()
+            .share::<Shared>()
+            .add_systems(FixedFirst, role::count.in_set(StepSystems));
     }
 }
