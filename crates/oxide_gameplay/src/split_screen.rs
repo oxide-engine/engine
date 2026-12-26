@@ -230,6 +230,9 @@ fn divide(
             let mut own = commands.entity(own);
             let mut copy = own.clone_and_spawn_with_opt_out(|copy| {
                 copy.deny::<(Name, ChildOf, Children, oxide_net::ObjectId)>();
+                // It is of this machine only, and not the object that the others know.
+                #[cfg(feature = "online")]
+                copy.deny::<(oxide_net::online::replicon::prelude::Replicated, oxide_net::online::replicon::prelude::Signature)>();
             });
             copy.insert((Name::new(format!("Camera of Player {number}")), EditorOnly, part));
             copy.id()

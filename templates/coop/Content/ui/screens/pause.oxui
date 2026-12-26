@@ -28,9 +28,10 @@
                     id: "second_player",
                     kind: Button(text: "@pause.second_player"),
                     class: ["menu_button"],
-                    bind: [(to: Visible, path: "Connection.guest", not: true)],
+                    bind: [(to: Visible, path: "Connection.guest", not: true), (to: Visible, path: "Connection.here", equals: "1")],
                     on_click: [Event("second_player")],
                 ),
+                (id: "one_player", kind: Button(text: "@pause.one_player"), class: ["menu_button"], bind: [(to: Visible, path: "Connection.here", equals: "2")], on_click: [Event("second_player")]),
                 (
                     id: "save_load",
                     kind: Button(text: "@pause.save_load"),

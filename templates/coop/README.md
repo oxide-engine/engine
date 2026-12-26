@@ -42,7 +42,7 @@ The same game, with the same code, is played in four ways:
 ## Try it in the editor
 
 Press **Play** for one player. For more, open the menu with the people beside Play and choose how many: the viewport is
-the player who hosts, each of the others has a window. From the same menu you can try a slow network. **Window › Players**
+the player who hosts, each of the others has a window. Press Play, then *Start with everybody* in the viewport. From the same menu you can try a slow network. **Window › Players**
 shows who plays, how late they are and how often their character had to be corrected.
 
 For two on one screen press Play, then *Two on this screen*. Connect a gamepad first: without one the second player
