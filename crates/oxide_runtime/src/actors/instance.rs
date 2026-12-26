@@ -140,6 +140,12 @@ pub(crate) fn bring(world: &mut World, root: Entity, new: &Definition, old: Opti
         let target = map[&entity.entity];
         let mut components = Vec::new();
         for component in entity.components {
+            // A piece that was there before its actor came from the server of a match, with
+            // what it is like there: as for the root, what it has wins.
+            let arrived = index != 0 && old.is_none() && !born.contains(&target);
+            if arrived && has(world, target, component.reflect_type_path(), &registry) {
+                continue;
+            }
             let Some(component) = to_write(world, target, component, index == 0, old.map(|old| (old, new.objects[index].key.as_str())), &map, &registry) else { continue };
             components.push(component);
         }
@@ -199,6 +205,10 @@ pub(crate) fn bring(world: &mut World, root: Entity, new: &Definition, old: Opti
     }
     world.flush();
     Ok(())
+}
+
+fn has(world: &World, entity: Entity, path: &str, registry: &bevy::reflect::TypeRegistry) -> bool {
+    registry.get_with_type_path(path).and_then(|r| r.data::<ReflectComponent>()).is_some_and(|reflect| reflect.contains(world.entity(entity)))
 }
 
 /// The component to write on an object, if there is something to write.

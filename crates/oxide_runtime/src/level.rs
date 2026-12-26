@@ -121,7 +121,7 @@ pub fn open_level(world: &mut World, path: &str) -> Result<usize, String> {
         Some(assets) => assets.read(path).map_err(|err| format!("{err:#}")).and_then(|bytes| String::from_utf8(bytes).map_err(|err| err.to_string()))?,
         None => std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?,
     };
-    let count = crate::scene::replace_scene(world, &text)?;
+    let count = crate::scene::replace_scene(world, &text, path)?;
     world.get_resource_or_init::<CurrentLevel>().changed_to(Some(path.to_owned()));
     Ok(count)
 }

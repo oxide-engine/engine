@@ -63,7 +63,7 @@ impl GameProcess {
         let launch = LaunchArgs {
             parent_hwnd: options.parent_hwnd,
             brp_port: Some(brp_port),
-            show: false,
+            ..LaunchArgs::default()
         };
         let mut command = Command::new(&executable);
         command

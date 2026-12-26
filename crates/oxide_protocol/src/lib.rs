@@ -26,6 +26,7 @@ pub mod zones;
 pub mod water;
 pub mod stage;
 pub mod material;
+pub mod net;
 pub mod render;
 pub mod terrain;
 pub mod thumbnail;
@@ -328,7 +329,7 @@ pub struct SceneLoaded {
 }
 
 /// Arguments with which the editor starts the game process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LaunchArgs {
     /// HWND of the editor window that hosts the viewport.
     /// `None` when the game starts on its own, with a normal window.
@@ -337,8 +338,20 @@ pub struct LaunchArgs {
     /// Show mode (`--oxide-show`, Live module): the game opens its outputs
     /// on their monitors at start and its own window is the operator's view.
     pub show: bool,
+    /// The game goes straight into a match with others.
+    pub into_match: Option<net::MatchLaunch>,
+    /// What the others call who plays (`--oxide-player-name`).
+    pub player_name: Option<String>,
+    /// Several games of the same person on one machine (`--oxide-player <n>`): the second is
+    /// somebody else for the server.
+    pub player: u32,
 }
 
+const ARG_HOST: &str = "--oxide-host";
+const ARG_SERVER: &str = "--oxide-server";
+const ARG_JOIN: &str = "--oxide-join";
+const ARG_PLAYER_NAME: &str = "--oxide-player-name";
+const ARG_PLAYER: &str = "--oxide-player";
 const ARG_SHOW: &str = "--oxide-show";
 const ARG_PARENT_HWND: &str = "--oxide-parent-hwnd";
 const ARG_BRP_PORT: &str = "--oxide-brp-port";
@@ -357,15 +370,34 @@ impl LaunchArgs {
         if self.show {
             args.push(ARG_SHOW.to_owned());
         }
+        match &self.into_match {
+            Some(net::MatchLaunch::Host { port }) => args.extend([ARG_HOST.to_owned(), port.to_string()]),
+            Some(net::MatchLaunch::Serve { port }) => args.extend([ARG_SERVER.to_owned(), port.to_string()]),
+            Some(net::MatchLaunch::Join { address }) => args.extend([ARG_JOIN.to_owned(), address.clone()]),
+            None => {}
+        }
+        if let Some(name) = &self.player_name {
+            args.extend([ARG_PLAYER_NAME.to_owned(), name.clone()]);
+        }
+        if self.player != 0 {
+            args.extend([ARG_PLAYER.to_owned(), self.player.to_string()]);
+        }
         args
     }
 
     /// Unknown or malformed arguments are ignored: they belong to the game.
     pub fn parse(args: impl IntoIterator<Item = String>) -> Self {
         let mut out = Self::default();
-        let mut args = args.into_iter();
+        let mut args = args.into_iter().peekable();
         while let Some(arg) = args.next() {
+            // The port can be left out.
+            let port = args.peek().and_then(|next| next.parse::<u16>().ok()).unwrap_or(net::DEFAULT_PORT);
             match arg.as_str() {
+                ARG_HOST => out.into_match = Some(net::MatchLaunch::Host { port }),
+                ARG_SERVER => out.into_match = Some(net::MatchLaunch::Serve { port }),
+                ARG_JOIN => out.into_match = args.next().map(|address| net::MatchLaunch::Join { address }),
+                ARG_PLAYER_NAME => out.player_name = args.next(),
+                ARG_PLAYER => out.player = args.next().and_then(|v| v.parse().ok()).unwrap_or(0),
                 ARG_PARENT_HWND => out.parent_hwnd = args.next().and_then(|v| v.parse().ok()),
                 ARG_BRP_PORT => out.brp_port = args.next().and_then(|v| v.parse().ok()),
                 ARG_SHOW => out.show = true,
@@ -390,6 +422,9 @@ mod tests {
             parent_hwnd: Some(0x1234_5678),
             brp_port: Some(4242),
             show: true,
+            into_match: Some(net::MatchLaunch::Join { address: "10.0.0.2:4000".to_owned() }),
+            player_name: Some("Ada".to_owned()),
+            player: 2,
         };
         assert_eq!(LaunchArgs::parse(args.to_args()), args);
     }

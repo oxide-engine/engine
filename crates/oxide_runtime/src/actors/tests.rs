@@ -66,7 +66,7 @@ const HOUSE_TEXT: &str = r#"(resources: {}, entities: {
     }),
 })"#;
 
-pub(super) fn app() -> App {
+pub(crate) fn app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, TransformPlugin));
     app.register_type::<Name>()
@@ -139,7 +139,7 @@ fn a_level_saves_only_what_an_instance_changes() {
     let text = save(world);
     assert!(!text.contains("Lamp") && !text.contains("wood"), "{text}");
 
-    scene::replace_scene(world, &text).unwrap();
+    scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
     let [root] = instances(world)[..] else { panic!("one instance") };
     let lamp = part(world, root, "20");
     assert_eq!(*world.get::<Door>(root).unwrap(), Door { speed: 7.0, tags: vec!["wood".into()] });
@@ -161,7 +161,7 @@ fn lists_can_get_shorter_and_components_can_go() {
     let lamp = part(world, root, "20");
     world.entity_mut(lamp).remove::<Target>();
     let text = save(world);
-    scene::replace_scene(world, &text).unwrap();
+    scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
     let root = instances(world)[0];
     assert!(world.get::<Door>(root).unwrap().tags.is_empty());
     assert!(world.get::<Target>(part(world, root, "20")).is_none());
@@ -214,7 +214,7 @@ fn scale_and_visibility_are_the_ones_of_the_actor_until_they_are_changed() {
     world.get_mut::<Transform>(small).unwrap().scale = Vec3::ONE;
     world.entity_mut(small).insert(Name::new("Small"));
     let text = save(world);
-    scene::replace_scene(world, &text).unwrap();
+    scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
     let scales: Vec<(bool, Vec3)> = instances(world)
         .into_iter()
         .map(|e| (world.get::<Name>(e).unwrap().as_str() == "Small", world.get::<Transform>(e).unwrap().scale))
@@ -242,7 +242,7 @@ fn an_actor_inside_another_follows_its_own_file() {
     world.get_mut::<Transform>(lamp).unwrap().translation.z = 4.0;
     let text = save(world);
     assert!(text.contains("5/20") && !text.contains(DOOR), "only the house is in the level: {text}");
-    scene::replace_scene(world, &text).unwrap();
+    scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
     let house = instances(world)[0];
     assert_eq!(world.get::<Transform>(part(world, house, "5/20")).unwrap().translation.z, 4.0);
 
@@ -417,7 +417,7 @@ fn actors_declared_in_code() {
     let barrel = objects(world, root).into_iter().find(|(key, _)| !key.is_empty()).unwrap();
     world.get_mut::<Transform>(barrel.1).unwrap().translation.z = 2.0;
     let text = save(world);
-    scene::replace_scene(world, &text).unwrap();
+    scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
     let root = instances(world)[0];
     assert_eq!(world.get::<Transform>(part(world, root, &barrel.0)).unwrap().translation.z, 2.0, "the number of an object is the same at every start");
     let entry = methods::list(world).into_iter().find(|entry| entry.actor == "Enemies/Turret").unwrap();

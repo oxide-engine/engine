@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude as rp;
 use bevy_transform_interpolation::prelude::{TransformInterpolation, TranslationInterpolation};
 use oxide_axes::{over_ground, y_up};
-use oxide_net::Copied;
+use oxide_net::{Copied, StillPlace};
 use std::f32::consts::TAU;
 
 /// How a body moves.
@@ -250,9 +250,9 @@ fn sync_bodies(
     mut commands: Commands,
     changed: Query<Entity, (With<RigidBody>, BodyChanged)>,
     mut no_longer_copied: RemovedComponents<Copied>,
-    bodies: Query<(Entity, &RigidBody, Has<CharacterController>, Has<Copied>)>,
+    bodies: Query<(Entity, &RigidBody, Has<CharacterController>, Has<Copied>, Has<StillPlace>)>,
 ) {
-    for (entity, body, character, copied) in bodies.iter_many(changed.iter().chain(no_longer_copied.read())).flatten() {
+    for (entity, body, character, copied, by_itself) in bodies.iter_many(changed.iter().chain(no_longer_copied.read())).flatten() {
         let engine = match body {
             RigidBody::Static => rp::RigidBody::Fixed,
             RigidBody::Dynamic if !copied => rp::RigidBody::Dynamic,
@@ -268,8 +268,9 @@ fn sync_bodies(
         // movement at every step (6 m/s become ~3.7). Until the exact
         // point of the interaction between bevy_rapier and interpolation is found
         // the right speed is preferred over smoothness.
-        // A copy is already put at every frame where it was at that moment.
-        if *body != RigidBody::Static && !character && !copied {
+        // A copy is already put at every frame where it was at that moment, if it does not find
+        // out by itself where it is, step by step.
+        if *body != RigidBody::Static && !character && (!copied || by_itself) {
             entity.insert(TransformInterpolation);
         }
     }
