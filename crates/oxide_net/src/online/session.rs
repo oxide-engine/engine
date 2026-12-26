@@ -72,12 +72,20 @@ impl Default for HostOptions {
 }
 
 /// Where to join.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct JoinOptions {
     /// An address or a name, with the port if it is not [`DEFAULT_PORT`].
     pub address: String,
     /// The one of [`HostOptions::password`].
     pub password: String,
+    /// How long to knock before saying that nobody answers.
+    pub patience: Duration,
+}
+
+impl Default for JoinOptions {
+    fn default() -> Self {
+        Self { address: String::new(), password: String::new(), patience: Duration::from_secs(8) }
+    }
 }
 
 /// What to do with the match.
@@ -351,7 +359,7 @@ fn begin(world: &mut World, request: SessionRequest) {
                     *session = Session { state: SessionState::Connecting, address: options.address, ..default() };
                     world.resource_mut::<Told>().0.clear();
                     let since = world.resource::<Time<Real>>().elapsed();
-                    world.insert_resource(Knocking { at: address, key, since, times: 1 });
+                    world.insert_resource(Knocking { at: address, key, since, until: since + options.patience });
                     // From now on what happens is decided over there.
                     world.insert_resource(Role::Client);
                     world.resource_mut::<NetClock>().start_over();
@@ -425,11 +433,13 @@ struct Knocking {
     at: SocketAddr,
     key: Option<[u8; 32]>,
     since: Duration,
-    times: u32,
+    /// Then nobody is there.
+    until: Duration,
 }
 
 const BETWEEN_KNOCKS: Duration = Duration::from_millis(1500);
-const MOST_KNOCKS: u32 = 8;
+/// Also what one is told who writes a wrong password: a server does not say which it was.
+const NOBODY_ANSWERED: &str = "nobody answered: the address or the password may be wrong";
 
 fn knock_again(world: &mut World) {
     let Some(knocking) = world.get_resource::<Knocking>() else { return };
@@ -439,16 +449,20 @@ fn knock_again(world: &mut World) {
         return;
     }
     let now = world.resource::<Time<Real>>().elapsed();
-    if now.saturating_sub(knocking.since) < BETWEEN_KNOCKS || knocking.times >= MOST_KNOCKS {
+    if now >= knocking.until {
+        end(world, NOBODY_ANSWERED.to_owned());
         return;
     }
-    let (at, key, times) = (knocking.at, knocking.key, knocking.times + 1);
+    if now.saturating_sub(knocking.since) < BETWEEN_KNOCKS {
+        return;
+    }
+    let (at, key, until) = (knocking.at, knocking.key, knocking.until);
     // The place that the server may have kept for us is free again.
     if let Some(mut transport) = world.get_resource_mut::<NetcodeClientTransport>() {
         transport.disconnect();
     }
     match connect(world, at, key) {
-        Ok(()) => world.insert_resource(Knocking { at, key, since: now, times }),
+        Ok(()) => world.insert_resource(Knocking { at, key, since: now, until }),
         Err(err) => end(world, err),
     }
 }
@@ -701,7 +715,10 @@ fn watch_the_connection(world: &mut World) {
     } else if denied == Some(NetcodeDisconnectReason::ConnectionDenied) {
         "the match is full".to_owned()
     } else if world.resource::<Session>().state == SessionState::Connecting {
-        "nobody answered: the address or the password may be wrong".to_owned()
+        NOBODY_ANSWERED.to_owned()
+    } else if denied == Some(NetcodeDisconnectReason::DisconnectedByServer) {
+        // It closed in a hurry (its machine is turning off), without a word.
+        "the match was closed".to_owned()
     } else {
         "the connection was lost".to_owned()
     };

@@ -4,12 +4,14 @@
 use bevy::ecs::component::ComponentId;
 use bevy::prelude::*;
 use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
+use bevy::reflect::{TypeInfo, TypeRegistry};
 use bevy_replicon::bytes::Bytes;
 use bevy_replicon::postcard_utils::{BufFlavor, ExtendMutFlavor};
 use bevy_replicon::prelude::*;
 use bevy_replicon::shared::replication::registry::ctx::{SerializeCtx, WriteCtx};
 use serde::Serialize;
 use serde::de::DeserializeSeed;
+use std::fmt::Write as _;
 
 use crate::share::{Shareable, SharedTypes};
 use crate::{Made, ObjectId, OnlyHere};
@@ -77,6 +79,103 @@ impl Plugin for RulesPlugin {
         for rule in rules {
             rule(app);
         }
+        // Two versions of a game may share components of the same names with other fields in
+        // them: what one writes the other cannot read. They have to notice before they play.
+        let shape = {
+            let registry = app.world().resource::<AppTypeRegistry>().read();
+            let names = app.world().resource::<SharedTypes>().types.keys();
+            shape_of(names.filter_map(|name| registry.get_with_type_path(name)).map(|known| known.type_info()), &registry)
+        };
+        app.world_mut().resource_mut::<ProtocolHasher>().add_custom(shape);
+    }
+}
+
+/// The types with their fields, and the types of those, as one text: the same on every machine
+/// and in every build of the same code.
+fn shape_of<'a>(types: impl Iterator<Item = &'a TypeInfo>, registry: &'a TypeRegistry) -> String {
+    use bevy::reflect::enums::VariantInfo;
+    let mut text = String::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut waiting: Vec<&TypeInfo> = types.collect();
+    waiting.reverse();
+    while let Some(info) = waiting.pop() {
+        if !seen.insert(info.type_path()) {
+            continue;
+        }
+        let mut inside = Vec::new();
+        let _ = write!(text, "{}(", info.type_path());
+        let mut field = |name: &str, ty: &bevy::reflect::Type| {
+            let _ = write!(text, "{name}:{},", ty.path());
+            inside.push(ty.id());
+        };
+        match info {
+            TypeInfo::Struct(of) => of.iter().for_each(|of| field(of.name(), of.ty())),
+            TypeInfo::TupleStruct(of) => of.iter().for_each(|of| field("", of.ty())),
+            TypeInfo::Tuple(of) => of.iter().for_each(|of| field("", of.ty())),
+            TypeInfo::List(of) => field("", &of.item_ty()),
+            TypeInfo::Array(of) => field("", &of.item_ty()),
+            TypeInfo::Set(of) => field("", &of.value_ty()),
+            TypeInfo::Map(of) => {
+                field("", &of.key_ty());
+                field("", &of.value_ty());
+            }
+            TypeInfo::Enum(of) => {
+                for variant in of.iter() {
+                    field(variant.name(), of.ty());
+                    match variant {
+                        VariantInfo::Struct(of) => of.iter().for_each(|of| field(of.name(), of.ty())),
+                        VariantInfo::Tuple(of) => of.iter().for_each(|of| field("", of.ty())),
+                        VariantInfo::Unit(_) => {}
+                    }
+                }
+            }
+            TypeInfo::Opaque(_) => {}
+        }
+        text.push(')');
+        waiting.extend(inside.into_iter().rev().filter_map(|id| registry.get(id)).map(|known| known.type_info()));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod before {
+        #[derive(bevy::reflect::Reflect)]
+        #[type_path = "game"]
+        pub struct Health {
+            left: f32,
+            armour: Option<super::Armour>,
+        }
+    }
+
+    mod after {
+        #[derive(bevy::reflect::Reflect)]
+        #[type_path = "game"]
+        pub struct Health {
+            left: f32,
+            armour: Option<super::Armour>,
+            shield: f32,
+        }
+    }
+
+    #[derive(Reflect)]
+    struct Armour {
+        plates: Vec<u8>,
+    }
+
+    #[test]
+    fn another_field_is_another_version() {
+        use bevy::reflect::Typed;
+        let mut registry = TypeRegistry::default();
+        registry.register::<before::Health>();
+        let old = shape_of([before::Health::type_info()].into_iter(), &registry);
+        assert_eq!(old, shape_of([before::Health::type_info()].into_iter(), &registry));
+        // Also what is inside what is inside.
+        assert!(old.contains("game::Health(left:f32,armour:") && old.contains("Armour(plates:"), "{old}");
+        let new = shape_of([after::Health::type_info()].into_iter(), &registry);
+        assert_ne!(old, new);
     }
 }
 

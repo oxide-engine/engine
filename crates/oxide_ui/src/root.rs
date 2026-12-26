@@ -149,13 +149,28 @@ pub trait UiCommandsExt {
 impl UiCommandsExt for Commands<'_, '_> {
     fn open_screen(&mut self, document: impl Into<String>) -> EntityCommands<'_> {
         let document = document.into();
-        self.spawn((Name::new(format!("UI {document}")), UiRoot::new(document).with_layer(layers::SCREEN), UiScreen::default()))
+        let mut screen = self.spawn((Name::new(format!("UI {document}")), UiRoot::new(document).with_layer(layers::SCREEN), UiScreen::default()));
+        screen.queue(over_the_other_screens);
+        screen
     }
 
     fn spawn_hud(&mut self, document: impl Into<String>) -> EntityCommands<'_> {
         let document = document.into();
         self.spawn((Name::new(format!("UI {document}")), UiRoot::new(document).with_layer(layers::HUD)))
     }
+}
+
+/// The last screen that is opened is the one that is seen, also over those that were opened by
+/// a button of another one.
+fn over_the_other_screens(mut screen: EntityWorldMut) {
+    let id = screen.id();
+    screen.world_scope(|world| {
+        let mut screens = world.query_filtered::<(Entity, &UiRoot), With<UiScreen>>();
+        let highest = screens.iter(world).filter(|(other, _)| *other != id).map(|(_, root)| root.layer).max();
+        if let (Some(highest), Some(mut root)) = (highest, world.get_mut::<UiRoot>(id)) {
+            root.layer = root.layer.max(highest + 1);
+        }
+    });
 }
 
 pub(crate) fn plugin(app: &mut App) {

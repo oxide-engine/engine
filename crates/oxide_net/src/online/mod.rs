@@ -16,7 +16,7 @@ use bevy_replicon::prelude::*;
 #[doc(hidden)]
 pub use bevy_replicon as replicon;
 
-pub use browse::{FoundServer, GameName, KnownServers, LookForServers, address_at_home, PlayersNow, ServerList};
+pub use browse::{FoundServer, GameName, KnownServers, LookForServers, PlayersNow, ServerList, address_at_home, wait_for_a_packet};
 pub use clock::{Beat, ClockSystems, NetClock, SEND_EVERY, STEPS_LEAD};
 pub use places::{PlaceSystems, Places};
 pub use session::{

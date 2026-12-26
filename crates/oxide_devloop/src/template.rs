@@ -342,7 +342,7 @@ mod tests {
     fn repository_templates_are_complete() {
         let templates = engine_templates(&engine()).unwrap();
         let ids: Vec<&str> = templates.iter().map(|t| t.id.as_str()).collect();
-        for expected in ["blank", "first_person", "third_person", "landscape", "live"] {
+        for expected in ["blank", "first_person", "third_person", "coop", "landscape", "live"] {
             assert!(ids.contains(&expected), "missing template {expected}: {ids:?}");
         }
         let defaults: Vec<&str> = templates.iter().filter(|t| t.default).map(|t| t.id.as_str()).collect();
@@ -365,16 +365,22 @@ mod tests {
         }
     }
 
-    /// The UI screens in the Third Person template are copies of the ones
-    /// built into `oxide_ui`, so the UI Editor starts from the real ones.
+    /// The UI screens in the templates are copies of the ones built into `oxide_ui`, so the
+    /// UI Editor starts from the real ones.
     #[test]
     fn template_ui_screens_match_the_builtin_ones() {
         let builtin = engine().join("crates/oxide_ui/builtin/ui");
-        let template = engine().join("templates/third_person/Content/ui");
-        for file in ["theme.oxtheme", "screens/main_menu.oxui", "screens/pause.oxui", "screens/settings.oxui", "screens/save_load.oxui"] {
-            let a = std::fs::read_to_string(builtin.join(file)).unwrap();
-            let b = std::fs::read_to_string(template.join(file)).unwrap();
-            assert_eq!(a.replace("\r\n", "\n"), b.replace("\r\n", "\n"), "{file} differs from oxide_ui's builtin copy");
+        let same: [(&str, &[&str]); 2] = [
+            ("third_person", &["theme.oxtheme", "screens/main_menu.oxui", "screens/pause.oxui", "screens/settings.oxui", "screens/save_load.oxui"]),
+            // The rest is its own.
+            ("coop", &["screens/settings.oxui", "screens/save_load.oxui"]),
+        ];
+        for (template, files) in same {
+            for file in files {
+                let a = std::fs::read_to_string(builtin.join(file)).unwrap();
+                let b = std::fs::read_to_string(engine().join("templates").join(template).join("Content/ui").join(file)).unwrap();
+                assert_eq!(a.replace("\r\n", "\n"), b.replace("\r\n", "\n"), "{template}: {file} differs from oxide_ui's builtin copy");
+            }
         }
     }
 

@@ -29,6 +29,7 @@ use oxide_protocol::net::{self as protocol, MatchLaunch, NetHost, NetJoin, NetKi
 use oxide_remote::{AssetPart, CurrentLevel, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::actors::{Actor, ActorChange, ActorPart, ActorState};
 use crate::instances::AssetInstance;
@@ -135,7 +136,8 @@ impl Plugin for NetGluePlugin {
                 requests.write(match &into {
                     MatchLaunch::Host { port } => SessionRequest::Host(host(*port, false)),
                     MatchLaunch::Serve { port } => SessionRequest::Host(host(*port, true)),
-                    MatchLaunch::Join { address } => SessionRequest::Join(JoinOptions { address: address.clone(), password: password.clone() }),
+                    // Started together with the server, as the editor does: that one may still be opening its level.
+                    MatchLaunch::Join { address } => SessionRequest::Join(JoinOptions { address: address.clone(), password: password.clone(), patience: Duration::from_secs(30) }),
                 });
             })
             .after(crate::scene::StartLevelSystems));
@@ -571,7 +573,7 @@ fn host_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 fn join_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let params: NetJoin = parse_params(params)?;
-    world.write_message(SessionRequest::Join(JoinOptions { address: params.address, password: params.password }));
+    world.write_message(SessionRequest::Join(JoinOptions { address: params.address, password: params.password, ..default() }));
     Ok(json!({ "queued": true }))
 }
 

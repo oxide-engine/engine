@@ -24,6 +24,8 @@ impl Plugin for ServerPlugin {
             listen_to_the_machine();
             app.add_systems(Update, stop_when_asked);
         }
+        #[cfg(all(feature = "net", feature = "gameplay"))]
+        app.add_systems(Last, rest_while_empty);
         let _ = app;
     }
 
@@ -97,6 +99,23 @@ fn stop_when_asked(mut exit: MessageWriter<AppExit>) {
     }
 }
 
+/// Where nobody plays there is nothing to hurry for: ten rounds a second instead of 64, on a
+/// machine that is often small and paid by the hour. The first packet of who arrives ends the
+/// rest.
+#[cfg(all(feature = "net", feature = "gameplay"))]
+fn rest_while_empty(world: &mut World, mut empty_since: Local<Option<std::time::Duration>>) {
+    use std::time::Duration;
+    /// A level that opens and a match that begins are not made to wait.
+    const AFTER: Duration = Duration::from_secs(5);
+    const REST: Duration = Duration::from_millis(90);
+    let now = world.resource::<Time<Real>>().elapsed();
+    if !world.run_system_cached(oxide_gameplay::flow::server_is_empty).unwrap_or(false) {
+        *empty_since = None;
+    } else if now.saturating_sub(*empty_since.get_or_insert(now)) >= AFTER {
+        oxide_net::online::wait_for_a_packet(world, REST);
+    }
+}
+
 /// A picture is one white dot: nobody looks at it, and the pictures are most of what a game
 /// has in memory.
 #[derive(TypePath)]
@@ -113,5 +132,17 @@ impl AssetLoader for NoPictures {
 
     fn extensions(&self) -> &[&str] {
         ImageLoader::SUPPORTED_FILE_EXTENSIONS
+    }
+}
+
+#[cfg(all(test, feature = "net", feature = "gameplay"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(rest_while_empty).initialize(&mut world);
+        IntoSystem::into_system(oxide_gameplay::flow::server_is_empty).initialize(&mut world);
     }
 }

@@ -259,6 +259,24 @@ fn screens_stack_and_back_returns() {
 }
 
 #[test]
+fn a_screen_opened_by_code_is_over_the_ones_opened_by_buttons() {
+    let mut app = app();
+    let menu = open(&mut app, "test/menu.oxui");
+    let button = widget(&mut app, "more");
+    app.world_mut().commands().trigger(Activate { entity: button });
+    run(&mut app, 3);
+    // "Joining…", over the list where the match was chosen.
+    let joining = app.world_mut().commands().open_screen("test/sub.oxui").id();
+    run(&mut app, 3);
+    let mut screens = app.world_mut().query_filtered::<(Entity, &UiRoot), With<UiScreen>>();
+    let mut layers: Vec<(i32, Entity)> = screens.iter(app.world()).map(|(entity, root)| (root.layer, entity)).collect();
+    layers.sort_unstable();
+    assert_eq!(layers.len(), 3);
+    assert_eq!((layers[0].1, layers[2].1), (menu, joining), "{layers:?}");
+    assert!(layers[2].0 > layers[1].0, "{layers:?}");
+}
+
+#[test]
 fn keyboard_and_gamepad_navigation() {
     let mut app = app();
     open(&mut app, "test/menu.oxui");

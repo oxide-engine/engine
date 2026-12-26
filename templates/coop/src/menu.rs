@@ -165,7 +165,7 @@ fn buttons(
             }
             "join" if !menu.address.trim().is_empty() => {
                 here.0 = 1;
-                sessions.write(SessionRequest::Join(JoinOptions { address: menu.address.clone(), password: menu.join_password.clone() }));
+                sessions.write(SessionRequest::Join(JoinOptions { address: menu.address.clone(), password: menu.join_password.clone(), ..default() }));
             }
             "stop_joining" => {
                 sessions.write(SessionRequest::Leave);
@@ -203,12 +203,29 @@ fn follow_the_connection(
         joining: matches!(session.state, SessionState::Connecting | SessionState::Loading),
         hosting,
         guest: *role == Role::Client,
-        error: session.error.clone(),
+        error: in_words(&session.error),
         address,
         players: players.iter().count() as u32,
         places: session.max_players,
         here: players.iter().filter(|here| *here).count() as u32,
     });
+}
+
+/// What the engine says went wrong, as a key of `Content/ui/locale` when we have words for it.
+fn in_words(error: &str) -> String {
+    let known = [
+        ("nobody answered", "@error.nobody"),
+        ("the match is full", "@error.full"),
+        ("the two games are not", "@error.version"),
+        ("this player is already", "@error.already"),
+        ("the match was closed", "@error.closed"),
+        ("the connection was lost", "@error.lost"),
+        ("another program, maybe another match", "@error.port"),
+    ];
+    match known.iter().find(|(begins, _)| error.starts_with(begins)) {
+        Some((_, key)) => (*key).to_owned(),
+        None => error.to_owned(),
+    }
 }
 
 /// "Joining…" is over the list until the match is on the screen, or there is a reason why not.

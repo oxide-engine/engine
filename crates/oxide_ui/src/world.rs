@@ -239,3 +239,42 @@ fn place_anchored(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxide_gameplay::player::{LocalPlayer, PlayerState};
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        let mut world = World::new();
+        IntoSystem::into_system(one_for_each_view).initialize(&mut world);
+        IntoSystem::into_system(place_anchored).initialize(&mut world);
+        IntoSystem::into_system(update_scale).initialize(&mut world);
+    }
+
+    #[test]
+    fn a_name_over_a_head_is_seen_in_every_part_of_the_window() {
+        let mut world = World::new();
+        let player = |world: &mut World, number: u32| world.spawn((PlayerState { number, ..default() }, LocalPlayer::default())).id();
+        let (first, second) = (player(&mut world, 1), player(&mut world, 2));
+        let head = world.spawn_empty().id();
+        let name = world.spawn((UiRoot::new("name.oxui"), UiWorldAnchor::default(), UiNotFor(second), ChildOf(head))).id();
+        let twins = |world: &mut World| {
+            world.run_system_cached(one_for_each_view).unwrap();
+            let mut twins = world.query::<(&Twin, &UiPlayer, &UiRoot, Option<&UiNotFor>)>();
+            twins.iter(world).map(|(twin, player, root, not_for)| (twin.of, player.0, root.document.clone(), not_for.map(|not_for| not_for.0))).collect::<Vec<_>>()
+        };
+        assert!(twins(&mut world).is_empty(), "one picture, one name");
+        let views: Vec<Entity> = [first, second].map(|player| world.spawn(PlayerView { player, area: Rect::default() }).id()).to_vec();
+        assert_eq!(twins(&mut world), [(name, second, "name.oxui".to_owned(), Some(second))]);
+        world.get_mut::<UiRoot>(name).unwrap().document = "other.oxui".into();
+        let changed = twins(&mut world);
+        assert!(changed.len() == 1 && changed[0].2 == "other.oxui", "{changed:?}");
+        for view in views {
+            world.despawn(view);
+        }
+        assert!(twins(&mut world).is_empty(), "the window is whole again");
+        assert!(world.get_entity(name).is_ok());
+    }
+}
