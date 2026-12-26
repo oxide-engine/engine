@@ -10,7 +10,7 @@
 //! commands.spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.0)));
 //! ```
 
-use crate::components::{Collider, RigidBody};
+use crate::components::{Collider, CollisionLayers, RigidBody};
 use bevy::prelude::*;
 use bevy::shape::Aabb3d;
 use bevy_rapier3d::parry::bounding_volume::BoundingVolume;
@@ -107,7 +107,7 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<CharacterInput>()
         .register_type::<CharacterState>()
         .configure_sets(FixedUpdate, CharacterSystems.before(rp::PhysicsSet::SyncBackend).run_if(crate::everything_arrived))
-        .add_systems(PreUpdate, configure_controllers)
+        .add_systems(PreUpdate, (configure_controllers, follow_layers).chain())
         .add_systems(FixedUpdate, (apply_teleports, request_movement).chain().in_set(CharacterSystems))
         .init_resource::<StillFloors>()
         .add_systems(
@@ -151,6 +151,25 @@ fn configure_controllers(
         commands.entity(entity).insert(engine);
         if existing.is_none() {
             commands.entity(entity).insert(CharacterSync::default());
+        }
+    }
+}
+
+/// A character walks through what its [`CollisionLayers`] ignore. Rapier's controller
+/// does not read the layers of the collider it moves: it has a filter of its own.
+fn follow_layers(
+    mut characters: Query<(&mut rp::KinematicCharacterController, Option<Ref<CollisionLayers>>)>,
+    mut removed: RemovedComponents<CollisionLayers>,
+) {
+    let groups = |layers: Option<Ref<CollisionLayers>>| layers.map(|layers| layers.to_engine());
+    for (mut engine, layers) in &mut characters {
+        if engine.is_added() || layers.as_ref().is_some_and(|layers| layers.is_changed()) {
+            engine.filter_groups = groups(layers);
+        }
+    }
+    for entity in removed.read() {
+        if let Ok((mut engine, layers)) = characters.get_mut(entity) {
+            engine.filter_groups = groups(layers);
         }
     }
 }

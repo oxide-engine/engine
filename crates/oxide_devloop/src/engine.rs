@@ -43,6 +43,7 @@ pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
     let Some(text) = retarget(&text, &forward_slashes(engine)) else {
         bail!("{} belongs to another copy of OxideEngine", game_dir.display());
     };
+    let text = with_corrected_crates(&text, engine).unwrap_or(text);
     std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
     // As at creation: the same versions of the engine's dependencies.
     for (from, to) in [("Cargo.lock", "Cargo.lock"), ("rust-toolchain.toml", "rust-toolchain.toml")] {
@@ -54,6 +55,69 @@ pub fn update_project(project: &mut Project, engine: &Path) -> Result<()> {
     // The skills of the agents describe this engine.
     crate::skills::update_project(engine, &project.root)?;
     Ok(())
+}
+
+/// Makes the game in `game_dir` use the crates of others that the engine corrects
+/// (`third_party`). `[patch.crates-io]` does not travel with a dependency: each project
+/// says it in its own `Cargo.toml`, and one made before a correction does not have it.
+/// Returns the crates it added.
+pub fn use_corrected_crates(game_dir: &Path) -> Result<Vec<String>> {
+    let manifest = game_dir.join("Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).with_context(|| format!("reading {}", manifest.display()))?;
+    // A game of the engine's workspace has the corrections of the workspace.
+    let Some(engine) = runtime_path(&text).and_then(|_| engine_of(game_dir)) else { return Ok(Vec::new()) };
+    let added = missing_corrections(&text, &engine);
+    if let Some(text) = with_corrected_crates(&text, &engine) {
+        std::fs::write(&manifest, text).with_context(|| format!("writing {}", manifest.display()))?;
+    }
+    Ok(added)
+}
+
+/// The names of the corrected crates of `engine`.
+fn corrected_crates(engine: &Path) -> Vec<String> {
+    let folders = std::fs::read_dir(engine.join("third_party")).into_iter().flatten().flatten();
+    let mut names: Vec<String> =
+        folders.filter(|folder| folder.path().join("Cargo.toml").is_file()).map(|folder| folder.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
+fn missing_corrections(manifest: &str, engine: &Path) -> Vec<String> {
+    let Ok(manifest) = toml::from_str::<toml::Table>(manifest) else { return Vec::new() };
+    let patched = manifest.get("patch").and_then(|patch| patch.get("crates-io"));
+    corrected_crates(engine).into_iter().filter(|name| patched.is_none_or(|patched| patched.get(name).is_none())).collect()
+}
+
+/// The `Cargo.toml` with the corrections it does not have. `None`: it has them all.
+fn with_corrected_crates(text: &str, engine: &Path) -> Option<String> {
+    let missing = missing_corrections(text, engine);
+    if missing.is_empty() {
+        return None;
+    }
+    let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let lines: String =
+        missing.iter().map(|name| format!("{name} = {{ path = \"{}/third_party/{name}\" }}{newline}", forward_slashes(engine))).collect();
+    let mut updated = String::with_capacity(text.len() + lines.len());
+    let mut placed = false;
+    for line in text.split_inclusive('\n') {
+        updated.push_str(line);
+        if !placed && line.trim_end() == "[patch.crates-io]" {
+            if !line.ends_with('\n') {
+                updated.push_str(newline);
+            }
+            updated.push_str(&lines);
+            placed = true;
+        }
+    }
+    if !placed {
+        if !updated.ends_with('\n') {
+            updated.push_str(newline);
+        }
+        updated.push_str(&format!("{newline}# Crates that the engine corrects: see OXIDE.md in their folders.{newline}[patch.crates-io]{newline}{lines}"));
+    }
+    // A table written in another way (`[patch]` with an inline table) is left to its author.
+    toml::from_str::<toml::Table>(&updated).ok()?;
+    Some(updated)
 }
 
 fn forward_slashes(path: &Path) -> String {
@@ -120,6 +184,33 @@ mod tests {
         assert!(updated.contains("N:/new/crates/oxide_ui") && updated.contains("# comment") && updated.contains("rand = \"0.9\""));
         assert!(updated.contains(&format!("bevy = \"{BEVY_VERSION}\"")), "{updated}");
         assert!(retarget("[dependencies]\noxide_runtime.workspace = true\n", "N:/new").is_none());
+    }
+
+    #[test]
+    fn a_project_gets_the_corrected_crates() {
+        let engine = this_engine();
+        let names = corrected_crates(&engine);
+        assert!(names.iter().any(|name| name == "wgpu-hal") && names.iter().any(|name| name == "bevy_rapier3d"), "{names:?}");
+        let path = |text: &str, name: &str| {
+            let manifest: toml::Table = toml::from_str(text).unwrap();
+            manifest["patch"]["crates-io"][name]["path"].as_str().unwrap().to_owned()
+        };
+        let root = forward_slashes(&engine);
+        // One made before there was any, and one with a part of them and something of its own.
+        for text in [
+            "[package]\nname = \"game\"".to_owned(),
+            format!("[package]\r\nname = \"game\"\r\n\r\n# mine\r\n[patch.crates-io]\r\nwgpu-hal = {{ path = \"{root}/third_party/wgpu-hal\" }}\r\nrand = {{ path = \"../rand\" }}\r\n\r\n[profile.dev]\r\nopt-level = 1\r\n"),
+        ] {
+            let updated = with_corrected_crates(&text, &engine).unwrap();
+            for name in &names {
+                assert_eq!(path(&updated, name), format!("{root}/third_party/{name}"));
+            }
+            assert!(updated.starts_with(text.split("[patch").next().unwrap()), "{updated}");
+            assert_eq!(updated.contains("rand"), text.contains("rand"));
+            assert_eq!(with_corrected_crates(&updated, &engine), None, "once is enough");
+        }
+        // The games of the repository have the corrections of the workspace.
+        assert!(use_corrected_crates(&engine.join("games/sponza")).unwrap().is_empty());
     }
 
     #[test]

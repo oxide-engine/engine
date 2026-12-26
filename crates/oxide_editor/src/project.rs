@@ -428,6 +428,14 @@ impl ProjectState {
         if let Err(err) = &game_dir {
             log(Level::Warn, err.clone(), cx);
         }
+        // What the engine corrects in the crates of others reaches the projects made before too.
+        if let Ok(dir) = &game_dir {
+            match oxide_devloop::engine::use_corrected_crates(dir) {
+                Ok(added) if added.is_empty() => {}
+                Ok(added) => log(Level::Info, trf("Cargo.toml of the project: added the engine's corrected {crates}", &[("crates", &added.join(", "))]), cx),
+                Err(err) => log(Level::Warn, trf("Cannot update the Cargo.toml of the project: {error}", &[("error", &format!("{err:#}"))]), cx),
+            }
+        }
         // The skills of AI agents in the project follow the engine of this editor.
         if let Some(engine) = oxide_devloop::template::engine_root()
             && let Err(err) = oxide_devloop::skills::update_project(&engine, &project.root)

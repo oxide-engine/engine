@@ -68,9 +68,10 @@ the placeholders `{{name}}` (crate name), `{{title}}` (project name),
 levels use `{{name}}::` in the type paths of the game's own components
 (`{{name}}::rotator::Rotator`). The engine's `Cargo.lock` is copied too, so
 dependency versions match. The `[patch.crates-io]` of a template's `Cargo.toml`
-puts the engine's copy of `wgpu-hal` in the place of the published one
-(`third_party/wgpu-hal/OXIDE.md`): a game without it takes gigabytes more of
-memory. `target/`, `Saved/`, `.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj`
+puts the engine's corrected copies in the place of the published crates:
+`wgpu-hal` (`third_party/wgpu-hal/OXIDE.md`: a game without it takes gigabytes
+more of memory) and `bevy_rapier3d` (`third_party/bevy_rapier3d/OXIDE.md`). A
+project that lacks one gets the line when the editor opens it. `target/`, `Saved/`, `.oxide/`, `Build/`, `Cargo.lock` and `.oxideprj`
 files in a template folder are never copied, so a template can be tried in
 place.
 

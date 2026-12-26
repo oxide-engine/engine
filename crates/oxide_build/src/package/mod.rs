@@ -41,6 +41,7 @@ pub mod config;
 pub mod dlls;
 pub mod icon;
 pub mod licenses;
+pub mod paths;
 pub mod resources;
 
 use std::path::{Path, PathBuf};
@@ -99,6 +100,8 @@ pub struct PackageReport {
     pub assets: AssetReport,
     pub licenses: licenses::LicenseReport,
     pub dlls: dlls::DllReport,
+    /// The personal folder of whoever made the package, if the game contains it.
+    pub personal_paths: paths::PersonalPaths,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -170,6 +173,8 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
             "/ENTRY:mainCRTStartup".into(),
             // The manifest is already in the resources: the linker must not generate another.
             "/MANIFEST:NO".into(),
+            // The name of the symbols file, not the folder it was made in.
+            "/PDBALTPATH:%_PDB%".into(),
             res.display().to_string(),
         ],
     })?;
@@ -207,6 +212,13 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
 
     step("checking the DLLs")?;
     let dlls = dlls::check(&exe)?;
+    let personal_paths = paths::check(&exe)?;
+    if let Some(first) = &personal_paths.first {
+        progress(&format!(
+            "warning: the game contains your personal folder in {} places, for example {first}. Look for env!(\"CARGO_MANIFEST_DIR\") or a path written in your code.",
+            personal_paths.count
+        ));
+    }
 
     let mut sizes = Sizes {
         executable: std::fs::metadata(&exe)?.len(),
@@ -239,6 +251,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         assets: asset_report,
         licenses,
         dlls,
+        personal_paths,
     };
     std::fs::write(out_dir.join(REPORT_FILE), serde_json::to_vec_pretty(&report)?)?;
     Ok(report)

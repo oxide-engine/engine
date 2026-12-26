@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::bytecode::{CompiledUnit, Op, SpawnOp};
+use crate::bytecode::{CompiledState, CompiledUnit, Op, SpawnOp};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Value {
@@ -151,6 +151,8 @@ pub enum VmError {
     InstructionBudgetExceeded(u32),
     #[error("Program counter out of bounds: {0}")]
     InvalidPc(u32),
+    #[error("The script is in the middle of another version of its code: restart it")]
+    OtherCode,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,7 +244,20 @@ impl TaskInstance {
             .iter()
             .find(|s| s.is_initial)
             .or_else(|| unit.states.first());
-        let (state_id, pc) = initial.map(|s| (s.id, s.entry_pc)).unwrap_or((0, 0));
+        Self::starting_in(unit, initial)
+    }
+
+    /// Other code for the same component: its fields stay and the state it is in starts
+    /// again. The first one, if that state is gone or needs values from a `become`.
+    pub fn restarted(&self, old: Option<&CompiledUnit>, unit: &CompiledUnit) -> Self {
+        let state = old.and_then(|old| old.states.iter().find(|state| state.id == self.state_id));
+        let same = state.and_then(|state| unit.states.iter().find(|now| now.name == state.name && now.params == 0));
+        let fresh = if same.is_some() { Self::starting_in(unit, same) } else { Self::from_unit(unit) };
+        Self { fields: self.fields.clone(), ..fresh }
+    }
+
+    fn starting_in(unit: &CompiledUnit, state: Option<&CompiledState>) -> Self {
+        let (state_id, pc) = state.map(|s| (s.id, s.entry_pc)).unwrap_or((0, 0));
         let mut fields = HashMap::new();
         for f in &unit.fields {
             fields.insert(f.name.clone(), f.default.clone());
@@ -500,6 +515,12 @@ impl Vm {
     ) -> Result<StepOutcome, VmError> {
         if inst.waiting_forever && inst.watches.is_empty() {
             return Ok(StepOutcome::WaitingForever);
+        }
+        // A state taken from another version of the code (a snapshot) would read registers
+        // that are not there.
+        let fibers = inst.parallel.iter().flat_map(|group| group.fibers.iter().flat_map(|fiber| &fiber.frames));
+        if inst.frames.iter().chain(fibers).any(|frame| frame.registers.len() < unit.reg_count as usize) {
+            return Err(VmError::OtherCode);
         }
 
         let mut budget = self.instruction_budget;

@@ -1837,8 +1837,6 @@ checksum = "845b9f43ea7e4be1a19b93673325d47c091df8e3a57a2cd30dd003d0972796be"
 [[package]]
 name = "bevy_rapier3d"
 version = "0.37.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "549d1806101690b7b3076189dfaa6e2aec392d601dfea3249c6c18fb1105dafa"
 dependencies = [
  "bevy",
  "bitflags 2.13.2",
@@ -8136,6 +8134,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "image",
+ "memchr",
  "object",
  "oxide_devloop",
  "oxide_project",

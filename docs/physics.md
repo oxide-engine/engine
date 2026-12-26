@@ -188,14 +188,22 @@ The components are `Reflect`: they show up in the inspector and are saved in sce
 | `Mass(kg)` | Mass of the collider. Without it, the mass comes from the volume. |
 | `Damping` | `linear`, `angular`, `gravity_scale`. |
 | `Sensor` | Trigger: does not block. Events arrive as `TriggerEntered { sensor, other }` and `TriggerExited` messages. |
-| `CollisionLayers` | 32-bit `memberships` and `filters`. Two colliders touch if each belongs to a layer that the other filters in. |
+| `CollisionLayers` | 32-bit `memberships` and `filters`. Two colliders touch if each belongs to a layer that the other filters in. Characters follow it too. |
 | `Velocity` | `linear`, `angular`. Reports the velocity after every step; when the game writes it, it takes effect from the next step. |
 | `NoCollision` | The model of this entity brings no collision of its own (see below). |
 
 The physics step is the `PhysicsSystems` set in `FixedUpdate`. Fixed-step
 gameplay that moves bodies goes `.before(PhysicsSystems)`, and whatever reads the results goes
-`.after(PhysicsSystems)`. The global settings are in the
-`PhysicsSettings` resource: `gravity`, `solver_iterations`, `debug_draw`.
+`.after(PhysicsSystems)`: a `Velocity` written before the set moves the body in that very step. The
+global settings are in the `PhysicsSettings` resource: `gravity`, `solver_iterations`, `debug_draw`.
+
+`CollisionLayers` holds for characters too: a `CharacterController` walks through what its layers
+leave out (its own shots, the pieces of what it broke), and follows the component when it changes
+or goes away during the game.
+
+A body can hang from a parent that is turned and scaled. The published `bevy_rapier3d` wrote it in
+the wrong place, so the engine uses a corrected copy (`third_party/bevy_rapier3d/OXIDE.md`), through
+the `[patch.crates-io]` of the project's `Cargo.toml`.
 
 ### Collision of imported models
 
