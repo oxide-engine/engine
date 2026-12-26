@@ -9,18 +9,20 @@
 //! What a client sends is only input, and it is checked: there is no message with which it
 //! says where its character is.
 
+use bevy::ecs::entity::MapEntities;
 use bevy::prelude::*;
 use oxide_net::online::replicon::prelude::*;
 use oxide_net::online::{MatchLevel, NetClock, NetPlugin, Peer, PeerLeft, PeerReady, SEND_EVERY, SessionEnded, WhoIAm};
 use oxide_net::{Copied, ObjectId, OnlyHere, Predicted, Role, ShareAppExt, Step, StepSystems, StillPlace};
-use oxide_physics::{CharacterState, RigidBody};
+use oxide_physics::{CharacterController, CharacterHistory, CharacterNow, CharacterState, RigidBody};
 use oxide_remote::EditorOnly;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 use crate::flow::{GameState, MatchState};
 use crate::mechanisms::DoorLeaf;
-use crate::player::{ControlledBy, LocalPlayer, PlayerInput, PlayerState, PlayerSystems, StepAction, StepActions, free_number};
+use crate::character::{FirstPersonController, ThirdPersonController};
+use crate::player::{ControlledBy, Controls, LocalPlayer, PlayerInput, PlayerState, PlayerSystems, StepAction, StepActions, free_number};
 
 /// On the server, on the [`PlayerState`] of somebody who plays at another machine.
 #[derive(Component, Clone, Debug)]
@@ -180,6 +182,19 @@ impl CharacterNews {
     }
 }
 
+/// To a client, with every state: where its own character was after a step, exactly. It
+/// arrives also when nothing changes: a prediction can be wrong about one that stands still.
+#[derive(Message, Serialize, Deserialize, Clone, Copy, Debug, MapEntities)]
+struct PawnNews {
+    #[entities]
+    pawn: Entity,
+    step: u32,
+    translation: Vec3,
+    rotation: Quat,
+    velocity: Vec3,
+    grounded: bool,
+}
+
 pub(crate) fn plugin(app: &mut App) {
     if !app.is_plugin_added::<NetPlugin>() {
         app.add_plugins(NetPlugin);
@@ -188,7 +203,12 @@ pub(crate) fn plugin(app: &mut App) {
         .add_client_message::<InputPacket>(Channel::Unreliable)
         .add_server_event::<YouAre>(Channel::Ordered)
         .make_event_independent::<YouAre>()
+        .add_mapped_server_message::<PawnNews>(Channel::Unreliable)
         .share_too::<CharacterNews>()
+        // What a client needs to move its character as the server does.
+        .share_too::<CharacterController>()
+        .share_too::<FirstPersonController>()
+        .share_too::<ThirdPersonController>()
         // Everything that physics or the game moves around is seen by the others.
         .add_systems(FixedPostUpdate, share_bodies.before(oxide_net::online::PlaceSystems::Take).run_if(in_state(ServerState::Running)))
         .add_observer(somebody_is_ready)
@@ -197,10 +217,10 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(back_alone)
         .add_observer(another_level)
         .add_systems(PreUpdate, hear_input.after(ServerSystems::Receive).run_if(in_state(ServerState::Running)))
-        .add_systems(PreUpdate, (take_my_place, whose_is_what, show_characters).chain().after(oxide_net::online::PlaceSystems::Show).run_if(is_client))
+        .add_systems(PreUpdate, (hear_of_my_pawn, take_my_place, whose_is_what, show_characters).chain().after(oxide_net::online::PlaceSystems::Show).run_if(is_client))
         .add_systems(FixedFirst, input_of_the_others.in_set(PlayerSystems::Step).after(StepSystems).run_if(in_state(ServerState::Running)))
         .add_systems(FixedLast, send_input.run_if(is_client))
-        .add_systems(FixedPostUpdate, tell_characters.before(oxide_net::online::ClockSystems::Send).run_if(in_state(ServerState::Running)))
+        .add_systems(FixedPostUpdate, (tell_characters, tell_owners).before(oxide_net::online::ClockSystems::Send).run_if(in_state(ServerState::Running)))
         .add_systems(Update, tell_ping.run_if(in_state(ServerState::Running)).run_if(bevy::time::common_conditions::on_timer(std::time::Duration::from_secs(1))));
 }
 
@@ -302,6 +322,22 @@ fn tell_characters(step: Res<Step>, mut characters: Query<(Entity, &CharacterSta
     }
 }
 
+fn tell_owners(
+    step: Res<Step>,
+    players: Query<(&RemotePlayer, &Controls)>,
+    characters: Query<(&Transform, &CharacterState), With<CharacterController>>,
+    mut news: MessageWriter<ToClients<PawnNews>>,
+) {
+    if !step.0.is_multiple_of(SEND_EVERY) {
+        return;
+    }
+    for (remote, controls) in &players {
+        let Some((pawn, (at, state))) = controls.pawn().and_then(|pawn| Some((pawn, characters.get(pawn).ok()?))) else { continue };
+        let message = PawnNews { pawn, step: step.0, translation: at.translation, rotation: at.rotation, velocity: state.velocity, grounded: state.grounded };
+        news.write(ToClients { targets: SendTargets::Single(ClientId::Client(remote.peer)), message });
+    }
+}
+
 fn tell_ping(connections: Query<&ConnectedClientStats>, mut players: Query<(&RemotePlayer, &mut PlayerState)>) {
     for (remote, mut player) in &mut players {
         let Ok(stats) = connections.get(remote.peer) else { continue };
@@ -339,18 +375,33 @@ fn take_my_place(
     }
 }
 
-/// The character of who plays here answers at once; the rest is shown as it arrives.
+fn hear_of_my_pawn(clock: Res<NetClock>, mut leaps: Local<u32>, mut news: MessageReader<PawnNews>, mut histories: Query<&mut CharacterHistory>) {
+    if std::mem::replace(&mut *leaps, clock.leaps) != clock.leaps {
+        for mut history in &mut histories {
+            history.forget();
+        }
+    }
+    for news in news.read() {
+        if let Ok(mut history) = histories.get_mut(news.pawn) {
+            history.hear(news.step, CharacterNow { translation: news.translation, rotation: news.rotation, velocity: news.velocity, grounded: news.grounded });
+        }
+    }
+}
+
+/// The character of who plays here answers at once; the rest is shown as it arrives. Only
+/// a character can be predicted: something else that a player moves answers after the way
+/// to the server and back.
 fn whose_is_what(
     mine: Query<Entity, With<LocalPlayer>>,
-    copies: Query<(Entity, &ControlledBy), With<Copied>>,
+    copies: Query<(Entity, &ControlledBy), (With<Copied>, With<CharacterController>)>,
     predicted: Query<(Entity, Option<&ControlledBy>), With<Predicted>>,
     mut commands: Commands,
 ) {
     for (pawn, _) in copies.iter().filter(|(_, by)| mine.contains(by.0)) {
-        commands.entity(pawn).try_remove::<Copied>().try_insert(Predicted);
+        commands.entity(pawn).try_remove::<Copied>().try_insert((Predicted, CharacterHistory::default()));
     }
     for (pawn, _) in predicted.iter().filter(|(_, by)| by.is_none_or(|by| !mine.contains(by.0))) {
-        commands.entity(pawn).try_remove::<Predicted>().try_insert(Copied);
+        commands.entity(pawn).try_remove::<(Predicted, CharacterHistory)>().try_insert(Copied);
     }
 }
 
@@ -417,7 +468,7 @@ fn back_alone(
     for (entity, id) in &arrived {
         // An object of the level stays, and is moved here again.
         if id.is_some_and(|id| !id.is_made()) {
-            commands.entity(entity).try_remove::<(Copied, Predicted)>();
+            commands.entity(entity).try_remove::<(Copied, Predicted, CharacterHistory)>();
         } else {
             commands.entity(entity).try_despawn();
         }
