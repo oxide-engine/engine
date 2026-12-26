@@ -352,7 +352,9 @@ On one PC (Ryzen 9 5950X), 2026-12-26.
 | A character alone at 150 ms (test) | 11 corrections in 7 s, 9.4 cm at most in a frame |
 | 8 players and 200 bodies that never rest (`bench_net`) | 0.9 ms a frame on the server, 94 kB/s to each |
 | Two players in the Third Person template | 1 kB/s from each, 5 kB/s to each |
-| A world with 10 000 changed objects | read a little at a time: see the test `a_big_world_is_saved_a_little_at_a_time` |
+| A world with 10 000 changed objects, saved by itself while the game goes on | 60 frames of a millisecond, then one of 11 ms; all at once it is 33 ms. The file is 160 kB |
+| The Linux server of the Third Person template, nobody in it, on a PC busy compiling | 6 ms a step (half a core), 390 MB of memory |
+| Its package | 160 MB, 60 MB in the zip |
 
 **Not verified**: machines in two different homes, a rented server, more than three real
 games together, a match that lasts hours.
