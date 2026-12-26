@@ -422,7 +422,7 @@ fn error(code: &'static str, message: impl Into<String>, span: Span) -> CompileE
 
 /// Free functions and namespaces that have side effects: never in a signal.
 const IMPURE_NAMESPACES: &[&str] = &["music", "level"];
-const IMPURE_FUNCTIONS: &[&str] = &["log", "spawn", "despawn", "send", "find_single", "count"];
+const IMPURE_FUNCTIONS: &[&str] = &["log", "spawn", "despawn", "send", "find_single", "find_nearest", "count"];
 
 struct Compiler<'a> {
     nodes: Vec<Node>,

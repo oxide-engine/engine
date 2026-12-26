@@ -97,7 +97,7 @@ component Hunter requires NavAgent {
     }
 
     fn visible_player() -> entity? {
-        let player = find_single(Player)?
+        let player = find_nearest(Player)?
         if can_see(player) { player } else { none }
     }
 

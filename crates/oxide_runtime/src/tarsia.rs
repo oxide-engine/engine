@@ -30,6 +30,7 @@ pub(crate) struct TarsiaGluePlugin;
 impl Plugin for TarsiaGluePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<natives::NativeRequests>()
+            .init_resource::<ToldCalls>()
             .add_systems(PreUpdate, natives::publish_runtime_natives)
             .add_systems(Update, natives::apply_native_requests);
         #[cfg(feature = "physics")]
@@ -53,6 +54,34 @@ impl Plugin for TarsiaGluePlugin {
                     .after(TarsiaSchedule::StepScripts)
                     .before(TarsiaSchedule::SyncColumns),
             );
+    }
+}
+
+/// What scripts called that happens on the machine of every player (`camera.*`,
+/// `controls.*`, `music.*`), until the match tells the others.
+#[derive(Resource, Clone, Default)]
+pub(crate) struct ToldCalls(std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<oxide_tarsia::vm::Value>)>>>);
+
+impl ToldCalls {
+    #[cfg(feature = "net")]
+    pub(crate) fn take(&self) -> Vec<(String, Vec<oxide_tarsia::vm::Value>)> {
+        self.0.lock().map(|mut calls| std::mem::take(&mut *calls)).unwrap_or_default()
+    }
+
+    /// `hook`, whose calls are for everybody.
+    #[allow(dead_code)]
+    fn telling(&self, hook: oxide_tarsia::bevy_runtime::NativeHook) -> oxide_tarsia::bevy_runtime::NativeHook {
+        if !cfg!(feature = "net") {
+            return hook;
+        }
+        let told = self.clone();
+        std::sync::Arc::new(move |name: &str, args: &[oxide_tarsia::vm::Value]| {
+            let answer = hook(name, args)?;
+            if let Ok(mut calls) = told.0.lock() {
+                calls.push((name.to_owned(), args.to_vec()));
+            }
+            Some(answer)
+        })
     }
 }
 
@@ -80,6 +109,7 @@ impl oxide_tarsia::bevy_runtime::ScriptPhysics for EnginePhysics {
 fn prepare_runtime_hooks(
     mut hooks: ResMut<TarsiaNativeHooks>,
     #[cfg(feature = "gameplay")] nav_entities: Query<(Entity, Option<&oxide_gameplay::nav::NavPath>), With<oxide_gameplay::nav::NavAgent>>,
+    #[cfg(feature = "gameplay")] pawns: Query<Entity, With<oxide_gameplay::player::ControlledBy>>,
 ) {
     let mut ext_nav = HashSet::new();
     let mut ext_status = std::collections::HashMap::new();
@@ -97,6 +127,10 @@ fn prepare_runtime_hooks(
     }
     hooks.external_nav_entities = ext_nav;
     hooks.external_nav_status = ext_status;
+    #[cfg(feature = "gameplay")]
+    {
+        hooks.players = pawns.iter().collect();
+    }
 }
 
 /// Overrides edited after the instance started (Details, undo, a drag in
@@ -474,6 +508,7 @@ mod natives {
 
     pub(super) fn publish_runtime_natives(
         requests: Res<NativeRequests>,
+        told: Res<super::ToldCalls>,
         hooks: Option<ResMut<TarsiaNativeHooks>>,
         #[cfg(feature = "audio")] analysis: Option<Res<oxide_audio::AudioAnalysis>>,
         #[cfg(feature = "audio")] clock: Option<Res<oxide_audio::MusicClock>>,
@@ -494,9 +529,9 @@ mod natives {
         };
         hooks.natives.insert("level".into(), level);
         #[cfg(feature = "gameplay")]
-        hooks.natives.insert("camera".into(), camera_hook(&requests));
+        hooks.natives.insert("camera".into(), told.telling(camera_hook(&requests)));
         #[cfg(feature = "gameplay")]
-        hooks.natives.insert("controls".into(), controls_hook(&requests));
+        hooks.natives.insert("controls".into(), told.telling(controls_hook(&requests)));
         #[cfg(feature = "audio")]
         {
             let music: NativeHook = {
@@ -524,7 +559,7 @@ mod natives {
                     Some(Value::Void)
                 })
             };
-            hooks.natives.insert("music".into(), music);
+            hooks.natives.insert("music".into(), told.telling(music));
             if let Some(analysis) = analysis {
                 let buses = Arc::new(analysis.buses.clone());
                 let bpm = analysis.bpm;
