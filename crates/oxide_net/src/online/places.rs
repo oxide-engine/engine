@@ -9,20 +9,12 @@ use bevy_replicon::shared::replication::registry::ctx::{RemoveCtx, WriteCtx};
 use std::collections::VecDeque;
 
 use super::clock::{ClockSystems, NetClock, SEND_EVERY};
-use crate::Role;
+
 use crate::place::Place;
+use crate::{Copied, Predicted, Role, StillPlace};
 
-/// On a client: this entity is moved here at once, with the same code as on the server, and
-/// not shown where the server says. The places that arrive are still in [`Places`].
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct Predicted;
-
-/// This shared entity is not told where it is: every machine finds it out by itself (a
-/// platform that is a function of time), or it does not matter.
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct StillPlace;
-
-/// On a client: the last places of an entity that arrived, with their step.
+/// On a client: the last places of an entity that arrived, with their step. Also of one that
+/// is [`Predicted`], which is not shown there.
 #[derive(Component, Clone, Debug, Default)]
 pub struct Places {
     known: VecDeque<(u32, Place)>,
@@ -86,7 +78,7 @@ pub(crate) fn plugin(app: &mut App) {
         .configure_sets(FixedPostUpdate, PlaceSystems::Take.before(ClockSystems::Send))
         .configure_sets(PreUpdate, PlaceSystems::Show.after(ClockSystems::Listen))
         .add_systems(FixedPostUpdate, take.in_set(PlaceSystems::Take).run_if(in_state(ServerState::Running)))
-        .add_systems(PreUpdate, (give_a_place, show).chain().in_set(PlaceSystems::Show).run_if(|role: Res<Role>| *role == Role::Client));
+        .add_systems(PreUpdate, (mark_copies, give_a_place, show).chain().in_set(PlaceSystems::Show).run_if(|role: Res<Role>| *role == Role::Client));
 }
 
 struct PlaceRule;
@@ -136,6 +128,13 @@ fn take(mut moved: Query<(Entity, &Transform, Option<(&mut Place, &mut Stride)>)
         if place.set_if_neq(now) {
             stride.0 = went;
         }
+    }
+}
+
+/// What arrives from the server is only shown here, unless somebody predicts it.
+fn mark_copies(new: Query<Entity, (With<Remote>, Without<Copied>, Without<Predicted>, Without<bevy::ecs::resource::IsResource>)>, mut commands: Commands) {
+    for entity in &new {
+        commands.entity(entity).try_insert(Copied);
     }
 }
 

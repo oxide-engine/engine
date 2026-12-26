@@ -1,10 +1,30 @@
 //! What the other players see.
 
-use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
-use bevy::reflect::{FromReflect, TypePath};
+use bevy::reflect::{FromReflect, GetTypeRegistration, TypePath};
 
-/// The components that reach the other players, by the full name of their type.
+/// The other players have this entity too, and see where it is. An entity with a component
+/// that is shared ([`ShareAppExt::share`]) needs no mark; this is for one that has none.
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Component, Default)]
+pub struct Shared;
+
+/// This entity is only for the machine that made it: the smoke of a shot, a marker on the
+/// ground. Not for the others, whatever it has.
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[reflect(Component, Default)]
+pub struct OnlyHere;
+
+/// The others are not told where this shared entity is: every machine finds it out by
+/// itself (a platform that is a function of time), or it never moves.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct StillPlace;
+
+/// On the server: this entity was made during play. The others do not have it from the level.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Made;
+
+/// The components and the resources that reach the other players, by the full name of their type.
 #[derive(Resource, Default)]
 pub struct SharedTypes {
     pub(crate) types: std::collections::BTreeMap<&'static str, fn(&mut App)>,
@@ -20,9 +40,17 @@ impl SharedTypes {
     }
 }
 
+/// How a component arrives: over the one that is there, or in its place.
+#[cfg(feature = "online")]
+pub use bevy_replicon::shared::replication::registry::receive_fns::MutWrite as Writable;
+#[cfg(not(feature = "online"))]
+pub trait Writable<C> {}
+#[cfg(not(feature = "online"))]
+impl<C, M> Writable<C> for M {}
+
 /// What can be shared: a component that the editor could show.
-pub trait Shareable: Component<Mutability = Mutable> + Reflect + FromReflect + TypePath + bevy::reflect::GetTypeRegistration {}
-impl<C: Component<Mutability = Mutable> + Reflect + FromReflect + TypePath + bevy::reflect::GetTypeRegistration> Shareable for C {}
+pub trait Shareable: Component<Mutability: Writable<Self>> + Reflect + FromReflect + TypePath + GetTypeRegistration {}
+impl<C: Component<Mutability: Writable<C>> + Reflect + FromReflect + TypePath + GetTypeRegistration> Shareable for C {}
 
 pub trait ShareAppExt {
     /// The other players see this component: when the server changes it, it changes on their
@@ -36,20 +64,61 @@ pub trait ShareAppExt {
     /// app.share::<Health>();
     /// ```
     fn share<C: Shareable>(&mut self) -> &mut Self;
+
+    /// As [`share`](Self::share), but only on entities that are shared for another reason:
+    /// for what nearly everything has, like `Visibility`.
+    fn share_too<C: Shareable>(&mut self) -> &mut Self;
+
+    /// Only for what is made during play: the others are told what it is made of, once and
+    /// when it changes. What is in the level they have already.
+    fn share_made<C: Shareable>(&mut self) -> &mut Self;
+
+    /// The other players see this resource.
+    fn share_resource<R: Resource + Shareable>(&mut self) -> &mut Self;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Marks,
+    Follows,
+    Made,
+    Resource,
+}
+
+fn share<C: Shareable>(app: &mut App, what: What) {
+    app.register_type::<C>();
+    #[cfg(feature = "online")]
+    let rule: fn(&mut App) = if what == What::Made { crate::online::share::rule_of_made::<C> } else { crate::online::share::rule::<C> };
+    #[cfg(not(feature = "online"))]
+    let rule: fn(&mut App) = |_| {};
+    let new = app.world_mut().get_resource_or_init::<SharedTypes>().types.insert(C::type_path(), rule).is_none();
+    #[cfg(feature = "online")]
+    match what {
+        What::Marks if new => crate::online::share::mark::<C>(app),
+        What::Resource if new => crate::online::share::mark_resource::<C>(app),
+        _ => {}
+    }
+    let _ = (new, what == What::Follows);
 }
 
 impl ShareAppExt for App {
     fn share<C: Shareable>(&mut self) -> &mut Self {
-        self.register_type::<C>();
-        #[cfg(feature = "online")]
-        let rule: fn(&mut App) = crate::online::share::rule::<C>;
-        #[cfg(not(feature = "online"))]
-        let rule: fn(&mut App) = |_| {};
-        let mut shared = self.world_mut().get_resource_or_init::<SharedTypes>();
-        if shared.types.insert(C::type_path(), rule).is_none() {
-            #[cfg(feature = "online")]
-            crate::online::share::mark::<C>(self);
-        }
+        share::<C>(self, What::Marks);
+        self
+    }
+
+    fn share_too<C: Shareable>(&mut self) -> &mut Self {
+        share::<C>(self, What::Follows);
+        self
+    }
+
+    fn share_made<C: Shareable>(&mut self) -> &mut Self {
+        share::<C>(self, What::Made);
+        self
+    }
+
+    fn share_resource<R: Resource + Shareable>(&mut self) -> &mut Self {
+        share::<R>(self, What::Resource);
         self
     }
 }

@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 # The network itself. Without it the crate is only the vocabulary (who has the authority,
 # what is shared), which costs nothing: a game that is played alone has the same code.
-online = ["dep:bevy_replicon", "dep:bevy_replicon_renet2", "dep:postcard", "bevy/bevy_state"]
+online = ["dep:bevy_replicon", "dep:bevy_replicon_renet2", "dep:postcard", "dep:windows", "bevy/bevy_state"]
 
 [dependencies]
 bevy.workspace = true
@@ -21,7 +21,7 @@ bevy_replicon_renet2 = { version = "=1.0.2", default-features = false, features 
 postcard = { version = "1.1", default-features = false, features = ["use-std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
+windows = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO"], optional = true }
 
 [dev-dependencies]
 oxide_physics.workspace = true

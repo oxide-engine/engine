@@ -19,7 +19,8 @@ use oxide_physics::{CharacterController, CharacterState, CharacterSystems, Force
 use oxide_spline::EaseCurve;
 
 use crate::character::{FirstPersonController, ThirdPersonController, game_running};
-use crate::flow::{GameplaySystems, PlayerPawn};
+use crate::flow::{GameplaySystems, PlayerPawn, rules_run};
+use oxide_net::{Copied, ShareAppExt, Step, StepSystems, StillPlace, has_authority};
 
 /// A door: its leaves are the objects below it with a [`DoorLeaf`].
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
@@ -204,17 +205,28 @@ pub struct PickedUp {
 #[derive(Component, Clone, Copy)]
 struct Rest(Transform);
 
-/// How far a [`Mover`] is.
-#[derive(Component, Default)]
-struct MoverState {
-    /// Seconds of its run, waits included.
-    time: f32,
-    started: bool,
+/// How far a [`Mover`] is. It changes only when the mover sets off or is held: where it is in
+/// between is a function of the step, on every machine.
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct MoverState {
+    /// Seconds of its run, waits included, when it last set off.
+    pub(crate) before: f32,
+    /// The step at which it last set off; `None`: it stands still.
+    pub(crate) since: Option<u32>,
+    pub(crate) started: bool,
+}
+
+impl MoverState {
+    fn time(&self, step: Step, step_secs: f32) -> f32 {
+        self.before + self.since.map_or(0.0, |since| step.since(since).max(0) as f32 * step_secs)
+    }
 }
 
 /// How far a [`Door`] is.
-#[derive(Component, Default)]
-struct DoorState {
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct DoorState {
     /// 0 closed, 1 open.
     opening: f32,
     /// Seconds since the last reason to be open.
@@ -230,9 +242,10 @@ struct DoorState {
     closing: bool,
 }
 
-/// A [`Pickup`] that was taken, and the seconds since.
-#[derive(Component)]
-struct Taken(f32);
+/// A [`Pickup`] that was taken, and the step when it was.
+#[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+pub struct Taken(u32);
 
 /// Who is inside each sensor.
 #[derive(Resource, Default)]
@@ -243,6 +256,7 @@ struct Inside(EntityHashMap<EntityHashSet>);
 pub struct MechanismSystems;
 
 pub(crate) fn plugin(app: &mut App) {
+    crate::net_core(app);
     app.register_type::<Door>()
         .register_type::<DoorLeaf>()
         .register_type::<Mover>()
@@ -253,12 +267,29 @@ pub(crate) fn plugin(app: &mut App) {
         .add_message::<PickedUp>()
         .add_message::<TriggerEntered>()
         .add_message::<TriggerExited>()
-        .configure_sets(FixedUpdate, MechanismSystems.in_set(GameplaySystems).before(CharacterSystems).before(PhysicsSystems).run_if(game_running))
+        // Not in `GameplaySystems`: what is only shown moves on every machine.
+        .configure_sets(FixedUpdate, MechanismSystems.after(StepSystems).before(CharacterSystems).before(PhysicsSystems).run_if(rules_run).run_if(game_running))
         // Always: what is inside at Stop still is when the next Play begins, and
         // the physics tells only the changes.
         .add_systems(FixedUpdate, who_is_inside.before(MechanismSystems))
-        .add_systems(FixedUpdate, (take_rest, (move_movers, move_doors, throw_up, pick_up)).chain().in_set(MechanismSystems))
-        .add_systems(Update, (come_back, show_pickups).chain().in_set(GameplaySystems).run_if(game_running))
+        .add_systems(
+            FixedUpdate,
+            (take_rest, start_movers.run_if(has_authority), (move_movers, (open_doors.run_if(has_authority), move_leaves).chain(), throw_up, (pick_up, come_back).run_if(has_authority)))
+                .chain()
+                .in_set(MechanismSystems),
+        )
+        .add_systems(Update, (hide_taken, show_pickups).chain().in_set(GameplaySystems).run_if(game_running))
+        .add_observer(shown_again)
+        // Others see them move as we do: what they need to know of each is little.
+        .share::<Door>()
+        .share::<DoorState>()
+        .share::<Mover>()
+        .share::<MoverState>()
+        .share::<Pickup>()
+        .share::<Taken>()
+        .share::<Inventory>()
+        .register_required_components::<Mover, StillPlace>()
+        .register_required_components::<Pickup, StillPlace>()
         .add_systems(Update, forget.run_if(not(game_running)));
 }
 
@@ -337,38 +368,47 @@ fn place(transform: &mut Mut<Transform>, wanted: Transform) {
     }
 }
 
-fn move_movers(
-    time: Res<Time>,
+/// Which movers set off or are held in this step.
+fn start_movers(
+    (time, step): (Res<Time>, Res<Step>),
     standing: Query<&StandingOn>,
     parents: Query<&ChildOf>,
     all: Query<(), With<Mover>>,
-    mut movers: Query<(Entity, &Mover, &mut MoverState, &Rest, &mut Transform)>,
+    mut movers: Query<(Entity, &Mover, &mut MoverState)>,
 ) {
     let stood_on: EntityHashSet = standing.iter().filter_map(|on| owner(on.entity?, &parents, &all)).collect();
-    for (entity, mover, mut state, rest, mut transform) in &mut movers {
-        if !state.started {
-            state.started = mover.start == MoverStart::AtOnce || stood_on.contains(&entity);
+    for (entity, mover, mut state) in &mut movers {
+        let started = state.started || mover.start == MoverStart::AtOnce || stood_on.contains(&entity);
+        let goes = started && !mover.stopped;
+        if started != state.started || goes != state.since.is_some() {
+            // The step that begins now is already on its way.
+            let last = step.0.wrapping_sub(1);
+            let before = state.time(Step(last), time.delta_secs());
+            *state = MoverState { before, since: goes.then_some(last), started };
         }
-        if !state.started || mover.stopped {
-            continue;
+    }
+}
+
+fn move_movers((time, step): (Res<Time>, Res<Step>), mut movers: Query<(&Mover, &MoverState, &Rest, &mut Transform)>) {
+    for (mover, state, rest, mut transform) in &mut movers {
+        if state.since.is_some() {
+            place(&mut transform, moved(&rest.0, mover.offset, mover.turn_degrees, way(mover, state.time(*step, time.delta_secs()))));
         }
-        state.time += time.delta_secs();
-        place(&mut transform, moved(&rest.0, mover.offset, mover.turn_degrees, way(mover, state.time)));
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn move_doors(
+fn open_doors(
     time: Res<Time>,
     inside: Res<Inside>,
     parents: Query<&ChildOf>,
     all: Query<(), With<Door>>,
     characters: Query<&GlobalTransform, With<CharacterController>>,
     mut doors: Query<(Entity, &Door, &GlobalTransform, &mut DoorState)>,
-    mut leaves: Query<(Entity, &DoorLeaf, &Rest, &mut Transform)>,
+    leaves: Query<(Entity, &DoorLeaf)>,
 ) {
     // The side only matters to the leaves that turn.
-    let turning: EntityHashSet = leaves.iter().filter(|(_, leaf, ..)| leaf.turn_degrees != 0.0).filter_map(|(leaf, ..)| owner(leaf, &parents, &all)).collect();
+    let turning: EntityHashSet = leaves.iter().filter(|(_, leaf)| leaf.turn_degrees != 0.0).filter_map(|(leaf, _)| owner(leaf, &parents, &all)).collect();
     // The first who came near each door.
     let mut near: EntityHashMap<Vec3> = EntityHashMap::default();
     for (sensor, who) in &inside.0 {
@@ -379,7 +419,8 @@ fn move_doors(
         }
     }
     let dt = time.delta_secs();
-    for (door, settings, place, mut state) in &mut doors {
+    for (door, settings, place, mut known) in &mut doors {
+        let mut state = *known;
         let visitor = near.get(&door).filter(|_| settings.automatic && !settings.locked);
         let asked = settings.open || visitor.is_some();
         // Not while it is open: it would close on who is going through.
@@ -402,9 +443,16 @@ fn move_doors(
         state.closing = !(asked || waits);
         let opens = !state.closing && state.from_behind == state.wanted_from_behind;
         state.opening = (state.opening + if opens { step } else { -step }).clamp(0.0, 1.0);
+        // How long it has been alone matters only until it closes: the others do not hear of
+        // every step in which nothing happens.
+        state.alone = state.alone.min(settings.closes_after.max(0.0));
+        known.set_if_neq(state);
     }
+}
+
+fn move_leaves(parents: Query<&ChildOf>, all: Query<(), With<Door>>, doors: Query<&DoorState>, mut leaves: Query<(Entity, &DoorLeaf, &Rest, &mut Transform)>) {
     for (leaf, moves, rest, mut transform) in &mut leaves {
-        let Some((_, _, _, state)) = owner(leaf, &parents, &all).and_then(|door| doors.get(door).ok()) else { continue };
+        let Some(state) = owner(leaf, &parents, &all).and_then(|door| doors.get(door).ok()) else { continue };
         let turn = if state.from_behind { -moves.turn_degrees } else { moves.turn_degrees };
         place(&mut transform, moved(&rest.0, moves.slide, turn, EaseCurve::SMOOTH.at(state.opening)));
     }
@@ -420,8 +468,9 @@ fn throw_up(
     parents: Query<&ChildOf>,
     all: Query<(), With<JumpPad>>,
     pads: Query<&JumpPad>,
-    mut characters: Query<(&CharacterController, &mut CharacterState)>,
-    mut bodies: Query<(&RigidBody, Option<&mut Forces>), Without<CharacterController>>,
+    // Not the ones that are only shown: who plays here is thrown up at once, too.
+    mut characters: Query<(&CharacterController, &mut CharacterState), Without<Copied>>,
+    mut bodies: Query<(&RigidBody, Option<&mut Forces>), (Without<CharacterController>, Without<Copied>)>,
     settings: Option<Res<oxide_physics::PhysicsSettings>>,
     mut commands: Commands,
 ) {
@@ -460,7 +509,8 @@ fn pick_up(
     inside: Res<Inside>,
     parents: Query<&ChildOf>,
     all: Query<(), With<Pickup>>,
-    mut pickups: Query<(&Pickup, &mut Visibility), Without<Taken>>,
+    step: Res<Step>,
+    pickups: Query<&Pickup, Without<Taken>>,
     mut players: Query<Option<&mut Inventory>, Player>,
     mut messages: MessageWriter<PickedUp>,
     mut commands: Commands,
@@ -469,7 +519,7 @@ fn pick_up(
     for (sensor, who) in &inside.0 {
         let Some(entity) = owner(*sensor, &parents, &all) else { continue };
         let Some(&player) = who.iter().find(|who| players.contains(**who)) else { continue };
-        let Ok((pickup, mut visibility)) = pickups.get_mut(entity) else { continue };
+        let Ok(pickup) = pickups.get(entity) else { continue };
         if !taken.insert(entity) {
             continue;
         }
@@ -477,18 +527,27 @@ fn pick_up(
             inventory.add(&pickup.item, pickup.amount);
         }
         messages.write(PickedUp { pickup: entity, player, item: pickup.item.clone(), amount: pickup.amount });
-        *visibility = Visibility::Hidden;
-        commands.entity(entity).try_insert(Taken(0.0));
+        commands.entity(entity).try_insert(Taken(step.0));
     }
 }
 
-fn come_back(time: Res<Time>, mut taken: Query<(Entity, &Pickup, &mut Taken, &mut Visibility)>, mut commands: Commands) {
-    for (entity, pickup, mut taken, mut visibility) in &mut taken {
-        taken.0 += time.delta_secs();
-        if pickup.respawn_seconds > 0.0 && taken.0 >= pickup.respawn_seconds {
-            *visibility = Visibility::Inherited;
+fn come_back((time, step): (Res<Time>, Res<Step>), taken: Query<(Entity, &Pickup, &Taken)>, mut commands: Commands) {
+    for (entity, pickup, taken) in &taken {
+        if pickup.respawn_seconds > 0.0 && step.since(taken.0) as f32 * time.delta_secs() >= pickup.respawn_seconds {
             commands.entity(entity).try_remove::<Taken>();
         }
+    }
+}
+
+fn hide_taken(mut taken: Query<&mut Visibility, Added<Taken>>) {
+    for mut visibility in &mut taken {
+        *visibility = Visibility::Hidden;
+    }
+}
+
+fn shown_again(back: On<Remove<Taken>>, mut pickups: Query<&mut Visibility>) {
+    if let Ok(mut visibility) = pickups.get_mut(back.entity) {
+        *visibility = Visibility::Inherited;
     }
 }
 
@@ -552,7 +611,10 @@ mod tests {
         initializes(forget);
         initializes(who_is_inside);
         initializes(move_movers);
-        initializes(move_doors);
+        initializes(open_doors);
+        initializes(move_leaves);
+        initializes(start_movers);
+        initializes(hide_taken);
         initializes(throw_up);
         initializes(pick_up);
         initializes(come_back);

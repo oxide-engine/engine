@@ -16,7 +16,7 @@ use bevy_replicon::prelude::*;
 pub use bevy_replicon as replicon;
 
 pub use clock::{Beat, ClockSystems, NetClock, SEND_EVERY, STEPS_LEAD};
-pub use places::{PlaceSystems, Places, Predicted, StillPlace};
+pub use places::{PlaceSystems, Places};
 pub use session::{
     HostOptions, JoinOptions, LevelReady, MatchLevel, Peer, PeerJoined, PeerLeft, PeerReady, Session, SessionEnded, SessionRequest, SessionState, WhoIAm,
 };
@@ -41,6 +41,8 @@ impl Plugin for NetPlugin {
                     .set(ServerPlugin { tick_schedule: None, ..ServerPlugin::new(FixedPostUpdate) }),
             )
             .add_plugins(bevy_replicon_renet2::RepliconRenetPlugins)
-            .add_plugins((session::plugin, clock::plugin, places::plugin));
+            .add_plugins((session::plugin, clock::plugin, places::plugin))
+            .add_observer(share::sign)
+            .add_observer(share::keep_here);
     }
 }

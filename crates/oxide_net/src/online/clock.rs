@@ -3,7 +3,7 @@
 //! The server counts its steps. A client knows from the [`Beat`]s that arrive where the
 //! server is, and keeps two times of its own:
 //!
-//! - [`NetClock::step`], **ahead** of the server: the input of a step must be there when the
+//! - [`Step`], **ahead** of the server: the input of a step must be there when the
 //!   server gets to that step. The server says how early the input arrives, and the client
 //!   runs a little faster or slower until it is early enough and no more;
 //! - [`NetClock::shown`], **behind** the server: where other players and objects are drawn,
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::session::{Peer, SessionState};
 use super::Session;
-use crate::Role;
+use crate::{Role, Step};
 
 /// Steps between two states that the server sends: 32 a second at 64 steps.
 pub const SEND_EVERY: u32 = 2;
@@ -30,9 +30,6 @@ const MOST_BEHIND: f32 = 32.0;
 /// The clock of the match.
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct NetClock {
-    /// The step that runs, or ran last. Alone and on the server it counts from the start of
-    /// the program; on a client it is ahead of the server's.
-    pub step: u32,
     /// The time that is drawn, in steps of the server: what is not predicted is shown where
     /// it was then.
     pub shown: f64,
@@ -51,7 +48,7 @@ pub struct NetClock {
 
 impl Default for NetClock {
     fn default() -> Self {
-        Self { step: 0, shown: 0.0, heard: 0, margin: 0.0, jitter: 0.0, arrival: 0.0, synced: false, leaps: 0 }
+        Self { shown: 0.0, heard: 0, margin: 0.0, jitter: 0.0, arrival: 0.0, synced: false, leaps: 0 }
     }
 }
 
@@ -63,7 +60,7 @@ impl NetClock {
 
     /// Another server, another time.
     pub(crate) fn start_over(&mut self) {
-        *self = Self { step: self.step, leaps: self.leaps.wrapping_add(1), ..default() };
+        *self = Self { leaps: self.leaps.wrapping_add(1), ..default() };
     }
 
     /// How far behind the server's news things are drawn, in steps.
@@ -89,8 +86,6 @@ pub struct Beat {
 pub enum ClockSystems {
     /// `PreUpdate`: what arrived is known, and what time it is.
     Listen,
-    /// `FixedFirst`: a new step has its number.
-    Count,
     /// `FixedPostUpdate`: the state of this step leaves, if it is its turn.
     Send,
 }
@@ -101,26 +96,21 @@ pub(crate) fn plugin(app: &mut App) {
         .make_message_independent::<Beat>()
         .configure_sets(PreUpdate, ClockSystems::Listen.after(ClientSystems::Receive))
         .add_systems(PreUpdate, listen.in_set(ClockSystems::Listen))
-        .add_systems(FixedFirst, count.in_set(ClockSystems::Count))
         .add_systems(FixedPostUpdate, send.in_set(ClockSystems::Send).run_if(in_state(ServerState::Running)));
 }
 
-fn count(mut clock: ResMut<NetClock>) {
-    clock.step = clock.step.wrapping_add(1);
-}
-
 /// The state of the world leaves with the number of the step it was taken at.
-fn send(clock: Res<NetClock>, mut tick: ResMut<ServerTick>, peers: Query<(Entity, &Peer)>, mut beats: MessageWriter<ToClients<Beat>>) {
-    if !clock.step.is_multiple_of(SEND_EVERY) {
+fn send(step: Res<Step>, mut tick: ResMut<ServerTick>, peers: Query<(Entity, &Peer)>, mut beats: MessageWriter<ToClients<Beat>>) {
+    if !step.0.is_multiple_of(SEND_EVERY) {
         return;
     }
-    let ahead = clock.step.wrapping_sub(tick.get());
+    let ahead = step.0.wrapping_sub(tick.get());
     if ahead != 0 {
         tick.increment_by(ahead);
     }
     for (entity, peer) in &peers {
-        let margin = peer.newest_input.map(|newest| (newest.wrapping_sub(clock.step) as i32).clamp(-999, 999) as i16);
-        beats.write(ToClients { targets: SendTargets::Single(ClientId::Client(entity)), message: Beat { step: clock.step, margin } });
+        let margin = peer.newest_input.map(|newest| (newest.wrapping_sub(step.0) as i32).clamp(-999, 999) as i16);
+        beats.write(ToClients { targets: SendTargets::Single(ClientId::Client(entity)), message: Beat { step: step.0, margin } });
     }
 }
 
@@ -135,12 +125,13 @@ fn listen(
     real: Res<Time<Real>>,
     mut fixed: ResMut<Time<Fixed>>,
     mut clock: ResMut<NetClock>,
+    mut step: ResMut<Step>,
 ) {
     if *role != Role::Client {
         if !beats.is_empty() {
             beats.clear();
         }
-        let shown = clock.step as f64;
+        let shown = step.0 as f64;
         if clock.synced || clock.shown != shown {
             clock.bypass_change_detection().shown = shown;
             clock.synced = false;
@@ -166,7 +157,7 @@ fn listen(
             clock.shown = clock.arrival - clock.behind() as f64;
             // Without a report of the server yet: the input takes as long as the news did.
             let there_and_back = (stats.rtt / step_secs) as f32;
-            clock.step = beat.step.wrapping_add((there_and_back + clock.wanted_margin()).ceil() as u32);
+            step.0 = beat.step.wrapping_add((there_and_back + clock.wanted_margin()).ceil() as u32);
             clock.synced = true;
             clock.leaps = clock.leaps.wrapping_add(1);
             clock.margin = clock.wanted_margin();
@@ -178,7 +169,7 @@ fn listen(
                 clock.margin += (margin as f32 - clock.margin) * 0.2;
                 let off = clock.wanted_margin() - clock.margin;
                 if off.abs() > LEAP && session.state == SessionState::Playing {
-                    clock.step = clock.step.wrapping_add_signed(off.round() as i32);
+                    step.0 = step.0.wrapping_add_signed(off.round() as i32);
                     clock.margin += off.round();
                     clock.leaps = clock.leaps.wrapping_add(1);
                 }

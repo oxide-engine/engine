@@ -28,7 +28,7 @@ use bevy::input::InputSystems;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use oxide_net::{Role, has_authority};
+use oxide_net::{Role, ShareAppExt, StepSystems, has_authority};
 use oxide_remote::EditorOnly;
 
 use crate::character::{FirstPersonController, ThirdPersonController, game_running};
@@ -43,8 +43,6 @@ pub struct PlayerState {
     pub name: String,
     /// 1, 2, 3… in the order they came; the number of who left is given again.
     pub number: u32,
-    /// Always the same for this person.
-    pub identity: u64,
     pub score: i64,
     /// Meaningless when the [`GameMode`](crate::flow::GameMode) has infinite lives.
     pub lives_left: u32,
@@ -224,6 +222,31 @@ impl PlayerInput {
         }
         next
     }
+
+    /// Looks where it did, and does nothing.
+    #[cfg(feature = "online")]
+    pub(crate) fn at_rest(&self) -> Self {
+        Self { actions: Vec::new(), steer: None, ..self.clone() }
+    }
+
+    /// The presses of `other` count too.
+    #[cfg(feature = "online")]
+    pub(crate) fn also_press(&mut self, other: &Self) {
+        for (index, late) in other.actions.iter().enumerate().filter(|(_, action)| action.just_pressed) {
+            if self.actions.len() <= index {
+                self.actions.resize(index + 1, StepAction::default());
+            }
+            let action = &mut self.actions[index];
+            if !action.just_pressed {
+                *action = StepAction { just_pressed: true, pressed: true, value: if action.pressed { action.value } else { late.value }, just_released: false };
+            }
+        }
+    }
+
+    #[cfg(feature = "online")]
+    pub(crate) fn made_of(actions: Vec<StepAction>, yaw: u16, pitch: i16, steer: Option<[i16; 2]>, names: &StepActions) -> Self {
+        Self { actions, yaw, pitch, steer, names: names.names.clone() }
+    }
 }
 
 /// The names of the actions that are part of a [`PlayerInput`], sorted: all but the local ones.
@@ -312,9 +335,9 @@ pub enum PlayerSystems {
 }
 
 pub(crate) fn plugin(app: &mut App) {
+    crate::net_core(app);
     app.init_resource::<LocalPlayers>()
         .init_resource::<StepActions>()
-        .init_resource::<Role>()
         .register_type::<PlayerState>()
         .register_type::<LocalPlayer>()
         .register_type::<LocalPlayers>()
@@ -330,7 +353,10 @@ pub(crate) fn plugin(app: &mut App) {
                 (name_actions, listen).chain().in_set(PlayerSystems::Listen),
             ),
         )
+        .configure_sets(FixedFirst, PlayerSystems::Step.after(StepSystems))
         .add_systems(FixedFirst, step.in_set(PlayerSystems::Step))
+        .share::<PlayerState>()
+        .share_too::<ControlledBy>()
         .add_systems(
             RunFixedMainLoop,
             (possess.run_if(game_running).run_if(has_authority), release.run_if(not(game_running))).in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
