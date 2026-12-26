@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalState {
     /// The level open last time: it is reopened with the project.
@@ -18,6 +18,12 @@ pub struct LocalState {
     /// new build compiles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_game_build: Option<StoredPath>,
+    /// How many play when Play begins; without it, one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play_players: Option<u32>,
+    /// The network between them: delay (ms), jitter (ms), lost packets (%).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub play_network: Option<[f32; 3]>,
 }
 
 /// The files that held one value each before `state.toml`.

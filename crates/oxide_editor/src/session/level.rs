@@ -173,6 +173,7 @@ impl Session {
             ..Default::default()
         };
         self.scene_path = None;
+        self.recall_players(cx);
         self.look_for_saved_copy(cx);
     }
 

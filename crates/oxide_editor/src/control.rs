@@ -645,7 +645,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         methods::BRP => {
             let method = str_param(&params, "method")?.to_owned();
             let brp_params = params.get("params").cloned();
-            let client = client(cx)?;
+            let client = client_of(&params, cx)?;
             Ok(Step::Offload {
                 work: Box::new(move || client.call(&method, brp_params)),
                 after: None,
@@ -753,8 +753,32 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             done(json!("cleared"))
         }
         methods::PLAY_START => {
-            session.update(cx, |session, cx| session.play(cx));
+            let players = number_of_players(&params)?;
+            session.update(cx, |session, cx| {
+                if let Some(players) = players {
+                    session.set_play_players(players, cx);
+                }
+                session.play(cx);
+            });
             done(json!("starting"))
+        }
+        methods::PLAY_PLAYERS => {
+            let players = number_of_players(&params)?;
+            let network = params.get("network").map(network_param).transpose()?;
+            session.update(cx, |session, cx| {
+                if let Some(players) = players {
+                    session.set_play_players(players, cx);
+                }
+                if let Some(network) = network {
+                    session.set_play_network(network, cx);
+                }
+            });
+            let session = session.read(cx);
+            done(json!({ "players": session.play_players(), "network": session.play_network(), "running": session.other_players() }))
+        }
+        methods::NET_STATUS => {
+            let client = client_of(&params, cx)?;
+            Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::net::methods::NET_STATUS, None)), after: None })
         }
         methods::PLAY_SIMULATE => {
             session.update(cx, |session, cx| session.simulate(cx));
@@ -771,7 +795,7 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
         }
         methods::PLAY_KEY | methods::PLAY_MOUSE | methods::PLAY_TEXT | methods::PLAY_GAMEPAD | methods::PLAY_SEQUENCE | methods::PLAY_RELEASE => {
             let input = play_input(method, &params)?;
-            let client = client(cx)?;
+            let client = client_of(&params, cx)?;
             Ok(Step::Offload {
                 work: Box::new(move || {
                     let mut state = client.play_input(&input)?;
@@ -1618,6 +1642,39 @@ pub(crate) fn short_status(cx: &App) -> Value {
     })
 }
 
+/// The game of the `player` in the parameters; without one, the viewport's.
+fn client_of(params: &Value, cx: &App) -> Result<Arc<BrpClient>> {
+    match params.get("player").filter(|player| !player.is_null()) {
+        None => client(cx),
+        Some(player) => {
+            let number = player.as_u64().context("`player` must be a number")? as u32;
+            if number <= 1 {
+                return client(cx);
+            }
+            Session::global(cx).read(cx).client_of(number).with_context(|| format!("there is no player {number}: play.start with `players`"))
+        }
+    }
+}
+
+fn number_of_players(params: &Value) -> Result<Option<u32>> {
+    use crate::session::players::MOST_PLAYERS;
+    let Some(players) = params.get("players").filter(|players| !players.is_null()) else { return Ok(None) };
+    let players = players.as_u64().filter(|players| (1..=MOST_PLAYERS as u64).contains(players)).with_context(|| format!("`players` must be from 1 to {MOST_PLAYERS}"))?;
+    Ok(Some(players as u32))
+}
+
+fn network_param(value: &Value) -> Result<oxide_protocol::net::NetSlow> {
+    use crate::session::players::NETWORKS;
+    match value.as_str() {
+        Some(name) => NETWORKS
+            .iter()
+            .find(|kind| kind.id == name)
+            .map(|kind| kind.slow)
+            .with_context(|| format!("unknown network \"{name}\"; one of {:?}", NETWORKS.iter().map(|kind| kind.id).collect::<Vec<_>>())),
+        None => serde_json::from_value(value.clone()).context("`network`: a name or { \"delay_ms\", \"jitter_ms\", \"lost_percent\" }"),
+    }
+}
+
 pub(crate) fn client(cx: &App) -> Result<Arc<BrpClient>> {
     let session = Session::global(cx);
     let session = session.read(cx);
@@ -1711,9 +1768,11 @@ fn play_input(method: &str, params: &Value) -> Result<oxide_protocol::editing::P
         return Ok(PlayInput { steps: Vec::new(), release: true });
     }
     if method == methods::PLAY_SEQUENCE {
-        return Ok(serde_json::from_value(params.clone())?);
+        return Ok(PlayInput { release: false, ..serde_json::from_value(json!({ "steps": params.get("steps") }))? });
     }
     let mut step = params.as_object().cloned().unwrap_or_default();
+    // Whose game it is for: see `client_of`.
+    step.remove("player");
     let what = method.trim_start_matches("play.");
     // A text that looks like a number or a word of JSON is still a text.
     if method == methods::PLAY_TEXT

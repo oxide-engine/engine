@@ -28,6 +28,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 mod folders;
+pub mod players;
 pub mod pivot;
 pub mod level;
 pub mod show;
@@ -238,6 +239,12 @@ pub struct Session {
     show_on: bool,
     /// The show started with "Launch Show Without Editor".
     launched_show: Option<show::LaunchedShow>,
+    /// How many play when Play begins.
+    play_players: u32,
+    /// The network between them.
+    play_network: oxide_protocol::net::NetSlow,
+    /// The games of the players after the first, during Play.
+    others: Vec<players::OtherPlayer>,
     /// The last state announced with the text in the viewport.
     hinted: (bool, bool, bool),
     /// In Play, detached from the game camera.
@@ -521,6 +528,9 @@ impl Session {
                 show_pending: false,
                 show_on: false,
                 launched_show: None,
+                play_players: 1,
+                play_network: Default::default(),
+                others: Vec::new(),
                 hinted: Default::default(),
                 ejected: false,
                 simulating: false,
@@ -664,6 +674,7 @@ impl Session {
             self.selection = std::mem::take(&mut self.level.selection);
             self.selected = None;
         }
+        self.stop_others();
         // The old process (if any) dies here: `Drop` terminates it.
         self.game = None;
         self.switching = false;
@@ -737,7 +748,8 @@ impl Session {
         self.loading = Loading::Game;
         let (sender, receiver) = mpsc::channel();
         let cvars: Vec<(String, String)> = self.cvar_overrides.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
-        match GameProcess::spawn(&executable, project.as_deref(), &cvars, self.main_hwnd, sender) {
+        let launch = oxide_protocol::LaunchArgs { parent_hwnd: Some(self.main_hwnd), ..Default::default() };
+        match GameProcess::spawn(&executable, project.as_deref(), &cvars, launch, sender) {
             Ok(game) => {
                 self.log.editor(Level::Info, trf("Starting {path} (BRP port {port})", &[("path", &executable.display()), ("port", &game.brp_port)]));
                 let client = Arc::new(BrpClient::new(game.brp_port));
@@ -887,6 +899,7 @@ impl Session {
                 changed = true;
             }
         }
+        changed |= self.follow_others();
         if let Some(game) = &mut self.game
             && let Some(status) = game.exit_status()
         {
@@ -1711,7 +1724,11 @@ impl Session {
     }
 
     fn start_play(&mut self, simulate: bool, cx: &mut Context<Self>) {
-        self.run_brp("Play", cx, move |client| client.play_start(simulate), move |this, (), cx| {
+        let players = if simulate { 1 } else { self.play_players() };
+        self.run_brp("Play", cx, move |client| client.play_start(simulate, players), move |this, started, cx| {
+            if let Some(address) = started.join {
+                this.start_others(address, cx);
+            }
             this.level_parked();
             this.playing = true;
             (this.ejected, this.simulating) = (simulate, simulate);
@@ -1736,6 +1753,7 @@ impl Session {
         if !self.playing {
             return;
         }
+        self.stop_others();
         self.run_brp("Stop", cx, |client| client.play_stop(), |this, recovered, cx| {
             this.playing = false;
             // The game ends show mode with Play.

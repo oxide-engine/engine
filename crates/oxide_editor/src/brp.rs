@@ -462,9 +462,8 @@ impl BrpClient {
         self.call_typed(editing::methods::PLAY_INPUT_STATE, editing::PlayInputState { id, ..Default::default() })
     }
 
-    pub fn play_start(&self, simulate: bool) -> Result<()> {
-        self.call(editing::methods::PLAY_START, Some(serde_json::to_value(editing::PlayStart { simulate })?))?;
-        Ok(())
+    pub fn play_start(&self, simulate: bool, players: u32) -> Result<editing::PlayStarted> {
+        self.call_typed(editing::methods::PLAY_START, &editing::PlayStart { simulate, players })
     }
 
     pub fn play_stop(&self) -> Result<editing::SceneRecovered> {

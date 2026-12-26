@@ -167,6 +167,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("axes-actor", include_bytes!("../assets/icons/axes-actor.svg")),
     ("select-all", include_bytes!("../assets/icons/select-all.svg")),
     ("simulate", include_bytes!("../assets/icons/simulate.svg")),
+    ("players", include_bytes!("../assets/icons/players.svg")),
     ("vertex-paint", include_bytes!("../assets/icons/vertex-paint.svg")),
     ("erase", include_bytes!("../assets/icons/erase.svg")),
     ("show-volumes", include_bytes!("../assets/icons/show-volumes.svg")),

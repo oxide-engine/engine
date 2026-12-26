@@ -7,7 +7,7 @@
 //! placeholder stays in its place.
 
 use crate::context_menu::{self, ContextMenu};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use super::{PanelKind, bounds_tracker, panel_presentation};
 use crate::session::{GameState, Session, SnapKind};
 use crate::ui;
@@ -410,6 +410,8 @@ pub fn play_toolbar(cx: &mut gpui::App) -> gpui::AnyElement {
                     .tooltip(ui::tooltip(crate::actions::tip(&tr(eject_tip), "play.eject", cx))),
             )
         })
+        // How many play, and on what network.
+        .child(players_menu(session.clone(), playing, cx))
         // What the level does by itself, without a player in it.
         .when(!playing, |this| {
             let simulate = session.clone();
@@ -522,6 +524,51 @@ fn weather_menu(density: Density, cx: &gpui::App) -> impl IntoElement {
         });
     let tip = crate::actions::tip(&tr("Preview Weather: show a weather in the viewport without changing the level"), "viewport.preview_weather_off", cx);
     ui::with_tooltip("view-weather-tip", button, tip)
+}
+
+/// "Players": how many play when Play begins, and how bad the network between them is. The
+/// number is shown when it is not one; the network can be changed while they play.
+fn players_menu(session: gpui::Entity<Session>, playing: bool, cx: &gpui::App) -> impl IntoElement + use<> {
+    use crate::bar_menu::BarMenu as _;
+    use crate::session::players::{MOST_PLAYERS, NETWORKS};
+    use gpui_component::button::Button;
+    use gpui_component::menu::PopupMenuItem;
+    use gpui_component::{Selectable, Sizable};
+
+    let players = session.read(cx).play_players();
+    let label: SharedString = if players > 1 { format!("{players} ▾").into() } else { "▾".into() };
+    let button = Button::new("play-players")
+        .icon(crate::icons::component("players"))
+        .label(label)
+        .with_size(gpui_component::Size::Size(px(BAR_ICON / 0.75)))
+        .h(px(BAR_HEIGHT))
+        .text_sm()
+        .selected(players > 1)
+        .bar_menu(move |mut menu, _, cx| {
+            let (players, network) = {
+                let session = session.read(cx);
+                (session.play_players(), session.play_network())
+            };
+            menu = menu.label(tr("Number of Players"));
+            for number in [1, 2, 3, 4, MOST_PLAYERS] {
+                let label: SharedString = match number {
+                    1 => tr("One Player"),
+                    _ => trf("{count} Players", &[("count", &number)]).into(),
+                };
+                let session = session.clone();
+                let item = PopupMenuItem::new(label).checked(players == number).disabled(playing);
+                menu = menu.item(item.on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_play_players(number, cx))));
+            }
+            menu = menu.separator().label(tr("Network Between Them"));
+            for kind in &NETWORKS {
+                let session = session.clone();
+                let item = PopupMenuItem::new(tr(kind.label)).checked(network == kind.slow);
+                menu = menu.item(item.on_click(move |_, _, cx| session.update(cx, |session, cx| session.set_play_network(kind.slow, cx))));
+            }
+            menu
+        });
+    let tip = crate::actions::tip(&tr("Players: how many play when Play begins, each in a window of their own, and the network between them"), "play.toggle", cx);
+    ui::with_tooltip("play-players-tip", button, tip)
 }
 
 /// "Compile": the icon tells whether the code is up to date, changed or has errors.

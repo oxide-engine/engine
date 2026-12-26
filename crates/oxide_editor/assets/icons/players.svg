@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>players</title>
+  <circle cx="23" cy="20" r="10.500" fill="#ffffff"/>
+  <path d="M4 55 V50 A19 17 0 0 1 42 50 V55 Z" fill="#ffffff"/>
+  <path d="M39 9.900 A10.500 10.500 0 0 1 39 30.100 A15.500 15.500 0 0 0 39 9.900 Z" fill="#ffffff"/>
+  <path d="M46.500 35.500 A19 17 0 0 1 60 50 V55 H48 V49 A23 23 0 0 0 40.500 34.300 A20 20 0 0 1 46.500 35.500 Z" fill="#ffffff"/>
+</svg>
