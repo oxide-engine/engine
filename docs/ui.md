@@ -12,6 +12,8 @@ commands.spawn_hud("ui/hud.oxui");
 commands.open_screen("ui/screens/main_menu.oxui");
 ```
 
+A screen opened like this is over every one already open.
+
 ## The choice: bevy_ui and bevy_ui_widgets
 
 We evaluated the possible routes with Bevy 0.20 (December 2026):

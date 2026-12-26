@@ -405,6 +405,19 @@ fn a_clock_that_is_far_off() {
     }
 }
 
+/// The machine of the server turns off: there is no time for a goodbye.
+#[test]
+fn a_server_that_closes_is_not_a_connection_that_is_lost() {
+    let mut all = Match::new(1, default());
+    all.server.world_mut().write_message(AppExit::Success);
+    all.server.update();
+    for _ in 0..20 {
+        all.clients[0].update();
+    }
+    let session = all.clients[0].world().resource::<Session>();
+    assert_eq!((session.state, session.error.as_str()), (SessionState::Offline, "the match was closed"));
+}
+
 /// With the password one gets in; without it, or with another, nobody answers.
 #[test]
 fn a_password() {
@@ -415,7 +428,7 @@ fn a_password() {
     let port = server.world().resource::<Session>().port;
     let mut try_with = |password: &str, frames: usize| {
         let mut client = app("client");
-        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), password: password.to_owned() }));
+        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), password: password.to_owned(), ..default() }));
         for _ in 0..frames {
             server.update();
             client.update();
@@ -434,7 +447,8 @@ fn nobody_answers() {
     // A port that is surely free: it was just given to somebody who left.
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
-    for _ in 0..64 * 40 {
+    // Ten seconds: nobody sits longer in front of a menu that says nothing.
+    for _ in 0..64 * 10 {
         client.update();
         let session = client.world().resource::<Session>();
         if session.state == SessionState::Offline && !session.error.is_empty() {
@@ -493,7 +507,7 @@ fn a_menu_lists_the_servers_that_one_of_them_knows() {
     assert_eq!((server.players, server.max_players, server.password, server.level.as_str(), server.other_version), (1, 5, true, "camp", false));
 
     // It is an address to join at, and a full list does not trouble who plays.
-    client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: found.servers[0].address.clone(), password: "ab".to_owned() }));
+    client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: found.servers[0].address.clone(), password: "ab".to_owned(), ..default() }));
     for _ in 0..400 {
         for server in &mut servers {
             server.update();

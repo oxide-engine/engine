@@ -42,8 +42,9 @@ The same game, with the same code, is played in four ways:
 ## Try it in the editor
 
 Press **Play** for one player. For more, open the menu with the people beside Play and choose how many: the viewport is
-the player who hosts, each of the others has a window. Press Play, then *Start with everybody* in the viewport. From the same menu you can try a slow network. **Window › Players**
-shows who plays, how late they are and how often their character had to be corrected.
+the player who hosts, each of the others has a window. Press Play, then *Start with everybody* in the viewport. From the same
+menu you can try a slow network. **Window › Players** shows who plays, how late they are and how often their character had to be
+corrected.
 
 For two on one screen press Play, then *Two on this screen*. Connect a gamepad first: without one the second player
 can only watch, and their half of the screen says so.
@@ -66,6 +67,17 @@ The camp can be saved (*Esc*, *Save / Load*) by whoever hosts: the nights, the t
 ## Put a server online
 
 A server is this same game without window, graphics card or sound. It is always on, and nobody has to host.
+
+In short: one command on your PC builds the server; you copy it to a machine that is always on, and start it; you write its
+address in the game, once. From then on *Find a game* shows that server to everybody, and every other one you add.
+
+```text
+ your PC                       a machine on the internet          who plays
+ oxide package --server linux
+        └── copy ───────────►  the server, UDP port 7777  ◄────── Find a game › Join
+                                        ▲
+                                        └── "I am here too" ──── your other servers
+```
 
 You need a machine with a public address: any small rented Linux server (a *VPS*), 64-bit Intel or AMD, with 1 GB of memory
 or more.
@@ -199,7 +211,7 @@ everybody can work out alone does not have to travel (the hour of the sky, in `s
 |---|---|
 | The match is not in the list, in the same house | the firewall of whoever hosts stops it: allow the game in *Windows Security › Firewall*; or write the address that the pause menu shows |
 | *Nobody answered* | the address, the port or the password is wrong, or UDP port 7777 is closed on the way |
-| *The two games are not the same version* | build and give the same version to everybody, server included |
+| *That game is another version* | build and give the same version to everybody, server included |
 | The second player does not move | connect a gamepad: the first one goes to them |
 | The server says that the port is used | another one is running: stop it, or use `--port` |
 | What does the server say? | `journalctl -fu <name>` with systemd, `docker logs` with Docker, or `logs/game.log` in its data folder |

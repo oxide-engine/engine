@@ -252,7 +252,7 @@
         // Of this game.
         "over_the_camp": (background: "#00000070"),
         "half_button": (width: "144px", min_width: "0px"),
-        "error": (color: "danger", font_size: 16, text_align: Center, max_width: "560px"),
+        "error": (color: "danger", font_size: 16, text_align: Center, max_width: "100%"),
         "server_row": (direction: Row, align: Center, gap: "14px", width: "100%", padding: "8px 12px", radius: "6px", background: "#ffffff0a"),
         "server_name": (color: "text", font: "bold", font_size: 19, grow: 1),
         "tag": (font_size: 13, color: "text_dim", padding: "1px 7px", radius: "8px", background: "#ffffff18"),

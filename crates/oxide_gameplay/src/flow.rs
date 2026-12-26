@@ -278,7 +278,12 @@ pub fn rules_run(state: Option<Res<State<GameState>>>, mode: Option<Res<GameMode
     }
 }
 
-/// On a dedicated server that waits for its players.
+/// On a dedicated server where nobody plays, and that waits for its players
+/// ([`GameMode::waits_for_players`]).
+pub fn server_is_empty(mode: Option<Res<GameMode>>, role: Option<Res<Role>>, players: Query<(), With<PlayerState>>) -> bool {
+    nobody_is_here(mode.as_deref(), role.as_deref(), players.is_empty())
+}
+
 fn nobody_is_here(mode: Option<&GameMode>, role: Option<&Role>, empty: bool) -> bool {
     empty && role == Some(&Role::Server) && mode.is_some_and(|mode| mode.waits_for_players)
 }

@@ -243,6 +243,8 @@ the rest.
   (`oxide_build::package::server`).
 - Its systems run on one thread: waking the others for hundreds of short systems cost more
   than the systems.
+- With nobody in it, it stands still (`GameMode::waits_for_players`) and goes round ten times a second instead of 64; the first
+  packet of who arrives, or asks for the list, wakes it at once (`rest_while_empty`).
 - `kill`, systemd, Docker and Ctrl+C close it after the world is saved.
 
 **Security.** With a password whoever does not know it stays out, and what travels is
@@ -266,6 +268,9 @@ before netcode sees them: they begin with `OXMATCH1`, as none of netcode's can.
 - **A server is the list of the others.** A dedicated one tells the `KnownServers` every 30 seconds that it is there
   (`HostOptions::announce` and `--announce` add others), and they tell whoever asks. The first server put online is the list, and there
   is no service to write, host or pay. The game of a player at home is not announced: nobody could reach it.
+- **The version** is worked out, nobody writes it: the names of what is shared, and the fields inside with their types
+  (`shape_of` in `online/share.rs`). Two builds of the same code have the same one on Windows and on Linux. A game with another
+  one is marked in the list, and refused when it knocks.
 - It comes from anybody, so: a question is 1100 bytes and an answer is never longer (a server cannot be used to flood somebody else); a
   server is in the list only after it answered, with a number that was sent to it, at the address it seems to write from; an address of
   a house is told only inside the house.
@@ -377,6 +382,8 @@ On one PC (Ryzen 9 5950X), 2026-12-26.
 | A world with 10 000 changed objects, saved by itself while the game goes on | 60 frames of a millisecond, then one of 11 ms; all at once it is 33 ms. The file is 160 kB |
 | The Linux server of the Third Person template, nobody in it, on a PC busy compiling | 6 ms a step (half a core), 390 MB of memory |
 | Its package | 160 MB, 60 MB in the zip |
+| The Co-op template on a Linux with systemd (Debian in Docker), with the commands of the package's README | it starts, is restarted with its world in under a second, and whoever comes back is where they were; 330 MB of memory |
+| Two servers of the Co-op template (Ubuntu in WSL), the second told only of the first; a game on Windows that knows only the first | both in the list, joined with a click in less than a second |
 
 **Not verified**: machines in two different homes, a rented server, more than three real
 games together, a match that lasts hours.

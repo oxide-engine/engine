@@ -234,6 +234,22 @@ impl Sign {
     }
 }
 
+/// For a server with nothing to do: waits, but not longer than this, nor once a packet is
+/// there. Who knocks or asks for the list has the answer at once.
+pub fn wait_for_a_packet(world: &World, at_most: Duration) {
+    /// What a wait costs, and the delay of an answer.
+    const LOOK_EVERY: Duration = Duration::from_millis(4);
+    let Some(sign) = world.get_resource::<Sign>() else { return };
+    let start = std::time::Instant::now();
+    while start.elapsed() < at_most {
+        match sign.socket.peek_from(&mut [0]) {
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(LOOK_EVERY),
+            // Windows says that one byte is too little for it, as an error.
+            _ => return,
+        }
+    }
+}
+
 pub(crate) fn plugin(app: &mut App) {
     app.init_resource::<GameName>()
         .init_resource::<ServerList>()
@@ -638,5 +654,24 @@ mod tests {
     fn a_level_has_a_short_name() {
         assert_eq!(level_name("levels/forest_camp.scn.ron"), "forest_camp");
         assert_eq!(level_name(""), "");
+    }
+
+    #[test]
+    fn a_server_that_rests_is_woken_by_who_knocks() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_nonblocking(true).unwrap();
+        let at = socket.local_addr().unwrap();
+        let mut world = World::new();
+        let waited = |world: &World| {
+            let start = std::time::Instant::now();
+            wait_for_a_packet(world, Duration::from_millis(400));
+            start.elapsed()
+        };
+        assert!(waited(&world) < Duration::from_millis(100), "it hosts nothing: there is nobody to wait for");
+        world.insert_resource(Sign::new(socket, Inbox::default(), &HostOptions::default(), &KnownServers::default()));
+        assert!(waited(&world) >= Duration::from_millis(400));
+        // Larger than what is looked at.
+        UdpSocket::bind("127.0.0.1:0").unwrap().send_to(&[1; 1100], at).unwrap();
+        assert!(waited(&world) < Duration::from_millis(200));
     }
 }
