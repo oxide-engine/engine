@@ -42,6 +42,7 @@ pub mod player;
 mod mover_ghost;
 mod rail_gizmos;
 pub mod save;
+pub mod split_screen;
 pub mod view;
 
 use bevy::prelude::*;
@@ -55,7 +56,7 @@ pub struct OxideGameplayPlugin;
 
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((input::plugin, player::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
+        app.add_plugins((input::plugin, player::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin, split_screen::plugin));
         app.add_plugins((mechanisms::plugin, mover_ghost::plugin));
         #[cfg(feature = "online")]
         app.add_plugins(online::plugin);
@@ -139,9 +140,10 @@ pub mod prelude {
         CurrentNavMesh, NavAgent, NavMeshIgnore, NavMeshSettings, NavMeshStatus, NavPath, NavPathStatus, NavSystems,
         RebuildNavMesh,
     };
-    pub use crate::player::{ControlledBy, Controls, Devices, LocalPawns, LocalPlayer, LocalPlayers, PlayerInput, PlayerState, PlayerSystems};
+    pub use crate::player::{ControlledBy, Controls, Devices, LocalInput, LocalPawns, LocalPlayer, LocalPlayers, PlayerInput, PlayerState, PlayerSystems};
     pub use oxide_net::prelude::*;
     pub use crate::save::{LoadFinished, SaveFinished, SaveMigrations, SavePolicy, SaveRequest, SaveSettings, SaveStatus, Saveable};
+    pub use crate::split_screen::{PlayerView, SplitLayout, SplitScreen};
     pub use crate::view::{GameView, GameViewSystems, ViewBlend, ViewChoice, ViewCommand, ViewTransition};
     pub use crate::OxideGameplayPlugin;
     pub use oxide_spline::{EaseCurve, Spline};

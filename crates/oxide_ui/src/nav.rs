@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use bevy::text::TextEditChange;
 use bevy::ui::Checked;
 use bevy::ui_widgets::{Activate, ScrollIntoView, SliderRange, SliderStep, SliderValue, ValueChange};
+use oxide_gameplay::player::{LocalPlayer, PlayerState};
 use oxide_gameplay::input::{ActionDef, ActionKind, ActionState, InputActionSystems, InputAppExt, InputMap, InputSource, Rebinding};
 use oxide_protocol::ui::{UiAction, UiNavigate, WidgetKind};
 
@@ -231,13 +232,32 @@ impl Dir {
 const REPEAT_DELAY: f32 = 0.35;
 const REPEAT_EVERY: f32 = 0.11;
 
+/// What everybody at this machine presses in a menu: a second player has a gamepad of their
+/// own, and the menus are for all.
+fn pressed_by_anybody(world: &mut World) -> (Vec2, [bool; 4]) {
+    let mut others = world.query::<(&PlayerState, &LocalPlayer)>();
+    let first = others.iter(world).map(|(player, _)| player.number).min();
+    let others = others.iter(world).filter(|(player, _)| Some(player.number) != first).map(|(_, local)| &local.actions);
+    let mut axis = Vec2::ZERO;
+    let mut pressed = [false; 4];
+    for actions in std::iter::once(world.resource::<ActionState>()).chain(others) {
+        let theirs = actions.axis2d(NAVIGATE);
+        if theirs.length_squared() > axis.length_squared() {
+            axis = theirs;
+        }
+        for (pressed, action) in pressed.iter_mut().zip([CONFIRM, BACK, NEXT_TAB, PREV_TAB]) {
+            *pressed |= actions.just_pressed(action);
+        }
+    }
+    (axis, pressed)
+}
+
 /// Reads the `ui_*` actions (and the simulated ones) and moves focus or acts.
 fn navigate(world: &mut World, mut repeat: Local<Repeat>) {
     let dt = world.resource::<Time<Real>>().delta_secs();
     let mut inputs: Vec<UiNavigate> = std::mem::take(&mut world.resource_mut::<InjectedNav>().0);
     {
-        let actions = world.resource::<ActionState>();
-        let axis = actions.axis2d(NAVIGATE);
+        let (axis, [confirm, back, next_tab, previous_tab]) = pressed_by_anybody(world);
         let direction = if axis.length() < 0.5 {
             None
         } else if axis.x.abs() > axis.y.abs() {
@@ -274,16 +294,16 @@ fn navigate(world: &mut World, mut repeat: Local<Repeat>) {
                 Dir::Right => UiNavigate::Right,
             });
         }
-        if actions.just_pressed(CONFIRM) {
+        if confirm {
             inputs.push(UiNavigate::Confirm);
         }
-        if actions.just_pressed(BACK) {
+        if back {
             inputs.push(UiNavigate::Back);
         }
-        if actions.just_pressed(NEXT_TAB) {
+        if next_tab {
             inputs.push(UiNavigate::NextTab);
         }
-        if actions.just_pressed(PREV_TAB) {
+        if previous_tab {
             inputs.push(UiNavigate::PreviousTab);
         }
     }

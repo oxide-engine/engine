@@ -1,0 +1,57 @@
+// The HUD of a player. `player:` is the one whose screen, or whose half of it, this is.
+(
+    root: (
+        id: "hud",
+        class: ["hud"],
+        style: (direction: Column, justify: SpaceBetween),
+        children: [
+            // Above: the friends, the fire and the night, the lives.
+            (style: (direction: Row, justify: SpaceBetween, align: Start, width: "100%"), children: [
+                (
+                    id: "team",
+                    kind: List(source: "CampView.team", scroll: false),
+                    style: (width: "190px", gap: "2px"),
+                    children: [(
+                        class: ["row"],
+                        style: (gap: "8px"),
+                        children: [
+                            (kind: Text(), class: ["mate"], bind: [(to: Text, path: "item.name"), (to: Color, path: "item.color")]),
+                            (kind: Text(text: "@hud.down"), class: ["tag", "tag_bad"], bind: [(to: Visible, path: "item.down")]),
+                            (kind: Text(), class: ["hint"], bind: [(to: Text, path: "item.ping", format: "{} ms"), (to: Visible, path: "item.ping")]),
+                        ],
+                    )],
+                ),
+                (id: "camp", class: ["column"], style: (align: Center, gap: "5px"), children: [
+                    (id: "night", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "CampView.night", format: "@hud.night")]),
+                    (id: "passed", kind: ProgressBar(min: 0, max: 1), class: ["bar"], style: (accent: "#8fb4ff"), bind: [(path: "CampView.passed")]),
+                    (id: "fire", kind: ProgressBar(min: 0, max: 1), class: ["bar"], style: (height: "16px", accent: "#ff8a2a"), bind: [(path: "CampView.fire")]),
+                    (id: "fire_secs", kind: Text(), class: ["hint"], bind: [(to: Text, path: "CampView.fire_secs", format: "@hud.fire"), (to: Visible, path: "CampView.low", not: true)]),
+                    (id: "low", kind: Text(text: "@hud.low"), class: ["warning"], bind: [(to: Visible, path: "CampView.low")]),
+                ]),
+                (class: ["column"], style: (align: End, width: "190px"), children: [
+                    (id: "lives", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "player:PlayerState.lives_left", format: "@hud.lives")]),
+                    (id: "score", kind: Text(), class: ["hint"], bind: [(to: Text, path: "player:PlayerState.score", format: "@hud.score")]),
+                ]),
+            ]),
+            // Below: what the key does, the wood on the back, the health.
+            (style: (direction: Column, align: Center, gap: "10px", width: "100%"), children: [
+                (id: "no_gamepad", kind: Text(text: "@hud.no_gamepad"), class: ["prompt"], bind: [(to: Visible, path: "player:Status.no_gamepad")]),
+                (id: "back_soon", kind: Text(), class: ["prompt"], bind: [(to: Text, path: "player:PlayerState.respawn_in", format: "@hud.back_soon"), (to: Visible, path: "player:PlayerState.respawn_in")]),
+                (id: "down", kind: Text(), class: ["prompt", "warning"], bind: [(to: Text, path: "player:Status.waiting", format: "@hud.you_are_down"), (to: Visible, path: "player:Status.down")]),
+                (id: "prompt", class: ["prompt"], style: (direction: Row, align: Center, gap: "10px"), bind: [(to: Visible, path: "player:Status.prompt")], children: [
+                    (kind: Text(), class: ["key"], bind: [(to: Text, path: "player:Status.key")]),
+                    (kind: Text(), class: ["label"], bind: [(to: Text, path: "player:Status.prompt")]),
+                ]),
+                (id: "progress", kind: ProgressBar(min: 0, max: 1), class: ["bar"], bind: [(path: "player:Status.progress"), (to: Visible, path: "player:Status.progress")]),
+                (class: ["row"], style: (gap: "18px"), children: [
+                    (id: "logs", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "player:Status.logs", format: "@hud.logs")]),
+                    (id: "health", kind: ProgressBar(min: 0, max: 1), class: ["bar"], style: (accent: "good"), bind: [(path: "player:Status.health")]),
+                    (id: "plant", class: ["row"], style: (gap: "8px"), bind: [(to: Visible, path: "player:Status.can_plant")], children: [
+                        (kind: Text(), class: ["key"], bind: [(to: Text, path: "player:Status.plant_key")]),
+                        (kind: Text(text: "@hud.plant"), class: ["hint"]),
+                    ]),
+                ]),
+            ]),
+        ],
+    ),
+)

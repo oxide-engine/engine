@@ -33,6 +33,7 @@ use oxide_remote::EditorOnly;
 
 use crate::character::{FirstPersonController, ThirdPersonController, game_running};
 use crate::flow::{MatchScoped, PlayerPawn};
+use crate::split_screen::PlayerView;
 use crate::input::{ActionKind, ActionState, InjectedInput, InputActionSystems, InputMap, RawInput, Rebinding, evaluate};
 
 /// A person who plays.
@@ -107,6 +108,36 @@ impl Controls {
     }
 }
 
+/// What the players of this machine do, for what belongs to one screen: their camera, a menu.
+#[derive(SystemParam)]
+pub struct LocalInput<'w, 's> {
+    first: Res<'w, ActionState>,
+    players: Query<'w, 's, (Entity, &'static PlayerState, &'static LocalPlayer)>,
+}
+
+impl LocalInput<'_, '_> {
+    /// The actions of the player a camera belongs to; a camera of nobody is of the first.
+    pub fn of(&self, view: Option<&PlayerView>) -> &ActionState {
+        let Some(view) = view else { return &self.first };
+        let first = self.players.iter().min_by_key(|(_, player, _)| player.number).map(|(entity, ..)| entity);
+        match self.players.get(view.player) {
+            Ok((entity, _, local)) if Some(entity) != first => &local.actions,
+            _ => &self.first,
+        }
+    }
+
+    /// Of everybody at this machine, the first player before the others.
+    pub fn all(&self) -> impl Iterator<Item = &ActionState> {
+        let first = self.players.iter().map(|(_, player, _)| player.number).min();
+        std::iter::once(&*self.first).chain(self.players.iter().filter(move |(_, player, _)| Some(player.number) != first).map(|(.., local)| &local.actions))
+    }
+
+    /// Somebody at this machine pressed it.
+    pub fn just_pressed(&self, action: &str) -> bool {
+        self.all().any(|actions| actions.just_pressed(action))
+    }
+}
+
 /// Whose character is whose, for what follows the player on the screen.
 #[derive(SystemParam)]
 pub struct LocalPawns<'w, 's> {
@@ -124,6 +155,14 @@ impl LocalPawns<'_, '_> {
     /// The character of a player.
     pub fn of(&self, player: Entity) -> Option<Entity> {
         self.controls.get(player).ok()?.pawn()
+    }
+
+    /// The camera with this view follows this one: it is of its player.
+    pub fn seen_by(&self, view: Option<&PlayerView>, pawn: Entity) -> bool {
+        match view {
+            Some(view) => self.of(view.player) == Some(pawn),
+            None => self.may_follow(pawn),
+        }
     }
 
     /// The camera follows this one: it is of the first player here, or, as long as they

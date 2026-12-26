@@ -8,6 +8,8 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::browse::Inbox;
+
 /// Makes the network of this program slower and worse than it is, to see how a game plays
 /// far from the server. It counts for what this program sends and for what it receives:
 /// `delay_ms` is there and back, as the delay that players know.
@@ -56,6 +58,8 @@ pub(crate) struct Socket {
     random: u64,
     outgoing: VecDeque<Packet>,
     incoming: VecDeque<Packet>,
+    /// Where the questions of who looks for a match go.
+    inbox: Option<Inbox>,
 }
 
 impl std::fmt::Debug for Socket {
@@ -71,7 +75,22 @@ impl Socket {
         // Each socket loses other packets: one that tries again is not lost again.
         static SOCKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let random = SOCKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        Ok(Self { inner, slow, random, outgoing: VecDeque::new(), incoming: VecDeque::new() })
+        Ok(Self { inner, slow, random, outgoing: VecDeque::new(), incoming: VecDeque::new(), inbox: None })
+    }
+
+    pub(crate) fn with_inbox(mut self, inbox: Inbox) -> Self {
+        self.inbox = Some(inbox);
+        self
+    }
+
+    /// The next packet of the match.
+    fn next(&mut self, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        loop {
+            let (length, from) = ServerSocket::try_recv(&mut self.inner, buffer)?;
+            if !self.inbox.as_ref().is_some_and(|inbox| inbox.take(from, &buffer[..length])) {
+                return Ok((length, from));
+            }
+        }
     }
 
     /// 0 to 1.
@@ -94,9 +113,9 @@ impl Socket {
     fn receive(&mut self, buffer: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
         let (slow, now) = self.slow.get();
         if slow.is_off() && self.incoming.is_empty() {
-            return ServerSocket::try_recv(&mut self.inner, buffer);
+            return self.next(buffer);
         }
-        while let Ok((length, address)) = ServerSocket::try_recv(&mut self.inner, buffer) {
+        while let Ok((length, address)) = self.next(buffer) {
             if let Some(due) = self.delayed(slow, now) {
                 self.incoming.push_back(Packet { due, address, bytes: buffer[..length].to_vec() });
             }
@@ -140,7 +159,7 @@ impl Socket {
 /// *next* thing it receives. A player whose game crashed would stop the server from
 /// hearing the others for that frame, again and again until they time out.
 #[cfg(windows)]
-fn ignore_closed_ports(socket: &std::net::UdpSocket) {
+pub(crate) fn ignore_closed_ports(socket: &std::net::UdpSocket) {
     use std::os::windows::io::AsRawSocket;
     use windows::Win32::Networking::WinSock::{SIO_UDP_CONNRESET, SOCKET, WSAIoctl};
     let off = 0u32;
@@ -152,7 +171,7 @@ fn ignore_closed_ports(socket: &std::net::UdpSocket) {
 }
 
 #[cfg(not(windows))]
-fn ignore_closed_ports(_: &std::net::UdpSocket) {}
+pub(crate) fn ignore_closed_ports(_: &std::net::UdpSocket) {}
 
 macro_rules! same_for_both {
     () => {

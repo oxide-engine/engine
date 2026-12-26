@@ -297,6 +297,9 @@ pub fn readme(kind: Kind, product: &ProductInfo) -> String {
          \x20   --password <text>     only who knows it gets in, and the connection is encrypted;\n\
          \x20                         OXIDE_PASSWORD in the environment does the same, and does not\n\
          \x20                         show in the list of the programs that run\n\
+         \x20   --name <text>         how it is called in the list of servers of the game\n\
+         \x20   --announce <address>  another server of the game, already online: this one tells it\n\
+         \x20                         that it exists, and appears in the list of who asks there\n\
          \x20   --world <name>        keeps a world: opens it at the start, saves it every five\n\
          \x20                         minutes and when the server closes\n\
          \x20   --data <folder>       where worlds and logs are ({folder})\n\n\
@@ -307,11 +310,64 @@ pub fn readme(kind: Kind, product: &ProductInfo) -> String {
     if kind == Kind::ServerLinux {
         let _ = write!(
             text,
-            "\nWith Docker, in this folder:\n\n    docker build -t {image} .\n    docker run -p 7777:7777/udp -v {image}-data:/data {image}\n",
-            image = product.executable.to_ascii_lowercase()
+            "\nAlways on, started again by the machine (systemd). As root, in this folder:\n\n\
+             \x20   mkdir -p /opt/{image} && cp -r . /opt/{image} && chmod +x /opt/{image}/{program}\n\
+             \x20   cp {service} /etc/systemd/system/\n\
+             \x20   systemctl enable --now {image}\n\
+             \x20   journalctl -fu {image}          (what it says)\n\n\
+             Its name and its password go in /etc/{image}.env, one on each line, before it starts:\n\n\
+             \x20   OXIDE_SERVER_NAME=The name in the list\n\
+             \x20   OXIDE_PASSWORD=only for friends\n\n\
+             Or with Docker, in this folder:\n\n\
+             \x20   docker build -t {image} .\n\
+             \x20   docker run -d --restart always -p 7777:7777/udp -v {image}-data:/data {image}\n",
+            image = short_name(product),
+            service = service_file(product),
         );
     }
     text
+}
+
+/// What the server is called on a machine: `my-game-server`.
+fn short_name(product: &ProductInfo) -> String {
+    let mut name = String::new();
+    for letter in product.executable.chars() {
+        // `CampServer` is `camp-server`.
+        if letter.is_uppercase() && name.chars().last().is_some_and(|last| last.is_ascii_lowercase()) {
+            name.push('-');
+        }
+        name.push(if letter.is_ascii_alphanumeric() { letter.to_ascii_lowercase() } else { '-' });
+    }
+    name.trim_matches('-').to_owned()
+}
+
+pub fn service_file(product: &ProductInfo) -> String {
+    format!("{}.service", short_name(product))
+}
+
+/// For a machine that keeps it always on: the world is saved when it stops, and is there when
+/// it starts again.
+pub fn service(product: &ProductInfo) -> String {
+    let (program, short) = (Kind::ServerLinux.program(product), short_name(product));
+    format!(
+        "[Unit]\n\
+         Description={name}: dedicated server\n\
+         Wants=network-online.target\n\
+         After=network-online.target\n\n\
+         [Service]\n\
+         WorkingDirectory=/opt/{short}\n\
+         ExecStart=/opt/{short}/{program} --world world --data /var/lib/{short}\n\
+         EnvironmentFile=-/etc/{short}.env\n\
+         # A user of its own, that can write only its worlds.\n\
+         DynamicUser=yes\n\
+         StateDirectory={short}\n\
+         Restart=always\n\
+         RestartSec=3\n\
+         TimeoutStopSec=30\n\n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        name = product.name,
+    )
 }
 
 /// For who wants the server in a container.
@@ -355,5 +411,10 @@ mod tests {
         }
         assert_eq!(Kind::parse("server-linux"), Some(Kind::ServerLinux));
         assert_eq!(Kind::parse("mac"), None);
+        let server = Kind::ServerLinux.product(ProductInfo::resolve(None, "My Game", "1.0.0"));
+        assert_eq!(service_file(&server), "my-game-server.service");
+        let text = service(&server);
+        assert!(text.contains(&format!("/{} --world world --data /var/lib/my-game-server", Kind::ServerLinux.program(&server))), "{text}");
+        assert!(readme(Kind::ServerLinux, &server).contains("systemctl enable --now my-game-server"));
     }
 }

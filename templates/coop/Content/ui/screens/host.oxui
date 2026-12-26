@@ -1,0 +1,41 @@
+// Hosting: what is written here is in the resource `Menu` (`src/menu.rs`).
+(
+    on_back: [Close],
+    root: (
+        id: "host",
+        class: ["screen", "over_the_camp"],
+        children: [(
+            id: "card",
+            class: ["card", "wide_card"],
+            style: (align: Stretch),
+            children: [
+                (id: "title", kind: Text(text: "@menu.host"), class: ["title"]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@menu.your_name"), class: ["setting_label"]),
+                    (id: "player", kind: TextField(placeholder: "@menu.your_name.hint", max_length: 24), bind: [(path: "Menu.player", write: true)]),
+                ]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@menu.game_name"), class: ["setting_label"]),
+                    (id: "game", kind: TextField(placeholder: "@menu.game_name.hint", max_length: 40), bind: [(path: "Menu.game", write: true)]),
+                ]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@menu.password"), class: ["setting_label"]),
+                    (id: "password", kind: TextField(placeholder: "@menu.password.hint", max_length: 40), bind: [(path: "Menu.password", write: true)]),
+                ]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(), class: ["setting_label"], bind: [(to: Text, path: "Menu.places", format: "@menu.places")]),
+                    (id: "places", kind: Slider(min: 2, max: 8, step: 1), bind: [(path: "Menu.places", write: true)]),
+                ]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@menu.second_player"), class: ["setting_label"]),
+                    (id: "second_player", kind: Toggle(), bind: [(path: "Menu.second_player", write: true)]),
+                ]),
+                (id: "hint", kind: Text(text: "@menu.host.hint"), class: ["hint"]),
+                (id: "buttons", class: ["button_row"], children: [
+                    (id: "start", kind: Button(text: "@menu.start"), class: ["primary"], on_click: [Event("host")], focus: true),
+                    (id: "back", kind: Button(text: "@settings.back"), on_click: [Close]),
+                ]),
+            ],
+        )],
+    ),
+)

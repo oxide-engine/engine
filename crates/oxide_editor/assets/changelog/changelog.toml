@@ -1,8 +1,8 @@
 # What changed in each release, for who uses the editor (Help > Changelog).
 #
-# The newest first, one release a day at most. When a release is made, set the
-# date of the first one to that day; the first change after a release starts a
-# new one. Write what the user can do now, not how it was made: a sentence or
+# The newest first. When a release is made, set the date of the first one to that
+# day; the first change after a release starts a new one, also on the same day: the
+# window opens for the entries that were not seen yet. Write what the user can do now, not how it was made: a sentence or
 # two per highlight, a line for the rest, nothing that only matters to us.
 #
 # `media` is a file of this folder, 16:9 (1280x720): .webp, .png, .jpg, .gif,
@@ -10,7 +10,7 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
-date = "2026-12-27"
+date = "2026-12-26"
 title = "Play together"
 summary = "Your game is played by several people: one of them hosts, or a server that you put on a machine, Windows or Linux. You write the game once."
 also = [
@@ -23,10 +23,16 @@ also = [
     "The game can save by itself while it is played (`SaveSettings::autosave_minutes`).",
     "`oxide package --server linux` (or `windows`): a dedicated server, compiled on your PC. A password keeps strangers out and encrypts the connection.",
     "Tarsia: `find_nearest(Player)`, for games with more than one.",
+    "Rust: `GameFlow::PlayerDied` and `AddScore` say which player, and lives are in `PlayerState`. Games saved before are not read. The page Updating of the docs has the list.",
 ]
 fixed = [
     "A level opened in the middle of a match gives a character to who plays.",
 ]
+
+[[release.highlight]]
+title = "Several players, one Play"
+text = "Choose how many play and press Play: each player has a window, and you can try how the game feels when the others are far away. Multiplayer is new: it was not tried yet between two homes."
+docs = "gameplay/multiplayer"
 
 [[release]]
 date = "2026-12-26"

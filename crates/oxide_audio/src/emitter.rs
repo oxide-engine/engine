@@ -430,6 +430,9 @@ pub(crate) struct ListenerFrame {
     pub id: ListenerId,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// Nobody else listens: with more players a sound goes from one to the other at once,
+    /// and that is not a speed.
+    pub one: bool,
 }
 
 /// Structural part (serial, needs the bus track): starts, stops or
@@ -542,7 +545,7 @@ pub(crate) fn update_voice(emitter: &AudioEmitter, playback: &mut EmitterPlaybac
     if let Some(track) = &mut slot.track {
         track.set_position(mint(position), tween);
         playback.distance = Some(position.distance(listener.position));
-        if dt > 0.0 {
+        if dt > 0.0 && listener.one {
             doppler = doppler_ratio(position, velocity, listener.position, listener.velocity, emitter.doppler);
         }
     } else {

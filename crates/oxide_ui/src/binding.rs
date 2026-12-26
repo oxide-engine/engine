@@ -88,7 +88,8 @@ pub enum Owner {
     SelfEntity,
     /// The entity with this `Name`.
     Named(String),
-    /// Who plays at this machine: their `PlayerState`, or the character they move.
+    /// Who plays at this machine: their `PlayerState`, or the character they move. In a
+    /// divided window, the one the root is for ([`UiPlayer`](crate::root::UiPlayer)).
     LocalPlayer,
 }
 
@@ -167,8 +168,9 @@ fn owner_entity(world: &mut World, source: &Source, component: ComponentId, root
             None
         }
         Owner::LocalPlayer => {
+            let whose = world.get::<crate::root::UiPlayer>(root).map(|player| player.0);
             let mut players = world.query_filtered::<(Entity, &PlayerState, Option<&Controls>), With<LocalPlayer>>();
-            let (player, _, controls) = players.iter(world).min_by_key(|(_, player, _)| player.number)?;
+            let (player, _, controls) = players.iter(world).min_by_key(|(entity, player, _)| (Some(*entity) != whose, player.number))?;
             std::iter::once(player).chain(controls.into_iter().flat_map(Controls::iter)).find(|entity| world.entity(*entity).contains_id(component))
         }
         Owner::Named(name) => {

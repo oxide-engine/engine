@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::browse::{Inbox, KnownServers, Sign};
 use super::clock::NetClock;
 use super::socket::{SharedSlowness, SlowNetwork, Socket};
 use crate::{ObjectId, Role, Step};
@@ -45,11 +46,28 @@ pub struct HostOptions {
     /// Who does not know it stays out, and nobody on the way can read or change what is
     /// said. Empty: anybody may join, and the connection is open.
     pub password: String,
+    /// What others read in the list of servers ([`LookForServers`](super::LookForServers)).
+    pub name: String,
+    /// It answers to who looks for a match: in the network of the house and, if its port is
+    /// open, from outside.
+    pub listed: bool,
+    /// Servers of the game that keep a list, beside the [`KnownServers`](super::KnownServers)
+    /// that a dedicated one tells by itself: this one tells them that it is there.
+    pub announce: Vec<String>,
 }
 
 impl Default for HostOptions {
     fn default() -> Self {
-        Self { port: DEFAULT_PORT, max_players: 8, dedicated: false, this_machine_only: false, password: String::new() }
+        Self {
+            port: DEFAULT_PORT,
+            max_players: 8,
+            dedicated: false,
+            this_machine_only: false,
+            password: String::new(),
+            name: String::new(),
+            listed: true,
+            announce: Vec::new(),
+        }
     }
 }
 
@@ -251,9 +269,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(PostUpdate, change_level.before(ServerSystems::Send));
 }
 
-
-
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     // A new hasher is seeded by the system: enough to tell people apart, not a secret.
     use std::hash::{BuildHasher, Hasher};
     std::hash::RandomState::new().build_hasher().finish()
@@ -363,7 +379,8 @@ fn host(world: &mut World, options: &HostOptions) -> Result<u16, String> {
         _ => format!("port {}: {err}", options.port),
     })?;
     let public = socket.local_addr().map_err(|err| err.to_string())?;
-    let socket = Socket::new(socket, world.resource::<Slowness>().0.clone())?;
+    let (beside, inbox) = (socket.try_clone().map_err(|err| err.to_string())?, Inbox::default());
+    let socket = Socket::new(socket, world.resource::<Slowness>().0.clone())?.with_inbox(inbox.clone());
     let others = options.max_players.saturating_sub(u32::from(!options.dedicated)).clamp(1, MOST_PEERS);
     let config = ServerSetupConfig {
         current_time: now(),
@@ -380,11 +397,13 @@ fn host(world: &mut World, options: &HostOptions) -> Result<u16, String> {
     let server = RenetServer::new(channels(world));
     world.insert_resource(server);
     world.insert_resource(transport);
+    let sign = Sign::new(beside, inbox, options, world.resource::<KnownServers>());
+    world.insert_resource(sign);
     Ok(public.port())
 }
 
 /// `address` with its port: a name, `192.168.1.4`, `192.168.1.4:7777`.
-fn resolve(address: &str) -> Result<SocketAddr, String> {
+pub(crate) fn resolve(address: &str) -> Result<SocketAddr, String> {
     let address = address.trim();
     if address.is_empty() {
         return Err("no address was given".to_owned());
@@ -500,6 +519,7 @@ fn end(world: &mut World, reason: String) {
     let address = std::mem::take(&mut world.resource_mut::<Session>().address);
     *world.resource_mut::<Session>() = Session { address, error: reason.clone(), ..default() };
     let role = std::mem::replace(&mut *world.resource_mut::<Role>(), Role::Alone);
+    world.remove_resource::<Sign>();
     world.insert_resource(Closing { frames: 3, then: None });
     world.trigger(SessionEnded { reason, role });
 }

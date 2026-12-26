@@ -1,0 +1,35 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (3),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::actors::ActorObject": (id: 1),
+        "oxide_runtime::instances::AssetInstance": (path: "models/pine_young.glb"),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (3),
+        "bevy_ecs::name::Name": "Trunk",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 1.25), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cylinder(radius: 0.2, height: 2.5),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::actors::ActorObject": (id: 2),
+      },
+    ),
+    3: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine Young",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::ActorClass": (icon: "terrain", category: "Camp", description: "A tree: only its trunk is in the way"),
+      },
+    ),
+  },
+)

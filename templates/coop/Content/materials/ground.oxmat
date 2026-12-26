@@ -1,0 +1,22 @@
+(
+    version: 1,
+    kind: Material,
+    settings: (blend: Opaque, shading: Lit, two_sided: false, weather: Automatic, opacity_mask_threshold: 0.333, max_wpo_displacement: 0.5, displacement_magnitude: 0.1, displacement_center: 0.5, tessellation_edge: 0.05),
+    nodes: [
+        (id: 1, kind: "material_output", pos: (0.0, 0.0), inputs: {"roughness": Float(0.95)}),
+        (id: 2, kind: "color_parameter", pos: (-760.0, -260.0), props: {"default": Color((0.030, 0.050, 0.018, 1.0)), "name": Text("Moss")}),
+        (id: 3, kind: "color_parameter", pos: (-760.0, -60.0), props: {"default": Color((0.085, 0.056, 0.032, 1.0)), "name": Text("Earth")}),
+        (id: 4, kind: "noise_fbm", pos: (-760.0, 160.0), props: {"octaves": Int(5)}, inputs: {"scale": Float(0.45)}),
+        (id: 5, kind: "remap", pos: (-460.0, 160.0), inputs: {"in_min": Float(0.42), "in_max": Float(0.6)}),
+        (id: 6, kind: "lerp", pos: (-120.0, -60.0)),
+        (id: 7, kind: "clamp", pos: (-280.0, 160.0), inputs: {"min": Float(0.0), "max": Float(1.0)}),
+    ],
+    links: [
+        (from: (node: 4, pin: "out"), to: (node: 5, pin: "value")),
+        (from: (node: 2, pin: "rgb"), to: (node: 6, pin: "a")),
+        (from: (node: 3, pin: "rgb"), to: (node: 6, pin: "b")),
+        (from: (node: 5, pin: "out"), to: (node: 7, pin: "value")),
+        (from: (node: 7, pin: "out"), to: (node: 6, pin: "alpha")),
+        (from: (node: 6, pin: "out"), to: (node: 1, pin: "base_color")),
+    ],
+)

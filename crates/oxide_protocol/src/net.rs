@@ -16,6 +16,9 @@ pub mod methods {
     pub const NET_SLOW: &str = "oxide.net.slow";
     /// Parameters: [`super::NetKick`]. Sends a player away; only who hosts can.
     pub const NET_KICK: &str = "oxide.net.kick";
+    /// Optional parameters: [`super::NetLook`]. Looks for the matches that can be joined;
+    /// without parameters it only says what was found. Replies with [`super::NetServers`].
+    pub const NET_SERVERS: &str = "oxide.net.servers";
 }
 
 /// The port of a match when nobody chose another.
@@ -43,6 +46,54 @@ pub struct NetHost {
     pub this_machine_only: bool,
     /// Who does not know it stays out, and the connection is encrypted.
     pub password: String,
+    /// What others read in the list of servers.
+    pub name: String,
+    /// Servers of the game that keep a list, to which this one says that it is there.
+    pub announce: Vec<String>,
+}
+
+/// Where to look for matches.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct NetLook {
+    /// In the network of the house.
+    pub nearby: bool,
+    /// Servers of the game; also those that they know are listed.
+    pub addresses: Vec<String>,
+}
+
+impl Default for NetLook {
+    fn default() -> Self {
+        Self { nearby: true, addresses: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct NetServers {
+    pub servers: Vec<NetServer>,
+    /// Answers may still arrive: ask again in a moment.
+    pub looking: bool,
+}
+
+/// A match that can be joined.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct NetServer {
+    pub address: String,
+    pub name: String,
+    pub players: u32,
+    pub max_players: u32,
+    pub password: bool,
+    pub level: String,
+    pub ping_ms: u32,
+    pub nearby: bool,
+    pub other_version: bool,
+}
+
+/// `play.mygame.com, 203.0.113.7:7778` as a list.
+pub fn addresses(text: &str) -> Vec<String> {
+    text.split([',', ' ', ';']).map(str::trim).filter(|address| !address.is_empty()).map(str::to_owned).collect()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

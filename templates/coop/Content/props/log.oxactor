@@ -1,0 +1,25 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (2),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.09), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::actors::ActorObject": (id: 1),
+        "oxide_runtime::instances::AssetInstance": (path: "models/log.glb"),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::ActorClass": (icon: "effect", category: "Camp", description: "Wood for the fire"),
+        "{{name}}::wood::Log": (),
+      },
+    ),
+  },
+)

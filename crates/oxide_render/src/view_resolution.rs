@@ -37,6 +37,11 @@ use crate::temporal_upscale::{OutputTarget, TemporalUpscale, jitter};
 #[extract_app(RenderApp)]
 pub struct ViewResolution(pub f32);
 
+/// The image this camera draws into is a part of the window (the picture of a player, when
+/// several play at one machine): it is a main view, and follows what is asked of the window.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct ShownInWindow;
+
 /// The antialiasing of this camera rebuilds the picture from fewer pixels (TSR).
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SuperResolution;
@@ -83,7 +88,7 @@ struct FollowsScreenPercentage;
 type WindowCameras<'w, 's> = Query<
     'w,
     's,
-    (Entity, &'static bevy::camera::RenderTarget, Option<&'static ViewResolution>, Has<FollowsScreenPercentage>, Has<SuperResolution>),
+    (Entity, &'static bevy::camera::RenderTarget, Option<&'static ViewResolution>, Has<FollowsScreenPercentage>, Has<SuperResolution>, Has<ShownInWindow>),
     (With<Camera3d>, Without<RenderInternal>, Without<PatinaInternal>),
 >;
 
@@ -91,10 +96,10 @@ type WindowCameras<'w, 's> = Query<
 /// window and have no [`ViewResolution`] of their own.
 fn follow_screen_percentage(mut commands: Commands, limits: Option<Res<RenderScalability>>, cameras: WindowCameras) {
     let percentage = limits.map_or(0.0, |limits| limits.screen_percentage);
-    for (camera, target, current, follows, super_resolution) in &cameras {
+    for (camera, target, current, follows, super_resolution, part) in &cameras {
         let scale = drawn_part(percentage, super_resolution);
         let wanted = (scale < 1.0).then_some(ViewResolution(scale));
-        if !matches!(target, bevy::camera::RenderTarget::Window(_)) || current.is_some() != follows || current.copied() == wanted {
+        if !(part || matches!(target, bevy::camera::RenderTarget::Window(_))) || current.is_some() != follows || current.copied() == wanted {
             continue;
         }
         match wanted {

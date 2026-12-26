@@ -1,0 +1,29 @@
+// The flame of a torch: the fire of the camp, smaller.
+(
+    capacity: 256,
+    modules: [
+        SpawnRate(rate: 55.0),
+        Lifetime(seconds: (0.5, 1.0)),
+        Shape(shape: Disc, radius: 0.05),
+        Velocity(speed: (0.6, 1.4), spread: 12.0),
+        Rotation(spin: (-90.0, 90.0)),
+        Gravity(acceleration: (0.0, 0.0, 1.2)),
+        Drag(amount: 0.8),
+        Turbulence(strength: 1.2),
+        ColorOverLife(
+            start: LinearRgba(red: 1.0, green: 0.75, blue: 0.3, alpha: 0.9),
+            middle: LinearRgba(red: 1.0, green: 0.35, blue: 0.06, alpha: 0.7),
+            end: LinearRgba(red: 0.5, green: 0.08, blue: 0.02, alpha: 0.0),
+            middle_time: 0.35,
+            intensity: 6.0,
+        ),
+        SizeOverLife(start: 0.17, end: 0.04, random: 0.3),
+        Sprite(blend: Additive, soft_distance: 0.25),
+        Light(
+            intensity: 6000.0,
+            color: LinearRgba(red: 1.0, green: 0.55, blue: 0.2, alpha: 1.0),
+            range: 6.0,
+            flicker: 0.6,
+        ),
+    ],
+)

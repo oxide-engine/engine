@@ -1,0 +1,17 @@
+// While the other machine answers and the level opens.
+(
+    on_back: [Event("stop_joining")],
+    root: (
+        id: "joining",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card"],
+            children: [
+                (id: "title", kind: Text(text: "@joining.title"), class: ["title"]),
+                (id: "where", kind: Text(), class: ["subtitle"], bind: [(to: Text, path: "Menu.address")]),
+                (id: "stop", kind: Button(text: "@joining.stop"), class: ["menu_button"], on_click: [Event("stop_joining")], focus: true),
+            ],
+        )],
+    ),
+)

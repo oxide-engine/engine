@@ -24,14 +24,15 @@
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use oxide_axes::{UP, angles_of, facing, ground, look_angles, look_direction, look_right, over_ground};
+use oxide_axes::{UP, angles_of, facing, front, ground, look, look_angles, look_direction, look_right, over_ground};
 use oxide_spline::EaseCurve;
-use oxide_physics::{CharacterInput, CharacterPresentationSystems, CharacterState, Collider, PhysicsQuery, QueryFilter};
+use oxide_physics::{CharacterController, CharacterInput, CharacterPresentationSystems, CharacterState, Collider, PhysicsQuery, QueryFilter};
 
-use crate::character::{FirstPersonController, FreedCursor, PlayerControlSystems, PlayerControls, ThirdPersonController, game_running};
-use crate::flow::{GameState, GameplaySystems, PlayerPawn};
-use crate::player::LocalPawns;
-use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputActionSystems, InputAppExt, InputMap, InputSource};
+use crate::character::{FirstPersonCamera, FirstPersonController, FreedCursor, PlayerControlSystems, PlayerControls, ThirdPersonController, game_running};
+use crate::flow::{GameState, GameplaySystems, PlayerPawn, PlayerStart};
+use crate::player::{LocalInput, LocalPawns};
+use crate::split_screen::PlayerView;
+use crate::input::{ActionDef, ActionKind, Binding, InputActionSystems, InputAppExt, InputMap, InputSource};
 use crate::nav::{CurrentNavMesh, NavMeshIgnore};
 
 /// The input context of the top-down actions (rotate, zoom, click).
@@ -176,6 +177,8 @@ pub struct ThirdPersonView {
     pub max_pitch_degrees: f32,
     /// Radians per pixel of mouse movement.
     pub sensitivity: f32,
+    /// How fast the right stick of a gamepad turns it, in degrees per second.
+    pub stick_speed_degrees: f32,
     /// Sweeps a sphere along the arm so the camera never goes through walls.
     pub collide: bool,
     /// Radius of that sphere, in m.
@@ -206,6 +209,7 @@ impl Default for ThirdPersonView {
             min_pitch_degrees: -70.0,
             max_pitch_degrees: 40.0,
             sensitivity: 0.002,
+            stick_speed_degrees: 170.0,
             collide: true,
             probe_radius: 0.15,
             collision_recovery_speed: 6.0,
@@ -551,7 +555,7 @@ pub(crate) fn plugin(app: &mut App) {
                 .run_if(game_running)
                 .run_if(playing),
         )
-        .add_systems(PostUpdate, place_cameras.in_set(CameramanPoseSystems));
+        .add_systems(PostUpdate, (face_the_start, place_cameras).chain().in_set(CameramanPoseSystems));
 }
 
 /// In a match (or in a game without game states).
@@ -712,30 +716,30 @@ fn apply_commands(mut commands: MessageReader<CameramanCommand>, mut cameras: Qu
 /// Mouse, wheel and keys change the live fields of the current view.
 fn camera_input(
     time: Res<Time>,
-    input: Res<ActionState>,
+    inputs: LocalInput,
     freed: Res<FreedCursor>,
     controls: Res<PlayerControls>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut Cameraman, &Camera)>,
+    mut cameras: Query<(&mut Cameraman, &Camera, Option<&PlayerView>)>,
 ) {
     let dt = time.delta_secs();
     let window = window.single().ok().filter(|window| window.focused);
-    for (mut cameraman, camera) in &mut cameras {
+    for (mut cameraman, camera, player) in &mut cameras {
         if !camera.is_active {
             continue;
         }
+        let input = inputs.of(player);
         if cameraman.mode == CameraMode::ThirdPerson {
-            if freed.0 {
-                continue;
-            }
-            let look = input.axis2d(crate::character::actions::LOOK);
-            let zoom = input.value(crate::character::actions::ZOOM);
-            if look != Vec2::ZERO {
+            // The mouse was let go: the stick still turns.
+            let mouse = if freed.0 { Vec2::ZERO } else { input.axis2d(crate::character::actions::LOOK) };
+            let zoom = if freed.0 { 0.0 } else { input.value(crate::character::actions::ZOOM) };
+            let stick = crate::character::stick_turn(input) * cameraman.third_person.stick_speed_degrees * dt;
+            let turn = mouse * cameraman.third_person.sensitivity.to_degrees() + stick;
+            if turn != Vec2::ZERO {
                 let view = &mut cameraman.third_person;
-                let degrees_per_pixel = view.sensitivity.to_degrees();
-                view.yaw_degrees = (view.yaw_degrees + look.x * degrees_per_pixel).rem_euclid(360.0);
+                view.yaw_degrees = (view.yaw_degrees + turn.x).rem_euclid(360.0);
                 let (low, high) = (view.min_pitch_degrees.max(-89.0), view.max_pitch_degrees.min(89.0));
-                view.pitch_degrees = (view.pitch_degrees + look.y * degrees_per_pixel).clamp(low.min(high), high);
+                view.pitch_degrees = (view.pitch_degrees + turn.y).clamp(low.min(high), high);
             }
             if zoom != 0.0 {
                 let view = &mut cameraman.third_person;
@@ -764,7 +768,9 @@ fn camera_input(
             if let Some(window) = window.filter(|_| cameraman.top_down.edge_scroll && controls.active())
                 && let Some(cursor) = window.cursor_position()
             {
-                wish += edge_scroll(cursor, window.size(), cameraman.top_down.edge_size);
+                // In a divided window, the edges of their own part.
+                let (at, size) = player.map_or((cursor, window.size()), |view| (cursor - view.area.min, view.area.size()));
+                wish += edge_scroll(at, size, cameraman.top_down.edge_size);
             }
             let wish = wish.clamp_length_max(1.0);
             if wish != Vec2::ZERO {
@@ -794,8 +800,15 @@ type Players<'w, 's> = Query<
 >;
 
 /// The entity a Cameraman follows: the one chosen by a command, else the one
-/// named in `target`, else the character of the player at this machine.
-fn resolve_target(cameraman: &Cameraman, rig: &mut CameramanRig, names: &Query<(Entity, &Name)>, players: &Players, pawns: &LocalPawns) -> Option<Entity> {
+/// named in `target`, else the character of the player whose camera it is.
+fn resolve_target(
+    cameraman: &Cameraman,
+    rig: &mut CameramanRig,
+    view: Option<&PlayerView>,
+    names: &Query<(Entity, &Name)>,
+    players: &Players,
+    pawns: &LocalPawns,
+) -> Option<Entity> {
     let named = |name: &str| names.iter().find(|(_, n)| n.as_str() == name).map(|(entity, _)| entity);
     let spec = match &rig.target_override {
         Some(TargetChoice::Entity(entity)) => return Some(*entity),
@@ -804,7 +817,7 @@ fn resolve_target(cameraman: &Cameraman, rig: &mut CameramanRig, names: &Query<(
     };
     if spec.is_empty() {
         // Not remembered: a character is given to its player after it appears.
-        let candidates = players.iter().filter(|(entity, ..)| pawns.may_follow(*entity));
+        let candidates = players.iter().filter(|(entity, ..)| pawns.seen_by(view, *entity));
         return candidates.max_by_key(|(entity, third, first)| (*third, *first, std::cmp::Reverse(*entity))).map(|(entity, ..)| entity);
     }
     if let Some((cached, entity)) = &rig.resolved
@@ -825,6 +838,37 @@ fn drawn_position(transform: &Transform, global: &GlobalTransform, parent: Optio
     if parent.is_some() { global.translation() } else { transform.translation }
 }
 
+/// Who gets a character at a [`PlayerStart`] looks where that does, at the beginning and
+/// every time they come back. In a level without one the camera stays as the level has it.
+#[allow(clippy::type_complexity)]
+fn face_the_start(
+    starts: Query<(), With<PlayerStart>>,
+    pawns: LocalPawns,
+    places: Query<&Transform, (With<PlayerPawn>, Without<Camera3d>)>,
+    mut cameras: Query<(Entity, Option<&mut Cameraman>, &mut Transform, Option<&PlayerView>), (With<Camera3d>, Or<(With<Cameraman>, With<FirstPersonCamera>)>)>,
+    mut seen: Local<bevy::ecs::entity::EntityHashMap<Entity>>,
+) {
+    if starts.is_empty() {
+        return;
+    }
+    for (camera, cameraman, mut transform, view) in &mut cameras {
+        let Some(pawn) = view.map_or_else(|| pawns.first(), |view| pawns.of(view.player)) else { continue };
+        let Ok(place) = places.get(pawn) else { continue };
+        if seen.insert(camera, pawn) == Some(pawn) {
+            continue;
+        }
+        let front = front(place.rotation);
+        match cameraman {
+            Some(mut cameraman) if cameraman.mode == CameraMode::ThirdPerson => {
+                cameraman.third_person.yaw_degrees = front.y.atan2(front.x).to_degrees().rem_euclid(360.0);
+            }
+            Some(_) => {}
+            None => transform.rotation = look(front),
+        }
+    }
+    seen.retain(|camera, _| cameras.contains(*camera));
+}
+
 /// The pose of every Cameraman: its view, the collision probe, the lags and
 /// the blend of a transition.
 #[allow(clippy::type_complexity)]
@@ -832,13 +876,15 @@ fn place_cameras(
     time: Res<Time>,
     physics: PhysicsQuery,
     names: Query<(Entity, &Name)>,
-    (players, pawns): (Players, LocalPawns),
+    (players, pawns, characters): (Players, LocalPawns, Query<Entity, With<CharacterController>>),
     targets: Query<(&Transform, &GlobalTransform, Option<&ChildOf>), Without<Cameraman>>,
-    mut cameras: Query<(&mut Cameraman, &mut CameramanRig, &mut Transform, Option<&mut Projection>)>,
+    mut cameras: Query<(&mut Cameraman, &mut CameramanRig, &mut Transform, Option<&mut Projection>, Option<&PlayerView>)>,
 ) {
     let dt = time.delta_secs();
-    for (mut cameraman, mut rig, mut transform, projection) in &mut cameras {
-        let target = resolve_target(&cameraman, &mut rig, &names, &players, &pawns);
+    // Who walks behind the player is not a wall.
+    let walking: Vec<Entity> = characters.iter().collect();
+    for (mut cameraman, mut rig, mut transform, projection, view) in &mut cameras {
+        let target = resolve_target(&cameraman, &mut rig, view, &names, &players, &pawns);
         rig.target = target;
         let target_position = target.and_then(|entity| targets.get(entity).ok()).map(|(t, g, p)| drawn_position(t, g, p));
         let fov = match projection.as_deref() {
@@ -891,7 +937,7 @@ fn place_cameras(
 
         let desired = match cameraman.mode {
             CameraMode::ThirdPerson => match target_position {
-                Some(position) => third_person_pose(&cameraman.third_person, &mut rig, position, target, &physics, dt),
+                Some(position) => third_person_pose(&cameraman.third_person, &mut rig, position, target.into_iter().chain(walking.iter().copied()), &physics, dt),
                 None => current,
             },
             _ => {
@@ -940,7 +986,7 @@ fn third_person_pose(
     view: &ThirdPersonView,
     rig: &mut CameramanRig,
     target_position: Vec3,
-    target: Option<Entity>,
+    seen_through: impl Iterator<Item = Entity>,
     physics: &PhysicsQuery,
     dt: f32,
 ) -> Pose {
@@ -956,7 +1002,7 @@ fn third_person_pose(
     let wanted = offset.length();
     let hit = match Dir3::new(offset) {
         Ok(direction) if view.collide => {
-            let filter = QueryFilter::excluding(target).without_sensors();
+            let filter = QueryFilter::excluding(seen_through).without_sensors();
             let probe = Collider::Sphere { radius: view.probe_radius.max(0.01) };
             physics.shape_cast(&probe, pivot, Quat::IDENTITY, direction, wanted, &filter).map(|hit| hit.distance)
         }
@@ -987,11 +1033,11 @@ struct MarkerMesh(Handle<Mesh>);
 fn point_and_click(
     mut commands: Commands,
     time: Res<Time>,
-    input: Res<ActionState>,
+    inputs: LocalInput,
     physics: PhysicsQuery,
     navmesh: Option<Res<CurrentNavMesh>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&Cameraman, &mut CameramanRig, &Camera, &GlobalTransform)>,
+    mut cameras: Query<(&Cameraman, &mut CameramanRig, &Camera, &GlobalTransform, Option<&PlayerView>)>,
     mut movers: Query<
         (&mut Transform, Option<&mut CharacterInput>, Option<&CharacterState>, Option<&ThirdPersonController>),
         (Without<Cameraman>, Without<ClickMarker>),
@@ -1001,7 +1047,7 @@ fn point_and_click(
 ) {
     let dt = time.delta_secs();
     let cursor = window.single().ok().and_then(Window::cursor_position);
-    for (cameraman, mut rig, camera, camera_global) in &mut cameras {
+    for (cameraman, mut rig, camera, camera_global, view) in &mut cameras {
         let settings = &cameraman.point_and_click;
         if cameraman.mode != CameraMode::PointAndClick {
             rig.clicks.clear();
@@ -1021,8 +1067,8 @@ fn point_and_click(
         // New destinations: the last click (or point) of the frame wins.
         let mut screens = std::mem::take(&mut rig.clicks);
         if camera.is_active
-            && input.just_pressed(actions::CLICK)
-            && let Some(cursor) = cursor
+            && inputs.of(view).just_pressed(actions::CLICK)
+            && let Some(cursor) = cursor.and_then(|cursor| view.map_or(Some(cursor), |view| view.point(camera, cursor)))
         {
             screens.push(cursor);
         }

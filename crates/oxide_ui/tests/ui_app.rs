@@ -181,6 +181,12 @@ fn documents_build_with_bindings_lists_and_localized_text() {
     run(&mut app, 3);
     let mut query = app.world_mut().query::<&UiWidget>();
     assert_eq!(query.iter(app.world()).filter(|w| w.item.is_some()).count(), 3);
+    // And so does another element in the same place: its button acts on what it shows.
+    app.world_mut().resource_mut::<TestData>().items[0].name = "z".into();
+    run(&mut app, 3);
+    let mut query = app.world_mut().query::<(&UiWidget, &oxide_ui::actions::UiActions)>();
+    let first = query.iter(app.world()).find(|(widget, _)| widget.item.as_deref() == Some("TestData.items[0]")).unwrap().1;
+    assert_eq!(first.click, [oxide_ui::model::UiAction::Event("pick z".into())]);
 }
 
 #[test]

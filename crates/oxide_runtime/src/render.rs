@@ -8,7 +8,7 @@ use oxide_protocol::editing::ViewMode;
 use oxide_protocol::visualization::methods;
 use oxide_remote::EditorOnly;
 use oxide_remote::OxideRemotePlugin;
-use oxide_remote::editor::{EditorCamera, EditorState};
+use oxide_remote::editor::{EditorCamera, EditorState, PartOfWindow};
 use oxide_render::material_graph::preview::PreviewCamera;
 use oxide_render::patina::Patina;
 use oxide_render::patina::surface_cache::PatinaInternal;
@@ -20,6 +20,7 @@ use oxide_render::settings::{RenderInternal, RenderSettings};
 use oxide_render::vfx::preview::{EffectPreviews, PreviewView};
 use oxide_render::vfx::{EffectDef, EffectSources, ParticleEffect, ParticleEffectAsset, RestartEffect};
 use bevy::light::FogVolume;
+use oxide_render::view_resolution::ShownInWindow;
 use oxide_render::view_style::ViewStyle;
 use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
@@ -309,6 +310,13 @@ impl Plugin for RenderGluePlugin {
                 app.insert_resource(oxide_remote::editor::VertexSources(vec![facet_vertices]));
             }
         }
+        // The renderer does not know who plays: it is told which images are a part of the window.
+        app.add_observer(|part: On<Add<PartOfWindow>>, mut commands: Commands| {
+            commands.entity(part.entity).try_insert(ShownInWindow);
+        })
+        .add_observer(|part: On<Remove<PartOfWindow>>, mut commands: Commands| {
+            commands.entity(part.entity).try_remove::<ShownInWindow>();
+        });
         app.add_plugins((oxide_render::OxideRenderPlugin::default(), crate::editor_quality::plugin))
             .add_plugins((
                 crate::studio::plugin,
@@ -464,7 +472,7 @@ fn patina_on_editor_camera(
     mut commands: Commands,
     state: Option<Res<EditorState>>,
     game: Query<&Patina, (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
+    editor: Query<(Entity, Option<&Patina>), (With<Camera3d>, With<EditorOnly>, Without<PartOfWindow>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let limit = state.and_then(|state| crate::editor_quality::patina_limit(state.quality.effects));
     let source = game.iter().next();
@@ -493,7 +501,7 @@ fn settings_on_editor_camera(
     state: Option<Res<EditorState>>,
     global: Query<(Entity, &RenderSettings), Without<Camera>>,
     game: Query<(&Camera, &RenderSettings), (With<Camera3d>, Without<EditorOnly>)>,
-    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
+    editor: Query<(Entity, Option<&RenderSettings>), (With<Camera3d>, With<EditorOnly>, Without<PartOfWindow>, Without<PatinaInternal>, Without<RenderInternal>, Without<PreviewCamera>)>,
 ) {
     let source = game.iter().filter(|(camera, _)| camera.is_active).chain(game.iter()).map(|(_, s)| s).next();
     // With a quality or view mode of its own, the editor camera always has

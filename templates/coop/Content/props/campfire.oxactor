@@ -1,0 +1,67 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (6),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::actors::ActorObject": (id: 1),
+        "oxide_runtime::instances::AssetInstance": (path: "models/campfire.glb"),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (6),
+        "bevy_ecs::name::Name": "Flames",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.2), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_render::vfx::ParticleEffect": (effect: "effects/fire.oxfx", playing: true),
+        "oxide_runtime::actors::ActorObject": (id: 2),
+      },
+    ),
+    3: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (6),
+        "bevy_ecs::name::Name": "Smoke",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 1.1), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_render::vfx::ParticleEffect": (effect: "effects/smoke.oxfx", playing: true),
+        "oxide_runtime::actors::ActorObject": (id: 3),
+      },
+    ),
+    4: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (6),
+        "bevy_ecs::name::Name": "Sparks",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_render::vfx::ParticleEffect": (effect: "effects/sparks.oxfx", playing: true),
+        "oxide_runtime::actors::ActorObject": (id: 4),
+      },
+    ),
+    5: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (6),
+        "bevy_ecs::name::Name": "Light",
+        "bevy_light::point_light::PointLight": (color: LinearRgba((red: 1.0, green: 0.42, blue: 0.13, alpha: 1.0)), intensity: 500000.0, range: 26.0, radius: 0.1, shadow_maps_enabled: true),
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 1.3), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::ActorObject": (id: 5),
+      },
+    ),
+    6: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Campfire",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cylinder(radius: 0.75, height: 0.7),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::actors::ActorClass": (icon: "effect", category: "Camp", description: "The fire of the camp: the night is lost when it goes out"),
+        "{{name}}::fire::Fire": (wood: 60.0, most: 120.0, reach: 9.0, campfire: true),
+      },
+    ),
+  },
+)

@@ -12,7 +12,7 @@
 use bevy::ecs::entity::MapEntities;
 use bevy::prelude::*;
 use oxide_net::online::replicon::prelude::*;
-use oxide_net::online::{MatchLevel, NetClock, NetPlugin, Peer, PeerLeft, PeerReady, SEND_EVERY, SessionEnded, WhoIAm};
+use oxide_net::online::{MatchLevel, NetClock, NetPlugin, Peer, PeerLeft, PeerReady, PlayersNow, SEND_EVERY, SessionEnded, WhoIAm};
 use oxide_net::{Copied, ObjectId, OnlyHere, Predicted, Role, ShareAppExt, Step, StepSystems, StillPlace, has_authority};
 use oxide_physics::{CharacterController, CharacterHistory, CharacterNow, CharacterState, RigidBody};
 use oxide_remote::EditorOnly;
@@ -219,6 +219,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_observer(back_alone)
         .add_observer(another_level)
         .add_systems(Update, my_name.run_if(resource_changed::<WhoIAm>.or_else(any_match_filter::<Added<LocalPlayer>>)).run_if(has_authority))
+        .add_systems(Update, count_players.run_if(has_authority))
         .add_systems(PreUpdate, hear_input.after(ServerSystems::Receive).run_if(in_state(ServerState::Running)))
         .add_systems(PreUpdate, (hear_of_my_pawn, take_my_place, whose_is_what, show_characters).chain().after(oxide_net::online::PlaceSystems::Show).run_if(is_client))
         .add_systems(FixedFirst, input_of_the_others.in_set(PlayerSystems::Step).after(StepSystems).run_if(in_state(ServerState::Running)))
@@ -229,6 +230,11 @@ pub(crate) fn plugin(app: &mut App) {
 
 fn is_client(role: Res<Role>) -> bool {
     *role == Role::Client
+}
+
+/// For the list of servers.
+fn count_players(players: Query<(), With<PlayerState>>, mut now: ResMut<PlayersNow>) {
+    now.set_if_neq(PlayersNow(players.iter().count() as u32));
 }
 
 type NotShared = (Without<Replicated>, Without<OnlyHere>, Without<StillPlace>, Without<DoorLeaf>);
