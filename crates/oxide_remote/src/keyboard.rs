@@ -102,7 +102,7 @@ impl Keyboard {
 /// `NonSendMarker`: the focus is changed from the window's thread.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn route(
-    state: Option<Res<EditorState>>,
+    mut state: Option<ResMut<EditorState>>,
     time: Res<Time<Real>>,
     mut clicks: MessageReader<MouseButtonInput>,
     tool: Option<Res<crate::editor::ToolInput>>,
@@ -128,11 +128,15 @@ pub(crate) fn route(
     if std::mem::replace(&mut *had_focus, focused) && !focused {
         lost.write(KeyboardFocusLost);
     }
+    let in_front = host_window::in_foreground(hwnd);
+    if let Some(state) = state.as_mut().filter(|state| state.in_front != in_front) {
+        state.in_front = in_front;
+    }
     let seen = Seen {
         playing: state.is_some_and(|state| state.viewing_game() && !state.input_is_for_editor()),
         clicked,
         clicked_elsewhere: button_down && !was_down && host_window::cursor_on_editor(hwnd),
-        in_front: host_window::in_foreground(hwnd),
+        in_front,
         focused,
     };
     match keyboard.step(seen, time.delta_secs()) {

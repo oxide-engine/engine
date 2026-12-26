@@ -378,8 +378,9 @@ fn capture_cursor(
     let Ok((mut window, mut cursor)) = window.single_mut() else { return };
     let playing = state.is_none_or(|state| *state.get() == GameState::Playing);
     let wanted = match &editor {
-        // The editor frees the mouse itself (Shift+F1, Eject).
-        Some(editor) => editor.playing && !editor.input_is_for_editor(),
+        // The editor frees the mouse itself (Shift+F1, Eject). A Play that starts from the
+        // command line leaves it to the program the user is in.
+        Some(editor) => editor.playing && editor.in_front && !editor.input_is_for_editor(),
         None => {
             if keys.just_pressed(KeyCode::Escape) {
                 freed.0 = true;
@@ -503,6 +504,13 @@ mod tests {
         app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::new(11.0, 10.0)));
         app.update();
         assert_eq!(place(&app), Some(Vec2::new(11.0, 10.0)));
+        // In the editor, only while the user is in it.
+        for in_front in [false, true, false] {
+            app.insert_resource(EditorState { playing: true, in_front, ..default() });
+            app.update();
+            app.update();
+            assert_eq!(cursor(&app).0 == CursorGrabMode::Locked, in_front);
+        }
         // Back in the editor nothing stays of what the game asked.
         app.world_mut().resource_mut::<PlayerControls>().enabled = false;
         app.insert_resource(EditorState::default());

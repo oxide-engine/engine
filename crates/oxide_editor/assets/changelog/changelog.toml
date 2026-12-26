@@ -14,12 +14,13 @@ date = "2026-12-26"
 title = "Shooters stand up"
 summary = "The first complete game made with the engine found what got in its way: aiming, falling, scripts and paths now work without tricks."
 also = [
-    "The skills for AI agents tell how to play your game with keys and mouse, and what changed in Tarsia. Opening a project brings its copies up to date; `oxide skills update --user` does it for those in your home folder.",
+    "New skills for AI agents: they play your game with keys and mouse. Opening a project updates its copies, `oxide skills update --user` yours.",
     "A project made with an earlier version gets what it lacks in its `Cargo.toml` when you open it.",
     "Packaged games no longer contain the folders of the computer they were made on; if something still does, Package says so.",
 ]
 fixed = [
     "First person: the mouse turns the view from the first moment of Play, wherever the pointer was, and never stops at the edge of the screen.",
+    "A Play started by an AI agent leaves the pointer to the program you are using.",
     "A body under an object that is turned and scaled stays where physics puts it.",
     "Characters respect their collision layers: they walk through what the layers leave out.",
     "A velocity written before the physics step moves the body in that step, not in the next one.",
