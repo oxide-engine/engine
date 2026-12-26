@@ -1,0 +1,31 @@
+[package]
+name = "oxide_net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The network itself. Without it the crate is only the vocabulary (who has the authority,
+# what is shared), which costs nothing: a game that is played alone has the same code.
+online = ["dep:bevy_replicon", "dep:bevy_replicon_renet2", "dep:postcard", "bevy/bevy_state"]
+
+[dependencies]
+bevy.workspace = true
+serde.workspace = true
+# Which entities and components reach which client, only what changed. The game never sees
+# its types. See docs/multiplayer.md, "Libraries".
+bevy_replicon = { version = "=0.45.11", default-features = false, features = ["client", "server"], optional = true }
+# The bytes: UDP with netcode's handshake and encryption.
+bevy_replicon_renet2 = { version = "=1.0.2", default-features = false, features = ["renet_serde", "native_transport", "client", "server"], optional = true }
+postcard = { version = "1.1", default-features = false, features = ["use-std"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Networking_WinSock", "Win32_System_IO"] }
+
+[dev-dependencies]
+oxide_physics.workspace = true
+
+[[example]]
+name = "bench_net"
+required-features = ["online"]
