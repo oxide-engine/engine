@@ -272,6 +272,7 @@ impl EditorWindow {
                 (true, false) => tr("Pause"),
             };
         }
+        game.push(command("play.simulate", connected && !state.playing));
         game.push(command("play.stop", state.playing));
         game.push(command("play.eject", state.playing));
         if let Some(MenuEntry::Item { label, .. }) = game.last_mut() {
@@ -1007,6 +1008,7 @@ pub fn command_icon(id: &str) -> Option<&'static str> {
         "add.flow_source" => "flow-source",
         "add.flow_drain" => "flow-drain",
         "window.water" => "water-ocean",
+        "window.vertex_paint" => "vertex-paint",
         "add.fog_volume" => "fog",
         "add.reflection_probe" => "probe",
         "add.decal" => "decal",
@@ -1032,6 +1034,7 @@ pub fn command_icon(id: &str) -> Option<&'static str> {
         "window.command_palette" => "keyboard",
         "window.fullscreen" => "fullscreen",
         "play.toggle" => "play",
+        "play.simulate" => "simulate",
         "play.stop" => "stop",
         "play.eject" => "eject",
         "game.restart" => "compile",

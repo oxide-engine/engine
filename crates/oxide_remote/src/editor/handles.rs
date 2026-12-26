@@ -156,7 +156,7 @@ pub fn interact(
     mut commands: Commands,
 ) {
     let offered = std::mem::take(&mut handles.offered);
-    if state.viewing_game() || state.brush_active || !state.show.gizmos || state.show.game_view {
+    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos || state.show.game_view {
         if let Some(active) = handles.active.take() {
             commands.queue(move |world: &mut World| write_field(world, &active.handle, active.start));
         }

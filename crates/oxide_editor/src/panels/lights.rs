@@ -173,7 +173,7 @@ impl Render for LightsPanel {
             (EntityKind::SpotLight, tr("+ Spot")),
         ] {
             toolbar = toolbar.child(ui::tool_button(SharedString::from(format!("lights-add-{}", kind.key())), label, false, move |_, _, cx| {
-                Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, cx));
+                Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, None, cx));
             }));
         }
 

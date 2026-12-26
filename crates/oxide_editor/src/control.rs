@@ -278,6 +278,9 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_ui::dispatch(method, &params, cx) {
         return step;
     }
+    if let Some(step) = crate::control_paint::dispatch(method, &params, cx) {
+        return step;
+    }
     if let Some(step) = crate::control_terrain::dispatch(method, &params, cx) {
         return step;
     }
@@ -618,6 +621,23 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             session.update(cx, |session, cx| session.set_gizmo_mode(mode, cx));
             done(json!({ "gizmo_mode": gizmo_name(mode) }))
         }
+        methods::GIZMO_SPACE => {
+            let space: oxide_protocol::GizmoSpace = serde_json::from_value(json!(str_param(&params, "space")?)).context("`space`: \"world\" or \"local\"")?;
+            session.update(cx, |session, cx| session.set_gizmo_space(space, cx));
+            done(json!({ "gizmo_space": space }))
+        }
+        methods::VIEWPORT_MENU => {
+            let at: [f32; 2] = match params.get("viewport") {
+                Some(at) => serde_json::from_value(at.clone()).context("`viewport`: [x, y] from 0 to 1")?,
+                None => [0.5, 0.5],
+            };
+            let entity = params.get("entity").and_then(Value::as_u64);
+            session.update(cx, |session, cx| {
+                session.menu_asked = Some((entity, at));
+                cx.notify();
+            });
+            done(json!("opening"))
+        }
         methods::RESTART_GAME => {
             session.update(cx, |session, cx| session.compile(cx));
             done(json!("restarting"))
@@ -736,6 +756,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             session.update(cx, |session, cx| session.play(cx));
             done(json!("starting"))
         }
+        methods::PLAY_SIMULATE => {
+            session.update(cx, |session, cx| session.simulate(cx));
+            done(json!("starting"))
+        }
         methods::PLAY_STOP => {
             session.update(cx, |session, cx| session.stop(cx));
             done(json!("stopping"))
@@ -767,7 +791,8 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let kind = EntityKind::from_key(str_param(&params, "kind")?)
                 .with_context(|| format!("unknown kind; one of {:?}", EntityKind::ALL.map(EntityKind::key)))?;
             let parent = params.get("parent").and_then(Value::as_u64);
-            session.update(cx, |session, cx| session.create_entity(kind, parent, cx));
+            let viewport = params.get("viewport").filter(|point| !point.is_null()).map(|point| serde_json::from_value(point.clone()).context("viewport: [x, y] from 0 to 1")).transpose()?;
+            session.update(cx, |session, cx| session.create_entity(kind, parent, viewport, cx));
             done(json!("creating"))
         }
         methods::ENTITY_DUPLICATE | methods::ENTITY_DELETE | methods::ENTITY_COPY => {
@@ -1578,7 +1603,9 @@ pub(crate) fn short_status(cx: &App) -> Value {
         "paused": s.paused,
         "playing": s.playing,
         "ejected": s.ejected,
+        "simulating": s.simulating,
         "gizmo_mode": gizmo_name(s.gizmo_mode),
+        "gizmo_space": s.gizmo_space,
         "scene_path": s.scene_path,
         "selected": s.selected,
         "selection": s.selection,
@@ -1743,7 +1770,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint")
         })
 }
 

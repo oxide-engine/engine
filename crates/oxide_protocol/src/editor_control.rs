@@ -109,6 +109,12 @@ pub mod methods {
     pub const SIMULATION: &str = "sim.set_paused";
     /// `{ "mode": "translate" | "rotate" | "scale" }`.
     pub const GIZMO: &str = "gizmo.set_mode";
+    /// `{ "space": "world" | "local" }`: the axes Move and Rotate work along.
+    pub const GIZMO_SPACE: &str = "gizmo.set_space";
+    /// `{ "viewport"?: [x, y], "entity"?: <id> }`: opens the menu of a right click
+    /// at a point of the viewport (0 to 1; its centre without), on an object or on
+    /// nothing. The window stays where it is among the others.
+    pub const VIEWPORT_MENU: &str = "viewport.menu";
     pub const RESTART_GAME: &str = "game.restart";
     /// `{ "method", "params"? }`: raw BRP call to the game.
     pub const BRP: &str = "game.brp";
@@ -140,6 +146,9 @@ pub mod methods {
 
     /// No parameters: Play-In-Editor (saves the scene and starts it).
     pub const PLAY_START: &str = "play.start";
+    /// No parameters: runs the level without a player, seen from the editor's camera, as
+    /// Unreal's Simulate. `play.possess` brings the player in, `play.stop` ends it.
+    pub const PLAY_SIMULATE: &str = "play.simulate";
     /// No parameters: stops Play and puts the scene back as it was.
     pub const PLAY_STOP: &str = "play.stop";
     /// No parameters: during Play, detaches from the game camera (F8).
@@ -167,7 +176,9 @@ pub mod methods {
     pub const PLAY_RELEASE: &str = "play.release";
     /// `{ "kind": "empty" | "cube" | "sphere" | "plane" | "cylinder" | "capsule"
     ///   | "physics_cube" | "physics_sphere" | "directional_light" | "point_light"
-    ///   | "spot_light" | "camera" | ... (every `EntityKind::key`), "parent"?: id }`.
+    ///   | "spot_light" | "camera" | ... (every `EntityKind::key`), "parent"?: id,
+    ///   "viewport"?: [x, y] }`: on what is seen at that point of the viewport (0 to 1), or
+    /// in front of the camera.
     pub const ENTITY_CREATE: &str = "entity.create";
     /// `{ "entities"?: [id] }` (without it: the selection).
     pub const ENTITY_DUPLICATE: &str = "entity.duplicate";
@@ -271,8 +282,9 @@ pub mod methods {
     /// editor's own view. Without parameters only answers `{ entity }`.
     pub const VIEWPORT_LOOK_THROUGH: &str = "viewport.look_through";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
+    /// "volumes"?, "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
     /// (bool): what is shown over the scene (`icons`: the actor icons;
+    /// `volumes`: the outlines of triggers, fog volumes and reflection probes;
     /// `zones`: a faint outline of every zone; `zone_weights`: the weight of
     /// the zones painted over the ground, one colour per zone; `game_view`:
     /// Game View, G; `outline`: the selection outline and the highlight under
@@ -1266,6 +1278,19 @@ pub mod methods {
     /// Paints or erases plants along the points.
     pub const FOLIAGE_PAINT: &str = "foliage.paint";
 
+    /// The vertex colour brush, and the selected objects with their painted vertices.
+    pub const PAINT_STATE: &str = "paint.state";
+    /// Chooses the brush used with the mouse in the viewport, and what the selection shows.
+    pub const PAINT_TOOL: &str = "paint.tool";
+    /// Paints the vertices of an object along points of the level.
+    pub const PAINT_STROKE: &str = "paint.stroke";
+    /// One colour on every vertex.
+    pub const PAINT_FILL: &str = "paint.fill";
+    /// The vertex colours of an object on others with the same model.
+    pub const PAINT_COPY: &str = "paint.copy";
+    /// Takes the paint off: back to the colours of the model.
+    pub const PAINT_CLEAR: &str = "paint.clear";
+
     /// All the methods, in the order in which `editor.help` lists them.
     pub const ALL: &[(&str, &str)] = &[
         (HELP, "{}"),
@@ -1363,6 +1388,8 @@ pub mod methods {
         (REDO, "{}"),
         (SIMULATION, r#"{ "paused": bool }"#),
         (GIZMO, r#"{ "mode": "translate" | "rotate" | "scale" }"#),
+        (GIZMO_SPACE, r#"{ "space": "world" | "local" }"#),
+        (VIEWPORT_MENU, r#"{ "viewport"?: [x, y] (0 to 1), "entity"?: <id> }"#),
         (RESTART_GAME, "{}"),
         (BRP, r#"{ "method": string, "params"?: <json> }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
@@ -1375,6 +1402,7 @@ pub mod methods {
         (TOAST_DISMISS, r#"{ "id": <toast> }"#),
         (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
         (PLAY_START, "{}"),
+        (PLAY_SIMULATE, "{}"),
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
         (PLAY_POSSESS, "{}"),
@@ -1384,7 +1412,7 @@ pub mod methods {
         (PLAY_GAMEPAD, r#"{ "button"?: "South" | ..., "axis"?: "LeftStickX" | ..., "value"?: -1..1, "press"?: "tap" | "down" | "up", "seconds"?: n }"#),
         (PLAY_SEQUENCE, r#"{ "steps": [{ "do": "key" | "mouse" | "text" | "gamepad" | "wait", ...the parameters of that method }] }"#),
         (PLAY_RELEASE, "{}"),
-        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id> }"#),
+        (ENTITY_CREATE, r#"{ "kind": "cube" | "sphere" | ... | "physics_cube" | "physics_sphere" | "third_person_player" | "first_person_player" | "player_start" | "camera_rail" | "audio_emitter" | ... | "ui_root" | "fixture" | "projector" | "screen" | "laser" | "laser_zone" | "gaussian_splat" | "zone_sphere" | "zone_region" | "ocean" | "lake" | "river" | "flow_domain" | "flow_source" | "flow_drain", "parent"?: <id>, "viewport"?: [x, y] (0 to 1) }"#),
         (ENTITY_DUPLICATE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_DELETE, r#"{ "entities"?: [<id>] }"#),
         (ENTITY_COPY, r#"{ "entities"?: [<id>] }"#),
@@ -1420,7 +1448,7 @@ pub mod methods {
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa" | "tsr", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 0 (what the antialiasing wants) | 50 | 75 | 100 }"#),
         (VIEWPORT_LOOK_THROUGH, r#"{ "entity"?: <id> | "name"?: string } | { "off": true } | {}"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
         (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
@@ -1641,6 +1669,12 @@ pub mod methods {
         (TERRAIN_SCATTER, r#"{ "center": [x, y], "radius": m, "spacing"?: m, "seed"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?, "layer_threshold"? }"#),
         (FOLIAGE_SET, r#"{ "terrain"?, "name": string, "mesh"?: <glTF>, "material"?: <.oxmat|.oxmatinst|"">, "density"?: plants per 100 m², "scale"?: [min, max], "random_yaw"?, "align"?, "offset"?, "slope"?: [min, max] degrees, "altitude"?: [min, max], "layer"?: <layer where it grows by itself>, "layer_threshold"?, "draw_distance"?: m, "cast_shadows"?, "wind"?, "color_variation"?: 0..0.5, "subsurface"?: 0..1, "ground_blend"?: m, "patches"?: 0..1, "patch_size"?: m, "patch_gaps"?: bool, "remove"?: true }"#),
         (FOLIAGE_PAINT, r#"{ "terrain"?, "points": [[x, y]], "radius"?, "strength"?, "foliage"?: [<plant>], "erase"?: bool, "seconds"? }"#),
+        (PAINT_STATE, "{}"),
+        (PAINT_TOOL, r#"{ "active"?: bool, "view"?: "materials" | "colors" | "red" | "green" | "blue" | "alpha", "color"?: [r, g, b, a], "erase_color"?: [r, g, b, a], "erase"?: bool, "channels"?: [r, g, b, a] bool, "radius"?: m, "strength"?: 0..1, "falloff"?: 0..1, "back_faces"?: bool }"#),
+        (PAINT_STROKE, r#"{ "entity"?: <id, or the selection>, "points": [[x, y, z]], "seconds"?: per point, ...the brush fields of paint.tool }"#),
+        (PAINT_FILL, r#"{ "entity"?: <id> or "entities"?: [<id>], or the selection, "color": [r, g, b, a], "channels"?: [r, g, b, a] bool }"#),
+        (PAINT_COPY, r#"{ "from": <id>, "entity"?: <id> or "entities"?: [<id>], or the selection }"#),
+        (PAINT_CLEAR, r#"{ "entity"?: <id> or "entities"?: [<id>], or the selection }"#),
         (UI_OPEN, r#"{ "path": <.oxui> }"#),
         (UI_NEW, r#"{ "path": <.oxui> }"#),
         (UI_TREE, r#"{ "path" }"#),

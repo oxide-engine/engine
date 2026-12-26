@@ -13,7 +13,7 @@ use crate::session::{GameState, Session, SnapKind};
 use crate::ui;
 use crate::win32;
 use crate::workspace::Workspace;
-use super::content_browser::{self, DraggedAsset};
+use super::content_browser::{self, DraggedAsset, DraggedObject};
 use gpui::{Bounds, Context, Entity, FocusHandle, Pixels, SharedString, Window, canvas, div, prelude::*, px, rgb};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -39,6 +39,8 @@ pub struct ViewportPanel {
     menu: Option<ContextMenu>,
     /// The window takes a moment to become active after that click.
     menu_opened: std::time::Instant,
+    /// The menu was opened by the control API: it stays also without the focus.
+    menu_asked: bool,
 }
 
 /// How long a menu just opened waits for the window to become active.
@@ -88,6 +90,7 @@ impl ViewportPanel {
             light_controls: Default::default(),
             menu: None,
             menu_opened: std::time::Instant::now(),
+            menu_asked: false,
             focus: cx.focus_handle(),
             active: true,
             game_bounds: Rc::new(Cell::new(None)),
@@ -95,16 +98,46 @@ impl ViewportPanel {
         }
     }
 
-    /// The menu of the object under a right click, which is already selected:
-    /// what it does is for the whole selection.
+    /// The menu of a right click: what can be added there, and with an object under
+    /// it (already selected) what can be done to the whole selection.
     fn open_menu(&mut self, click: oxide_protocol::ContextClick, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bounds) = self.game_bounds.get() else { return };
         let position = bounds.origin + gpui::point(px(click.at[0]), px(click.at[1]));
         // The game has the keyboard: a menu needs it, for its arrows and Escape.
-        window.activate_window();
-        let paste = Session::global(cx).read(cx).clipboard.is_some();
+        if !self.menu_asked {
+            window.activate_window();
+        }
+        let session = Session::global(cx).read(cx);
+        let (paste, playing) = (session.clipboard.is_some(), session.playing);
+        let at = [click.at[0] / f32::from(bounds.size.width).max(1.), click.at[1] / f32::from(bounds.size.height).max(1.)].map(|part| part.clamp(0., 1.));
+        let panel = cx.weak_entity();
+        // The entry being dragged goes on without its menu.
+        let close: crate::add_menu::Close = std::rc::Rc::new(move |window, cx| {
+            let _ = panel.update(cx, |panel, cx| {
+                panel.menu = None;
+                panel.focus.focus(window, cx);
+                cx.notify();
+            });
+        });
         self.menu = Some(ContextMenu::open(position, |this: &mut Self| &mut this.menu, window, cx, move |mut menu, window, cx| {
-            menu = crate::change_mesh::submenu(menu, click.entity, window, cx);
+            let Some(entity) = click.entity else {
+                if !playing {
+                    menu = crate::add_menu::entries(menu.label(tr("Add")), at, close, window, cx).separator();
+                }
+                return menu
+                    .item(context_menu::item("open", tr("Paste"), None).on_click(|_, _, cx| {
+                        crate::actions::run("edit.paste", cx);
+                    }).disabled(!paste))
+                    .item(context_menu::item("select-all", tr("Select All"), None).on_click(|_, _, cx| {
+                        crate::actions::run("edit.select_all", cx);
+                    }));
+            };
+            if !playing {
+                menu = menu.submenu_with_icon(Some(crate::icons::component("create")), tr("Add Here"), window, cx, move |menu, window, cx| {
+                    crate::add_menu::entries(menu, at, close.clone(), window, cx)
+                });
+            }
+            menu = crate::change_mesh::submenu(menu, entity, window, cx);
             if !menu.is_empty() {
                 menu = menu.separator();
             }
@@ -173,6 +206,7 @@ impl ViewportPanel {
         let playing = state.playing;
         let ejected = state.ejected;
         let mode = state.gizmo_mode;
+        let local = state.gizmo_space == oxide_protocol::GizmoSpace::Local;
         let snap = state.snap;
         let snap_steps = state.snap_steps;
         let view_mode = state.view_mode;
@@ -215,7 +249,16 @@ impl ViewportPanel {
                 group()
                     .child(mode_button("gizmo-move", "move", "Move", "viewport.translate", GizmoMode::Translate))
                     .child(mode_button("gizmo-rotate", "rotate", "Rotate", "viewport.rotate", GizmoMode::Rotate))
-                    .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale)),
+                    .child(mode_button("gizmo-scale", "scale", "Scale", "viewport.scale", GizmoMode::Scale))
+                    // World or local axes, as the globe of Unreal's bar.
+                    .child({
+                        let session = session.clone();
+                        let text = if local { tr("Local axes: the handles follow the object. Click for the axes of the world") } else { tr("World axes. Click for the axes of the object") };
+                        ui::bar_button("gizmo-space", if local { "axes-local" } else { "axes-world" }, None, local, move |_, _, cx| {
+                            session.update(cx, |session, cx| session.toggle_gizmo_space(cx));
+                        })
+                        .tooltip(ui::tooltip(crate::actions::tip(&text, "viewport.gizmo_space", cx)))
+                    }),
             )
             .when(density < Density::Overflow, |this| {
                 this.child(ui::bar_separator()).child(group().children(SnapKind::ALL.map(|kind| snap_control(session.clone(), kind, snap, snap_steps, density))))
@@ -365,6 +408,15 @@ pub fn play_toolbar(cx: &mut gpui::App) -> gpui::AnyElement {
             .child(
                 ui::bar_button("eject", eject_icon, None, ejected, move |_, _, cx| eject.update(cx, |session, cx| session.toggle_eject(cx)))
                     .tooltip(ui::tooltip(crate::actions::tip(&tr(eject_tip), "play.eject", cx))),
+            )
+        })
+        // What the level does by itself, without a player in it.
+        .when(!playing, |this| {
+            let simulate = session.clone();
+            let tip = crate::actions::tip(&tr("Simulate: run the level without a player and fly around it"), "play.simulate", cx);
+            this.child(
+                ui::bar_button("simulate", "simulate", None, false, move |_, _, cx| simulate.update(cx, |session, cx| session.simulate(cx)))
+                    .tooltip(ui::tooltip(tip)),
             )
         })
         .when(!playing, |this| this.child(compile_button(session.clone(), cx)))
@@ -647,10 +699,25 @@ impl Render for ViewportPanel {
         if let Some(click) = session.update(cx, |session, _| session.context_click.take()) {
             let panel = cx.weak_entity();
             window.defer(cx, move |window, cx| {
-                let _ = panel.update(cx, |panel, cx| panel.open_menu(click, window, cx));
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.menu_asked = false;
+                    panel.open_menu(click, window, cx);
+                });
             });
         }
-        let opening = self.menu.is_some() && self.menu_opened.elapsed() < MENU_ACTIVATION;
+        if let Some(bounds) = self.game_bounds.get()
+            && let Some((entity, at)) = session.update(cx, |session, _| session.menu_asked.take())
+        {
+            let at = [at[0] * f32::from(bounds.size.width), at[1] * f32::from(bounds.size.height)];
+            let panel = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.menu_asked = true;
+                    panel.open_menu(oxide_protocol::ContextClick { entity, at }, window, cx);
+                });
+            });
+        }
+        let opening = self.menu.is_some() && (self.menu_asked || self.menu_opened.elapsed() < MENU_ACTIVATION);
         if !window.is_window_active() && !opening {
             self.speed_open = false;
             // After drawing: the key re-reads the panel, and at the first paint
@@ -684,6 +751,7 @@ impl Render for ViewportPanel {
         let active = self.active;
         let game_bounds = self.game_bounds.clone();
         let drop_bounds = self.game_bounds.clone();
+        let object_bounds = self.game_bounds.clone();
         let playing = session.read(cx).playing;
         let border = if session.read(cx).ejected { EJECTED_COLOR } else { PLAYING_COLOR };
         let speed_open = self.speed_open;
@@ -718,6 +786,13 @@ impl Render for ViewportPanel {
                     // A Content Browser asset dropped here enters the scene
                     // at the point under the cursor.
                     .drag_over::<DraggedAsset>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
+                    // And an entry of the Add menu.
+                    .drag_over::<DraggedObject>(|style, _, _, _| style.border_2().border_color(rgb(ui::ACCENT)))
+                    .on_drop(move |object: &DraggedObject, window, cx| {
+                        let point = object_bounds.get().map(|bounds| fraction(bounds, window.mouse_position()));
+                        let kind = object.kind;
+                        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, point, cx));
+                    })
                     // A material over the level: the game outlines the mesh that would take it.
                     .on_drag_move({
                         let viewport = viewport.clone();
@@ -729,12 +804,7 @@ impl Render for ViewportPanel {
                         }
                     })
                     .on_drop(move |asset: &DraggedAsset, window, cx| {
-                        let point = drop_bounds.get().map(|bounds| {
-                            let mouse = window.mouse_position();
-                            let x = f32::from(mouse.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.);
-                            let y = f32::from(mouse.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.);
-                            [x.clamp(0., 1.), y.clamp(0., 1.)]
-                        });
+                        let point = drop_bounds.get().map(|bounds| fraction(bounds, window.mouse_position()));
                         let path = asset.path.clone();
                         let placeable = places(asset.kind);
                         // A graph material goes onto the mesh under the cursor. The
@@ -819,6 +889,13 @@ impl Render for ViewportPanel {
 /// The label of a bar menu: without room only the arrow is left.
 fn menu_label(label: &'static str, density: Density) -> SharedString {
     if density == Density::Full { tr(label) } else { "▾".into() }
+}
+
+/// A point of the window as a part of `bounds`, from 0 to 1.
+fn fraction(bounds: gpui::Bounds<gpui::Pixels>, position: gpui::Point<gpui::Pixels>) -> [f32; 2] {
+    let x = f32::from(position.x - bounds.origin.x) / f32::from(bounds.size.width).max(1.);
+    let y = f32::from(position.y - bounds.origin.y) / f32::from(bounds.size.height).max(1.);
+    [x.clamp(0., 1.), y.clamp(0., 1.)]
 }
 
 /// A point of the window in physical pixels from the corner of `bounds`, as

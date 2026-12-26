@@ -2,7 +2,7 @@
 
 use super::{AssetPart, EditorCamera, EditorOnly, EditorState, gizmo::GizmoDrag};
 use bevy::ecs::system::SystemParam;
-use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility};
+use bevy::picking::mesh_picking::ray_cast::{MeshRayCast, MeshRayCastSettings, RayCastVisibility, RayMeshHit};
 use bevy::prelude::*;
 
 #[derive(SystemParam)]
@@ -27,6 +27,12 @@ impl Picker<'_, '_> {
         Some(ray.origin + *ray.direction * distance)
     }
 
+    /// The mesh along a ray: itself, also when it is a piece of an asset.
+    pub fn hit_mesh(&mut self, ray: Ray3d) -> Option<MeshUnderCursor> {
+        let (entity, hit) = self.cast(ray)?;
+        Some(MeshUnderCursor { entity, point: ray.get_point(hit.distance), normal: hit.normal })
+    }
+
     /// `point` is in front of the editor camera and inside the picture.
     pub fn on_screen(&self, point: Vec3) -> bool {
         let Ok((camera, camera_transform)) = self.camera.single() else { return false };
@@ -38,6 +44,17 @@ impl Picker<'_, '_> {
     /// The entity hit, its distance, and the mesh hit when it is a piece of an
     /// asset (the entity is then the instance).
     fn cast_part(&mut self, ray: Ray3d) -> Option<(Entity, f32, Option<Entity>)> {
+        let (hit, distance) = self.cast(ray).map(|(entity, hit)| (entity, hit.distance))?;
+        // A piece of an asset (a mesh of a glTF): the whole instance is selected.
+        // The asset may be itself a piece of something: the outermost.
+        let mut owner = hit;
+        while let Ok(part) = self.parts.get(owner) {
+            owner = part.instance;
+        }
+        Some((owner, distance, (owner != hit).then_some(hit)))
+    }
+
+    fn cast(&mut self, ray: Ray3d) -> Option<(Entity, RayMeshHit)> {
         let editor_only = &self.editor_only;
         let parents = &self.parents;
         // An editor entity, or a child of one, is not selected.
@@ -48,15 +65,16 @@ impl Picker<'_, '_> {
         let settings = MeshRayCastSettings::default()
             .with_visibility(RayCastVisibility::VisibleInView)
             .with_filter(&filter);
-        let (hit, distance) = self.ray_cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance))?;
-        // A piece of an asset (a mesh of a glTF): the whole instance is selected.
-        // The asset may be itself a piece of something: the outermost.
-        let mut owner = hit;
-        while let Ok(part) = self.parts.get(owner) {
-            owner = part.instance;
-        }
-        Some((owner, distance, (owner != hit).then_some(hit)))
+        self.ray_cast.cast_ray(ray, &settings).first().cloned()
     }
+}
+
+/// A mesh of the level under the cursor.
+#[derive(Clone, Copy, Debug)]
+pub struct MeshUnderCursor {
+    pub entity: Entity,
+    pub point: Vec3,
+    pub normal: Vec3,
 }
 
 /// Rays against surfaces that are not meshes (the terrain): the entity and the distance.
@@ -105,7 +123,7 @@ pub fn click_to_select(
     mut commands: Commands,
 ) {
     let Some(click) = navigation.click.take() else { return };
-    if state.viewing_game() || state.brush_active || drag.is_active() {
+    if state.viewing_game() || state.brush.is_active() || drag.is_active() {
         return;
     }
     let (cursor, combine) = (click.at, click.combine);
@@ -119,7 +137,7 @@ pub fn click_to_select(
 
 /// A right click in the viewport without flying: what is under the cursor is
 /// selected, unless it is already part of the selection, and the editor opens
-/// its menu there. On nothing, nothing happens.
+/// its menu there. On nothing the selection stays, and the menu is the one that adds.
 pub fn context_click(
     mut navigation: ResMut<super::camera::Navigation>,
     state: Res<EditorState>,
@@ -132,12 +150,12 @@ pub fn context_click(
     }
     let icon = icons.at(at);
     commands.queue(move |world: &mut World| {
-        let Some(hit) = icon.or_else(|| pick(world, at)) else { return };
+        let hit = icon.or_else(|| pick(world, at));
         let mut state = world.resource_mut::<EditorState>();
-        if !state.selection.contains(&hit) {
-            state.click(Some(hit), super::camera::Combine::Replace);
+        if hit.is_some_and(|hit| !state.selection.contains(&hit)) {
+            state.click(hit, super::camera::Combine::Replace);
         }
-        state.context_click = Some(oxide_protocol::ContextClick { entity: hit.to_bits(), at: at.to_array() });
+        state.context_click = Some(oxide_protocol::ContextClick { entity: hit.map(Entity::to_bits), at: at.to_array() });
     });
 }
 
@@ -185,7 +203,7 @@ pub fn track_hover(world: &mut World, mut probe: Local<HoverProbe>) {
         let handles = world.resource::<super::handles::RadiusHandles>();
         let pressed = [MouseButton::Left, MouseButton::Right, MouseButton::Middle].into_iter().any(|button| input.buttons.pressed(button));
         !state.viewing_game()
-            && !state.brush_active
+            && !state.brush.is_active()
             && state.show.outline
             && state.show.selection.hover
             && !state.show.game_view

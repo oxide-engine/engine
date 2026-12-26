@@ -25,7 +25,7 @@ use oxide_render::visualize::{ActiveVisualization, VisualizationRegistry};
 use serde_json::Value;
 
 pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
-    crate::weather::register(crate::material::register(remote))
+    crate::vertex_paint::register(crate::weather::register(crate::material::register(remote)))
         .with_method(methods::VIEW_MODES, view_modes_method)
         .with_method(methods::SHADER_COMPLEXITY, shader_complexity_method)
         .with_method(render_protocol::methods::STATE, render_state_method)
@@ -317,6 +317,8 @@ impl Plugin for RenderGluePlugin {
                 crate::splat::plugin,
                 crate::gltf_lights::plugin,
                 crate::zones::plugin,
+                crate::vertex_paint::plugin,
+                crate::volumes::plugin,
                 crate::spline_edit::plugin,
                 crate::weather::plugin,
             ))

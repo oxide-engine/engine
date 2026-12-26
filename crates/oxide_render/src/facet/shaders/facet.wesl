@@ -77,6 +77,14 @@ struct Immediates {
 @group(0) @binding(54) var facet_ground_color: texture_2d_array<f32>;
 @group(0) @binding(55) var facet_ground_normal: texture_2d_array<f32>;
 
+/// The vertex colours painted on the objects of the level (`paint.rs`). For each
+/// instance: `[first instance, count, first word of its table + 1 (0 = not painted)…]`.
+@group(0) @binding(56) var<storage, read> paint_instances: array<u32>;
+/// The tables: the number of slots less one, 1 if the whole mesh is filled and with which
+/// colour (RGBA8), then for each slot the mark of a place (0 = empty) and its colour.
+/// `PaintColors` in `vertex_paint.rs`.
+@group(0) @binding(57) var<storage, read> paint_tables: array<u32>;
+
 var<immediate> immediates: Immediates;
 
 /// `GpuAlphaMaterial` in `material.rs`: the alpha mask test in the raster.
@@ -141,7 +149,8 @@ fn read_bits(page: u32, bit: u32, count: u32) -> u32 {
     return extractBits(value, 0u, count);
 }
 
-fn decode_position(page: u32, c: u32, vertex: u32, grid: i32) -> vec3<f32> {
+/// The place of a vertex on the grid of its mesh.
+fn decode_grid(page: u32, c: u32, vertex: u32) -> vec3<i32> {
     let packed = pages[c + 7u];
     let bits = vec3<u32>(packed & 31u, (packed >> 5u) & 31u, (packed >> 10u) & 31u);
     var bit = pages[c + 1u] * 32u + vertex * (bits.x + bits.y + bits.z);
@@ -150,7 +159,11 @@ fn decode_position(page: u32, c: u32, vertex: u32, grid: i32) -> vec3<f32> {
     let y = bitcast<i32>(pages[c + 5u]) + i32(read_bits(page, bit, bits.y));
     bit += bits.y;
     let z = bitcast<i32>(pages[c + 6u]) + i32(read_bits(page, bit, bits.z));
-    return vec3<f32>(f32(x), f32(y), f32(z)) * exp2(-f32(grid));
+    return vec3<i32>(x, y, z);
+}
+
+fn decode_position(page: u32, c: u32, vertex: u32, grid: i32) -> vec3<f32> {
+    return vec3<f32>(decode_grid(page, c, vertex)) * exp2(-f32(grid));
 }
 
 fn octahedral_decode(e: vec2<f32>) -> vec3<f32> {
@@ -181,6 +194,53 @@ fn decode_color(page: u32, c: u32, vertex: u32) -> vec4<f32> {
         return vec4(1.0);
     }
     return unpack4x8unorm(pages[page + offset + vertex]);
+}
+
+/// The table of the colours painted on an instance: its first word + 1, 0 = none.
+fn paint_table(instance: u32) -> u32 {
+    let row = instance - paint_instances[0];
+    if row >= paint_instances[1] {
+        return 0u;
+    }
+    return paint_instances[row + 2u];
+}
+
+fn paint_mix(h: u32, v: u32) -> u32 {
+    let a = (h ^ v) * 0x9e3779b1u;
+    return a ^ (a >> 15u);
+}
+
+/// Whether the vertices of a cluster have colours: of the mesh or painted.
+fn has_vertex_colors(instance: u32, c: u32) -> bool {
+    return pages[c + 23u] != 0u || paint_table(instance) != 0u;
+}
+
+/// The colour of a vertex: the one painted on this instance, or the mesh's own.
+fn vertex_color(instance: u32, page: u32, c: u32, vertex: u32) -> vec4<f32> {
+    let table = paint_table(instance);
+    if table != 0u {
+        let place = bitcast<vec3<u32>>(decode_grid(page, c, vertex));
+        let mark = max(paint_mix(paint_mix(paint_mix(0x8f1bbcdcu, place.z), place.x), place.y), 1u);
+        let mask = paint_tables[table - 1u];
+        var slot = paint_mix(paint_mix(paint_mix(0x2545f491u, place.x), place.y), place.z);
+        // At least half of the slots are empty.
+        for (var i = 0u; i <= mask; i++) {
+            slot &= mask;
+            let at = table + 2u + slot * 2u;
+            let found = paint_tables[at];
+            if found == mark {
+                return unpack4x8unorm(paint_tables[at + 1u]);
+            }
+            if found == 0u {
+                break;
+            }
+            slot += 1u;
+        }
+        if paint_tables[table] != 0u {
+            return unpack4x8unorm(paint_tables[table + 1u]);
+        }
+    }
+    return decode_color(page, c, vertex);
 }
 
 /// Alpha mask test with the UV derivatives (hardware raster and shadows).
@@ -415,7 +475,7 @@ fn raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(vertex_i
     var alpha = 1.0;
     if alpha_materials[material].cutoff > 0.0 {
         uv = decode_uv(page, c, corner);
-        alpha = decode_color(page, c, corner).a;
+        alpha = vertex_color(item.x, page, c, corner).a;
     }
     return RasterOutput(view.clip_from_world * world, (index << 7u) | triangle, material, uv, alpha, distance_fade(instance));
 }
@@ -569,7 +629,7 @@ fn raster_software(
         uv0 = uv_transform * decode_uv(page, c, tri.x) + alpha_material.uv_offset;
         uv1 = uv_transform * decode_uv(page, c, v1) + alpha_material.uv_offset;
         uv2 = uv_transform * decode_uv(page, c, v2) + alpha_material.uv_offset;
-        vertex_alpha = vec3(decode_color(page, c, tri.x).a, decode_color(page, c, v1).a, decode_color(page, c, v2).a);
+        vertex_alpha = vec3(vertex_color(item.x, page, c, tri.x).a, vertex_color(item.x, page, c, v1).a, vertex_color(item.x, page, c, v2).a);
         inv_w = vec3(screen_inv_w[tri.x], screen_inv_w[v1], screen_inv_w[v2]);
         if alpha_material.texture != NO_TEXTURE {
             let texels = vec2<f32>(textureDimensions(alpha_textures[alpha_material.texture]));
@@ -1207,15 +1267,15 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     }
     // Per-vertex colors, like `StandardMaterial` with Bevy's COLOR attribute.
     var vertex_occlusion = 1.0;
-    if pages[c + 23u] != 0u {
-        let vertex_color = decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
-            + decode_color(page, c, tri.z) * b.z;
-        base_color *= vertex_color;
+    if has_vertex_colors(item.x, c) {
+        let painted = vertex_color(item.x, page, c, tri.x) * b.x + vertex_color(item.x, page, c, tri.y) * b.y
+            + vertex_color(item.x, page, c, tri.z) * b.z;
+        base_color *= painted;
         // An opaque material has no use for the alpha of the vertex colors: there it
         // is how much of the sky the vertex sees (baked per plant, the inside of a
         // crown and the foot of a tuft are darker), and it only dims the ambient light.
         if (material.flags & MATERIAL_VERTEX_OCCLUSION) != 0u {
-            vertex_occlusion = vertex_color.a;
+            vertex_occlusion = painted.a;
         }
     }
     base_color = vec4(base_color.rgb * instance_tint(instance), base_color.a);

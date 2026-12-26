@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>show-volumes</title>
+  <path d="M32 5 L57 18 V46 L32 59 L7 46 V18 Z" fill="#ffffff" fill-opacity="0.22" stroke="#ffffff" stroke-width="4.500" stroke-linejoin="round" stroke-dasharray="9 5"/>
+  <path d="M7 18 L32 31 L57 18 M32 31 V59" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+</svg>

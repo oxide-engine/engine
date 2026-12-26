@@ -247,7 +247,9 @@ fn what_is_wrong_is_said_and_leaves_nothing_behind() {
     run(&mut app, "spawn (kind)");
     assert!(errors(app.world()).contains(&"Spawner: `spawn (…)`: no actor is chosen".to_owned()));
 
-    // What can be written is.
+    // What can be written is. Only of the last one: a script loaded again runs in all.
+    let before = app.world_mut().query_filtered::<Entity, With<TarsiaScript>>().iter(app.world()).collect::<Vec<_>>();
+    before.into_iter().for_each(|entity| assert!(app.world_mut().despawn(entity)));
     let spawner = run(&mut app, "made = spawn (\"Orc\") { speed: true, sped: 1.0, anger: 2, Vitals.kind: \"Huge\", Vitals.current: 6.0 }");
     let found = errors(app.world());
     let of_orc: Vec<&str> = found.iter().filter_map(|error| error.strip_prefix("Spawner: `spawn Orc`: ")).collect();

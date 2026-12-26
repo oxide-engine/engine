@@ -248,7 +248,7 @@ pub fn interact(
     if handles.selected.is_some_and(|id| state.primary() != Some(id.entity)) {
         handles.selected = None;
     }
-    if state.viewing_game() || state.brush_active || !state.show.gizmos {
+    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos {
         *handles = Handles { offered: std::mem::take(&mut handles.offered), ..default() };
         return;
     }
@@ -343,7 +343,7 @@ pub fn draw(
     mut fill: Gizmos<GizmoFill>,
     mut labels: ResMut<super::labels::ViewportLabels>,
 ) {
-    if state.viewing_game() || state.brush_active || !state.show.gizmos {
+    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos {
         return;
     }
     let Ok((camera, camera_transform)) = camera.single() else { return };

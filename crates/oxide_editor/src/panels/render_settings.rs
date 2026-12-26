@@ -110,7 +110,7 @@ impl RenderSettingsPanel {
     fn create_settings(&mut self, cx: &mut Context<Self>) {
         let target = self.target;
         Session::global(cx).update(cx, |session, cx| match target {
-            Target::Scene => session.create_entity(EntityKind::RenderSettings, None, cx),
+            Target::Scene => session.create_entity(EntityKind::RenderSettings, None, None, cx),
             Target::Camera(camera) => session.add_component(camera, render_protocol::RENDER_SETTINGS.to_owned(), cx),
         });
         self.last = None;
@@ -200,7 +200,7 @@ impl Render for RenderSettingsPanel {
             (EntityKind::Decal, tr("+ Decal")),
         ] {
             toolbar = toolbar.child(ui::tool_button(SharedString::from(format!("rs-add-{}", kind.key())), label, false, move |_, _, cx| {
-                Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, cx));
+                Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, None, cx));
             }));
         }
 

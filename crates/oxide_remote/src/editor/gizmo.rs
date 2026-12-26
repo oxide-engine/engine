@@ -29,7 +29,7 @@ use super::{EditorCamera, EditorState, transform_data};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::Snap;
-use oxide_protocol::{GizmoMode, TransformEdit};
+use oxide_protocol::{GizmoMode, GizmoSpace, TransformEdit};
 
 /// The gizmo strokes (and the helpers other crates draw in the editor).
 #[derive(Default, Reflect, GizmoConfigGroup)]
@@ -105,6 +105,8 @@ pub struct GizmoDrag {
 pub(super) struct TranslationDrag {
     pub handle: usize,
     pub held: Vec<(Entity, Vec3)>,
+    /// The directions of the handles, the world's or the object's.
+    pub axes: [Vec3; 3],
 }
 
 impl GizmoDrag {
@@ -119,6 +121,7 @@ impl GizmoDrag {
         let active = ActiveDrag {
             handle,
             mode: GizmoMode::Translate,
+            space: GizmoSpace::World,
             held: vec![held],
             start_param: 0.0,
             start_hit: start.translation,
@@ -133,7 +136,15 @@ impl GizmoDrag {
 
     pub(super) fn translation_drag(&self) -> Option<TranslationDrag> {
         let active = self.active.as_ref().filter(|active| active.mode == GizmoMode::Translate)?;
+        let axes = match active.space {
+            GizmoSpace::Local => {
+                let turn = active.held.first()?.start_global.to_scale_rotation_translation().1;
+                [turn * Vec3::X, turn * Vec3::Y, turn * Vec3::Z]
+            }
+            GizmoSpace::World => [Vec3::X, Vec3::Y, Vec3::Z],
+        };
         Some(TranslationDrag {
+            axes,
             handle: active.handle,
             held: active.held.iter().map(|held| (held.entity, held.start_global.translation())).collect(),
         })
@@ -161,6 +172,7 @@ struct Held {
 struct ActiveDrag {
     handle: usize,
     mode: GizmoMode,
+    space: GizmoSpace,
     /// The main one first: it gives the pivot and the axes.
     held: Vec<Held>,
     /// Parameter along the axis (translation, scale), screen angle (rotation)
@@ -254,16 +266,15 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(mode: GizmoMode, global: &GlobalTransform, camera: &GlobalTransform) -> Self {
+    fn new(mode: GizmoMode, space: GizmoSpace, global: &GlobalTransform, camera: &GlobalTransform) -> Self {
         let origin = global.translation();
         let size = (camera.translation() - origin).length().max(0.01) * SCREEN_SIZE;
-        let axes = match mode {
-            // Scale works in local axes; translation and rotation in world ones.
-            GizmoMode::Scale => {
-                let (_, rotation, _) = global.to_scale_rotation_translation();
-                [rotation * Vec3::X, rotation * Vec3::Y, rotation * Vec3::Z]
-            }
-            _ => [Vec3::X, Vec3::Y, Vec3::Z],
+        // A scale only makes sense along the axes of the object.
+        let axes = if mode == GizmoMode::Scale || space == GizmoSpace::Local {
+            let (_, rotation, _) = global.to_scale_rotation_translation();
+            [rotation * Vec3::X, rotation * Vec3::Y, rotation * Vec3::Z]
+        } else {
+            [Vec3::X, Vec3::Y, Vec3::Z]
         };
         let view = (origin - camera.translation()).try_normalize().unwrap_or(camera.forward().as_vec3());
         Self { origin, size, axes, view }
@@ -354,9 +365,13 @@ pub fn snap_to(value: f32, step: Option<f32>) -> f32 {
 /// The move of a drag with grid snap, as in Unreal: the dragged entity (the
 /// first of the selection, at `start`) lands on the world grid along the
 /// `axes` it moves on, and the rest of the selection moves by the same amount.
-/// Translation handles are always along world axes.
-fn grid_move(start: Vec3, delta: Vec3, axes: [bool; 3], step: Option<f32>) -> Vec3 {
+/// Along the axes of the object (`local`) there is no grid to land on: the move
+/// itself goes by steps.
+fn grid_move(start: Vec3, delta: Vec3, axes: [bool; 3], step: Option<f32>, local: Option<[Vec3; 3]>) -> Vec3 {
     let Some(step) = step.filter(|step| *step > 0.0) else { return delta };
+    if let Some(directions) = local {
+        return (0..3).filter(|axis| axes[*axis]).map(|axis| directions[axis] * snap_to(delta.dot(directions[axis]), Some(step))).sum();
+    }
     Vec3::from_array(std::array::from_fn(|axis| {
         if axes[axis] { snap_to(start[axis] + delta[axis], Some(step)) - start[axis] } else { delta[axis] }
     }))
@@ -535,7 +550,7 @@ pub fn draw(
     mut halo: Gizmos<GizmoHalo>,
     mut fill: Gizmos<GizmoFill>,
 ) {
-    if state.viewing_game() || state.brush_active || !state.show.gizmos {
+    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos {
         return;
     }
     let target = state.gizmo_target.filter(|target| targets.get(*target).is_ok());
@@ -556,7 +571,7 @@ pub fn draw(
     let Ok(global) = targets.get(entity) else {
         return;
     };
-    let frame = Frame::new(state.gizmo_mode, global, camera_transform);
+    let frame = Frame::new(state.gizmo_mode, state.gizmo_space, global, camera_transform);
     let mut painter = Painter {
         pixel: frame.pixel(camera, camera_transform),
         view: frame.view,
@@ -685,7 +700,7 @@ pub fn interact(
 ) {
     // A stand-in the gizmo was put on, when it is still there.
     let target = state.gizmo_target.filter(|target| transforms.get(*target).is_ok());
-    if state.viewing_game() || state.brush_active || !state.show.gizmos || state.primary().is_some_and(|entity| state.looks_through(entity)) {
+    if state.viewing_game() || state.brush.is_active() || !state.show.gizmos || state.primary().is_some_and(|entity| state.looks_through(entity)) {
         drag.active = None;
         drag.hovered = None;
         return;
@@ -812,7 +827,7 @@ pub fn interact(
     let Ok((_, global)) = transforms.get(primary) else {
         return;
     };
-    let frame = Frame::new(state.gizmo_mode, global, camera_transform);
+    let frame = Frame::new(state.gizmo_mode, state.gizmo_space, global, camera_transform);
     let hovered = hit_test(state.gizmo_mode, &frame, cursor, camera, camera_transform);
     drag.hovered = hovered;
 
@@ -862,6 +877,7 @@ pub fn interact(
         drag.active = Some(ActiveDrag {
             handle,
             mode: state.gizmo_mode,
+            space: state.gizmo_space,
             held,
             start_param,
             start_hit,
@@ -1041,7 +1057,7 @@ fn nearest_ring_direction(frame: &Frame, axis: usize, cursor: Vec2, camera: &Cam
 
 /// Adds the cursor's turn around the centre since the last frame to a rotation drag.
 fn advance_rotation(active: &mut ActiveDrag, cursor: Vec2, camera: &Camera, camera_transform: &GlobalTransform) {
-    let frame = Frame::new(active.mode, &active.held[0].start_global, camera_transform);
+    let frame = Frame::new(active.mode, active.space, &active.held[0].start_global, camera_transform);
     let direction = frame.axes[active.handle];
     let Some(angle) = screen_angle(&frame, cursor, camera, camera_transform) else { return };
     // On screen y grows downwards and the picture is mirrored
@@ -1069,7 +1085,8 @@ fn apply_drag(
 ) -> Transform {
     let mut transform = held.start;
     let primary = &active.held[0];
-    let frame = Frame::new(active.mode, &primary.start_global, camera_transform);
+    let frame = Frame::new(active.mode, active.space, &primary.start_global, camera_transform);
+    let local = (active.space == GizmoSpace::Local).then_some(frame.axes);
     let parent_affine = parent_global.map(|parent| parent.affine().inverse());
     let (_, parent_rotation, _) = parent_global
         .map(|parent| parent.to_scale_rotation_translation())
@@ -1089,7 +1106,7 @@ fn apply_drag(
         (GizmoMode::Translate, CENTRE) => {
             // Free in the plane of the view, each world axis on the grid.
             let Some(hit) = plane_hit(frame.view) else { return transform };
-            let delta = grid_move(primary.start_global.translation(), hit - active.start_hit, [true; 3], snap.translate);
+            let delta = grid_move(primary.start_global.translation(), hit - active.start_hit, [true; 3], snap.translate, None);
             transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Translate, plane) if plane >= PLANE => {
@@ -1099,7 +1116,7 @@ fn apply_drag(
             let mut axes = [false; 3];
             axes[a] = true;
             axes[b] = true;
-            let delta = grid_move(primary.start_global.translation(), delta, axes, snap.translate);
+            let delta = grid_move(primary.start_global.translation(), delta, axes, snap.translate, local);
             transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Scale, plane) if plane >= PLANE => {
@@ -1118,7 +1135,7 @@ fn apply_drag(
             };
             let mut axes = [false; 3];
             axes[axis] = true;
-            let delta = grid_move(primary.start_global.translation(), frame.axes[axis] * (param - active.start_param), axes, snap.translate);
+            let delta = grid_move(primary.start_global.translation(), frame.axes[axis] * (param - active.start_param), axes, snap.translate, local);
             transform.translation = to_local(held.start_global.translation() + delta);
         }
         (GizmoMode::Rotate, axis) => {
@@ -1186,8 +1203,12 @@ mod tests {
 
     /// A drag of `start` by `handle` in `mode`, grabbed with the cursor at `grab`.
     fn test_drag(mode: GizmoMode, handle: usize, start: Transform, grab: Vec2, camera: &(Camera, GlobalTransform)) -> (ActiveDrag, Held) {
+        test_drag_in(GizmoSpace::World, mode, handle, start, grab, camera)
+    }
+
+    fn test_drag_in(space: GizmoSpace, mode: GizmoMode, handle: usize, start: Transform, grab: Vec2, camera: &(Camera, GlobalTransform)) -> (ActiveDrag, Held) {
         let held = Held { entity: Entity::PLACEHOLDER, start, start_global: GlobalTransform::from(start) };
-        let frame = Frame::new(mode, &held.start_global, &camera.1);
+        let frame = Frame::new(mode, space, &held.start_global, &camera.1);
         let start_param = if handle < CENTRE { axis_param(&frame, handle, grab, &camera.0, &camera.1).unwrap() } else { 0.0 };
         let start_hit = if handle >= PLANE {
             let ray = camera.0.viewport_to_world(&camera.1, grab).unwrap();
@@ -1198,6 +1219,7 @@ mod tests {
         let active = ActiveDrag {
             handle,
             mode,
+            space,
             held: vec![Held { entity: Entity::PLACEHOLDER, start, start_global: GlobalTransform::from(start) }],
             start_param,
             start_hit,
@@ -1212,6 +1234,22 @@ mod tests {
 
     fn on_grid(value: f32, step: f32) -> bool {
         ((value / step).round() * step - value).abs() < 1e-4
+    }
+
+    #[test]
+    fn in_local_space_the_handles_follow_the_object() {
+        let camera = test_camera();
+        // Turned a quarter around the camera's axis: its X is up on screen.
+        let start = Transform::from_xyz(0.0, 0.0, -5.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+        let grab = Vec2::new(400.0, 250.0);
+        let (active, held) = test_drag_in(GizmoSpace::Local, GizmoMode::Translate, 0, start, grab, &camera);
+        let to = apply_drag(&active, &held, Vec2::new(430.0, 200.0), &camera.0, &camera.1, None, Snap { translate: Some(0.25), ..default() });
+        let moved = to.translation - start.translation;
+        assert!(moved.x.abs() < 1e-4 && moved.z.abs() < 1e-4 && moved.y > 0.2, "{moved}");
+        assert!(on_grid(moved.y, 0.25), "{moved}");
+        // The scale is always the object's, whatever the space.
+        let of = |space| Frame::new(GizmoMode::Scale, space, &held.start_global, &camera.1).axes;
+        assert_eq!(of(GizmoSpace::World), of(GizmoSpace::Local));
     }
 
     #[test]
@@ -1255,13 +1293,13 @@ mod tests {
     fn grid_snap_puts_the_entity_on_the_grid() {
         // Off the grid at the start, it lands on it along the dragged axis only.
         // 0.13 + 0.6 = 0.73 lands on 0.5: a move of 0.37; Y is not snapped.
-        let moved = grid_move(Vec3::new(0.13, 0.37, 1.0), Vec3::new(0.6, 0.2, 0.0), [true, false, false], Some(0.5));
+        let moved = grid_move(Vec3::new(0.13, 0.37, 1.0), Vec3::new(0.6, 0.2, 0.0), [true, false, false], Some(0.5), None);
         assert!(moved.distance(Vec3::new(0.37, 0.2, 0.0)) < 1e-5, "{moved}");
         // Every axis of a free move.
-        let moved = grid_move(Vec3::new(0.13, -0.37, 1.0), Vec3::new(0.6, 0.2, 0.3), [true; 3], Some(0.25));
+        let moved = grid_move(Vec3::new(0.13, -0.37, 1.0), Vec3::new(0.6, 0.2, 0.3), [true; 3], Some(0.25), None);
         assert!((Vec3::new(0.13, -0.37, 1.0) + moved).distance(Vec3::new(0.75, -0.25, 1.25)) < 1e-5, "{moved}");
         // Without a step the move is free.
-        assert_eq!(grid_move(Vec3::ZERO, Vec3::new(0.33, 0.0, 0.0), [true; 3], None), Vec3::new(0.33, 0.0, 0.0));
+        assert_eq!(grid_move(Vec3::ZERO, Vec3::new(0.33, 0.0, 0.0), [true; 3], None, None), Vec3::new(0.33, 0.0, 0.0));
     }
 
     #[test]

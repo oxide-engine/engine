@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>simulate</title>
+  <path d="M25 19 L46 32 L25 45 Z" fill="#ffffff"/>
+  <path d="M32 5 A27 27 0 0 1 59 32 M32 59 A27 27 0 0 1 5 32" fill="none" stroke="#ffffff" stroke-width="5.500" stroke-linecap="round"/>
+  <path d="M51 32 H63 L58.500 41 Z M13 32 H1 L5.500 23 Z" fill="#ffffff"/>
+</svg>
