@@ -220,6 +220,10 @@ pub fn build(request: &BuildRequest<'_>) -> anyhow::Result<BuildOutput> {
     flags.extend(super::paths::rustflags(request.package));
     cmd.env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"));
     cmd.env_remove("RUSTFLAGS");
+    // The C and C++ libraries: their debug checks (`assert`) write the path of the source too.
+    for name in ["CFLAGS", "CXXFLAGS"] {
+        cmd.env(name, format!("{} -DNDEBUG", std::env::var(name).unwrap_or_default()).trim());
+    }
     // The game reads the profile with `option_env!`: in Shipping (`dist`) the
     // DEV console variables are rejected.
     cmd.env("OXIDE_PROFILE", request.profile);
