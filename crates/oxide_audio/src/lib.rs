@@ -44,7 +44,7 @@ use kira::listener::ListenerHandle;
 use kira::Tween;
 use oxide_cvar::CvarAppExt;
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::EditorState;
+use oxide_remote::editor::{EditorState, PartOfWindow};
 
 pub use analysis::{AudioAnalysis, Band};
 pub use brp::register_methods;
@@ -200,6 +200,26 @@ pub struct ListenerState {
     pub entity: Option<Entity>,
     pub position: Vec3,
     pub velocity: Vec3,
+    /// How it is turned, as a camera.
+    rotation: Quat,
+    /// The other players at this machine, when the window is divided: where they are, and
+    /// how they are turned.
+    others: Vec<(Vec3, Quat)>,
+}
+
+impl ListenerState {
+    /// Where a sound has to play for this listener. In a divided window it is heard by the
+    /// player nearest to it, from the side it has for them: a door that opens beside the
+    /// second player is not silent because the first one is far away.
+    fn heard_at(&self, sound: Vec3) -> Vec3 {
+        let nearest = self.others.iter().min_by(|a, b| a.0.distance_squared(sound).total_cmp(&b.0.distance_squared(sound)));
+        match nearest {
+            Some((ears, turned)) if ears.distance_squared(sound) < self.position.distance_squared(sound) => {
+                self.position + self.rotation * (turned.inverse() * (sound - *ears))
+            }
+            _ => sound,
+        }
+    }
 }
 
 /// In the editor, outside Play: no autoplay and no bus pause.
@@ -234,6 +254,7 @@ fn update_listener(
     time: Res<Time<Real>>,
     explicit: Query<(Entity, &GlobalTransform, Has<Camera3d>), With<AudioListener>>,
     cameras: Query<(Entity, &Camera, &GlobalTransform, Has<EditorOnly>), With<Camera3d>>,
+    parts: Query<(Entity, &Camera, &GlobalTransform), With<PartOfWindow>>,
     editor: Option<Res<EditorState>>,
 ) {
     let editing = edit_mode(&editor);
@@ -258,6 +279,9 @@ fn update_listener(
     state.velocity = if state.entity == Some(entity) && dt > 0.0 { (position - state.position) / dt } else { Vec3::ZERO };
     state.entity = Some(entity);
     state.position = position;
+    state.rotation = if camera { transform.rotation() } else { transform.rotation() * oxide_axes::LOOK_FORWARD };
+    state.others.clear();
+    state.others.extend(parts.iter().filter(|(other, camera, _)| *other != entity && camera.is_active).map(|(_, _, place)| (place.translation(), place.rotation())));
     if let Some(listener) = &mut engine.inner.get().listener {
         let tween = Tween { duration: std::time::Duration::from_secs_f32(dt.clamp(0.0, 0.1)), ..Default::default() };
         listener.set_position(emitter::mint(position), tween);
@@ -274,7 +298,7 @@ fn ears(rotation: Quat, camera: bool) -> Quat {
 }
 
 fn listener_frame(engine: &mut EngineInner, state: &ListenerState) -> Option<ListenerFrame> {
-    Some(ListenerFrame { id: engine.listener.as_ref()?.id(), position: state.position, velocity: state.velocity })
+    Some(ListenerFrame { id: engine.listener.as_ref()?.id(), position: state.position, velocity: state.velocity, one: state.others.is_empty() })
 }
 
 fn drive_emitters(
@@ -311,7 +335,7 @@ fn drive_emitters(
         emitter::drive_voice(
             emitter,
             &mut playback,
-            transform.translation(),
+            listener.heard_at(transform.translation()),
             &clips,
             &server,
             &mut inner.tracks,
@@ -332,7 +356,7 @@ fn update_emitters(
     let Some(frame) = listener_frame(engine.inner.get(), &listener) else { return };
     let dt = time.delta_secs();
     emitters.par_iter_mut().for_each(|(emitter, mut playback, transform)| {
-        emitter::update_voice(emitter, &mut playback, transform.translation(), dt, frame);
+        emitter::update_voice(emitter, &mut playback, listener.heard_at(transform.translation()), dt, frame);
     });
 }
 
@@ -357,6 +381,7 @@ fn play_sounds(
             }
             continue;
         };
+        let request = PlaySound { position: request.position.map(|at| listener.heard_at(at)), ..request };
         start_oneshot(inner, clip, &request, preview, frame);
     }
     inner.oneshots.retain(|shot| shot.voice.is_alive() && shot.generation == inner.tracks.generation);
@@ -380,6 +405,23 @@ pub(crate) fn start_oneshot(inner: &mut EngineInner, clip: &AudioClip, request: 
 #[cfg(test)]
 mod axes_tests {
     use super::*;
+
+    /// What is beside the second player sounds as near, and on the same side, as it is for them.
+    #[test]
+    fn a_sound_is_heard_by_the_nearest_player() {
+        let look = |yaw: f32| oxide_axes::look_angles(yaw, 0.0);
+        let alone = ListenerState { rotation: look(0.4), ..default() };
+        let sound = Vec3::new(103.0, 1.0, 0.0);
+        assert_eq!(alone.heard_at(sound), sound);
+        let there = Vec3::new(100.0, 0.0, 0.0);
+        let two = ListenerState { others: vec![(there, look(2.0))], ..alone };
+        let heard = two.heard_at(sound);
+        assert!((heard.length() - sound.distance(there)).abs() < 1e-4, "{heard}");
+        let for_them = look(2.0).inverse() * (sound - there);
+        assert!((two.rotation.inverse() * heard).abs_diff_eq(for_them, 1e-4), "the same side");
+        let near = Vec3::new(1.0, 2.0, 0.0);
+        assert_eq!(two.heard_at(near), near, "what is near the first player stays where it is");
+    }
 
     /// What is on the right of the listener reaches the right ear.
     #[test]

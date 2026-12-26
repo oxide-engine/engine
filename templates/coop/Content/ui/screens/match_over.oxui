@@ -1,0 +1,34 @@
+// Dawn, or the dark. Who is a guest waits for whoever hosts.
+(
+    on_back: [Event("leave")],
+    root: (
+        id: "match_over",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card"],
+            style: (min_width: "460px"),
+            children: [
+                (id: "won", kind: Text(text: "@over.won"), class: ["title"], style: (color: "good"), bind: [(to: Visible, path: "MatchState.result", equals: "Won")]),
+                (id: "lost", kind: Text(text: "@over.lost"), class: ["title"], style: (color: "danger"), bind: [(to: Visible, path: "MatchState.result", equals: "Won", not: true)]),
+                (id: "night", kind: Text(), class: ["subtitle"], bind: [(to: Text, path: "Camp.night", format: "@over.night")]),
+                (
+                    id: "team",
+                    kind: List(source: "CampView.team"),
+                    style: (width: "100%", max_height: "240px", margin: "8px 0px 8px 0px"),
+                    children: [(
+                        class: ["setting_row"],
+                        style: (min_height: "30px"),
+                        children: [
+                            (kind: Text(), class: ["server_name"], bind: [(to: Text, path: "item.name"), (to: Color, path: "item.color")]),
+                            (kind: Text(), class: ["hud_stat"], bind: [(to: Text, path: "item.score")]),
+                        ],
+                    )],
+                ),
+                (id: "again", kind: Button(text: "@over.again"), class: ["menu_button", "primary"], bind: [(to: Visible, path: "Connection.guest", not: true)], on_click: [StartMatch], focus: true),
+                (id: "wait", kind: Text(text: "@over.wait"), class: ["hint"], bind: [(to: Visible, path: "Connection.guest")]),
+                (id: "leave", kind: Button(text: "@match.main_menu"), class: ["menu_button"], on_click: [Event("leave")]),
+            ],
+        )],
+    ),
+)

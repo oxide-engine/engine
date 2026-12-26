@@ -76,6 +76,8 @@ pub struct UiParts {
     pub track: Option<Entity>,
     /// Toggle check mark: `accent` colour.
     pub mark: Option<Entity>,
+    /// The one of the texts that is hardly seen: the placeholder of a field.
+    pub faint: Option<Entity>,
 }
 
 /// An entity that can have keyboard and gamepad focus. `order` is
@@ -182,11 +184,14 @@ pub struct UiWindowDrag {
     pub window: Entity,
 }
 
-/// List generated from data: when the length changes the root is rebuilt.
+/// List generated from data: when the length changes, or what is written in its rows
+/// (`{item.name}`), the root is rebuilt. What changes often belongs in a binding.
 #[derive(Component, Clone, Debug)]
 pub struct UiList {
     pub source: Source,
     pub len: usize,
+    /// The paths of the `{item…}` and what they were.
+    pub written: Vec<(String, String)>,
 }
 
 pub(crate) fn plugin(app: &mut App) {
@@ -247,6 +252,8 @@ fn kind_node(kind: Option<&WidgetKind>, node: &mut Node) {
                 node.height = Val::Px(20.0);
             }
         }
+        // What is too long for the field stays inside it.
+        Some(WidgetKind::TextField { .. }) => node.overflow = Overflow::clip(),
         _ => {}
     }
 }
@@ -325,6 +332,7 @@ fn apply_styles(
         let Some(parts) = parts else { continue };
         for label in &parts.labels {
             if let Ok((mut color, mut font, mut layout)) = texts.get_mut(*label) {
+                let text_color = if parts.faint == Some(*label) { text_color.with_alpha(text_color.alpha() * 0.45) } else { text_color };
                 if color.0 != text_color {
                     color.0 = text_color;
                 }
@@ -492,17 +500,17 @@ fn update_text_fields(
     }
 }
 
-/// Lists generated from data: if the length changes, the root is rebuilt.
+/// Lists generated from data: if the length or the rows change, the root is rebuilt.
 fn watch_lists(world: &mut World) {
     let mut query = world.query::<(&UiWidget, &UiList)>();
-    let lists: Vec<(Entity, Source, usize)> =
-        query.iter(world).map(|(w, list)| (w.root, list.source.clone(), list.len)).collect();
-    for (root, source, len) in lists {
+    let lists: Vec<(Entity, UiList)> = query.iter(world).map(|(w, list)| (w.root, list.clone())).collect();
+    for (root, UiList { source, len, written }) in lists {
         let now = match crate::binding::read(world, &source, root) {
             Some(UiValue::List(n)) => n,
             _ => 0,
         };
-        if now != len
+        let changed = now != len || written.iter().any(|(path, was)| crate::binding::read_path(world, path, root).unwrap_or_default().to_text() != *was);
+        if changed
             && let Some(mut state) = world.get_mut::<UiRootState>(root)
         {
             state.dirty = true;
@@ -745,6 +753,10 @@ pub fn apply_value(world: &mut World, entity: Entity, target: BindTarget, value:
                     && editable.value().to_string() != text
                 {
                     *editable = EditableText { editor: EditableText::new(&text).editor, ..editable.clone() };
+                    // A new editor has no font until the one of the entity changes.
+                    if let Some(mut font) = world.get_mut::<TextFont>(field.input) {
+                        font.set_changed();
+                    }
                 }
             }
             WidgetKind::Dropdown { .. } => {

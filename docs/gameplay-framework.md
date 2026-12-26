@@ -94,31 +94,55 @@ fn read(actions: Res<ActionState>) {
 - **Remapping.** `Rebinding::start(action, slot)` assigns the next key or button pressed; Esc cancels. `InputMap::rebind` does it from code.
 - **Saving.** With the `BindingsFile` resource, saved bindings replace the defaults at startup. Every remap rewrites them in RON, in the IO pool, with an atomic write. `oxide_runtime` sets it to `%LOCALAPPDATA%\<title>\input.ron`. The file has a version and actions that no longer exist are ignored.
 
-The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A system in `FixedUpdate` that reads `just_pressed` can miss the press if there is no fixed step in that frame: read it in `Update` instead.
+The update is in `PreUpdate`, set `InputActionSystems`, after Bevy's input. A system in `FixedUpdate` that reads `just_pressed` from `ActionState` can miss the press if there is no fixed step in that frame. What moves a character reads the `PlayerInput` of the player who controls it (`ControlledBy`): it has what that player did in each fixed step, no press is lost, and it is the same for a player on another machine (`docs/multiplayer.md`). Actions of one screen (menus, zoom) are declared with `.local()` and read from `ActionState`.
 
 ## Game states and rules
 
 - **`GameState`** (a Bevy `States`): `MainMenu`, `Playing`, `Paused`, `MatchOver`.
   - The computed state `InMatch` holds for all states except the menu.
   - `Paused` stops virtual time, and with it `FixedUpdate` and physics. The framework restarts it only if it was the one that stopped it: the editor's pause stays the editor's.
-- **`GameplaySystems`** is a set that runs only in `Playing`, in `Update` and in `FixedUpdate`. The game rules go there.
+- **`GameplaySystems`** is a set that runs only in `Playing`. In `FixedUpdate` it runs only on the machine that decides what happens: the game rules go there. In `Update` it runs on every machine, for what is only seen or heard.
 - **`GameMode`** (resource): the rules as data.
   - `time_limit_secs` and `on_time_up` (outcome when time runs out);
   - `score_to_win`;
   - `lives` and `respawn_delay_secs`;
+  - `pause`: whether a pause stops the time; by default only as long as nobody else plays;
   - `start_in_menu`: false for a game without a main menu, whose match begins with the game, as soon as its level is there.
   - In the editor a match belongs to one Play: it begins at Play and Stop ends it, so every Play is a new game.
 - **`MatchState`** (resource): the match in progress.
-  - time, score, lives left, respawn countdown;
+  - time, and the score of everybody together;
   - result and reason;
   - the game state, copied here so that it is saved and passes through hot-restart.
-- **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied` and `AddScore(n)`.
+- **`PlayerState`** (on an entity for each person): name, number, score, lives left, respawn countdown, delay. The entity also has the `PlayerInput`; the character has `ControlledBy`.
+- **Commands.** The `GameFlow` message carries `StartMatch`, `Pause`, `Resume`, `TogglePause`, `ToMenu`, `End { result, reason }`, `PlayerDied(player)` and `AddScore { points, player }`, where the player is a `PlayerState` or its character.
 - **Events** (observers): `MatchStarted { match_index }`, to reset the level, and `MatchEnded { result, reason }`.
-- **Player.** It spawns on the `PlayerStart` with the lowest `order`. "Add Player Start" (`entity.create kind=player_start`), in a level without a player, chooses the Third Person Player and makes its camera.
+- **Player.** It spawns on the `PlayerStart` with the lowest `order`; with several players each takes the next one. "Add Player Start" (`entity.create kind=player_start`), in a level without a player, chooses the Third Person Player and makes its camera.
   - If the `PlayerStart` names an Actor (`actor`, chosen in Details), the framework spawns that one, with `PlayerPawn` and `MatchScoped`, and destroys it on death.
   - Otherwise, with a `PlayerSpawner` resource the framework creates it, adds `PlayerPawn` and `MatchScoped` to it, and destroys it on death.
   - Without either, the `PlayerPawn` entities already in the level are moved back to the start point. This is the demo's case: it gives the character a stable name for saves and hot-restart.
 - **`MatchScoped`.** Entities with this component are destroyed at every new match and when returning to the menu.
+
+### Several players at one machine
+
+`LocalPlayers(2)` seats a second player: the first has keyboard and mouse, the others a gamepad each
+(`LocalPlayer::devices`). Every one has their `PlayerState`, `PlayerInput` and character.
+
+**The window is divided by itself** (`split_screen.rs`). The first player keeps the camera of the game; every other one gets a
+copy of it, with all its components, that follows their character. `SplitScreen { enabled, layout, gap }` says how: two
+pictures side by side in a wide window, else one above the other; three and four in rows of two. Never more than four.
+
+- Each camera draws into an image as large as its part, and the images are put together by a 2D camera (`Split Screen`), on
+  which the menus go too. We do not use Bevy's viewports: with an image of its own each view is a whole one for the renderer, so TSR,
+  Patina, water, clouds and the effects over the screen work as in a game for one, and the pixels are those of one window.
+- `PlayerView { player, area }` is on the camera of each. The Cameraman, the first person camera, the HUD and `aim` ask it whose the
+  camera is; `PartOfWindow` (`oxide_remote::editor`) tells whoever looks for the cameras of the window that this image is one.
+- `LocalInput` is a system parameter with the actions of everybody at this machine: `of(view)`, `just_pressed(action)` by anybody.
+- The gap between menus and match: in the main menu, and while the game looks through another camera (a Camera Rail), the picture
+  is one for all.
+- Sounds are heard by the nearest player, from the side they have for them (`ListenerState::heard_at`); without Doppler, since a
+  sound that goes from one listener to the other has no speed.
+- One terrain, one navmesh and one set of streamed textures serve all the views; the level of detail of the terrain follows the
+  first one.
 
 ## Saves
 
@@ -358,6 +382,5 @@ The demo tests use the full app (`App::finish`) with real physics and framework.
 ## What is missing
 
 - **Large navmeshes.** For levels beyond a few hundred meters per side you need a hierarchy of regions or real polygons with `polyanya`. You also need tile-based regeneration (today everything is regenerated) and dynamic obstacles (crates) as costs instead of part of the geometry.
-- **Multiple local players.** Today the input sums all gamepads into a single player.
 - **Debug draw in the editor.** The navmesh drawing is in the game (gizmos). A drawing in the editor panel can use `oxide.nav.info` with `polygons: true`.
 - **Behavior trees.** The `Parallel` node and subtrees by name are missing. RON definitions are loaded with `include_str!` or from files; an `AssetLoader` with hot reload is a later step.

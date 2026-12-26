@@ -133,7 +133,7 @@ fn build_root(world: &mut World, root: Entity) {
         .spawn((Name::new(format!("UI tree {name}")), tree_node, UiTree { root }, GlobalZIndex(layer), Pickable::IGNORE, Visibility::Hidden, UiTransform::default()))
         .id();
     let language = world.get::<UiRootState>(root).and_then(|s| s.language.clone());
-    let mut builder = Builder { world, ctx, root, tree, language, errors: Vec::new(), focusable: 0 };
+    let mut builder = Builder { world, ctx, root, tree, language, errors: Vec::new(), focusable: 0, written: Vec::new() };
     builder.spawn(tree, &document.root, Vec::new(), None);
     errors.append(&mut builder.errors);
     let focusable = builder.focusable;
@@ -172,6 +172,8 @@ struct Builder<'w> {
     language: Option<String>,
     errors: Vec<String>,
     focusable: usize,
+    /// What was written in the place of each `{item…}`, with its path.
+    written: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -240,8 +242,10 @@ impl Builder<'_> {
                 return out;
             };
             let field = &rest[start + 5..start + end];
-            let value = binding::read_path(self.world, &format!("{}{field}", item.base), self.root).unwrap_or_default();
-            out.push_str(&value.to_text());
+            let path = format!("{}{field}", item.base);
+            let value = binding::read_path(self.world, &path, self.root).unwrap_or_default().to_text();
+            out.push_str(&value);
+            self.written.push((path, value));
             rest = &rest[start + end + 1..];
         }
         out.push_str(rest);
@@ -440,9 +444,9 @@ impl Builder<'_> {
                 });
                 if let Some(p) = placeholder {
                     labels.push(p);
-                    self.world.entity_mut(p).insert(TextColor(Color::srgba(1.0, 1.0, 1.0, 0.4)));
+                    self.world.entity_mut(p).insert(TextLayout::new(Justify::Left, LineBreak::NoWrap));
                 }
-                self.world.entity_mut(entity).insert((UiTextField { input, placeholder }, UiParts { labels: vec![input], ..default() }));
+                self.world.entity_mut(entity).insert((UiTextField { input, placeholder }, UiParts { labels, faint: placeholder, ..default() }));
             }
             WidgetKind::List { source, scroll } => {
                 if *scroll {
@@ -456,7 +460,7 @@ impl Builder<'_> {
                                 Some(UiValue::List(n)) => n,
                                 _ => 0,
                             };
-                            self.world.entity_mut(entity).insert(UiList { source: parsed, len });
+                            let before = std::mem::take(&mut self.written);
                             if let Some(template) = widget.children.first() {
                                 for index in 0..len {
                                     let item = Item { base: format!("{source_path}[{index}]") };
@@ -465,6 +469,8 @@ impl Builder<'_> {
                                     self.spawn(entity, template, child_path, Some(&item));
                                 }
                             }
+                            let written = std::mem::replace(&mut self.written, before);
+                            self.world.entity_mut(entity).insert(UiList { source: parsed, len, written });
                         }
                         Err(err) => self.errors.push(format!("{at}: {err}")),
                     }

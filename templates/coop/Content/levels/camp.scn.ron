@@ -1,0 +1,3687 @@
+(
+  resources: {},
+  entities: {
+    4294960001: (
+      components: {
+        "bevy_camera::components::Camera3d": (depth_load_op: Clear(0.0), depth_texture_usages: (20)),
+        "bevy_camera::projection::Projection": Perspective((fov: 0.8726646, aspect_ratio: 1.7777778, near: 0.1, far: 1000.0, near_clip_plane: (0.0, 0.0, -1.0, -0.1))),
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Camera",
+        "bevy_render::view::Msaa": Off,
+        "bevy_transform::components::transform::Transform": (translation: (-7.5, -4.5, 2.7), rotation: (0.56743, -0.32127, -0.37355, 0.65975), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::cameraman::Cameraman": (mode: ThirdPerson, target: "", transition_seconds: 0.8, third_person: (arm_length: 4.6, target_offset: (0.0, 0.0, 0.75), pitch_degrees: -14.0, fov_degrees: 55.0)),
+        "oxide_render::patina::settings::Patina": (quality: High),
+      },
+    ),
+    4294960002: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sky",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_render::sky::Sky": (time_of_day: 20.0, day_length_minutes: 0.0, latitude: 45.0, day_of_year: 200.0, north: 0.0, sun_illuminance: 100000.0, weather: "engine://weather/clear", weather_transition: 10.0, auto_exposure: true),
+      },
+    ),
+    4294960003: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Sun",
+        "bevy_light::directional_light::DirectionalLight": (color: LinearRgba((red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)), illuminance: 100000.0, shadow_maps_enabled: true),
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.23626, -0.00561, -0.02308, 0.9714), scale: (1.0, 1.0, 1.0)),
+      },
+    ),
+    4294960004: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Ground",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, -0.1), rotation: (0.0, 0.0, 0.0, 1.0), scale: (132.0, 132.0, 0.2)),
+        "oxide_physics::components::Collider": Cuboid(size: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_render::material_graph::runtime::GraphMaterial": (material: "materials/ground.oxmat", parameters: [], textures: []),
+        "oxide_runtime::primitives::Shape": Cuboid(size: (1.0, 1.0, 1.0)),
+      },
+    ),
+    4294960005: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Far Ground",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, -0.35), rotation: (0.0, 0.0, 0.0, 1.0), scale: (900.0, 900.0, 0.2)),
+        "oxide_render::material_graph::runtime::GraphMaterial": (material: "materials/ground.oxmat", parameters: [], textures: []),
+        "oxide_runtime::primitives::Shape": Cuboid(size: (1.0, 1.0, 1.0)),
+      },
+    ),
+    4294960006: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Campfire",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::Actor": (actor: "props/campfire.oxactor", changes: []),
+      },
+    ),
+    4294960007: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player Start 1",
+        "bevy_transform::components::transform::Transform": (translation: (-4.2, 0.0, 0.92), rotation: (-0.0, 0.0, 0.0, -1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::flow::PlayerStart": (order: 0, actor: "characters/player.oxactor"),
+      },
+    ),
+    4294960008: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player Start 2",
+        "bevy_transform::components::transform::Transform": (translation: (4.2, 0.0, 0.92), rotation: (0.0, 0.0, 1.0, 0.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::flow::PlayerStart": (order: 0, actor: "characters/player.oxactor"),
+      },
+    ),
+    4294960009: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player Start 3",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 4.2, 0.92), rotation: (-0.0, 0.0, 0.70711, -0.70711), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::flow::PlayerStart": (order: 0, actor: "characters/player.oxactor"),
+      },
+    ),
+    4294960010: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Player Start 4",
+        "bevy_transform::components::transform::Transform": (translation: (-0.0, -4.2, 0.92), rotation: (-0.0, -0.0, -0.70711, -0.70711), scale: (1.0, 1.0, 1.0)),
+        "oxide_gameplay::flow::PlayerStart": (order: 0, actor: "characters/player.oxactor"),
+      },
+    ),
+    4294960011: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Tent",
+        "bevy_transform::components::transform::Transform": (translation: (5.6, 4.6, 0.0), rotation: (-0.0, 0.0, 0.93969, -0.34202), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/tent.glb"),
+      },
+    ),
+    4294960012: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Tent 2",
+        "bevy_transform::components::transform::Transform": (translation: (6.9, -3.6, 0.0), rotation: (0.0, 0.0, 0.9703, 0.24192), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/tent.glb"),
+      },
+    ),
+    4294960013: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 1",
+        "bevy_transform::components::transform::Transform": (translation: (1.8002, 1.51055, 0.2), rotation: (0.0, 0.0, 0.90631, 0.42262), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/bench.glb"),
+      },
+    ),
+    4294960014: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 2",
+        "bevy_transform::components::transform::Transform": (translation: (-1.4468, 1.85183, 0.2), rotation: (-0.0, 0.0, 0.94552, -0.32557), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/bench.glb"),
+      },
+    ),
+    4294960015: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 3",
+        "bevy_transform::components::transform::Transform": (translation: (-1.4468, -1.85183, 0.2), rotation: (-0.0, 0.0, 0.32557, -0.94552), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/bench.glb"),
+      },
+    ),
+    4294960016: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Bench 4",
+        "bevy_transform::components::transform::Transform": (translation: (1.74639, -1.57246, 0.2), rotation: (-0.0, -0.0, -0.40674, -0.91355), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Camp"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/bench.glb"),
+      },
+    ),
+    4294960017: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 1",
+        "bevy_transform::components::transform::Transform": (translation: (11.76075, 38.44596, 0.0), rotation: (-0.0, 0.0, 0.95032, -0.31128), scale: (0.8727, 0.8727, 0.8727)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960018: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 2",
+        "bevy_transform::components::transform::Transform": (translation: (3.71864, -40.95594, 0.0), rotation: (-0.0, 0.0, 0.83857, -0.5448), scale: (1.05109, 1.05109, 1.05109)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960019: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 3",
+        "bevy_transform::components::transform::Transform": (translation: (35.05583, -10.48808, 0.0), rotation: (0.0, 0.0, 0.95954, 0.28158), scale: (1.18766, 1.18766, 1.18766)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960020: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 4",
+        "bevy_transform::components::transform::Transform": (translation: (40.78798, -7.31554, 0.0), rotation: (-0.0, 0.0, 0.19387, -0.98103), scale: (0.93891, 0.93891, 0.93891)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960021: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 5",
+        "bevy_transform::components::transform::Transform": (translation: (-14.56971, -10.23401, 0.0), rotation: (-0.0, 0.0, 0.13569, -0.99075), scale: (0.99571, 0.99571, 0.99571)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960022: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 6",
+        "bevy_transform::components::transform::Transform": (translation: (41.93757, 8.21615, 0.0), rotation: (0.0, 0.0, 0.79677, 0.60428), scale: (1.0674, 1.0674, 1.0674)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960023: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 7",
+        "bevy_transform::components::transform::Transform": (translation: (16.91257, 4.77876, 0.0), rotation: (-0.0, 0.0, 0.9509, -0.30949), scale: (1.07445, 1.07445, 1.07445)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960024: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 8",
+        "bevy_transform::components::transform::Transform": (translation: (25.14836, -34.09753, 0.0), rotation: (-0.0, 0.0, 0.46141, -0.88718), scale: (0.93029, 0.93029, 0.93029)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960025: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 9",
+        "bevy_transform::components::transform::Transform": (translation: (-0.15155, 44.38169, 0.0), rotation: (0.0, 0.0, 0.93467, 0.35551), scale: (1.02123, 1.02123, 1.02123)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960026: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 10",
+        "bevy_transform::components::transform::Transform": (translation: (30.45428, 11.81859, 0.0), rotation: (-0.0, 0.0, 0.99005, -0.14071), scale: (1.13564, 1.13564, 1.13564)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960027: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 11",
+        "bevy_transform::components::transform::Transform": (translation: (-11.35139, 7.53317, 0.0), rotation: (-0.0, 0.0, 0.63463, -0.77282), scale: (1.24617, 1.24617, 1.24617)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960028: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 12",
+        "bevy_transform::components::transform::Transform": (translation: (-15.39276, -4.33473, 0.0), rotation: (-0.0, 0.0, 0.62833, -0.77795), scale: (1.22689, 1.22689, 1.22689)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960029: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 13",
+        "bevy_transform::components::transform::Transform": (translation: (-33.90468, -19.06919, 0.0), rotation: (0.0, 0.0, 0.29783, 0.95462), scale: (0.94587, 0.94587, 0.94587)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960030: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 14",
+        "bevy_transform::components::transform::Transform": (translation: (10.37731, 11.59124, 0.0), rotation: (0.0, 0.0, 0.88803, 0.45979), scale: (1.21274, 1.21274, 1.21274)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960031: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 15",
+        "bevy_transform::components::transform::Transform": (translation: (6.4577, -40.11806, 0.0), rotation: (-0.0, 0.0, 0.81286, -0.58246), scale: (0.98906, 0.98906, 0.98906)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960032: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 16",
+        "bevy_transform::components::transform::Transform": (translation: (-23.8843, 19.74078, 0.0), rotation: (0.0, 0.0, 0.13806, 0.99042), scale: (1.07704, 1.07704, 1.07704)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960033: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 17",
+        "bevy_transform::components::transform::Transform": (translation: (32.32696, -5.65735, 0.0), rotation: (-0.0, 0.0, 0.5393, -0.84211), scale: (1.0406, 1.0406, 1.0406)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960034: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 18",
+        "bevy_transform::components::transform::Transform": (translation: (13.93881, -31.90926, 0.0), rotation: (0.0, 0.0, 0.06012, 0.99819), scale: (1.02185, 1.02185, 1.02185)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960035: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 19",
+        "bevy_transform::components::transform::Transform": (translation: (-22.05479, 10.70267, 0.0), rotation: (0.0, 0.0, 0.50604, 0.86251), scale: (0.88938, 0.88938, 0.88938)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960036: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 20",
+        "bevy_transform::components::transform::Transform": (translation: (34.94273, 7.35974, 0.0), rotation: (-0.0, 0.0, 0.84314, -0.53769), scale: (1.01932, 1.01932, 1.01932)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960037: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 21",
+        "bevy_transform::components::transform::Transform": (translation: (29.26737, -12.2132, 0.0), rotation: (-0.0, 0.0, 0.98915, -0.1469), scale: (1.00808, 1.00808, 1.00808)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960038: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 22",
+        "bevy_transform::components::transform::Transform": (translation: (16.09452, -3.51194, 0.0), rotation: (0.0, 0.0, 0.82018, 0.5721), scale: (0.90819, 0.90819, 0.90819)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960039: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 23",
+        "bevy_transform::components::transform::Transform": (translation: (35.08453, -3.70936, 0.0), rotation: (-0.0, 0.0, 0.56969, -0.82186), scale: (1.12994, 1.12994, 1.12994)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960040: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 24",
+        "bevy_transform::components::transform::Transform": (translation: (-18.57768, -26.73661, 0.0), rotation: (-0.0, 0.0, 0.22324, -0.97476), scale: (0.86765, 0.86765, 0.86765)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960041: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 25",
+        "bevy_transform::components::transform::Transform": (translation: (0.88629, 18.42802, 0.0), rotation: (0.0, 0.0, 0.77278, 0.63468), scale: (1.02416, 1.02416, 1.02416)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960042: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 26",
+        "bevy_transform::components::transform::Transform": (translation: (-21.6016, 0.07646, 0.0), rotation: (-0.0, 0.0, 0.26709, -0.96367), scale: (1.13582, 1.13582, 1.13582)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960043: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 27",
+        "bevy_transform::components::transform::Transform": (translation: (3.82183, 16.16903, 0.0), rotation: (0.0, 0.0, 0.43356, 0.90113), scale: (1.14368, 1.14368, 1.14368)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960044: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 28",
+        "bevy_transform::components::transform::Transform": (translation: (-9.5298, -9.17614, 0.0), rotation: (-0.0, 0.0, 0.99156, -0.12968), scale: (1.16784, 1.16784, 1.16784)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960045: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 29",
+        "bevy_transform::components::transform::Transform": (translation: (45.97829, -4.27867, 0.0), rotation: (0.0, 0.0, 0.99883, 0.04846), scale: (0.89642, 0.89642, 0.89642)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960046: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 30",
+        "bevy_transform::components::transform::Transform": (translation: (18.15366, 7.09476, 0.0), rotation: (0.0, 0.0, 0.73204, 0.68126), scale: (0.9281, 0.9281, 0.9281)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960047: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 31",
+        "bevy_transform::components::transform::Transform": (translation: (13.89405, -29.77024, 0.0), rotation: (0.0, 0.0, 0.85144, 0.52446), scale: (0.95241, 0.95241, 0.95241)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960048: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 32",
+        "bevy_transform::components::transform::Transform": (translation: (-6.51838, 40.68852, 0.0), rotation: (-0.0, 0.0, 0.0925, -0.99571), scale: (1.08214, 1.08214, 1.08214)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960049: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 33",
+        "bevy_transform::components::transform::Transform": (translation: (29.62739, 9.44782, 0.0), rotation: (-0.0, 0.0, 0.15893, -0.98729), scale: (0.87275, 0.87275, 0.87275)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960050: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 34",
+        "bevy_transform::components::transform::Transform": (translation: (-20.42246, -14.59896, 0.0), rotation: (0.0, 0.0, 0.63697, 0.77089), scale: (0.95077, 0.95077, 0.95077)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960051: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 35",
+        "bevy_transform::components::transform::Transform": (translation: (-13.49369, -36.75069, 0.0), rotation: (-0.0, 0.0, 0.7918, -0.61078), scale: (1.15501, 1.15501, 1.15501)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960052: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 36",
+        "bevy_transform::components::transform::Transform": (translation: (25.61535, 17.33033, 0.0), rotation: (-0.0, 0.0, 0.06607, -0.99781), scale: (0.88981, 0.88981, 0.88981)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960053: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 37",
+        "bevy_transform::components::transform::Transform": (translation: (45.22218, -0.29663, 0.0), rotation: (-0.0, 0.0, 0.19036, -0.98171), scale: (1.17363, 1.17363, 1.17363)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960054: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 38",
+        "bevy_transform::components::transform::Transform": (translation: (-10.92144, 10.39722, 0.0), rotation: (-0.0, 0.0, 0.83, -0.55777), scale: (1.15561, 1.15561, 1.15561)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960055: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 39",
+        "bevy_transform::components::transform::Transform": (translation: (28.30485, 26.01936, 0.0), rotation: (-0.0, 0.0, 0.16797, -0.98579), scale: (1.10772, 1.10772, 1.10772)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960056: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 40",
+        "bevy_transform::components::transform::Transform": (translation: (-17.75245, 10.12216, 0.0), rotation: (0.0, 0.0, 0.73162, 0.68171), scale: (0.89024, 0.89024, 0.89024)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960057: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 41",
+        "bevy_transform::components::transform::Transform": (translation: (-24.79941, -34.1765, 0.0), rotation: (0.0, 0.0, 0.99464, 0.10341), scale: (0.95659, 0.95659, 0.95659)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960058: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 42",
+        "bevy_transform::components::transform::Transform": (translation: (-12.06788, 36.4504, 0.0), rotation: (-0.0, 0.0, 0.24103, -0.97052), scale: (1.11293, 1.11293, 1.11293)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960059: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 43",
+        "bevy_transform::components::transform::Transform": (translation: (17.52485, 20.20049, 0.0), rotation: (0.0, 0.0, 0.1521, 0.98837), scale: (1.15913, 1.15913, 1.15913)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960060: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 44",
+        "bevy_transform::components::transform::Transform": (translation: (-29.20287, 10.10565, 0.0), rotation: (-0.0, 0.0, 0.8068, -0.59082), scale: (1.02798, 1.02798, 1.02798)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960061: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 45",
+        "bevy_transform::components::transform::Transform": (translation: (8.10366, 28.90179, 0.0), rotation: (0.0, 0.0, 0.23806, 0.97125), scale: (0.94314, 0.94314, 0.94314)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960062: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 46",
+        "bevy_transform::components::transform::Transform": (translation: (-20.86058, -34.07971, 0.0), rotation: (0.0, 0.0, 0.10108, 0.99488), scale: (0.95787, 0.95787, 0.95787)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960063: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 47",
+        "bevy_transform::components::transform::Transform": (translation: (0.97306, 38.11931, 0.0), rotation: (0.0, 0.0, 0.36419, 0.93133), scale: (1.16564, 1.16564, 1.16564)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960064: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 48",
+        "bevy_transform::components::transform::Transform": (translation: (-32.23024, 12.65834, 0.0), rotation: (-0.0, 0.0, 0.99964, -0.0267), scale: (0.9602, 0.9602, 0.9602)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960065: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 49",
+        "bevy_transform::components::transform::Transform": (translation: (32.02199, -16.96995, 0.0), rotation: (0.0, 0.0, 0.80539, 0.59275), scale: (1.10687, 1.10687, 1.10687)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960066: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 50",
+        "bevy_transform::components::transform::Transform": (translation: (14.75088, -1.33512, 0.0), rotation: (0.0, 0.0, 0.10319, 0.99466), scale: (0.97107, 0.97107, 0.97107)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960067: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 51",
+        "bevy_transform::components::transform::Transform": (translation: (22.24687, -28.54522, 0.0), rotation: (0.0, 0.0, 0.91181, 0.41062), scale: (1.20723, 1.20723, 1.20723)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960068: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 52",
+        "bevy_transform::components::transform::Transform": (translation: (-28.93893, -14.40135, 0.0), rotation: (-0.0, 0.0, 0.77699, -0.62951), scale: (1.07629, 1.07629, 1.07629)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960069: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 53",
+        "bevy_transform::components::transform::Transform": (translation: (-6.25408, 10.10448, 0.0), rotation: (0.0, 0.0, 0.96474, 0.26321), scale: (0.86087, 0.86087, 0.86087)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960070: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 54",
+        "bevy_transform::components::transform::Transform": (translation: (-28.44194, 33.15133, 0.0), rotation: (0.0, 0.0, 0.88853, 0.45882), scale: (0.99675, 0.99675, 0.99675)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960071: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 55",
+        "bevy_transform::components::transform::Transform": (translation: (-34.99708, -2.84942, 0.0), rotation: (-0.0, 0.0, 0.96343, -0.26795), scale: (0.99157, 0.99157, 0.99157)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960072: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 56",
+        "bevy_transform::components::transform::Transform": (translation: (0.63341, -33.93286, 0.0), rotation: (0.0, 0.0, 0.04643, 0.99892), scale: (1.05818, 1.05818, 1.05818)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960073: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 57",
+        "bevy_transform::components::transform::Transform": (translation: (-44.02356, 8.21221, 0.0), rotation: (0.0, 0.0, 0.43371, 0.90105), scale: (1.06403, 1.06403, 1.06403)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960074: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 58",
+        "bevy_transform::components::transform::Transform": (translation: (26.69819, 9.27221, 0.0), rotation: (-0.0, 0.0, 0.95882, -0.28402), scale: (1.04726, 1.04726, 1.04726)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960075: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 59",
+        "bevy_transform::components::transform::Transform": (translation: (16.23142, 25.65489, 0.0), rotation: (0.0, 0.0, 0.45064, 0.89271), scale: (0.91039, 0.91039, 0.91039)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960076: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 60",
+        "bevy_transform::components::transform::Transform": (translation: (45.54311, 6.76932, 0.0), rotation: (0.0, 0.0, 0.99992, 0.01229), scale: (0.89163, 0.89163, 0.89163)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960077: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 61",
+        "bevy_transform::components::transform::Transform": (translation: (20.45187, -17.79048, 0.0), rotation: (0.0, 0.0, 0.86634, 0.49946), scale: (1.00598, 1.00598, 1.00598)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960078: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 62",
+        "bevy_transform::components::transform::Transform": (translation: (12.11921, -20.56688, 0.0), rotation: (-0.0, 0.0, 0.69266, -0.72126), scale: (1.23536, 1.23536, 1.23536)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960079: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 63",
+        "bevy_transform::components::transform::Transform": (translation: (-16.49044, -17.82956, 0.0), rotation: (-0.0, 0.0, 0.99331, -0.1155), scale: (1.22139, 1.22139, 1.22139)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960080: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 64",
+        "bevy_transform::components::transform::Transform": (translation: (-23.6738, 4.2702, 0.0), rotation: (0.0, 0.0, 0.78797, 0.61572), scale: (1.23159, 1.23159, 1.23159)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960081: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 65",
+        "bevy_transform::components::transform::Transform": (translation: (-4.61334, 47.31045, 0.0), rotation: (-0.0, 0.0, 0.38775, -0.92177), scale: (0.94427, 0.94427, 0.94427)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960082: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 66",
+        "bevy_transform::components::transform::Transform": (translation: (-9.20976, -19.29257, 0.0), rotation: (-0.0, 0.0, 0.94221, -0.33504), scale: (1.20566, 1.20566, 1.20566)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960083: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 67",
+        "bevy_transform::components::transform::Transform": (translation: (37.55362, -25.02079, 0.0), rotation: (-0.0, 0.0, 0.54931, -0.83562), scale: (1.23437, 1.23437, 1.23437)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960084: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 68",
+        "bevy_transform::components::transform::Transform": (translation: (-1.07032, 38.7256, 0.0), rotation: (-0.0, 0.0, 0.99898, -0.04507), scale: (1.02087, 1.02087, 1.02087)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960085: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 69",
+        "bevy_transform::components::transform::Transform": (translation: (8.61601, -17.3095, 0.0), rotation: (0.0, 0.0, 0.11625, 0.99322), scale: (0.93075, 0.93075, 0.93075)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960086: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 70",
+        "bevy_transform::components::transform::Transform": (translation: (-12.85078, -3.70141, 0.0), rotation: (0.0, 0.0, 0.87935, 0.47617), scale: (0.9254, 0.9254, 0.9254)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960087: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 71",
+        "bevy_transform::components::transform::Transform": (translation: (-21.45629, -18.25428, 0.0), rotation: (0.0, 0.0, 0.24966, 0.96833), scale: (1.11459, 1.11459, 1.11459)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960088: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 72",
+        "bevy_transform::components::transform::Transform": (translation: (-40.55832, -19.95943, 0.0), rotation: (-0.0, 0.0, 0.99938, -0.03525), scale: (0.95632, 0.95632, 0.95632)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960089: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 73",
+        "bevy_transform::components::transform::Transform": (translation: (-2.69019, 33.36082, 0.0), rotation: (-0.0, 0.0, 0.12181, -0.99255), scale: (0.99434, 0.99434, 0.99434)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960090: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 74",
+        "bevy_transform::components::transform::Transform": (translation: (30.10806, -0.93524, 0.0), rotation: (0.0, 0.0, 0.86905, 0.49472), scale: (0.9556, 0.9556, 0.9556)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960091: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 75",
+        "bevy_transform::components::transform::Transform": (translation: (-38.3062, -25.9174, 0.0), rotation: (0.0, 0.0, 0.33587, 0.94191), scale: (0.87653, 0.87653, 0.87653)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960092: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 76",
+        "bevy_transform::components::transform::Transform": (translation: (-9.60216, -37.85663, 0.0), rotation: (0.0, 0.0, 0.93041, 0.36651), scale: (1.04964, 1.04964, 1.04964)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960093: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 77",
+        "bevy_transform::components::transform::Transform": (translation: (8.08848, 44.51095, 0.0), rotation: (-0.0, 0.0, 0.99046, -0.13783), scale: (0.94322, 0.94322, 0.94322)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960094: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 78",
+        "bevy_transform::components::transform::Transform": (translation: (19.70136, 14.66705, 0.0), rotation: (-0.0, 0.0, 0.39006, -0.92079), scale: (1.18662, 1.18662, 1.18662)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960095: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 79",
+        "bevy_transform::components::transform::Transform": (translation: (-4.47775, 15.9026, 0.0), rotation: (-0.0, 0.0, 0.84191, -0.53962), scale: (1.09054, 1.09054, 1.09054)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960096: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 80",
+        "bevy_transform::components::transform::Transform": (translation: (26.21034, -1.03241, 0.0), rotation: (0.0, 0.0, 0.61797, 0.7862), scale: (0.9207, 0.9207, 0.9207)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960097: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 81",
+        "bevy_transform::components::transform::Transform": (translation: (-4.13952, 13.35536, 0.0), rotation: (-0.0, 0.0, 0.06182, -0.99809), scale: (1.06877, 1.06877, 1.06877)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960098: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 82",
+        "bevy_transform::components::transform::Transform": (translation: (-21.64226, -2.56206, 0.0), rotation: (0.0, 0.0, 0.54508, 0.83838), scale: (1.11829, 1.11829, 1.11829)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960099: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 83",
+        "bevy_transform::components::transform::Transform": (translation: (-19.80745, -39.61088, 0.0), rotation: (-0.0, 0.0, 0.98068, -0.19564), scale: (1.2369, 1.2369, 1.2369)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960100: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 84",
+        "bevy_transform::components::transform::Transform": (translation: (-22.29858, 32.47966, 0.0), rotation: (-0.0, 0.0, 0.61816, -0.78605), scale: (0.96675, 0.96675, 0.96675)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960101: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 85",
+        "bevy_transform::components::transform::Transform": (translation: (45.23756, -13.07629, 0.0), rotation: (0.0, 0.0, 0.44358, 0.89623), scale: (1.09393, 1.09393, 1.09393)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960102: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 86",
+        "bevy_transform::components::transform::Transform": (translation: (33.14767, 2.2934, 0.0), rotation: (0.0, 0.0, 0.99565, 0.09316), scale: (1.03039, 1.03039, 1.03039)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960103: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 87",
+        "bevy_transform::components::transform::Transform": (translation: (2.52892, -17.62155, 0.0), rotation: (0.0, 0.0, 0.73555, 0.67747), scale: (1.1611, 1.1611, 1.1611)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960104: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 88",
+        "bevy_transform::components::transform::Transform": (translation: (-22.65321, 26.2856, 0.0), rotation: (0.0, 0.0, 0.38897, 0.92125), scale: (0.86979, 0.86979, 0.86979)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960105: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 89",
+        "bevy_transform::components::transform::Transform": (translation: (-37.94586, -2.81702, 0.0), rotation: (0.0, 0.0, 0.97736, 0.2116), scale: (1.10776, 1.10776, 1.10776)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960106: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 90",
+        "bevy_transform::components::transform::Transform": (translation: (-11.34975, -13.85392, 0.0), rotation: (-0.0, 0.0, 0.22401, -0.97459), scale: (0.95769, 0.95769, 0.95769)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960107: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 91",
+        "bevy_transform::components::transform::Transform": (translation: (-26.52649, -24.22909, 0.0), rotation: (0.0, 0.0, 0.42826, 0.90366), scale: (1.22102, 1.22102, 1.22102)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960108: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 92",
+        "bevy_transform::components::transform::Transform": (translation: (28.14459, -37.97168, 0.0), rotation: (-0.0, 0.0, 0.23853, -0.97114), scale: (0.98252, 0.98252, 0.98252)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960109: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 93",
+        "bevy_transform::components::transform::Transform": (translation: (9.35781, 18.70448, 0.0), rotation: (0.0, 0.0, 0.42264, 0.9063), scale: (1.00547, 1.00547, 1.00547)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960110: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 94",
+        "bevy_transform::components::transform::Transform": (translation: (8.34377, -12.31414, 0.0), rotation: (-0.0, 0.0, 0.33541, -0.94207), scale: (0.88045, 0.88045, 0.88045)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960111: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 95",
+        "bevy_transform::components::transform::Transform": (translation: (-2.4605, 11.37365, 0.0), rotation: (-0.0, 0.0, 0.2239, -0.97461), scale: (1.06675, 1.06675, 1.06675)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960112: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 96",
+        "bevy_transform::components::transform::Transform": (translation: (39.92153, 11.32543, 0.0), rotation: (0.0, 0.0, 0.98553, 0.16953), scale: (0.93939, 0.93939, 0.93939)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960113: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 97",
+        "bevy_transform::components::transform::Transform": (translation: (13.39242, 3.87157, 0.0), rotation: (0.0, 0.0, 0.56885, 0.82244), scale: (0.98797, 0.98797, 0.98797)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960114: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 98",
+        "bevy_transform::components::transform::Transform": (translation: (-10.24389, -6.56078, 0.0), rotation: (-0.0, 0.0, 0.85071, -0.52563), scale: (0.96118, 0.96118, 0.96118)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960115: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 99",
+        "bevy_transform::components::transform::Transform": (translation: (16.32752, -27.20621, 0.0), rotation: (-0.0, 0.0, 0.9679, -0.25132), scale: (1.00418, 1.00418, 1.00418)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960116: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 100",
+        "bevy_transform::components::transform::Transform": (translation: (-20.90621, 13.72868, 0.0), rotation: (-0.0, 0.0, 0.6112, -0.79147), scale: (0.88707, 0.88707, 0.88707)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960117: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 101",
+        "bevy_transform::components::transform::Transform": (translation: (10.64889, -36.84846, 0.0), rotation: (0.0, 0.0, 0.39967, 0.91666), scale: (1.20947, 1.20947, 1.20947)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960118: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 102",
+        "bevy_transform::components::transform::Transform": (translation: (-27.16005, 3.85407, 0.0), rotation: (0.0, 0.0, 0.68386, 0.72962), scale: (0.87561, 0.87561, 0.87561)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960119: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 103",
+        "bevy_transform::components::transform::Transform": (translation: (-32.02708, -34.03307, 0.0), rotation: (0.0, 0.0, 0.08048, 0.99676), scale: (1.14532, 1.14532, 1.14532)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960120: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 104",
+        "bevy_transform::components::transform::Transform": (translation: (-4.64108, -29.83683, 0.0), rotation: (-0.0, 0.0, 0.17886, -0.98388), scale: (1.01659, 1.01659, 1.01659)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960121: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 105",
+        "bevy_transform::components::transform::Transform": (translation: (-5.08249, 22.9028, 0.0), rotation: (-0.0, 0.0, 0.41898, -0.90799), scale: (0.90353, 0.90353, 0.90353)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960122: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 106",
+        "bevy_transform::components::transform::Transform": (translation: (-14.07577, -30.20369, 0.0), rotation: (-0.0, 0.0, 0.73756, -0.67528), scale: (1.13918, 1.13918, 1.13918)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960123: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 107",
+        "bevy_transform::components::transform::Transform": (translation: (5.2894, 41.05881, 0.0), rotation: (-0.0, 0.0, 0.3529, -0.93566), scale: (1.20282, 1.20282, 1.20282)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960124: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 108",
+        "bevy_transform::components::transform::Transform": (translation: (-28.78837, 2.51571, 0.0), rotation: (-0.0, 0.0, 0.63787, -0.77014), scale: (1.05255, 1.05255, 1.05255)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960125: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 109",
+        "bevy_transform::components::transform::Transform": (translation: (33.52464, -31.16851, 0.0), rotation: (-0.0, 0.0, 0.7968, -0.60424), scale: (1.06773, 1.06773, 1.06773)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960126: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 110",
+        "bevy_transform::components::transform::Transform": (translation: (20.70323, 25.70557, 0.0), rotation: (0.0, 0.0, 0.50825, 0.86121), scale: (1.03552, 1.03552, 1.03552)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960127: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 111",
+        "bevy_transform::components::transform::Transform": (translation: (25.42421, -21.27426, 0.0), rotation: (0.0, 0.0, 0.53865, 0.84253), scale: (1.00867, 1.00867, 1.00867)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960128: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 112",
+        "bevy_transform::components::transform::Transform": (translation: (30.38501, 35.92669, 0.0), rotation: (0.0, 0.0, 0.95033, 0.31123), scale: (1.20962, 1.20962, 1.20962)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960129: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 113",
+        "bevy_transform::components::transform::Transform": (translation: (36.503, 8.923, 0.0), rotation: (-0.0, 0.0, 0.73691, -0.67599), scale: (1.07252, 1.07252, 1.07252)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960130: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 114",
+        "bevy_transform::components::transform::Transform": (translation: (-20.92535, 6.83172, 0.0), rotation: (0.0, 0.0, 0.60241, 0.79818), scale: (1.21993, 1.21993, 1.21993)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960131: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 115",
+        "bevy_transform::components::transform::Transform": (translation: (20.25246, 9.59992, 0.0), rotation: (0.0, 0.0, 0.98839, 0.15192), scale: (1.04157, 1.04157, 1.04157)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960132: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 116",
+        "bevy_transform::components::transform::Transform": (translation: (-16.23933, -1.88056, 0.0), rotation: (0.0, 0.0, 0.4405, 0.89775), scale: (1.07913, 1.07913, 1.07913)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960133: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 117",
+        "bevy_transform::components::transform::Transform": (translation: (19.11619, -1.64327, 0.0), rotation: (0.0, 0.0, 0.03653, 0.99933), scale: (1.1074, 1.1074, 1.1074)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960134: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 118",
+        "bevy_transform::components::transform::Transform": (translation: (12.87585, -43.7081, 0.0), rotation: (0.0, 0.0, 0.98569, 0.1686), scale: (0.98149, 0.98149, 0.98149)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960135: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 119",
+        "bevy_transform::components::transform::Transform": (translation: (16.16518, -23.39295, 0.0), rotation: (0.0, 0.0, 0.98042, 0.19692), scale: (1.00379, 1.00379, 1.00379)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960136: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 120",
+        "bevy_transform::components::transform::Transform": (translation: (36.84716, -8.53389, 0.0), rotation: (-0.0, 0.0, 0.95164, -0.30723), scale: (0.97118, 0.97118, 0.97118)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960137: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 121",
+        "bevy_transform::components::transform::Transform": (translation: (-15.75978, 36.95488, 0.0), rotation: (-0.0, 0.0, 0.6684, -0.7438), scale: (0.92938, 0.92938, 0.92938)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960138: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 122",
+        "bevy_transform::components::transform::Transform": (translation: (11.115, -24.56163, 0.0), rotation: (-0.0, 0.0, 0.14499, -0.98943), scale: (1.18458, 1.18458, 1.18458)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960139: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 123",
+        "bevy_transform::components::transform::Transform": (translation: (-22.45751, -20.88627, 0.0), rotation: (0.0, 0.0, 0.94562, 0.32528), scale: (1.11372, 1.11372, 1.11372)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960140: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 124",
+        "bevy_transform::components::transform::Transform": (translation: (-41.46146, 17.09626, 0.0), rotation: (0.0, 0.0, 0.79033, 0.61268), scale: (0.99483, 0.99483, 0.99483)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960141: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 125",
+        "bevy_transform::components::transform::Transform": (translation: (5.80161, 11.50883, 0.0), rotation: (-0.0, 0.0, 0.93368, -0.35811), scale: (1.2137, 1.2137, 1.2137)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960142: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 126",
+        "bevy_transform::components::transform::Transform": (translation: (12.4903, -17.08311, 0.0), rotation: (-0.0, 0.0, 0.79892, -0.60144), scale: (0.93893, 0.93893, 0.93893)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960143: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 127",
+        "bevy_transform::components::transform::Transform": (translation: (18.30096, 42.57731, 0.0), rotation: (0.0, 0.0, 0.77798, 0.62829), scale: (1.02032, 1.02032, 1.02032)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960144: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 128",
+        "bevy_transform::components::transform::Transform": (translation: (21.38797, -14.28134, 0.0), rotation: (-0.0, 0.0, 0.92548, -0.37879), scale: (0.91211, 0.91211, 0.91211)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960145: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 129",
+        "bevy_transform::components::transform::Transform": (translation: (-11.09498, -1.88346, 0.0), rotation: (0.0, 0.0, 0.99114, 0.13283), scale: (0.88492, 0.88492, 0.88492)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960146: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 130",
+        "bevy_transform::components::transform::Transform": (translation: (31.34988, 29.51988, 0.0), rotation: (0.0, 0.0, 0.98481, 0.17362), scale: (0.92755, 0.92755, 0.92755)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960147: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 131",
+        "bevy_transform::components::transform::Transform": (translation: (-13.20275, -45.31083, 0.0), rotation: (-0.0, 0.0, 0.70306, -0.71113), scale: (1.02882, 1.02882, 1.02882)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960148: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 132",
+        "bevy_transform::components::transform::Transform": (translation: (-23.7747, 28.85067, 0.0), rotation: (0.0, 0.0, 0.57094, 0.82099), scale: (1.13057, 1.13057, 1.13057)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960149: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 133",
+        "bevy_transform::components::transform::Transform": (translation: (30.94791, -36.54296, 0.0), rotation: (0.0, 0.0, 0.71061, 0.70358), scale: (1.23565, 1.23565, 1.23565)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960150: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 134",
+        "bevy_transform::components::transform::Transform": (translation: (8.01826, -29.83459, 0.0), rotation: (-0.0, 0.0, 0.02079, -0.99978), scale: (0.91184, 0.91184, 0.91184)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960151: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 135",
+        "bevy_transform::components::transform::Transform": (translation: (39.49479, 8.29246, 0.0), rotation: (-0.0, 0.0, 0.88417, -0.46716), scale: (1.15709, 1.15709, 1.15709)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960152: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 136",
+        "bevy_transform::components::transform::Transform": (translation: (16.22846, -7.10454, 0.0), rotation: (0.0, 0.0, 0.22332, 0.97475), scale: (0.99001, 0.99001, 0.99001)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960153: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 137",
+        "bevy_transform::components::transform::Transform": (translation: (-20.73126, -28.91583, 0.0), rotation: (-0.0, 0.0, 0.72269, -0.69117), scale: (1.19806, 1.19806, 1.19806)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960154: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 138",
+        "bevy_transform::components::transform::Transform": (translation: (-35.02823, -9.58309, 0.0), rotation: (-0.0, 0.0, 0.48447, -0.87481), scale: (1.21936, 1.21936, 1.21936)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960155: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 139",
+        "bevy_transform::components::transform::Transform": (translation: (5.81442, 20.4033, 0.0), rotation: (-0.0, 0.0, 0.6498, -0.7601), scale: (1.05381, 1.05381, 1.05381)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960156: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 140",
+        "bevy_transform::components::transform::Transform": (translation: (-0.96985, -11.84256, 0.0), rotation: (-0.0, 0.0, 0.30618, -0.95197), scale: (1.20649, 1.20649, 1.20649)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960157: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 141",
+        "bevy_transform::components::transform::Transform": (translation: (0.52374, 12.49413, 0.0), rotation: (-0.0, 0.0, 0.72035, -0.69361), scale: (0.90152, 0.90152, 0.90152)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960158: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 142",
+        "bevy_transform::components::transform::Transform": (translation: (8.09253, 26.20266, 0.0), rotation: (-0.0, 0.0, 0.45086, -0.89259), scale: (1.20316, 1.20316, 1.20316)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960159: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 143",
+        "bevy_transform::components::transform::Transform": (translation: (12.63935, 14.46837, 0.0), rotation: (-0.0, 0.0, 0.98278, -0.18476), scale: (0.99956, 0.99956, 0.99956)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960160: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 144",
+        "bevy_transform::components::transform::Transform": (translation: (-8.72887, -23.10495, 0.0), rotation: (0.0, 0.0, 0.40377, 0.91486), scale: (0.97349, 0.97349, 0.97349)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960161: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 145",
+        "bevy_transform::components::transform::Transform": (translation: (-39.95425, 6.60627, 0.0), rotation: (0.0, 0.0, 0.37554, 0.92681), scale: (1.16319, 1.16319, 1.16319)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960162: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 146",
+        "bevy_transform::components::transform::Transform": (translation: (-14.05033, -18.58067, 0.0), rotation: (-0.0, 0.0, 0.58045, -0.8143), scale: (0.9002, 0.9002, 0.9002)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960163: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 147",
+        "bevy_transform::components::transform::Transform": (translation: (33.01796, -8.68511, 0.0), rotation: (0.0, 0.0, 0.48566, 0.87415), scale: (1.05778, 1.05778, 1.05778)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960164: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 148",
+        "bevy_transform::components::transform::Transform": (translation: (-2.2269, -14.20684, 0.0), rotation: (-0.0, 0.0, 0.73848, -0.67428), scale: (0.85834, 0.85834, 0.85834)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960165: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 149",
+        "bevy_transform::components::transform::Transform": (translation: (-16.53512, 13.49321, 0.0), rotation: (0.0, 0.0, 0.06145, 0.99811), scale: (1.10032, 1.10032, 1.10032)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_young.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960166: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Pine 150",
+        "bevy_transform::components::transform::Transform": (translation: (3.79892, -27.37146, 0.0), rotation: (-0.0, 0.0, 0.0823, -0.99661), scale: (1.07687, 1.07687, 1.07687)),
+        "oxide_runtime::actors::Actor": (actor: "props/pine_tall.oxactor", changes: []),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+      },
+    ),
+    4294960167: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 1",
+        "bevy_transform::components::transform::Transform": (translation: (-7.80033, 7.22016, -0.12), rotation: (0.0, 0.0, 1.0, 0.00094), scale: (0.98592, 0.98592, 0.98592)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/boulder.glb"),
+      },
+    ),
+    4294960168: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 2",
+        "bevy_transform::components::transform::Transform": (translation: (10.02182, 16.99815, -0.12), rotation: (-0.0, 0.0, 0.9528, -0.30361), scale: (0.80563, 0.80563, 0.80563)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960169: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 3",
+        "bevy_transform::components::transform::Transform": (translation: (15.05425, 12.84797, -0.12), rotation: (0.0, 0.0, 0.97853, 0.20611), scale: (0.77881, 0.77881, 0.77881)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960170: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 4",
+        "bevy_transform::components::transform::Transform": (translation: (11.81942, -6.20406, -0.12), rotation: (-0.0, 0.0, 0.99933, -0.0367), scale: (1.12169, 1.12169, 1.12169)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960171: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 5",
+        "bevy_transform::components::transform::Transform": (translation: (-23.88655, 17.46842, -0.12), rotation: (-0.0, 0.0, 0.89618, -0.44369), scale: (1.26757, 1.26757, 1.26757)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/boulder.glb"),
+      },
+    ),
+    4294960172: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 6",
+        "bevy_transform::components::transform::Transform": (translation: (18.68727, -8.47013, -0.12), rotation: (0.0, 0.0, 0.64894, 0.76084), scale: (1.19379, 1.19379, 1.19379)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960173: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 7",
+        "bevy_transform::components::transform::Transform": (translation: (-18.85646, 3.12441, -0.12), rotation: (-0.0, 0.0, 0.99245, -0.12263), scale: (1.041, 1.041, 1.041)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960174: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 8",
+        "bevy_transform::components::transform::Transform": (translation: (-30.96096, -3.57544, -0.12), rotation: (0.0, 0.0, 0.69204, 0.72186), scale: (1.17899, 1.17899, 1.17899)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960175: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 9",
+        "bevy_transform::components::transform::Transform": (translation: (-20.62959, -20.01749, -0.12), rotation: (0.0, 0.0, 0.73545, 0.67758), scale: (1.21151, 1.21151, 1.21151)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/boulder.glb"),
+      },
+    ),
+    4294960176: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 10",
+        "bevy_transform::components::transform::Transform": (translation: (1.09282, 22.12852, -0.12), rotation: (-0.0, 0.0, 0.12521, -0.99213), scale: (1.04653, 1.04653, 1.04653)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960177: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 11",
+        "bevy_transform::components::transform::Transform": (translation: (2.7323, -15.11683, -0.12), rotation: (0.0, 0.0, 0.9889, 0.1486), scale: (1.17383, 1.17383, 1.17383)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960178: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 12",
+        "bevy_transform::components::transform::Transform": (translation: (-26.31454, 10.21895, -0.12), rotation: (0.0, 0.0, 0.51638, 0.85636), scale: (0.88752, 0.88752, 0.88752)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960179: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 13",
+        "bevy_transform::components::transform::Transform": (translation: (-3.98854, 30.0642, -0.12), rotation: (0.0, 0.0, 0.35224, 0.93591), scale: (1.21169, 1.21169, 1.21169)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/boulder.glb"),
+      },
+    ),
+    4294960180: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 14",
+        "bevy_transform::components::transform::Transform": (translation: (-5.30745, -21.38014, -0.12), rotation: (-0.0, 0.0, 0.67917, -0.73398), scale: (1.03603, 1.03603, 1.03603)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960181: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 15",
+        "bevy_transform::components::transform::Transform": (translation: (13.74335, 20.80294, -0.12), rotation: (-0.0, 0.0, 0.20863, -0.978), scale: (0.77717, 0.77717, 0.77717)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960182: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Rock 16",
+        "bevy_transform::components::transform::Transform": (translation: (-12.45957, 9.46121, -0.12), rotation: (-0.0, 0.0, 0.99511, -0.09876), scale: (1.26022, 1.26022, 1.26022)),
+        "oxide_runtime::folders::EditorFolder": (path: "Wood"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/rock.glb"),
+      },
+    ),
+    4294960183: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 1",
+        "bevy_transform::components::transform::Transform": (translation: (14.46373, -10.76241, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960184: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 2",
+        "bevy_transform::components::transform::Transform": (translation: (-12.70548, -0.98931, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960185: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 3",
+        "bevy_transform::components::transform::Transform": (translation: (-22.82401, -7.10121, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960186: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 4",
+        "bevy_transform::components::transform::Transform": (translation: (3.72568, 11.43073, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960187: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 5",
+        "bevy_transform::components::transform::Transform": (translation: (-0.1651, -19.14244, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960188: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 6",
+        "bevy_transform::components::transform::Transform": (translation: (4.03669, 8.80343, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960189: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 7",
+        "bevy_transform::components::transform::Transform": (translation: (-4.72324, 9.40759, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960190: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 8",
+        "bevy_transform::components::transform::Transform": (translation: (22.47146, -4.76158, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960191: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 9",
+        "bevy_transform::components::transform::Transform": (translation: (-11.63273, 22.80983, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960192: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 10",
+        "bevy_transform::components::transform::Transform": (translation: (-13.02898, 19.22084, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960193: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 11",
+        "bevy_transform::components::transform::Transform": (translation: (21.41699, -1.14822, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960194: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 12",
+        "bevy_transform::components::transform::Transform": (translation: (3.38833, 20.34874, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960195: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 13",
+        "bevy_transform::components::transform::Transform": (translation: (7.73481, 10.7052, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960196: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 14",
+        "bevy_transform::components::transform::Transform": (translation: (14.74201, -4.71867, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960197: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 15",
+        "bevy_transform::components::transform::Transform": (translation: (17.52077, -10.25891, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960198: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 16",
+        "bevy_transform::components::transform::Transform": (translation: (12.1273, 6.38464, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960199: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 17",
+        "bevy_transform::components::transform::Transform": (translation: (-14.21929, 2.95446, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960200: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 18",
+        "bevy_transform::components::transform::Transform": (translation: (5.69098, -9.52357, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960201: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 19",
+        "bevy_transform::components::transform::Transform": (translation: (-9.37684, 0.22833, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960202: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 20",
+        "bevy_transform::components::transform::Transform": (translation: (-4.60832, -10.60371, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960203: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 21",
+        "bevy_transform::components::transform::Transform": (translation: (-0.29343, 10.52916, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960204: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 22",
+        "bevy_transform::components::transform::Transform": (translation: (-2.86893, 25.1555, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960205: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 23",
+        "bevy_transform::components::transform::Transform": (translation: (-18.50914, 14.26689, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960206: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 24",
+        "bevy_transform::components::transform::Transform": (translation: (1.78047, 15.53365, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960207: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 25",
+        "bevy_transform::components::transform::Transform": (translation: (5.81686, -14.43431, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960208: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 26",
+        "bevy_transform::components::transform::Transform": (translation: (-7.91058, 10.24091, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960209: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 27",
+        "bevy_transform::components::transform::Transform": (translation: (11.03513, -0.30658, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960210: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 28",
+        "bevy_transform::components::transform::Transform": (translation: (-21.45302, -12.8656, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960211: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 29",
+        "bevy_transform::components::transform::Transform": (translation: (-10.73944, -15.19056, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960212: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 30",
+        "bevy_transform::components::transform::Transform": (translation: (16.05582, 14.57389, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960213: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 31",
+        "bevy_transform::components::transform::Transform": (translation: (-22.65925, -10.51039, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960214: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 32",
+        "bevy_transform::components::transform::Transform": (translation: (-9.01554, 13.47516, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960215: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 33",
+        "bevy_transform::components::transform::Transform": (translation: (-9.21653, 4.06563, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960216: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Log Spot 34",
+        "bevy_transform::components::transform::Transform": (translation: (-5.09024, -15.74081, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::folders::EditorFolder": (path: "Log Spots"),
+        "{{name}}::wood::LogSpot": (),
+      },
+    ),
+    4294960217: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 1",
+        "bevy_transform::components::transform::Transform": (translation: (-2.60091, 19.53994, 0.0), rotation: (-0.0, 0.0, 0.93148, -0.3638), scale: (1.49437, 1.49437, 1.49437)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960218: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 2",
+        "bevy_transform::components::transform::Transform": (translation: (21.50802, -9.28891, 0.0), rotation: (0.0, 0.0, 0.63195, 0.77501), scale: (0.86055, 0.86055, 0.86055)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960219: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 3",
+        "bevy_transform::components::transform::Transform": (translation: (14.46101, -2.55359, 0.0), rotation: (-0.0, 0.0, 0.98305, -0.18333), scale: (1.37384, 1.37384, 1.37384)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960220: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 4",
+        "bevy_transform::components::transform::Transform": (translation: (12.18218, 8.75428, 0.0), rotation: (-0.0, 0.0, 0.94455, -0.32836), scale: (1.25324, 1.25324, 1.25324)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960221: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 5",
+        "bevy_transform::components::transform::Transform": (translation: (14.51078, 4.37369, 0.0), rotation: (-0.0, 0.0, 0.42282, -0.90622), scale: (1.42523, 1.42523, 1.42523)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960222: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 6",
+        "bevy_transform::components::transform::Transform": (translation: (12.8611, 27.1005, 0.0), rotation: (-0.0, 0.0, 0.41638, -0.90919), scale: (1.09703, 1.09703, 1.09703)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960223: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 7",
+        "bevy_transform::components::transform::Transform": (translation: (0.33919, -24.4459, 0.0), rotation: (0.0, 0.0, 0.76034, 0.64953), scale: (1.08915, 1.08915, 1.08915)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960224: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 8",
+        "bevy_transform::components::transform::Transform": (translation: (14.3956, -31.15427, 0.0), rotation: (-0.0, 0.0, 0.89402, -0.44804), scale: (1.13671, 1.13671, 1.13671)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960225: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 9",
+        "bevy_transform::components::transform::Transform": (translation: (8.11922, -25.14697, 0.0), rotation: (0.0, 0.0, 0.47579, 0.87956), scale: (0.80098, 0.80098, 0.80098)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960226: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 10",
+        "bevy_transform::components::transform::Transform": (translation: (23.10206, -13.39218, 0.0), rotation: (-0.0, 0.0, 0.49494, -0.86893), scale: (1.44701, 1.44701, 1.44701)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960227: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 11",
+        "bevy_transform::components::transform::Transform": (translation: (-2.9659, 16.61836, 0.0), rotation: (-0.0, 0.0, 0.14603, -0.98928), scale: (0.83675, 0.83675, 0.83675)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960228: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 12",
+        "bevy_transform::components::transform::Transform": (translation: (-12.79578, 9.5645, 0.0), rotation: (0.0, 0.0, 0.52642, 0.85022), scale: (1.35344, 1.35344, 1.35344)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960229: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 13",
+        "bevy_transform::components::transform::Transform": (translation: (0.35617, -11.28543, 0.0), rotation: (-0.0, 0.0, 0.95116, -0.30869), scale: (1.23342, 1.23342, 1.23342)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960230: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 14",
+        "bevy_transform::components::transform::Transform": (translation: (12.03729, 16.24684, 0.0), rotation: (0.0, 0.0, 0.06487, 0.99789), scale: (1.27341, 1.27341, 1.27341)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960231: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 15",
+        "bevy_transform::components::transform::Transform": (translation: (1.08398, -11.86445, 0.0), rotation: (-0.0, 0.0, 0.99946, -0.03275), scale: (1.2005, 1.2005, 1.2005)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960232: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 16",
+        "bevy_transform::components::transform::Transform": (translation: (-24.52825, -20.12554, 0.0), rotation: (0.0, 0.0, 0.15318, 0.9882), scale: (0.83787, 0.83787, 0.83787)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960233: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 17",
+        "bevy_transform::components::transform::Transform": (translation: (30.11651, 15.6296, 0.0), rotation: (0.0, 0.0, 0.45597, 0.88999), scale: (0.85115, 0.85115, 0.85115)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960234: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 18",
+        "bevy_transform::components::transform::Transform": (translation: (-29.70465, 14.98162, 0.0), rotation: (-0.0, 0.0, 0.95806, -0.28657), scale: (1.34171, 1.34171, 1.34171)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960235: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 19",
+        "bevy_transform::components::transform::Transform": (translation: (-6.64306, -14.14825, 0.0), rotation: (0.0, 0.0, 0.53027, 0.84783), scale: (1.24093, 1.24093, 1.24093)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960236: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 20",
+        "bevy_transform::components::transform::Transform": (translation: (3.26728, -2.11374, 0.0), rotation: (0.0, 0.0, 0.88863, 0.45862), scale: (0.94669, 0.94669, 0.94669)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960237: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 21",
+        "bevy_transform::components::transform::Transform": (translation: (4.10605, -33.7001, 0.0), rotation: (-0.0, 0.0, 0.28643, -0.9581), scale: (0.81662, 0.81662, 0.81662)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960238: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 22",
+        "bevy_transform::components::transform::Transform": (translation: (16.33514, 4.71502, 0.0), rotation: (-0.0, 0.0, 0.32808, -0.94465), scale: (1.21909, 1.21909, 1.21909)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960239: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 23",
+        "bevy_transform::components::transform::Transform": (translation: (22.85038, 11.73283, 0.0), rotation: (0.0, 0.0, 0.24196, 0.97029), scale: (1.43352, 1.43352, 1.43352)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960240: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 24",
+        "bevy_transform::components::transform::Transform": (translation: (-11.68722, 4.52932, 0.0), rotation: (0.0, 0.0, 0.76677, 0.64193), scale: (1.15503, 1.15503, 1.15503)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960241: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 25",
+        "bevy_transform::components::transform::Transform": (translation: (-3.68929, -5.0911, 0.0), rotation: (-0.0, 0.0, 0.53661, -0.84383), scale: (1.20656, 1.20656, 1.20656)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960242: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 26",
+        "bevy_transform::components::transform::Transform": (translation: (14.33479, -13.9811, 0.0), rotation: (0.0, 0.0, 0.64508, 0.76412), scale: (0.90437, 0.90437, 0.90437)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960243: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 27",
+        "bevy_transform::components::transform::Transform": (translation: (17.39506, -6.41826, 0.0), rotation: (0.0, 0.0, 0.9976, 0.06928), scale: (1.22579, 1.22579, 1.22579)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960244: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 28",
+        "bevy_transform::components::transform::Transform": (translation: (9.88603, 20.26549, 0.0), rotation: (0.0, 0.0, 0.4878, 0.87296), scale: (0.89557, 0.89557, 0.89557)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960245: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 29",
+        "bevy_transform::components::transform::Transform": (translation: (11.01181, -8.53291, 0.0), rotation: (0.0, 0.0, 0.98316, 0.18273), scale: (1.00168, 1.00168, 1.00168)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960246: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 30",
+        "bevy_transform::components::transform::Transform": (translation: (3.78107, 5.09333, 0.0), rotation: (-0.0, 0.0, 0.21802, -0.97594), scale: (1.41217, 1.41217, 1.41217)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960247: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 31",
+        "bevy_transform::components::transform::Transform": (translation: (20.8811, -14.3065, 0.0), rotation: (0.0, 0.0, 0.63219, 0.77481), scale: (1.11581, 1.11581, 1.11581)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960248: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 32",
+        "bevy_transform::components::transform::Transform": (translation: (-4.37182, 1.98141, 0.0), rotation: (0.0, 0.0, 0.6743, 0.73846), scale: (1.3294, 1.3294, 1.3294)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960249: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 33",
+        "bevy_transform::components::transform::Transform": (translation: (3.16312, -24.66703, 0.0), rotation: (0.0, 0.0, 0.13193, 0.99126), scale: (1.42997, 1.42997, 1.42997)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960250: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 34",
+        "bevy_transform::components::transform::Transform": (translation: (0.14564, -9.78156, 0.0), rotation: (-0.0, 0.0, 0.95644, -0.29193), scale: (0.95164, 0.95164, 0.95164)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960251: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 35",
+        "bevy_transform::components::transform::Transform": (translation: (-18.03444, 15.6214, 0.0), rotation: (-0.0, 0.0, 0.97411, -0.22607), scale: (1.13742, 1.13742, 1.13742)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960252: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 36",
+        "bevy_transform::components::transform::Transform": (translation: (-10.54231, 13.90798, 0.0), rotation: (0.0, 0.0, 0.82097, 0.57097), scale: (0.9659, 0.9659, 0.9659)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960253: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 37",
+        "bevy_transform::components::transform::Transform": (translation: (-14.07059, -6.75865, 0.0), rotation: (-0.0, 0.0, 0.96856, -0.24879), scale: (0.83279, 0.83279, 0.83279)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960254: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 38",
+        "bevy_transform::components::transform::Transform": (translation: (7.21443, 7.8017, 0.0), rotation: (0.0, 0.0, 0.33563, 0.94199), scale: (1.27891, 1.27891, 1.27891)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960255: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 39",
+        "bevy_transform::components::transform::Transform": (translation: (5.74585, 25.78332, 0.0), rotation: (-0.0, 0.0, 0.99814, -0.06099), scale: (0.8727, 0.8727, 0.8727)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960256: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 40",
+        "bevy_transform::components::transform::Transform": (translation: (14.21881, -30.96442, 0.0), rotation: (0.0, 0.0, 0.34648, 0.93806), scale: (1.34119, 1.34119, 1.34119)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960257: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 41",
+        "bevy_transform::components::transform::Transform": (translation: (-23.5961, 5.47841, 0.0), rotation: (-0.0, 0.0, 0.94956, -0.31358), scale: (1.44819, 1.44819, 1.44819)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960258: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 42",
+        "bevy_transform::components::transform::Transform": (translation: (-6.59571, 1.58644, 0.0), rotation: (-0.0, 0.0, 0.28722, -0.95787), scale: (1.19289, 1.19289, 1.19289)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960259: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 43",
+        "bevy_transform::components::transform::Transform": (translation: (-5.82334, -1.38796, 0.0), rotation: (0.0, 0.0, 0.56433, 0.82555), scale: (1.09532, 1.09532, 1.09532)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960260: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 44",
+        "bevy_transform::components::transform::Transform": (translation: (-10.65674, -0.97235, 0.0), rotation: (-0.0, 0.0, 0.9223, -0.38647), scale: (1.45092, 1.45092, 1.45092)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960261: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 45",
+        "bevy_transform::components::transform::Transform": (translation: (13.73328, 10.03379, 0.0), rotation: (0.0, 0.0, 0.27508, 0.96142), scale: (1.19354, 1.19354, 1.19354)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960262: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 46",
+        "bevy_transform::components::transform::Transform": (translation: (1.45563, 13.55727, 0.0), rotation: (-0.0, 0.0, 0.5535, -0.83285), scale: (0.91462, 0.91462, 0.91462)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960263: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 47",
+        "bevy_transform::components::transform::Transform": (translation: (-2.8559, 29.99223, 0.0), rotation: (-0.0, 0.0, 0.9758, -0.21868), scale: (1.28827, 1.28827, 1.28827)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960264: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 48",
+        "bevy_transform::components::transform::Transform": (translation: (-34.57783, 4.86543, 0.0), rotation: (0.0, 0.0, 0.33804, 0.94113), scale: (1.38491, 1.38491, 1.38491)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960265: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 49",
+        "bevy_transform::components::transform::Transform": (translation: (-23.22629, -21.51137, 0.0), rotation: (-0.0, 0.0, 0.99141, -0.13078), scale: (1.15862, 1.15862, 1.15862)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960266: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 50",
+        "bevy_transform::components::transform::Transform": (translation: (-15.16741, 7.6516, 0.0), rotation: (0.0, 0.0, 0.95943, 0.28194), scale: (1.17025, 1.17025, 1.17025)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960267: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 51",
+        "bevy_transform::components::transform::Transform": (translation: (-26.99097, -7.55675, 0.0), rotation: (0.0, 0.0, 0.61224, 0.79067), scale: (1.19014, 1.19014, 1.19014)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960268: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 52",
+        "bevy_transform::components::transform::Transform": (translation: (1.10452, 31.26338, 0.0), rotation: (-0.0, 0.0, 0.89493, -0.4462), scale: (1.20964, 1.20964, 1.20964)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960269: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 53",
+        "bevy_transform::components::transform::Transform": (translation: (4.94257, 30.50507, 0.0), rotation: (0.0, 0.0, 0.90803, 0.41891), scale: (1.06926, 1.06926, 1.06926)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960270: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 54",
+        "bevy_transform::components::transform::Transform": (translation: (-23.3377, -14.9057, 0.0), rotation: (0.0, 0.0, 0.61294, 0.79013), scale: (1.11096, 1.11096, 1.11096)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960271: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 55",
+        "bevy_transform::components::transform::Transform": (translation: (-20.36737, -1.26775, 0.0), rotation: (-0.0, 0.0, 0.86491, -0.50194), scale: (0.89628, 0.89628, 0.89628)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960272: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 56",
+        "bevy_transform::components::transform::Transform": (translation: (8.4195, -7.06462, 0.0), rotation: (0.0, 0.0, 0.84182, 0.53976), scale: (1.1329, 1.1329, 1.1329)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960273: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 57",
+        "bevy_transform::components::transform::Transform": (translation: (-8.94546, -0.92507, 0.0), rotation: (0.0, 0.0, 0.90484, 0.42575), scale: (1.13027, 1.13027, 1.13027)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960274: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 58",
+        "bevy_transform::components::transform::Transform": (translation: (2.98606, 28.91242, 0.0), rotation: (-0.0, 0.0, 0.5079, -0.86142), scale: (1.35328, 1.35328, 1.35328)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960275: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 59",
+        "bevy_transform::components::transform::Transform": (translation: (-28.66854, 3.9915, 0.0), rotation: (0.0, 0.0, 0.33313, 0.94288), scale: (1.33248, 1.33248, 1.33248)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960276: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 60",
+        "bevy_transform::components::transform::Transform": (translation: (-32.79405, -9.81873, 0.0), rotation: (-0.0, 0.0, 0.0964, -0.99534), scale: (1.49505, 1.49505, 1.49505)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960277: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 61",
+        "bevy_transform::components::transform::Transform": (translation: (2.28887, 10.75894, 0.0), rotation: (-0.0, 0.0, 0.83298, -0.5533), scale: (1.10912, 1.10912, 1.10912)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960278: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 62",
+        "bevy_transform::components::transform::Transform": (translation: (7.51223, 16.52389, 0.0), rotation: (-0.0, 0.0, 0.96433, -0.26469), scale: (1.46748, 1.46748, 1.46748)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960279: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 63",
+        "bevy_transform::components::transform::Transform": (translation: (5.06904, -11.7098, 0.0), rotation: (-0.0, 0.0, 0.70789, -0.70633), scale: (1.32211, 1.32211, 1.32211)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960280: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 64",
+        "bevy_transform::components::transform::Transform": (translation: (-3.67961, 17.5308, 0.0), rotation: (0.0, 0.0, 0.87704, 0.48042), scale: (0.89818, 0.89818, 0.89818)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960281: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 65",
+        "bevy_transform::components::transform::Transform": (translation: (-18.03219, -14.81116, 0.0), rotation: (-0.0, 0.0, 0.99442, -0.10551), scale: (1.14214, 1.14214, 1.14214)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960282: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 66",
+        "bevy_transform::components::transform::Transform": (translation: (-2.23478, 12.15191, 0.0), rotation: (-0.0, 0.0, 0.71395, -0.7002), scale: (1.41064, 1.41064, 1.41064)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960283: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 67",
+        "bevy_transform::components::transform::Transform": (translation: (29.5813, 1.83343, 0.0), rotation: (-0.0, 0.0, 0.86123, -0.50822), scale: (1.3808, 1.3808, 1.3808)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960284: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 68",
+        "bevy_transform::components::transform::Transform": (translation: (19.31595, 4.77793, 0.0), rotation: (0.0, 0.0, 0.60138, 0.79896), scale: (0.98739, 0.98739, 0.98739)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960285: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 69",
+        "bevy_transform::components::transform::Transform": (translation: (-12.03332, -7.33751, 0.0), rotation: (-0.0, 0.0, 0.18787, -0.98219), scale: (0.97381, 0.97381, 0.97381)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960286: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 70",
+        "bevy_transform::components::transform::Transform": (translation: (-9.33726, -1.96237, 0.0), rotation: (-0.0, 0.0, 0.83143, -0.55562), scale: (0.96422, 0.96422, 0.96422)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960287: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 71",
+        "bevy_transform::components::transform::Transform": (translation: (-4.75462, 27.5111, 0.0), rotation: (-0.0, 0.0, 0.95697, -0.29019), scale: (0.93907, 0.93907, 0.93907)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960288: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 72",
+        "bevy_transform::components::transform::Transform": (translation: (-20.88886, -25.87858, 0.0), rotation: (-0.0, 0.0, 0.92105, -0.38945), scale: (1.13374, 1.13374, 1.13374)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960289: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 73",
+        "bevy_transform::components::transform::Transform": (translation: (28.11327, 11.53564, 0.0), rotation: (-0.0, 0.0, 0.12222, -0.9925), scale: (1.05173, 1.05173, 1.05173)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960290: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 74",
+        "bevy_transform::components::transform::Transform": (translation: (0.80146, -19.70364, 0.0), rotation: (-0.0, 0.0, 0.49353, -0.86973), scale: (0.91163, 0.91163, 0.91163)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960291: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 75",
+        "bevy_transform::components::transform::Transform": (translation: (0.34928, -21.40075, 0.0), rotation: (0.0, 0.0, 0.70489, 0.70932), scale: (1.14968, 1.14968, 1.14968)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960292: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 76",
+        "bevy_transform::components::transform::Transform": (translation: (14.17053, -7.76929, 0.0), rotation: (0.0, 0.0, 0.92823, 0.37201), scale: (1.153, 1.153, 1.153)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960293: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 77",
+        "bevy_transform::components::transform::Transform": (translation: (9.51423, 15.87557, 0.0), rotation: (0.0, 0.0, 0.96433, 0.2647), scale: (1.33425, 1.33425, 1.33425)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960294: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 78",
+        "bevy_transform::components::transform::Transform": (translation: (10.00805, 13.84218, 0.0), rotation: (-0.0, 0.0, 0.82683, -0.56245), scale: (0.94115, 0.94115, 0.94115)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960295: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 79",
+        "bevy_transform::components::transform::Transform": (translation: (9.13112, 7.78108, 0.0), rotation: (-0.0, 0.0, 0.27432, -0.96164), scale: (1.28902, 1.28902, 1.28902)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960296: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 80",
+        "bevy_transform::components::transform::Transform": (translation: (-13.19934, 12.91185, 0.0), rotation: (-0.0, 0.0, 0.13149, -0.99132), scale: (1.14805, 1.14805, 1.14805)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960297: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 81",
+        "bevy_transform::components::transform::Transform": (translation: (27.02454, -9.90661, 0.0), rotation: (-0.0, 0.0, 0.93494, -0.35481), scale: (1.26698, 1.26698, 1.26698)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960298: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 82",
+        "bevy_transform::components::transform::Transform": (translation: (-20.95396, 9.60142, 0.0), rotation: (-0.0, 0.0, 0.48521, -0.8744), scale: (1.14433, 1.14433, 1.14433)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960299: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 83",
+        "bevy_transform::components::transform::Transform": (translation: (-23.792, -1.81617, 0.0), rotation: (-0.0, 0.0, 0.99996, -0.00924), scale: (1.10387, 1.10387, 1.10387)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960300: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 84",
+        "bevy_transform::components::transform::Transform": (translation: (6.81444, 3.25238, 0.0), rotation: (0.0, 0.0, 0.97135, 0.23767), scale: (1.45919, 1.45919, 1.45919)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960301: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 85",
+        "bevy_transform::components::transform::Transform": (translation: (12.07542, 28.32343, 0.0), rotation: (-0.0, 0.0, 0.69796, -0.71613), scale: (1.43375, 1.43375, 1.43375)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960302: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 86",
+        "bevy_transform::components::transform::Transform": (translation: (-11.02361, 18.16031, 0.0), rotation: (0.0, 0.0, 0.80802, 0.58916), scale: (1.26271, 1.26271, 1.26271)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960303: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 87",
+        "bevy_transform::components::transform::Transform": (translation: (-2.0015, 13.78069, 0.0), rotation: (0.0, 0.0, 0.98989, 0.14187), scale: (0.95084, 0.95084, 0.95084)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960304: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 88",
+        "bevy_transform::components::transform::Transform": (translation: (16.44109, -26.67817, 0.0), rotation: (-0.0, 0.0, 0.94801, -0.31824), scale: (1.07557, 1.07557, 1.07557)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960305: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 89",
+        "bevy_transform::components::transform::Transform": (translation: (27.42676, 13.20496, 0.0), rotation: (-0.0, 0.0, 0.78459, -0.62001), scale: (0.87849, 0.87849, 0.87849)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960306: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 90",
+        "bevy_transform::components::transform::Transform": (translation: (-3.48706, -18.7633, 0.0), rotation: (-0.0, 0.0, 0.82052, -0.57162), scale: (0.91668, 0.91668, 0.91668)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960307: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 91",
+        "bevy_transform::components::transform::Transform": (translation: (-12.90953, 18.09327, 0.0), rotation: (-0.0, 0.0, 0.27663, -0.96098), scale: (1.3865, 1.3865, 1.3865)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960308: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 92",
+        "bevy_transform::components::transform::Transform": (translation: (-19.09987, -3.55231, 0.0), rotation: (-0.0, 0.0, 0.89914, -0.43767), scale: (1.33874, 1.33874, 1.33874)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960309: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 93",
+        "bevy_transform::components::transform::Transform": (translation: (30.66405, -9.56789, 0.0), rotation: (0.0, 0.0, 0.81074, 0.5854), scale: (0.86137, 0.86137, 0.86137)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960310: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 94",
+        "bevy_transform::components::transform::Transform": (translation: (19.67849, -3.41212, 0.0), rotation: (-0.0, 0.0, 0.32881, -0.9444), scale: (0.96073, 0.96073, 0.96073)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960311: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 95",
+        "bevy_transform::components::transform::Transform": (translation: (12.82303, 15.32619, 0.0), rotation: (0.0, 0.0, 0.86355, 0.50426), scale: (1.45717, 1.45717, 1.45717)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960312: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 96",
+        "bevy_transform::components::transform::Transform": (translation: (25.30327, 9.23433, 0.0), rotation: (0.0, 0.0, 0.91794, 0.39672), scale: (1.26241, 1.26241, 1.26241)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960313: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 97",
+        "bevy_transform::components::transform::Transform": (translation: (-23.82743, 13.49396, 0.0), rotation: (0.0, 0.0, 0.81283, 0.58249), scale: (1.48842, 1.48842, 1.48842)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960314: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 98",
+        "bevy_transform::components::transform::Transform": (translation: (-9.24048, -16.95871, 0.0), rotation: (0.0, 0.0, 0.93091, 0.36524), scale: (1.47865, 1.47865, 1.47865)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960315: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 99",
+        "bevy_transform::components::transform::Transform": (translation: (24.46093, 23.77491, 0.0), rotation: (-0.0, 0.0, 0.22278, -0.97487), scale: (0.83538, 0.83538, 0.83538)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960316: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 100",
+        "bevy_transform::components::transform::Transform": (translation: (-3.58732, 10.45972, 0.0), rotation: (0.0, 0.0, 0.74363, 0.66859), scale: (1.04429, 1.04429, 1.04429)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960317: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 101",
+        "bevy_transform::components::transform::Transform": (translation: (8.94559, -29.05469, 0.0), rotation: (0.0, 0.0, 0.5838, 0.8119), scale: (1.38457, 1.38457, 1.38457)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960318: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 102",
+        "bevy_transform::components::transform::Transform": (translation: (4.77265, -12.96064, 0.0), rotation: (-0.0, 0.0, 0.9731, -0.23038), scale: (1.41271, 1.41271, 1.41271)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960319: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 103",
+        "bevy_transform::components::transform::Transform": (translation: (10.09489, -6.48842, 0.0), rotation: (-0.0, 0.0, 0.45497, -0.89051), scale: (0.97899, 0.97899, 0.97899)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960320: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 104",
+        "bevy_transform::components::transform::Transform": (translation: (-17.64005, 28.3541, 0.0), rotation: (-0.0, 0.0, 0.98931, -0.14584), scale: (1.1734, 1.1734, 1.1734)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960321: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 105",
+        "bevy_transform::components::transform::Transform": (translation: (-14.42643, -0.0402, 0.0), rotation: (-0.0, 0.0, 0.9999, -0.01412), scale: (1.29663, 1.29663, 1.29663)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960322: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 106",
+        "bevy_transform::components::transform::Transform": (translation: (28.67332, -3.50172, 0.0), rotation: (0.0, 0.0, 0.99913, 0.0417), scale: (0.81262, 0.81262, 0.81262)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960323: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 107",
+        "bevy_transform::components::transform::Transform": (translation: (-10.34751, -3.08212, 0.0), rotation: (-0.0, 0.0, 0.99331, -0.11544), scale: (1.349, 1.349, 1.349)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960324: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 108",
+        "bevy_transform::components::transform::Transform": (translation: (6.59131, -8.212, 0.0), rotation: (0.0, 0.0, 0.95638, 0.29211), scale: (1.4699, 1.4699, 1.4699)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960325: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 109",
+        "bevy_transform::components::transform::Transform": (translation: (-5.36992, -10.36237, 0.0), rotation: (0.0, 0.0, 0.82153, 0.57016), scale: (0.98754, 0.98754, 0.98754)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960326: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 110",
+        "bevy_transform::components::transform::Transform": (translation: (-22.8945, 4.15921, 0.0), rotation: (0.0, 0.0, 0.62327, 0.782), scale: (1.38407, 1.38407, 1.38407)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960327: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 111",
+        "bevy_transform::components::transform::Transform": (translation: (-25.96416, -13.32338, 0.0), rotation: (0.0, 0.0, 0.73757, 0.67527), scale: (1.10048, 1.10048, 1.10048)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960328: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 112",
+        "bevy_transform::components::transform::Transform": (translation: (-19.55389, -20.64383, 0.0), rotation: (0.0, 0.0, 0.44247, 0.89678), scale: (1.24724, 1.24724, 1.24724)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960329: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 113",
+        "bevy_transform::components::transform::Transform": (translation: (19.31163, -23.40119, 0.0), rotation: (0.0, 0.0, 0.22197, 0.97505), scale: (0.90711, 0.90711, 0.90711)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960330: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 114",
+        "bevy_transform::components::transform::Transform": (translation: (-0.91678, -9.97555, 0.0), rotation: (0.0, 0.0, 0.98017, 0.19817), scale: (1.11832, 1.11832, 1.11832)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960331: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 115",
+        "bevy_transform::components::transform::Transform": (translation: (0.02601, 33.75606, 0.0), rotation: (-0.0, 0.0, 0.86472, -0.50226), scale: (1.26755, 1.26755, 1.26755)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960332: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 116",
+        "bevy_transform::components::transform::Transform": (translation: (5.94106, -21.28074, 0.0), rotation: (-0.0, 0.0, 0.98409, -0.17769), scale: (1.30443, 1.30443, 1.30443)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960333: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 117",
+        "bevy_transform::components::transform::Transform": (translation: (14.68255, 1.78565, 0.0), rotation: (-0.0, 0.0, 0.56308, -0.8264), scale: (1.23703, 1.23703, 1.23703)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960334: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 118",
+        "bevy_transform::components::transform::Transform": (translation: (-6.01367, -25.35015, 0.0), rotation: (0.0, 0.0, 0.29189, 0.95645), scale: (0.97824, 0.97824, 0.97824)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960335: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 119",
+        "bevy_transform::components::transform::Transform": (translation: (-22.84838, -6.96788, 0.0), rotation: (-0.0, 0.0, 0.45814, -0.88888), scale: (0.97593, 0.97593, 0.97593)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960336: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 120",
+        "bevy_transform::components::transform::Transform": (translation: (7.95121, -20.11982, 0.0), rotation: (-0.0, 0.0, 0.64234, -0.76642), scale: (0.87693, 0.87693, 0.87693)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960337: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 121",
+        "bevy_transform::components::transform::Transform": (translation: (-10.16445, -15.94104, 0.0), rotation: (-0.0, 0.0, 0.65756, -0.7534), scale: (1.28398, 1.28398, 1.28398)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960338: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 122",
+        "bevy_transform::components::transform::Transform": (translation: (-27.44688, -9.01837, 0.0), rotation: (-0.0, 0.0, 0.70778, -0.70643), scale: (0.88762, 0.88762, 0.88762)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960339: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 123",
+        "bevy_transform::components::transform::Transform": (translation: (22.14665, -21.30804, 0.0), rotation: (-0.0, 0.0, 0.07431, -0.99723), scale: (1.23918, 1.23918, 1.23918)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960340: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 124",
+        "bevy_transform::components::transform::Transform": (translation: (20.56662, 14.77955, 0.0), rotation: (-0.0, 0.0, 0.74631, -0.66559), scale: (1.08385, 1.08385, 1.08385)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960341: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 125",
+        "bevy_transform::components::transform::Transform": (translation: (-20.17334, -0.34935, 0.0), rotation: (0.0, 0.0, 0.65969, 0.75153), scale: (1.20218, 1.20218, 1.20218)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960342: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 126",
+        "bevy_transform::components::transform::Transform": (translation: (-0.90382, 32.52307, 0.0), rotation: (0.0, 0.0, 0.73982, 0.67281), scale: (0.8435, 0.8435, 0.8435)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960343: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 127",
+        "bevy_transform::components::transform::Transform": (translation: (-16.16511, 28.10098, 0.0), rotation: (0.0, 0.0, 0.44423, 0.89591), scale: (1.38484, 1.38484, 1.38484)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960344: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 128",
+        "bevy_transform::components::transform::Transform": (translation: (0.91069, 15.32232, 0.0), rotation: (0.0, 0.0, 0.22765, 0.97374), scale: (1.25117, 1.25117, 1.25117)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960345: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 129",
+        "bevy_transform::components::transform::Transform": (translation: (14.29251, -5.64776, 0.0), rotation: (-0.0, 0.0, 0.86132, -0.50807), scale: (1.01863, 1.01863, 1.01863)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960346: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 130",
+        "bevy_transform::components::transform::Transform": (translation: (-0.01818, 18.15908, 0.0), rotation: (0.0, 0.0, 0.8433, 0.53744), scale: (0.97296, 0.97296, 0.97296)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960347: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 131",
+        "bevy_transform::components::transform::Transform": (translation: (-22.51779, 26.9223, 0.0), rotation: (0.0, 0.0, 0.93861, 0.34498), scale: (1.20939, 1.20939, 1.20939)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960348: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 132",
+        "bevy_transform::components::transform::Transform": (translation: (29.34364, -10.82405, 0.0), rotation: (-0.0, 0.0, 0.9976, -0.06924), scale: (1.36721, 1.36721, 1.36721)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960349: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 133",
+        "bevy_transform::components::transform::Transform": (translation: (-24.59136, -24.99489, 0.0), rotation: (-0.0, 0.0, 0.97432, -0.22516), scale: (1.40865, 1.40865, 1.40865)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960350: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 134",
+        "bevy_transform::components::transform::Transform": (translation: (-5.06806, 19.15996, 0.0), rotation: (0.0, 0.0, 0.64531, 0.76392), scale: (1.19837, 1.19837, 1.19837)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960351: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 135",
+        "bevy_transform::components::transform::Transform": (translation: (20.89535, 22.04125, 0.0), rotation: (0.0, 0.0, 0.96129, 0.27555), scale: (1.13952, 1.13952, 1.13952)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960352: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 136",
+        "bevy_transform::components::transform::Transform": (translation: (28.51853, 18.99488, 0.0), rotation: (0.0, 0.0, 0.67236, 0.74023), scale: (1.03889, 1.03889, 1.03889)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960353: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 137",
+        "bevy_transform::components::transform::Transform": (translation: (-4.74463, -17.85882, 0.0), rotation: (-0.0, 0.0, 0.15562, -0.98782), scale: (0.97286, 0.97286, 0.97286)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960354: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 138",
+        "bevy_transform::components::transform::Transform": (translation: (6.56743, 19.83387, 0.0), rotation: (0.0, 0.0, 0.86089, 0.50879), scale: (1.28886, 1.28886, 1.28886)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960355: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 139",
+        "bevy_transform::components::transform::Transform": (translation: (30.64795, 6.14296, 0.0), rotation: (-0.0, 0.0, 0.94752, -0.31969), scale: (1.23725, 1.23725, 1.23725)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960356: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 140",
+        "bevy_transform::components::transform::Transform": (translation: (7.04295, 14.56332, 0.0), rotation: (0.0, 0.0, 0.70341, 0.71079), scale: (0.81029, 0.81029, 0.81029)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960357: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 141",
+        "bevy_transform::components::transform::Transform": (translation: (17.21496, 10.14515, 0.0), rotation: (-0.0, 0.0, 0.57873, -0.81552), scale: (1.08197, 1.08197, 1.08197)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960358: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 142",
+        "bevy_transform::components::transform::Transform": (translation: (-30.29582, 15.96213, 0.0), rotation: (0.0, 0.0, 0.93619, 0.35149), scale: (1.28507, 1.28507, 1.28507)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960359: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 143",
+        "bevy_transform::components::transform::Transform": (translation: (34.35085, 2.2298, 0.0), rotation: (-0.0, 0.0, 0.6999, -0.71424), scale: (0.92063, 0.92063, 0.92063)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960360: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 144",
+        "bevy_transform::components::transform::Transform": (translation: (2.74664, 11.73251, 0.0), rotation: (0.0, 0.0, 0.61015, 0.79229), scale: (1.16424, 1.16424, 1.16424)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960361: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 145",
+        "bevy_transform::components::transform::Transform": (translation: (21.53708, -0.04374, 0.0), rotation: (0.0, 0.0, 0.64207, 0.76665), scale: (0.99415, 0.99415, 0.99415)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960362: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 146",
+        "bevy_transform::components::transform::Transform": (translation: (4.75096, -21.07005, 0.0), rotation: (0.0, 0.0, 0.94776, 0.31899), scale: (1.28396, 1.28396, 1.28396)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960363: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 147",
+        "bevy_transform::components::transform::Transform": (translation: (-22.22341, -26.5592, 0.0), rotation: (0.0, 0.0, 0.98668, 0.1627), scale: (1.39662, 1.39662, 1.39662)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960364: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 148",
+        "bevy_transform::components::transform::Transform": (translation: (1.58975, 9.00787, 0.0), rotation: (0.0, 0.0, 0.83737, 0.54663), scale: (1.44628, 1.44628, 1.44628)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960365: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 149",
+        "bevy_transform::components::transform::Transform": (translation: (-2.7025, -5.26898, 0.0), rotation: (-0.0, 0.0, 0.99148, -0.13028), scale: (0.80635, 0.80635, 0.80635)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960366: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 150",
+        "bevy_transform::components::transform::Transform": (translation: (-4.21258, -4.01819, 0.0), rotation: (0.0, 0.0, 0.7198, 0.69419), scale: (1.20147, 1.20147, 1.20147)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960367: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 151",
+        "bevy_transform::components::transform::Transform": (translation: (-6.54547, 7.23373, 0.0), rotation: (0.0, 0.0, 0.78624, 0.61793), scale: (1.25762, 1.25762, 1.25762)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960368: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 152",
+        "bevy_transform::components::transform::Transform": (translation: (10.58528, 26.97595, 0.0), rotation: (-0.0, 0.0, 0.43878, -0.8986), scale: (1.31746, 1.31746, 1.31746)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960369: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 153",
+        "bevy_transform::components::transform::Transform": (translation: (-34.76449, -1.36784, 0.0), rotation: (-0.0, 0.0, 0.71334, -0.70082), scale: (0.83816, 0.83816, 0.83816)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960370: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 154",
+        "bevy_transform::components::transform::Transform": (translation: (4.53378, -28.43123, 0.0), rotation: (0.0, 0.0, 0.27632, 0.96107), scale: (1.11312, 1.11312, 1.11312)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960371: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 155",
+        "bevy_transform::components::transform::Transform": (translation: (-19.14766, -3.39797, 0.0), rotation: (0.0, 0.0, 0.33311, 0.94289), scale: (1.24459, 1.24459, 1.24459)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960372: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 156",
+        "bevy_transform::components::transform::Transform": (translation: (16.06601, -16.97772, 0.0), rotation: (-0.0, 0.0, 0.21147, -0.97739), scale: (1.24192, 1.24192, 1.24192)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960373: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 157",
+        "bevy_transform::components::transform::Transform": (translation: (29.83209, 0.27121, 0.0), rotation: (0.0, 0.0, 0.08523, 0.99636), scale: (1.1545, 1.1545, 1.1545)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960374: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 158",
+        "bevy_transform::components::transform::Transform": (translation: (5.59429, 20.15776, 0.0), rotation: (-0.0, 0.0, 0.48731, -0.87323), scale: (0.96561, 0.96561, 0.96561)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960375: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 159",
+        "bevy_transform::components::transform::Transform": (translation: (24.08523, -15.52312, 0.0), rotation: (0.0, 0.0, 0.073, 0.99733), scale: (1.45011, 1.45011, 1.45011)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960376: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 160",
+        "bevy_transform::components::transform::Transform": (translation: (-8.45197, -4.25325, 0.0), rotation: (-0.0, 0.0, 0.26139, -0.96523), scale: (1.19387, 1.19387, 1.19387)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960377: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 161",
+        "bevy_transform::components::transform::Transform": (translation: (-29.88234, -1.18848, 0.0), rotation: (-0.0, 0.0, 0.48598, -0.87397), scale: (1.03079, 1.03079, 1.03079)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960378: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 162",
+        "bevy_transform::components::transform::Transform": (translation: (10.87313, 0.84858, 0.0), rotation: (0.0, 0.0, 0.80464, 0.59377), scale: (1.02776, 1.02776, 1.02776)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960379: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 163",
+        "bevy_transform::components::transform::Transform": (translation: (13.98614, 0.86908, 0.0), rotation: (0.0, 0.0, 0.05589, 0.99844), scale: (1.41774, 1.41774, 1.41774)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960380: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 164",
+        "bevy_transform::components::transform::Transform": (translation: (-22.58975, 24.66762, 0.0), rotation: (-0.0, 0.0, 0.418, -0.90845), scale: (1.47232, 1.47232, 1.47232)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960381: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 165",
+        "bevy_transform::components::transform::Transform": (translation: (-9.18996, 20.38688, 0.0), rotation: (0.0, 0.0, 0.25899, 0.96588), scale: (0.9216, 0.9216, 0.9216)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960382: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 166",
+        "bevy_transform::components::transform::Transform": (translation: (-5.44934, -12.75452, 0.0), rotation: (-0.0, 0.0, 0.99863, -0.0524), scale: (0.93388, 0.93388, 0.93388)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960383: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 167",
+        "bevy_transform::components::transform::Transform": (translation: (-13.38968, -13.39208, 0.0), rotation: (-0.0, 0.0, 0.78656, -0.61751), scale: (1.08712, 1.08712, 1.08712)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960384: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 168",
+        "bevy_transform::components::transform::Transform": (translation: (15.70583, -16.9534, 0.0), rotation: (0.0, 0.0, 0.99998, 0.00702), scale: (1.06982, 1.06982, 1.06982)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960385: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 169",
+        "bevy_transform::components::transform::Transform": (translation: (-8.01885, 11.90487, 0.0), rotation: (0.0, 0.0, 0.99193, 0.12682), scale: (1.14409, 1.14409, 1.14409)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960386: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Grass 170",
+        "bevy_transform::components::transform::Transform": (translation: (8.21094, 6.50372, 0.0), rotation: (-0.0, 0.0, 0.16534, -0.98624), scale: (0.92602, 0.92602, 0.92602)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::folders::EditorFolder": (path: "Grass"),
+        "oxide_runtime::instances::AssetInstance": (path: "models/grass.glb"),
+      },
+    ),
+    4294960387: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Edge North",
+        "bevy_transform::components::transform::Transform": (translation: (36.0, 0.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cuboid(size: (1.0, 72.0, 6.0)),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::folders::EditorFolder": (path: "Edges"),
+      },
+    ),
+    4294960388: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Edge South",
+        "bevy_transform::components::transform::Transform": (translation: (-36.0, 0.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cuboid(size: (1.0, 72.0, 6.0)),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::folders::EditorFolder": (path: "Edges"),
+      },
+    ),
+    4294960389: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Edge East",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 36.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cuboid(size: (72.0, 1.0, 6.0)),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::folders::EditorFolder": (path: "Edges"),
+      },
+    ),
+    4294960390: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Edge West",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, -36.0, 3.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::components::Collider": Cuboid(size: (72.0, 1.0, 6.0)),
+        "oxide_physics::components::RigidBody": Static,
+        "oxide_runtime::folders::EditorFolder": (path: "Edges"),
+      },
+    ),
+  },
+)

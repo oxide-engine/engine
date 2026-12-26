@@ -25,7 +25,7 @@ use bevy::camera::{CameraUpdateSystems, RenderTarget};
 use bevy::prelude::*;
 use bevy::window::WindowRef;
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::{EditorCamera, StandbyCamera};
+use oxide_remote::editor::{EditorCamera, PartOfWindow, StandbyCamera};
 use oxide_spline::EaseCurve;
 
 use crate::camera_rail::CameraRail;
@@ -389,6 +389,7 @@ type Cameras<'w, 's> = Query<
         Has<StandbyCamera>,
         Option<&'static CameraRail>,
         Option<&'static mut Projection>,
+        Has<PartOfWindow>,
     ),
     (With<Camera3d>, Without<EditorOnly>, Without<EditorCamera>),
 >;
@@ -406,17 +407,18 @@ fn direct_view(
 ) {
     // The cameras that draw on the whole window: one of them draws. The ones
     // with an order of their own (a layer over the picture), a part of the
-    // window or an image are somebody else's.
-    let on_window = |camera: &Camera, target: Option<&RenderTarget>| {
-        camera.viewport.is_none() && matches!(target, None | Some(RenderTarget::Window(WindowRef::Primary)))
+    // window or an image are somebody else's. The one of the first player stays
+    // the own one while the window is divided (`crate::split_screen`).
+    let on_window = |camera: &Camera, target: Option<&RenderTarget>, part: bool| {
+        part || (camera.viewport.is_none() && matches!(target, None | Some(RenderTarget::Window(WindowRef::Primary))))
     };
     let own = cameras
         .iter()
-        .filter(|(entity, camera, target, _, _, standby, rail, _)| {
+        .filter(|(entity, camera, target, _, _, standby, rail, _, part)| {
             // The own camera stays the own one while the editor turns it off (Eject).
-            on_window(camera, *target) && (camera.is_active || *standby || rail.is_some() || view.own == Some(*entity))
+            on_window(camera, *target, *part) && (camera.is_active || *standby || rail.is_some() || view.own == Some(*entity))
         })
-        .max_by_key(|(entity, _, _, cameraman, first_person, _, rail, _)| {
+        .max_by_key(|(entity, _, _, cameraman, first_person, _, rail, ..)| {
             (rank(*cameraman, *first_person, rail.is_some()), view.own == Some(*entity), std::cmp::Reverse(*entity))
         })
         .map(|(entity, camera, ..)| (entity, camera.order));
@@ -430,13 +432,13 @@ fn direct_view(
     if fresh {
         *view = GameView { own: Some(own), ..default() };
     }
-    for (entity, mut camera, target, _, _, standby, rail, _) in &mut cameras {
+    for (entity, mut camera, target, _, _, standby, rail, _, part) in &mut cameras {
         if entity == own {
             if standby {
                 commands.entity(entity).remove::<StandbyCamera>();
                 camera.is_active = true;
             }
-        } else if rail.is_some() || (on_window(&camera, target) && camera.order == order && (camera.is_active || standby)) {
+        } else if rail.is_some() || (on_window(&camera, target, part) && camera.order == order && (camera.is_active || standby)) {
             if !standby {
                 commands.entity(entity).insert(StandbyCamera);
             }
@@ -476,7 +478,7 @@ fn direct_view(
         if to == view.through {
             continue;
         }
-        let rail = |camera: Option<Entity>| camera.and_then(|camera| cameras.get(camera).ok()).and_then(|(.., rail, _)| rail);
+        let rail = |camera: Option<Entity>| camera.and_then(|camera| cameras.get(camera).ok()).and_then(|(.., rail, _, _)| rail);
         let planned = match (rail(to), rail(view.through)) {
             (Some(rail), _) => rail.blend_in,
             (None, Some(rail)) => rail.blend_out,
@@ -502,7 +504,7 @@ fn direct_view(
     let helper = places.p0();
     let pose_of = |camera: Entity| -> Option<Pose> {
         let place = helper.compute_global_transform(camera).ok()?;
-        let fov = cameras.get(camera).ok().and_then(|(.., projection)| fov_of(projection)).unwrap_or(45f32.to_radians());
+        let fov = cameras.get(camera).ok().and_then(|(.., projection, _)| fov_of(projection)).unwrap_or(45f32.to_radians());
         Some(Pose { translation: place.translation(), rotation: place.rotation(), fov })
     };
     let Some(mut pose) = pose_of(view.through.unwrap_or(own)) else { return };
@@ -543,12 +545,12 @@ fn direct_view(
         *place = transform;
     }
     let mut fov = (None, None);
-    if let Ok((.., projection)) = cameras.get_mut(own) {
+    if let Ok((.., projection, _)) = cameras.get_mut(own) {
         let own_fov = fov_of(projection.as_deref());
         fov = (own_fov, own_fov.map(|_| pose.fov));
         set_fov(projection, pose.fov);
         // What `set_fov` leaves alone is what `give_back` will find.
-        if let (Ok((.., projection)), Some(_)) = (cameras.get(own), own_fov) {
+        if let (Ok((.., projection, _)), Some(_)) = (cameras.get(own), own_fov) {
             fov.1 = fov_of(projection);
         }
     }

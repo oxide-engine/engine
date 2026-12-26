@@ -82,6 +82,9 @@ pub struct GameMode {
     pub start_in_menu: bool,
     /// What a pause does.
     pub pause: PauseRule,
+    /// A server with nobody in it stands still: the time of the match does not pass and its
+    /// rules do not run until somebody comes. Off for a world that goes on by itself.
+    pub waits_for_players: bool,
 }
 
 /// Whether a pause stops the time of the match.
@@ -107,6 +110,7 @@ impl Default for GameMode {
             respawn_delay_secs: 1.0,
             start_in_menu: true,
             pause: PauseRule::WhenAlone,
+            waits_for_players: true,
         }
     }
 }
@@ -264,11 +268,19 @@ struct PausedByFlow(bool);
 /// The rules of the match run: it is being played, or somebody has the menu of the pause
 /// open while the others play on.
 pub fn rules_run(state: Option<Res<State<GameState>>>, mode: Option<Res<GameMode>>, role: Option<Res<Role>>, players: Query<(), With<PlayerState>>) -> bool {
+    if nobody_is_here(mode.as_deref(), role.as_deref(), players.is_empty()) {
+        return false;
+    }
     match state.map(|state| *state.get()) {
         None | Some(GameState::Playing) => true,
         Some(GameState::Paused) => mode.is_some_and(|mode| !pause_stops_time(&mode, role.as_deref(), players.iter().count())),
         _ => false,
     }
+}
+
+/// On a dedicated server that waits for its players.
+fn nobody_is_here(mode: Option<&GameMode>, role: Option<&Role>, empty: bool) -> bool {
+    empty && role == Some(&Role::Server) && mode.is_some_and(|mode| mode.waits_for_players)
 }
 
 fn pause_stops_time(mode: &GameMode, role: Option<&Role>, players: usize) -> bool {
@@ -622,10 +634,12 @@ fn tick_match(
     time: Res<Time>,
     state: Res<State<GameState>>,
     mode: Res<GameMode>,
+    (role, players): (Res<Role>, Query<(), With<PlayerState>>),
     mut matches: ResMut<MatchState>,
     mut flow: MessageWriter<GameFlow>,
 ) {
-    if !matches!(state.get(), GameState::Playing | GameState::Paused) || time.delta_secs() == 0.0 {
+    let still = nobody_is_here(Some(&mode), Some(&role), players.is_empty());
+    if !matches!(state.get(), GameState::Playing | GameState::Paused) || time.delta_secs() == 0.0 || still {
         return;
     }
     matches.elapsed_secs += time.delta_secs();
@@ -821,6 +835,38 @@ mod tests {
             assert!(app.world().resource::<Time<Virtual>>().is_paused());
             app.world_mut().resource_mut::<Time<Virtual>>().unpause();
         }
+    }
+
+    #[test]
+    fn a_server_with_nobody_in_it_stands_still() {
+        let mut app = app(GameMode { time_limit_secs: 1.0, start_in_menu: false, ..default() });
+        #[derive(Resource, Default)]
+        struct Ran(u32);
+        app.init_resource::<Ran>().add_systems(Update, (|mut ran: ResMut<Ran>| ran.0 += 1).in_set(GameplaySystems));
+        app.insert_resource(Role::Server);
+        for _ in 0..20 {
+            app.update();
+        }
+        let now = |app: &App| (app.world().resource::<MatchState>().elapsed_secs, app.world().resource::<Ran>().0);
+        assert_eq!((state(&app), now(&app)), (GameState::Playing, (0.0, 0)), "there is no night to lose while nobody is there");
+        let player = app.world_mut().spawn(PlayerState { number: 1, ..default() }).id();
+        for _ in 0..5 {
+            app.update();
+        }
+        let (elapsed, ran) = now(&app);
+        assert!(elapsed > 0.3 && ran >= 4, "{elapsed} {ran}");
+        app.world_mut().despawn(player);
+        app.update();
+        let stopped = now(&app);
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(now(&app), stopped, "who comes back finds it where it was");
+        app.world_mut().resource_mut::<GameMode>().waits_for_players = false;
+        for _ in 0..20 {
+            app.update();
+        }
+        assert_eq!(state(&app), GameState::MatchOver);
     }
 
     #[test]

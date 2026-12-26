@@ -267,6 +267,8 @@ struct NavBuild {
     dirty: Option<(f32, f32)>,
     /// The colliders that changed place a moment ago.
     moving: EntityHashMap<Moving>,
+    /// Where each collider was when it was last looked at.
+    places: EntityHashMap<GlobalTransform>,
     generation: u64,
     shapes: usize,
 }
@@ -407,14 +409,17 @@ fn mesh_triangles(mesh: &Mesh, global: &GlobalTransform) -> Vec<[Vec3; 3]> {
         .collect()
 }
 
+/// What can be part of the map; whether it is depends on the body it belongs to ([`Bodies`]).
+type InMap = (Without<NavMeshIgnore>, Without<Sensor>, Without<CharacterController>, Without<NoCollision>);
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn mark_dirty(
     time: Res<Time<Real>>,
     settings: Res<NavMeshSettings>,
     bodies: Bodies,
-    changed: Query<Entity, (With<Collider>, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    changed: Query<(Entity, &GlobalTransform, Ref<Collider>, Option<Ref<RigidBody>>), (InMap, Or<(Changed<Collider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     terrain: Query<(), Or<(Changed<HeightfieldCollider>, (With<HeightfieldCollider>, Changed<GlobalTransform>))>>,
-    models: Query<Entity, (With<ModelCollider>, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
+    models: Query<(Entity, &GlobalTransform, Ref<ModelCollider>, Option<Ref<RigidBody>>), (InMap, Or<(Changed<ModelCollider>, Changed<GlobalTransform>, Changed<RigidBody>)>)>,
     mut removed_models: RemovedComponents<ModelCollider>,
     mut removed: RemovedComponents<Collider>,
     mut removed_terrain: RemovedComponents<HeightfieldCollider>,
@@ -426,9 +431,18 @@ fn mark_dirty(
     let mut dirty = settings.is_changed() || !terrain.is_empty();
     for entity in removed_models.read().chain(removed.read()).chain(removed_terrain.read()) {
         build.moving.remove(&entity);
-        dirty = true;
+        // The ones of the characters come and go, and are not in the map.
+        dirty |= build.places.remove(&entity).is_some();
     }
-    for entity in changed.iter().chain(&models).filter(|&entity| bodies.stands_still(entity)) {
+    let is_new = |body: Option<Ref<RigidBody>>| body.is_some_and(|body| body.is_changed());
+    let changed = changed.iter().map(|(entity, place, shape, body)| (entity, *place, shape.is_changed() || is_new(body)));
+    let models = models.iter().map(|(entity, place, shape, body)| (entity, *place, shape.is_changed() || is_new(body)));
+    for (entity, place, another) in changed.chain(models).filter(|(entity, ..)| bodies.stands_still(*entity)) {
+        // Something below it moved, the flame of a torch for example: it is written again, and
+        // is where it was.
+        if build.places.insert(entity, place) == Some(place) && !another {
+            continue;
+        }
         let moving = build.moving.entry(entity).or_insert(Moving { since: now, last: now, left_out: false });
         moving.last = now;
         // Something that moves and moves is not part of the ground: with a new map at each
@@ -732,6 +746,25 @@ mod tests {
         run(&mut app, 0.7);
         let (again, mesh) = map(&app);
         assert!(again > made && !mesh.is_on_mesh(Vec3::new(4.0, 4.0, 0.0)), "it stopped: it is an obstacle");
+    }
+
+    /// The flame of a torch flickers: its parent is written again, and is where it was.
+    #[test]
+    fn what_moves_below_a_collider_does_not_move_it() {
+        let mut app = nav_app();
+        let torch = app.world_mut().spawn((Collider::Cuboid { size: Vec3::new(2.0, 2.0, 3.0) }, Transform::from_xyz(4.0, 0.0, 1.5))).id();
+        let flame = app.world_mut().spawn((Transform::default(), ChildOf(torch))).id();
+        run(&mut app, 1.0);
+        let made = map(&app).0;
+        for turn in 1..4 {
+            app.world_mut().get_mut::<Transform>(flame).unwrap().scale = Vec3::splat(1.0 + turn as f32);
+            app.world_mut().get_mut::<GlobalTransform>(torch).unwrap().set_changed();
+            run(&mut app, 0.5);
+        }
+        assert_eq!(map(&app).0, made);
+        app.world_mut().get_mut::<Transform>(torch).unwrap().translation.x = -4.0;
+        run(&mut app, 1.0);
+        assert!(!map(&app).1.is_on_mesh(Vec3::new(-4.0, 0.0, 0.0)), "it moved: the map follows");
     }
 
     /// The pieces of a character or of a body that moves are not the level.

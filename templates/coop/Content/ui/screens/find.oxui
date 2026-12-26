@@ -1,0 +1,70 @@
+// The list of the matches. `ServerList` is of the engine: it fills after the event "look".
+(
+    on_back: [Close],
+    root: (
+        id: "find",
+        class: ["screen", "over_the_camp"],
+        children: [(
+            id: "card",
+            class: ["card", "wide_card"],
+            style: (align: Stretch, width: "820px"),
+            children: [
+                (id: "title", kind: Text(text: "@menu.find"), class: ["title"]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@menu.your_name"), class: ["setting_label"]),
+                    (id: "player", kind: TextField(placeholder: "@menu.your_name.hint", max_length: 24), bind: [(path: "Menu.player", write: true)]),
+                ]),
+                (id: "error", kind: Text(), class: ["error"], bind: [(to: Text, path: "Connection.error"), (to: Visible, path: "Connection.error")]),
+                (class: ["row"], style: (justify: SpaceBetween), children: [
+                    (kind: Text(text: "@find.servers"), class: ["heading"]),
+                    (id: "looking", kind: Text(text: "@find.looking"), class: ["hint"], bind: [(to: Visible, path: "ServerList.looking")]),
+                    (id: "refresh", kind: Button(text: "@find.refresh"), class: ["small"], on_click: [Event("look")], bind: [(to: Visible, path: "ServerList.looking", not: true)]),
+                ]),
+                (
+                    id: "nobody",
+                    kind: Text(text: "@find.nobody"),
+                    class: ["hint"],
+                    bind: [(to: Visible, path: "ServerList.servers", not: true), (to: Visible, path: "ServerList.looking", not: true)],
+                ),
+                (
+                    id: "servers",
+                    kind: List(source: "ServerList.servers"),
+                    style: (width: "100%", max_height: "260px"),
+                    children: [(
+                        class: ["server_row"],
+                        children: [
+                            (class: ["column", "grow"], style: (gap: "2px"), children: [
+                                (kind: Text(text: "{item.name}"), class: ["server_name"]),
+                                (class: ["row"], children: [
+                                    (kind: Text(text: "{item.address}"), class: ["hint"]),
+                                    (kind: Text(text: "@find.nearby"), class: ["tag"], bind: [(to: Visible, path: "item.nearby")]),
+                                    (kind: Text(text: "@find.locked"), class: ["tag", "tag_locked"], bind: [(to: Visible, path: "item.password")]),
+                                    (kind: Text(text: "@find.other_version"), class: ["tag", "tag_bad"], bind: [(to: Visible, path: "item.other_version")]),
+                                ]),
+                            ]),
+                            (kind: Text(text: "{item.players} / {item.max_players}"), class: ["label"], style: (width: "64px")),
+                            (kind: Text(text: "{item.ping_ms} ms"), class: ["hint"], style: (width: "64px")),
+                            (
+                                id: "join_this",
+                                kind: Button(text: "@find.join"),
+                                class: ["small", "primary"],
+                                bind: [(to: Enabled, path: "item.other_version", not: true)],
+                                on_click: [Set(path: "Menu.address", value: "{item.address}"), Event("join")],
+                            ),
+                        ],
+                    )],
+                ),
+                (class: ["setting_row"], style: (margin: "8px 0px 0px 0px"), children: [
+                    (kind: Text(text: "@find.password"), class: ["setting_label"]),
+                    (id: "password", kind: TextField(placeholder: "@find.password.hint", max_length: 40), bind: [(path: "Menu.join_password", write: true)]),
+                ]),
+                (class: ["setting_row"], children: [
+                    (kind: Text(text: "@find.address"), class: ["setting_label"]),
+                    (id: "address", kind: TextField(placeholder: "192.168.1.20", max_length: 80), bind: [(path: "Menu.address", write: true)]),
+                    (id: "join", kind: Button(text: "@find.join"), class: ["small"], bind: [(to: Enabled, path: "Menu.address")], on_click: [Event("join")]),
+                ]),
+                (id: "buttons", class: ["button_row"], children: [(id: "back", kind: Button(text: "@settings.back"), on_click: [Close], focus: true)]),
+            ],
+        )],
+    ),
+)

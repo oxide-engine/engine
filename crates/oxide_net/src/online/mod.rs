@@ -1,6 +1,7 @@
 //! The network: who hosts and who joins ([`session`]), a clock that everybody shares
-//! ([`clock`]), what is shared ([`share`]) and where things are ([`places`]).
+//! ([`clock`]), how a match is found ([`browse`]), what is shared ([`share`]) and where things are ([`places`]).
 
+pub mod browse;
 pub mod clock;
 pub mod places;
 pub mod session;
@@ -15,6 +16,7 @@ use bevy_replicon::prelude::*;
 #[doc(hidden)]
 pub use bevy_replicon as replicon;
 
+pub use browse::{FoundServer, GameName, KnownServers, LookForServers, address_at_home, PlayersNow, ServerList};
 pub use clock::{Beat, ClockSystems, NetClock, SEND_EVERY, STEPS_LEAD};
 pub use places::{PlaceSystems, Places};
 pub use session::{
@@ -41,7 +43,7 @@ impl Plugin for NetPlugin {
                     .set(ServerPlugin { tick_schedule: None, ..ServerPlugin::new(FixedPostUpdate) }),
             )
             .add_plugins(bevy_replicon_renet2::RepliconRenetPlugins)
-            .add_plugins((session::plugin, clock::plugin, places::plugin))
+            .add_plugins((session::plugin, clock::plugin, places::plugin, browse::plugin))
             .add_observer(share::sign)
             .add_observer(share::keep_here);
     }

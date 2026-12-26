@@ -4,7 +4,9 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use bevy::window::PrimaryWindow;
 
-use crate::root::{UiRoot, UiRootState};
+use oxide_gameplay::split_screen::PlayerView;
+
+use crate::root::{UiPlayer, UiRoot, UiRootState};
 use crate::settings::GameSettings;
 
 /// How the UI follows the resolution.
@@ -88,6 +90,7 @@ pub(crate) fn plugin(app: &mut App) {
         .register_type::<UiScaling>()
         .init_resource::<UiScaling>()
         .add_systems(PostUpdate, update_scale.in_set(crate::UiSystems::Sync))
+        .add_systems(Update, one_for_each_view)
         .add_systems(
             PostUpdate,
             place_anchored
@@ -118,24 +121,88 @@ fn update_scale(
     }
 }
 
+/// The player who does not see this root, attached with [`UiWorldAnchor`]: their own name
+/// is over their head for the others.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiNotFor(pub Entity);
+
+/// What is attached to an entity for the players after the first: the same document, in
+/// their part of the window. It hangs from the first one, so `self:` finds the same data.
+#[derive(Component)]
+struct Twin {
+    of: Entity,
+}
+
+/// A name over a head is seen by each player at this machine, from where they are.
+#[allow(clippy::type_complexity)]
+fn one_for_each_view(
+    views: Query<&PlayerView>,
+    roots: Query<(Entity, Ref<UiRoot>, Ref<UiWorldAnchor>, Option<&UiNotFor>), (Without<Twin>, Without<UiPlayer>)>,
+    mut twins: Query<(Entity, &Twin, &UiPlayer, &mut UiRoot, &mut UiWorldAnchor), With<Twin>>,
+    players: Query<&oxide_gameplay::player::PlayerState>,
+    mut commands: Commands,
+) {
+    if views.is_empty() && twins.is_empty() {
+        return;
+    }
+    let mut seats: Vec<(u32, Entity)> = views.iter().filter_map(|view| Some((players.get(view.player).ok()?.number, view.player))).collect();
+    seats.sort_unstable();
+    let others: Vec<Entity> = seats.into_iter().skip(1).map(|(_, player)| player).collect();
+    let mut there = bevy::ecs::entity::EntityHashSet::default();
+    for (entity, twin, player, mut root, mut anchor) in &mut twins {
+        let Ok((_, of, at, _)) = roots.get(twin.of) else {
+            // It went away with what it hung from, or is about to.
+            commands.entity(entity).try_despawn();
+            continue;
+        };
+        if !others.contains(&player.0) {
+            commands.entity(entity).try_despawn();
+            continue;
+        }
+        there.insert(twin.of);
+        if of.is_changed() {
+            root.set_if_neq((*of).clone());
+        }
+        if at.is_changed() {
+            anchor.set_if_neq((*at).clone());
+        }
+    }
+    for (entity, root, anchor, not_for) in roots.iter().filter(|(entity, ..)| !there.contains(entity)) {
+        for player in &others {
+            let mut twin = commands.spawn((Twin { of: entity }, UiPlayer(*player), (*root).clone(), (*anchor).clone(), oxide_remote::EditorOnly, ChildOf(entity)));
+            if let Some(not_for) = not_for {
+                twin.insert(*not_for);
+            }
+        }
+    }
+}
+
 /// The attached roots follow their point on the screen.
+#[allow(clippy::type_complexity)]
 fn place_anchored(
-    roots: Query<(Entity, &UiRoot, &UiWorldAnchor, &UiRootState)>,
+    roots: Query<(Entity, &UiWorldAnchor, &UiRootState, Option<&UiPlayer>, Option<&UiNotFor>), With<UiRoot>>,
+    players: Query<(Entity, &oxide_gameplay::player::PlayerState), With<oxide_gameplay::player::LocalPlayer>>,
     transforms: Query<&GlobalTransform>,
     parents: Query<&ChildOf>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform, Option<&PlayerView>, Has<oxide_remote::EditorOnly>), With<Camera3d>>,
     mut trees: Query<(&mut UiTransform, &ComputedNode)>,
     mut offscreen: Query<&mut UiOffscreen>,
     scale: Res<UiScale>,
     mut commands: Commands,
 ) {
-    let camera = cameras.iter().filter(|(c, _)| c.is_active).max_by_key(|(c, _)| c.order);
-    for (entity, _root, anchor, state) in &roots {
+    // In a divided window the camera of the game is that of the first player.
+    let main = cameras.iter().filter(|(c, ..)| c.is_active).max_by_key(|(c, _, view, copy)| (c.order, !(view.is_some() && *copy)));
+    let first = players.iter().min_by_key(|(_, player)| player.number).map(|(player, _)| player);
+    for (entity, anchor, state, player, not_for) in &roots {
+        let own = player.and_then(|player| cameras.iter().find(|(_, _, view, _)| view.is_some_and(|view| view.player == player.0)));
+        let camera = own.or(main).map(|(camera, place, ..)| (camera, place));
         let Some(tree) = state.tree else { continue };
         let position = std::iter::once(entity)
             .chain(parents.iter_ancestors(entity))
             .find_map(|e| transforms.get(e).ok())
             .map(|t| t.translation() + anchor.offset);
+        let whose = player.map(|player| player.0).or(first);
+        let position = position.filter(|_| not_for.is_none_or(|not_for| Some(not_for.0) != whose));
         let screen = camera.zip(position).and_then(|((camera, camera_transform), position)| {
             let distance = camera_transform.translation().distance(position);
             if anchor.max_distance > 0.0 && distance > anchor.max_distance {

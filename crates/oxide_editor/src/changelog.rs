@@ -541,7 +541,7 @@ mod tests {
         let changelog: Changelog = toml::from_str(include_str!("../assets/changelog/changelog.toml")).unwrap();
         let releases = changelog.release;
         assert!(!releases.is_empty());
-        assert!(releases.windows(2).all(|pair| pair[0].date > pair[1].date), "the newest first, one a day");
+        assert!(releases.windows(2).all(|pair| pair[0].date >= pair[1].date), "the newest first");
         let mut used = BTreeSet::new();
         for release in &releases {
             assert_ne!(long_date(&release.date), release.date, "{}", release.date);

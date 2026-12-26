@@ -17,6 +17,7 @@ use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
 use bevy::render::render_resource::CommandEncoderDescriptor;
 use bevy::render::renderer::{CurrentView, PendingCommandBuffers, RenderDevice};
 use bevy::render::sync_world::RenderEntity;
+use crate::view_resolution::ShownInWindow;
 use bevy::render::{Extract, ExtractSchedule, Render, RenderApp, RenderSystems};
 
 use crate::patina::surface_cache::CardCaptureCamera;
@@ -62,7 +63,8 @@ fn line_of(capture: bool, name: Option<&Name>) -> Cow<'static, str> {
     }
 }
 
-type Drawn<'w, 's> = Query<'w, 's, (RenderEntity, &'static Camera, Option<&'static Name>, Has<CardCaptureCamera>)>;
+/// The picture of each player at this machine is a main view.
+type Drawn<'w, 's> = Query<'w, 's, (RenderEntity, &'static Camera, Option<&'static Name>, Has<CardCaptureCamera>), Without<ShownInWindow>>;
 
 fn name_the_views(mut commands: Commands, cameras: Extract<Drawn>) {
     for (entity, camera, name, capture) in &cameras {

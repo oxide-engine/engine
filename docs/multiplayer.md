@@ -16,6 +16,8 @@ played alone.
 
 | | |
 |---|---|
+| One screen | two to four players at one machine, each with a part of the window, a HUD and a gamepad (`docs/gameplay-framework.md`); whoever hosts can have a second player beside them |
+| Finding a match | a list of servers: those in the house by themselves, those online through one that the game knows (*The list of servers*) |
 | Hosting and joining | a player hosts and plays; the others join by address, also in the middle of a match; a password keeps the others out and encrypts the connection |
 | Dedicated server | the game itself without window, graphics card or sound card, on Windows and on Linux; the Linux one is compiled on Windows (*Dedicated server*) |
 | The own character | answers at once (prediction) and is put right by the server |
@@ -253,6 +255,27 @@ A public server without a password should wait for accounts (phase 7).
 must be opened in the router of whoever hosts, or a service in the middle is needed
 (invites, lobbies, relay). The first one will be Steam.
 
+## The list of servers
+
+`oxide_net::online::browse`. Whoever hosts answers a question **on the port of the match**, so there is one port to open: which game
+it is, its name, the level, how many play, whether it wants a password, the version. `Socket` gives these packets to an `Inbox`
+before netcode sees them: they begin with `OXMATCH1`, as none of netcode's can.
+
+- `LookForServers { nearby, addresses }` asks around the house (a broadcast from each address of the machine) and to the
+  `KnownServers` of the game; the answers fill `ServerList`, which the UI shows with a `List`.
+- **A server is the list of the others.** A dedicated one tells the `KnownServers` every 30 seconds that it is there
+  (`HostOptions::announce` and `--announce` add others), and they tell whoever asks. The first server put online is the list, and there
+  is no service to write, host or pay. The game of a player at home is not announced: nobody could reach it.
+- It comes from anybody, so: a question is 1100 bytes and an answer is never longer (a server cannot be used to flood somebody else); a
+  server is in the list only after it answered, with a number that was sent to it, at the address it seems to write from; an address of
+  a house is told only inside the house.
+- From outside: `oxide.net.servers`.
+
+## The template
+
+`templates/coop` is a game that is played in every way described here, with a menu for each and a README that goes from the first Play
+to a server online. It is also where the whole of this is tried.
+
 ## Libraries
 
 Checked on crates.io on 2026-12-26; versions that declare Bevy `^0.20`.
@@ -319,7 +342,7 @@ A game without multiplayer turns the feature off and pays nothing; its code is t
 | 4. Tarsia | scripts on the server, their fields everywhere | done, without `on frame` and `send` from a player |
 | 5. A world that lasts | *A world that lasts* | done, without the ground changed by play (#100) |
 | 6. Dedicated server | Windows and Linux, password and encryption, `oxide package --server` | done; not tried on a rented machine nor between two homes |
-| 7. Services | Steam (invites, lobbies, relay), accounts; a Multiplayer template | |
+| 7. Services | Steam (invites, lobbies, relay), accounts | the list of servers, split screen and the Co-op template are done; Steam and accounts are not |
 | 8. Scale | only what is near is sent, priorities, rewinding the world for shots (lag compensation), a transport for the browser (#64) | |
 
 ## Not done yet
@@ -332,8 +355,7 @@ A game without multiplayer turns the feature off and pays nothing; its code is t
 - **Details does not say what is shared.** It is said in code (`app.share::<T>()`).
 - **Live water** goes its own way on each machine; waves, wind, hour and weather agree.
 - **IPv4 only.**
-- **Split screen**: two players at one machine have their input and their characters; the
-  cameras and the UI for two are still to be made.
+- **Two at one machine in somebody else's match**: a client has one player. Two together play alone or host.
 
 ## Out of scope
 

@@ -1,0 +1,14 @@
+// Over the head of a player, for the others (`src/players.rs`).
+(
+    root: (
+        id: "name",
+        class: ["column"],
+        style: (align: Center, gap: "3px"),
+        children: [
+            (id: "help", kind: ProgressBar(min: 0, max: 1), style: (width: "90px", height: "8px"), bind: [(path: "self:Nameplate.help"), (to: Visible, path: "self:Nameplate.help")]),
+            (id: "down", kind: Text(text: "@hud.down"), class: ["tag", "tag_bad"], bind: [(to: Visible, path: "self:Nameplate.down")]),
+            (id: "text", kind: Text(), class: ["mate"], bind: [(to: Text, path: "self:Nameplate.name"), (to: Color, path: "self:Nameplate.color")]),
+            (id: "health", kind: ProgressBar(min: 0, max: 1), style: (width: "70px", min_width: "70px", height: "5px", accent: "good"), bind: [(path: "self:Nameplate.health"), (to: Visible, path: "self:Nameplate.down", not: true)]),
+        ],
+    ),
+)

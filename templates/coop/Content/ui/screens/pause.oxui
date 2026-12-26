@@ -1,0 +1,46 @@
+// The pause. When others are connected the game goes on behind it.
+(
+    on_back: [Resume],
+    root: (
+        id: "pause",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card"],
+            children: [
+                (id: "title", kind: Text(text: "@pause.title"), class: ["title"]),
+                (id: "resume", kind: Button(text: "@pause.resume"), class: ["menu_button", "primary"], on_click: [Resume], focus: true),
+                // Hosting: what to tell to who wants to join.
+                (class: ["column"], style: (align: Center, margin: "6px 0px 6px 0px"), bind: [(to: Visible, path: "Connection.hosting")], children: [
+                    (kind: Text(), class: ["label"], bind: [(to: Text, path: "Connection.players", format: "@pause.players")]),
+                    (kind: Text(text: "@pause.join_at"), class: ["hint"]),
+                    (id: "address", kind: Text(), class: ["heading"], bind: [(to: Text, path: "Connection.address")]),
+                ]),
+                (
+                    id: "open_the_door",
+                    kind: Button(text: "@pause.open"),
+                    class: ["menu_button"],
+                    bind: [(to: Visible, path: "Connection.hosting", not: true), (to: Visible, path: "Connection.guest", not: true)],
+                    on_click: [Event("open_the_door")],
+                ),
+                (id: "close_the_door", kind: Button(text: "@pause.close"), class: ["menu_button"], bind: [(to: Visible, path: "Connection.hosting")], on_click: [Event("close_the_door")]),
+                (
+                    id: "second_player",
+                    kind: Button(text: "@pause.second_player"),
+                    class: ["menu_button"],
+                    bind: [(to: Visible, path: "Connection.guest", not: true)],
+                    on_click: [Event("second_player")],
+                ),
+                (
+                    id: "save_load",
+                    kind: Button(text: "@pause.save_load"),
+                    class: ["menu_button"],
+                    bind: [(to: Visible, path: "Connection.guest", not: true)],
+                    on_click: [Open("ui/screens/save_load.oxui")],
+                ),
+                (id: "settings", kind: Button(text: "@pause.settings"), class: ["menu_button"], on_click: [Open("ui/screens/settings.oxui")]),
+                (id: "leave", kind: Button(text: "@pause.main_menu"), class: ["menu_button"], on_click: [Event("leave")]),
+            ],
+        )],
+    ),
+)

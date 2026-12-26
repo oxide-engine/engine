@@ -1,0 +1,9 @@
+# A project template: this folder is copied into each new project (except
+# this file and the preview), with {{name}}, {{title}}, {{oxide_runtime_path}},
+# {{engine_path}} and {{bevy_version}} replaced in text files. See docs/gameplay.md.
+id = "coop"
+name = "Co-op"
+description = "Keep the campfire burning until dawn: alone, two on one screen, or up to eight over the network, with a player who hosts or a server of your own. With the menu to host, find and join a match."
+order = 25
+preview = "preview.webp"
+start_level = "levels/camp.scn.ron"

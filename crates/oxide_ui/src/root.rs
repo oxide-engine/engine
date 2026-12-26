@@ -8,6 +8,8 @@
 //! hides, `Close` goes back.
 
 use bevy::prelude::*;
+use oxide_gameplay::player::{LocalPlayer, PlayerState};
+use oxide_gameplay::split_screen::PlayerView;
 use oxide_protocol::ui::{UiDocument, WidgetKind};
 
 use crate::assets::{UiContent, UiDocumentAsset, UiThemeAsset};
@@ -68,6 +70,11 @@ pub struct UiScreen {
 /// that have keys of their own.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct UiMouseOnly;
+
+/// Whose this root is, when several people play at this machine: it is drawn in their part
+/// of the window, and `player:` in its document is them. The HUD has one for each by itself.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiPlayer(pub Entity);
 
 /// A screen covered by another opened on top.
 #[derive(Component, Clone, Copy, Debug)]
@@ -251,12 +258,17 @@ fn editor_visibility(
 }
 
 fn update_tree_visibility(
-    roots: Query<(&UiRoot, &UiRootState, Has<UiCovered>, Option<&crate::world::UiOffscreen>)>,
+    roots: Query<(&UiRoot, &UiRootState, Has<UiCovered>, Option<&crate::world::UiOffscreen>, Option<&UiPlayer>)>,
+    views: Query<&PlayerView>,
+    players: Query<(Entity, &PlayerState), With<LocalPlayer>>,
     mut trees: Query<(&UiTree, &mut Visibility, &mut GlobalZIndex)>,
 ) {
+    let first = players.iter().min_by_key(|(_, player)| player.number).map(|(entity, _)| entity);
     for (tree, mut visibility, mut z) in &mut trees {
-        let Ok((root, state, covered, offscreen)) = roots.get(tree.root) else { continue };
-        let shown = root.visible && !covered && !state.suppressed() && !offscreen.is_some_and(|o| o.0);
+        let Ok((root, state, covered, offscreen, player)) = roots.get(tree.root) else { continue };
+        // Without a part of the window of their own, only the first player has a place.
+        let seen = player.is_none_or(|player| first.is_none_or(|first| first == player.0) || views.iter().any(|view| view.player == player.0));
+        let shown = seen && root.visible && !covered && !state.suppressed() && !offscreen.is_some_and(|o| o.0);
         let wanted = if shown { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != wanted {
             *visibility = wanted;
@@ -274,12 +286,15 @@ fn update_tree_visibility(
 pub struct UiOverlay;
 
 /// The UI goes on the active camera with the highest order that draws into the
-/// main window. Without this, `bevy_ui` picks the camera with the highest order
+/// main window, or on that of the player it is for. Without this, `bevy_ui` picks the camera with the highest order
 /// even if it is off: in the editor, in Play, the editor's.
 fn target_camera(
     cameras: Query<(Entity, &Camera, &bevy::camera::RenderTarget)>,
     primary: Query<(), With<bevy::window::PrimaryWindow>>,
-    roots: Query<(Entity, Option<&UiTargetCamera>), Or<(With<UiTree>, With<UiOverlay>)>>,
+    trees: Query<(Entity, Option<&UiTargetCamera>, Option<&UiTree>), Or<(With<UiTree>, With<UiOverlay>)>>,
+    whose: Query<(Option<&UiPlayer>, Has<crate::world::UiWorldAnchor>)>,
+    views: Query<(Entity, &PlayerView)>,
+    players: Query<(Entity, &PlayerState), With<LocalPlayer>>,
     editor: Option<Res<oxide_remote::editor::EditorState>>,
     mut commands: Commands,
 ) {
@@ -299,8 +314,13 @@ fn target_camera(
         })
         .max_by_key(|(entity, camera, _)| (camera.order, *entity))
         .map(|(entity, ..)| entity);
-    for (entity, current) in &roots {
-        match (camera, current) {
+    let first = players.iter().min_by_key(|(_, player)| player.number).map(|(player, _)| player);
+    for (entity, current, tree) in &trees {
+        // What is attached to the world, and of nobody, is seen by the first player: the others
+        // have a twin of it (`crate::world`).
+        let player = tree.and_then(|tree| whose.get(tree.root).ok()).and_then(|(player, anchored)| player.map(|player| player.0).or(first.filter(|_| anchored)));
+        let own = player.and_then(|player| views.iter().find(|(_, view)| view.player == player)).map(|(camera, _)| camera);
+        match (own.or(camera), current) {
             (Some(camera), Some(current)) if current.0 == camera => {}
             (Some(camera), _) => {
                 commands.entity(entity).insert(UiTargetCamera(camera));

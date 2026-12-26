@@ -353,6 +353,11 @@ pub struct LaunchArgs {
     pub password: Option<String>,
     /// Whoever hosts included (`--oxide-max-players`).
     pub max_players: Option<u32>,
+    /// What others read in the list of servers (`--oxide-server-name`).
+    pub server_name: Option<String>,
+    /// Servers of the game that keep a list, to which this one says that it is there
+    /// (`--oxide-announce play.mygame.com,…`).
+    pub announce: Vec<String>,
 }
 
 const ARG_HOST: &str = "--oxide-host";
@@ -363,6 +368,8 @@ const ARG_PLAYER: &str = "--oxide-player";
 const ARG_WORLD: &str = "--oxide-world";
 const ARG_PASSWORD: &str = "--oxide-password";
 const ARG_MAX_PLAYERS: &str = "--oxide-max-players";
+const ARG_SERVER_NAME: &str = "--oxide-server-name";
+const ARG_ANNOUNCE: &str = "--oxide-announce";
 const ARG_SHOW: &str = "--oxide-show";
 const ARG_PARENT_HWND: &str = "--oxide-parent-hwnd";
 const ARG_BRP_PORT: &str = "--oxide-brp-port";
@@ -402,6 +409,12 @@ impl LaunchArgs {
         if let Some(players) = self.max_players {
             args.extend([ARG_MAX_PLAYERS.to_owned(), players.to_string()]);
         }
+        if let Some(name) = &self.server_name {
+            args.extend([ARG_SERVER_NAME.to_owned(), name.clone()]);
+        }
+        if !self.announce.is_empty() {
+            args.extend([ARG_ANNOUNCE.to_owned(), self.announce.join(",")]);
+        }
         args
     }
 
@@ -421,6 +434,8 @@ impl LaunchArgs {
                 ARG_WORLD => out.world = args.next(),
                 ARG_PASSWORD => out.password = args.next(),
                 ARG_MAX_PLAYERS => out.max_players = args.next().and_then(|v| v.parse().ok()),
+                ARG_SERVER_NAME => out.server_name = args.next(),
+                ARG_ANNOUNCE => out.announce.extend(net::addresses(&args.next().unwrap_or_default())),
                 ARG_PARENT_HWND => out.parent_hwnd = args.next().and_then(|v| v.parse().ok()),
                 ARG_BRP_PORT => out.brp_port = args.next().and_then(|v| v.parse().ok()),
                 ARG_SHOW => out.show = true,
@@ -442,6 +457,8 @@ impl LaunchArgs {
             "--world" => ARG_WORLD.to_owned(),
             "--password" => ARG_PASSWORD.to_owned(),
             "--max-players" => ARG_MAX_PLAYERS.to_owned(),
+            "--name" => ARG_SERVER_NAME.to_owned(),
+            "--announce" => ARG_ANNOUNCE.to_owned(),
             _ => arg,
         });
         let mut out = Self::parse(words);
@@ -470,6 +487,8 @@ mod tests {
             world: Some("island".to_owned()),
             password: Some("a b".to_owned()),
             max_players: Some(16),
+            server_name: Some("Forest camp".to_owned()),
+            announce: vec!["play.example.com".to_owned(), "10.0.0.3:7778".to_owned()],
         };
         assert_eq!(LaunchArgs::parse(args.to_args()), args);
     }

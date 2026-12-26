@@ -20,12 +20,12 @@ use oxide_gameplay::prelude::*;
 use oxide_gameplay::save::AsMade;
 use oxide_net::online::replicon::prelude::*;
 use oxide_net::online::{
-    HostOptions, JoinOptions, LevelReady, MatchLevel, NetClock, PlaceSystems, Session, SessionRequest, SessionState, SlowNetwork, WhoIAm,
+    GameName, HostOptions, JoinOptions, LevelReady, LookForServers, MatchLevel, NetClock, PlaceSystems, ServerList, Session, SessionRequest, SessionState, SlowNetwork, WhoIAm,
 };
 use oxide_net::{Made, ObjectId};
 use oxide_physics::{CharacterHistory, Collider, RigidBody};
 use oxide_protocol::LaunchArgs;
-use oxide_protocol::net::{self as protocol, MatchLaunch, NetHost, NetJoin, NetKick, NetPlayer, NetSlow, NetStatus, methods};
+use oxide_protocol::net::{self as protocol, MatchLaunch, NetHost, NetJoin, NetKick, NetLook, NetPlayer, NetServer, NetServers, NetSlow, NetStatus, methods};
 use oxide_remote::{AssetPart, CurrentLevel, EditorOnly, OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -77,6 +77,7 @@ impl Plugin for NetGluePlugin {
     fn build(&self, app: &mut App) {
         let who = who_i_am(&crate::diagnostics::user_data_dir(&self.title), &self.launch);
         app.insert_resource(who)
+            .insert_resource(GameName(self.title.clone()))
             .insert_resource(Making { match_id: random(), count: 0 })
             .share_resource::<GoneObjects>()
             .init_resource::<GoneObjects>()
@@ -117,8 +118,20 @@ impl Plugin for NetGluePlugin {
             // A password on the command line can be read by whoever looks at the programs that run.
             let password = self.launch.password.clone().or_else(|| std::env::var("OXIDE_PASSWORD").ok()).unwrap_or_default();
             let max_players = self.launch.max_players.unwrap_or(HostOptions::default().max_players);
+            let or_from = |given: Option<String>, variable: &str| given.or_else(|| std::env::var(variable).ok()).unwrap_or_default();
+            let name = or_from(self.launch.server_name.clone(), "OXIDE_SERVER_NAME");
+            let mut announce = self.launch.announce.clone();
+            announce.extend(protocol::addresses(&or_from(None, "OXIDE_ANNOUNCE")));
             app.add_systems(PostStartup, (move |mut requests: MessageWriter<SessionRequest>| {
-                let host = |port, dedicated| HostOptions { port, dedicated, max_players, password: password.clone(), ..default() };
+                let host = |port, dedicated| HostOptions {
+                    port,
+                    dedicated,
+                    max_players,
+                    password: password.clone(),
+                    name: name.clone(),
+                    announce: announce.clone(),
+                    ..default()
+                };
                 requests.write(match &into {
                     MatchLaunch::Host { port } => SessionRequest::Host(host(*port, false)),
                     MatchLaunch::Serve { port } => SessionRequest::Host(host(*port, true)),
@@ -465,6 +478,7 @@ pub(crate) fn register(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::NET_HOST, host_method)
         .with_method(methods::NET_JOIN, join_method)
         .with_method(methods::NET_LEAVE, leave_method)
+        .with_method(methods::NET_SERVERS, servers_method)
         .with_method(methods::NET_SLOW, slow_method)
         .with_method(methods::NET_KICK, kick_method)
 }
@@ -547,6 +561,10 @@ fn host_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         this_machine_only: params.this_machine_only,
         password: params.password,
         dedicated: false,
+        name: params.name,
+        // A match for the games of this machine is of nobody else's interest.
+        listed: !params.this_machine_only,
+        announce: params.announce,
     }));
     Ok(json!({ "queued": true }))
 }
@@ -555,6 +573,27 @@ fn join_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let params: NetJoin = parse_params(params)?;
     world.write_message(SessionRequest::Join(JoinOptions { address: params.address, password: params.password }));
     Ok(json!({ "queued": true }))
+}
+
+fn servers_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if params.is_some() {
+        let NetLook { nearby, addresses } = parse_params(params)?;
+        world.resource_mut::<ServerList>().looking = true;
+        world.write_message(LookForServers { nearby, addresses });
+    }
+    let list = world.resource::<ServerList>();
+    let servers = list.servers.iter().map(|server| NetServer {
+        address: server.address.clone(),
+        name: server.name.clone(),
+        players: server.players,
+        max_players: server.max_players,
+        password: server.password,
+        level: server.level.clone(),
+        ping_ms: server.ping_ms,
+        nearby: server.nearby,
+        other_version: server.other_version,
+    });
+    serde_json::to_value(NetServers { servers: servers.collect(), looking: list.looking }).map_err(|err| internal_error(err.to_string()))
 }
 
 fn leave_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {

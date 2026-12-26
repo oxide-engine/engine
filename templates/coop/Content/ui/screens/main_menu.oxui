@@ -1,0 +1,35 @@
+// The first screen. Each button sends an event to `src/menu.rs`.
+(
+    on_open: [RefreshSaves],
+    root: (
+        id: "main_menu",
+        class: ["screen", "over_the_camp"],
+        // On the left: the fire stays in sight.
+        style: (align: Start, padding: "0px 0px 0px 130px", direction: Column),
+        children: [(
+            id: "card",
+            class: ["card"],
+            children: [
+                (id: "title", kind: Text(text: "@game.title"), class: ["title"]),
+                (id: "subtitle", kind: Text(text: "@game.subtitle"), class: ["subtitle"], style: (margin: "0px 0px 10px 0px")),
+                // Why the last match ended, when somebody else decided it.
+                (id: "error", kind: Text(), class: ["error"], bind: [(to: Text, path: "Connection.error"), (to: Visible, path: "Connection.error")]),
+                (id: "alone", kind: Button(text: "@menu.alone"), class: ["menu_button", "primary"], on_click: [Event("play_alone")], focus: true),
+                (id: "together", kind: Button(text: "@menu.together"), class: ["menu_button"], on_click: [Event("play_together")]),
+                (id: "host", kind: Button(text: "@menu.host"), class: ["menu_button"], on_click: [Open("ui/screens/host.oxui")]),
+                (id: "find", kind: Button(text: "@menu.find"), class: ["menu_button"], on_click: [Event("look"), Open("ui/screens/find.oxui")]),
+                (
+                    id: "continue",
+                    kind: Button(text: "@menu.continue"),
+                    class: ["menu_button"],
+                    bind: [(to: Visible, path: "SaveStatus.slots")],
+                    on_click: [Open("ui/screens/save_load.oxui")],
+                ),
+                (class: ["row"], style: (margin: "6px 0px 0px 0px"), children: [
+                    (id: "settings", kind: Button(text: "@menu.settings"), class: ["half_button"], on_click: [Open("ui/screens/settings.oxui")]),
+                    (id: "quit", kind: Button(text: "@menu.quit"), class: ["half_button"], on_click: [Quit]),
+                ]),
+            ],
+        )],
+    ),
+)

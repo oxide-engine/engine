@@ -1,0 +1,51 @@
+// Standard saves (Oxide): the oxide_gameplay slots with load,
+// overwrite and delete. Saving is only possible during a match.
+(
+    on_open: [RefreshSaves],
+    root: (
+        id: "save_load",
+        class: ["screen", "dim"],
+        children: [(
+            id: "card",
+            class: ["card", "wide_card"],
+            children: [
+                (id: "title", kind: Text(text: "@saves.title"), class: ["title"]),
+                (id: "empty", kind: Text(text: "@saves.empty"), class: ["subtitle"], bind: [(to: Visible, path: "SaveStatus.slots", not: true)]),
+                (
+                    id: "slots",
+                    kind: List(source: "SaveStatus.slots"),
+                    style: (width: "100%", max_height: "360px"),
+                    children: [(
+                        class: ["setting_row"],
+                        style: (padding: "8px 12px", radius: "6px", background: "#ffffff0a"),
+                        children: [
+                            (class: ["column", "grow"], style: (gap: "2px"), children: [
+                                (kind: Text(text: "{item.slot}"), class: ["heading"]),
+                                (kind: Text(), class: ["hint"], bind: [(to: Text, path: "item.saved_at", format: "@saves.saved_at")]),
+                            ]),
+                            (id: "load", kind: Button(text: "@saves.load"), class: ["small", "primary"], on_click: [Load("{item.slot}")]),
+                            (
+                                id: "overwrite",
+                                kind: Button(text: "@saves.overwrite"),
+                                class: ["small"],
+                                bind: [(to: Enabled, path: "MatchState.state", equals: "MainMenu", not: true)],
+                                on_click: [Save("{item.slot}")],
+                            ),
+                            (id: "delete", kind: Button(text: "@saves.delete"), class: ["small"], on_click: [Delete("{item.slot}")]),
+                        ],
+                    )],
+                ),
+                (id: "working", kind: Text(text: "@saves.working"), class: ["hint"], bind: [(to: Visible, path: "SaveStatus.pending")]),
+                (id: "buttons", class: ["button_row"], children: [
+                    (
+                        id: "new",
+                        kind: Button(text: "@saves.new"),
+                        bind: [(to: Enabled, path: "MatchState.state", equals: "MainMenu", not: true)],
+                        on_click: [SaveNew],
+                    ),
+                    (id: "back", kind: Button(text: "@settings.back"), on_click: [Close], focus: true),
+                ]),
+            ],
+        )],
+    ),
+)

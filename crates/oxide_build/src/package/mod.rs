@@ -224,6 +224,7 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     }
     if kind == Kind::ServerLinux {
         std::fs::write(dist_dir.join("Dockerfile"), server::dockerfile(&product))?;
+        std::fs::write(dist_dir.join(server::service_file(&product)), server::service(&product))?;
     }
 
     let assets = options.assets.unwrap_or_else(|| Box::new(CopyDirPackager::default()));

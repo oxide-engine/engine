@@ -248,7 +248,7 @@ fn free_cursor(state: Res<EditorState>, mut game: ResMut<GameCursor>, mut window
 type GameCameras<'w, 's> = Query<
     'w,
     's,
-    (&'static Camera, &'static bevy::camera::RenderTarget, &'static GlobalTransform),
+    (&'static Camera, &'static bevy::camera::RenderTarget, &'static GlobalTransform, Has<super::PartOfWindow>),
     (Without<EditorCamera>, Without<EditorOnly>, Without<super::StandbyCamera>),
 >;
 
@@ -266,9 +266,9 @@ pub(super) fn set(
     }
     let game = cameras
         .iter()
-        .filter(|(_, target, _)| matches!(target, bevy::camera::RenderTarget::Window(_)))
+        .filter(|(_, target, _, part)| *part || matches!(target, bevy::camera::RenderTarget::Window(_)))
         .max_by_key(|(camera, ..)| camera.order)
-        .map(|(_, _, transform)| transform.compute_transform());
+        .map(|(_, _, transform, _)| transform.compute_transform());
     match request.ejected {
         Some(true) if !state.ejected => {
             if let Ok((mut transform, mut camera)) = editor.single_mut() {

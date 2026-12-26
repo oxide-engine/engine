@@ -138,11 +138,11 @@ pub(super) struct WaitsForLevel(Transform);
 /// The cameras of the game. Those on an image (for example the renderer's
 /// capture cameras) are not "the game's view": see [`game_view`].
 type GameCameras<'w, 's, T> =
-    Query<'w, 's, (&'static T, Option<&'static bevy::camera::RenderTarget>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>;
+    Query<'w, 's, (&'static T, Option<&'static bevy::camera::RenderTarget>, Has<PartOfWindow>), (With<Camera>, Without<EditorCamera>, Without<EditorOnly>)>;
 
 /// Where the first camera that draws on the window is.
 fn game_view<T: Component + Copy>(cameras: &GameCameras<T>) -> Option<T> {
-    cameras.iter().find(|(_, target)| !matches!(target, Some(bevy::camera::RenderTarget::Image(_)))).map(|(place, _)| *place)
+    cameras.iter().find(|(_, target, part)| *part || !matches!(target, Some(bevy::camera::RenderTarget::Image(_)))).map(|(place, ..)| *place)
 }
 
 /// The editor camera starts from where the game camera looks. A level comes
@@ -194,6 +194,12 @@ pub(super) fn start_from_the_level(
 /// through one camera at a time (`oxide_gameplay::view`).
 #[derive(Component, Default, Clone, Copy, Debug)]
 pub struct StandbyCamera;
+
+/// A camera that draws into an image which is a part of the window: that of a player, when
+/// several play at one machine (`oxide_gameplay::split_screen`). Whoever looks for the
+/// cameras of the window takes it for one.
+#[derive(Component, Default, Clone, Copy, Debug)]
+pub struct PartOfWindow;
 
 /// In the editor the scene is seen from the editor camera: the game's cameras
 /// stay in the world (and in saved scenes) but do not draw. During

@@ -38,7 +38,8 @@ use crate::camera_rail::CameraRail;
 use crate::cameraman::{CameraMode, Cameraman, CameramanRig, ThirdPersonView};
 use crate::flow::{GameState, GameplaySystems};
 use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputAppExt, InputMap, InputSource};
-use crate::player::{ControlledBy, LocalPawns, LocalPlayer, PlayerInput};
+use crate::player::{ControlledBy, LocalInput, LocalPawns, LocalPlayer, PlayerInput};
+use crate::split_screen::{PlayerView, is_view_of};
 use crate::view::GameView;
 
 /// The input context of the controllers' actions.
@@ -50,6 +51,8 @@ pub mod actions {
     pub const MOVE: &str = "character.move";
     /// 2D: the mouse, in pixels (y is up).
     pub const LOOK: &str = "character.look";
+    /// 2D: the right stick, how fast to turn (-1..1).
+    pub const LOOK_STICK: &str = "character.look_stick";
     /// Button: Shift, left stick press.
     pub const RUN: &str = "character.run";
     /// Button: Space, gamepad south.
@@ -79,21 +82,23 @@ impl Default for FirstPersonController {
     }
 }
 
-/// The camera of a first-person player: follows the (first)
-/// [`FirstPersonController`] at its eyes and turns with the mouse.
+/// The camera of a first-person player: follows the [`FirstPersonController`] of its player
+/// at its eyes and turns with the mouse, or the right stick of a gamepad.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default)]
 #[require(Camera3d)]
 pub struct FirstPersonCamera {
     /// Radians per pixel of mouse movement.
     pub sensitivity: f32,
+    /// How fast the right stick turns it, in degrees per second.
+    pub stick_speed_degrees: f32,
     /// How far it looks up and down, in degrees.
     pub max_pitch_degrees: f32,
 }
 
 impl Default for FirstPersonCamera {
     fn default() -> Self {
-        Self { sensitivity: 0.002, max_pitch_degrees: 85.0 }
+        Self { sensitivity: 0.002, stick_speed_degrees: 170.0, max_pitch_degrees: 85.0 }
     }
 }
 
@@ -181,6 +186,7 @@ pub(crate) fn plugin(app: &mut App) {
     app.add_input_context(CONTEXT, 0, false)
         .add_input_action(ActionDef::new(actions::MOVE, ActionKind::Axis2D, CONTEXT).bind(InputSource::WASD).bind(InputSource::LeftStick))
         .add_input_action(ActionDef::new(actions::LOOK, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion).local())
+        .add_input_action(ActionDef::new(actions::LOOK_STICK, ActionKind::Axis2D, CONTEXT).bind(InputSource::RightStick).local())
         .add_input_action(
             ActionDef::new(actions::RUN, ActionKind::Button, CONTEXT)
                 .bind(KeyCode::ShiftLeft)
@@ -305,36 +311,50 @@ fn wish_velocity(input: &PlayerInput, walk_speed: f32, run_speed: f32) -> Vec3 {
     }
 }
 
-fn first_person_look(input: Res<ActionState>, freed: Res<FreedCursor>, mut cameras: Query<(&FirstPersonCamera, &mut Transform)>) {
-    let look = input.axis2d(actions::LOOK);
-    if freed.0 || look == Vec2::ZERO {
-        return;
-    }
-    for (camera, mut transform) in &mut cameras {
+/// How fast the right stick asks to turn, 0..1: little near the middle, to aim.
+pub(crate) fn stick_turn(input: &ActionState) -> Vec2 {
+    let stick = input.axis2d(actions::LOOK_STICK);
+    stick * stick.length().min(1.0)
+}
+
+fn first_person_look(
+    time: Res<Time>,
+    inputs: LocalInput,
+    freed: Res<FreedCursor>,
+    mut cameras: Query<(&FirstPersonCamera, &mut Transform, Option<&PlayerView>)>,
+) {
+    for (camera, mut transform, view) in &mut cameras {
+        let input = inputs.of(view);
+        let mouse = if freed.0 { Vec2::ZERO } else { input.axis2d(actions::LOOK) };
+        let turn = mouse * camera.sensitivity + stick_turn(input) * camera.stick_speed_degrees.to_radians() * time.delta_secs();
+        if turn == Vec2::ZERO {
+            continue;
+        }
         let (yaw, pitch) = angles_of(transform.rotation);
         let limit = camera.max_pitch_degrees.clamp(0.0, 89.0).to_radians();
-        let yaw = yaw + look.x * camera.sensitivity;
-        let pitch = (pitch + look.y * camera.sensitivity).clamp(-limit, limit);
-        transform.rotation = look_angles(yaw, pitch);
+        transform.rotation = look_angles(yaw + turn.x, (pitch + turn.y).clamp(-limit, limit));
     }
 }
 
 /// The players of this machine look where their camera does. A camera looking straight down
-/// still has a forward: the top of its picture.
+/// still has a forward: the top of its picture. In a divided window each has a camera, and
+/// looks where that one does.
+#[allow(clippy::type_complexity)]
 fn aim(
-    first_person: Query<&Transform, With<FirstPersonCamera>>,
-    cameramen: Query<(&Transform, &Cameraman, &Camera, &CameramanRig)>,
+    first_person: Query<(&Transform, Option<&PlayerView>), With<FirstPersonCamera>>,
+    cameramen: Query<(&Transform, &Cameraman, &Camera, &CameramanRig, Option<&PlayerView>)>,
     pawns: LocalPawns,
     first_person_pawns: Query<(), With<FirstPersonController>>,
     mut players: Query<(Entity, &mut LocalPlayer)>,
 ) {
-    let cameraman = cameramen.iter().find(|(_, _, camera, _)| camera.is_active);
     for (player, mut local) in &mut players {
+        let cameraman = cameramen.iter().find(|(_, _, camera, _, view)| camera.is_active && is_view_of(*view, player));
         let eyes = pawns.of(player).is_some_and(|pawn| first_person_pawns.contains(pawn));
-        let (view, steer) = match (first_person.iter().next().filter(|_| eyes || cameraman.is_none()), cameraman) {
+        let first_person = first_person.iter().find(|(_, view)| is_view_of(*view, player)).map(|(place, _)| place);
+        let (view, steer) = match (first_person.filter(|_| eyes || cameraman.is_none()), cameraman) {
             (Some(view), _) => (view, None),
             // The keys move the camera, or the clicks move the player.
-            (None, Some((view, cameraman, _, rig))) if !cameraman.keys_move_target() => (view, Some(rig.steer())),
+            (None, Some((view, cameraman, _, rig, _))) if !cameraman.keys_move_target() => (view, Some(rig.steer())),
             (None, Some((view, ..))) => (view, None),
             (None, None) => continue,
         };
@@ -369,11 +389,12 @@ fn first_person_move(
 fn first_person_follow(
     pawns: LocalPawns,
     players: Query<(Entity, &FirstPersonController, &Transform), Without<FirstPersonCamera>>,
-    mut cameras: Query<&mut Transform, With<FirstPersonCamera>>,
+    mut cameras: Query<(&mut Transform, Option<&PlayerView>), With<FirstPersonCamera>>,
 ) {
-    let Some((_, controller, player)) = players.iter().find(|(pawn, ..)| pawns.may_follow(*pawn)) else { return };
-    for mut camera in &mut cameras {
-        camera.translation = player.translation + UP * controller.eye_height;
+    for (mut camera, view) in &mut cameras {
+        if let Some((_, controller, player)) = players.iter().find(|(pawn, ..)| pawns.seen_by(view, *pawn)) {
+            camera.translation = player.translation + UP * controller.eye_height;
+        }
     }
 }
 

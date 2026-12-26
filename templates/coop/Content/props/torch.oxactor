@@ -1,0 +1,45 @@
+(
+  resources: {},
+  entities: {
+    1: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4),
+        "bevy_ecs::name::Name": "Model",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_physics::model::NoCollision": (),
+        "oxide_runtime::actors::ActorObject": (id: 1),
+        "oxide_runtime::instances::AssetInstance": (path: "models/torch.glb"),
+      },
+    ),
+    2: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4),
+        "bevy_ecs::name::Name": "Flames",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 1.55), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_render::vfx::ParticleEffect": (effect: "effects/torch.oxfx", playing: true),
+        "oxide_runtime::actors::ActorObject": (id: 2),
+      },
+    ),
+    3: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::hierarchy::ChildOf": (4),
+        "bevy_ecs::name::Name": "Light",
+        "bevy_light::point_light::PointLight": (color: LinearRgba((red: 1.0, green: 0.42, blue: 0.13, alpha: 1.0)), intensity: 150000.0, range: 14.0, radius: 0.1, shadow_maps_enabled: false),
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 1.95), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::ActorObject": (id: 3),
+      },
+    ),
+    4: (
+      components: {
+        "bevy_camera::visibility::Visibility": Inherited,
+        "bevy_ecs::name::Name": "Torch",
+        "bevy_transform::components::transform::Transform": (translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0)),
+        "oxide_runtime::actors::ActorClass": (icon: "effect", category: "Camp", description: "Made of a log: keeps the shades away while it burns"),
+        "{{name}}::fire::Fire": (wood: 50.0, most: 50.0, reach: 4.5, campfire: false),
+      },
+    ),
+  },
+)

@@ -5,7 +5,7 @@ use crate::flow::{GameFlow, GameMode, PlayerPawn, PlayerSpawner, PlayerStart};
 use crate::input::InjectedInput;
 use bevy::time::TimeUpdateStrategy;
 use oxide_axes::{FORWARD, RIGHT};
-use oxide_net::online::{HostOptions, JoinOptions, LevelReady, Places, Session, SessionRequest, SessionState, SlowNetwork};
+use oxide_net::online::{GameName, HostOptions, JoinOptions, LookForServers, ServerList, LevelReady, Places, Session, SessionRequest, SessionState, SlowNetwork};
 use oxide_net::Shared;
 use oxide_physics::{Collider, OxidePhysicsPlugin};
 use std::time::Duration;
@@ -444,4 +444,61 @@ fn nobody_answers() {
         }
     }
     panic!("it waits for ever: {:?}", client.world().resource::<Session>());
+}
+
+/// A server of `game` that anybody on this machine can find.
+fn listed(game: &str, name: &str, announce: Vec<String>) -> (App, String) {
+    let mut server = app(name);
+    server.insert_resource(GameName(game.to_owned()));
+    let options = HostOptions { port: 0, this_machine_only: true, name: format!("The {name}"), password: "ab".to_owned(), max_players: 5, announce, ..default() };
+    server.world_mut().write_message(SessionRequest::Host(options));
+    server.world_mut().insert_resource(MatchLevel { path: "levels/camp.scn.ron".to_owned(), ..default() });
+    for _ in 0..3 {
+        server.update();
+    }
+    let port = server.world().resource::<Session>().port;
+    (server, format!("127.0.0.1:{port}"))
+}
+
+#[test]
+fn a_menu_lists_the_servers_that_one_of_them_knows() {
+    let (first, address) = listed("Camp", "first", Vec::new());
+    let (second, second_address) = listed("Camp", "second", vec![address.clone()]);
+    // Of another game: it says that it is there, and nobody listens.
+    let (other, _) = listed("Something else", "other", vec![address.clone()]);
+    let mut servers = [first, second, other];
+    let mut client = app("client");
+    client.insert_resource(GameName("Camp".to_owned()));
+    let mut found = ServerList::default();
+    for turn in 0..600 {
+        for server in &mut servers {
+            server.update();
+        }
+        client.update();
+        // The names are resolved beside the game.
+        std::thread::sleep(Duration::from_millis(1));
+        if turn == 100 {
+            client.world_mut().write_message(LookForServers { nearby: false, addresses: vec![address.clone()] });
+        }
+        found = client.world().resource::<ServerList>().clone();
+        if turn > 101 && !found.looking {
+            break;
+        }
+    }
+    assert!(!found.looking, "it ends by itself");
+    let mut shown: Vec<_> = found.servers.iter().map(|server| (server.name.as_str(), server.address.as_str())).collect();
+    shown.sort_unstable();
+    assert_eq!(shown, [("The first", address.as_str()), ("The second", second_address.as_str())]);
+    let server = &found.servers[0];
+    assert_eq!((server.players, server.max_players, server.password, server.level.as_str(), server.other_version), (1, 5, true, "camp", false));
+
+    // It is an address to join at, and a full list does not trouble who plays.
+    client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: found.servers[0].address.clone(), password: "ab".to_owned() }));
+    for _ in 0..400 {
+        for server in &mut servers {
+            server.update();
+        }
+        client.update();
+    }
+    assert_eq!(client.world().resource::<Session>().state, SessionState::Playing);
 }
