@@ -55,7 +55,7 @@ oxide_render = { workspace = true, optional = true, features = ["bevy"] }
 oxide_weather_core.workspace = true
 bevy = { workspace = true, features = ["bevy_remote"] }
 # Not used by themselves: they keep every game on the client of the Tracy program that comes with
-# the engine (tools/release/tracy/tracy.json). The lock file of a project does not hold what is
+# the engine (tools/tracy/tracy.json). The lock file of a project does not hold what is
 # off, so turning Tracy on took the latest client, which the program refuses.
 tracy-client = { workspace = true, optional = true }
 tracy-client-sys = { workspace = true, optional = true }

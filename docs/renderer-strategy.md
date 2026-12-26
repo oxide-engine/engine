@@ -41,7 +41,7 @@ only there, such as acceleration structures of clusters for every vendor, now in
 
 1. **What hurts today is in `bevy_pbr`, not in wgpu.** Six of the eleven limits below are in Bevy's lighting, sky and
    shadow code. A new graphics API would fix none of them. A pass of our own fixes them without a fork, and we have
-   already done it: `temporal_upscale` takes the place of Bevy's `taa` (`c7b5e36`).
+   already done it: `temporal_upscale` takes the place of Bevy's `taa` (`a6403f3`).
 2. **The strongest reasons of the issue for leaving wgpu are going away.** wgpu 31.0.0 came out on 2026-12-04 with ray
    tracing pipelines in its public API, and with the handle that lets our own code record NVIDIA's cluster commands.
    Bevy's main branch already uses wgpu 31, so both arrive with the next Bevy.
@@ -91,12 +91,12 @@ about 23,900 of shaders. The game UI (`oxide_ui`, on `bevy_ui`) and the gizmos a
 | # | Limit | Evidence | Layer | Way out |
 |---|---|---|---|---|
 | 1 | The light of the sky has no occlusion: Patina estimates what Bevy added and subtracts it | `docs/patina.md` (sky occlusion), `patina/shaders/composite.wesl` | Bevy | Our lighting pass |
-| 2 | A setting that needs another variant of the lighting takes 1–2 s to compile, over 7 for the worst, with no light meanwhile (reported) | `docs/patina.md`, `patina/gather.rs:147`, `1920c9a` | Bevy | Our lighting pass, or variants compiled ahead |
+| 2 | A setting that needs another variant of the lighting takes 1–2 s to compile, over 7 for the worst, with no light meanwhile (reported) | `docs/patina.md`, `patina/gather.rs:147`, `36b9737` | Bevy | Our lighting pass, or variants compiled ahead |
 | 3 | Transparent materials do not receive Patina's light | `docs/patina.md`, "What is missing" | Bevy | Our include in their shader, or a small fork |
 | 4 | The pass of the sky is private: we find it by its place in the graph | `clouds.rs:119`; same on Bevy main | Bevy | One word upstream (`pub`) |
-| 5 | Switching the shadows of the sun on closed the game | `sun_shadows.rs`, `4bcbddd`; the `unwrap` is still on Bevy main (`light.rs:1927`) | Bevy | Fix upstream; ours stays until then |
+| 5 | Switching the shadows of the sun on closed the game | `sun_shadows.rs`, `a2815f3`; the `unwrap` is still on Bevy main (`light.rs:1927`) | Bevy | Fix upstream; ours stays until then |
 | 6 | Z up and the mirrored view: 22 text corrections in 11 shader files, and the culling of the prepass | `axes.rs`, `PATCHES`, `invert_prepass_culling` | Bevy | Keep; it costs little, see below |
-| 7 | Vulkan command buffers are never freed: gigabytes in a game | `third_party/wgpu-hal`, `57d7138` | wgpu | Our copy, then the fix upstream |
+| 7 | Vulkan command buffers are never freed: gigabytes in a game | `third_party/wgpu-hal`, `8c6a172` | wgpu | Our copy, then the fix upstream |
 | 8 | No lighting at the hit point of a ray | `patina/hardware_rt.rs:20` | wgpu 30 | wgpu 31, with the next Bevy |
 | 9 | No cluster or partitioned acceleration structures | `docs/mega-geometry.md` | Drivers and APIs | See [Ray tracing of clusters](#ray-tracing-of-clusters) |
 | 10 | One queue: no asynchronous compute | `docs/patina-plan.md:67` | wgpu | Being designed (wgpu #8844), no date |
@@ -109,13 +109,13 @@ about 23,900 of shaders. The game UI (`oxide_ui`, on `bevy_ui`) and the gizmos a
   trees on foot (RTX 4080). I could not confirm those two numbers: the captures I found are from before the last
   optimizations (in flight, means of 2.6 ms for `facet_shadows` and 1.4 for `facet`). In both cases it is Facet's work,
   and the last big gains there came from the algorithm: one dispatch instead of one per cell took a meadow from 18.1 to
-  10.8 ms (`ef8be52`).
-- **Upscaling.** Ours works on every GPU (`c7b5e36`: 20.5 to 14.0 ms on foot at 67%), and Bevy has DLSS behind a feature.
+  10.8 ms (`10961e7`).
+- **Upscaling.** Ours works on every GPU (`a6403f3`: 20.5 to 14.0 ms on foot at 67%), and Bevy has DLSS behind a feature.
 
 ### The open question: the CPU in flight
 
 In the captures of 22 December (17:04, in the editor) the flight took 24.2 ms a frame with the GPU at 8.2: 13.5 ms were
-Bevy's render graph and 7.2 the preparation of the frame. That evening `c489b7d` brought the views from 16 to 5 and the
+Bevy's render graph and 7.2 the preparation of the frame. That evening `fdfb6c8` brought the views from 16 to 5 and the
 command buffers from 260 to 96 (reported). After that:
 
 - on foot the GPU decides: 12.2 of 14.0 ms (reported);
@@ -125,7 +125,7 @@ command buffers from 260 to 96 (reported). After that:
 This matters because the CPU cost of recording is the one thing a graphics API of our own could really lower. So it was
 measured.
 
-**Measured on 24 December 2026** (`2db9c15`, flyover of the Landscape template, development build, 2560×1440 with the
+**Measured on 24 December 2026** (`5180b86`, flyover of the Landscape template, development build, 2560×1440 with the
 picture drawn at 67%, RTX 4080, Ryzen 9 5950X): **the GPU decides in flight too, and wgpu does not reach the threshold.**
 
 | | Mean | p99 | GPU |
@@ -152,7 +152,7 @@ it is 6.1, which would matter on a processor with few cores.
 
 What it says about the next steps: processor and GPU are almost even (10.3 to 11.3 against 10 to 13 ms), so a faster GPU
 alone would not go much beyond 95 frames a second in this scene. The largest part to lower is Bevy's, not wgpu's.
-The long frames of the flight were none of this: two faults of the engine, found with Tracy and corrected (`2db9c15`).
+The long frames of the flight were none of this: two faults of the engine, found with Tracy and corrected (`5180b86`).
 
 ## The copy of wgpu-hal
 

@@ -147,7 +147,7 @@ statistics.
    the same programs with
 
    ```powershell
-   pwsh tools/release/tracy.ps1 -Out <folder>
+   pwsh tools/tracy/tracy.ps1 -Out <folder>
    ```
 
 3. Press **Connect** on `127.0.0.1`. The game streams from startup: the first client that
@@ -155,9 +155,9 @@ statistics.
 
 **The version** must be the one of the client that games link: the protocol changes between minor
 versions, and Tracy refuses a game with another one. The engine pins the client (`tracy-client` and
-`tracy-client-sys` in the root `Cargo.toml`), so every project has the same. `tools/release/tracy/tracy.json` says which
+`tracy-client-sys` in the root `Cargo.toml`), so every project has the same. `tools/tracy/tracy.json` says which
 program goes with which client. When Bevy brings another client a test of `oxide_devloop` fails, and
-the top of `tools/release/tracy.ps1` says how to bring the file up to date.
+the top of `tools/tracy/tracy.ps1` says how to bring the file up to date.
 
 A game outside the editor is built with Tracy like this:
 

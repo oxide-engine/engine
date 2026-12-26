@@ -1243,7 +1243,7 @@ id and name, as in the editor; a module alone is its first parameter, so
 GPU time of the particle passes, release build of
 `cargo run -p oxide_render --release --example vfx_demo -- --measure [--stress]`
 (1280×720, deferred, RTX 4080, average of frames 300–900, three runs each,
-the old system built from 01db51e with the same scene). `--stress` is
+the old system built from 1cdf766 with the same scene). `--stress` is
 100 000 additive particles alive (50 000 a second, sphere, turbulence,
 gravity, drag).
 

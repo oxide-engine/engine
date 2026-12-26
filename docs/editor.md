@@ -25,7 +25,7 @@ The content is not the GitLab release notes, which are technical: it is written 
 1. The first `[[release]]` is the one being prepared. If its version is already out, add a new one above it: a date, a title, a summary of one line.
 2. A `[[release.highlight]]` is a title, one or two sentences, a picture or clip, and the page of the docs. Everything else is a line of `also` or `fixed`.
 3. Media go in the same folder, 16:9 (1280x720): `.webp`, `.png`, `.jpg`, `.gif`, or a silent `.mp4` (H.264, `yuv420p`, a few seconds, sides that divide by 16) with a `.webp` of its first frame under the same name. Windows decodes the clip; where it cannot, the `.webp` stays. A clip plays only while it is in view, and not at all if animations are turned off in Windows.
-4. On the day of the release, set the date of the first entry: `tools/release/stage.ps1` stops if it is not the day of the build.
+4. On the day of the release, set the date of the first entry: the release stops if it is not the day of the build.
 
 The test `the_changelog_is_complete` checks the order of the dates, the length of the texts, the shape of the clips, and that no file is missing, left over or too heavy. The code is `crates/oxide_editor/src/changelog.rs`.
 
@@ -195,7 +195,7 @@ From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_ed
 | F1 | Keyboard Shortcuts |
 | F11 | Fullscreen: the editor window fills the screen, again to go back |
 
-The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences), "Check for Updates" (see `docs/release-plan.md`, 3.5) and "About OxideEngine" (brand, version, updates, the versions of Bevy and GPUI, credits).
+The **Help** menu has "Keyboard Shortcuts" (all the shortcuts in force, by area, read from the same table you customize in the preferences), "Check for Updates" and "About OxideEngine" (brand, version, updates, the versions of Bevy and GPUI, credits).
 
 Every action is also available from `oxide editor`; `oxide editor command.list` lists them.
 

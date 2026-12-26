@@ -7,7 +7,7 @@ and copies its programs into a folder.
 .DESCRIPTION
 Tracy (https://github.com/wolfpld/tracy) refuses a game built with another version
 of its protocol, so the program must be the one of the client that Bevy links:
-tracy-client-sys in Cargo.lock, pinned in the root Cargo.toml. tracy/tracy.json says which client, which program,
+tracy-client-sys in Cargo.lock, pinned in the root Cargo.toml. tracy.json says which client, which program,
 where it is and its SHA-256. When Bevy brings another client this script stops, and
 so does a test of oxide_devloop. To bring the file up to date:
 
@@ -17,10 +17,10 @@ so does a test of oxide_devloop. To bring the file up to date:
      (%USERPROFILE%\.cargo\registry\src\...\tracy-client-sys-<client>);
   3. url and sha256: windows-<version>.zip in the releases of wolfpld/tracy
      (gh api repos/wolfpld/tracy/releases/tags/v<version> has the digest);
-  4. tracy/LICENSE.txt: the LICENSE of that tag, if it changed.
+  4. LICENSE.txt: the LICENSE of that tag, if it changed.
 
 .EXAMPLE
-pwsh tools/release/tracy.ps1 -Out A:/tools/tracy   # for who works from the repository
+pwsh tools/tracy/tracy.ps1 -Out A:/tools/tracy   # for who works from the repository
 #>
 param(
     # Folder to fill: tracy-profiler.exe, tracy-capture.exe, tracy-csvexport.exe and the license.
@@ -34,10 +34,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
-$tracy = Get-Content -Raw "$PSScriptRoot/tracy/tracy.json" | ConvertFrom-Json
+$tracy = Get-Content -Raw "$PSScriptRoot/tracy.json" | ConvertFrom-Json
 if ((Get-Content -Raw $Lock) -notmatch 'name = "tracy-client-sys"\r?\nversion = "([^"]+)"') { throw "no tracy-client-sys in $Lock" }
 if ($Matches[1] -ne $tracy.client) {
-    throw "games link tracy-client-sys $($Matches[1]), tools/release/tracy/tracy.json is for $($tracy.client): see the top of tools/release/tracy.ps1"
+    throw "games link tracy-client-sys $($Matches[1]), tools/tracy/tracy.json is for $($tracy.client): see the top of tools/tracy/tracy.ps1"
 }
 
 New-Item -ItemType Directory -Force $Cache | Out-Null
@@ -55,6 +55,6 @@ $programs = 'tracy-profiler.exe', 'tracy-capture.exe', 'tracy-csvexport.exe'
 New-Item -ItemType Directory -Force $Out | Out-Null
 & "$env:SystemRoot/System32/tar.exe" -xf $zip -C $Out @programs
 foreach ($program in $programs) { if (-not (Test-Path "$Out/$program")) { throw "no $program in $zip" } }
-$license = Get-Content -Raw "$PSScriptRoot/tracy/LICENSE.txt"
+$license = Get-Content -Raw "$PSScriptRoot/LICENSE.txt"
 Set-Content -NoNewline -Path "$Out/LICENSE.txt" -Value "Tracy $($tracy.version), as published in $($tracy.url)`r`n`r`n$license"
 Write-Host "Tracy $($tracy.version) in $Out"

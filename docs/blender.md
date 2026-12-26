@@ -91,7 +91,7 @@ They travel by name, as in Unreal: an object called `UCX_Crate_01` is a convex c
 | `oxide blender list` / `install` / `zip` | the same, from the CLI, without the editor |
 | By hand | the zip from `https://download.oxideengine.com/blender/oxide_link.zip`, *Install from Disk* (4.2+) or *Add-ons › Install* (older) |
 
-The installed engine has the add-on in `Engine\tools\blender\` (`tools/release/stage.ps1` archives the submodule, which `git archive` skips).
+The installed engine has the add-on in `Engine\tools\blender\` (the release adds the submodule, which `git archive` skips).
 
 ## Releases
 

@@ -103,7 +103,7 @@ fn run() -> anyhow::Result<()> {
     let args = Args::parse(raw);
     match command.as_str() {
         "help" | "--help" | "-h" | "/?" => println!("{}", include_str!("usage.txt")),
-        // A release carries its build number (`OXIDE_BUILD`, set by tools/release/stage.ps1).
+        // A release carries its build number (`OXIDE_BUILD`, set by the scripts that make the release).
         "version" | "--version" | "-V" => match option_env!("OXIDE_BUILD").filter(|build| !build.is_empty()) {
             Some(build) => println!("oxide {} (build {build})", env!("CARGO_PKG_VERSION")),
             None => println!("oxide {}", env!("CARGO_PKG_VERSION")),

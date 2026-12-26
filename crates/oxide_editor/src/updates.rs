@@ -1,7 +1,6 @@
 //! Updates of the engine (Help › Check for Updates, and the About window).
 //!
-//! The download server (`download.oxideengine.com`, written by
-//! `tools/release/upload-download.ps1`) publishes `editor/release.json` next to
+//! The download server (`download.oxideengine.com`) publishes `editor/release.json` next to
 //! the latest installer. The editor reads it when it opens and then every hour; when the
 //! build there is newer, a toast offers it. Updating downloads the setup,
 //! checks it, closes every editor of this installation (each one asks about
