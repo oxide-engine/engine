@@ -10,6 +10,7 @@ pub mod encode;
 pub mod fallback;
 pub mod format;
 pub mod hierarchy;
+pub mod leaves;
 pub mod math;
 pub mod residency;
 pub mod tessellate;

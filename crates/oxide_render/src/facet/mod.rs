@@ -27,6 +27,8 @@ mod material;
 #[cfg(feature = "bevy")]
 pub(crate) use material::graph_layout_entries;
 #[cfg(feature = "bevy")]
+mod paint;
+#[cfg(feature = "bevy")]
 mod plugin;
 #[cfg(feature = "bevy")]
 pub(crate) mod render;
@@ -38,7 +40,7 @@ mod texture_feedback;
 pub use streaming::StreamingStats;
 
 #[cfg(feature = "bevy")]
-pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, PageData};
+pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, PageData, StaysMesh};
 #[cfg(feature = "bevy")]
 pub use bulk::{BulkInstance, FacetInstances, Foot, OnGround};
 #[cfg(feature = "bevy")]

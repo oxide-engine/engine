@@ -83,6 +83,8 @@ pub struct EntityComponents {
     pub material_slots: Option<Vec<oxide_protocol::material::Slot>>,
     /// The default value of the components that have one (Reset to Default).
     pub defaults: std::collections::HashMap<String, Value>,
+    /// It has vertex colours of its own (`oxide_protocol::paint::VERTEX_PAINT`).
+    pub vertex_paint: bool,
     /// The objects of the actor instance it is, or is a piece of.
     pub actor: Option<oxide_protocol::actors::ActorTree>,
 }
@@ -286,12 +288,16 @@ impl BrpClient {
 
     pub fn entity_components(&self, entity: u64) -> Result<EntityComponents> {
         let names = self.call("world.list_components", Some(json!({ "entity": entity })))?;
-        let names: Vec<String> = serde_json::from_value(names)?;
+        let mut names: Vec<String> = serde_json::from_value(names)?;
+        let all = names.len();
+        // Long lists of colours, that the Vertex Paint panel shows: here only that they are there.
+        names.retain(|name| name != oxide_protocol::paint::VERTEX_PAINT);
+        let vertex_paint = names.len() < all;
         let result = self.call(
             "world.get_components",
             Some(json!({ "entity": entity, "components": names, "strict": false })),
         )?;
-        let mut out = EntityComponents::default();
+        let mut out = EntityComponents { vertex_paint, ..Default::default() };
         if let Some(values) = result.get("components").and_then(Value::as_object) {
             out.values = values.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
         }
@@ -456,8 +462,8 @@ impl BrpClient {
         self.call_typed(editing::methods::PLAY_INPUT_STATE, editing::PlayInputState { id, ..Default::default() })
     }
 
-    pub fn play_start(&self) -> Result<()> {
-        self.call(editing::methods::PLAY_START, None)?;
+    pub fn play_start(&self, simulate: bool) -> Result<()> {
+        self.call(editing::methods::PLAY_START, Some(serde_json::to_value(editing::PlayStart { simulate })?))?;
         Ok(())
     }
 
@@ -470,12 +476,12 @@ impl BrpClient {
     }
 
     pub fn create_entity(&self, kind: editing::EntityKind, parent: Option<u64>) -> Result<u64> {
-        self.create_entities(kind, parent, None)?.first().copied().context("nothing was created")
+        self.create_entities(kind, parent, None, None)?.first().copied().context("nothing was created")
     }
 
     /// The new entity, then what came with it.
-    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>) -> Result<Vec<u64>> {
-        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position })?;
+    pub fn create_entities(&self, kind: editing::EntityKind, parent: Option<u64>, position: Option<[f32; 3]>, viewport: Option<[f32; 2]>) -> Result<Vec<u64>> {
+        let created: editing::EntityList = self.call_typed(editing::methods::ENTITY_CREATE, editing::CreateEntity { kind, parent, position, viewport })?;
         Ok(created.entities)
     }
 
@@ -542,6 +548,11 @@ impl BrpClient {
             "world.remove_components",
             Some(json!({ "entity": entity, "components": [component] })),
         )?;
+        Ok(())
+    }
+
+    pub fn set_gizmo_space(&self, space: oxide_protocol::GizmoSpace) -> Result<()> {
+        self.call(editing::methods::GIZMO_SET_SPACE, Some(serde_json::to_value(space)?))?;
         Ok(())
     }
 

@@ -610,7 +610,7 @@ impl ActorEditor {
         let parent = parent.unwrap_or_else(|| self.parent());
         self.call(trf("Add {kind}", &[("kind", &tr(kind.label()))]), cx, move |client| {
             // What a kind brings along (the sun of a sky) is not what was asked for.
-            Ok(Some(client.create_entities(kind, Some(parent), position)?.into_iter().take(1).collect()))
+            Ok(Some(client.create_entities(kind, Some(parent), position, None)?.into_iter().take(1).collect()))
         });
     }
 

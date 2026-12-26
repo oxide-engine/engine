@@ -31,6 +31,7 @@ actions!(
         TogglePlay,
         Stop,
         ToggleEject,
+        Simulate,
         ReleaseMouse,
         OpenPreferences,
         OpenProjectSettings,
@@ -57,6 +58,7 @@ actions!(
         ShowLandscape,
         ShowConsoleVariables,
         ShowWater,
+        ShowVertexPaint,
         ShowReferenceViewer,
         ShowLive,
         ShowFindInProject,
@@ -111,6 +113,7 @@ actions!(
         GizmoTranslate,
         GizmoRotate,
         GizmoScale,
+        GizmoSpaceToggle,
         FrameSelected,
         ToggleGameView,
         ToggleLookThrough,
@@ -224,6 +227,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("add.laser", "Add Laser", "Add", None, AddLaser),
     command!("add.laser_zone", "Add Laser Zone", "Add", None, AddLaserZone),
     command!("play.toggle", "Play / Pause", "Play", Some("alt-p"), TogglePlay),
+    command!("play.simulate", "Simulate", "Play", Some("alt-s"), Simulate),
     command!("play.stop", "Stop", "Play", Some("shift-escape"), Stop),
     command!("play.eject", "Eject / Possess", "Play", Some("f8"), ToggleEject),
     command!("play.release_mouse", "Release Mouse", "Play", Some("shift-f1"), ReleaseMouse),
@@ -237,6 +241,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("viewport.translate", "Gizmo: Move", "Viewport", Some("w"), GizmoTranslate),
     command!("viewport.rotate", "Gizmo: Rotate", "Viewport", Some("e"), GizmoRotate),
     command!("viewport.scale", "Gizmo: Scale", "Viewport", Some("r"), GizmoScale),
+    command!("viewport.gizmo_space", "Gizmo: World / Local Axes", "Viewport", Some("x"), GizmoSpaceToggle),
     command!("viewport.frame", "Frame Selected", "Viewport", Some("f"), FrameSelected),
     // As in Unreal: the scene as the game shows it, without actor icons and grid.
     command!("viewport.game_view", "Game View", "Viewport", Some("g"), ToggleGameView),
@@ -253,6 +258,7 @@ pub const COMMANDS: &[CommandDef] = &[
     command!("window.landscape", "Landscape", "Window", Some("shift-2"), ShowLandscape),
     command!("window.console_variables", "Console Variables", "Window", None, ShowConsoleVariables),
     command!("window.water", "Water", "Window", Some("shift-7"), ShowWater),
+    command!("window.vertex_paint", "Vertex Paint", "Window", Some("shift-3"), ShowVertexPaint),
     command!("window.reference_viewer", "Reference Viewer", "Window", None, ShowReferenceViewer),
     command!("window.live", "Live", "Window", Some("shift-5"), ShowLive),
     command!("window.outputs", "Outputs", "Window", Some("shift-6"), ShowOutputs),
@@ -410,12 +416,14 @@ pub fn init(cx: &mut App) {
         })
     });
     cx.on_action(move |_: &Stop, cx| session(cx).update(cx, |session, cx| session.stop(cx)));
+    cx.on_action(move |_: &Simulate, cx| session(cx).update(cx, |session, cx| session.simulate(cx)));
     cx.on_action(move |_: &ToggleEject, cx| session(cx).update(cx, |session, cx| session.toggle_eject(cx)));
     cx.on_action(move |_: &ReleaseMouse, cx| session(cx).update(cx, |session, cx| session.release_mouse(cx)));
     cx.on_action(|_: &ShowLandscape, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Landscape, cx)));
     cx.on_action(|_: &ShowConsoleVariables, cx| {
         Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::ConsoleVariables, cx))
     });
+    cx.on_action(|_: &ShowVertexPaint, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::VertexPaint, cx)));
     cx.on_action(|_: &ShowWater, cx| Workspace::global(cx).update(cx, |this, cx| this.show_panel(crate::panels::PanelKind::Water, cx)));
     cx.on_action(|_: &LaserStop, cx| laser_stop(cx));
     cx.on_action(move |_: &ToggleShow, cx| {
@@ -563,6 +571,7 @@ pub fn init(cx: &mut App) {
             _ => cx.on_action(move |_: &GizmoScale, cx| set(cx)),
         };
     }
+    cx.on_action(move |_: &GizmoSpaceToggle, cx| session(cx).update(cx, |session, cx| session.toggle_gizmo_space(cx)));
     cx.on_action(move |_: &ViewLit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Lit, cx)));
     cx.on_action(move |_: &ViewUnlit, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Unlit, cx)));
     cx.on_action(move |_: &ViewWireframe, cx| session(cx).update(cx, |session, cx| session.set_view_mode(ViewMode::Wireframe, cx)));
@@ -623,7 +632,7 @@ pub fn laser_stop(cx: &mut App) {
 /// if there is one (as in Unreal with "Add Child").
 fn register_add(kind: EntityKind, cx: &mut App) {
     let create = move |cx: &mut App| {
-        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, cx));
+        Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, None, cx));
     };
     match kind {
         EntityKind::Empty => cx.on_action(move |_: &AddEmpty, cx| create(cx)),

@@ -150,14 +150,16 @@ pub struct Settings {
     pub snap: oxide_protocol::editing::Snap,
     /// The step of each snap (move, rotate, scale), kept while it is off.
     pub snap_steps: [f32; 3],
+    /// The axes the gizmo works along: the world's or the object's.
+    pub gizmo_space: oxide_protocol::GizmoSpace,
     /// Colour and width of the selection outline in the viewport.
     pub selection_style: oxide_protocol::editing::SelectionStyle,
     /// The corner of the viewport where the statistics (Stats menu) go.
     pub stats_corner: oxide_protocol::profiler::Corner,
     /// The corner of the Unit Graph's graph; `None` under the values.
     pub stats_graph_corner: Option<oxide_protocol::profiler::Corner>,
-    /// The viewport's Show menu items turned on (`grid`, `gizmos`…), kept
-    /// across restarts like the snaps; `None`: the defaults.
+    /// The viewport's Show menu, kept across restarts like the snaps: `grid` is
+    /// on, `!grid` is off, what is not named has its default.
     pub viewport_show: Option<Vec<String>>,
 }
 
@@ -235,6 +237,7 @@ impl Default for Settings {
             scale_locked: false,
             recent_colors: Vec::new(),
             snap: oxide_protocol::editing::Snap::default(),
+            gizmo_space: oxide_protocol::GizmoSpace::World,
             snap_steps: crate::session::SnapKind::ALL.map(crate::session::SnapKind::default_step),
             selection_style: oxide_protocol::editing::SelectionStyle::default(),
             stats_corner: Default::default(),

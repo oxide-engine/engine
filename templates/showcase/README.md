@@ -44,6 +44,11 @@ renderer, the water and the weather do.
   the sky, the rain, the sounds and the ground change with the weight of the
   zone. During Play the keys 1 to 0 change the weather of the level, and
   Backspace gives it back to the Sky ([`src/weather_keys.rs`](src/weather_keys.rs)).
+- [`Content/levels/patrol.scn.ron`](Content/levels/patrol.scn.ron): a **component of the game with its own tools
+  in the editor**. Two guards go round their stops during Play. Select one while
+  you edit: a ghost stands at every stop, turned as the guard will be, and a
+  handle on each drags it over the ground (with Shift, up and down), with undo.
+  [`src/patrol.rs`](src/patrol.rs) is a commented example to copy for your own components.
 
 Open a level from the Content Browser and look at it with the viewport's
 Visualize menu (Patina Overview, Facet Clusters, Shader Complexity, …). During Play the camera

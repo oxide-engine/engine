@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod methods {
-    /// No parameters. Saves the scene and starts the simulation (Play).
+    /// Parameters: [`super::PlayStart`]. Saves the scene and starts the simulation (Play).
     pub const PLAY_START: &str = "oxide.play.start";
     /// No parameters. Stops the simulation and puts the scene back as it was at Play.
     pub const PLAY_STOP: &str = "oxide.play.stop";
@@ -73,6 +73,8 @@ pub mod methods {
     pub const COMPONENT_DEFAULTS: &str = "oxide.component.defaults";
     /// Parameters: [`super::Snap`].
     pub const GIZMO_SET_SNAP: &str = "oxide.gizmo.set_snap";
+    /// Parameters: [`crate::GizmoSpace`].
+    pub const GIZMO_SET_SPACE: &str = "oxide.gizmo.set_space";
     /// Parameters: [`super::ViewMode`].
     pub const VIEW_SET_MODE: &str = "oxide.view.set_mode";
     /// Parameters: [`super::ViewQuality`]. How the editor view is drawn.
@@ -123,6 +125,15 @@ pub struct VertexPick {
     pub position: [f32; 3],
     /// The entity the mesh belongs to: the model for a mesh of a model.
     pub entity: u64,
+}
+
+/// How Play begins.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayStart {
+    /// The level runs without a player: the view and the input stay the editor's, as in
+    /// Unreal's Simulate. Possess ([`PlayView`]) brings the player in.
+    pub simulate: bool,
 }
 
 /// Who looks and who receives the input during Play; absent fields stay as
@@ -356,6 +367,9 @@ pub struct ShowFlags {
     pub game_view: bool,
     /// A faint outline of every zone, not only of the selected ones.
     pub zones: bool,
+    /// The outline of what has a size but nothing to see: triggers, fog
+    /// volumes, reflection probes. The selected ones always show theirs.
+    pub volumes: bool,
     /// The weight of the zones painted over the ground, one colour per zone.
     pub zone_weights: bool,
     /// The outline around the selected meshes, and the highlight of the
@@ -383,6 +397,7 @@ impl Default for ShowFlags {
             audio_radii: false,
             water_cost: false,
             zones: false,
+            volumes: true,
             zone_weights: false,
             selection: SelectionStyle::default(),
         }
@@ -649,6 +664,10 @@ pub struct CreateEntity {
     /// Where, in the axes of the parent; without it, at the parent or in front of the camera.
     #[serde(default)]
     pub position: Option<[f32; 3]>,
+    /// A point of the viewport, from 0 to 1 (top left = 0, 0): the object rests on
+    /// what is seen there, or on the plane at height 0. `position` comes first.
+    #[serde(default)]
+    pub viewport: Option<[f32; 2]>,
 }
 
 /// The shapes an object can take with Change Mesh.

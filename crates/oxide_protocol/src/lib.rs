@@ -17,6 +17,7 @@ pub mod icon_colors;
 pub mod gameplay;
 pub mod live;
 pub mod outputs;
+pub mod paint;
 pub mod profiler;
 pub mod shared_image;
 pub mod splat;
@@ -156,6 +157,15 @@ pub enum GizmoMode {
     Scale,
 }
 
+/// The axes the handles of the gizmo follow. Scale is always along the object's own.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GizmoSpace {
+    #[default]
+    World,
+    Local,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Simulation {
     pub paused: bool,
@@ -241,6 +251,9 @@ pub struct EditorPoll {
     /// In Play but detached from the game camera.
     #[serde(default)]
     pub ejected: bool,
+    /// In Play without a player so far (Simulate).
+    #[serde(default)]
+    pub simulating: bool,
     /// In Play with the mouse free: input does not go to the game.
     #[serde(default)]
     pub mouse_released: bool,
@@ -276,7 +289,7 @@ pub struct EditorPoll {
     /// the editor is typing in keeps its value, as after a click outside it.
     #[serde(default)]
     pub viewport_pressed: bool,
-    /// A right click on an object since the last poll: the editor opens its menu.
+    /// A right click since the last poll: the editor opens the menu of what is there.
     #[serde(default)]
     pub context_click: Option<ContextClick>,
     /// Where the main selected entity is in the viewport (logical pixels
@@ -288,10 +301,11 @@ pub struct EditorPoll {
     pub field_edits: Vec<FieldEdit>,
 }
 
-/// A right click in the viewport on an object of the level.
+/// A right click in the viewport.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct ContextClick {
-    pub entity: u64,
+    /// The object under it, which is now selected; none on the empty sky.
+    pub entity: Option<u64>,
     /// Logical pixels from the top left of the viewport.
     pub at: [f32; 2],
 }

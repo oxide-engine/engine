@@ -33,6 +33,7 @@ pub mod flow;
 pub mod input;
 pub mod mechanisms;
 pub mod nav;
+mod mover_ghost;
 mod rail_gizmos;
 pub mod save;
 pub mod view;
@@ -49,7 +50,7 @@ pub struct OxideGameplayPlugin;
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
-        app.add_plugins(mechanisms::plugin);
+        app.add_plugins((mechanisms::plugin, mover_ghost::plugin));
     }
 }
 

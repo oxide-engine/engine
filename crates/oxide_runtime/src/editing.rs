@@ -50,7 +50,16 @@ fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     let request: CreateEntity = parse_params(params)?;
     let parent = request.parent.map(|bits| entity(bits, world)).transpose()?;
     let parent = parent.map(|parent| crate::actors::methods::parent_for(world, parent));
-    let created = create_all(world, request.kind, parent);
+    let ground = match request.viewport {
+        Some(point) if parent.is_none() && request.position.is_none() => {
+            let point = crate::instances::point_at(world, Some(Vec2::from_array(point))).map_err(internal_error)?;
+            let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate).filter(|step| *step > 0.0);
+            // On the grid along the ground; the height is that of what is there.
+            Some(snap.map_or(point, |step| ((point / step).round() * step).with_z(point.z)))
+        }
+        _ => None,
+    };
+    let created = create_all(world, request.kind, parent, ground);
     if let Some(position) = request.position
         && let Some(mut transform) = world.get_mut::<Transform>(created[0])
     {
@@ -77,13 +86,13 @@ fn place_of(world: &World, entity: Entity) -> GlobalTransform {
 
 /// [`create_all`], without what comes with the entity.
 pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Entity {
-    create_all(world, kind, parent)[0]
+    create_all(world, kind, parent, None)[0]
 }
 
 /// Creates an entity of the chosen type in front of the editor camera (or
 /// at the parent's origin). The first is the entity; after it, the ones it needs
 /// that are not its children.
-pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> Vec<Entity> {
+pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, ground: Option<Vec3>) -> Vec<Entity> {
     #[allow(unused_mut)]
     let mut with_it: Vec<Entity> = Vec::new();
     let snap = world.get_resource::<EditorState>().and_then(|state| state.snap.translate);
@@ -97,6 +106,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
         Some(step) if step > 0.0 => (world_position / step).round() * step,
         _ => world_position,
     };
+    let world_position = ground.map_or(world_position, |ground| ground + UP * rest_height(kind));
     let transform = match parent.and_then(|parent| world.get::<GlobalTransform>(parent).copied()) {
         Some(_) => Transform::default(),
         None => Transform::from_translation(world_position),
@@ -104,14 +114,14 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
 
     #[cfg(feature = "gameplay")]
     if matches!(kind, EntityKind::ThirdPersonPlayer | EntityKind::FirstPersonPlayer) {
-        match make_player(world, kind, world_position, parent) {
+        match make_player(world, kind, world_position, parent, ground) {
             Ok(made) => return made,
             Err(err) => error!("{}: {err}", kind.label()),
         }
     }
     #[cfg(feature = "gameplay")]
     if kind == EntityKind::PlayerStart {
-        return make_start(world, world_position, parent);
+        return make_start(world, world_position, parent, ground);
     }
 
     let mut entity = world.spawn((Name::new(kind.label()), transform, Visibility::default()));
@@ -328,6 +338,23 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>) -
     with_it
 }
 
+/// How high above the ground an object stands when it is put on it: a shape rests on
+/// it, a volume starts from it, and what has no size is where it is of use.
+fn rest_height(kind: EntityKind) -> f32 {
+    match kind {
+        EntityKind::Cube | EntityKind::Sphere | EntityKind::Cylinder | EntityKind::PhysicsCube | EntityKind::PhysicsSphere => 0.5,
+        EntityKind::Capsule => 0.9,
+        EntityKind::PointLight => 2.0,
+        EntityKind::SpotLight | EntityKind::DirectionalLight | EntityKind::Fixture => 3.0,
+        EntityKind::Camera | EntityKind::CameraRail | EntityKind::AudioEmitter | EntityKind::Projector | EntityKind::Laser => 1.5,
+        EntityKind::Screen => 1.5,
+        EntityKind::FogVolume => 3.0,
+        EntityKind::ReflectionProbe => 5.0,
+        EntityKind::LaserZone => 1.25,
+        _ => 0.0,
+    }
+}
+
 /// From the feet to the middle of the engine's players, where their origin is.
 #[cfg(feature = "gameplay")]
 const PLAYER_HALF_HEIGHT: f32 = 0.9;
@@ -336,7 +363,7 @@ const PLAYER_HALF_HEIGHT: f32 = 0.9;
 /// instance of the engine's actor standing where the view looks, and the camera that
 /// follows it, unless the level has one.
 #[cfg(feature = "gameplay")]
-fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Option<Entity>) -> Result<Vec<Entity>, String> {
+fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Option<Entity>, ground: Option<Vec3>) -> Result<Vec<Entity>, String> {
     use crate::actors::engine::{FIRST_PERSON_PLAYER, THIRD_PERSON_PLAYER};
     let third = kind == EntityKind::ThirdPersonPlayer;
     let actor = if third { THIRD_PERSON_PLAYER } else { FIRST_PERSON_PLAYER };
@@ -349,7 +376,7 @@ fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Opti
         }
         return Ok(vec![player]);
     }
-    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
+    let place = ground.or_else(|| crate::instances::surface_in_view(world)).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
     let player = crate::actors::instance::spawn_actor(world, actor, Transform::from_translation(place))?;
     let mut made = vec![player];
     made.extend(player_camera(world, place, third));
@@ -360,13 +387,13 @@ fn make_player(world: &mut World, kind: EntityKind, in_front: Vec3, parent: Opti
 /// seen from behind, and has the camera for it: Play works at once, and Details
 /// says which actor to use instead.
 #[cfg(feature = "gameplay")]
-fn make_start(world: &mut World, in_front: Vec3, parent: Option<Entity>) -> Vec<Entity> {
+fn make_start(world: &mut World, in_front: Vec3, parent: Option<Entity>, ground: Option<Vec3>) -> Vec<Entity> {
     use oxide_gameplay::prelude::{PlayerPawn, PlayerStart};
     let name = Name::new(EntityKind::PlayerStart.label());
     if let Some(parent) = parent {
         return vec![world.spawn((name, PlayerStart::default(), Transform::default(), Visibility::default(), ChildOf(parent))).id()];
     }
-    let place = crate::instances::surface_in_view(world).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
+    let place = ground.or_else(|| crate::instances::surface_in_view(world)).map_or(in_front, |ground| ground + UP * PLAYER_HALF_HEIGHT);
     let lonely = world.query_filtered::<(), Or<(With<PlayerPawn>, With<PlayerStart>)>>().iter(world).next().is_none();
     let actor = if lonely { crate::actors::engine::THIRD_PERSON_PLAYER.to_string() } else { String::new() };
     let start = PlayerStart { actor, ..default() };
@@ -861,7 +888,7 @@ mod tests {
         let wide = Projection::Perspective(PerspectiveProjection { fov: 1.5, ..default() });
         let plain = world.spawn((Name::new("Camera"), Camera3d::default(), wide, Transform::default())).id();
 
-        let created = create_all(world, EntityKind::ThirdPersonPlayer, None);
+        let created = create_all(world, EntityKind::ThirdPersonPlayer, None, None);
         let &[player, camera] = created.as_slice() else { panic!("a player and its camera") };
         assert!(world.get::<ThirdPersonController>(player).is_some() && world.get::<CharacterController>(player).is_some());
         assert_eq!(world.get::<RigidBody>(player), Some(&RigidBody::Kinematic));
@@ -870,9 +897,9 @@ mod tests {
         assert!(matches!(world.get::<Projection>(camera), Some(Projection::Perspective(view)) if view.fov == 1.5), "as the camera of the level");
         assert!(world.get::<Cameraman>(plain).is_none(), "the camera of the level stays as it was");
         // A second player shares the camera.
-        assert_eq!(create_all(world, EntityKind::ThirdPersonPlayer, None).len(), 1);
+        assert_eq!(create_all(world, EntityKind::ThirdPersonPlayer, None, None).len(), 1);
 
-        let created = create_all(world, EntityKind::FirstPersonPlayer, None);
+        let created = create_all(world, EntityKind::FirstPersonPlayer, None, None);
         assert!(world.get::<FirstPersonController>(created[0]).is_some());
         assert!(world.get::<FirstPersonCamera>(created[1]).is_some() && world.get::<Cameraman>(created[1]).is_none());
     }
@@ -884,17 +911,17 @@ mod tests {
         let mut app = app();
         app.register_type::<Camera3d>().register_type::<Projection>();
         let world = app.world_mut();
-        let created = create_all(world, EntityKind::PlayerStart, None);
+        let created = create_all(world, EntityKind::PlayerStart, None, None);
         let &[start, camera] = created.as_slice() else { panic!("a start and the camera of its player") };
         assert_eq!(world.get::<PlayerStart>(start).unwrap().actor, "Third Person Player");
         assert!(world.get::<Cameraman>(camera).is_some());
         // Another start is only a place, and so is the first of a level with its player.
-        let created = create_all(world, EntityKind::PlayerStart, None);
+        let created = create_all(world, EntityKind::PlayerStart, None, None);
         assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
         world.despawn(start);
         world.despawn(created[0]);
         world.spawn(PlayerPawn);
-        let created = create_all(world, EntityKind::PlayerStart, None);
+        let created = create_all(world, EntityKind::PlayerStart, None, None);
         assert_eq!((created.len(), world.get::<PlayerStart>(created[0]).unwrap().actor.as_str()), (1, ""));
     }
 

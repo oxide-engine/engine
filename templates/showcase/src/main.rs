@@ -21,6 +21,9 @@
 //!   porch and a house keep out, cobblestones where the water gathers in the
 //!   joints, and two zones, a storm and a snowfield. During Play the number
 //!   keys change the weather ([`weather_keys`]).
+//! - `Content/levels/patrol.scn.ron`: a component of the game with its own
+//!   tools in the editor. Two guards go round their stops during Play; select
+//!   one to see its ghosts and drag the stops ([`patrol`]).
 //!
 //! Open a level in the editor and look at it with the Visualize menu of the
 //! viewport (Patina Overview, Facet Clusters, …). During Play the camera
@@ -34,6 +37,7 @@ use oxide_runtime::gameplay::prelude::*;
 
 mod boat;
 mod fly_camera;
+mod patrol;
 mod weather_keys;
 
 fn main() {
@@ -41,6 +45,7 @@ fn main() {
         .add_plugins(OxidePlugins::new("{{title}}"))
         .add_plugins(fly_camera::plugin)
         .add_plugins(boat::plugin)
+        .add_plugins(patrol::plugin)
         .add_plugins(weather_keys::plugin)
         // No main menu: the game starts playing right away.
         .insert_resource(GameMode { start_in_menu: false, ..default() })

@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString};
 use oxide_protocol::editing::{ChangeMesh, ChangedMeshes, EntityKind, MeshTarget, SerializedEntities, Snap, SpawnEntities, Stats, ViewMode, ViewQuality};
 use oxide_protocol::terrain;
-use oxide_protocol::{EditorPoll, GizmoMode, PROTOCOL_VERSION, TransformData};
+use oxide_protocol::{EditorPoll, GizmoMode, GizmoSpace, PROTOCOL_VERSION, TransformData};
 use std::collections::HashMap;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -242,6 +242,8 @@ pub struct Session {
     hinted: (bool, bool, bool),
     /// In Play, detached from the game camera.
     pub ejected: bool,
+    /// Play without a player (Simulate).
+    pub simulating: bool,
     /// In Play, with the mouse released.
     pub mouse_released: bool,
     /// The camera of the level the viewport is seen through, if any.
@@ -270,6 +272,8 @@ pub struct Session {
     pub undo: UndoLog,
     pub paused: bool,
     pub gizmo_mode: GizmoMode,
+    /// The axes Move and Rotate work along.
+    pub gizmo_space: GizmoSpace,
     pub viewport: ViewportSync,
     pub scene_path: Option<PathBuf>,
     /// The configuration the running game was compiled with.
@@ -285,6 +289,9 @@ pub struct Session {
     pub selected_on_screen: Option<[f32; 2]>,
     /// A right click on an object of the viewport, which opens its menu.
     pub context_click: Option<oxide_protocol::ContextClick>,
+    /// The same menu asked for by the control API: the object, and the point as a
+    /// part of the viewport.
+    pub menu_asked: Option<(Option<u64>, [f32; 2])>,
     /// Console variables to pass to the game at every start (`--set`): those
     /// of the editor command line plus those set from the control
     /// API without saving them. So they stay after `game.restart`.
@@ -299,6 +306,8 @@ pub struct Session {
     play_revision: Option<u64>,
     last_stats: Instant,
     world_revision: Option<u64>,
+    /// Reads of the entities that failed in a row.
+    failed_reads: u32,
     poll_in_flight: bool,
     details_in_flight: bool,
     last_details: Instant,
@@ -316,6 +325,8 @@ pub enum ShowItem {
     Colliders,
     Navmesh,
     Skeletons,
+    /// The outlines of triggers, fog volumes and reflection probes.
+    Volumes,
     /// A faint outline of every zone of the level, not only of the selected ones.
     Zones,
     /// The weight of the zones painted over the ground, one colour per zone.
@@ -331,10 +342,11 @@ pub enum ShowItem {
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 12] = [
+    pub const ALL: [ShowItem; 13] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
+        Self::Volumes,
         Self::SelectionOutline,
         Self::AudioRadii,
         Self::WaterCost,
@@ -354,6 +366,7 @@ impl ShowItem {
             Self::Colliders => "colliders",
             Self::Navmesh => "navmesh",
             Self::Skeletons => "skeletons",
+            Self::Volumes => "volumes",
             Self::Zones => "zones",
             Self::ZoneWeights => "zone_weights",
             Self::GameView => "game_view",
@@ -363,23 +376,28 @@ impl ShowItem {
         }
     }
 
-    pub fn from_key(key: &str) -> Option<ShowItem> {
-        Self::ALL.into_iter().find(|item| item.key() == key)
-    }
-
     /// Kept in the editor settings across restarts, as Unreal keeps its show
     /// flags. Game View (G) is a moment's look at the game, so it starts off.
     fn remembered(self) -> bool {
         self != Self::GameView
     }
 
-    /// What the Show menu had on when the editor was last closed, or the
-    /// defaults.
+    fn on_by_default(self) -> bool {
+        matches!(self, Self::Grid | Self::Gizmos | Self::Icons | Self::Volumes | Self::SelectionOutline)
+    }
+
+    /// The Show menu for the settings: `grid` is on, `!grid` is off.
+    fn saved(shown: &[ShowItem]) -> Vec<String> {
+        let state = |item: ShowItem| if shown.contains(&item) { item.key().to_owned() } else { format!("!{}", item.key()) };
+        Self::ALL.into_iter().filter(|item| item.remembered()).map(state).collect()
+    }
+
+    /// What the Show menu had on when the editor was last closed. What the
+    /// settings do not name (an entry that did not exist yet) has its default.
     fn restored(saved: Option<&[String]>) -> Vec<ShowItem> {
-        match saved {
-            Some(keys) => keys.iter().filter_map(|key| Self::from_key(key)).filter(|item| item.remembered()).collect(),
-            None => vec![Self::Grid, Self::Gizmos, Self::Icons, Self::SelectionOutline],
-        }
+        let named = |key: &str| saved.is_some_and(|keys| keys.iter().any(|saved| saved == key));
+        let on = |item: &ShowItem| named(item.key()) || (item.on_by_default() && !named(&format!("!{}", item.key())));
+        Self::ALL.into_iter().filter(|item| item.remembered() && on(item)).collect()
     }
 
     pub fn label(self) -> &'static str {
@@ -390,6 +408,7 @@ impl ShowItem {
             Self::Colliders => "Colliders",
             Self::Navmesh => "Navmesh",
             Self::Skeletons => "Skeletons",
+            Self::Volumes => "Volumes",
             Self::Zones => "Zones",
             Self::ZoneWeights => "Zone Weights",
             Self::GameView => "Game View",
@@ -411,6 +430,7 @@ impl ShowItem {
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
+            Self::Volumes => "The outlines of what has a size but nothing to see: triggers, fog volumes, reflection probes",
             Self::Zones => "A faint outline of every zone of the level, not only of the selected ones",
             Self::ZoneWeights => "The weight of the zones painted over the ground, one colour per zone",
             Self::GameView => "The scene as the game shows it: no icons, grid, outline or radii",
@@ -429,6 +449,7 @@ impl ShowItem {
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
+            Self::Volumes => "show-volumes",
             Self::Zones => "zone-sphere",
             Self::ZoneWeights => "zone-region",
             Self::GameView => "game-view",
@@ -439,6 +460,9 @@ impl ShowItem {
 struct GlobalSession(Entity<Session>);
 
 impl Global for GlobalSession {}
+
+/// Reads of the entities that may fail in a row before the log says it.
+const QUIET_READS: u32 = 4;
 
 const TICK: Duration = Duration::from_millis(100);
 const DETAILS_REFRESH: Duration = Duration::from_millis(400);
@@ -499,6 +523,7 @@ impl Session {
                 launched_show: None,
                 hinted: Default::default(),
                 ejected: false,
+                simulating: false,
                 mouse_released: false,
                 look_through: None,
                 snap: crate::settings::Settings::global(cx).snap,
@@ -516,6 +541,7 @@ impl Session {
                 undo: UndoLog::default(),
                 paused: true,
                 gizmo_mode: GizmoMode::Translate,
+                gizmo_space: crate::settings::Settings::global(cx).gizmo_space,
                 viewport: ViewportSync::new(),
                 build_config: None,
                 build_tracy: false,
@@ -523,12 +549,14 @@ impl Session {
                 show: ShowItem::restored(crate::settings::Settings::global(cx).viewport_show.as_deref()),
                 selected_on_screen: None,
                 context_click: None,
+                menu_asked: None,
                 scene_path: None,
                 saved_changes: 0,
                 runtime_selection_revision: 0,
                 play_revision: None,
                 last_stats: Instant::now(),
                 world_revision: None,
+                failed_reads: 0,
                 poll_in_flight: false,
                 details_in_flight: false,
                 last_details: Instant::now(),
@@ -645,6 +673,7 @@ impl Session {
         self.details = None;
         self.playing = false;
         self.ejected = false;
+        self.simulating = false;
         self.mouse_released = false;
         self.hinted = Default::default();
         self.paused = true;
@@ -813,6 +842,7 @@ impl Session {
                 this.send_view_quality(cx);
                 this.snap_resent = None;
                 this.send_snap(cx);
+                this.send_gizmo_space(cx);
                 this.state = GameState::Connected;
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // The editor's flags travel together; the others start off.
@@ -1036,6 +1066,7 @@ impl Session {
             || self.paused != poll.paused
             || self.playing != poll.playing
             || self.ejected != poll.ejected
+            || self.simulating != poll.simulating
             || self.mouse_released != poll.mouse_released
             || self.view_mode != poll.view_mode
         {
@@ -1043,6 +1074,7 @@ impl Session {
             self.paused = poll.paused;
             self.playing = poll.playing;
             self.ejected = poll.ejected;
+            self.simulating = poll.simulating;
             self.mouse_released = poll.mouse_released;
             self.play_hint(cx);
             self.view_mode = poll.view_mode;
@@ -1070,7 +1102,17 @@ impl Session {
                 if this.generation != generation {
                     return;
                 }
-                // The first read, successful or not, ends the loading.
+                // A game that has just loaded a level may be busy for seconds: the next
+                // poll asks again, and only a game that keeps not answering is said.
+                if result.is_ok() {
+                    this.failed_reads = 0;
+                } else {
+                    this.failed_reads += 1;
+                    this.world_revision = None;
+                    if this.failed_reads < QUIET_READS {
+                        return;
+                    }
+                }
                 if this.loading == Loading::Scene {
                     this.loading = Loading::Done;
                     cx.notify();
@@ -1652,17 +1694,27 @@ impl Session {
     // ---- Play-In-Editor ---------------------------------------------------
 
     pub fn play(&mut self, cx: &mut Context<Self>) {
+        self.play_with(false, cx);
+    }
+
+    /// Runs the level without a player, seen from the editor's camera.
+    pub fn simulate(&mut self, cx: &mut Context<Self>) {
+        self.play_with(true, cx);
+    }
+
+    fn play_with(&mut self, simulate: bool, cx: &mut Context<Self>) {
         if self.playing {
             return;
         }
         // If the level closes while playing, it returns as it is now.
-        self.copy_scene(cx, |this, _, cx| this.start_play(cx));
+        self.copy_scene(cx, move |this, _, cx| this.start_play(simulate, cx));
     }
 
-    fn start_play(&mut self, cx: &mut Context<Self>) {
-        self.run_brp("Play", cx, |client| client.play_start(), |this, (), cx| {
+    fn start_play(&mut self, simulate: bool, cx: &mut Context<Self>) {
+        self.run_brp("Play", cx, move |client| client.play_start(simulate), move |this, (), cx| {
             this.level_parked();
             this.playing = true;
+            (this.ejected, this.simulating) = (simulate, simulate);
             this.paused = false;
             if std::mem::take(&mut this.show_pending) {
                 this.send_show_mode(true, cx);
@@ -1734,6 +1786,7 @@ impl Session {
         };
         let text = match now {
             (false, ..) => String::new(),
+            (_, true, _) if self.simulating => trf("Simulating without a player  |  {key} to play", &[("key", &key("play.eject"))]),
             (_, true, _) => trf("Free camera  |  {key} to return to the player", &[("key", &key("play.eject"))]),
             (_, _, true) => tr("Mouse released  |  click to play").to_string(),
             _ => trf("{mouse} to free the mouse  |  {eject} for a free camera", &[("mouse", &key("play.release_mouse")), ("eject", &key("play.eject"))]),
@@ -1756,13 +1809,14 @@ impl Session {
 
     // ---- Entities -----------------------------------------------------------
 
-    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, cx: &mut Context<Self>) {
+    /// `viewport`: the point of the viewport (0 to 1) where it goes, or in front of the camera.
+    pub fn create_entity(&mut self, kind: EntityKind, parent: Option<u64>, viewport: Option<[f32; 2]>, cx: &mut Context<Self>) {
         let label = trf("Add {kind}", &[("kind", &tr(kind.label()))]);
         self.run_brp(
             "Add",
             cx,
             move |client| {
-                let created = client.create_entities(kind, parent, None)?;
+                let created = client.create_entities(kind, parent, None, viewport)?;
                 let group = client.serialize_entities(&created)?;
                 Ok((created, group))
             },
@@ -2034,6 +2088,24 @@ impl Session {
         cx.notify();
     }
 
+    /// Along the axes of the world, or of the object: kept across restarts.
+    pub fn set_gizmo_space(&mut self, space: GizmoSpace, cx: &mut Context<Self>) {
+        self.gizmo_space = space;
+        crate::settings::update(cx, |settings| settings.gizmo_space = space);
+        self.send_gizmo_space(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_gizmo_space(&mut self, cx: &mut Context<Self>) {
+        let other = if self.gizmo_space == GizmoSpace::World { GizmoSpace::Local } else { GizmoSpace::World };
+        self.set_gizmo_space(other, cx);
+    }
+
+    fn send_gizmo_space(&mut self, cx: &mut Context<Self>) {
+        let space = self.gizmo_space;
+        self.run_brp("Gizmo", cx, move |client| client.set_gizmo_space(space), |_, _, _| {});
+    }
+
     /// The step of a snap: the one in use, or the one it had before it was turned off.
     pub fn snap_step(&self, kind: SnapKind) -> f32 {
         kind.get(&self.snap).unwrap_or(self.snap_steps[kind as usize])
@@ -2119,7 +2191,7 @@ impl Session {
             self.show.push(item);
         }
         if item.remembered() {
-            let keys: Vec<String> = self.show.iter().filter(|shown| shown.remembered()).map(|shown| shown.key().to_string()).collect();
+            let keys = ShowItem::saved(&self.show);
             crate::settings::update(cx, |settings| settings.viewport_show = Some(keys));
         }
         self.send_show(item, cx);
@@ -2144,6 +2216,7 @@ impl Session {
             skeletons: self.shows(ShowItem::Skeletons),
             icons: self.shows(ShowItem::Icons),
             game_view: self.shows(ShowItem::GameView),
+            volumes: self.shows(ShowItem::Volumes),
             zones: self.shows(ShowItem::Zones),
             zone_weights: self.shows(ShowItem::ZoneWeights),
             outline: self.shows(ShowItem::SelectionOutline),
@@ -2303,6 +2376,23 @@ impl Session {
             before: edit.before,
             after: edit.after,
         }));
+    }
+
+    /// Changes the game made together enter the history as one step.
+    pub fn record_component_edits(&mut self, mut edits: Vec<oxide_protocol::ComponentEdit>, cx: &mut Context<Self>) {
+        match edits.len() {
+            0 => return,
+            1 => edits.drain(..).for_each(|edit| self.record_component_edit(edit)),
+            _ => {
+                let label = edits[0].label.clone();
+                let write = |edit: oxide_protocol::ComponentEdit| {
+                    Command::Write(Edit { label: edit.label, entity: edit.entity, component: edit.component, path: String::new(), before: edit.before, after: edit.after })
+                };
+                self.undo.record(Command::Batch { label, commands: edits.into_iter().map(write).collect() });
+            }
+        }
+        self.refresh_details(cx);
+        cx.notify();
     }
 
     /// A terrain change already made by the game enters the history.
@@ -2646,17 +2736,20 @@ mod show_tests {
     use super::ShowItem;
 
     #[test]
-    fn every_show_item_comes_back_from_its_key() {
+    fn every_show_item_has_its_own_key() {
         for item in ShowItem::ALL {
-            assert_eq!(ShowItem::from_key(item.key()), Some(item));
+            assert_eq!(ShowItem::ALL.into_iter().filter(|other| other.key() == item.key()).count(), 1, "{}", item.key());
         }
     }
 
     #[test]
     fn the_show_menu_comes_back_as_it_was_left() {
         assert!(ShowItem::restored(None).contains(&ShowItem::Grid));
-        let saved = vec!["gizmos".to_string(), "game_view".to_string(), "gone".to_string()];
-        assert_eq!(ShowItem::restored(Some(&saved)), vec![ShowItem::Gizmos]);
-        assert!(ShowItem::restored(Some(&[])).is_empty());
+        let left = vec![ShowItem::Gizmos, ShowItem::Navmesh, ShowItem::GameView];
+        let saved = ShowItem::saved(&left);
+        assert_eq!(ShowItem::restored(Some(&saved)), vec![ShowItem::Gizmos, ShowItem::Navmesh]);
+        // An entry the settings do not know yet, and one that is gone.
+        let older: Vec<String> = saved.into_iter().filter(|key| key != "!volumes").chain(["gone".to_owned()]).collect();
+        assert_eq!(ShowItem::restored(Some(&older)), vec![ShowItem::Gizmos, ShowItem::Volumes, ShowItem::Navmesh]);
     }
 }

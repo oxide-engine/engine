@@ -69,7 +69,7 @@ fn oxmat_facet_mine(vis: u64) -> bool {
 /// (page `page`) of `instance`, which the wind has already moved to `world`.
 /// Same computation in the raster and in the material pass: the vertices
 /// match. Without WPO in the graph it is zero (and the compiler removes it).
-fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local: vec3<f32>, world: vec3<f32>, time: f32) -> vec3<f32> {
+fn oxmat_facet_offset(item: u32, instance: Instance, page: u32, c: u32, corner: u32, local: vec3<f32>, world: vec3<f32>, time: f32) -> vec3<f32> {
     if !OXMAT_FACET_WPO {
         return vec3(0.0);
     }
@@ -80,8 +80,8 @@ fn oxmat_facet_offset(instance: Instance, page: u32, c: u32, corner: u32, local:
     let tangent = normalize(cross(side, n));
     let uv = decode_uv(page, c, corner);
     var color = vec4(1.0);
-    if pages[c + 23u] != 0u {
-        color = decode_color(page, c, corner);
+    if has_vertex_colors(item, c) {
+        color = vertex_color(item, page, c, corner);
     }
     let clip = view.clip_from_world * vec4(world, 1.0);
     var o: OxIn;
@@ -123,9 +123,9 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     let w0 = place(instance, l0, wind_phase());
     let w1 = place(instance, l1, wind_phase());
     let w2 = place(instance, l2, wind_phase());
-    let p0 = w0 + oxmat_facet_offset(instance, page, c, tri.x, l0, w0, time);
-    let p1 = w1 + oxmat_facet_offset(instance, page, c, tri.y, l1, w1, time);
-    let p2 = w2 + oxmat_facet_offset(instance, page, c, tri.z, l2, w2, time);
+    let p0 = w0 + oxmat_facet_offset(item.x, instance, page, c, tri.x, l0, w0, time);
+    let p1 = w1 + oxmat_facet_offset(item.x, instance, page, c, tri.y, l1, w1, time);
+    let p2 = w2 + oxmat_facet_offset(item.x, instance, page, c, tri.z, l2, w2, time);
 
     let size = view.viewport.zw;
     let ndc = vec2(position.x / size.x * 2.0 - 1.0, 1.0 - position.y / size.y * 2.0);
@@ -162,9 +162,9 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
         }
     }
     var color = vec4(1.0);
-    if pages[c + 23u] != 0u {
-        color = decode_color(page, c, tri.x) * b.x + decode_color(page, c, tri.y) * b.y
-            + decode_color(page, c, tri.z) * b.z;
+    if has_vertex_colors(item.x, c) {
+        color = vertex_color(item.x, page, c, tri.x) * b.x + vertex_color(item.x, page, c, tri.y) * b.y
+            + vertex_color(item.x, page, c, tri.z) * b.z;
     }
 
     let clip = view.clip_from_world * vec4(world, 1.0);
@@ -231,15 +231,15 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
             let pw0 = place_with(instance, l0, wind_prev_phase(), wind_prev_state());
             let pw1 = place_with(instance, l1, wind_prev_phase(), wind_prev_state());
             let pw2 = place_with(instance, l2, wind_prev_phase(), wind_prev_state());
-            let pp0 = pw0 + oxmat_facet_offset(instance, page, c, tri.x, l0, pw0, prev_time);
-            let pp1 = pw1 + oxmat_facet_offset(instance, page, c, tri.y, l1, pw1, prev_time);
-            let pp2 = pw2 + oxmat_facet_offset(instance, page, c, tri.z, l2, pw2, prev_time);
+            let pp0 = pw0 + oxmat_facet_offset(item.x, instance, page, c, tri.x, l0, pw0, prev_time);
+            let pp1 = pw1 + oxmat_facet_offset(item.x, instance, page, c, tri.y, l1, pw1, prev_time);
+            let pp2 = pw2 + oxmat_facet_offset(item.x, instance, page, c, tri.z, l2, pw2, prev_time);
             let prev_world = pp0 * b.x + pp1 * b.y + pp2 * b.z;
             previous = previous_clip_from_local[0] * vec4(prev_world, 1.0);
         } else {
-            let po0 = oxmat_facet_offset(instance, page, c, tri.x, l0, w0, prev_time);
-            let po1 = oxmat_facet_offset(instance, page, c, tri.y, l1, w1, prev_time);
-            let po2 = oxmat_facet_offset(instance, page, c, tri.z, l2, w2, prev_time);
+            let po0 = oxmat_facet_offset(item.x, instance, page, c, tri.x, l0, w0, prev_time);
+            let po1 = oxmat_facet_offset(item.x, instance, page, c, tri.y, l1, w1, prev_time);
+            let po2 = oxmat_facet_offset(item.x, instance, page, c, tri.z, l2, w2, prev_time);
             let prev_local_off = (instance.local_from_world * vec4(po0 * b.x + po1 * b.y + po2 * b.z, 0.0)).xyz;
             previous = previous_clip(item.x, instance, local + prev_local_off);
         }
@@ -282,7 +282,7 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     let local = decode_position(page, c, corner, meshes[instance.mesh].grid);
     let time = wind_time();
     let bent = place(instance, local, wind_phase());
-    let world = bent + oxmat_facet_offset(instance, page, c, corner, local, bent, time);
+    let world = bent + oxmat_facet_offset(item.x, instance, page, c, corner, local, bent, time);
     out.position = view.clip_from_world * vec4(world, 1.0);
     out.packed_ids = (index << 7u) | triangle;
     out.instance = item.x;
@@ -290,7 +290,7 @@ fn graph_raster_vertex(@builtin(instance_index) instance_index: u32, @builtin(ve
     out.local = local;
     out.normal = (instance.world_from_local * vec4(decode_normal(page, c, corner), 0.0)).xyz;
     out.uv = decode_uv(page, c, corner);
-    out.color = decode_color(page, c, corner);
+    out.color = vertex_color(item.x, page, c, corner);
     out.fade = distance_fade(instance);
     return out;
 }

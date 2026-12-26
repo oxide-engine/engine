@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>vertex-paint</title>
+  <path d="M12 52 L30 12 M12 52 H52" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="30" cy="11" r="7" fill="#ffffff"/>
+  <circle cx="11" cy="53" r="7" fill="#ffffff"/>
+  <circle cx="53" cy="53" r="7" fill="#ffffff"/>
+  <path d="M42 27 L56 13 C59 12 61 14 60 17 L47 32 Z M31 36 C32 31 36 29 40 30 L44 34 C44 41 38 44 28 43 C31 41 30 39 31 36 Z" fill="#ffffff"/>
+</svg>

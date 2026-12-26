@@ -17,7 +17,7 @@ use bevy::window::PrimaryWindow;
 use oxide_axes::{UP, ground, over_ground};
 use oxide_protocol::terrain::{FoliageType, TerrainEdit, Tool, ToolBrush};
 use oxide_remote::EditorOnly;
-use oxide_remote::editor::{EDITOR_RENDER_LAYER, EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
+use oxide_remote::editor::{BrushInUse, EDITOR_RENDER_LAYER, EditorCamera, EditorInput, EditorState, EditorGizmos, SurfaceRaycasts};
 
 /// How far the cursor reaches.
 const REACH: f32 = 20_000.0;
@@ -36,6 +36,8 @@ pub struct TerrainTool {
     /// The brush values are being adjusted: the preview goes to the centre
     /// of the viewport when the cursor is outside.
     pub preview_at_center: bool,
+    /// There was a brush in the last frame.
+    chosen: bool,
     active: Option<Active>,
 }
 
@@ -264,9 +266,12 @@ fn paint(
     window: Query<&Window, With<PrimaryWindow>>,
 ) {
     let working = tool.brush.is_some() && !editor.playing && !editor.viewing_game() && !scene.is_empty();
-    if editor.brush_active != working {
-        editor.brush_active = working;
+    let chosen = tool.brush.is_some();
+    if !BrushInUse::hold(&mut editor, "terrain", chosen, chosen && !tool.chosen, working) {
+        tool.brush = None;
     }
+    tool.chosen = tool.brush.is_some();
+    let working = working && tool.chosen;
     let keys = &input.keys;
     if working {
         shortcuts(&mut tool, keys);
@@ -377,7 +382,7 @@ fn preview(
     let shown = tool
         .brush
         .as_ref()
-        .filter(|_| editor.brush_active && !input.buttons.pressed(MouseButton::Right))
+        .filter(|_| editor.brush.is_active() && !input.buttons.pressed(MouseButton::Right))
         .and_then(|brush| Some((brush, under_point(&terrains, &scene, &camera, &window, tool.preview_at_center)?)))
         .and_then(|(brush, (entity, asset, point))| Some((brush, terrains.get(&asset)?, scene.get(entity).ok()?.2, point)));
     let Some((brush, state, at, point)) = shown else {

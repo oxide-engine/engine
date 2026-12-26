@@ -211,10 +211,22 @@ pub struct GameFlowSystems;
 #[derive(Resource, Default)]
 struct PausedByFlow(bool);
 
-/// The match began before the level was there: the player is made when its
-/// [`PlayerStart`] arrives.
-#[derive(Resource, Default)]
-struct PlayerDue(bool);
+/// The match has no player yet.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Debug)]
+enum PlayerDue {
+    #[default]
+    No,
+    /// It began before the level was there: the player is made when its
+    /// [`PlayerStart`] arrives.
+    WithTheLevel,
+    /// It began with Simulate: the player comes when the user possesses it.
+    WhenPossessed,
+}
+
+/// The editor runs the level without a player.
+fn simulating(editor: &Option<Res<EditorState>>) -> bool {
+    editor.as_ref().is_some_and(|editor| editor.playing && editor.simulating)
+}
 
 pub(crate) fn plugin(app: &mut App) {
     if !app.is_plugin_added::<bevy::state::app::StatesPlugin>() {
@@ -261,7 +273,7 @@ fn follow_play(
     }
     // The time stands still in the editor: leaving the pause must not start it.
     paused.0 = false;
-    due.0 = false;
+    *due = PlayerDue::No;
     *matches = MatchState { match_index: matches.match_index, ..default() };
     next.set(GameState::MainMenu);
 }
@@ -293,7 +305,7 @@ fn handle_flow(
     (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
     mut pawn_transforms: Pawns,
-    mut due: ResMut<PlayerDue>,
+    (mut due, editor): (ResMut<PlayerDue>, Option<Res<EditorState>>),
 ) {
     // The state "after" this frame's commands, for commands in a row.
     let mut current = *state.get();
@@ -305,8 +317,12 @@ fn handle_flow(
                 }
                 let index = matches.match_index + 1;
                 *matches = MatchState { match_index: index, lives_left: mode.lives, ..default() };
-                place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawn_transforms);
-                due.0 = starts.is_empty() && spawner.is_none();
+                *due = if simulating(&editor) {
+                    PlayerDue::WhenPossessed
+                } else {
+                    place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawn_transforms);
+                    if starts.is_empty() && spawner.is_none() { PlayerDue::WithTheLevel } else { PlayerDue::No }
+                };
                 current = GameState::Playing;
                 next.set(current);
                 info!("flow: match {index} ({})", mode.name);
@@ -454,19 +470,28 @@ fn respawn_player(
     place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawns);
 }
 
-/// The player of a level that arrived after the beginning of the match. Only the one
-/// that an actor makes: one that is in the level is already where it was put.
+/// The player that was not made at the beginning of the match: the user possesses it
+/// after Simulate, or the level arrived later. In the second case only the one that an
+/// actor makes: one that is in the level is already where it was put.
 fn make_late_player(
     mut commands: Commands,
     mut due: ResMut<PlayerDue>,
-    actors: Option<Res<PlayerActorSpawner>>,
+    editor: Option<Res<EditorState>>,
+    (spawner, actors): (Option<Res<PlayerSpawner>>, Option<Res<PlayerActorSpawner>>),
     starts: Query<(&PlayerStart, &GlobalTransform)>,
     mut pawns: Pawns,
 ) {
-    if !due.0 || starts.is_empty() {
+    if *due == PlayerDue::WhenPossessed {
+        if !simulating(&editor) {
+            *due = PlayerDue::No;
+            place_player(&mut commands, spawner.as_deref(), actors.as_deref(), &starts, &mut pawns);
+        }
         return;
     }
-    due.0 = false;
+    if *due == PlayerDue::No || starts.is_empty() {
+        return;
+    }
+    *due = PlayerDue::No;
     let by_actor = starts.iter().min_by_key(|(start, _)| start.order).is_some_and(|(start, _)| !start.actor.is_empty());
     if by_actor && !pawns.iter_mut().any(|(_, scoped)| scoped) {
         place_player(&mut commands, None, actors.as_deref(), &starts, &mut pawns);
@@ -562,6 +587,31 @@ mod tests {
             assert!(app.world().resource::<Time<Virtual>>().is_paused());
             app.world_mut().resource_mut::<Time<Virtual>>().unpause();
         }
+    }
+
+    #[test]
+    fn simulate_has_no_player_until_the_user_possesses_it() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(GameMode { start_in_menu: false, ..default() })
+            .insert_resource(EditorState::default())
+            .insert_resource(spawner())
+            .add_plugins(plugin);
+        let at = Transform::from_xyz(1.0, 0.0, 2.0);
+        app.world_mut().spawn((PlayerStart { actor: "hero".into(), ..default() }, at, GlobalTransform::from(at)));
+        app.update();
+        let mut editor = app.world_mut().resource_mut::<EditorState>();
+        (editor.playing, editor.ejected, editor.simulating) = (true, true, true);
+        for _ in 0..4 {
+            app.update();
+        }
+        assert_eq!((state(&app), made(&mut app).len()), (GameState::Playing, 0), "the level runs by itself");
+        let mut editor = app.world_mut().resource_mut::<EditorState>();
+        (editor.ejected, editor.simulating) = (false, false);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(made(&mut app), vec![at.translation], "once");
     }
 
     #[test]

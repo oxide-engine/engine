@@ -217,6 +217,7 @@ fn leave_after_stop(mut state: ResMut<EditorState>, mut camera: Query<(&mut Tran
         return;
     }
     state.ejected = false;
+    state.simulating = false;
     state.mouse_released = false;
     if let Some(before) = state.camera_before_eject.take()
         && let Ok((mut transform, mut camera)) = camera.single_mut()
@@ -282,6 +283,8 @@ pub(super) fn set(
             state.ejected = true;
             state.mouse_released = false;
         }
+        // The player comes now, and its camera with it.
+        Some(false) if std::mem::take(&mut state.simulating) => state.ejected = false,
         // Without a game camera there is nowhere to go back to: it stays detached.
         Some(false) if state.ejected => state.ejected = game.is_none(),
         _ => {}

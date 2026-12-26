@@ -84,6 +84,9 @@ pub mod light_shadows;
 mod environment_pace;
 #[cfg(feature = "bevy")]
 pub mod weather;
+/// Vertex colours painted on one object of a level.
+#[cfg(feature = "bevy")]
+pub mod vertex_paint;
 /// The weather for the shaders, shared by its passes and the material graph.
 #[path = "weather/shader.rs"]
 pub mod weather_shader;

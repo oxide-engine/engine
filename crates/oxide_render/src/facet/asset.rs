@@ -171,6 +171,14 @@ impl AssetLoader for FacetLoader {
 #[derive(Resource, Default, Clone, Debug)]
 pub struct FacetSources(pub HashSet<String>);
 
+impl FacetAsset {
+    /// The vertices and the triangles of a mesh at full detail. It reads all its pages:
+    /// from the disk, those that stream.
+    pub fn leaves(&self, mesh: u32) -> std::io::Result<super::core::leaves::Leaves> {
+        super::core::leaves::read(&self.meshes[mesh as usize], |page| self.page_words(mesh, page))
+    }
+}
+
 impl FacetSources {
     /// True when `mesh` is a glTF primitive that [`replace_gltf_meshes`] is about to
     /// swap for a [`FacetMesh3d`] (or fallback mesh under `--facet-fallback`).
@@ -211,6 +219,11 @@ pub(crate) struct PendingReplacements {
     assets: HashMap<String, Handle<FacetAsset>>,
     waiting: Vec<(Entity, Handle<FacetAsset>, String, AssetId<Mesh>)>,
 }
+
+/// On a glTF primitive with a Facet version that stays a [`Mesh3d`]: its material is one
+/// that Facet does not draw, or the file could not be read.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct StaysMesh;
 
 /// Whether a primitive with a graph material can enter Facet.
 enum GraphCheck {
@@ -296,6 +309,7 @@ pub(crate) fn replace_gltf_meshes(
                     }
                     GraphCheck::Regular => {
                         info!("Facet: {label} has a graph material that Facet cannot draw (translucent): it stays a regular mesh");
+                        commands.entity(entity).try_insert(StaysMesh);
                         continue;
                     }
                 }
@@ -328,6 +342,7 @@ pub(crate) fn replace_gltf_meshes(
             }
             None if asset_server.load_state(&handle).is_failed() => {
                 warn!("Facet: loading failed, keeping the regular mesh");
+                commands.entity(entity).try_insert(StaysMesh);
             }
             None => still_waiting.push((entity, handle, label, original)),
         }
