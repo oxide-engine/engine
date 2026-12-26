@@ -1379,7 +1379,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),

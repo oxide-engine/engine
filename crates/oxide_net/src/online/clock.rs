@@ -42,13 +42,15 @@ pub struct NetClock {
     /// Where the server is as far as we know (what arrives now left it then), in steps.
     arrival: f64,
     synced: bool,
+    /// Reports in a row that found the clock farther off than [`LEAP`].
+    far_off: u32,
     /// A leap of the clock: predictions made before it are worth nothing.
     pub leaps: u32,
 }
 
 impl Default for NetClock {
     fn default() -> Self {
-        Self { shown: 0.0, heard: 0, margin: 0.0, jitter: 0.0, arrival: 0.0, synced: false, leaps: 0 }
+        Self { shown: 0.0, heard: 0, margin: 0.0, jitter: 0.0, arrival: 0.0, synced: false, far_off: 0, leaps: 0 }
     }
 }
 
@@ -61,6 +63,12 @@ impl NetClock {
     /// Another server, another time.
     pub(crate) fn start_over(&mut self) {
         *self = Self { leaps: self.leaps.wrapping_add(1), ..default() };
+    }
+
+    /// The leaps, as they are written in what a client sends: the server can tell the steps
+    /// before one from those after it, which may have lower numbers.
+    pub fn leap(&self) -> u8 {
+        self.leaps as u8
     }
 
     /// How far behind the server's news things are drawn, in steps.
@@ -79,6 +87,8 @@ pub struct Beat {
     pub step: u32,
     /// The newest input of this client, in steps after `step`.
     pub margin: Option<i16>,
+    /// Since which leap of the client's clock ([`NetClock::leap`]) that input is.
+    pub leap: Option<u8>,
 }
 
 /// The systems of the clock.
@@ -110,12 +120,16 @@ fn send(step: Res<Step>, mut tick: ResMut<ServerTick>, peers: Query<(Entity, &Pe
     }
     for (entity, peer) in &peers {
         let margin = peer.newest_input.map(|newest| (newest.wrapping_sub(step.0) as i32).clamp(-999, 999) as i16);
-        beats.write(ToClients { targets: SendTargets::Single(ClientId::Client(entity)), message: Beat { step: step.0, margin } });
+        beats.write(ToClients { targets: SendTargets::Single(ClientId::Client(entity)), message: Beat { step: step.0, margin, leap: peer.leap } });
     }
 }
 
 /// More than this from where it should be, and the clock leaps instead of running (steps).
 const LEAP: f32 = 16.0;
+
+/// After so many reports in a row that say so (a quarter of a second): the network held its
+/// breath is not a reason to leap there, and back.
+const SURE: u32 = 8;
 
 fn listen(
     mut beats: MessageReader<Beat>,
@@ -165,13 +179,17 @@ fn listen(
             let part = clock.jitter;
             clock.jitter = part + (error.abs() as f32 - part) * 0.05;
             clock.arrival += error * 0.05;
-            if let Some(margin) = beat.margin {
+            // What was sent before the last leap says nothing of where the clock is now: to
+            // believe it is to leap again, and again.
+            if let Some(margin) = beat.margin.filter(|_| beat.leap == Some(clock.leap())) {
                 clock.margin += (margin as f32 - clock.margin) * 0.2;
-                let off = clock.wanted_margin() - clock.margin;
-                if off.abs() > LEAP && session.state == SessionState::Playing {
+                let off = clock.wanted_margin() - margin as f32;
+                clock.far_off = if off.abs() > LEAP { clock.far_off + 1 } else { 0 };
+                if clock.far_off >= SURE && session.state == SessionState::Playing {
                     step.0 = step.0.wrapping_add_signed(off.round() as i32);
-                    clock.margin += off.round();
+                    clock.margin = clock.wanted_margin();
                     clock.leaps = clock.leaps.wrapping_add(1);
+                    clock.far_off = 0;
                 }
             }
         }

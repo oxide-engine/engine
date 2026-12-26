@@ -48,7 +48,7 @@ pub use labels::{Label, ViewportLabels};
 pub use volumes::{Volume, VolumeShape, VolumeSystems, Volumes};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
-pub(crate) use tool_input::ToolInput;
+pub(crate) use tool_input::{ToolInput, plugin as tool_input_plugin};
 pub use picking::{MeshUnderCursor, Picker, SurfaceRaycasts};
 pub use vertex_snap::{VertexSource, VertexSources};
 

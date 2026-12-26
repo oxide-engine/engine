@@ -48,6 +48,7 @@ OxideEngine pairs a Bevy runtime with an editor laid out like Unreal Engine: doc
 | **Patina** | Dynamic global illumination, with a path for GPUs without ray tracing | [docs/patina.md](docs/patina.md) |
 | **Rendering** | Post-processing, sky and time of day, fog, decals, probes, GPU particles, Gaussian splatting | [docs/rendering.md](docs/rendering.md), [docs/vfx.md](docs/vfx.md), [docs/splatting.md](docs/splatting.md) |
 | **Material graph** | Node-based materials, reusable functions and instances, compiled to WESL and hot reloaded | [docs/material-graph.md](docs/material-graph.md) |
+| **Multiplayer** | A player hosts, or a dedicated server for Windows and Linux; prediction, saved worlds, Play with several players in the editor | [docs/multiplayer.md](docs/multiplayer.md) |
 | **Tarsia** | A gameplay language (`.ox`) with its own compiler and VM, next to plain Rust | [docs/tarsia.md](docs/tarsia.md) |
 | **Gameplay** | Remappable input actions, game states, physics and character controller, animation with state machines and IK, game UI, audio | [docs/gameplay-framework.md](docs/gameplay-framework.md), [docs/physics.md](docs/physics.md), [docs/animation.md](docs/animation.md), [docs/ui.md](docs/ui.md), [docs/audio.md](docs/audio.md) |
 | **Terrain** | Terrain and foliage | [docs/terrain.md](docs/terrain.md) |

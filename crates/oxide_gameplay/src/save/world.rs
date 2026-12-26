@@ -433,10 +433,10 @@ impl Memory {
         let mut entities = Vec::new();
         for (object, entity) in objects {
             let row = self.row(world, entity, &self.values[&entity]);
-            if let Some((player, part)) = Self::owner(world, entity)
-                && let Some(player) = keys.get(&player).and_then(|key| players.get_mut(key))
-            {
-                player.pawn.push(Row { id: part, ..row });
+            if let Some((player, part)) = Self::owner(world, entity) {
+                if let Some(player) = keys.get(&player).and_then(|key| players.get_mut(key)) {
+                    player.pawn.push(Row { id: part, ..row });
+                }
                 continue;
             }
             let saveable = world.get::<Saveable>(entity).is_some();
@@ -574,9 +574,9 @@ pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, St
         // Also when it is the one that is open: as it was before anybody touched it.
         if !file.level.is_empty() {
             (hooks.open)(world, &file.level)?;
-        } else {
-            (hooks.name)(world);
         }
+        // The pieces of its actors too.
+        (hooks.name)(world);
     }
     let registry = world.resource::<AppTypeRegistry>().clone();
     let registry = registry.read();

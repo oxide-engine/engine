@@ -101,8 +101,7 @@ client predicts.
 
 ### Players
 
-Today "the player" is the character with `PlayerPawn`. These become three things, as in
-Unreal:
+Three things, as in Unreal (`oxide_gameplay::player`):
 
 | Piece | What it holds | Who sees it |
 |---|---|---|
@@ -137,8 +136,9 @@ Unreal:
 - The Actors of the engine (`Door`, `Mover`, `JumpPad`, `Pickup`, the characters) are
   shared without any work by the game. A `Mover` is a function of time and of its state,
   so it needs the clock and little else.
-- A component of the game is shared when the game says so. The setting is in the Actor
-  and in Details, in words about the task ("Shared with other players"), and in code.
+- A component of the game is shared when the game says so in code (`app.share::<T>()`). A
+  setting in the Actor and in Details, in words about the task ("Shared with other
+  players"), is still to be made.
 - Models, materials, sounds and what is only for looks are never sent.
 
 ### What a client does
@@ -196,38 +196,61 @@ minutes and when the program closes.
 
 ## In the editor and from the CLI
 
-Unreal is the reference: Play with a number of players.
-
-- **Play** takes how many players and whether a separate server runs. The viewport shows
-  the first player; the others are windows of their own. Stop closes everything.
+- **Play with players** (the button beside Play, and **Window › Players**): 1 to 8. The
+  viewport shows the first, who hosts; the others are windows of their own. Stop closes
+  everything.
 - The other games start from the level **as it is in the editor**, unsaved changes
-  included, not from the file on disk.
-- A slow network can be simulated: delay, jitter, lost packets.
-- A panel shows who is connected, the delay of each, the traffic, and which objects are
-  shared and whose they are.
-- Everything is reachable from the control API and from `oxide editor …`, the choice of
-  which player a `game.brp` call talks to included, so that an agent can test a match
-  without a mouse.
-- Tests run a server and its clients in one process, step by step, without sockets.
+  included.
+- A slow network can be simulated: delay, jitter, lost packets. Also while playing.
+- The Players panel shows who plays, the delay of each, the traffic, and how often their
+  character had to be put right.
+- Everything is reachable from `oxide editor …`: `play.players`, `play.start players=3`,
+  `net.status`, and `player=2` on `play.key`, `play.input` and `game.brp`, so an agent can
+  try a match without a mouse.
+- Tests run a server and its clients in one process, over the network of the machine
+  (`oxide_gameplay::online::tests`, `oxide_runtime::net::tests`).
 
 The text of the editor speaks of players and matches, never of ports and processes.
 
-## Outside one PC
+A game started by itself takes the same part: `--oxide-host [port]`, `--oxide-join
+<address>`, `--oxide-player-name`, `--oxide-password` (or `OXIDE_PASSWORD`),
+`--oxide-max-players`, `--oxide-world <name>`.
 
-- **Transport.** The bytes go through an existing library, not one of ours, behind an
-  interface of `oxide_net`: plain UDP for a local network and for development, another one
-  where a service asks for it.
-- **Friends at home.** Two PCs behind home routers do not reach each other directly. A
-  service in the middle is needed (invites, lobbies, relay); the first one is Steam.
-- **Dedicated server.** The game built without `render`, `audio` and `ui`. A public server
-  needs an encrypted connection and a check of who connects.
-- **Linux server.** `x86_64-unknown-linux-gnu`, without a window.
-  1. The runtime compiles for Linux: `windows` only under `cfg(windows)` (phase 0 of #10,
-     shared with #64). This part depends on nothing else here and can start at any time.
-  2. `terrain` and `water` are split into what simulates and what draws.
-  3. The build: first try cross compiling from Windows (`cargo-zigbuild`). If it is not
-     reliable, the official way is a Docker image that builds on the developer's machine.
-  4. `oxide-package` gets a server target, for Windows and for Linux.
+## Dedicated server
+
+```powershell
+oxide package --project <folder> --server linux
+oxide package --project <folder> --server windows
+```
+
+The result is a folder and a zip: the program, the assets, a `README.txt` for whoever puts
+it on a machine and, for Linux, a `Dockerfile`. It starts without arguments and opens a
+match on UDP port 7777; `--port`, `--max-players`, `--password`, `--world` and `--data` say
+the rest.
+
+- **It is the same game.** `OXIDE_DEDICATED=1` when it is compiled makes it a server; the
+  code of the game has no conditions in it. The renderer is in the program and never
+  starts: no window, no graphics card, no sound card. Pictures are not read.
+  `terrain` and `water` did not have to be split for this.
+- **For Linux it is compiled on Windows** with `cargo-zigbuild` (zig is the linker and the
+  C compiler). It needs `zig` and `cargo-zigbuild` installed; the standard library of Rust
+  for Linux is added by itself. Docker is not needed.
+- The program wants only the C library, from 2.28 on (Debian 10, Ubuntu 18.10). The
+  libraries for sound cards and gamepads that the crates link are replaced by empty ones
+  (`oxide_build::package::server`).
+- Its systems run on one thread: waking the others for hundreds of short systems cost more
+  than the systems.
+- `kill`, systemd, Docker and Ctrl+C close it after the world is saved.
+
+**Security.** With a password whoever does not know it stays out, and what travels is
+encrypted with keys made for each connection (netcode's ChaCha20-Poly1305; the key of the
+password is made with Argon2). Without a password anybody joins, the traffic is readable,
+and the identity by which a player finds their things in a world is taken at their word.
+A public server without a password should wait for accounts (phase 7).
+
+**Friends at home.** Two PCs behind home routers do not reach each other directly: the port
+must be opened in the router of whoever hosts, or a service in the middle is needed
+(invites, lobbies, relay). The first one will be Steam.
 
 ## Libraries
 
@@ -286,34 +309,30 @@ A game without multiplayer turns the feature off and pays nothing; its code is t
 
 ## Order of work
 
-| Phase | What | Done when |
+| Phase | What | State |
 |---|---|---|
-| 0. Trial | Two games joined with replicon and one transport, in a worktree, nothing merged | measured with 8 players and 200 bodies; yes or no to replicon; the transport is chosen |
-| 1. Players | Player entity, input for each player and each step, controllers in the fixed step, score for each player, pause; games and templates updated | two local players with two gamepads; everything that exists plays as before |
-| 2. Basic network | `oxide_net`, host and client, id of objects, Actors and shared components, clock, interpolation, "copy only" bodies, Play with players, simulated network, panel, CLI | the Third Person template in 4 windows on one PC |
-| 3. Prediction | the player's own character, correction and smoothing | with 150 ms of simulated delay the character answers at once and a test bounds the error |
-| 4. Tarsia | the rules of *Tarsia* | `gameplay_demo` played by two people with no network code in its scripts |
-| 5. A world that lasts | *A world that lasts* | a world built by two players is saved by the host and comes back, pawns included |
-| 6. Dedicated server | server build for Windows, then for Linux; encrypted connection; `oxide-package` | a server on a rented Linux machine, players from two homes |
-| 7. Services | Steam (invites, lobbies, relay); a Multiplayer template | two PCs behind home routers join from an invite |
-| 8. Scale | only what is near is sent, priorities, rewinding the world for shots (lag compensation), a transport for the browser (#64) | the Landscape template with many players |
+| 0. Trial | Two games joined with replicon and one transport | done: replicon and renet2 stay |
+| 1. Players | Player entity, input for each player and each step, controllers in the fixed step, score for each player, pause | done; two gamepads were tried by tests only |
+| 2. Basic network | host and client, ids, actors and shared components, clock, interpolation, Play with players, simulated network, panel, CLI | done |
+| 3. Prediction | the player's own character, correction and smoothing | done |
+| 4. Tarsia | scripts on the server, their fields everywhere | done, without `on frame` and `send` from a player |
+| 5. A world that lasts | *A world that lasts* | done, without the ground changed by play (#100) |
+| 6. Dedicated server | Windows and Linux, password and encryption, `oxide package --server` | done; not tried on a rented machine nor between two homes |
+| 7. Services | Steam (invites, lobbies, relay), accounts; a Multiplayer template | |
+| 8. Scale | only what is near is sent, priorities, rewinding the world for shots (lag compensation), a transport for the browser (#64) | |
 
-Phases 0 and 1 can run together: phase 1 does not depend on the library, and is useful by
-itself. Step 1 of *Linux server* can run beside any phase. Until phase 3 the player's own
-character answers with the delay of the network, which on one PC cannot be seen.
+## Not done yet
 
-## Risks
-
-- **Bevy upgrades.** Going to a new Bevy waits for replicon and for the transport, as it
-  already waits for `bevy_rapier3d`.
-- **Play in the editor.** The game that plays is the one that edits. The extra games must
-  get the level from it, and hot-restart must restart them all.
-- **Physics on a client.** A body simulated twice jitters; the "copy only" state has to
-  cover every kind of body, joints and characters standing on moving floors included.
-- **Prediction against a moving world.** A character on a `Mover`, or pushing a body, is
-  predicted against things that the client only knows a little in the past.
-- **Size of the work on saves.** Phase 5 changes the save format; with no backward
-  compatibility during development, the saves of the demos are remade, not migrated.
+- **Everything is sent to everybody.** Good for 2 to 8 players and hundreds of things that
+  move, not for a big world (phase 8).
+- **Prediction** is for characters. A vehicle, or a component of the game that moves
+  something, answers with the delay of the network. Two characters that push each other are
+  put right often: each machine sees the other one a little in the past.
+- **Details does not say what is shared.** It is said in code (`app.share::<T>()`).
+- **Live water** goes its own way on each machine; waves, wind, hour and weather agree.
+- **IPv4 only.**
+- **Split screen**: two players at one machine have their input and their characters; the
+  cameras and the UI for two are still to be made.
 
 ## Out of scope
 
@@ -321,18 +340,18 @@ Worlds with thousands of players and servers that hand players to each other; mo
 host during a match; prediction of every physics body; rollback of the whole world;
 consoles.
 
-## Not verified yet
+## What was measured
 
-Phase 0 answers these by running code:
+On one PC (Ryzen 9 5950X), 2026-12-26.
 
-- that replicon, Rapier and our runtime work together in two processes, and what it costs
-  in time and in traffic;
-- how replicon matches objects of the level on both sides (its `Signature`), read in its
-  documentation only;
-- how shared fields of Tarsia components travel: replicon registers Rust types, and its
-  documentation shows no rule for a component known only by its id;
-- which transport: reliability, encryption, Steam and browser backends were read as
-  version numbers on crates.io, not tried;
-- that the character controller, run again for several steps in a frame, gives the result
-  the server gets within a small tolerance;
-- cross compiling the headless runtime from Windows to Linux.
+| | |
+|---|---|
+| Two games on Windows on the server for Linux (Ubuntu 22.04 in WSL), walking and jumping | no correction; every machine has the characters in the same place within 0.02 cm |
+| Three games on Windows, 150 ms of delay, 10 of jitter, 1% lost, characters that bump into each other | same place within 0.06 cm once they stop; the characters that touch are put right several times a second |
+| A character alone at 150 ms (test) | 11 corrections in 7 s, 9.4 cm at most in a frame |
+| 8 players and 200 bodies that never rest (`bench_net`) | 0.9 ms a frame on the server, 94 kB/s to each |
+| Two players in the Third Person template | 1 kB/s from each, 5 kB/s to each |
+| A world with 10 000 changed objects | read a little at a time: see the test `a_big_world_is_saved_a_little_at_a_time` |
+
+**Not verified**: machines in two different homes, a rented server, more than three real
+games together, a match that lasts hours.

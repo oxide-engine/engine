@@ -42,6 +42,8 @@ pub struct PlayerIdentity(pub u64);
 pub struct InputPacket {
     /// The step of the last one.
     step: u32,
+    /// [`NetClock::leap`]: after one the steps may have lower numbers.
+    leap: u8,
     /// From the newest back, each with how many steps in a row were like it.
     inputs: Vec<(u8, WireInput)>,
 }
@@ -243,6 +245,7 @@ fn somebody_is_ready(
     ready: On<PeerReady>,
     peers: Query<&Peer>,
     players: Query<(Entity, &PlayerState, Option<&RemotePlayer>)>,
+    (identities, here, who): (Query<&PlayerIdentity>, Query<(), With<LocalPlayer>>, Res<WhoIAm>),
     mut commands: Commands,
 ) {
     let Ok(peer) = peers.get(ready.peer) else { return };
@@ -251,10 +254,14 @@ fn somebody_is_ready(
         Some((_, player, _)) => player.number,
         None => {
             let number = free_number(players.iter().map(|(_, player, _)| player));
+            // The game opened twice by the same person, or somebody who says to be another:
+            // the things of who is already here are not touched.
+            let taken = identities.iter().any(|other| other.0 == peer.identity) || (!here.is_empty() && who.identity == peer.identity);
+            let identity = if taken { ObjectId(peer.identity).part(&format!("again {number}")).0 } else { peer.identity };
             commands.spawn((
                 Name::new(format!("Player {number}")),
                 PlayerState { name: if peer.name.is_empty() { format!("Player {number}") } else { peer.name.clone() }, number, ..default() },
-                PlayerIdentity(peer.identity),
+                PlayerIdentity(identity),
                 RemotePlayer { peer: ready.peer },
                 InputQueue::default(),
                 EditorOnly,
@@ -297,6 +304,18 @@ fn hear_input(
     for packet in packets.read() {
         let Some(from) = packet.client_id.entity() else { continue };
         let Some((_, mut queue)) = players.iter_mut().find(|(remote, _)| remote.peer == from) else { continue };
+        let Ok(mut peer) = peers.get_mut(from) else { continue };
+        // The clock of that machine leapt: what waits was meant for other steps. One from
+        // before the leap that comes now is late.
+        let leap = packet.message.leap;
+        match peer.leap.map(|known| leap.wrapping_sub(known) as i8) {
+            Some(0) => {}
+            Some(..0) => continue,
+            Some(1..) | None => {
+                (peer.leap, peer.newest_input) = (Some(leap), None);
+                queue.waiting.clear();
+            }
+        }
         let mut step = packet.message.step;
         let mut left = REPEATED;
         for (times, input) in packet.message.inputs.iter().take(REPEATED) {
@@ -307,9 +326,7 @@ fn hear_input(
             }
             left = left.saturating_sub(*times as usize);
         }
-        if let Ok(mut peer) = peers.get_mut(from)
-            && peer.newest_input.is_none_or(|newest| packet.message.step.wrapping_sub(newest) as i32 > 0)
-        {
+        if peer.newest_input.is_none_or(|newest| packet.message.step.wrapping_sub(newest) as i32 > 0) {
             peer.newest_input = Some(packet.message.step);
         }
     }
@@ -456,7 +473,7 @@ fn send_input(
             _ => inputs.push((1, input.clone())),
         }
     }
-    packets.write(InputPacket { step: step.0, inputs });
+    packets.write(InputPacket { step: step.0, leap: clock.leap(), inputs });
 }
 
 /// Another level: what was in the old one is not there any more.

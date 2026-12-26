@@ -13,7 +13,7 @@ Things decided or reported, not yet started.
 
 ## Other
 
-- Multiplayer (`docs/multiplayer.md`, #133): a player who hosts or a dedicated server (Windows, then Linux), with one way to write the game. Designed, nothing built; it starts with a trial of the replication library and with the split of player, input and character.
+- Multiplayer (`docs/multiplayer.md`, #133): a player who hosts or a dedicated server (Windows and Linux), with one way to write the game. Built: hosting and joining, prediction, levels, actors and scripts, worlds that are saved with their players, Play with several players. Next: Steam (invites, relay), then worlds bigger than what everybody can be told of.
 
 - Blender add-on (`docs/blender.md`), after Send to Oxide: send a whole Blender scene as a level (each object or linked instance an entity with its transform), then a live link that moves objects in the editor's viewport while they move in Blender.
 

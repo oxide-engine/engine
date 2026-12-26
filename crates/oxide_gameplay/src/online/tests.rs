@@ -378,6 +378,33 @@ fn a_full_match_says_so() {
     assert_eq!(errors, ["", "the match is full"]);
 }
 
+/// A machine that was held for a while, or that guessed the delay badly when it joined: the
+/// clock finds its place, forwards and backwards, and stays there.
+#[test]
+fn a_clock_that_is_far_off() {
+    let mut all = Match::new(1, SlowNetwork { delay_ms: 150.0, jitter_ms: 10.0, lost_percent: 1.0 });
+    for off in [400, -400, 40, -40] {
+        let step = all.clients[0].world().resource::<oxide_net::Step>().0;
+        all.clients[0].world_mut().resource_mut::<oxide_net::Step>().0 = step.wrapping_add_signed(off);
+        all.run(160);
+        let before = all.clients[0].world().resource::<NetClock>().leaps;
+        for _ in 0..4 {
+            all.run(40);
+            let there = all.server.world().resource::<oxide_net::Step>().0;
+            let ahead = all.clients[0].world().resource::<oxide_net::Step>().since(there);
+            assert!((4..40).contains(&ahead), "after {off}: {ahead}");
+        }
+        assert_eq!(all.clients[0].world().resource::<NetClock>().leaps, before, "after {off}: it goes on leaping");
+        // And who plays is heard.
+        let from = at(&mut all.server, 2);
+        hold(&mut all.clients[0], "character.move", Vec2::Y);
+        all.run(80);
+        hold(&mut all.clients[0], "character.move", Vec2::ZERO);
+        all.run(80);
+        assert!(at(&mut all.server, 2).distance(from) > 1.0, "after {off}");
+    }
+}
+
 /// With the password one gets in; without it, or with another, nobody answers.
 #[test]
 fn a_password() {

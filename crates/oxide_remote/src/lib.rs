@@ -136,6 +136,9 @@ impl Plugin for OxideRemotePlugin {
             })
             .add_systems(Update, (sync_host_window, keyboard::route))
             .add_plugins(editor::EditorToolsPlugin);
+        } else if self.port().is_some() && !matches!(self.launch.into_match, Some(oxide_protocol::net::MatchLaunch::Serve { .. })) {
+            // The game of another player of Play: an agent plays it too.
+            app.add_plugins(editor::tool_input_plugin);
         }
     }
 }

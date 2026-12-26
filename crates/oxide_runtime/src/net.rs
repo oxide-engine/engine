@@ -313,12 +313,18 @@ fn taken_away(
     }
 }
 
-fn take_away_gone(gone: Res<GoneObjects>, objects: Query<(Entity, &ObjectId)>, mut commands: Commands) {
-    if !gone.is_changed() || gone.objects.is_empty() {
+fn take_away_gone(gone: Res<GoneObjects>, objects: Query<(Entity, Ref<ObjectId>)>, mut commands: Commands) {
+    if gone.objects.is_empty() {
+        return;
+    }
+    // Also when the object comes after the news: the piece of an actor that is built now.
+    let news = gone.is_changed();
+    let mut here = objects.iter().filter(|(_, id)| news || id.is_added()).peekable();
+    if here.peek().is_none() {
         return;
     }
     let gone: std::collections::HashSet<u64> = gone.objects.iter().copied().collect();
-    for (entity, _) in objects.iter().filter(|(_, id)| gone.contains(&id.0)) {
+    for (entity, _) in here.filter(|(_, id)| gone.contains(&id.0)) {
         commands.entity(entity).try_despawn();
     }
 }

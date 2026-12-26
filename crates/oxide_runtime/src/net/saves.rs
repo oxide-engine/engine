@@ -31,28 +31,48 @@ pub(super) fn plugin(app: &mut App, launch: &LaunchArgs) {
         if settings.autosave_minutes <= 0.0 {
             settings.autosave_minutes = SERVER_SAVES_EVERY;
         }
-        app.add_systems(Update, open_the_world.run_if(resource_exists::<TheWorld>)).add_systems(Last, save_at_the_end).init_resource::<TheWorld>();
+        // Not before the world is open: it would be written over with one where nothing happened.
+        let every = std::mem::take(&mut settings.autosave_minutes);
+        app.insert_resource(TheWorld { every, state: WorldState::default() })
+            .add_systems(Update, open_the_world)
+            .add_systems(Last, save_at_the_end)
+            .add_observer(the_world_is_open);
     }
 }
 
-/// The world of `--oxide-world` was not opened yet.
-#[derive(Resource, Default)]
+/// The world of `--oxide-world`.
+#[derive(Resource)]
 struct TheWorld {
-    asked: bool,
+    /// How often it is saved, once it is open.
+    every: f32,
+    state: WorldState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum WorldState {
+    #[default]
+    NotYet,
+    /// The match was asked to begin.
+    Beginning,
+    Opening,
+    Open,
 }
 
 /// When the match has begun: before, a new match would begin over it.
 fn open_the_world(
     state: Res<State<GameState>>,
-    settings: Res<SaveSettings>,
+    mut settings: ResMut<SaveSettings>,
     mut world: ResMut<TheWorld>,
     mut requests: MessageWriter<SaveRequest>,
     mut flow: MessageWriter<GameFlow>,
-    mut commands: Commands,
 ) {
+    if matches!(world.state, WorldState::Opening | WorldState::Open) {
+        return;
+    }
     if *state.get() != GameState::Playing {
         // A game with a menu: nobody is there to press the button.
-        if !std::mem::replace(&mut world.asked, true) {
+        if world.state == WorldState::NotYet {
+            world.state = WorldState::Beginning;
             flow.write(GameFlow::StartMatch);
         }
         return;
@@ -60,14 +80,34 @@ fn open_the_world(
     let slot = &settings.autosave_slot;
     if settings.directory.join(format!("{slot}.oxsave")).exists() {
         requests.write(SaveRequest::load(slot.clone()));
+        world.state = WorldState::Opening;
     } else {
         info!("save: \"{slot}\" is a new world");
+        settings.autosave_minutes = world.every;
+        world.state = WorldState::Open;
     }
-    commands.remove_resource::<TheWorld>();
+}
+
+/// A world that cannot be opened is not written over: the program closes, and it is still
+/// there for whoever finds out why.
+fn the_world_is_open(loaded: On<LoadFinished>, mut settings: ResMut<SaveSettings>, mut world: ResMut<TheWorld>, mut exit: MessageWriter<AppExit>) {
+    if world.state != WorldState::Opening || loaded.slot != settings.autosave_slot {
+        return;
+    }
+    match &loaded.result {
+        Ok(_) => {
+            settings.autosave_minutes = world.every;
+            world.state = WorldState::Open;
+        }
+        Err(err) => {
+            error!("save: the world \"{}\" cannot be opened, and the game closes without touching it: {err}", loaded.slot);
+            exit.write(AppExit::error());
+        }
+    }
 }
 
 fn save_at_the_end(world: &mut World) {
-    if world.resource::<Messages<AppExit>>().is_empty() || world.contains_resource::<TheWorld>() {
+    if world.resource::<Messages<AppExit>>().is_empty() || world.resource::<TheWorld>().state != WorldState::Open {
         return;
     }
     let slot = world.resource::<SaveSettings>().autosave_slot.clone();
@@ -162,5 +202,6 @@ mod tests {
     fn systems_have_no_access_conflicts() {
         IntoSystem::into_system(open_the_world).initialize(&mut World::new());
         IntoSystem::into_system(save_at_the_end).initialize(&mut World::new());
+        World::new().add_observer(the_world_is_open);
     }
 }
