@@ -243,8 +243,9 @@ the rest.
   (`oxide_build::package::server`).
 - Its systems run on one thread: waking the others for hundreds of short systems cost more
   than the systems.
-- With nobody in it, it stands still (`GameMode::waits_for_players`) and goes round ten times a second instead of 64; the first
-  packet of who arrives, or asks for the list, wakes it at once (`rest_while_empty`).
+- With nobody in it, it stands still (`GameMode::waits_for_players`): the time of the game stops, physics included, and it goes
+  round ten times a second instead of 64. Who asks for the list is answered at once, and the time goes on as soon as somebody is
+  connected (`rest_while_empty`).
 - `kill`, systemd, Docker and Ctrl+C close it after the world is saved.
 
 **Security.** With a password whoever does not know it stays out, and what travels is
@@ -382,6 +383,7 @@ On one PC (Ryzen 9 5950X), 2026-12-26.
 | A world with 10 000 changed objects, saved by itself while the game goes on | 60 frames of a millisecond, then one of 11 ms; all at once it is 33 ms. The file is 160 kB |
 | The Linux server of the Third Person template, nobody in it, on a PC busy compiling | 6 ms a step (half a core), 390 MB of memory |
 | Its package | 160 MB, 60 MB in the zip |
+| A server of the Co-op template on Windows, on the same busy PC: with nobody in it, and with a player | 8% and 51% of a core |
 | The Co-op template in a window of 1600×900, NVIDIA GeForce RTX 4080: one player, then two on the divided screen, while the PC compiled | 3.5 and 5.1 ms of graphics card a frame |
 | The Co-op template on a Linux with systemd (Debian in Docker), with the commands of the package's README | it starts, is restarted with its world in under a second, and whoever comes back is where they were; 330 MB of memory |
 | Two servers of the Co-op template (Ubuntu in WSL), the second told only of the first; a game on Windows that knows only the first | both in the list, joined with a click in less than a second |

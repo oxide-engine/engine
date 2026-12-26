@@ -99,21 +99,43 @@ fn stop_when_asked(mut exit: MessageWriter<AppExit>) {
     }
 }
 
-/// Where nobody plays there is nothing to hurry for: ten rounds a second instead of 64, on a
-/// machine that is often small and paid by the hour. The first packet of who arrives ends the
-/// rest.
+/// Where nobody plays nothing has to go on: the time of the game stops, and with it the
+/// physics and every fixed step, and there are ten rounds a second instead of 64. A server is
+/// often a small machine that is paid by the hour. The first packet of who arrives ends the
+/// wait, and the time goes on as soon as they are connected.
 #[cfg(all(feature = "net", feature = "gameplay"))]
-fn rest_while_empty(world: &mut World, mut empty_since: Local<Option<std::time::Duration>>) {
+fn rest_while_empty(world: &mut World, mut rest: Local<Rest>) {
+    use oxide_net::online::replicon::prelude::ConnectedClient;
     use std::time::Duration;
     /// A level that opens and a match that begins are not made to wait.
     const AFTER: Duration = Duration::from_secs(5);
-    const REST: Duration = Duration::from_millis(90);
+    const ROUND: Duration = Duration::from_millis(90);
     let now = world.resource::<Time<Real>>().elapsed();
-    if !world.run_system_cached(oxide_gameplay::flow::server_is_empty).unwrap_or(false) {
-        *empty_since = None;
-    } else if now.saturating_sub(*empty_since.get_or_insert(now)) >= AFTER {
-        oxide_net::online::wait_for_a_packet(world, REST);
+    let empty = world.run_system_cached(oxide_gameplay::flow::server_is_empty).unwrap_or(false)
+        && world.query_filtered::<(), With<ConnectedClient>>().iter(world).next().is_none();
+    if !empty {
+        if std::mem::take(&mut *rest).stopped {
+            world.resource_mut::<Time<Virtual>>().unpause();
+        }
+        return;
     }
+    if now.saturating_sub(*rest.empty_since.get_or_insert(now)) < AFTER {
+        return;
+    }
+    let mut time = world.resource_mut::<Time<Virtual>>();
+    if !time.is_paused() {
+        time.pause();
+        rest.stopped = true;
+    }
+    oxide_net::online::wait_for_a_packet(world, ROUND);
+}
+
+#[cfg(all(feature = "net", feature = "gameplay"))]
+#[derive(Default)]
+struct Rest {
+    empty_since: Option<std::time::Duration>,
+    /// The time was stopped here, and not by a pause of the game.
+    stopped: bool,
 }
 
 /// A picture is one white dot: nobody looks at it, and the pictures are most of what a game
@@ -144,5 +166,34 @@ mod tests {
         let mut world = World::new();
         IntoSystem::into_system(rest_while_empty).initialize(&mut world);
         IntoSystem::into_system(oxide_gameplay::flow::server_is_empty).initialize(&mut world);
+    }
+
+    #[test]
+    fn the_time_stops_while_nobody_is_there() {
+        use oxide_gameplay::flow::GameMode;
+        use oxide_net::Role;
+        use oxide_net::online::replicon::prelude::ConnectedClient;
+        use std::time::Duration;
+        let mut world = World::new();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Time<Virtual>>();
+        world.insert_resource(GameMode::default());
+        world.insert_resource(Role::Server);
+        let rest = world.register_system(rest_while_empty);
+        let stopped_after = |world: &mut World, secs: u64| {
+            world.resource_mut::<Time<Real>>().update_with_duration(Duration::from_secs(secs));
+            world.run_system(rest).unwrap();
+            world.resource::<Time<Virtual>>().is_paused()
+        };
+        assert!(!stopped_after(&mut world, 1) && !stopped_after(&mut world, 3), "the level may still be opening");
+        assert!(stopped_after(&mut world, 3));
+        let player = world.spawn(ConnectedClient { max_size: 1200 }).id();
+        assert!(!stopped_after(&mut world, 0), "somebody arrives");
+        assert!(!stopped_after(&mut world, 60), "and stays");
+        world.despawn(player);
+        assert!(!stopped_after(&mut world, 0) && stopped_after(&mut world, 6));
+        // A world that goes on without its players.
+        world.resource_mut::<GameMode>().waits_for_players = false;
+        assert!(!stopped_after(&mut world, 60));
     }
 }
