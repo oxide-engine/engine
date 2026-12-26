@@ -25,3 +25,5 @@ serde_json.workspace = true
 # Behavior trees, state machines and input bindings on file. Same
 # version as oxide_runtime (and Bevy's scenes).
 ron = "0.12"
+# Saved worlds.
+zstd = "0.13"

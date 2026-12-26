@@ -1,0 +1,666 @@
+//! What of the world is saved, and how it comes back.
+//!
+//! - **Which objects.** Those marked [`Saveable`], and those that have something to remember:
+//!   what the other players of a match see ([`ShareAppExt::share`](oxide_net::ShareAppExt::share)),
+//!   a component of the game, a body that moves, everything made during play.
+//! - **What of them.** Only what play changed. The rest is in the level and in the actors, so
+//!   a level that is corrected later is corrected in the worlds that are already saved.
+//! - **Without stopping the game.** A world is read a little at a time: the values that
+//!   changed are read again when the save is written, the others are there already.
+
+use std::any::TypeId;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use bevy::ecs::change_detection::Tick;
+use bevy::ecs::component::ComponentId;
+use bevy::ecs::entity::EntityHashMap;
+use bevy::ecs::entity_disabling::Disabled;
+use bevy::prelude::*;
+use bevy::reflect::serde::{ReflectDeserializerProcessor, ReflectSerializerProcessor, TypedReflectDeserializer, TypedReflectSerializer};
+use bevy::reflect::{TypeRegistration, TypeRegistry};
+use oxide_net::{Copied, Made, ObjectId, Sharing, SharedTypes, Step, StillPlace};
+use oxide_physics::RigidBody;
+use serde::de::{DeserializeSeed, Deserializer, Error as _};
+use serde::{Deserialize, Serialize, Serializer};
+use serde_json::Value;
+
+use super::file::{SaveFile, SavedEntity, SavedPlayer, SavedValues};
+use super::players::{AwayPlayers, key_of};
+use super::{LoadReport, SavePolicy, SaveSettings, Saveable};
+use crate::player::{ControlledBy, LocalPlayer, PlayerState};
+
+/// What the engine around the gameplay knows of the world: the levels, and the actors that
+/// objects are made of. `oxide_runtime` gives it.
+#[derive(Resource, Clone, Copy)]
+pub struct WorldHooks {
+    /// Everything that was made during play gets its [`ObjectId`] and its [`AsMade`].
+    pub name: fn(&mut World),
+    /// The level the world is in; empty: the game makes its own.
+    pub level: fn(&World) -> String,
+    /// Opens a level as its file says.
+    pub open: fn(&mut World, &str) -> Result<(), String>,
+    /// An object made during play has the components that say what it is made of: builds it.
+    pub build: fn(&mut World, Entity),
+    /// The resources are those of the save: what the match had taken away goes away again.
+    pub settle: fn(&mut World),
+}
+
+/// On an object made during play from an actor, and on its pieces: until this tick it was as
+/// the actor says.
+#[derive(Component, Clone, Debug)]
+pub struct AsMade {
+    pub root: Entity,
+    /// Its number in the actor; empty for the root.
+    pub part: String,
+    pub until: Tick,
+}
+
+/// A type that ends up in saves.
+struct Kind {
+    path: &'static str,
+    reflect: ReflectComponent,
+    /// Who has it is worth saving.
+    marks: bool,
+    /// Says what an object is made of: for those that the level does not have.
+    made_of: bool,
+    place: bool,
+}
+
+/// What is known of the world since its level was opened.
+#[derive(Resource)]
+pub(super) struct Memory {
+    /// When the level was opened: what has not changed since is in its file. `None`: the
+    /// level has no file.
+    opened: Option<Tick>,
+    /// The types that the objects of the level had.
+    had: EntityHashMap<Vec<ComponentId>>,
+    swept: Tick,
+    /// What play changed, by object. `None`: it changed again since it was read.
+    values: EntityHashMap<HashMap<ComponentId, Option<Arc<Value>>>>,
+    kinds: HashMap<ComponentId, Option<Arc<Kind>>>,
+    policy: Tick,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self { opened: None, had: default(), swept: Tick::new(0), values: default(), kinds: default(), policy: Tick::new(0) }
+    }
+}
+
+/// A saved value whose text is not made yet: that is for another thread.
+type Values = Vec<(&'static str, Arc<Value>)>;
+
+struct Row {
+    id: String,
+    made: bool,
+    values: Values,
+    removed: Vec<&'static str>,
+}
+
+impl Row {
+    fn finish(self) -> SavedEntity {
+        SavedEntity { id: self.id, made: self.made, components: finish(self.values), removed: self.removed.into_iter().map(str::to_owned).collect() }
+    }
+}
+
+fn finish(values: Values) -> SavedValues {
+    values.into_iter().map(|(path, value)| (path.to_owned(), Arc::unwrap_or_clone(value))).collect()
+}
+
+struct PlayerRow {
+    name: String,
+    values: Values,
+    pawn: Vec<Row>,
+}
+
+impl PlayerRow {
+    fn finish(self) -> SavedPlayer {
+        SavedPlayer { name: self.name, components: finish(self.values), pawn: self.pawn.into_iter().map(Row::finish).collect(), here: false }
+    }
+}
+
+/// The world at a moment, to be written.
+pub(super) struct Draft {
+    file: SaveFile,
+    entities: Vec<Row>,
+    players: BTreeMap<String, PlayerRow>,
+    resources: Values,
+}
+
+impl Draft {
+    pub(super) fn finish(self) -> SaveFile {
+        let mut file = self.file;
+        file.entities = self.entities.into_iter().map(Row::finish).collect();
+        file.players.extend(self.players.into_iter().map(|(key, player)| (key, player.finish())));
+        file.resources = finish(self.resources);
+        file
+    }
+}
+
+/// The name of an entity in a save.
+fn name_of(world: &World, entity: Entity) -> Option<String> {
+    let entity = world.get_entity(entity).ok()?;
+    let saveable = entity.get::<Saveable>();
+    if let Some(saveable) = saveable.filter(|saveable| !saveable.id.is_empty()) {
+        return Some(saveable.id.clone());
+    }
+    let name = saveable.and(entity.get::<Name>()).map(|name| name.as_str().to_owned()).filter(|name| !name.is_empty());
+    name.or_else(|| entity.get::<ObjectId>().map(number))
+}
+
+fn number(id: &ObjectId) -> String {
+    format!("#{:016x}", id.0)
+}
+
+fn number_of(name: &str) -> Option<ObjectId> {
+    u64::from_str_radix(name.strip_prefix('#')?, 16).ok().map(ObjectId)
+}
+
+/// Entities are written by name.
+struct Writer<'w>(&'w World);
+
+impl ReflectSerializerProcessor for Writer<'_> {
+    fn try_serialize<S: Serializer>(&self, value: &dyn PartialReflect, _: &TypeRegistry, serializer: S) -> Result<Result<S::Ok, S>, S::Error> {
+        if let Some(entity) = value.try_downcast_ref::<Entity>() {
+            return name_of(self.0, *entity).serialize(serializer).map(Ok);
+        }
+        if let Some(step) = value.try_downcast_ref::<Step>() {
+            return step.0.serialize(serializer).map(Ok);
+        }
+        Ok(Err(serializer))
+    }
+}
+
+/// Entities are found by name; the steps of the match that was saved become steps of this one.
+struct Reader<'a> {
+    here: &'a HashMap<String, Entity>,
+    later: u32,
+}
+
+impl ReflectDeserializerProcessor for Reader<'_> {
+    fn try_deserialize<'de, D: Deserializer<'de>>(
+        &mut self,
+        registration: &TypeRegistration,
+        _: &TypeRegistry,
+        deserializer: D,
+    ) -> Result<Result<Box<dyn PartialReflect>, D>, D::Error> {
+        if registration.type_id() == TypeId::of::<Entity>() {
+            let entity = match Option::<String>::deserialize(deserializer)? {
+                Some(name) => *self.here.get(&name).ok_or_else(|| D::Error::custom(format!("{name} is not here")))?,
+                None => Entity::PLACEHOLDER,
+            };
+            return Ok(Ok(Box::new(entity)));
+        }
+        if registration.type_id() == TypeId::of::<Step>() {
+            return Ok(Ok(Box::new(Step(u32::deserialize(deserializer)?.wrapping_add(self.later)))));
+        }
+        Ok(Err(deserializer))
+    }
+}
+
+/// What decides about all the entities of an archetype together.
+struct Column {
+    kinds: Vec<(ComponentId, Arc<Kind>)>,
+    /// They are saved only if their body moves.
+    if_it_moves: bool,
+}
+
+impl Memory {
+    fn kind(&mut self, world: &World, registry: &TypeRegistry, id: ComponentId) -> Option<Arc<Kind>> {
+        if let Some(kind) = self.kinds.get(&id) {
+            return kind.clone();
+        }
+        let kind = (|| {
+            let registration = registry.get(world.components().get_info(id)?.type_id()?)?;
+            let path = registration.type_info().type_path();
+            let policy = world.resource::<SavePolicy>();
+            let sharing = world.get_resource::<SharedTypes>().and_then(|shared| shared.sharing(path));
+            let chosen = policy.saves(path);
+            if policy.exclude.contains(path) || (!chosen && sharing.is_none()) {
+                return None;
+            }
+            let place = path == Transform::type_path();
+            let marks = !place && path != Visibility::type_path() && (chosen || sharing == Some(Sharing::Marks));
+            let reflect = registration.data::<ReflectComponent>()?.clone();
+            Some(Arc::new(Kind { path, reflect, marks, made_of: !chosen && sharing == Some(Sharing::Made), place }))
+        })();
+        self.kinds.insert(id, kind.clone());
+        kind
+    }
+
+    fn follow_policy(&mut self, world: &World) {
+        let changed = world.resource_ref::<SavePolicy>().last_changed();
+        if changed != self.policy {
+            self.policy = changed;
+            self.kinds.clear();
+        }
+    }
+
+    /// Finds what changed since the last time.
+    pub(super) fn sweep(&mut self, world: &mut World) {
+        self.follow_policy(world);
+        let now = world.change_tick();
+        world.increment_change_tick();
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let world = &*world;
+        let id = |id: Option<ComponentId>| move |of: &bevy::ecs::archetype::Archetype| id.is_some_and(|id| of.contains(id));
+        let (saveable, object, made) = (id(world.component_id::<Saveable>()), id(world.component_id::<ObjectId>()), id(world.component_id::<Made>()));
+        let (disabled, copied, player) = (id(world.component_id::<Disabled>()), id(world.component_id::<Copied>()), id(world.component_id::<PlayerState>()));
+        let (still, body, pawn) = (id(world.component_id::<StillPlace>()), id(world.component_id::<RigidBody>()), id(world.component_id::<ControlledBy>()));
+        for archetype in world.archetypes().iter() {
+            let named = saveable(archetype) || object(archetype) || pawn(archetype);
+            if archetype.is_empty() || !named || disabled(archetype) || copied(archetype) || player(archetype) {
+                continue;
+            }
+            let (made, still) = (made(archetype), still(archetype));
+            let kinds: Vec<(ComponentId, Arc<Kind>)> = archetype
+                .components()
+                .iter()
+                .filter_map(|id| Some((*id, self.kind(world, &registry, *id)?)))
+                .filter(|(_, kind)| (made || !kind.made_of) && !(still && kind.place))
+                .collect();
+            let sure = saveable(archetype) || made || pawn(archetype) || kinds.iter().any(|(_, kind)| kind.marks);
+            if kinds.is_empty() || !(sure || body(archetype)) {
+                continue;
+            }
+            let column = Column { kinds, if_it_moves: !sure };
+            for entity in archetype.entities() {
+                self.look_at(world, entity.id(), &column, now);
+            }
+        }
+        self.swept = now;
+    }
+
+    fn look_at(&mut self, world: &World, entity: Entity, column: &Column, now: Tick) {
+        let it = world.entity(entity);
+        if column.if_it_moves && it.get::<RigidBody>().is_none_or(|body| *body == RigidBody::Static) {
+            return;
+        }
+        let known = self.values.get_mut(&entity);
+        let since = match &known {
+            Some(_) => Some(self.swept),
+            None => match (it.get::<AsMade>(), it.get::<ObjectId>()) {
+                (Some(made), _) => Some(made.until),
+                (None, Some(id)) if !id.is_made() => self.opened,
+                (None, None) if self.had.contains_key(&entity) => self.opened,
+                _ => None,
+            },
+        };
+        let mut changed = column
+            .kinds
+            .iter()
+            .filter(|(id, _)| since.is_none_or(|since| it.get_change_ticks_by_id(*id).is_some_and(|ticks| ticks.changed.is_newer_than(since, now))))
+            .peekable();
+        match known {
+            Some(values) => values.extend(changed.map(|(id, _)| (*id, None))),
+            // Nothing to remember yet; it is not forgotten that it was looked at.
+            None if changed.peek().is_none() => {
+                self.values.insert(entity, HashMap::new());
+            }
+            None => {
+                self.values.insert(entity, changed.map(|(id, _)| (*id, None)).collect());
+            }
+        }
+    }
+
+    fn read(world: &World, registry: &TypeRegistry, entity: Entity, kind: &Kind) -> Option<Arc<Value>> {
+        let reflected = kind.reflect.reflect(world.get_entity(entity).ok()?)?;
+        match serde_json::to_value(TypedReflectSerializer::with_processor(reflected.as_partial_reflect(), registry, &Writer(world))) {
+            Ok(value) => Some(Arc::new(value)),
+            Err(err) => {
+                warn_once!("save: `{}` cannot be written: {err}", kind.path);
+                None
+            }
+        }
+    }
+
+    /// Reads what changed, until `until`. True when nothing is left to read.
+    pub(super) fn refresh(&mut self, world: &World, only: Option<&dyn Fn(Entity) -> bool>, until: Option<Instant>) -> bool {
+        let registry = world.resource::<AppTypeRegistry>().read();
+        let mut left = 0;
+        self.values.retain(|entity, values| {
+            let Ok(it) = world.get_entity(*entity) else { return false };
+            if only.is_some_and(|only| !only(*entity)) {
+                return true;
+            }
+            values.retain(|id, value| {
+                if value.is_some() {
+                    return it.contains_id(*id);
+                }
+                // The clock costs about as much as a value: not at every one.
+                left += 1;
+                if left % 16 == 0 && until.is_some_and(|until| Instant::now() >= until) {
+                    left = usize::MAX / 2;
+                }
+                if left >= usize::MAX / 2 {
+                    return true;
+                }
+                match self.kinds.get(id).cloned().flatten() {
+                    Some(kind) => {
+                        *value = Self::read(world, &registry, *entity, &kind);
+                        value.is_some()
+                    }
+                    None => false,
+                }
+            });
+            true
+        });
+        left < usize::MAX / 2
+    }
+
+    fn row(&self, world: &World, entity: Entity, values: &HashMap<ComponentId, Option<Arc<Value>>>) -> Row {
+        let path = |id: &ComponentId| self.kinds.get(id)?.as_ref().map(|kind| kind.path);
+        let mut read: Values = values.iter().filter_map(|(id, value)| Some((path(id)?, value.clone()?))).collect();
+        read.sort_unstable_by_key(|(path, _)| *path);
+        let it = world.entity(entity);
+        let removed = self.had.get(&entity).into_iter().flatten().filter(|id| !it.contains_id(**id)).filter_map(path).collect();
+        Row { id: String::new(), made: it.contains::<Made>(), values: read, removed }
+    }
+
+    /// The player whose character `entity` is a piece of, and which piece.
+    fn owner(world: &World, entity: Entity) -> Option<(Entity, String)> {
+        let as_made = world.get::<AsMade>(entity);
+        let by = world.get::<ControlledBy>(as_made.map_or(entity, |made| made.root))?;
+        Some((by.0, as_made.map(|made| made.part.clone()).unwrap_or_default()))
+    }
+
+    /// The components of the player itself: they are few, and read every time.
+    fn of_player(&mut self, world: &World, registry: &TypeRegistry, player: Entity) -> Values {
+        let ids: Vec<ComponentId> = world.entity(player).archetype().components().to_vec();
+        let mut values: Values = ids
+            .into_iter()
+            .filter_map(|id| self.kind(world, registry, id))
+            .filter(|kind| kind.marks)
+            .filter_map(|kind| Some((kind.path, Self::read(world, registry, player, &kind)?)))
+            .collect();
+        values.sort_unstable_by_key(|(path, _)| *path);
+        values
+    }
+
+    /// A player who leaves: what is to be given back when they return.
+    pub(super) fn player(&mut self, world: &mut World, player: Entity) -> Option<SavedPlayer> {
+        let name = world.get::<PlayerState>(player)?.name.clone();
+        self.sweep(world);
+        let world = &*world;
+        let theirs = |entity: Entity| Self::owner(world, entity).is_some_and(|(by, _)| by == player);
+        self.refresh(world, Some(&theirs), None);
+        let registry = world.resource::<AppTypeRegistry>().read();
+        let values = self.of_player(world, &registry, player);
+        let mut pawn: Vec<Row> = self
+            .values
+            .iter()
+            .filter_map(|(entity, values)| {
+                let (_, part) = Self::owner(world, *entity).filter(|(by, _)| *by == player)?;
+                Some(Row { id: part, ..self.row(world, *entity, values) })
+            })
+            .collect();
+        pawn.sort_by(|a, b| a.id.cmp(&b.id));
+        Some(PlayerRow { name, values, pawn }.finish())
+    }
+
+    /// The world as it is now.
+    pub(super) fn draft(&mut self, world: &mut World, slot: &str, label: &str) -> Draft {
+        if let Some(hooks) = world.get_resource::<WorldHooks>().copied() {
+            (hooks.name)(world);
+        }
+        self.sweep(world);
+        let world = &*world;
+        self.refresh(world, None, None);
+        let registry = world.resource::<AppTypeRegistry>().read();
+
+        let mut players = BTreeMap::new();
+        let mut keys = EntityHashMap::<String>::default();
+        let mut host = String::new();
+        let everybody = world.try_query::<(Entity, &PlayerState, Has<LocalPlayer>)>().map(|mut all| all.iter(world).map(|(entity, player, local)| (player.number, entity, player.name.clone(), local)).collect::<Vec<_>>());
+        let mut everybody = everybody.unwrap_or_default();
+        everybody.sort_unstable();
+        for (_, entity, name, local) in everybody {
+            let key = key_of(world, entity);
+            if local && host.is_empty() {
+                host = key.clone();
+            }
+            players.insert(key.clone(), PlayerRow { name, values: self.of_player(world, &registry, entity), pawn: Vec::new() });
+            keys.insert(entity, key);
+        }
+
+        let mut objects: Vec<(Option<ObjectId>, Entity)> = self.values.keys().map(|entity| (world.get::<ObjectId>(*entity).copied(), *entity)).collect();
+        // The same order every time: of two with the same name it is always the same one.
+        objects.sort_unstable();
+        let mut seen = HashSet::new();
+        let mut entities = Vec::new();
+        for (object, entity) in objects {
+            let row = self.row(world, entity, &self.values[&entity]);
+            if let Some((player, part)) = Self::owner(world, entity)
+                && let Some(player) = keys.get(&player).and_then(|key| players.get_mut(key))
+            {
+                player.pawn.push(Row { id: part, ..row });
+                continue;
+            }
+            let saveable = world.get::<Saveable>(entity).is_some();
+            if row.values.is_empty() && row.removed.is_empty() && !row.made && !saveable {
+                continue;
+            }
+            let id = name_of(world, entity).filter(|name| !seen.contains(name)).or_else(|| object.as_ref().map(number));
+            let Some(id) = id else {
+                warn_once!("save: a Saveable entity without a name of its own is not saved");
+                continue;
+            };
+            seen.insert(id.clone());
+            entities.push(Row { id, ..row });
+        }
+        entities.sort_by(|a, b| a.id.cmp(&b.id));
+        for player in players.values_mut() {
+            player.pawn.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+
+        let mut resources: Values = world
+            .resource_entities()
+            .iter()
+            .filter_map(|(id, entity)| {
+                let kind = self.kind(world, &registry, id)?;
+                Some((kind.path, Self::read(world, &registry, entity, &kind)?))
+            })
+            .collect();
+        resources.sort_unstable_by_key(|(path, _)| *path);
+
+        let away = world.get_resource::<AwayPlayers>().map(|away| away.0.clone()).unwrap_or_default();
+        Draft {
+            file: SaveFile {
+                slot: slot.into(),
+                saved_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+                label: label.into(),
+                data_version: world.resource::<SaveSettings>().data_version,
+                level: world.get_resource::<WorldHooks>().map(|hooks| (hooks.level)(world)).unwrap_or_default(),
+                step: world.get_resource::<Step>().map_or(0, |step| step.0),
+                host,
+                players: away.into_iter().filter(|(key, _)| !players.contains_key(key)).collect(),
+                ..default()
+            },
+            entities,
+            players,
+            resources,
+        }
+    }
+
+    /// The level was opened: from here on, what changes is of the match.
+    pub(super) fn begin(&mut self, world: &mut World, from_file: bool) {
+        self.follow_policy(world);
+        self.values.clear();
+        self.had.clear();
+        let now = world.change_tick();
+        world.increment_change_tick();
+        self.opened = from_file.then_some(now);
+        self.swept = now;
+        if !from_file {
+            return;
+        }
+        let registry = world.resource::<AppTypeRegistry>().clone();
+        let registry = registry.read();
+        let world = &*world;
+        for archetype in world.archetypes().iter().filter(|archetype| !archetype.is_empty()) {
+            let marks: Vec<ComponentId> =
+                archetype.components().iter().copied().filter(|id| self.kind(world, &registry, *id).is_some_and(|kind| kind.marks)).collect();
+            if !marks.is_empty() {
+                self.had.extend(archetype.entities().iter().map(|entity| (entity.id(), marks.clone())));
+            }
+        }
+    }
+}
+
+/// Everything in the world by its name in a save.
+fn by_name(world: &mut World) -> HashMap<String, Entity> {
+    let mut all: Vec<(Option<ObjectId>, Entity)> =
+        world.query_filtered::<(Option<&ObjectId>, Entity), Or<(With<Saveable>, With<ObjectId>)>>().iter(world).map(|(id, entity)| (id.copied(), entity)).collect();
+    all.sort_unstable();
+    let mut here = HashMap::new();
+    for (id, entity) in all {
+        if let Some(id) = id {
+            here.insert(number(&id), entity);
+        }
+        if let Some(name) = name_of(world, entity) {
+            here.entry(name).or_insert(entity);
+        }
+    }
+    here
+}
+
+/// Writes saved values on an entity.
+pub(super) struct Applying<'a> {
+    pub registry: &'a TypeRegistry,
+    pub here: HashMap<String, Entity>,
+    /// How many steps later than the save it is.
+    pub later: u32,
+}
+
+impl Applying<'_> {
+    fn read(&self, path: &str, value: &Value) -> Result<(ReflectComponent, Box<dyn PartialReflect>), String> {
+        let registration = self.registry.get_with_type_path(path).ok_or_else(|| format!("{path}: the game does not know this type"))?;
+        let component = registration.data::<ReflectComponent>().ok_or_else(|| format!("{path}: missing #[reflect(Component)]"))?;
+        let mut reader = Reader { here: &self.here, later: self.later };
+        let value = TypedReflectDeserializer::with_processor(registration, self.registry, &mut reader).deserialize(value).map_err(|err| format!("{path}: {err}"))?;
+        Ok((component.clone(), value))
+    }
+
+    pub(super) fn put(&self, world: &mut World, entity: Entity, saved: &SavedEntity, report: &mut LoadReport) {
+        for (path, value) in &saved.components {
+            match self.read(path, value) {
+                Ok((component, value)) => {
+                    if let Ok(mut entity) = world.get_entity_mut(entity) {
+                        component.insert(&mut entity, &*value, self.registry);
+                        report.values += 1;
+                    }
+                }
+                Err(reason) => report.skipped.push(format!("{}: {reason}", saved.id)),
+            }
+        }
+        for path in &saved.removed {
+            let component = self.registry.get_with_type_path(path).and_then(|registration| registration.data::<ReflectComponent>());
+            if let (Some(component), Ok(mut entity)) = (component, world.get_entity_mut(entity)) {
+                component.remove(&mut entity);
+                report.values += 1;
+            }
+        }
+    }
+}
+
+/// Makes the world what the save says.
+pub(super) fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, String> {
+    let mut report = LoadReport::default();
+    let hooks = world.get_resource::<WorldHooks>().copied();
+    if let Some(hooks) = hooks {
+        // Also when it is the one that is open: as it was before anybody touched it.
+        if !file.level.is_empty() {
+            (hooks.open)(world, &file.level)?;
+        } else {
+            (hooks.name)(world);
+        }
+    }
+    let registry = world.resource::<AppTypeRegistry>().clone();
+    let registry = registry.read();
+    let later = world.get_resource::<Step>().map_or(0, |step| step.0).wrapping_sub(file.step);
+
+    // What the level does not have, first: the others may speak of it.
+    let mut applying = Applying { registry: &registry, here: by_name(world), later };
+    let wanted: HashSet<&str> = file.entities.iter().map(|saved| saved.id.as_str()).collect();
+    let despawn_missing = world.resource::<SaveSettings>().despawn_missing;
+    let extra: Vec<Entity> = world
+        .query_filtered::<(Entity, Has<Saveable>, Option<&ObjectId>, Has<ControlledBy>, Option<&AsMade>), Or<(With<Saveable>, With<Made>)>>()
+        .iter(world)
+        .filter(|(entity, saveable, id, controlled, as_made)| {
+            let made = hooks.is_some() && id.is_some_and(|id| id.is_made()) && as_made.is_none_or(|made| made.root == *entity);
+            !controlled && ((*saveable && despawn_missing) || made)
+        })
+        .map(|(entity, ..)| entity)
+        .filter(|entity| !name_of(world, *entity).is_some_and(|name| wanted.contains(name.as_str())) && !world.get::<ObjectId>(*entity).is_some_and(|id| wanted.contains(number(id).as_str())))
+        .collect();
+    for entity in extra {
+        if world.despawn(entity) {
+            report.despawned += 1;
+        }
+    }
+    let mut new = Vec::new();
+    for saved in &file.entities {
+        if applying.here.contains_key(&saved.id) {
+            report.matched += 1;
+            continue;
+        }
+        let object = number_of(&saved.id);
+        let entity = match object {
+            Some(id) => world.spawn(id).id(),
+            None => world.spawn((Name::new(saved.id.clone()), Saveable::with_id(saved.id.clone()))).id(),
+        };
+        if saved.made && object.is_some() {
+            world.entity_mut(entity).insert(Made);
+        }
+        applying.here.insert(saved.id.clone(), entity);
+        new.push((entity, saved));
+        report.spawned += 1;
+    }
+    let mut built = HashSet::new();
+    if let Some(hooks) = hooks {
+        // What they are made of, then their pieces have a name too.
+        for (entity, saved) in &new {
+            // A piece of an actor that comes with it.
+            if world.get_entity(*entity).is_err() {
+                continue;
+            }
+            applying.put(world, *entity, saved, &mut LoadReport::default());
+            (hooks.build)(world, *entity);
+            built.insert(*entity);
+        }
+        applying.here = by_name(world);
+    }
+    for saved in &file.entities {
+        if let Some(entity) = applying.here.get(&saved.id) {
+            applying.put(world, *entity, saved, &mut report);
+        }
+    }
+    // A piece that came with its actor takes the place of the one that waited for its name.
+    for (entity, saved) in new {
+        if applying.here.get(&saved.id).is_some_and(|other| *other != entity) && world.get_entity(entity).is_ok() {
+            world.despawn(entity);
+        }
+    }
+
+    for (path, value) in &file.resources {
+        let id = registry.get_with_type_path(path).and_then(|registration| world.components().get_id(registration.type_id()));
+        let Some(id) = id.filter(|id| world.resource_entities().get(*id).is_some()) else {
+            report.skipped.push(format!("resource {path}: not present in this game"));
+            continue;
+        };
+        match applying.read(path, value) {
+            Ok((_, value)) => {
+                world.insert_reflect_resource(id, value);
+                report.values += 1;
+            }
+            Err(reason) => report.skipped.push(format!("resource {reason}")),
+        }
+    }
+    if let Some(hooks) = hooks {
+        (hooks.settle)(world);
+    }
+    Ok(report)
+}

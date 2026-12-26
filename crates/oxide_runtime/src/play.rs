@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::reflect::{PartialReflect, ReflectMut, ReflectRef};
 use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, DynamicWorldBuilder, WorldAssetRoot};
-use oxide_protocol::editing::{PlayStart, SceneRecovered, methods};
+use oxide_protocol::editing::{PlayStart, PlayStarted, SceneRecovered, methods};
 use oxide_remote::editor::EditorState;
 use oxide_remote::{CurrentLevel, OxideRemotePlugin, internal_error};
 use serde_json::Value;
@@ -87,6 +87,8 @@ pub fn stop(world: &mut World) -> Result<SceneRecovered, String> {
     };
     world.resource_mut::<Time<Virtual>>().pause();
     let (restored, entities) = restore(world, snapshot)?;
+    #[cfg(feature = "net")]
+    crate::net::close_play(world);
     // A level changed during Play: the scene is the editor's level again, so
     // is the current level (level-scoped patches restart with it).
     let mut current = world.get_resource_or_init::<CurrentLevel>();
@@ -124,8 +126,30 @@ fn restart_scripts(_world: &mut World) {
 
 fn start_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let request: PlayStart = params.map(|params| oxide_remote::parse_params(Some(params))).transpose()?.unwrap_or_default();
-    if request.simulate { simulate(world) } else { start(world) }.map_err(internal_error)?;
-    Ok(Value::Null)
+    #[allow(unused_mut)]
+    let mut started = PlayStarted::default();
+    if request.players > 1 && !request.simulate {
+        #[cfg(not(feature = "net"))]
+        return Err(internal_error("this game is built without the feature `net` of oxide_runtime: only one can play"));
+        // Before Play begins: the others start from the level as it is in the editor.
+        #[cfg(feature = "net")]
+        {
+            if world.contains_resource::<PlaySnapshot>() {
+                return Err(internal_error("already playing"));
+            }
+            crate::actors::instance::spawn_waiting(world);
+            started.join = Some(crate::net::open_play(world, request.players).map_err(internal_error)?);
+        }
+    }
+    if let Err(err) = if request.simulate { simulate(world) } else { start(world) } {
+        #[cfg(feature = "net")]
+        crate::net::close_play(world);
+        return Err(internal_error(err));
+    }
+    // What changes from here on is of the match.
+    #[cfg(feature = "gameplay")]
+    oxide_gameplay::save::level_opened(world, true);
+    serde_json::to_value(started).map_err(|err| internal_error(err.to_string()))
 }
 
 fn stop_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {

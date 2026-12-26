@@ -8,7 +8,7 @@ publish.workspace = true
 [features]
 # The network itself. Without it the crate is only the vocabulary (who has the authority,
 # what is shared), which costs nothing: a game that is played alone has the same code.
-online = ["dep:bevy_replicon", "dep:bevy_replicon_renet2", "dep:postcard", "dep:windows", "bevy/bevy_state"]
+online = ["dep:argon2", "dep:bevy_replicon", "dep:bevy_replicon_renet2", "dep:postcard", "dep:windows", "bevy/bevy_state"]
 
 [dependencies]
 bevy.workspace = true
@@ -18,6 +18,8 @@ serde.workspace = true
 bevy_replicon = { version = "=0.45.11", default-features = false, features = ["client", "server"], optional = true }
 # The bytes: UDP with netcode's handshake and encryption.
 bevy_replicon_renet2 = { version = "=1.0.2", default-features = false, features = ["renet_serde", "native_transport", "client", "server"], optional = true }
+# From the password of a match to the key of its connections.
+argon2 = { version = "0.5", default-features = false, features = ["alloc"], optional = true }
 postcard = { version = "1.1", default-features = false, features = ["use-std"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

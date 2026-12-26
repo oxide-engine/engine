@@ -42,11 +42,19 @@ fn add<W: Write + std::io::Seek>(
         } else {
             // Zip64 only for files over 4 GiB (large packed assets).
             let large = entry.metadata()?.len() >= u32::MAX as u64;
-            zip.start_file(name, options.large_file(large))?;
+            // On Linux the zip says which file is a program.
+            let mode = if is_elf(&entry.path()) { 0o755 } else { 0o644 };
+            zip.start_file(name, options.large_file(large).unix_permissions(mode))?;
             std::io::copy(&mut Stoppable(File::open(entry.path())?, cancel), zip)?;
         }
     }
     Ok(())
+}
+
+fn is_elf(path: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0; 4];
+    File::open(path).is_ok_and(|mut file| file.read_exact(&mut start).is_ok()) && start == *b"\x7fELF"
 }
 
 #[cfg(test)]

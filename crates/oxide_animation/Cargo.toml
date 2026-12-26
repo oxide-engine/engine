@@ -16,6 +16,8 @@ oxide_axes.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 oxide_physics = { workspace = true, optional = true }
+# What the server of a match moves is not moved here too.
+oxide_net.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Same version as the runtime (scene, mixer, effects).

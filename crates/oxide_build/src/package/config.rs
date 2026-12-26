@@ -49,9 +49,14 @@ impl ProductInfo {
         parts
     }
 
-    /// Name of the folder and of the zip: `Gameplay Demo` 0.1.0 → `GameplayDemo-0.1.0-win64`.
+    /// Name of the folder and of the zip: `Gameplay Demo` 0.1.0 → `GameplayDemo-0.1.0-server-linux64`.
+    pub fn bundle_of(&self, kind: super::Kind) -> String {
+        format!("{}-{}-{}", executable_name(&self.name), self.version, kind.suffix())
+    }
+
+    /// That of the game: `GameplayDemo-0.1.0-win64`.
     pub fn bundle_name(&self) -> String {
-        format!("{}-{}-win64", executable_name(&self.name), self.version)
+        self.bundle_of(super::Kind::Game)
     }
 }
 

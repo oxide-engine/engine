@@ -41,11 +41,15 @@ pub struct NetHost {
     pub max_players: Option<u32>,
     /// Only for games on this machine.
     pub this_machine_only: bool,
+    /// Who does not know it stays out, and the connection is encrypted.
+    pub password: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetJoin {
     pub address: String,
+    #[serde(default)]
+    pub password: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]

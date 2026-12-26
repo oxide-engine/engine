@@ -45,7 +45,8 @@ pub(crate) fn name_resources(world: &mut World) {
 /// An object with an id is the same one on every machine that has it.
 pub(crate) fn sign(named: On<Insert<ObjectId>>, ids: Query<&ObjectId>, mut commands: Commands) {
     if let Ok(id) = ids.get(named.entity) {
-        commands.entity(named.entity).try_insert(Signature::from_hash(id.0));
+        // Taken away first: a signature that is only written over keeps its old name.
+        commands.entity(named.entity).try_remove::<Signature>().try_insert(Signature::from_hash(id.0));
     }
 }
 
@@ -72,7 +73,7 @@ impl Plugin for RulesPlugin {
     fn finish(&self, app: &mut App) {
         // By name, not in the order of the code: a server built without the looks has other
         // plugins, and both sides must number the components in the same way.
-        let rules: Vec<fn(&mut App)> = app.world().resource::<SharedTypes>().types.values().copied().collect();
+        let rules: Vec<fn(&mut App)> = app.world().resource::<SharedTypes>().types.values().map(|(_, rule)| *rule).collect();
         for rule in rules {
             rule(app);
         }

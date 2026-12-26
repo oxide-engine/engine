@@ -84,8 +84,18 @@ oxide_terrain = { workspace = true, optional = true }
 oxide_water = { workspace = true, optional = true }
 oxide_live = { workspace = true, optional = true }
 anyhow.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+# Not used by itself: Bevy's handler of Ctrl+C also hears a server being stopped by the
+# machine (SIGTERM, the console that is closed), so that the world is saved before.
+ctrlc = { version = "3.4", features = ["termination"] }
 
 [dev-dependencies]
 # To write [cvars] in the console variables tests.
 toml = "0.9"
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+
+# A server on Linux opens no window, but Bevy's windows are in the program: their library
+# is looked for only when one is opened, and nothing has to be installed for it.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["wayland-dlopen"] }

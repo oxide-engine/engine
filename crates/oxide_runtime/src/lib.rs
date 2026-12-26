@@ -60,6 +60,7 @@ pub mod studio;
 #[cfg(feature = "render")]
 pub mod thumbnails;
 pub mod scene;
+mod server;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;
 #[cfg(feature = "tarsia")]
@@ -128,6 +129,23 @@ fn shown_name(title: &str) -> String {
     project.map(|project| project.name().to_owned()).filter(|name| !name.trim().is_empty()).unwrap_or_else(|| title.to_owned())
 }
 
+/// How often a server without a window goes round: once for each step of the game.
+const SERVER_FRAME: std::time::Duration = std::time::Duration::from_micros(15_625);
+
+/// How the program was started. A dedicated server (`oxide package --server`) is one
+/// without being told.
+pub(crate) fn launch_args() -> LaunchArgs {
+    if option_env!("OXIDE_DEDICATED").is_none() {
+        return LaunchArgs::from_env();
+    }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("A dedicated server.\n\n  --port <n>  --max-players <n>  --password <text>  --world <name>  --data <folder>\n\nREADME.txt says what they do.");
+        std::process::exit(0);
+    }
+    LaunchArgs::parse_server(args)
+}
+
 impl OxidePlugins {
     pub fn new(title: impl Into<String>) -> Self {
         Self { title: title.into() }
@@ -136,13 +154,16 @@ impl OxidePlugins {
 
 impl PluginGroup for OxidePlugins {
     fn build(self) -> PluginGroupBuilder {
-        let launch = LaunchArgs::from_env();
+        let launch = launch_args();
         #[cfg(feature = "gameplay")]
         let title = self.title.clone();
         let name = shown_name(&self.title);
         let hosted = launch.parent_hwnd.is_some();
+        // The same program, for a machine where nobody sits: no window, no graphics card, no
+        // sound card. The rules, the physics and the animations are the ones of the game.
+        let server = matches!(launch.into_match, Some(oxide_protocol::net::MatchLaunch::Serve { .. }));
         // Before LogPlugin: the file layer must find the file already open.
-        diagnostics::init(&self.title, hosted);
+        diagnostics::init(&self.title, hosted || server);
         let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch.clone()).closed_by_default(cvars::shipping())))))))));
         let remote = level::register(remote);
         #[cfg(feature = "net")]
@@ -171,16 +192,17 @@ impl PluginGroup for OxidePlugins {
         let remote = oxide_water::register_methods(remote);
         #[cfg(feature = "live")]
         let remote = oxide_live::register_methods(remote);
+        let quiet = if server { server::QUIET } else { "" };
         let plugins = DefaultPlugins
             .build()
             .set(LogPlugin {
                 custom_layer: diagnostics::file_layer,
                 // A gamepad without a mapping is not a problem of the project.
-                filter: format!("{},gilrs=error", bevy::log::DEFAULT_FILTER),
+                filter: format!("{},gilrs=error{quiet}", bevy::log::DEFAULT_FILTER),
                 ..default()
             })
             .set(WindowPlugin {
-                primary_window: Some(Window {
+                primary_window: (!server).then(|| Window {
                     title: name.clone(),
                     // Inside the editor the window is born hidden and borderless:
                     // it becomes visible only after attaching to the viewport.
@@ -188,6 +210,7 @@ impl PluginGroup for OxidePlugins {
                     visible: !hosted,
                     ..default()
                 }),
+                exit_condition: if server { bevy::window::ExitCondition::DontExit } else { bevy::window::ExitCondition::OnAllClosed },
                 ..default()
             })
             .add(remote)
@@ -200,7 +223,7 @@ impl PluginGroup for OxidePlugins {
             .add(console_commands::ConsoleCommandsPlugin { hosted })
             .add(game_window::GameWindowPlugin { hosted });
         #[cfg(windows)]
-        let plugins = if hosted { plugins } else { plugins.add(window_icon::WindowIconPlugin) };
+        let plugins = if hosted || server { plugins } else { plugins.add(window_icon::WindowIconPlugin) };
         #[cfg(feature = "physics")]
         let plugins = plugins
             .set(bevy::app::TaskPoolPlugin { task_pool_options: oxide_physics::task_pool_options() })
@@ -219,6 +242,17 @@ impl PluginGroup for OxidePlugins {
         } else {
             plugins
         };
+        let plugins = if server {
+            use bevy::render::settings::WgpuSettings;
+            plugins
+                .set(bevy::render::RenderPlugin { render_creation: WgpuSettings { backends: None, ..default() }.into(), ..default() })
+                .disable::<bevy::winit::WinitPlugin>()
+                .disable::<bevy::gilrs::GilrsPlugin>()
+                .add(bevy::app::ScheduleRunnerPlugin::run_loop(SERVER_FRAME))
+                .add(server::ServerPlugin)
+        } else {
+            plugins
+        };
         #[cfg(feature = "gameplay")]
         let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title: title.clone() });
         #[cfg(feature = "net")]
@@ -228,7 +262,7 @@ impl PluginGroup for OxidePlugins {
         #[cfg(feature = "audio")]
         let plugins = plugins
             .disable::<bevy::audio::AudioPlugin>()
-            .add(oxide_audio::OxideAudioPlugin::default())
+            .add(oxide_audio::OxideAudioPlugin { silent: server })
             .add(AudioContentPlugin);
         #[cfg(feature = "ui")]
         let plugins = plugins.add(oxide_ui::OxideUiPlugin).add(ui_glue::UiGluePlugin { title: name });

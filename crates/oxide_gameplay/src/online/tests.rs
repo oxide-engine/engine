@@ -62,7 +62,7 @@ impl Match {
             .map(|index| {
                 let mut client = app(&format!("client {index}"));
                 client.insert_resource(slow);
-                client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}") }));
+                client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
                 client
             })
             .collect();
@@ -114,7 +114,7 @@ fn hold(app: &mut App, action: &str, value: Vec2) {
 #[test]
 fn everybody_sees_everybody() {
     let mut all = Match::new(2, default());
-    let expected = |me: u32| vec![(1, me == 1, "Player 1".to_owned()), (2, me == 2, "client 0".to_owned()), (3, me == 3, "client 1".to_owned())];
+    let expected = |me: u32| vec![(1, me == 1, "host".to_owned()), (2, me == 2, "client 0".to_owned()), (3, me == 3, "client 1".to_owned())];
     let server = numbers(&mut all.server);
     // Which of the two came first is up to the network.
     if server[1].2 == "client 0" {
@@ -267,14 +267,14 @@ fn leaving() {
     assert_eq!(numbers(&mut all.clients[0]).len(), 2);
     let gone = &mut all.clients[1];
     assert_eq!(*gone.world().resource::<Role>(), Role::Alone);
-    assert_eq!(numbers(gone), [(1, true, "Player 1".to_owned())]);
+    assert_eq!(numbers(gone), [(1, true, "client 1".to_owned())]);
     assert_eq!(gone.world_mut().query::<&Places>().iter(gone.world()).count(), 1, "the crate of the level stays");
     // The server closes: the reason is said.
     all.server.world_mut().write_message(SessionRequest::Leave);
     all.run(30);
     let session = all.clients[0].world().resource::<Session>().clone();
     assert_eq!((session.state, session.error.as_str()), (SessionState::Offline, "the match was closed"));
-    assert_eq!(numbers(&mut all.server), [(1, true, "Player 1".to_owned())]);
+    assert_eq!(numbers(&mut all.server), [(1, true, "host".to_owned())]);
     assert_eq!(all.server.world().resource::<State<GameState>>().get(), &GameState::Playing, "who hosted plays on");
 }
 
@@ -370,7 +370,7 @@ fn a_full_match_says_so() {
     let port = all.server.world().resource::<Session>().port;
     all.clients.push(app("late"));
     for client in &mut all.clients {
-        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}") }));
+        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
     }
     all.run(100);
     let mut errors: Vec<String> = all.clients.iter().map(|client| client.world().resource::<Session>().error.clone()).collect();
@@ -378,17 +378,40 @@ fn a_full_match_says_so() {
     assert_eq!(errors, ["", "the match is full"]);
 }
 
+/// With the password one gets in; without it, or with another, nobody answers.
+#[test]
+fn a_password() {
+    let mut server = app("host");
+    server.world_mut().write_message(SessionRequest::Host(HostOptions { port: 0, this_machine_only: true, password: "seven dwarfs".to_owned(), ..default() }));
+    server.update();
+    server.update();
+    let port = server.world().resource::<Session>().port;
+    let mut try_with = |password: &str, frames: usize| {
+        let mut client = app("client");
+        client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), password: password.to_owned() }));
+        for _ in 0..frames {
+            server.update();
+            client.update();
+        }
+        (client.world().resource::<Session>().state, numbers(&mut server).len())
+    };
+    // Two seconds: enough for whoever is let in.
+    assert_eq!(try_with("", 128), (SessionState::Connecting, 1));
+    assert_eq!(try_with("eight dwarfs", 128), (SessionState::Connecting, 1));
+    assert_eq!(try_with("seven dwarfs", 128), (SessionState::Playing, 2));
+}
+
 #[test]
 fn nobody_answers() {
     let mut client = app("client");
     // A port that is surely free: it was just given to somebody who left.
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}") }));
+    client.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
     for _ in 0..64 * 40 {
         client.update();
         let session = client.world().resource::<Session>();
         if session.state == SessionState::Offline && !session.error.is_empty() {
-            assert_eq!(session.error, "nobody answered");
+            assert!(session.error.starts_with("nobody answered"), "{}", session.error);
             assert_eq!(*client.world().resource::<Role>(), Role::Alone);
             return;
         }

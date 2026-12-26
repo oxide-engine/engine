@@ -213,13 +213,13 @@ pub struct MoverState {
     /// Seconds of its run, waits included, when it last set off.
     pub(crate) before: f32,
     /// The step at which it last set off; `None`: it stands still.
-    pub(crate) since: Option<u32>,
+    pub(crate) since: Option<Step>,
     pub(crate) started: bool,
 }
 
 impl MoverState {
     fn time(&self, step: Step, step_secs: f32) -> f32 {
-        self.before + self.since.map_or(0.0, |since| step.since(since).max(0) as f32 * step_secs)
+        self.before + self.since.map_or(0.0, |since| step.since(since.0).max(0) as f32 * step_secs)
     }
 }
 
@@ -245,7 +245,7 @@ pub struct DoorState {
 /// A [`Pickup`] that was taken, and the step when it was.
 #[derive(Component, Reflect, Clone, Copy, Debug, Default, PartialEq)]
 #[reflect(Component, Default)]
-pub struct Taken(u32);
+pub struct Taken(Step);
 
 /// Who is inside each sensor.
 #[derive(Resource, Default)]
@@ -384,7 +384,7 @@ fn start_movers(
             // The step that begins now is already on its way.
             let last = step.0.wrapping_sub(1);
             let before = state.time(Step(last), time.delta_secs());
-            *state = MoverState { before, since: goes.then_some(last), started };
+            *state = MoverState { before, since: goes.then_some(Step(last)), started };
         }
     }
 }
@@ -527,13 +527,13 @@ fn pick_up(
             inventory.add(&pickup.item, pickup.amount);
         }
         messages.write(PickedUp { pickup: entity, player, item: pickup.item.clone(), amount: pickup.amount });
-        commands.entity(entity).try_insert(Taken(step.0));
+        commands.entity(entity).try_insert(Taken(*step));
     }
 }
 
 fn come_back((time, step): (Res<Time>, Res<Step>), taken: Query<(Entity, &Pickup, &Taken)>, mut commands: Commands) {
     for (entity, pickup, taken) in &taken {
-        if pickup.respawn_seconds > 0.0 && step.since(taken.0) as f32 * time.delta_secs() >= pickup.respawn_seconds {
+        if pickup.respawn_seconds > 0.0 && step.since(taken.0.0) as f32 * time.delta_secs() >= pickup.respawn_seconds {
             commands.entity(entity).try_remove::<Taken>();
         }
     }

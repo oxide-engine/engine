@@ -18,7 +18,7 @@ pub use bevy_replicon as replicon;
 pub use clock::{Beat, ClockSystems, NetClock, SEND_EVERY, STEPS_LEAD};
 pub use places::{PlaceSystems, Places};
 pub use session::{
-    HostOptions, JoinOptions, LevelReady, MatchLevel, Peer, PeerJoined, PeerLeft, PeerReady, Session, SessionEnded, SessionRequest, SessionState, WhoIAm,
+    HostOptions, JoinOptions, LevelReady, MatchLevel, Peer, PeerJoined, PeerLeft, PeerReady, Session, SessionEnded, SessionRequest, SessionState, WhoIAm, host_now,
 };
 pub use socket::SlowNetwork;
 

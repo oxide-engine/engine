@@ -1,20 +1,19 @@
-//! Saves: `Reflect` components and resources in slots on disk.
+//! Saves: the world of a game in slots on disk.
 //!
-//! - Entities with [`Saveable`] are saved. The identity is `Saveable::id`, or
-//!   the `Name` if the id is empty: on loading a saved entity finds
-//!   the one with the same id; if it no longer exists it is recreated.
-//! - For each entity the components that [`SavePolicy`] accepts are saved: by
-//!   default those of the game (crates outside the engine) plus `Transform`,
-//!   `Visibility` and the AI and match state of this crate. Resources
-//!   with the same criterion.
-//! - The file is JSON with a header: format, Oxide's format version
-//!   and the game's data version ([`SaveSettings::data_version`]).
-//!   An older save goes through the game's [`SaveMigrations`]
-//!   before being applied; a newer one is rejected.
-//! - Capturing the state is on the main thread (the world is needed), but
-//!   encoding, writing (atomic), reading, decoding and migrations run
-//!   in the IO pool. Results arrive as [`SaveFinished`] and
+//! - **What is saved**, and what is not, is in [`world`]: what play changed, nothing of what
+//!   is in the level and in the actors. A component that the others see
+//!   ([`share`](oxide_net::ShareAppExt::share)) and one of the game are saved by themselves.
+//!   [`Saveable`] marks any other object, and gives it a name of its own if it needs one.
+//! - **Who saves.** Whoever decides what happens: the game played alone, who hosts a match, a
+//!   server. On the machine of a player who joined a save is refused.
+//! - **The people** of the world have their things under their identity ([`players`]): also
+//!   who is away.
+//! - Reading the world is on the main thread; encoding, writing (atomic), reading, decoding
+//!   and migrations run in the IO pool. Results arrive as [`SaveFinished`] and
 //!   [`LoadFinished`] messages and are also in [`SaveStatus`].
+//! - A save of an older version of the game's data ([`SaveSettings::data_version`]) goes
+//!   through the game's [`SaveMigrations`] before being applied; a newer one is rejected.
+//! - [`SaveSettings::autosave_minutes`] saves by itself, a little at every frame.
 //!
 //! ```ignore
 //! fn quick_save(keys: Res<ButtonInput<KeyCode>>, mut save: MessageWriter<SaveRequest>) {
@@ -24,23 +23,35 @@
 //! }
 //! ```
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod file;
+mod players;
+mod world;
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use bevy::ecs::component::ComponentId;
 use bevy::prelude::*;
-use bevy::reflect::serde::{TypedReflectDeserializer, TypedReflectSerializer};
-use bevy::reflect::{TypePath, TypeRegistry};
+use bevy::reflect::TypePath;
 use bevy::tasks::{IoTaskPool, Task, block_on, futures_lite::future};
-use serde::de::DeserializeSeed;
+use oxide_net::{Role, has_authority};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
-/// Version of the file format (the envelope). The game's data has its
-/// own version, [`SaveSettings::data_version`].
-pub const SAVE_FORMAT_VERSION: u32 = 1;
-const SAVE_FORMAT: &str = "oxide-save";
+pub use file::{SaveFile, SavedEntity, SavedPlayer, SavedValues, SlotInfo, write_atomic};
+pub use players::AwayPlayers;
+#[cfg(feature = "online")]
+pub(crate) use players::remember;
+pub(crate) use players::forget;
+pub use world::{AsMade, WorldHooks};
+
+use crate::flow::GameState;
+use world::Memory;
+
+/// The slot of the saves that the game makes by itself.
+pub const AUTOSAVE_SLOT: &str = "autosave";
+
+/// How long a frame may work at the next automatic save.
+const AUTOSAVE_SLICE: Duration = Duration::from_millis(1);
 
 /// An entity to save.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
@@ -59,19 +70,23 @@ impl Saveable {
 /// Where and how to save.
 #[derive(Resource, Clone, Debug)]
 pub struct SaveSettings {
-    /// Folder of the slots (`<slot>.json`).
+    /// Folder of the slots (`<slot>.oxsave`).
     pub directory: PathBuf,
     /// Version of the game's data: it must be raised when the saved components
     /// change in an incompatible way, together with a migration.
     pub data_version: u32,
     /// On loading, destroys the `Saveable` entities that the save does not
-    /// contain (for example an enemy created after the save).
+    /// contain. Those that a level or an actor made are always right without it.
     pub despawn_missing: bool,
+    /// Every how many minutes of play the world is saved by itself; 0: never.
+    pub autosave_minutes: f32,
+    /// Where: [`AUTOSAVE_SLOT`], or the slot of the world that a server keeps.
+    pub autosave_slot: String,
 }
 
 impl Default for SaveSettings {
     fn default() -> Self {
-        Self { directory: PathBuf::from("saves"), data_version: 1, despawn_missing: false }
+        Self { directory: PathBuf::from("saves"), data_version: 1, despawn_missing: false, autosave_minutes: 0.0, autosave_slot: AUTOSAVE_SLOT.into() }
     }
 }
 
@@ -94,7 +109,19 @@ impl Default for SavePolicy {
         include.extend(crate::persistent_type_paths().into_iter().map(str::to_owned));
         Self {
             include,
-            exclude: [Saveable::type_path()].into_iter().map(str::to_owned).collect(),
+            exclude: [
+                Saveable::type_path(),
+                // How the game is made, not what happened in it.
+                crate::flow::GameMode::type_path(),
+                // Of the match as it goes on, not of the world.
+                "oxide_gameplay::player::ControlledBy",
+                "oxide_gameplay::player::Controls",
+                "oxide_gameplay::online::CharacterNews",
+                "oxide_net::id::ObjectId",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
             engine_prefixes: ["bevy", "oxide_", "core::", "alloc::", "std::"]
                 .into_iter()
                 .chain(oxide_physics::ENGINE_TYPE_PREFIXES.iter().copied())
@@ -137,40 +164,6 @@ impl SaveMigrations {
         self.0.sort_by_key(|(v, _)| *v);
         self
     }
-}
-
-/// The content of a save file.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct SaveFile {
-    pub format: String,
-    pub format_version: u32,
-    pub data_version: u32,
-    pub slot: String,
-    /// Seconds since 1/1/1970 (UTC).
-    pub saved_at: u64,
-    /// Free label for menus ("Level 2 - 3 coins").
-    pub label: String,
-    pub entities: Vec<SavedEntity>,
-    /// type path → value.
-    pub resources: BTreeMap<String, Value>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct SavedEntity {
-    pub id: String,
-    /// type path → value.
-    pub components: BTreeMap<String, Value>,
-}
-
-/// Summary of a slot, for menus and BRP.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Reflect)]
-pub struct SlotInfo {
-    pub slot: String,
-    pub saved_at: u64,
-    pub label: String,
-    pub data_version: u32,
-    pub entities: usize,
-    pub bytes: u64,
 }
 
 /// Requests to the save system.
@@ -232,7 +225,7 @@ pub struct SaveStatus {
 
 enum IoResult {
     Saved(String, Result<SlotInfo, String>),
-    Loaded(String, Result<(SaveFile, Option<u32>), String>),
+    Loaded(String, Result<(Box<SaveFile>, Option<u32>), String>),
     Deleted(String, Result<(), String>),
     Slots(Result<Vec<SlotInfo>, String>),
 }
@@ -241,215 +234,114 @@ enum IoResult {
 struct SaveTasks(Vec<Task<IoResult>>);
 
 pub(crate) fn plugin(app: &mut App) {
+    crate::net_core(app);
     app.init_resource::<SaveSettings>()
         .init_resource::<SavePolicy>()
         .init_resource::<SaveMigrations>()
         .init_resource::<SaveStatus>()
         .init_resource::<SaveTasks>()
+        .init_resource::<Memory>()
+        .init_resource::<AwayPlayers>()
+        .init_resource::<Autosave>()
+        .register_type::<Saveable>()
         .add_message::<SaveRequest>()
         .add_message::<SaveFinished>()
         .add_message::<LoadFinished>()
-        .add_systems(Last, (start_requests, finish_tasks).chain());
+        .add_systems(FixedPostUpdate, players::give_back.run_if(players::somebody_is_expected))
+        .add_systems(
+            Last,
+            (autosave.run_if(has_authority).run_if(crate::character::game_running).run_if(resource_exists::<State<GameState>>), start_requests, finish_tasks).chain(),
+        );
 }
 
 /// Captures the state to save (main thread).
 pub fn capture(world: &mut World, slot: &str, label: &str) -> SaveFile {
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
-    let policy = world.resource::<SavePolicy>().clone();
-    let data_version = world.resource::<SaveSettings>().data_version;
-
-    let mut rows: Vec<(Entity, String)> = world
-        .query::<(Entity, &Saveable, Option<&Name>)>()
-        .iter(world)
-        .map(|(entity, saveable, name)| {
-            let id = if saveable.id.is_empty() { name.map(|n| n.as_str().to_owned()).unwrap_or_default() } else { saveable.id.clone() };
-            (entity, id)
-        })
-        .collect();
-    rows.sort_by_key(|(entity, _)| *entity);
-    let mut seen = HashSet::new();
-    let entities = rows
-        .into_iter()
-        .filter(|(_, id)| {
-            if id.is_empty() {
-                warn_once!("save: a Saveable entity without id or Name is not saved");
-                return false;
-            }
-            if !seen.insert(id.clone()) {
-                warn!("save: id \"{id}\" is repeated, only the first entity is saved");
-                return false;
-            }
-            true
-        })
-        .map(|(entity, id)| {
-            let ids: Vec<ComponentId> = world.entity(entity).archetype().components().to_vec();
-            let components = ids.into_iter().filter_map(|c| serialize_component(world, entity, c, &registry, &policy)).collect();
-            SavedEntity { id, components }
-        })
-        .collect();
-    let resources = world
-        .resource_entities()
-        .iter()
-        .collect::<Vec<_>>()
-        .into_iter()
-        .filter_map(|(id, entity)| serialize_component(world, entity, id, &registry, &policy))
-        .collect();
-    SaveFile {
-        format: SAVE_FORMAT.into(),
-        format_version: SAVE_FORMAT_VERSION,
-        data_version,
-        slot: slot.into(),
-        saved_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-        label: label.into(),
-        entities,
-        resources,
-    }
+    draft(world, slot, label).finish()
 }
 
-fn serialize_component(
-    world: &World,
-    entity: Entity,
-    component: ComponentId,
-    registry: &TypeRegistry,
-    policy: &SavePolicy,
-) -> Option<(String, Value)> {
-    let type_id = world.components().get_info(component)?.type_id()?;
-    let registration = registry.get(type_id)?;
-    let type_path = registration.type_info().type_path();
-    if !policy.saves(type_path) {
-        return None;
-    }
-    let reflected = registration.data::<ReflectComponent>()?.reflect(world.entity(entity))?;
-    match serde_json::to_value(TypedReflectSerializer::new(reflected.as_partial_reflect(), registry)) {
-        Ok(value) => Some((type_path.to_owned(), value)),
-        Err(err) => {
-            warn_once!("save: `{type_path}` cannot be serialized: {err}");
-            None
-        }
-    }
+fn draft(world: &mut World, slot: &str, label: &str) -> world::Draft {
+    world.resource_scope(|world, mut memory: Mut<Memory>| memory.draft(world, slot, label))
 }
 
-fn deserialize(registry: &TypeRegistry, type_path: &str, value: &Value) -> Result<Box<dyn PartialReflect>, String> {
-    let registration =
-        registry.get_with_type_path(type_path).ok_or_else(|| format!("{type_path}: type is not registered"))?;
-    if registration.data::<ReflectComponent>().is_none() {
-        return Err(format!("{type_path}: missing #[reflect(Component)]"));
-    }
-    TypedReflectDeserializer::new(registration, registry)
-        .deserialize(value)
-        .map_err(|err| format!("{type_path}: {err}"))
+/// Saves now, and returns when the file is on disk: for a program that is about to close.
+pub fn save_now(world: &mut World, slot: &str, label: &str) -> Result<SlotInfo, String> {
+    let directory = world.resource::<SaveSettings>().directory.clone();
+    file::write(&directory, &capture(world, slot, label))
 }
 
 /// Applies a save to the world (main thread).
-pub fn apply(world: &mut World, file: &SaveFile) -> LoadReport {
-    let mut report = LoadReport::default();
-    let despawn_missing = world.resource::<SaveSettings>().despawn_missing;
-    let existing: HashMap<String, Entity> = world
-        .query::<(Entity, &Saveable, Option<&Name>)>()
-        .iter(world)
-        .filter_map(|(entity, saveable, name)| {
-            let id = if saveable.id.is_empty() { name?.as_str().to_owned() } else { saveable.id.clone() };
-            Some((id, entity))
-        })
-        .collect();
-    let registry = world.resource::<AppTypeRegistry>().clone();
-    let registry = registry.read();
-    let saved_ids: HashSet<&str> = file.entities.iter().map(|e| e.id.as_str()).collect();
-
-    for saved in &file.entities {
-        let entity = match existing.get(&saved.id) {
-            Some(&entity) => {
-                report.matched += 1;
-                entity
-            }
-            None => {
-                report.spawned += 1;
-                world.spawn((Name::new(saved.id.clone()), Saveable::with_id(saved.id.clone()))).id()
-            }
-        };
-        for (type_path, value) in &saved.components {
-            match deserialize(&registry, type_path, value) {
-                Ok(reflected) => {
-                    let component = registry
-                        .get_with_type_path(type_path)
-                        .and_then(|r| r.data::<ReflectComponent>())
-                        .expect("checked in deserialize");
-                    component.insert(&mut world.entity_mut(entity), &*reflected, &registry);
-                    report.values += 1;
-                }
-                Err(reason) => report.skipped.push(format!("{}: {reason}", saved.id)),
-            }
-        }
-    }
-    if despawn_missing {
-        for (id, entity) in &existing {
-            if !saved_ids.contains(id.as_str()) {
-                world.despawn(*entity);
-                report.despawned += 1;
-            }
-        }
-    }
-    for (type_path, value) in &file.resources {
-        let reflected = match deserialize(&registry, type_path, value) {
-            Ok(reflected) => reflected,
-            Err(reason) => {
-                report.skipped.push(format!("resource {reason}"));
-                continue;
-            }
-        };
-        let component = registry.get_with_type_path(type_path).and_then(|r| world.components().get_id(r.type_id()));
-        match component.filter(|id| world.resource_entities().get(*id).is_some()) {
-            Some(id) => {
-                world.insert_reflect_resource(id, reflected);
-                report.values += 1;
-            }
-            None => report.skipped.push(format!("resource {type_path}: not present in this game")),
-        }
-    }
-    report
+pub fn apply(world: &mut World, file: &SaveFile) -> Result<LoadReport, String> {
+    let report = world::apply(world, file)?;
+    players::expect(world, file.players.clone(), &file.host);
+    players::give_back(world);
+    Ok(report)
 }
 
-/// Writes a file atomically: first a temporary file next to it, then the
-/// rename. A crash halfway leaves the old file intact.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+/// Whoever opens levels says so, when the objects of the level are in the world: what
+/// changes from now on is what a save remembers. `from_file`: the level can be opened again.
+pub fn level_opened(world: &mut World, from_file: bool) {
+    if !world.contains_resource::<Memory>() {
+        return;
     }
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path)
+    world.resource_scope(|world, mut memory: Mut<Memory>| memory.begin(world, from_file));
+    // Whoever is away was somewhere in the other level.
+    for player in world.resource_mut::<AwayPlayers>().0.values_mut() {
+        for piece in player.pawn.iter_mut().filter(|piece| piece.id.is_empty()) {
+            piece.components.remove(Transform::type_path());
+        }
+    }
 }
 
-fn slot_path(directory: &Path, slot: &str) -> Result<PathBuf, String> {
-    let valid = !slot.is_empty() && slot.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-    if !valid {
-        return Err(format!("invalid slot name \"{slot}\" (use letters, digits, - and _)"));
-    }
-    Ok(directory.join(format!("{slot}.json")))
+/// How near the next automatic save is.
+#[derive(Resource, Default)]
+struct Autosave {
+    secs: f32,
+    /// It is being prepared.
+    warm: bool,
+    /// Since the last look at what changed.
+    since_sweep: f32,
 }
 
-fn summary(file: &SaveFile, bytes: u64) -> SlotInfo {
-    SlotInfo {
-        slot: file.slot.clone(),
-        saved_at: file.saved_at,
-        label: file.label.clone(),
-        data_version: file.data_version,
-        entities: file.entities.len(),
-        bytes,
+/// Bevy forgets when something changed after about a day: what changed is looked for often
+/// enough, also in a game that is never saved.
+const SWEEP_SECS: f32 = 600.0;
+
+fn autosave(world: &mut World) {
+    let secs = world.resource::<Time<Real>>().delta_secs();
+    let playing = matches!(world.resource::<State<GameState>>().get(), GameState::Playing | GameState::Paused);
+    let settings = world.resource::<SaveSettings>();
+    let every = settings.autosave_minutes * 60.0;
+    let slot = settings.autosave_slot.clone();
+    let mut autosave = world.resource_mut::<Autosave>();
+    autosave.since_sweep += secs;
+    if autosave.since_sweep >= SWEEP_SECS {
+        autosave.since_sweep = 0.0;
+        world.resource_scope(|world, mut memory: Mut<Memory>| memory.sweep(world));
+        return;
+    }
+    if every <= 0.0 || !playing {
+        return;
+    }
+    autosave.secs += secs;
+    if autosave.secs < every {
+        return;
+    }
+    // First what changed in the last minutes, a little at a time. The save itself is of one
+    // frame: it reads again only what changed while this went on.
+    if !std::mem::replace(&mut autosave.warm, true) {
+        world.resource_scope(|world, mut memory: Mut<Memory>| memory.sweep(world));
+        return;
+    }
+    let until = Instant::now() + AUTOSAVE_SLICE;
+    if world.resource_scope(|world, mut memory: Mut<Memory>| memory.refresh(world, None, Some(until))) {
+        *world.resource_mut::<Autosave>() = Autosave::default();
+        world.write_message(SaveRequest::save(slot));
     }
 }
 
 /// Reads, verifies and migrates a save (IO thread).
-fn read_save(path: &Path, current: u32, migrations: &[(u32, Migration)]) -> Result<(SaveFile, Option<u32>), String> {
-    let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let mut file: SaveFile = serde_json::from_slice(&bytes).map_err(|err| format!("{}: {err}", path.display()))?;
-    if file.format != SAVE_FORMAT {
-        return Err(format!("{}: not an Oxide save", path.display()));
-    }
-    if file.format_version > SAVE_FORMAT_VERSION {
-        return Err(format!("save format {} is newer than {SAVE_FORMAT_VERSION}", file.format_version));
-    }
+fn read_save(directory: &Path, slot: &str, current: u32, migrations: &[(u32, Migration)]) -> Result<(Box<SaveFile>, Option<u32>), String> {
+    let mut file = file::read(&file::slot_path(directory, slot)?)?;
     if file.data_version > current {
         return Err(format!("save data version {} is newer than the game ({current})", file.data_version));
     }
@@ -463,33 +355,18 @@ fn read_save(path: &Path, current: u32, migrations: &[(u32, Migration)]) -> Resu
         (migration.1)(&mut file);
         file.data_version = from + 1;
     }
-    Ok((file, (original != current).then_some(original)))
+    Ok((Box::new(file), (original != current).then_some(original)))
 }
 
-fn list_slots(directory: &Path) -> Result<Vec<SlotInfo>, String> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(err.to_string()),
-    };
-    let mut slots: Vec<SlotInfo> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| {
-            let bytes = std::fs::read(e.path()).ok()?;
-            let file: SaveFile = serde_json::from_slice(&bytes).ok()?;
-            (file.format == SAVE_FORMAT).then(|| summary(&file, bytes.len() as u64))
-        })
-        .collect();
-    slots.sort_by_key(|s| std::cmp::Reverse(s.saved_at));
-    Ok(slots)
-}
+/// Why a save is refused on the machine of a player who joined.
+const NOT_THE_HOST: &str = "the world is saved by whoever hosts the match";
 
 fn start_requests(world: &mut World) {
     let requests: Vec<SaveRequest> = world.resource_mut::<Messages<SaveRequest>>().drain().collect();
     if requests.is_empty() {
         return;
     }
+    let joined = world.get_resource::<Role>().is_some_and(|role| !role.has_authority());
     let settings = world.resource::<SaveSettings>().clone();
     let migrations = world.resource::<SaveMigrations>().0.clone();
     let pool = IoTaskPool::get();
@@ -497,14 +374,24 @@ fn start_requests(world: &mut World) {
     for request in requests {
         let directory = settings.directory.clone();
         let task = match request {
+            SaveRequest::Save { slot, .. } if joined => {
+                let result = Err(NOT_THE_HOST.to_owned());
+                world.resource_mut::<SaveStatus>().last_message = format!("save \"{slot}\" failed: {NOT_THE_HOST}");
+                world.write_message(SaveFinished { slot: slot.clone(), result: result.clone() });
+                world.trigger(SaveFinished { slot, result });
+                continue;
+            }
+            SaveRequest::Load { slot } if joined => {
+                let result = Err(NOT_THE_HOST.to_owned());
+                world.resource_mut::<SaveStatus>().last_message = format!("load \"{slot}\" failed: {NOT_THE_HOST}");
+                world.write_message(LoadFinished { slot: slot.clone(), result: result.clone() });
+                world.trigger(LoadFinished { slot, result });
+                continue;
+            }
             SaveRequest::Save { slot, label } => {
-                let file = capture(world, &slot, &label);
+                let draft = draft(world, &slot, &label);
                 pool.spawn(async move {
-                    let result = slot_path(&directory, &slot).and_then(|path| {
-                        let bytes = serde_json::to_vec_pretty(&file).map_err(|err| err.to_string())?;
-                        write_atomic(&path, &bytes).map_err(|err| format!("{}: {err}", path.display()))?;
-                        Ok(summary(&file, bytes.len() as u64))
-                    });
+                    let result = file::write(&directory, &draft.finish());
                     IoResult::Saved(slot, result)
                 })
             }
@@ -512,15 +399,15 @@ fn start_requests(world: &mut World) {
                 let current = settings.data_version;
                 let migrations = migrations.clone();
                 pool.spawn(async move {
-                    let result = slot_path(&directory, &slot).and_then(|path| read_save(&path, current, &migrations));
+                    let result = read_save(&directory, &slot, current, &migrations);
                     IoResult::Loaded(slot, result)
                 })
             }
             SaveRequest::Delete { slot } => pool.spawn(async move {
-                let result = slot_path(&directory, &slot).and_then(|path| std::fs::remove_file(path).map_err(|err| err.to_string()));
+                let result = file::slot_path(&directory, &slot).and_then(|path| std::fs::remove_file(path).map_err(|err| err.to_string()));
                 IoResult::Deleted(slot, result)
             }),
-            SaveRequest::RefreshSlots => pool.spawn(async move { IoResult::Slots(list_slots(&directory)) }),
+            SaveRequest::RefreshSlots => pool.spawn(async move { IoResult::Slots(file::list(&directory)) }),
         };
         tasks.push(task);
     }
@@ -558,11 +445,7 @@ fn finish_tasks(world: &mut World) {
                 world.trigger(SaveFinished { slot, result });
             }
             IoResult::Loaded(slot, result) => {
-                let result = result.map(|(file, migrated_from)| {
-                    let mut report = apply(world, &file);
-                    report.migrated_from = migrated_from;
-                    report
-                });
+                let result = result.and_then(|(file, migrated_from)| Ok(LoadReport { migrated_from, ..apply(world, &file)? }));
                 let message = match &result {
                     Ok(r) => format!(
                         "loaded \"{slot}\" ({} matched, {} spawned, {} values, {} skipped)",
@@ -610,6 +493,7 @@ fn log(message: &str, ok: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     #[derive(Component, Reflect, Default, Debug, PartialEq, Clone)]
     #[reflect(Component, Default)]
@@ -622,7 +506,7 @@ mod tests {
     fn app(directory: &Path) -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, TransformPlugin)).add_plugins(plugin);
-        app.register_type::<Health>().register_type::<Coins>().register_type::<Saveable>();
+        app.register_type::<Health>().register_type::<Coins>();
         app.insert_resource(SaveSettings { directory: directory.to_owned(), ..default() });
         // The test types live in `oxide_gameplay::`: they are treated as game types.
         app.world_mut().resource_mut::<SavePolicy>().engine_prefixes.retain(|p| p != "oxide_");
@@ -643,10 +527,15 @@ mod tests {
         panic!("IO operation did not finish");
     }
 
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("oxide-save-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder
+    }
+
     #[test]
     fn save_load_round_trip_with_migration() {
-        let dir = std::env::temp_dir().join(format!("oxide-save-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = folder("round-trip");
         let mut app = app(&dir);
         let hero = app.world_mut().spawn((Name::new("Hero"), Saveable::default(), Health(80.0), Transform::from_xyz(1.0, 2.0, 3.0))).id();
         app.world_mut().spawn((Saveable::with_id("chest-7"), Health(5.0)));
@@ -690,6 +579,149 @@ mod tests {
         app.world_mut().resource_mut::<SaveSettings>().data_version = 0;
         app.world_mut().write_message(SaveRequest::load("slot1"));
         run_until(&mut app, |w| w.resource::<SaveStatus>().last_message.contains("newer"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[derive(Component, Reflect, Debug, PartialEq, Clone)]
+    #[reflect(Component)]
+    struct Points(#[entities] Entity, oxide_net::Step);
+
+    #[derive(Component, Reflect, Default, Debug, PartialEq, Clone)]
+    #[reflect(Component, Default)]
+    struct Locked;
+
+    /// An entity in a component is the same object when it comes back, and a step is as far
+    /// from now as it was.
+    #[test]
+    fn entities_and_steps() {
+        let mut first = app(&folder("entities"));
+        first.register_type::<Points>();
+        let chest = first.world_mut().spawn((Saveable::with_id("chest"), Health(1.0))).id();
+        first.world_mut().spawn((Saveable::with_id("key"), Points(chest, oxide_net::Step(90))));
+        first.world_mut().resource_mut::<oxide_net::Step>().0 = 100;
+        let file = capture(first.world_mut(), "a", "");
+
+        let mut second = app(&folder("entities"));
+        second.register_type::<Points>();
+        second.world_mut().spawn_batch((0..7).map(|_| Health(0.0)));
+        second.world_mut().resource_mut::<oxide_net::Step>().0 = 5000;
+        let report = apply(second.world_mut(), &file).unwrap();
+        assert_eq!((report.spawned, report.skipped.len()), (2, 0), "{report:?}");
+        let world = second.world_mut();
+        let points = world.query::<&Points>().single(world).unwrap().clone();
+        assert_eq!(points.1, oxide_net::Step(4990));
+        assert_eq!(world.get::<Saveable>(points.0).unwrap().id, "chest");
+    }
+
+    /// Of a level that has a file only what play changed is saved: a level that is
+    /// corrected later is corrected in the worlds that exist already.
+    #[test]
+    fn only_what_changed_in_the_level() {
+        let level = |health: f32| {
+            let mut app = app(&folder("level"));
+            app.register_type::<Locked>();
+            for index in 0..100 {
+                let id = oxide_net::ObjectId::placed("levels/a.scn.ron", index);
+                app.world_mut().spawn((id, Health(health), Locked, Transform::from_xyz(index as f32, 0.0, 0.0)));
+            }
+            app.update();
+            level_opened(app.world_mut(), true);
+            app
+        };
+        let of = |app: &mut App, index: u64| {
+            let id = oxide_net::ObjectId::placed("levels/a.scn.ron", index);
+            let entity = app.world_mut().query::<(Entity, &oxide_net::ObjectId)>().iter(app.world()).find(|(_, other)| **other == id).unwrap().0;
+            let entity = app.world().entity(entity);
+            (entity.get::<Health>().unwrap().0, entity.get::<Transform>().unwrap().translation, entity.contains::<Locked>())
+        };
+        let mut played = level(10.0);
+        assert!(capture(played.world_mut(), "a", "").entities.is_empty(), "nothing happened yet");
+        let ids = [3, 4, 5].map(|index| oxide_net::ObjectId::placed("levels/a.scn.ron", index));
+        let found: Vec<(Entity, oxide_net::ObjectId)> = played.world_mut().query::<(Entity, &oxide_net::ObjectId)>().iter(played.world()).map(|(entity, id)| (entity, *id)).collect();
+        let entities = ids.map(|id| found.iter().find(|(_, other)| *other == id).unwrap().0);
+        played.world_mut().get_mut::<Health>(entities[0]).unwrap().0 = 2.0;
+        played.update();
+        played.world_mut().get_mut::<Transform>(entities[1]).unwrap().translation.z = 7.0;
+        played.update();
+        played.world_mut().entity_mut(entities[2]).remove::<Locked>();
+        let file = capture(played.world_mut(), "a", "");
+        assert_eq!(file.entities.len(), 3, "{:?}", file.entities);
+        assert!(file.entities.iter().all(|entity| entity.components.len() + entity.removed.len() == 1), "{:?}", file.entities);
+
+        // A later version of the level, where everything has more health.
+        let mut corrected = level(50.0);
+        let report = apply(corrected.world_mut(), &file).unwrap();
+        assert_eq!((report.matched, report.spawned, report.values), (3, 0, 3 + file.resources.len()), "{report:?}");
+        assert_eq!(of(&mut corrected, 3), (2.0, Vec3::new(3.0, 0.0, 0.0), true));
+        assert_eq!(of(&mut corrected, 4), (50.0, Vec3::new(4.0, 0.0, 7.0), true));
+        assert_eq!(of(&mut corrected, 5), (50.0, Vec3::new(5.0, 0.0, 0.0), false));
+        assert_eq!(of(&mut corrected, 6), (50.0, Vec3::new(6.0, 0.0, 0.0), true));
+        // And it is saved again as it is.
+        assert_eq!(capture(corrected.world_mut(), "a", "").entities, file.entities);
+    }
+
+    #[test]
+    fn who_joined_does_not_save() {
+        let mut app = app(&folder("joined"));
+        app.world_mut().insert_resource(Role::Client);
+        app.world_mut().write_message(SaveRequest::save("mine"));
+        app.world_mut().write_message(SaveRequest::load("mine"));
+        app.update();
+        assert!(app.world().resource::<SaveStatus>().last_message.contains(NOT_THE_HOST));
+        assert_eq!(app.world().resource::<SaveStatus>().pending, 0);
+        assert_eq!(app.world().resource::<Messages<SaveFinished>>().len(), 1);
+        assert_eq!(app.world().resource::<Messages<LoadFinished>>().len(), 1);
+    }
+
+    #[test]
+    fn a_damaged_file_is_refused() {
+        let folder = folder("damaged");
+        let file = SaveFile { slot: "a".into(), label: "x".repeat(3000), ..default() };
+        file::write(&folder, &file).unwrap();
+        let path = folder.join("a.oxsave");
+        assert_eq!(file::read(&path).unwrap(), file);
+        let whole = std::fs::read(&path).unwrap();
+        let half = &whole[..whole.len() - 20];
+        for bytes in [half.to_vec(), b"OXSAVE1\nxxxx".to_vec(), b"{}".to_vec(), [&whole[..8], &[0xff; 4][..], &whole[12..]].concat()] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(file::read(&path).is_err());
+        }
+        assert!(file::slot_path(&folder, "../a").is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn systems_have_no_access_conflicts() {
+        IntoSystem::into_system(autosave).initialize(&mut World::new());
+        IntoSystem::into_system(start_requests).initialize(&mut World::new());
+        IntoSystem::into_system(finish_tasks).initialize(&mut World::new());
+        IntoSystem::into_system(players::give_back).initialize(&mut World::new());
+    }
+
+    /// Ten thousand objects that play changed, saved while the game goes on. Prints how long
+    /// a frame is held (`cargo test -- --nocapture`).
+    #[test]
+    fn a_big_world_is_saved_a_little_at_a_time() {
+        let dir = folder("big");
+        let mut app = app(&dir);
+        app.init_resource::<State<GameState>>().insert_resource(State::new(GameState::Playing));
+        app.world_mut().resource_mut::<SaveSettings>().autosave_minutes = 0.0001;
+        app.world_mut().spawn_batch((0..10_000).map(|index| (oxide_net::ObjectId::placed("levels/a.scn.ron", index), Health(index as f32), Transform::from_xyz(index as f32, 0.0, 0.0))));
+        let mut longest = Duration::ZERO;
+        let mut frames = 0;
+        while app.world().resource::<SaveStatus>().pending == 0 {
+            let start = Instant::now();
+            app.update();
+            longest = longest.max(start.elapsed());
+            frames += 1;
+            assert!(frames < 20_000, "it never ends");
+        }
+        let start = Instant::now();
+        let file = capture(app.world_mut(), "all", "");
+        println!("{frames} frames, the longest {longest:?}; again at once {:?}", start.elapsed());
+        assert_eq!(file.entities.len(), 10_000);
+        run_until(&mut app, |world| world.resource::<SaveStatus>().slots.iter().any(|slot| slot.slot == AUTOSAVE_SLOT && slot.entities == 10_000));
+        println!("{} bytes", app.world().resource::<SaveStatus>().slots[0].bytes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

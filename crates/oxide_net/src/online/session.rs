@@ -11,7 +11,7 @@ use bevy_replicon::prelude::*;
 use bevy_replicon::shared::replicon_tick::RepliconTick;
 use bevy_replicon_renet2::RenetChannelsExt;
 use bevy_replicon_renet2::netcode::{
-    ClientAuthentication, NetcodeClientTransport, NetcodeDisconnectReason, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
+    ClientAuthentication, ConnectToken, NetcodeClientTransport, NetcodeDisconnectReason, NetcodeServerTransport, ServerAuthentication, ServerSetupConfig,
 };
 use bevy_replicon_renet2::renet2::{ConnectionConfig, RenetClient, RenetServer};
 use serde::{Deserialize, Serialize};
@@ -42,11 +42,14 @@ pub struct HostOptions {
     pub dedicated: bool,
     /// Only for programs of this machine: Windows asks nothing about the firewall.
     pub this_machine_only: bool,
+    /// Who does not know it stays out, and nobody on the way can read or change what is
+    /// said. Empty: anybody may join, and the connection is open.
+    pub password: String,
 }
 
 impl Default for HostOptions {
     fn default() -> Self {
-        Self { port: DEFAULT_PORT, max_players: 8, dedicated: false, this_machine_only: false }
+        Self { port: DEFAULT_PORT, max_players: 8, dedicated: false, this_machine_only: false, password: String::new() }
     }
 }
 
@@ -55,6 +58,8 @@ impl Default for HostOptions {
 pub struct JoinOptions {
     /// An address or a name, with the port if it is not [`DEFAULT_PORT`].
     pub address: String,
+    /// The one of [`HostOptions::password`].
+    pub password: String,
 }
 
 /// What to do with the match.
@@ -100,6 +105,7 @@ pub struct Session {
 /// Who plays on this machine, as the others will know them.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct WhoIAm {
+    /// Empty: Player 1, Player 2… as they come.
     pub name: String,
     /// Always the same for this person: their things in a saved world are found by it.
     pub identity: u64,
@@ -107,7 +113,7 @@ pub struct WhoIAm {
 
 impl Default for WhoIAm {
     fn default() -> Self {
-        Self { name: "Player".to_owned(), identity: random() }
+        Self { name: String::new(), identity: random() }
     }
 }
 
@@ -148,6 +154,8 @@ pub struct PeerLeft {
 pub struct SessionEnded {
     /// Empty: because it wanted to.
     pub reason: String,
+    /// What this program was in the match.
+    pub role: Role,
 }
 
 /// The level that is played. On the server the runtime writes it; on a client it is what
@@ -282,6 +290,22 @@ fn answer_requests(world: &mut World) {
     }
 }
 
+/// Hosts at once, without waiting for the next frame: whoever starts the games that will
+/// join needs the port. Answers with it.
+pub fn host_now(world: &mut World, options: HostOptions) -> Result<u16, String> {
+    if world.contains_resource::<Closing>() {
+        // What is left of the last match: nobody of it needs more.
+        world.resource_mut::<Closing>().frames = 1;
+        close(world);
+    }
+    if world.resource::<Session>().state != SessionState::Offline {
+        return Err("there is a match already".to_owned());
+    }
+    begin(world, SessionRequest::Host(options));
+    let session = world.resource::<Session>();
+    if session.state == SessionState::Hosting { Ok(session.port) } else { Err(session.error.clone()) }
+}
+
 fn begin(world: &mut World, request: SessionRequest) {
     super::share::name_resources(world);
     match request {
@@ -304,12 +328,12 @@ fn begin(world: &mut World, request: SessionRequest) {
             let joined = join(world, &options);
             let mut session = world.resource_mut::<Session>();
             match joined {
-                Ok(address) => {
+                Ok((address, key)) => {
                     info!("match: joining {address}");
                     *session = Session { state: SessionState::Connecting, address: options.address, ..default() };
                     world.resource_mut::<Told>().0.clear();
                     let since = world.resource::<Time<Real>>().elapsed();
-                    world.insert_resource(Knocking { at: address, since, times: 1 });
+                    world.insert_resource(Knocking { at: address, key, since, times: 1 });
                     // From now on what happens is decided over there.
                     world.insert_resource(Role::Client);
                     world.resource_mut::<NetClock>().start_over();
@@ -344,8 +368,11 @@ fn host(world: &mut World, options: &HostOptions) -> Result<u16, String> {
         max_token_lifetime: 300,
         max_clients: others as usize,
         protocol_id: PROTOCOL,
-        socket_addresses: vec![vec![public]],
-        authentication: ServerAuthentication::Unsecure,
+        socket_addresses: vec![vec![public, ANYWHERE]],
+        authentication: match key_of(&options.password)? {
+            Some(private_key) => ServerAuthentication::Secure { private_key },
+            None => ServerAuthentication::Unsecure,
+        },
     };
     let transport = NetcodeServerTransport::new(config, socket).map_err(|err| err.to_string())?;
     let server = RenetServer::new(channels(world));
@@ -375,6 +402,7 @@ fn resolve(address: &str) -> Result<SocketAddr, String> {
 #[derive(Resource)]
 struct Knocking {
     at: SocketAddr,
+    key: Option<[u8; 32]>,
     since: Duration,
     times: u32,
 }
@@ -393,29 +421,57 @@ fn knock_again(world: &mut World) {
     if now.saturating_sub(knocking.since) < BETWEEN_KNOCKS || knocking.times >= MOST_KNOCKS {
         return;
     }
-    let (at, times) = (knocking.at, knocking.times + 1);
+    let (at, key, times) = (knocking.at, knocking.key, knocking.times + 1);
     // The place that the server may have kept for us is free again.
     if let Some(mut transport) = world.get_resource_mut::<NetcodeClientTransport>() {
         transport.disconnect();
     }
-    match connect(world, at) {
-        Ok(()) => world.insert_resource(Knocking { at, since: now, times }),
+    match connect(world, at, key) {
+        Ok(()) => world.insert_resource(Knocking { at, key, since: now, times }),
         Err(err) => end(world, err),
     }
 }
 
-fn join(world: &mut World, options: &JoinOptions) -> Result<SocketAddr, String> {
+fn join(world: &mut World, options: &JoinOptions) -> Result<(SocketAddr, Option<[u8; 32]>), String> {
     let server_addr = resolve(&options.address)?;
-    connect(world, server_addr)?;
-    Ok(server_addr)
+    let key = key_of(&options.password)?;
+    connect(world, server_addr, key)?;
+    Ok((server_addr, key))
 }
 
-fn connect(world: &mut World, server_addr: SocketAddr) -> Result<(), String> {
+/// The key that a password stands for. Slow on purpose: who records a connection cannot try
+/// passwords on it by the million.
+fn key_of(password: &str) -> Result<Option<[u8; 32]>, String> {
+    if password.is_empty() {
+        return Ok(None);
+    }
+    let mut key = [0; 32];
+    argon2::Argon2::default().hash_password_into(password.as_bytes(), b"OxideEngine match", &mut key).map_err(|err| format!("the password cannot be used: {err}"))?;
+    Ok(Some(key))
+}
+
+/// In a pass made with the password, instead of the address of the server: the server does
+/// not know the one by which it is reached from outside.
+const ANYWHERE: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 1);
+
+/// How long a pass is good (s): the clocks of two computers may be hours apart.
+const PASS_SECS: u64 = 24 * 3600;
+
+/// Whoever knows the password makes their own pass, with new keys for this connection only.
+fn pass(server_addr: SocketAddr, key: &[u8; 32]) -> Result<ConnectToken, String> {
+    let mut pass = ConnectToken::generate(now(), PROTOCOL, PASS_SECS, random(), 15, 0, vec![ANYWHERE], None, key).map_err(|err| err.to_string())?;
+    pass.server_addresses[0] = Some(server_addr);
+    Ok(pass)
+}
+
+fn connect(world: &mut World, server_addr: SocketAddr, key: Option<[u8; 32]>) -> Result<(), String> {
     let from = if server_addr.ip().is_loopback() { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
     let socket = UdpSocket::bind((from, 0)).map_err(|err| err.to_string())?;
     let socket = Socket::new(socket, world.resource::<Slowness>().0.clone())?;
-    let authentication =
-        ClientAuthentication::Unsecure { protocol_id: PROTOCOL, client_id: random(), server_addr, socket_id: 0, user_data: None };
+    let authentication = match key {
+        Some(key) => ClientAuthentication::Secure { connect_token: pass(server_addr, &key)? },
+        None => ClientAuthentication::Unsecure { protocol_id: PROTOCOL, client_id: random(), server_addr, socket_id: 0, user_data: None },
+    };
     let transport = NetcodeClientTransport::new(now(), authentication, socket).map_err(|err| err.to_string())?;
     let client = RenetClient::new(channels(world), false);
     world.insert_resource(client);
@@ -441,14 +497,14 @@ fn end(world: &mut World, reason: String) {
     info!("match: over{}{reason}", if reason.is_empty() { "" } else { ": " });
     let address = std::mem::take(&mut world.resource_mut::<Session>().address);
     *world.resource_mut::<Session>() = Session { address, error: reason.clone(), ..default() };
-    world.insert_resource(Role::Alone);
+    let role = std::mem::replace(&mut *world.resource_mut::<Role>(), Role::Alone);
     world.insert_resource(Closing { frames: 3, then: None });
-    world.trigger(SessionEnded { reason });
+    world.trigger(SessionEnded { reason, role });
 }
 
 fn close(world: &mut World) {
     let Some(mut closing) = world.get_resource_mut::<Closing>() else { return };
-    closing.frames -= 1;
+    closing.frames = closing.frames.saturating_sub(1);
     if closing.frames == 1 {
         if let (Some(mut server), Some(mut transport)) = {
             let cell = world.as_unsafe_world_cell();
@@ -486,6 +542,10 @@ fn say_hello(who: Res<WhoIAm>, protocol: Res<ProtocolHash>, mut commands: Comman
     commands.client_trigger(Hello { protocol: *protocol, name: who.name.clone(), identity: who.identity });
 }
 
+fn shown(name: &str) -> &str {
+    if name.is_empty() { "a player without a name" } else { name }
+}
+
 /// The longest name that is shown, in letters.
 const LONGEST_NAME: usize = 32;
 
@@ -518,8 +578,8 @@ fn let_in(
     }
     // It comes from another machine: it is shown, and written in saves and logs.
     let name: String = hello.name.chars().filter(|letter| !letter.is_control()).take(LONGEST_NAME).collect();
-    let name = if name.trim().is_empty() { "Player".to_owned() } else { name.trim().to_owned() };
-    info!("match: {name} joined");
+    let name = name.trim().to_owned();
+    info!("match: {} joined", shown(&name));
     commands.entity(client).insert(Peer { name, identity: hello.identity, newest_input: None, ready: false });
     commands.server_trigger(ToClients { targets, message: Welcome { level: level.clone(), step: step.0 } });
     commands.trigger(PeerJoined { peer: client });
@@ -565,7 +625,7 @@ fn level_is_open(ready: On<FromClient<Ready>>, level: Res<MatchLevel>, mut peers
 
 fn gone(removed: On<Remove<ConnectedClient>>, peers: Query<&Peer>, mut commands: Commands) {
     let Ok(peer) = peers.get(removed.entity) else { return };
-    info!("match: {} left", peer.name);
+    info!("match: {} left", shown(&peer.name));
     commands.trigger(PeerLeft { peer: removed.entity, name: peer.name.clone(), identity: peer.identity });
 }
 
@@ -619,7 +679,7 @@ fn watch_the_connection(world: &mut World) {
     } else if denied == Some(NetcodeDisconnectReason::ConnectionDenied) {
         "the match is full".to_owned()
     } else if world.resource::<Session>().state == SessionState::Connecting {
-        "nobody answered".to_owned()
+        "nobody answered: the address or the password may be wrong".to_owned()
     } else {
         "the connection was lost".to_owned()
     };

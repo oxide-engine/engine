@@ -19,7 +19,7 @@ pub mod place;
 
 pub use id::ObjectId;
 pub use role::{Copied, Predicted, Role, Step, StepSystems, has_authority};
-pub use share::{Made, OnlyHere, ShareAppExt, Shared, SharedTypes, StillPlace};
+pub use share::{Made, OnlyHere, ShareAppExt, Shared, SharedTypes, Sharing, StillPlace};
 
 use bevy::prelude::*;
 

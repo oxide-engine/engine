@@ -1,8 +1,7 @@
 # Multiplayer
 
-**Status: design.** Nothing is built yet. Decisions taken with the user on 2026-12-26 are
-in *Decisions*; the rest is the proposed way to get there, and what has not been checked
-by running code is listed in *Not verified yet*. The work is followed in #133.
+**Status: phases 0 to 6 are built**, 7 and 8 are not. *What works* says what there is and how
+it was tried, *Not done yet* what is missing. The work is followed in #133.
 
 A game made with OxideEngine can be played by several people:
 
@@ -12,6 +11,41 @@ A game made with OxideEngine can be played by several people:
 
 It is the same game, the same code and the same saved world in both cases, and when it is
 played alone.
+
+## What works
+
+| | |
+|---|---|
+| Hosting and joining | a player hosts and plays; the others join by address, also in the middle of a match; a password keeps the others out and encrypts the connection |
+| Dedicated server | the game itself without window, graphics card or sound card, on Windows and on Linux; the Linux one is compiled on Windows (*Dedicated server*) |
+| The own character | answers at once (prediction) and is put right by the server |
+| The others | drawn a little in the past, between two known places |
+| Levels and actors | the match opens the level of the server on every machine; doors, movers, pickups, scores and whatever is made or taken away during play are the same for everybody |
+| Tarsia | scripts run on the server; their public fields reach everybody |
+| The world | saved by whoever hosts, people included; a server keeps one by itself |
+| Editor | Play with 1 to 8 players, with a slow network on request |
+
+In code there is little to know:
+
+```rust
+// The other players see this component (and the entity that has it).
+app.share::<Health>();
+
+// Rules: in the fixed step, in `GameplaySystems`. They run where the match is decided.
+app.add_systems(FixedUpdate, burn.in_set(GameplaySystems));
+
+// Looks: in `Update`. They run on every machine.
+app.add_systems(Update, show_smoke);
+```
+
+- `GameplaySystems` in `FixedUpdate` runs only on the machine that decides;
+  `has_authority` is the same question as a run condition.
+- A character reads the input of whoever moves it (`PlayerInput` through `ControlledBy`),
+  never the keyboard.
+- `Shared` on an entity: the others have it, and see where it is, without a shared
+  component of its own. `OnlyHere`: it is never sent.
+- `SessionRequest::{Host, Join, Leave, Kick}` for the menus of a game, `Session` for what
+  they show.
 
 ## The idea
 
@@ -49,47 +83,6 @@ Proposed and not contested:
 
 - The first kind of game that must work well is **co-op for 2 to 8 players with one who
   hosts**. Competitive games need the same base plus the last phases.
-
-## Where we are
-
-Read in the code of `dev` on 2026-12-26.
-
-**What helps**
-
-- Physics and Tarsia advance on Bevy's fixed step (64 steps a second by default; Rapier
-  follows it, `oxide_physics::follow_fixed_timestep`). Every input and every state can
-  carry the number of its step.
-- `CharacterInput` (what a character wants to do) is apart from `CharacterState` (what
-  happened), and the controller is kinematic: it asks the world questions, it does not
-  need the whole physics to step. A client can run again the last steps of its own
-  character.
-- An instance of an Actor is "a file and what differs" (`docs/actors.md`): making one on
-  another machine takes a path and a short list of changes, not models.
-- Several systems are already **functions of the level's time**: surface waves and baked
-  flow (`docs/water.md`, *Multiplayer*), wind, gusts and the weather
-  (`oxide_weather_core`). With a shared clock they are the same for everybody and send
-  nothing.
-- Tarsia runs on the fixed step, delivers `send`, `ask`, `spawn` and `despawn` in an order
-  that does not depend on threads, and keeps the last 600 steps of the state of the
-  scripts for Time-Travel (`docs/tarsia.md`).
-- Graphics, audio and game UI are features of `oxide_runtime` that can be turned off.
-
-**What is in the way**
-
-- The game assumes one local player. `ActionState`, `PlayerControls` and `MatchState` are
-  global resources; the controllers (`oxide_gameplay::character`) give the same input to
-  *every* character that has the component, and run in `Update`, once a frame, not once a
-  step.
-- Nothing says which player owns which character.
-- `Paused` stops the time of the whole game.
-- Rapier is built with `parallel` and `simd8`: two machines do not get the same result
-  from the same step. The design does not need them to.
-- An object of a level has an id only in the level file; a running game does not keep it.
-- Saves are made for a few named things, not for a world (*A world that lasts*).
-- `terrain` and `water` need the `render` feature to compile. A server needs their
-  collisions and buoyancy and not their drawing.
-- `windows` is a dependency without conditions in several crates of the runtime (#10,
-  #64), and `oxide_build` packages for Windows only.
 
 ## How a match is made
 
@@ -165,24 +158,22 @@ Unreal:
 
 ## Tarsia
 
-**Proposal, to be designed in its phase.** Tarsia already knows what a script reads and
-writes, so the compiler can carry the rules of the network and the author writes none in
-the common case:
+Who writes a script writes nothing about the network:
 
-- a script runs **on the server**;
-- its fields that are not `private`, which are already what other scripts may read, reach
-  the clients by themselves;
-- `on frame`, which is already limited to what is visual or local, runs on every machine;
-- `send` and `ask` to an entity work as today; when the sender is a client they travel to
-  the server, which knows which player sent them and can refuse;
-- what a script on a client may not do (write the state of the server) is an error of the
-  compiler, as reading non-deterministic water is a warning today.
+- scripts run **on the server**;
+- their fields that are not `private`, which are already what other scripts may read, reach
+  every machine by themselves. An entity in a field is the same object everywhere;
+- an entity with a script is shared: where the script takes it, and what it `spawn`s, is
+  seen by everybody;
+- what a script asks of the camera, of the controls and of the music (`camera.view`,
+  `controls.player`, `music.play`) happens on every machine: a scene that begins, begins
+  for everybody;
+- `Player` is any character that a player moves. With several of them `find_nearest(Player)`
+  gives the nearest one, and `for p in entities with Player` all of them.
 
-Later, a script of the player's own pawn can be predicted with the 600 steps that the
-runtime already keeps.
-
-Components written in Tarsia have no Rust type. They travel inside a Rust component that
-carries their shared fields (*Not verified yet*).
+*Not done*: `on frame` (looks that run on every machine), and `send` from the machine of a
+player to the server. Scripts cannot read the input of a player yet, so there is nothing
+for them to send.
 
 ## A world that lasts
 
@@ -195,15 +186,13 @@ dedicated one.
 - If the host leaves, the match ends; the world stays on the host's PC. Moving the host to
   another player during a match is out of scope.
 
-What today's saves (`oxide_gameplay::save`) lack for a game like a survival:
+What is saved, how things are found again and what is still missing is in
+`docs/gameplay-framework.md`, *Saves*. The names of the objects in a save are the ones the
+network uses (`ObjectId`): from the level file for what the level places, from the server
+for what is made during play.
 
-| Missing | What is needed |
-|---|---|
-| An object made during play comes back as an empty entity: `Actor` is a component of the engine and is not saved | the save keeps the Actor and its changes, and builds the instance again |
-| Every saved object wants a name or an id written by hand | an id given by the engine, **the same one the network uses**: from the level file for placed objects, from the server for those made during play |
-| One player | the data of each player (pawn, inventory, place) under a stable identity, kept while that player is away |
-| One JSON file | a binary format in regions, and an automatic save that does not stop the game |
-| The ground changed by play (#100) | it enters the save and reaches who joins |
+`--oxide-world <name>` keeps a world: it is opened when the match begins, saved every five
+minutes and when the program closes.
 
 ## In the editor and from the CLI
 

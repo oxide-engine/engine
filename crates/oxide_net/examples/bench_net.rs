@@ -54,7 +54,7 @@ fn server() {
             let place = Vec3::new((number % 15) as f32 * 3.0 - 22.0, (number / 15) as f32 * 3.0 - 22.0, 1.0 + (number % 4) as f32);
             commands.spawn((Body { number, health: 100.0 }, RigidBody::Dynamic, Collider::Cuboid { size: Vec3::ONE }, Velocity::default(), Transform::from_translation(place)));
         }
-        requests.write(SessionRequest::Host(HostOptions { port: 0, max_players: count, dedicated: true, this_machine_only: true }));
+        requests.write(SessionRequest::Host(HostOptions { port: 0, max_players: count, dedicated: true, this_machine_only: true, ..default() }));
     });
     // Nothing ever rests: the worst case.
     app.add_systems(FixedUpdate, |step: Res<Step>, mut bodies: Query<(&Body, &mut Velocity, &Transform)>| {
@@ -132,7 +132,7 @@ fn clients() {
         app.add_observer(|level: On<MatchLevel>, mut commands: Commands| commands.trigger(LevelReady { generation: level.generation }));
         app.finish();
         app.cleanup();
-        app.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}") }));
+        app.world_mut().write_message(SessionRequest::Join(JoinOptions { address: format!("127.0.0.1:{port}"), ..default() }));
     }
     let began = Instant::now();
     let (mut spent, mut frames) = (Duration::ZERO, 0u32);

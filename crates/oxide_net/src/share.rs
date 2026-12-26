@@ -24,15 +24,31 @@ pub struct StillPlace;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct Made;
 
+/// How a type is shared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharing {
+    /// An entity that has it is shared ([`ShareAppExt::share`]).
+    Marks,
+    /// On entities that are shared for another reason ([`ShareAppExt::share_too`]).
+    Follows,
+    /// Only of what is made during play ([`ShareAppExt::share_made`]).
+    Made,
+    Resource,
+}
+
 /// The components and the resources that reach the other players, by the full name of their type.
 #[derive(Resource, Default)]
 pub struct SharedTypes {
-    pub(crate) types: std::collections::BTreeMap<&'static str, fn(&mut App)>,
+    pub(crate) types: std::collections::BTreeMap<&'static str, (Sharing, fn(&mut App))>,
 }
 
 impl SharedTypes {
     pub fn contains(&self, type_path: &str) -> bool {
         self.types.contains_key(type_path)
+    }
+
+    pub fn sharing(&self, type_path: &str) -> Option<Sharing> {
+        self.types.get(type_path).map(|(sharing, _)| *sharing)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &'static str> {
@@ -77,48 +93,40 @@ pub trait ShareAppExt {
     fn share_resource<R: Resource + Shareable>(&mut self) -> &mut Self;
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum What {
-    Marks,
-    Follows,
-    Made,
-    Resource,
-}
-
-fn share<C: Shareable>(app: &mut App, what: What) {
+fn share<C: Shareable>(app: &mut App, sharing: Sharing) {
     app.register_type::<C>();
     #[cfg(feature = "online")]
-    let rule: fn(&mut App) = if what == What::Made { crate::online::share::rule_of_made::<C> } else { crate::online::share::rule::<C> };
+    let rule: fn(&mut App) = if sharing == Sharing::Made { crate::online::share::rule_of_made::<C> } else { crate::online::share::rule::<C> };
     #[cfg(not(feature = "online"))]
     let rule: fn(&mut App) = |_| {};
-    let new = app.world_mut().get_resource_or_init::<SharedTypes>().types.insert(C::type_path(), rule).is_none();
+    let new = app.world_mut().get_resource_or_init::<SharedTypes>().types.insert(C::type_path(), (sharing, rule)).is_none();
     #[cfg(feature = "online")]
-    match what {
-        What::Marks if new => crate::online::share::mark::<C>(app),
-        What::Resource if new => crate::online::share::mark_resource::<C>(app),
+    match sharing {
+        Sharing::Marks if new => crate::online::share::mark::<C>(app),
+        Sharing::Resource if new => crate::online::share::mark_resource::<C>(app),
         _ => {}
     }
-    let _ = (new, what == What::Follows);
+    let _ = new;
 }
 
 impl ShareAppExt for App {
     fn share<C: Shareable>(&mut self) -> &mut Self {
-        share::<C>(self, What::Marks);
+        share::<C>(self, Sharing::Marks);
         self
     }
 
     fn share_too<C: Shareable>(&mut self) -> &mut Self {
-        share::<C>(self, What::Follows);
+        share::<C>(self, Sharing::Follows);
         self
     }
 
     fn share_made<C: Shareable>(&mut self) -> &mut Self {
-        share::<C>(self, What::Made);
+        share::<C>(self, Sharing::Made);
         self
     }
 
     fn share_resource<R: Resource + Shareable>(&mut self) -> &mut Self {
-        share::<R>(self, What::Resource);
+        share::<R>(self, Sharing::Resource);
         self
     }
 }
