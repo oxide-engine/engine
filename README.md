@@ -140,7 +140,7 @@ The editor and the game are **separate processes**. The editor starts the game a
 | `oxide_runtime` | `OxidePlugins`: what a game adds to its Bevy `App`. Scenes (`.scn.ron`) and assets at runtime. |
 | `oxide_remote` | The game's side of the editor link: Bevy Remote Protocol, `oxide.*` methods, editor tools inside the game world (camera, picking, gizmos). |
 | `oxide_protocol` | The contract between editor and game, and the types of the editor control API. |
-| `oxide_render` | The renderer: Facet, Patina, material graph, effects. |
+| `oxide_render` | The renderer: Facet, Patina, material graph, effects, painted vertex colors (`docs/vertex-paint.md`). |
 | `oxide_physics`, `oxide_gameplay`, `oxide_audio`, `oxide_ui`, `oxide_animation`, `oxide_terrain`, `oxide_cvar` | Engine subsystems, each behind a feature of `oxide_runtime`. |
 | `oxide_zones`, `oxide_spline` | Zones that change values of the level by place (a sphere, a region drawn with a spline), and splines edited in the viewport. See `docs/zones.md`. |
 | `oxide_curve` | Easing curves with their presets, shared by the components and by the curve editor. No Bevy, no GPUI. See `docs/curves.md`. |
