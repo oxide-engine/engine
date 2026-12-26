@@ -325,9 +325,9 @@ are made of these components, and a game's own can be too.
 
 | Component | Where | What it does |
 |---|---|---|
-| `Door` | on the door | opens its leaves for the characters inside the sensors below it, or when the game sets `open`; `locked` stops everybody |
+| `Door` | on the door | opens its leaves for the characters inside the sensors below it, or when the game sets `open`; `locked` stops everybody. Caught while it closes by someone on the other side, a leaf ends closing and opens away from them |
 | `DoorLeaf` | on each part that moves | how far it turns or slides; its origin is the hinge |
-| `Mover` | on a kinematic body | goes to `offset` and back, once, or round; may wait for someone to stand on it |
+| `Mover` | on a kinematic body | goes to `offset` and back, once, or round; may wait for someone to stand on it. Selected, a ghost of it stands at the end of the way, with a handle that drags it (`mover_ghost.rs`) |
 | `JumpPad` | on a sensor, or above one | throws characters and bodies up to `height` |
 | `Pickup` | on a sensor, or above one | taken by the player who touches it: a `PickedUp` message and one more item in its `Inventory` |
 

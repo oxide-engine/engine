@@ -238,7 +238,7 @@ An instance uses the shader of its parent and changes only uniforms and textures
 | Camera Vector | `camera_vector` |  | out | The direction from the surface to the camera. |
 | Vertex Normal | `vertex_normal` |  | out | The normal of the mesh in the world (before normal mapping). |
 | Vertex Tangent | `vertex_tangent` |  | out | The tangent of the mesh in the world (zero when the mesh has none). |
-| Vertex Color | `vertex_color` |  | rgba, rgb, r, g, b, a | The color painted on the vertices (white when the mesh has none). |
+| Vertex Color | `vertex_color` |  | rgba, rgb, r, g, b, a | The color of the vertices: the paint of the object ([vertex-paint.md](vertex-paint.md)), or the colors of the mesh (white when it has none). |
 | Screen Position | `screen_position` |  | uv, pixel | Where the pixel is on screen: 0..1 UVs and pixel coordinates. |
 | Pixel Depth | `pixel_depth` |  | out | The distance of the surface from the camera plane, in meters. |
 | Scene Depth | `scene_depth` |  | out | The depth of the opaque scene behind the pixel, in meters (translucent materials; needs the depth prepass). |
