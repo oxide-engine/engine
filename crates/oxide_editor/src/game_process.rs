@@ -41,8 +41,8 @@ pub struct GameProcess {
 }
 
 impl GameProcess {
-    /// Starts the game attached to `parent_hwnd`. Every line it writes arrives
-    /// on `output`, from two dedicated threads.
+    /// Starts the game as `launch` says (the port of the protocol is chosen here). Every line
+    /// it writes arrives on `output`, from two dedicated threads.
     /// `project` is the Oxide project folder, passed to the game as
     /// `OXIDE_PROJECT`: the runtime finds the processed assets there.
     /// `cvars` become `--set name=value` (console variables).
@@ -50,16 +50,12 @@ impl GameProcess {
         executable: &Path,
         project: Option<&Path>,
         cvars: &[(String, String)],
-        parent_hwnd: isize,
+        launch: LaunchArgs,
         output: Sender<OutputLine>,
     ) -> Result<Self> {
         let job = KillOnCloseJob::new().context("cannot create the job object")?;
         let brp_port = free_local_port()?;
-        let launch = LaunchArgs {
-            parent_hwnd: Some(parent_hwnd),
-            brp_port: Some(brp_port),
-            ..LaunchArgs::default()
-        };
+        let launch = LaunchArgs { brp_port: Some(brp_port), ..launch };
         let mut command = Command::new(executable);
         oxide_devloop::cargo::no_console_window(&mut command);
         if let Some(project) = project {

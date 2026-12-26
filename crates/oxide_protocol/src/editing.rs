@@ -134,6 +134,18 @@ pub struct PlayStart {
     /// The level runs without a player: the view and the input stay the editor's, as in
     /// Unreal's Simulate. Possess ([`PlayView`]) brings the player in.
     pub simulate: bool,
+    /// How many play. With more than one the game in the viewport hosts a match that only
+    /// this machine can join, and the others are games of their own that the editor starts.
+    /// 0 and 1 are the same.
+    pub players: u32,
+}
+
+/// What Play answers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PlayStarted {
+    /// Where the other players join; `None` when there are none.
+    pub join: Option<String>,
 }
 
 /// Who looks and who receives the input during Play; absent fields stay as

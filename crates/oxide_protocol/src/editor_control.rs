@@ -116,7 +116,8 @@ pub mod methods {
     /// nothing. The window stays where it is among the others.
     pub const VIEWPORT_MENU: &str = "viewport.menu";
     pub const RESTART_GAME: &str = "game.restart";
-    /// `{ "method", "params"? }`: raw BRP call to the game.
+    /// `{ "method", "params"?, "player"?: n }`: raw BRP call to the game, or to that of
+    /// another player during a Play with several. The `play.*` input methods take `player` too.
     pub const BRP: &str = "game.brp";
 
     /// `{ "path" }`: a level (`.scn.ron`), relative to the Content folder as in
@@ -144,8 +145,17 @@ pub mod methods {
     /// `{ "id", "index"? }`: presses one of its buttons.
     pub const TOAST_ACTION: &str = "toast.action";
 
-    /// No parameters: Play-In-Editor (saves the scene and starts it).
+    /// `{ "players"?: n }`: Play-In-Editor (saves the scene and starts it). With several
+    /// players the viewport shows the first and the others have windows of their own;
+    /// without the parameter, as many as `play.players` says.
     pub const PLAY_START: &str = "play.start";
+    /// `{ "players"?: n, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?,
+    /// "jitter_ms"?, "lost_percent"? } }`: how many play when Play begins, and the network
+    /// between them (at once, also during Play). Without parameters it only answers.
+    pub const PLAY_PLAYERS: &str = "play.players";
+    /// `{ "player"?: n }`: the match as the game of a player sees it (1, the default, is the
+    /// viewport): who plays, delay, traffic, level, how many objects are shared.
+    pub const NET_STATUS: &str = "net.status";
     /// No parameters: runs the level without a player, seen from the editor's camera, as
     /// Unreal's Simulate. `play.possess` brings the player in, `play.stop` ends it.
     pub const PLAY_SIMULATE: &str = "play.simulate";
@@ -1391,7 +1401,7 @@ pub mod methods {
         (GIZMO_SPACE, r#"{ "space": "world" | "local" }"#),
         (VIEWPORT_MENU, r#"{ "viewport"?: [x, y] (0 to 1), "entity"?: <id> }"#),
         (RESTART_GAME, "{}"),
-        (BRP, r#"{ "method": string, "params"?: <json> }"#),
+        (BRP, r#"{ "method": string, "params"?: <json>, "player"?: n }"#),
         (SCENE_SAVE, r#"{ "path": string }"#),
         (SCENE_LOAD, r#"{ "path": string }"#),
         (LOG, r#"{ "since"?: <index>, "limit"?: n, "min_level"?: "trace" | "debug" | "info" | "warn" | "error", "log"?: "editor" | "package" }"#),
@@ -1401,7 +1411,9 @@ pub mod methods {
         (TOAST_SHOW, r#"{ "kind"?: "info" | "success" | "warning" | "error", "title"?: string, "text"?: string, "progress"?: 0..1 | null, "id"?: <toast> }"#),
         (TOAST_DISMISS, r#"{ "id": <toast> }"#),
         (TOAST_ACTION, r#"{ "id": <toast>, "index"?: 0 | 1 }"#),
-        (PLAY_START, "{}"),
+        (PLAY_START, r#"{ "players"?: n }"#),
+        (PLAY_PLAYERS, r#"{ "players"?: 1..8, "network"?: "perfect" | "near" | "far" | "bad" | { "delay_ms"?, "jitter_ms"?, "lost_percent"? } }"#),
+        (NET_STATUS, r#"{ "player"?: n }"#),
         (PLAY_SIMULATE, "{}"),
         (PLAY_STOP, "{}"),
         (PLAY_EJECT, "{}"),
