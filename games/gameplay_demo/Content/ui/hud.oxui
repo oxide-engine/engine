@@ -19,7 +19,7 @@
                             kind: Text(text: "@hud.caught"),
                             class: ["hud_text"],
                             style: (color: "danger", font: "bold"),
-                            bind: [(to: Visible, path: "MatchState.respawn_in")],
+                            bind: [(to: Visible, path: "player:PlayerState.respawn_in")],
                         ),
                     ]),
                     (class: ["column"], style: (align: End, gap: "6px"), children: [
@@ -29,7 +29,7 @@
                                 id: "lives",
                                 kind: ProgressBar(min: 0, max: 3),
                                 style: (width: "180px", height: "18px", radius: "9px", accent: "good"),
-                                bind: [(path: "MatchState.lives_left"), (to: Max, path: "GameMode.lives")],
+                                bind: [(path: "player:PlayerState.lives_left"), (to: Max, path: "GameMode.lives")],
                             ),
                         ]),
                         (id: "time", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "Hud.time_left", format: "@hud.time")]),

@@ -4,6 +4,7 @@
 //!   of bindings;
 //! - [`flow`]: game states (menu, match, pause, end) and match
 //!   rules ([`flow::GameMode`]);
+//! - [`player`]: who plays, their input in each step, the character they move;
 //! - [`save`]: saves of `Reflect` components and resources in slots, with
 //!   version and migrations, I/O in the IO pool;
 //! - [`nav`]: navmesh generated from the physics colliders, paths, agents;
@@ -33,6 +34,7 @@ pub mod flow;
 pub mod input;
 pub mod mechanisms;
 pub mod nav;
+pub mod player;
 mod mover_ghost;
 mod rail_gizmos;
 pub mod save;
@@ -49,7 +51,7 @@ pub struct OxideGameplayPlugin;
 
 impl Plugin for OxideGameplayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((input::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
+        app.add_plugins((input::plugin, player::plugin, flow::plugin, save::plugin, nav::plugin, ai::plugin, character::plugin, cameraman::plugin, camera_rail::plugin, camera_tour::plugin, rail_gizmos::plugin, view::plugin));
         app.add_plugins((mechanisms::plugin, mover_ghost::plugin));
     }
 }
@@ -59,6 +61,7 @@ impl Plugin for OxideGameplayPlugin {
 pub fn persistent_type_paths() -> Vec<&'static str> {
     vec![
         flow::MatchState::type_path(),
+        player::PlayerState::type_path(),
         ai::Blackboard::type_path(),
         ai::BehaviorTreeRunner::type_path(),
         ai::StateMachine::type_path(),
@@ -93,7 +96,7 @@ pub mod prelude {
     };
     pub use crate::flow::{
         GameFlow, GameMode, GameState, GameplaySystems, InMatch, MatchEnded, MatchResult, MatchScoped, MatchStarted,
-        MatchState, PlayerActorSpawner, PlayerPawn, PlayerSpawner, PlayerStart,
+        MatchState, PauseRule, PlayerActorSpawner, PlayerPawn, PlayerSpawner, PlayerStart,
     };
     pub use crate::input::{
         ActionDef, ActionKind, ActionState, Binding, BindingsFile, InjectedInput, InputAppExt, InputMap, InputSource,
@@ -104,6 +107,8 @@ pub mod prelude {
         CurrentNavMesh, NavAgent, NavMeshIgnore, NavMeshSettings, NavMeshStatus, NavPath, NavPathStatus, NavSystems,
         RebuildNavMesh,
     };
+    pub use crate::player::{ControlledBy, Controls, Devices, LocalPawns, LocalPlayer, LocalPlayers, PlayerInput, PlayerState, PlayerSystems};
+    pub use oxide_net::prelude::*;
     pub use crate::save::{LoadFinished, SaveFinished, SaveMigrations, SavePolicy, SaveRequest, SaveSettings, SaveStatus, Saveable};
     pub use crate::view::{GameView, GameViewSystems, ViewBlend, ViewChoice, ViewCommand, ViewTransition};
     pub use crate::OxideGameplayPlugin;

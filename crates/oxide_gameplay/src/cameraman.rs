@@ -28,8 +28,9 @@ use oxide_axes::{UP, angles_of, facing, ground, look_angles, look_direction, loo
 use oxide_spline::EaseCurve;
 use oxide_physics::{CharacterInput, CharacterPresentationSystems, CharacterState, Collider, PhysicsQuery, QueryFilter};
 
-use crate::character::{CharacterControlSystems, FirstPersonController, FreedCursor, PlayerControlSystems, PlayerControls, ThirdPersonController, game_running};
-use crate::flow::{GameState, PlayerPawn};
+use crate::character::{FirstPersonController, FreedCursor, PlayerControlSystems, PlayerControls, ThirdPersonController, game_running};
+use crate::flow::{GameState, GameplaySystems, PlayerPawn};
+use crate::player::LocalPawns;
 use crate::input::{ActionDef, ActionKind, ActionState, Binding, InputActionSystems, InputAppExt, InputMap, InputSource};
 use crate::nav::{CurrentNavMesh, NavMeshIgnore};
 
@@ -374,10 +375,17 @@ pub struct CameramanRig {
     clicks: Vec<Vec2>,
     goto: Option<Vec3>,
     walk: Option<Walk>,
+    /// Where the walk takes a character moved by its player's input (m/s, on the ground).
+    steer: Vec2,
     marker: Option<Entity>,
 }
 
 impl CameramanRig {
+    /// The velocity on the ground that Point and Click asks for.
+    pub(crate) fn steer(&self) -> Vec2 {
+        self.steer
+    }
+
     /// The pose written last.
     pub fn pose(&self) -> Option<Pose> {
         self.pose
@@ -513,23 +521,24 @@ pub(crate) fn plugin(app: &mut App) {
             ActionDef::new(actions::PAN, ActionKind::Axis2D, PAN_CONTEXT)
                 .bind(InputSource::WASD)
                 .bind(InputSource::ARROWS)
-                .bind(InputSource::LeftStick),
+                .bind(InputSource::LeftStick)
+                .local(),
         )
         .add_input_action(
             ActionDef::new(actions::ROTATE, ActionKind::Axis1D, CONTEXT)
-                .bind(InputSource::KeyAxis { negative: KeyCode::KeyQ, positive: KeyCode::KeyE }),
+                .bind(InputSource::KeyAxis { negative: KeyCode::KeyQ, positive: KeyCode::KeyE })
+                .local(),
         )
-        .add_input_action(ActionDef::new(actions::ORBIT, ActionKind::Button, CONTEXT).bind(MouseButton::Middle))
-        .add_input_action(ActionDef::new(actions::DRAG, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion))
-        .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)))
-        .add_input_action(ActionDef::new(actions::CLICK, ActionKind::Button, CONTEXT).bind(MouseButton::Left))
+        .add_input_action(ActionDef::new(actions::ORBIT, ActionKind::Button, CONTEXT).bind(MouseButton::Middle).local())
+        .add_input_action(ActionDef::new(actions::DRAG, ActionKind::Axis2D, CONTEXT).bind(InputSource::MouseMotion).local())
+        .add_input_action(ActionDef::new(actions::ZOOM, ActionKind::Axis1D, CONTEXT).bind(Binding::new(InputSource::MouseWheel)).local())
+        .add_input_action(ActionDef::new(actions::CLICK, ActionKind::Button, CONTEXT).bind(MouseButton::Left).local())
         .add_systems(PreUpdate, activate_contexts.in_set(PlayerControlSystems).before(InputActionSystems))
-        .configure_sets(Update, CameramanSystems.in_set(CharacterControlSystems))
+        .configure_sets(Update, CameramanSystems.in_set(GameplaySystems).run_if(game_running))
         .add_systems(
             Update,
             (
-                (apply_commands, camera_input).chain().before(crate::character::third_person_move),
-                point_and_click.after(crate::character::third_person_move),
+                (apply_commands, camera_input, point_and_click).chain(),
                 animate_markers,
             )
                 .in_set(CameramanSystems),
@@ -785,25 +794,26 @@ type Players<'w, 's> = Query<
 >;
 
 /// The entity a Cameraman follows: the one chosen by a command, else the one
-/// named in `target`, else the player.
-fn resolve_target(cameraman: &Cameraman, rig: &mut CameramanRig, names: &Query<(Entity, &Name)>, players: &Players) -> Option<Entity> {
+/// named in `target`, else the character of the player at this machine.
+fn resolve_target(cameraman: &Cameraman, rig: &mut CameramanRig, names: &Query<(Entity, &Name)>, players: &Players, pawns: &LocalPawns) -> Option<Entity> {
     let named = |name: &str| names.iter().find(|(_, n)| n.as_str() == name).map(|(entity, _)| entity);
     let spec = match &rig.target_override {
         Some(TargetChoice::Entity(entity)) => return Some(*entity),
         Some(TargetChoice::Named(name)) => name.clone(),
         None => cameraman.target.clone(),
     };
+    if spec.is_empty() {
+        // Not remembered: a character is given to its player after it appears.
+        let candidates = players.iter().filter(|(entity, ..)| pawns.may_follow(*entity));
+        return candidates.max_by_key(|(entity, third, first)| (*third, *first, std::cmp::Reverse(*entity))).map(|(entity, ..)| entity);
+    }
     if let Some((cached, entity)) = &rig.resolved
         && *cached == spec
-        && (spec.is_empty() && players.contains(*entity) || names.get(*entity).is_ok_and(|(_, name)| name.as_str() == spec))
+        && names.get(*entity).is_ok_and(|(_, name)| name.as_str() == spec)
     {
         return Some(*entity);
     }
-    let found = if spec.is_empty() {
-        players.iter().max_by_key(|(entity, third, first)| (*third, *first, std::cmp::Reverse(*entity))).map(|(entity, ..)| entity)
-    } else {
-        named(&spec)
-    };
+    let found = named(&spec);
     rig.resolved = found.map(|entity| (spec, entity));
     found
 }
@@ -822,13 +832,13 @@ fn place_cameras(
     time: Res<Time>,
     physics: PhysicsQuery,
     names: Query<(Entity, &Name)>,
-    players: Players,
+    (players, pawns): (Players, LocalPawns),
     targets: Query<(&Transform, &GlobalTransform, Option<&ChildOf>), Without<Cameraman>>,
     mut cameras: Query<(&mut Cameraman, &mut CameramanRig, &mut Transform, Option<&mut Projection>)>,
 ) {
     let dt = time.delta_secs();
     for (mut cameraman, mut rig, mut transform, projection) in &mut cameras {
-        let target = resolve_target(&cameraman, &mut rig, &names, &players);
+        let target = resolve_target(&cameraman, &mut rig, &names, &players, &pawns);
         rig.target = target;
         let target_position = target.and_then(|entity| targets.get(entity).ok()).map(|(t, g, p)| drawn_position(t, g, p));
         let fov = match projection.as_deref() {
@@ -996,6 +1006,7 @@ fn point_and_click(
         if cameraman.mode != CameraMode::PointAndClick {
             rig.clicks.clear();
             rig.goto = None;
+            rig.steer = Vec2::ZERO;
             if let Some(walk) = rig.walk.take()
                 && let Ok((_, Some(mut character), ..)) = movers.get_mut(walk.mover)
             {
@@ -1004,6 +1015,7 @@ fn point_and_click(
             fade_marker(&mut rig, &mut markers);
             continue;
         }
+        rig.steer = Vec2::ZERO;
         let Some(mover) = rig.target else { continue };
 
         // New destinations: the last click (or point) of the frame wins.
@@ -1061,8 +1073,13 @@ fn point_and_click(
             velocity = Vec3::ZERO;
             fade_marker(&mut rig, &mut markers);
         }
+        // It goes the way of the keys: through the input of the player.
+        if controller.is_some() {
+            rig.steer = ground(velocity);
+            continue;
+        }
         if velocity.length_squared() > 1e-6 {
-            let rate = controller.map_or(12.0, |controller| controller.turn_rate);
+            let rate = 12.0;
             transform.rotation = transform.rotation.slerp(facing(velocity), approach(rate, dt));
         }
         match character.as_mut() {
@@ -1332,7 +1349,7 @@ mod tests {
             .insert_resource(Time::<Fixed>::from_hz(60.0))
             .insert_resource(TimeUpdateStrategy::ManualDuration(std::time::Duration::from_secs_f64(1.0 / 60.0)))
             .init_state::<GameState>()
-            .add_plugins(crate::input::plugin)
+            .add_plugins((crate::input::plugin, crate::player::plugin))
             .configure_sets(Update, crate::flow::GameplaySystems.run_if(in_state(GameState::Playing)))
             .add_plugins((crate::character::plugin, plugin));
         app.world_mut().resource_mut::<NextState<GameState>>().set(GameState::Playing);

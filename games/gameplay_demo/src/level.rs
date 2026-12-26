@@ -16,13 +16,16 @@ use oxide_runtime::axes::{FORWARD, RIGHT, UP};
 use oxide_runtime::folders::EditorFolder;
 use oxide_runtime::{BaseColor, Shape};
 
-use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, PLAYER_SPAWN, Player, Pushable, Spinner, player_bundle};
+use crate::game::{ARENA_HALF, Coin, Enemy, GameSet, Obstacle, PLAYER_SPAWN, Hero, Pushable, Spinner, player_bundle};
 use crate::hunter::{Hunter, hunter_bundle};
 
 pub fn plugin(app: &mut App) {
     app.insert_resource(ClearColor(Color::srgb(0.08, 0.09, 0.12)))
         .insert_resource(GlobalAmbientLight { brightness: 300.0, ..default() })
+        // Everybody who plays gets a hero of their own.
+        .insert_resource(PlayerSpawner::new(|commands, at| spawn_hero(commands, at)))
         .add_systems(Startup, spawn_level)
+        .add_systems(OnEnter(GameState::MainMenu), hero_of_the_menu)
         .add_systems(Update, follow_player.in_set(GameSet::Present));
 }
 
@@ -165,15 +168,6 @@ fn spawn_level(mut commands: Commands) {
 
     commands.spawn((Name::new("Player Start"), PlayerStart::default(), Transform::from_translation(PLAYER_SPAWN)));
     let spawn = PLAYER_SPAWN;
-    let player = Player::default();
-    // The animated mannequin (see `anim.rs`) inside the controller's capsule.
-    // The name "Player" is already given by `player_bundle`: two `Name`s in the same
-    // bundle make Bevy panic.
-    commands
-        .spawn((Visibility::default(), player_bundle(player), crate::anim::player_animation()))
-        .with_children(|player| {
-            player.spawn(crate::anim::player_model());
-        });
 
     for (index, at) in COINS.into_iter().enumerate() {
         commands.spawn((
@@ -240,12 +234,30 @@ fn spawn_level(mut commands: Commands) {
     ));
 }
 
+/// The animated mannequin (see `anim.rs`) inside the controller's capsule.
+fn spawn_hero(commands: &mut Commands, at: Transform) -> Entity {
+    commands
+        .spawn((Visibility::default(), player_bundle(Hero::default()), crate::anim::player_animation()))
+        .insert(at)
+        .with_children(|hero| {
+            hero.spawn(crate::anim::player_model());
+        })
+        .id()
+}
+
+/// Behind the menu stands a hero that nobody plays: the match takes it away.
+fn hero_of_the_menu(mut commands: Commands) {
+    let hero = spawn_hero(&mut commands, Transform::from_translation(PLAYER_SPAWN));
+    commands.entity(hero).insert(MatchScoped).remove::<PlayerPawn>();
+}
+
 fn follow_player(
     time: Res<Time<Real>>,
-    player: Query<&Transform, (With<Player>, Without<FollowCamera>)>,
+    pawns: LocalPawns,
+    heroes: Query<(Entity, &Transform), (With<Hero>, Without<FollowCamera>)>,
     mut cameras: Query<(&FollowCamera, &mut Transform)>,
 ) {
-    let Ok(player) = player.single() else {
+    let Some((_, player)) = heroes.iter().find(|(hero, _)| pawns.may_follow(*hero)) else {
         return;
     };
     // Real time: the camera stays responsive while the simulation is paused.
@@ -278,7 +290,7 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Time<Real>>().add_systems(Update, follow_player);
         let follow = FollowCamera::default();
-        let player = app.world_mut().spawn((crate::game::Player::default(), Transform::default())).id();
+        let player = app.world_mut().spawn((crate::game::Hero::default(), Transform::default())).id();
         let camera = app
             .world_mut()
             .spawn((Transform::from_translation(follow.offset).looking_at(Vec3::ZERO, UP), follow))

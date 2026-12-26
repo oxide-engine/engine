@@ -18,14 +18,14 @@ pub mod online;
 pub mod place;
 
 pub use id::ObjectId;
-pub use role::{Role, has_authority};
+pub use role::{Copied, Role, has_authority};
 pub use share::{ShareAppExt, SharedTypes};
 
 use bevy::prelude::*;
 
 /// Everything a game needs.
 pub mod prelude {
-    pub use crate::{ObjectId, Role, ShareAppExt, has_authority};
+    pub use crate::{Copied, ObjectId, Role, ShareAppExt, has_authority};
 }
 
 /// The vocabulary: every game has it, also one without the network.

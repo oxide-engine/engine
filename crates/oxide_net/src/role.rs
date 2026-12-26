@@ -47,3 +47,9 @@ impl Role {
 pub fn has_authority(role: Option<Res<Role>>) -> bool {
     role.is_none_or(|role| role.has_authority())
 }
+
+/// On a machine that joined somebody else's match: this entity is only shown. The server
+/// moves it and decides about it; what is written here is gone when the next news arrives.
+/// The character of who plays here does not have it: it answers at once.
+#[derive(Component, Clone, Copy, Debug, Default)]
+pub struct Copied;

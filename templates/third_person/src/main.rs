@@ -32,8 +32,8 @@ fn main() {
         .add_plugins((rotator::plugin, stroller::plugin))
         .insert_resource(StandardScreens { hud: None, match_over: None, ..default() })
         .add_input_context("gameplay", 0, true)
-        .add_input_action(ActionDef::new("pause", ActionKind::Button, "gameplay").bind(KeyCode::Escape).bind(GamepadButton::Start))
-        .add_input_action(ActionDef::new("camera_view", ActionKind::Button, "gameplay").bind(KeyCode::Tab).bind(GamepadButton::North))
+        .add_input_action(ActionDef::new("pause", ActionKind::Button, "gameplay").bind(KeyCode::Escape).bind(GamepadButton::Start).local())
+        .add_input_action(ActionDef::new("camera_view", ActionKind::Button, "gameplay").bind(KeyCode::Tab).bind(GamepadButton::North).local())
         .add_systems(Update, (pause_on_escape, switch_camera_view.in_set(GameplaySystems)))
         .run();
 }

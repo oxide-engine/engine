@@ -476,6 +476,9 @@ pub struct DropdownOption {
 ///   paths (`.0`, `[2]`);
 /// - `self:Type.field` — a component of the entity of the UI root or of the
 ///   first ancestor that has it (health bars over the enemies);
+/// - `player:Type.field` — a component of who plays at this machine
+///   (`player:PlayerState.lives_left`) or of the character they move
+///   (`player:Health.current`): on every machine its own;
 /// - `#Name:Type.field` — a component of the entity with that `Name`;
 /// - `item.field` or `item` — the list element (inside `List` templates).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

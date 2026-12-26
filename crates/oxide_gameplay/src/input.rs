@@ -1,7 +1,9 @@
 //! Abstract input actions, with remappable bindings and contexts.
 //!
-//! The game does not read keys: it reads **actions** ("move", "jump", "pause")
-//! from the [`ActionState`] resource. Which keys, mouse buttons, axes and
+//! The game does not read keys: it reads **actions** ("move", "jump", "pause").
+//! What moves a character is read in the fixed step from the
+//! [`PlayerInput`](crate::player::PlayerInput) of its player; what is only for this machine
+//! (menus, cameras) from the [`ActionState`] resource, in any frame. Which keys, mouse buttons, axes and
 //! gamepad buttons produce an action is said by the [`InputMap`] resource,
 //! which is data: it is defined from code, changed at runtime (remapping,
 //! also from the inspector), saved and reloaded from a RON file.
@@ -74,7 +76,7 @@ impl InputSource {
     pub const ARROWS: Self =
         Self::Keys2D { up: KeyCode::ArrowUp, down: KeyCode::ArrowDown, left: KeyCode::ArrowLeft, right: KeyCode::ArrowRight };
 
-    fn is_unbounded(&self) -> bool {
+    pub(crate) fn is_unbounded(&self) -> bool {
         matches!(self, Self::MouseMotion | Self::MouseWheel)
     }
 
@@ -181,15 +183,25 @@ pub struct ActionDef {
     /// The context it belongs to.
     pub context: String,
     pub bindings: Vec<Binding>,
+    /// Only for this machine (a menu, the camera): it is not part of what the player does
+    /// in a step ([`PlayerInput`](crate::player::PlayerInput)).
+    #[serde(default)]
+    pub local: bool,
 }
 
 impl ActionDef {
     pub fn new(name: impl Into<String>, kind: ActionKind, context: impl Into<String>) -> Self {
-        Self { name: name.into(), kind, context: context.into(), bindings: Vec::new() }
+        Self { name: name.into(), kind, context: context.into(), bindings: Vec::new(), local: false }
     }
 
     pub fn bind(mut self, binding: impl Into<Binding>) -> Self {
         self.bindings.push(binding.into());
+        self
+    }
+
+    /// See [`ActionDef::local`](struct@ActionDef).
+    pub fn local(mut self) -> Self {
+        self.local = true;
         self
     }
 }
@@ -610,7 +622,8 @@ fn update_actions(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     motion: Option<Res<AccumulatedMouseMotion>>,
     wheel: Option<Res<AccumulatedMouseScroll>>,
-    gamepads: Query<&Gamepad>,
+    gamepads: Query<(Entity, &Gamepad)>,
+    players: Query<&crate::player::LocalPlayer>,
     time: Res<Time<Real>>,
     rebinding: Res<Rebinding>,
     mut injected: ResMut<InjectedInput>,
@@ -622,7 +635,7 @@ fn update_actions(
         mouse: mouse.as_deref().filter(|_| !rebinding.is_listening()),
         motion: motion.map_or(Vec2::ZERO, |m| m.delta),
         wheel: wheel.map_or(Vec2::ZERO, |w| w.delta),
-        gamepads: if rebinding.is_listening() { Vec::new() } else { gamepads.iter().collect() },
+        gamepads: if rebinding.is_listening() { Vec::new() } else { crate::player::gamepads_of_the_first(&gamepads, &players) },
     };
     evaluate(&map, &raw, &injected, &mut state, time.delta_secs());
     if !injected.taps.is_empty() {

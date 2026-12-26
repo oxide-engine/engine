@@ -214,7 +214,7 @@ pub fn hunter_bundle(hunter: Hunter) -> impl Bundle {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::tests::{app, run, spawn_box};
+    use crate::game::tests::{app, person, run, spawn_box};
 
     /// Waits for the first navmesh (it is generated on a worker thread).
     fn wait_navmesh(app: &mut App) {
@@ -295,9 +295,9 @@ mod tests {
             assert_eq!(inst.fields["alert"], Value::Bool(true), "sees it at 5 m with nothing in between");
             assert_eq!(inst.fields["player_visible"], Value::Bool(true));
         }
-        let lives = app.world().resource::<MatchState>().lives_left;
+        let lives = person(&mut app).lives_left;
         let mut frames = 0;
-        while app.world().resource::<MatchState>().lives_left == lives {
+        while person(&mut app).lives_left == lives {
             run(&mut app, 1, Vec2::ZERO);
             frames += 1;
             assert!(frames < 200, "does not catch it");

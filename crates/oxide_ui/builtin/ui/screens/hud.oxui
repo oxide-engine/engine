@@ -7,7 +7,7 @@
         children: [
             (id: "score", kind: Text(), class: ["hud_stat"], bind: [(to: Text, path: "MatchState.score", format: "@hud.score")]),
             (class: ["column"], style: (align: End), children: [
-                (id: "lives", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "MatchState.lives_left", format: "@hud.lives")]),
+                (id: "lives", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "player:PlayerState.lives_left", format: "@hud.lives")]),
                 (id: "time", kind: Text(), class: ["hud_text"], bind: [(to: Text, path: "MatchState.elapsed_secs", format: "@hud.time")]),
             ]),
         ],
