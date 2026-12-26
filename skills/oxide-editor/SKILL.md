@@ -89,7 +89,7 @@ oxide editor wait --timeout 1800
 | Assets in `Content/` | `content.list`, `content.search text=<words>`, `content.create kind=<kind> name=<name>`, `asset.open path=<path>` |
 | Play | `play.start`, `play.stop`, `play.eject`, `play.possess`; keys and mouse of the game below |
 | Collision of a model | `mesh.collision.get`, `mesh.collision.set`, `mesh.collision.regenerate` |
-| Play with others | `play.players players=3 network=far`, then `play.start`; `player=2` on `play.key`, `play.input` and `game.brp` speaks with the game of another player; `net.status` says who is in and how late they are |
+| Play with others | `play.players players=3 network=far`, then `play.start`; `player=2` on `play.key`, `play.mouse` and `game.brp` speaks with the game of another player; `net.status` says who is in and how late they are |
 | Watch the level run without the player | `play.simulate`: you keep the camera of the editor; `play.possess` enters the game, `play.stop` ends |
 | Paint vertex colors | `paint.fill color=[0,0,0,1]`, `paint.stroke points=[[x,y,z]] radius=0.6 color=[1,0,0] strength=1`, `paint.tool view=red` to look; the material reads them with the Vertex Color node |
 | Paths of characters | `viewport.show navmesh=true colliders=true` draws the map they walk on and what makes it |

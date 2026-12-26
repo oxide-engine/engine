@@ -52,29 +52,13 @@ struct TheWorld {
 enum WorldState {
     #[default]
     NotYet,
-    /// The match was asked to begin.
-    Beginning,
     Opening,
     Open,
 }
 
 /// When the match has begun: before, a new match would begin over it.
-fn open_the_world(
-    state: Res<State<GameState>>,
-    mut settings: ResMut<SaveSettings>,
-    mut world: ResMut<TheWorld>,
-    mut requests: MessageWriter<SaveRequest>,
-    mut flow: MessageWriter<GameFlow>,
-) {
-    if matches!(world.state, WorldState::Opening | WorldState::Open) {
-        return;
-    }
-    if *state.get() != GameState::Playing {
-        // A game with a menu: nobody is there to press the button.
-        if world.state == WorldState::NotYet {
-            world.state = WorldState::Beginning;
-            flow.write(GameFlow::StartMatch);
-        }
+fn open_the_world(state: Res<State<GameState>>, mut settings: ResMut<SaveSettings>, mut world: ResMut<TheWorld>, mut requests: MessageWriter<SaveRequest>) {
+    if world.state != WorldState::NotYet || *state.get() != GameState::Playing {
         return;
     }
     let slot = &settings.autosave_slot;

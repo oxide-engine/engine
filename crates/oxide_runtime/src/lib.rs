@@ -203,7 +203,8 @@ impl PluginGroup for OxidePlugins {
             })
             .set(WindowPlugin {
                 primary_window: (!server).then(|| Window {
-                    title: name.clone(),
+                    // Several players of Play, each with a window: whose is this one.
+                    title: if launch.player == 0 { name.clone() } else { format!("{name} - Player {}", launch.player) },
                     // Inside the editor the window is born hidden and borderless:
                     // it becomes visible only after attaching to the viewport.
                     decorations: !hosted,

@@ -111,6 +111,9 @@ impl Plugin for NetGluePlugin {
             if matches!(into, MatchLaunch::Join { .. }) {
                 app.insert_resource(Role::Client);
             }
+            if matches!(into, MatchLaunch::Serve { .. }) {
+                app.add_systems(Update, begin_by_itself);
+            }
             // A password on the command line can be read by whoever looks at the programs that run.
             let password = self.launch.password.clone().or_else(|| std::env::var("OXIDE_PASSWORD").ok()).unwrap_or_default();
             let max_players = self.launch.max_players.unwrap_or(HostOptions::default().max_players);
@@ -124,6 +127,25 @@ impl Plugin for NetGluePlugin {
             })
             .after(crate::scene::StartLevelSystems));
         }
+    }
+}
+
+/// How long a server shows the end of a match before it begins the next one (s).
+const BETWEEN_MATCHES: f32 = 15.0;
+
+/// Nobody sits at a dedicated server to press Play, in the menu or when a match is over.
+fn begin_by_itself(state: Res<State<GameState>>, time: Res<Time<Real>>, mut waited: Local<f32>, mut asked: Local<bool>, mut flow: MessageWriter<GameFlow>) {
+    let wait = match state.get() {
+        GameState::MainMenu => 0.0,
+        GameState::MatchOver => BETWEEN_MATCHES,
+        _ => {
+            (*waited, *asked) = (0.0, false);
+            return;
+        }
+    };
+    *waited += time.delta_secs();
+    if *waited >= wait && !std::mem::replace(&mut *asked, true) {
+        flow.write(GameFlow::StartMatch);
     }
 }
 

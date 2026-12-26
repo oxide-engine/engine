@@ -381,6 +381,7 @@ impl Memory {
     }
 
     /// A player who leaves: what is to be given back when they return.
+    #[cfg(feature = "online")]
     pub(super) fn player(&mut self, world: &mut World, player: Entity) -> Option<SavedPlayer> {
         let name = world.get::<PlayerState>(player)?.name.clone();
         self.sweep(world);

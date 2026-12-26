@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use oxide_net::Role;
 
 use super::file::{SavedEntity, SavedPlayer};
-use super::world::{Applying, AsMade, Memory, WorldHooks};
+#[cfg(feature = "online")]
+use super::world::Memory;
+use super::world::{Applying, AsMade, WorldHooks};
 use super::LoadReport;
 use crate::player::{Controls, LocalPlayer, PlayerState};
 

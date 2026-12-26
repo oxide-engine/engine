@@ -662,7 +662,15 @@ fn respawn_players(
 /// and everybody gets one at the starts of this one.
 pub(crate) fn level_opened(world: &mut World) {
     let playing = world.get_resource::<State<GameState>>().is_some_and(|state| matches!(state.get(), GameState::Playing | GameState::Paused));
-    if playing && let Some(mut due) = world.get_resource_mut::<PlayerDue>().filter(|due| **due == PlayerDue::No) {
+    if playing {
+        players_are_due(world);
+    }
+}
+
+/// Whoever has no character gets one as soon as a match goes on: also the one of a saved
+/// world that is opened from the menu.
+pub(crate) fn players_are_due(world: &mut World) {
+    if let Some(mut due) = world.get_resource_mut::<PlayerDue>().filter(|due| **due == PlayerDue::No) {
         *due = PlayerDue::WithTheLevel;
     }
 }

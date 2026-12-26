@@ -1,7 +1,7 @@
 # Multiplayer
 
-**Status: phases 0 to 6 are built**, 7 and 8 are not. *What works* says what there is and how
-it was tried, *Not done yet* what is missing. The work is followed in #133.
+**Status: phases 0 to 6 are built**, 7 and 8 are not. *What works* says what there is,
+*What was measured* how it was tried, *Not done yet* what is missing. The work is followed in #133.
 
 A game made with OxideEngine can be played by several people:
 
@@ -76,6 +76,7 @@ Taken with the user on 2026-12-26:
   (#10): rented servers are almost all Linux.
 - The Linux server is built from Windows by **cross compiling** if that works well. If it
   turns out too complicated, the official way is **Docker on the developer's machine**.
+  It works well: Docker is not needed.
 - Whoever hosts can **save the match for everybody** (the case in mind is a survival
   game). See *A world that lasts*.
 
@@ -205,7 +206,7 @@ minutes and when the program closes.
 - The Players panel shows who plays, the delay of each, the traffic, and how often their
   character had to be put right.
 - Everything is reachable from `oxide editor …`: `play.players`, `play.start players=3`,
-  `net.status`, and `player=2` on `play.key`, `play.input` and `game.brp`, so an agent can
+  `net.status`, and `player=2` on `play.key`, `play.mouse` and `game.brp`, so an agent can
   try a match without a mouse.
 - Tests run a server and its clients in one process, over the network of the machine
   (`oxide_gameplay::online::tests`, `oxide_runtime::net::tests`).

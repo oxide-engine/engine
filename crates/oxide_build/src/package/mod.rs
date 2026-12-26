@@ -153,12 +153,12 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
         cancel.check()
     };
     let game = cargo::GamePackage::locate(&options.manifest)?;
-    let product = ProductInfo::resolve(options.project.as_ref(), &game.name, &game.version);
+    let kind = options.kind;
+    let product = kind.product(ProductInfo::resolve(options.project.as_ref(), &game.name, &game.version));
     let build_options = options.project.map(|project| project.config.package).unwrap_or_default();
     let binary = game.pick_binary(build_options.binary.as_deref())?;
 
     let out_dir = options.out_dir.clone().unwrap_or_else(|| game.target_dir.join("package"));
-    let kind = options.kind;
     let bundle = product.bundle_of(kind);
     let work_dir = game.target_dir.join(kind.target()).join("oxide-package").join(&bundle);
     std::fs::create_dir_all(&out_dir)?;
@@ -209,7 +209,16 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     }
     std::fs::create_dir_all(&dist_dir)?;
     let exe = dist_dir.join(kind.program(&product));
-    std::fs::copy(&build.executable, &exe)?;
+    let symbols_dir = out_dir.join(format!("{bundle}-symbols"));
+    let mut symbols = None;
+    if kind == Kind::ServerLinux {
+        std::fs::create_dir_all(&symbols_dir)?;
+        let apart = symbols_dir.join(format!("{}.debug", product.executable));
+        server::split_symbols(&build.executable, &exe, &apart)?;
+        symbols = Some(apart);
+    } else {
+        std::fs::copy(&build.executable, &exe)?;
+    }
     if kind.is_server() {
         std::fs::write(dist_dir.join("README.txt"), server::readme(kind, &product))?;
     }
@@ -224,18 +233,14 @@ pub fn package(options: PackageOptions) -> anyhow::Result<PackageReport> {
     step("third-party licenses")?;
     let licenses = licenses::write_third_party(&game, kind.target(), &product.name, &dist_dir.join(LICENSES_FILE))?;
 
-    let symbols = match &build.pdb {
-        Some(pdb) => {
-            let dir = out_dir.join(format!("{bundle}-symbols"));
-            std::fs::create_dir_all(&dir)?;
-            // The .pdb name stays the one recorded in the executable, because
-            // debuggers look for it by that name.
-            let dest = dir.join(pdb.file_name().unwrap());
-            std::fs::copy(pdb, &dest)?;
-            Some(dest)
-        }
-        None => None,
-    };
+    if let Some(pdb) = &build.pdb {
+        std::fs::create_dir_all(&symbols_dir)?;
+        // The .pdb name stays the one recorded in the executable, because
+        // debuggers look for it by that name.
+        let dest = symbols_dir.join(pdb.file_name().unwrap());
+        std::fs::copy(pdb, &dest)?;
+        symbols = Some(dest);
+    }
 
     step("checking the libraries")?;
     let (dlls, libraries) = match kind {
