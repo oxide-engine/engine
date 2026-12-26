@@ -201,7 +201,7 @@ pub fn open_about(cx: &mut App) {
 }
 
 /// The build number of a released editor (`YYYYMMDDHH`), set through the
-/// `OXIDE_BUILD` environment variable by `tools/release/stage.ps1`. `None` for
+/// `OXIDE_BUILD` environment variable when a release is made. `None` for
 /// builds made while developing.
 pub fn build_number() -> Option<&'static str> {
     option_env!("OXIDE_BUILD").filter(|build| !build.is_empty())

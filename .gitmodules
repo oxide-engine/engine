@@ -14,3 +14,7 @@
 	path = tools/blender
 	url = ../oxideengine-blender.git
 	update = none
+[submodule "tools/release"]
+	path = tools/release
+	url = ../oxideengine-release.git
+	update = none
