@@ -172,6 +172,15 @@ impl LogBuffer {
     }
 
     pub fn push_game_line(&mut self, stream: Stream, raw: &str) {
+        self.push_line_of(None, stream, raw);
+    }
+
+    /// A line of the game of another player, when several of them play: it says whose it is.
+    pub fn push_player_line(&mut self, player: u32, stream: Stream, raw: &str) {
+        self.push_line_of(Some(player), stream, raw);
+    }
+
+    fn push_line_of(&mut self, player: Option<u32>, stream: Stream, raw: &str) {
         let text = strip_ansi(raw);
         if text.trim().is_empty() {
             return;
@@ -202,6 +211,7 @@ impl LogBuffer {
             Some((time, rest)) => (time, rest.to_owned()),
             None => (crate::win32::local_time_text(), text),
         };
+        let text = player.map_or(text.clone(), |player| format!("[Player {player}] {text}"));
         self.push(LogEntry { level, source: Source::Game, time, text });
     }
 
@@ -318,6 +328,10 @@ mod tests {
     fn reads_tracing_levels() {
         let mut log = LogBuffer::default();
         log.push_game_line(Stream::Stdout, "2026-12-01T19:19:55Z  WARN bevy_ecs: careful");
+        log.push_player_line(3, Stream::Stderr, "2026-12-01T19:19:56Z  INFO oxide_net: match: joining");
+        let line = log.entries.back().unwrap();
+        assert!(line.level == Level::Info && line.text.starts_with("[Player 3] ") && line.text.ends_with("match: joining"), "{}", line.text);
+        log.entries.pop_back();
         log.push_game_line(Stream::Stderr, "thread 'main' panicked at src/main.rs:1:1");
         log.push_game_line(Stream::Stdout, "   ");
         assert_eq!(log.len(), 2);

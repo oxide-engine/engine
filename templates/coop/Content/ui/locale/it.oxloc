@@ -5,6 +5,7 @@
     strings: {
         "game.title": "{{title}}",
         "game.subtitle": "Tieni acceso il fuoco fino all'alba",
+        "menu.start_all": "Inizia con tutti",
         "menu.alone": "Gioca da solo",
         "menu.together": "In due su questo schermo",
         "menu.host": "Ospita una partita",
@@ -37,7 +38,8 @@
         "pause.join_at": "Entrano dalla lista, oppure a",
         "pause.open": "Fai entrare altri",
         "pause.close": "Manda a casa gli altri",
-        "pause.second_player": "Secondo giocatore su questo schermo: sì / no",
+        "pause.second_player": "Secondo giocatore qui",
+        "pause.one_player": "Togli il secondo giocatore",
         "over.won": "È l'alba!",
         "over.lost": "Ha vinto il buio",
         "over.night": "Notte {}",

@@ -14,10 +14,15 @@
                 (id: "subtitle", kind: Text(text: "@game.subtitle"), class: ["subtitle"], style: (margin: "0px 0px 10px 0px")),
                 // Why the last match ended, when somebody else decided it.
                 (id: "error", kind: Text(), class: ["error"], bind: [(to: Text, path: "Connection.error"), (to: Visible, path: "Connection.error")]),
-                (id: "alone", kind: Button(text: "@menu.alone"), class: ["menu_button", "primary"], on_click: [Event("play_alone")], focus: true),
-                (id: "together", kind: Button(text: "@menu.together"), class: ["menu_button"], on_click: [Event("play_together")]),
-                (id: "host", kind: Button(text: "@menu.host"), class: ["menu_button"], on_click: [Open("ui/screens/host.oxui")]),
-                (id: "find", kind: Button(text: "@menu.find"), class: ["menu_button"], on_click: [Event("look"), Open("ui/screens/find.oxui")]),
+                // With others connected already (Play with several players in the editor starts so).
+                (id: "start_all", kind: Button(text: "@menu.start_all"), class: ["menu_button", "primary"], bind: [(to: Visible, path: "Connection.hosting")], on_click: [Event("start_all")], focus: true),
+                (id: "wait", kind: Text(text: "@over.wait"), class: ["hint"], bind: [(to: Visible, path: "Connection.guest")]),
+                (class: ["column"], bind: [(to: Visible, path: "Connection.hosting", not: true), (to: Visible, path: "Connection.guest", not: true)], style: (gap: "10px"), children: [
+                    (id: "alone", kind: Button(text: "@menu.alone"), class: ["menu_button", "primary"], on_click: [Event("play_alone")], focus: true),
+                    (id: "together", kind: Button(text: "@menu.together"), class: ["menu_button"], on_click: [Event("play_together")]),
+                    (id: "host", kind: Button(text: "@menu.host"), class: ["menu_button"], on_click: [Open("ui/screens/host.oxui")]),
+                    (id: "find", kind: Button(text: "@menu.find"), class: ["menu_button"], on_click: [Event("look"), Open("ui/screens/find.oxui")]),
+                ]),
                 (
                     id: "continue",
                     kind: Button(text: "@menu.continue"),

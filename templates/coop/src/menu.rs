@@ -11,6 +11,7 @@
 //! arrives here; their fields write in [`Menu`], which is kept from one time to the next.
 
 use bevy::prelude::*;
+use oxide_runtime::EditorState;
 use oxide_runtime::diagnostics::user_data_dir;
 use oxide_runtime::gameplay::prelude::*;
 use oxide_runtime::multiplayer::online::{HostOptions, JoinOptions, LookForServers, Session, SessionRequest, SessionState, WhoIAm, address_at_home};
@@ -94,7 +95,25 @@ pub fn plugin(app: &mut App) {
         .add_input_context("menu_keys", 0, true)
         .add_input_action(ActionDef::new("pause", ActionKind::Button, "menu_keys").bind(KeyCode::Escape).bind(GamepadButton::Start).local())
         .add_systems(Startup, keep_the_name)
+        .add_systems(PostUpdate, look_at_the_fire.before(TransformSystems::Propagate))
         .add_systems(Update, (buttons, pause, follow_the_connection, show_joining, keep_the_name.run_if(resource_changed::<Menu>)).chain());
+}
+
+/// Behind the menu there is the camp as the camera of the level sees it, also after a match.
+fn look_at_the_fire(
+    editor: Option<Res<EditorState>>,
+    state: Res<State<GameState>>,
+    mut cameras: Query<&mut Transform, With<Cameraman>>,
+    mut view: Local<Option<Transform>>,
+) {
+    if editor.is_some_and(|editor| !editor.playing) {
+        // The level is being edited, and its camera with it.
+        *view = None;
+    } else if *state.get() == GameState::MainMenu
+        && let Some(mut camera) = cameras.iter_mut().next()
+    {
+        camera.set_if_neq(*view.get_or_insert(*camera));
+    }
 }
 
 /// `LocalInput` has the keys of everybody at this machine: the second player can pause too.
@@ -127,7 +146,7 @@ fn buttons(
             flow.write(GameFlow::StartMatch);
         };
         match event.name.as_str() {
-            "play_alone" => begin(1),
+            "play_alone" | "start_all" => begin(1),
             "play_together" => begin(2),
             "host" => {
                 sessions.write(SessionRequest::Host(hosting(&menu)));

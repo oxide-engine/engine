@@ -129,7 +129,7 @@ impl Session {
         let mut changed = false;
         for other in &self.others {
             while let Ok(line) = other.output.try_recv() {
-                self.log.push_game_line(line.stream, &format!("[Player {}] {}", other.number, line.text));
+                self.log.push_player_line(other.number, line.stream, &line.text);
                 changed = true;
             }
         }

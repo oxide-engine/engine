@@ -5,6 +5,7 @@
     strings: {
         "game.title": "{{title}}",
         "game.subtitle": "Keep the fire burning until dawn",
+        "menu.start_all": "Start with everybody",
         "menu.alone": "Play alone",
         "menu.together": "Two on this screen",
         "menu.host": "Host a game",
@@ -37,7 +38,8 @@
         "pause.join_at": "They join from the list, or at",
         "pause.open": "Let others join",
         "pause.close": "Send the others home",
-        "pause.second_player": "Second player on this screen: on / off",
+        "pause.second_player": "Second player here",
+        "pause.one_player": "Remove second player",
         "over.won": "Dawn!",
         "over.lost": "The dark has won",
         "over.night": "Night {}",

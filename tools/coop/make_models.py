@@ -135,12 +135,13 @@ def pine(seed, height, tiers):
     rng = random.Random(seed)
     m = Model()
     bark, needles, tips = m.material("Bark", BARK), m.material("Needles", (0.018, 0.075, 0.035)), m.material("Needles Top", (0.03, 0.115, 0.05))
-    low, high = m.ring(0.2, 0.0, 7), m.ring(0.13, height * 0.35, 7)
+    # Bare up to here: the camera behind a player stays under the branches.
+    bottom = 3.0
+    low, high = m.ring(0.24, 0.0, 7), m.ring(0.15, bottom + 0.8, 7)
     m.skin(bark, low, high)
-    bottom = height * 0.2
     step = (height - bottom) / (tiers + 0.6)
     for tier in range(tiers):
-        radius = height * 0.235 * (1 - tier / (tiers + 0.9))
+        radius = height * 0.21 * (1 - tier / (tiers + 0.9))
         y = bottom + step * tier
         ring = m.ring(radius, y, 9, turn=rng.uniform(0, 1), jitter=0.1, rng=rng)
         tip = (rng.uniform(-0.06, 0.06), y + step * 1.75, rng.uniform(-0.06, 0.06))
@@ -268,7 +269,7 @@ def grass(seed):
 def main():
     out = Path(sys.argv[1]) / "Content/models"
     for name, model in {
-        "pine_tall": pine(3, 7.4, 6), "pine": pine(11, 5.4, 5), "pine_young": pine(17, 3.2, 4),
+        "pine_tall": pine(3, 10.5, 6), "pine": pine(11, 8.6, 5), "pine_young": pine(17, 6.6, 4),
         "log": log(), "bench": log(1.9, 0.21, 12), "rock": rock(2, 0.85), "boulder": rock(7, 1.7, flat=0.75),
         "campfire": campfire(), "tent": tent(), "torch": torch(), "shade": shade(), "grass": grass(4),
     }.items():
