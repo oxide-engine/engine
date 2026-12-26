@@ -173,7 +173,7 @@ impl Render for ParticlesPanel {
         let selected_row = self.selected.and_then(|id| effects.iter().find(|row| row.entity == id).cloned());
         let mut toolbar = div().flex().flex_wrap().gap_1().px_2().py_1();
         toolbar = toolbar.child(ui::tool_button("particles-add", tr("+ Particle Effect"), false, |_, _, cx| {
-            Session::global(cx).update(cx, |session, cx| session.create_entity(EntityKind::ParticleEffect, None, cx));
+            Session::global(cx).update(cx, |session, cx| session.create_entity(EntityKind::ParticleEffect, None, None, cx));
         }));
         if let Some(row) = &selected_row {
             let id = row.entity;

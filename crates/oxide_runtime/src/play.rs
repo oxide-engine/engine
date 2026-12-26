@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use bevy::reflect::{PartialReflect, ReflectMut, ReflectRef};
 use bevy::remote::BrpResult;
 use bevy::world_serialization::{DynamicEntity, DynamicWorld, DynamicWorldBuilder, WorldAssetRoot};
-use oxide_protocol::editing::{SceneRecovered, methods};
+use oxide_protocol::editing::{PlayStart, SceneRecovered, methods};
 use oxide_remote::editor::EditorState;
 use oxide_remote::{CurrentLevel, OxideRemotePlugin, internal_error};
 use serde_json::Value;
@@ -67,6 +67,16 @@ pub fn start(world: &mut World) -> Result<(), String> {
     state.select(Vec::new());
     world.resource_mut::<Time<Virtual>>().unpause();
     info!("play in editor: started");
+    Ok(())
+}
+
+/// As [`start`], without a player: the level runs under the editor's camera, which
+/// stays where it is, until the user possesses the player.
+pub fn simulate(world: &mut World) -> Result<(), String> {
+    start(world)?;
+    let mut state = world.resource_mut::<EditorState>();
+    state.ejected = true;
+    state.simulating = true;
     Ok(())
 }
 
@@ -112,8 +122,9 @@ fn restart_scripts(_world: &mut World) {
     }
 }
 
-fn start_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
-    start(world).map_err(internal_error)?;
+fn start_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let request: PlayStart = params.map(|params| oxide_remote::parse_params(Some(params))).transpose()?.unwrap_or_default();
+    if request.simulate { simulate(world) } else { start(world) }.map_err(internal_error)?;
     Ok(Value::Null)
 }
 

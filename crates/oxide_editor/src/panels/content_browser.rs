@@ -46,7 +46,8 @@ pub struct DraggedFolder {
 /// does not say what is being dragged, so the start of the drag marks it.
 static ASSET_DRAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// `true` if the drag in progress is an asset of the Content Browser.
+/// `true` if the drag in progress is an asset of the Content Browser, or an entry of
+/// the Add menu.
 pub fn asset_drag_active(cx: &gpui::App) -> bool {
     if !cx.has_active_drag() {
         ASSET_DRAG.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -67,7 +68,25 @@ pub fn drag_preview_bounds(cx: &App) -> Option<gpui::Bounds<Pixels>> {
     asset_drag_active(cx).then(|| PREVIEW_BOUNDS.get()).flatten()
 }
 
-struct DragPreview {
+/// An entry of the Add menu dragged into the level.
+#[derive(Clone)]
+pub struct DraggedObject {
+    pub kind: oxide_protocol::editing::EntityKind,
+    pub label: SharedString,
+}
+
+/// Starts the drag of something the viewport takes, with its picture.
+pub fn start_asset_drag(drag: &DraggedAsset, thumbnail: Option<PathBuf>, cx: &mut App) -> Entity<DragPreview> {
+    ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
+    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail, kind: Some(drag.kind) })
+}
+
+pub fn start_object_drag(drag: &DraggedObject, cx: &mut App) -> Entity<DragPreview> {
+    ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
+    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail: None, kind: None })
+}
+
+pub struct DragPreview {
     label: SharedString,
     thumbnail: Option<PathBuf>,
     /// The kind of the dragged asset (none for a folder).
@@ -1173,9 +1192,7 @@ impl ContentBrowserPanel {
                     }
                 }))
                 .on_drag(drag, move |drag: &DraggedAsset, _, _, cx| {
-                    let thumbnail = preview_thumb.clone();
-                    ASSET_DRAG.store(true, std::sync::atomic::Ordering::Relaxed);
-                    cx.new(|_| DragPreview { label: drag.label.clone(), thumbnail, kind: Some(drag.kind) })
+                    start_asset_drag(drag, preview_thumb.clone(), cx)
                 })
                 .when(!menu_open, |item| item.tooltip(crate::asset_picker::tooltip(record.path.clone())))
                 .children(flash)

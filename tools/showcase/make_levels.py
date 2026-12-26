@@ -135,11 +135,11 @@ def camera(level, eye, target, far=1000.0):
     })
 
 
-def sky_and_sun(level, time_of_day, weather="Clear"):
+def sky_and_sun(level, time_of_day, weather="engine://weather/clear"):
     level.add("Sky", **{'"oxide_render::sky::Sky"':
         f"(\n          time_of_day: {f(time_of_day)},\n          day_length_minutes: 0.0,\n          latitude: 28.0,\n"
         "          day_of_year: 172.0,\n          north: 0.0,\n          sun_illuminance: 100000.0,\n"
-        f"          weather: {weather},\n          weather_transition: 10.0,\n          auto_exposure: true,\n        )"})
+        f"          weather: \"{weather}\",\n          weather_transition: 10.0,\n          auto_exposure: true,\n        )"})
     level.add("Sun", (0, 0, 0), (0.236257, -0.005613, -0.02308, 0.9714), **{
         '"bevy_light::cascade::CascadeShadowConfig"':
             "(\n          bounds: [\n            10.0,\n            24.66212,\n            60.82202,\n            149.99998,\n          ],\n"
@@ -262,6 +262,31 @@ MATERIAL = """(
 """
 
 
+def patrol(stops, speed, wait):
+    points = "".join(f"\n            {v3(stop)}," for stop in stops)
+    return {'"{{name}}::patrol::Patrol"': f"(\n          stops: [{points}\n          ],\n          speed: {f(speed)},\n          wait: {f(wait)},\n        )"}
+
+
+def patrol_level(path):
+    """A courtyard with two guards: a component of the game with ghosts and handles."""
+    lv = Level()
+    camera(lv, (-13.0, 0.0, 8.0), (1.0, 0.0, 0.0))
+    sky_and_sun(lv, 16.0)
+    lv.add("Ground", **plane(40.0), **color((0.42, 0.4, 0.37)), **static_collider((40.0, 40.0, 0.01)))
+    stone = (0.62, 0.58, 0.52)
+    for i, at in enumerate([(-3.0, -4.0), (-3.0, 4.0), (4.0, -4.0), (4.0, 4.0)]):
+        lv.add(f"Pillar {i + 1}", (at[0], at[1], 1.5), **cuboid((0.9, 0.9, 3.0)), **color(stone), **static_collider((0.9, 0.9, 3.0)))
+    lv.add("Fountain", (0.5, 0.0, 0.3), **cuboid((3.0, 3.0, 0.6)), **color(stone), **static_collider((3.0, 3.0, 0.6)))
+    lv.add("Fountain Ball", (0.5, 0.0, 1.3), **sphere(0.7), **material("materials/chrome.oxmat"))
+    # Longer ahead than across: its front, +X, can be seen on the ghosts.
+    guard = cuboid((1.1, 0.6, 0.7))
+    lv.add("Guard", (-4.5, -5.5, 0.35), **guard, **color((0.85, 0.2, 0.08)),
+           **patrol([(10.0, 0.0, 0.0), (10.0, 11.0, 0.0), (0.0, 11.0, 0.0)], 2.5, 0.6))
+    lv.add("Flying Guard", (-1.6, -2.1, 2.2), **guard, **color((0.1, 0.35, 0.85)),
+           **patrol([(4.2, 0.0, 0.8), (4.2, 4.2, 1.6), (0.0, 4.2, 0.8)], 1.6, 0.3))
+    lv.write(path)
+
+
 def write_material(path, **inputs):
     lines = []
     for key in sorted(inputs):
@@ -274,6 +299,10 @@ def write_material(path, **inputs):
 def main():
     root = Path(sys.argv[1])
     (root / "Content/levels").mkdir(parents=True, exist_ok=True)
+    # `patrol` alone: the others were changed in the editor since, and are not written again.
+    if sys.argv[2:] == ["patrol"]:
+        patrol_level(root / "Content/levels/patrol.scn.ron")
+        return
     (root / "Content/materials").mkdir(parents=True, exist_ok=True)
     patina_level(root / "Content/levels/patina.scn.ron")
     n = facet_level(root / "Content/levels/facet.scn.ron")

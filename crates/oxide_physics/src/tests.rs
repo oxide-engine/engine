@@ -474,6 +474,30 @@ fn a_character_is_drawn_between_fixed_steps() {
     assert!(at.distance(Vec3::new(-10.0, 3.0, 1.2)) < 0.3, "{at}");
 }
 
+/// Thrown up by a jump pad of 80 m, a character covers most of a metre in a
+/// step: it is still drawn a little further at every frame, not once a step (#120).
+#[test]
+fn a_character_thrown_far_is_drawn_between_fixed_steps_too() {
+    let mut app = app();
+    app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 240.0)));
+    floor(&mut app);
+    let character = app.world_mut().spawn((CharacterController::default(), Transform::from_xyz(0.0, 0.0, 1.2))).id();
+    steps(&mut app, 240);
+    let mut state = app.world_mut().get_mut::<CharacterState>(character).unwrap();
+    state.velocity.z = 50.0;
+    state.grounded = false;
+    let shown = |app: &App| app.world().get::<GlobalTransform>(character).unwrap().translation().z;
+    // The first steps: the picture is up to one step behind.
+    steps(&mut app, 12);
+    let mut drawn = shown(&app);
+    for frame in 0..60 {
+        app.update();
+        let advance = shown(&app) - drawn;
+        assert!((0.1..0.25).contains(&advance), "frame {frame}: {advance} m further");
+        drawn += advance;
+    }
+}
+
 #[test]
 fn character_picture_systems_initialize() {
     IntoSystem::into_system(character::show_between_steps).initialize(&mut World::new());

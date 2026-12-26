@@ -110,7 +110,7 @@ impl LevelSettingsPanel {
     fn add_music(&mut self, entity: Option<u64>, cx: &mut Context<Self>) {
         Session::global(cx).update(cx, |session, cx| match entity {
             Some(entity) => session.add_component(entity, live::LEVEL_MUSIC_COMPONENT.to_owned(), cx),
-            None => session.create_entity(EntityKind::LevelSettings, None, cx),
+            None => session.create_entity(EntityKind::LevelSettings, None, None, cx),
         });
     }
 }

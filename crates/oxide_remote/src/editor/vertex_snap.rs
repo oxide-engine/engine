@@ -206,8 +206,7 @@ pub fn snap_drag(world: &mut World) {
     world.resource_mut::<GizmoDrag>().snapped = hit.map(|hit| hit.position);
     let Some(hit) = hit else { return };
     let Some(&(_, primary_start)) = active.held.first() else { return };
-    // Translation works in world axes.
-    let target = constrain(primary_start, hit.position, active.handle, [Vec3::X, Vec3::Y, Vec3::Z]);
+    let target = constrain(primary_start, hit.position, active.handle, active.axes);
     let delta = target - primary_start;
     for (entity, start) in active.held {
         let world_target = start + delta;

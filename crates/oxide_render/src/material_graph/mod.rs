@@ -15,7 +15,7 @@ pub mod clock;
 #[cfg(feature = "bevy")]
 pub mod preview;
 #[cfg(feature = "bevy")]
-mod runtime;
+pub(crate) mod runtime;
 #[cfg(feature = "bevy")]
 pub mod tessellation;
 

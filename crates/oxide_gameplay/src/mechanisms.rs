@@ -223,6 +223,11 @@ struct DoorState {
     used: bool,
     /// Who opened it was behind it: the leaves turn the other way.
     from_behind: bool,
+    /// Where who opens it now is: a door caught while it closes on their side
+    /// ends closing first, then opens away from them.
+    wanted_from_behind: bool,
+    /// Nothing keeps it open.
+    closing: bool,
 }
 
 /// A [`Pickup`] that was taken, and the seconds since.
@@ -317,7 +322,7 @@ fn way(mover: &Mover, time: f32) -> f32 {
     mover.curve.at(part)
 }
 
-fn moved(rest: &Transform, offset: Vec3, turn_degrees: f32, part: f32) -> Transform {
+pub(crate) fn moved(rest: &Transform, offset: Vec3, turn_degrees: f32, part: f32) -> Transform {
     Transform {
         translation: rest.translation + rest.rotation * offset * part,
         rotation: rest.rotation * Quat::from_axis_angle(UP, (turn_degrees * part).to_radians()),
@@ -362,6 +367,8 @@ fn move_doors(
     mut doors: Query<(Entity, &Door, &GlobalTransform, &mut DoorState)>,
     mut leaves: Query<(Entity, &DoorLeaf, &Rest, &mut Transform)>,
 ) {
+    // The side only matters to the leaves that turn.
+    let turning: EntityHashSet = leaves.iter().filter(|(_, leaf, ..)| leaf.turn_degrees != 0.0).filter_map(|(leaf, ..)| owner(leaf, &parents, &all)).collect();
     // The first who came near each door.
     let mut near: EntityHashMap<Vec3> = EntityHashMap::default();
     for (sensor, who) in &inside.0 {
@@ -375,9 +382,13 @@ fn move_doors(
     for (door, settings, place, mut state) in &mut doors {
         let visitor = near.get(&door).filter(|_| settings.automatic && !settings.locked);
         let asked = settings.open || visitor.is_some();
-        if state.opening == 0.0 && asked {
+        // Not while it is open: it would close on who is going through.
+        if asked && (state.opening == 0.0 || state.closing) {
             let behind = |visitor: &Vec3| place.affine().inverse().transform_point3(*visitor).x < 0.0;
-            state.from_behind = settings.away && visitor.is_some_and(behind);
+            state.wanted_from_behind = settings.away && visitor.is_some_and(behind);
+        }
+        if state.opening == 0.0 || !turning.contains(&door) {
+            state.from_behind = state.wanted_from_behind;
         }
         if asked {
             state.alone = 0.0;
@@ -388,7 +399,9 @@ fn move_doors(
         // One the game closes does so at once; one people leave waits a little.
         let waits = settings.automatic && !settings.locked && state.used && state.alone < settings.closes_after;
         let step = dt / settings.seconds.max(0.01);
-        state.opening = (state.opening + if asked || waits { step } else { -step }).clamp(0.0, 1.0);
+        state.closing = !(asked || waits);
+        let opens = !state.closing && state.from_behind == state.wanted_from_behind;
+        state.opening = (state.opening + if opens { step } else { -step }).clamp(0.0, 1.0);
     }
     for (leaf, moves, rest, mut transform) in &mut leaves {
         let Some((_, _, _, state)) = owner(leaf, &parents, &all).and_then(|door| doors.get(door).ok()) else { continue };
@@ -606,6 +619,40 @@ mod tests {
         app.world_mut().get_mut::<Door>(door).unwrap().open = true;
         steps(&mut app, 30);
         assert!((turned(&app) - 90.0).abs() < 0.5);
+    }
+
+    /// Someone who comes back while the door still closes finds it on their side:
+    /// it does not open in their face (#119).
+    #[test]
+    fn a_door_caught_while_it_closes_opens_away_from_who_comes() {
+        let (mut app, player) = app();
+        let door = app.world_mut().spawn((Door { seconds: 1.0, closes_after: 0.1, ..default() }, Transform::from_xyz(5.0, 0.0, 0.0), Visibility::default())).id();
+        app.world_mut().spawn((Sensor, Collider::Cuboid { size: Vec3::new(4.0, 2.0, 2.0) }, Transform::from_xyz(0.0, 0.0, 1.0), ChildOf(door)));
+        // Only the hinge: nothing in the way.
+        let hinge = app.world_mut().spawn((DoorLeaf::default(), Transform::from_xyz(0.0, -0.5, 0.0), ChildOf(door))).id();
+        let turned = |app: &App| at(app, hinge).rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+        let put = |app: &mut App, x: f32| app.world_mut().get_mut::<Transform>(player).unwrap().translation.x = x;
+        put(&mut app, 4.0);
+        steps(&mut app, 80);
+        assert!((turned(&app) + 90.0).abs() < 0.5, "open towards the front: {}", turned(&app));
+        // Out by the front, and back in from there while it is halfway.
+        put(&mut app, 20.0);
+        steps(&mut app, 36);
+        let halfway = turned(&app);
+        assert!((-80.0..-10.0).contains(&halfway), "closing: {halfway}");
+        put(&mut app, 6.0);
+        let mut before = halfway;
+        for _ in 0..110 {
+            app.update();
+            let now = turned(&app);
+            assert!(now >= before - 0.5, "never back towards who comes: {before} → {now}");
+            before = now;
+        }
+        assert!((before - 90.0).abs() < 0.5, "open, away from them: {before}");
+        // Open, someone from the other side does not make it close on them.
+        put(&mut app, 4.0);
+        steps(&mut app, 20);
+        assert!((turned(&app) - 90.0).abs() < 0.5, "{}", turned(&app));
     }
 
     #[test]

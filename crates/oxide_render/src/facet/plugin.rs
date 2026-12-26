@@ -163,6 +163,7 @@ impl Plugin for FacetPlugin {
             )
             .add_observer(render::depth_texture_binding)
             .add_systems(Update, (replace_gltf_meshes, follow_visualization, update_labels));
+        crate::vertex_paint::build(app);
         register_visualizations(app);
         if std::env::args().any(|a| a == "--facet-deferred") {
             app.add_systems(Update, deferred_cameras);
@@ -182,6 +183,7 @@ impl Plugin for FacetPlugin {
             .init_resource::<render::FacetGpuMeshes>()
             .init_resource::<render::ExtractedInstances>()
             .init_resource::<super::bulk::BulkInstances>()
+            .init_resource::<super::paint::PaintBuffers>()
             .init_resource::<super::bulk::ExtractedFacetWind>()
             .init_resource::<render::FacetViewBufferCache>()
             .init_resource::<render::PixelError>()

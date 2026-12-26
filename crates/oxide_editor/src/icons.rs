@@ -165,6 +165,12 @@ const ICONS: &[(&str, &[u8])] = &[
     ("copy", include_bytes!("../assets/icons/copy.svg")),
     ("paste", include_bytes!("../assets/icons/paste.svg")),
     ("axes-actor", include_bytes!("../assets/icons/axes-actor.svg")),
+    ("select-all", include_bytes!("../assets/icons/select-all.svg")),
+    ("simulate", include_bytes!("../assets/icons/simulate.svg")),
+    ("vertex-paint", include_bytes!("../assets/icons/vertex-paint.svg")),
+    ("erase", include_bytes!("../assets/icons/erase.svg")),
+    ("show-volumes", include_bytes!("../assets/icons/show-volumes.svg")),
+    ("axes-world", include_bytes!("../assets/icons/axes-world.svg")),
     ("axes-local", include_bytes!("../assets/icons/axes-local.svg")),
     ("scale-lock", include_bytes!("../assets/icons/scale-lock.svg")),
     ("scale-unlock", include_bytes!("../assets/icons/scale-unlock.svg")),
@@ -325,6 +331,11 @@ impl AssetSource for EditorAssets {
         out.extend(gpui_kit_assets::Assets.list(path)?);
         Ok(out)
     }
+}
+
+#[cfg(test)]
+pub fn exists(name: &str) -> bool {
+    ICONS.iter().any(|(icon, _)| *icon == name)
 }
 
 /// The path of an icon for the resource source.
