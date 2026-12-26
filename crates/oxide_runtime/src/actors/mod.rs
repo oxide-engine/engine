@@ -283,6 +283,6 @@ pub(crate) fn plugin(app: &mut App) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod window_tests;

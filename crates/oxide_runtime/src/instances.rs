@@ -585,7 +585,7 @@ mod tests {
         world.spawn((Name::new("Wall"), Transform::default(), Mesh3d(mesh)));
         world.spawn((Name::new("Code"), Transform::default(), Mesh3d::default()));
         let (text, _) = crate::scene::serialize(world).unwrap();
-        crate::scene::replace_scene(world, &text).unwrap();
+        crate::scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
         let meshes: Vec<String> = world
             .query::<&Mesh3d>()
             .iter(world)
@@ -604,7 +604,7 @@ mod tests {
         let table = world.spawn((Name::new("Table"), Transform::default(), AssetInstance { path: "props/table.gltf".into() })).id();
         world.spawn((Name::new("Lamp"), Transform::default(), ChildOf(table)));
         let (text, _) = crate::scene::serialize(world).unwrap();
-        crate::scene::replace_scene(world, &text).unwrap();
+        crate::scene::replace_scene(world, &text, "levels/test.scn.ron").unwrap();
         let children: Vec<usize> = world.query_filtered::<&Children, With<AssetInstance>>().iter(world).map(|c| c.len()).collect();
         assert_eq!(children, [1], "{text}");
     }
@@ -645,7 +645,7 @@ mod tests {
         app.world_mut().spawn((Name::new("Hero"), Transform::default(), root));
         app.update();
         let (text, _) = crate::scene::serialize(app.world_mut()).unwrap();
-        crate::scene::replace_scene(app.world_mut(), &text).unwrap();
+        crate::scene::replace_scene(app.world_mut(), &text, "levels/test.scn.ron").unwrap();
         app.update();
         let paths = |world: &mut World| -> Vec<String> {
             world.query::<&WorldAssetRoot>().iter(world).filter_map(|root| root.0.path().map(ToString::to_string)).collect()
@@ -654,7 +654,7 @@ mod tests {
 
         let old = text.lines().filter(|line| !line.contains("hero.glb")).collect::<Vec<_>>().join("\n");
         assert!(!old.contains("hero.glb"), "{old}");
-        crate::scene::replace_scene(app.world_mut(), &old).unwrap();
+        crate::scene::replace_scene(app.world_mut(), &old, "levels/test.scn.ron").unwrap();
         app.update();
         assert!(paths(app.world_mut()).is_empty());
     }

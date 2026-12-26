@@ -21,6 +21,8 @@ mod window_icon;
 pub mod hot_restart;
 pub mod instances;
 pub mod level;
+#[cfg(feature = "net")]
+pub mod net;
 pub mod used_assets;
 pub mod play;
 mod recover;
@@ -89,6 +91,8 @@ pub use oxide_render::axes;
 pub use oxide_axes as axes;
 #[cfg(feature = "gameplay")]
 pub use oxide_gameplay as gameplay;
+/// Several players (docs/multiplayer.md): who decides and what the others see.
+pub use oxide_net as multiplayer;
 #[cfg(feature = "audio")]
 pub use oxide_audio as audio;
 #[cfg(feature = "ui")]
@@ -139,8 +143,10 @@ impl PluginGroup for OxidePlugins {
         let hosted = launch.parent_hwnd.is_some();
         // Before LogPlugin: the file layer must find the file already open.
         diagnostics::init(&self.title, hosted);
-        let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch).closed_by_default(cvars::shipping())))))))));
+        let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch.clone()).closed_by_default(cvars::shipping())))))))));
         let remote = level::register(remote);
+        #[cfg(feature = "net")]
+        let remote = net::register(remote);
         let remote = profiler::register(remote);
         let remote = cvars::register(remote);
         let remote = console_commands::register(remote);
@@ -214,7 +220,9 @@ impl PluginGroup for OxidePlugins {
             plugins
         };
         #[cfg(feature = "gameplay")]
-        let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title });
+        let plugins = plugins.add(oxide_gameplay::OxideGameplayPlugin).add(GameplayPathsPlugin { title: title.clone() });
+        #[cfg(feature = "net")]
+        let plugins = plugins.add(net::NetGluePlugin { launch, title });
         // Oxide's audio takes the place of Bevy's: two outputs on the
         // sound card and two loaders for the same files are not needed.
         #[cfg(feature = "audio")]

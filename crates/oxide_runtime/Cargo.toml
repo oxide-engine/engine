@@ -6,13 +6,16 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-default = ["physics", "gameplay", "render", "audio", "ui", "animation", "tarsia", "terrain", "water"]
+default = ["physics", "gameplay", "net", "render", "audio", "ui", "animation", "tarsia", "terrain", "water"]
 # Physics (crate oxide_physics, Rapier engine). See docs/physics.md.
 physics = ["dep:oxide_physics", "oxide_animation?/physics"]
 # Gameplay framework (crate oxide_gameplay): input, states, saves, navmesh,
 # AI. Requires physics (the navmesh is built from the colliders). See
 # docs/gameplay-framework.md.
 gameplay = ["physics", "dep:oxide_gameplay"]
+# Several players on several machines (crate oxide_net, replicon and renet2): hosting,
+# joining, shared components, prediction. See docs/multiplayer.md.
+net = ["gameplay", "oxide_gameplay/online", "oxide_net/online"]
 # Oxide's renderer (crate oxide_render): Facet, Patina and the viewport visualizers.
 # See docs/patina-plan.md.
 render = ["dep:oxide_render"]
@@ -70,6 +73,7 @@ ron = "0.12"
 png = "0.18"
 oxide_project.workspace = true
 oxide_cvar.workspace = true
+oxide_net.workspace = true
 oxide_physics = { workspace = true, optional = true }
 oxide_gameplay = { workspace = true, optional = true }
 oxide_audio = { workspace = true, optional = true }

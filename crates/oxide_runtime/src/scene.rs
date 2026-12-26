@@ -272,6 +272,15 @@ pub(crate) fn is_authoring(type_path: &str) -> bool {
     if crate::actors::RUNTIME_TYPES.contains(&type_path) {
         return false;
     }
+    // Who plays, what they move, how far a door is: state of the match.
+    #[cfg(feature = "gameplay")]
+    if oxide_gameplay::RUNTIME_TYPES.contains(&type_path) {
+        return false;
+    }
+    #[cfg(feature = "net")]
+    if crate::net::RUNTIME_TYPES.contains(&type_path) {
+        return false;
+    }
     // The internal components of the physics engine are rebuilt from ours.
     #[cfg(feature = "physics")]
     if oxide_physics::ENGINE_TYPE_PREFIXES.iter().any(|p| type_path.starts_with(p)) {
@@ -329,7 +338,8 @@ pub fn deserialize(world: &World, text: &str) -> Result<DynamicWorld, String> {
 /// Replaces the current scene with the one in the file.
 pub fn load(world: &mut World, path: &Path) -> Result<SceneLoaded, String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let entities = replace_scene(world, &text)?;
+    let level = content_path(world, &path.to_string_lossy());
+    let entities = replace_scene(world, &text, &level)?;
     info!("scene loaded from {} ({entities} entities)", path.display());
     Ok(SceneLoaded { entities })
 }
@@ -343,10 +353,16 @@ pub struct StartLevelPlugin {
     pub hosted: bool,
 }
 
+/// In `PostStartup`: the first level of a game that runs on its own.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StartLevelSystems;
+
 impl Plugin for StartLevelPlugin {
     fn build(&self, app: &mut App) {
         if !self.hosted {
-            app.add_systems(PostStartup, load_start_level.before(crate::hot_restart::restore_at_startup));
+            // Who joins a match opens the level of the match.
+            let joins = matches!(oxide_protocol::LaunchArgs::from_env().into_match, Some(oxide_protocol::net::MatchLaunch::Join { .. }));
+            app.add_systems(PostStartup, load_start_level.run_if(move || !joins).in_set(StartLevelSystems).before(crate::hot_restart::restore_at_startup));
         }
     }
 }
@@ -361,7 +377,7 @@ fn load_start_level(world: &mut World) {
             return;
         }
     };
-    match replace_scene(world, &text) {
+    match replace_scene(world, &text, &level) {
         Ok(count) => {
             world.get_resource_or_init::<oxide_remote::CurrentLevel>().changed_to(Some(level.clone()));
             info!("start level {level} ({count} entities)")
@@ -372,14 +388,24 @@ fn load_start_level(world: &mut World) {
 
 /// Replaces the current scene with the one described by `text`. Returns
 /// the number of entities created.
-pub fn replace_scene(world: &mut World, text: &str) -> Result<usize, String> {
+///
+/// `level` is what the level is called: it is part of the names by which its objects are
+/// known in a match and in a saved world.
+pub fn replace_scene(world: &mut World, text: &str, level: &str) -> Result<usize, String> {
     let scene = deserialize(world, text)?;
+    #[cfg(feature = "net")]
+    crate::net::replacing(world, true);
     clear(world);
+    #[cfg(feature = "net")]
+    crate::net::replacing(world, false);
     let mut entity_map = EntityHashMap::default();
     scene
         .write_to_world(world, &mut entity_map)
         .map_err(|err| err.to_string())?;
     link_children(world, &scene, &entity_map);
+    #[cfg(feature = "net")]
+    crate::net::name_level(world, level, entity_map.iter().map(|(in_file, entity)| (*in_file, *entity)));
+    let _ = level;
     crate::actors::instance::spawn_waiting(world);
     Ok(scene.entities.len())
 }

@@ -58,7 +58,7 @@ impl GameProcess {
         let launch = LaunchArgs {
             parent_hwnd: Some(parent_hwnd),
             brp_port: Some(brp_port),
-            show: false,
+            ..LaunchArgs::default()
         };
         let mut command = Command::new(executable);
         oxide_devloop::cargo::no_console_window(&mut command);

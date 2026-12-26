@@ -79,7 +79,7 @@ impl Session {
         let executable = self.level.executable.clone().filter(|e| e.is_file()).context("the game is not built yet")?;
         let project = ProjectState::global(cx).read(cx).root().map(PathBuf::from).context("no project is open")?;
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
-        let launch = oxide_protocol::LaunchArgs { parent_hwnd: None, brp_port: Some(port), show: true };
+        let launch = oxide_protocol::LaunchArgs { brp_port: Some(port), show: true, ..Default::default() };
         let spawn = |flags: u32| {
             Command::new(&executable)
                 .env("OXIDE_PROJECT", &project)
