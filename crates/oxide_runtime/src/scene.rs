@@ -173,12 +173,12 @@ pub fn serialize_entities(
         if let Some(saved) = actors.get(&entity.entity) {
             crate::actors::instance::write_saved(entity, saved);
         }
-        // A mesh subdivided for Displacement saves its original.
+        // A mesh subdivided for Displacement, or painted, saves its original.
         #[cfg(feature = "render")]
-        if let Some(source) = world.get::<oxide_render::material_graph::tessellation::TessellatedMesh>(entity.entity) {
+        if let Some(original) = world.get_entity(entity.entity).ok().and_then(|entity| saved_mesh(&entity)) {
             for component in &mut entity.components {
-                if component.try_downcast_ref::<Mesh3d>().is_some() {
-                    *component = Box::new(Mesh3d(source.source.clone()));
+                if component.try_downcast_ref::<Mesh3d>().is_some_and(|mesh| *mesh != original) {
+                    *component = Box::new(original.clone());
                 }
             }
         }
@@ -230,13 +230,12 @@ pub fn serialize_entities(
 }
 
 /// The mesh a level saves for an entity: the original of a mesh subdivided
-/// for Displacement, otherwise its `Mesh3d`.
+/// for Displacement or painted, otherwise its `Mesh3d`.
 fn saved_mesh(entity: &EntityRef<'_>) -> Option<Mesh3d> {
+    let mesh = entity.get::<Mesh3d>()?;
     #[cfg(feature = "render")]
-    if let Some(tessellated) = entity.get::<oxide_render::material_graph::tessellation::TessellatedMesh>() {
-        return Some(Mesh3d(tessellated.source.clone()));
-    }
-    entity.get::<Mesh3d>().cloned()
+    let mesh = &Mesh3d(oxide_render::vertex_paint::unpainted_mesh(mesh, entity.get(), entity.get()).clone());
+    Some(mesh.clone())
 }
 
 /// Of Bevy's components only those that describe the scene are saved.

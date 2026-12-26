@@ -221,6 +221,8 @@ pub(crate) fn init_pipelines(
                 (20, read()),
                 (33, read()),
                 (34, read()),
+                (56, read()),
+                (57, read()),
                 (50, read()),
                 (51, sampler(SamplerBindingType::Filtering)),
                 (52, ground(true)),
@@ -248,6 +250,8 @@ pub(crate) fn init_pipelines(
                 (18, texture_storage_2d(TextureFormat::R32Uint, StorageTextureAccess::ReadOnly)),
                 (20, read()),
                 (29, read()),
+                (56, read()),
+                (57, read()),
                 (50, read()),
                 (51, sampler(SamplerBindingType::Filtering)),
                 (52, ground(true)),
@@ -663,6 +667,8 @@ struct ExtractedInstance {
     material: super::material::InstanceMaterial,
     /// Views draw only the instances with a layer in common (like Bevy).
     layers: RenderLayers,
+    /// The vertex colours painted on it.
+    paint: Option<std::sync::Arc<crate::vertex_paint::PaintColors>>,
 }
 
 #[derive(Resource, Default)]
@@ -678,6 +684,7 @@ pub(crate) fn extract_instances(
             Option<&bevy::pbr::MeshMaterial3d<bevy::pbr::StandardMaterial>>,
             Option<&bevy::pbr::MeshMaterial3d<crate::material_graph::GraphMaterialAsset>>,
             Option<&RenderLayers>,
+            Option<&crate::vertex_paint::PaintedVertices>,
         )>,
     >,
     debug: Extract<Option<Res<FacetDebugView>>>,
@@ -687,7 +694,7 @@ pub(crate) fn extract_instances(
 ) {
     instances.0.clear();
     let mut current = HashMap::with_capacity(previous.len());
-    for (entity, mesh, transform, visibility, material, graph_material, layers) in &query {
+    for (entity, mesh, transform, visibility, material, graph_material, layers, paint) in &query {
         let world_from_local = transform.affine();
         // Where it was, and for how many frames it has been still.
         let (before, still) = previous.get(&entity).copied().unwrap_or((world_from_local, far_shadows::MEMORY));
@@ -703,6 +710,7 @@ pub(crate) fn extract_instances(
                 moving: still < far_shadows::MEMORY,
                 material: super::material::instance_material(material, graph_material),
                 layers: layers.cloned().unwrap_or_default(),
+                paint: paint.map(|paint| paint.0.clone()),
             });
         }
     }
@@ -1139,7 +1147,7 @@ pub(crate) fn prepare_views(
     mut stats: ResMut<FacetStats>,
     mut materials: ResMut<super::material::FacetMaterials>,
     extracted_materials: Res<super::material::ExtractedMaterials>,
-    mut bulk: ResMut<super::bulk::BulkInstances>,
+    (mut bulk, mut paint): (ResMut<super::bulk::BulkInstances>, ResMut<super::paint::PaintBuffers>),
     wind: Res<super::bulk::ExtractedFacetWind>,
     time: Option<Res<Time>>,
 ) {
@@ -1159,6 +1167,8 @@ pub(crate) fn prepare_views(
     let dynamic = instances.0.len() as u32 * views.iter().len() as u32;
     bulk.prepare(dynamic, time, wind.0, main_camera, &gpu, &mut materials, &extracted_materials, &device, &queue);
     let mut base = bulk.len();
+    // One for each instance written after the bulk ones, view after view.
+    let mut painted = Vec::new();
     let mut resolved = Vec::new();
     for instance in &instances.0 {
         let Some((_, first)) = gpu.assets.get(&instance.asset) else { continue };
@@ -1166,7 +1176,7 @@ pub(crate) fn prepare_views(
         if mesh as usize >= gpu.meshes.len() {
             continue;
         }
-        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity, instance.moving));
+        resolved.push((gpu_instances.len() as u32, mesh, instance.world_from_local, &instance.layers, instance.entity, instance.moving, &instance.paint));
         previous_world.push(Mat4::from(instance.previous_world_from_local));
         gpu_instances.push(GpuInstance {
             world_from_local: Mat4::from(instance.world_from_local).to_cols_array_2d(),
@@ -1185,14 +1195,16 @@ pub(crate) fn prepare_views(
         let mut view_resolved = Vec::new();
         let mut view_previous = Vec::new();
         let mut view_entities = Vec::new();
+        let mut view_paint = Vec::new();
         let mut moving = 0;
-        for &(index, mesh, world_from_local, layers, main_entity, moves) in &resolved {
+        for &(index, mesh, world_from_local, layers, main_entity, moves, paint) in &resolved {
             if layers.intersects(&view_layers) {
                 moving += moves as u32;
                 view_resolved.push((base + view_instances.len() as u32, mesh, world_from_local));
                 view_instances.push(gpu_instances[index as usize]);
                 view_previous.push(previous_world[index as usize]);
                 view_entities.push(main_entity);
+                view_paint.push(paint.clone());
             }
         }
         let bulk_count = if view_layers.intersects(&RenderLayers::default()) && !bulk.is_empty() { bulk.len() } else { 0 };
@@ -1308,6 +1320,7 @@ pub(crate) fn prepare_views(
             (frame_stats.instances, frame_stats.blocks) = (blocks.instances, blocks.count);
         }
         base += view_instances.len() as u32;
+        painted.append(&mut view_paint);
         let mut texture = |label: &'static str, format, usage| {
             texture_cache.get(
                 &device,
@@ -1356,6 +1369,7 @@ pub(crate) fn prepare_views(
             },
         });
     }
+    paint.update(bulk.len(), &painted, &device, &queue);
     cache.0.retain(|e, _| seen.contains(e));
     *stats = frame_stats;
 }
@@ -1364,7 +1378,7 @@ pub(crate) fn prepare_views(
 pub(crate) fn prepare_bind_groups(
     mut commands: Commands,
     views: Query<(Entity, &FacetViewResources, &ViewDepthStencilTexture)>,
-    gpu: Res<FacetGpuMeshes>,
+    (gpu, paint): (Res<FacetGpuMeshes>, Res<super::paint::PaintBuffers>),
     cache: Res<FacetViewBufferCache>,
     pipelines: Option<ResMut<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
@@ -1372,8 +1386,8 @@ pub(crate) fn prepare_bind_groups(
     ground: Option<Res<GroundBindings>>,
     device: Res<RenderDevice>,
 ) {
-    let (Some(mut pipelines), Some(mesh), Some(view_binding), Some(ground)) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground)
+    let (Some(mut pipelines), Some(mesh), Some(view_binding), Some(ground), Some((paint_rows, paint_tables))) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, paint.buffers())
     else {
         return;
     };
@@ -1400,6 +1414,8 @@ pub(crate) fn prepare_bind_groups(
                     (20, first_args[pass].as_entire_binding()),
                     (33, buffers.bins.as_entire_binding()),
                     (34, buffers.binned.as_entire_binding()),
+                    (56, paint_rows.as_entire_binding()),
+                    (57, paint_tables.as_entire_binding()),
                     (50, ground.params.as_entire_binding()),
                     (51, &ground.sampler),
                     (52, &ground.relief),
@@ -1433,6 +1449,8 @@ pub(crate) fn prepare_bind_groups(
                 (18, &resources.overdraw.default_view),
                 (20, buffers.args[0].as_entire_binding()),
                 (29, resources.previous_instances.as_entire_binding()),
+                (56, paint_rows.as_entire_binding()),
+                (57, paint_tables.as_entire_binding()),
                 (50, ground.params.as_entire_binding()),
                 (51, &ground.sampler),
                 (52, &ground.relief),
@@ -2839,7 +2857,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     views: Query<(Entity, &ExtractedView, &FacetViewResources, Option<&bevy::pbr::ViewLightEntities>)>,
     lights: Query<&ExtractedView, With<bevy::pbr::ShadowView>>,
     shared: Query<(Entity, &ExtractedView, &bevy::pbr::LightEntity), With<bevy::pbr::ShadowView>>,
-    gpu: Res<FacetGpuMeshes>,
+    (gpu, paint): (Res<FacetGpuMeshes>, Res<super::paint::PaintBuffers>),
     bulk: Res<super::bulk::BulkInstances>,
     shadow: Option<ResMut<FacetShadowBuffers>>,
     far_cascades: Res<FarCascades>,
@@ -2859,8 +2877,8 @@ pub(crate) fn prepare_shadow_bind_groups(
         }
         return;
     };
-    let (Some(pipelines), Some(mesh), Some(view_binding), Some(ground)) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground)
+    let (Some(pipelines), Some(mesh), Some(view_binding), Some(ground), Some((paint_rows, paint_tables))) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, paint.buffers())
     else {
         return;
     };
@@ -2976,6 +2994,8 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (20, mesh.zero_args.as_entire_binding()),
                 (33, b.bins.as_entire_binding()),
                 (34, b.binned.as_entire_binding()),
+                (56, paint_rows.as_entire_binding()),
+                (57, paint_tables.as_entire_binding()),
                 (50, ground.params.as_entire_binding()),
                 (51, &ground.sampler),
                 (52, &ground.relief),

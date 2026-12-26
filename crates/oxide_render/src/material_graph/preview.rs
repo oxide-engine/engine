@@ -25,6 +25,7 @@ use crate::settings::RenderInternal;
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
 use bevy::pbr::wireframe::NoWireframe;
@@ -322,7 +323,9 @@ fn update_preview(
                 ScreenSpaceTransmission { steps: 2, quality: ScreenSpaceTransmissionQuality::Medium },
                 Camera { order: -90, clear_color: ClearColorConfig::Custom(Color::srgb(0.07, 0.07, 0.08)), ..default() },
                 RenderTarget::Image(ImageRenderTarget::from(image.clone())),
-                Msaa::Off,
+                // From the first frame: added a moment later, the glass would be drawn
+                // once without the depth it looks for behind itself.
+                (Msaa::Off, DepthPrepass, DeferredPrepass),
                 tonemapping(request.unlit),
                 Projection::Perspective(PerspectiveProjection { fov: 30f32.to_radians(), aspect_ratio: 1.0, near: 0.05, ..default() }),
                 GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() },
@@ -428,7 +431,7 @@ fn update_preview(
             Camera3d::default(),
             Camera { order: -91, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
             RenderTarget::Image(ImageRenderTarget::from(image.clone())),
-            Msaa::Off,
+            (Msaa::Off, DepthPrepass, DeferredPrepass),
             Tonemapping::None,
             DebandDither::Disabled,
             Projection::Orthographic(OrthographicProjection {

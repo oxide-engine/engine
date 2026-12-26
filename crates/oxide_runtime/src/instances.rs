@@ -331,7 +331,7 @@ fn place(world: &mut World, request: &SpawnAsset, inside: bool) -> Result<Vec3, 
 }
 
 /// Where something dropped at `viewport` (0..1 in the game window) goes.
-fn point_at(world: &mut World, viewport: Option<Vec2>) -> Result<Vec3, String> {
+pub(crate) fn point_at(world: &mut World, viewport: Option<Vec2>) -> Result<Vec3, String> {
     let (point, ray) = world.run_system_cached_with(drop_point, viewport).map_err(|err| err.to_string())?;
     // The terrain is not a mesh to hit: ask it.
     Ok(match ray.and_then(|(ray, limit)| Some((ray, SurfaceRaycasts::cast(world, ray)?.1, limit))) {

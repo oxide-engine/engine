@@ -468,8 +468,10 @@ fn read_results(
     for (entity, controller, mut state, mut standing, engine, output, transform, handle, sync) in &mut characters {
         let mut sync = sync;
         if let Some(sync) = sync.as_mut() {
-            // After a teleport the picture does not sweep across the level.
-            let teleported = sync.written.is_none_or(|w| w.distance(transform.translation) > TELEPORT_DISTANCE);
+            // After a teleport the picture does not sweep across the level. How far it
+            // went in the step says nothing: a jump pad throws it many metres a second.
+            let started = transform.translation - output.effective_translation;
+            let teleported = sync.written.is_none_or(|w| w.distance(started) > TELEPORT_DISTANCE);
             sync.previous = if teleported { None } else { sync.written };
             sync.written = Some(transform.translation);
         }

@@ -11,14 +11,23 @@
 
 [[release]]
 date = "2026-12-26"
-title = "Shooters stand up"
-summary = "The first complete game made with the engine found what got in its way: aiming, falling, scripts and paths now work without tricks."
+title = "Paint on the level"
+summary = "A brush that paints on the objects of the level, and the first complete game made with the engine found, and removed, what got in its way."
 also = [
+    "Vertex Paint (Shift+3): paint moss, dirt or a tint on any object, Facet models too. Materials read it with the Vertex Color node.",
+    "Simulate (Alt+S): the level runs without the player, and you keep the camera, the selection and the gizmo.",
+    "Moving platforms show a ghost where they arrive: drag it to move the end of the way. The Showcase template shows how to do it for your own components.",
+    "Right click in the viewport: Add puts the object where you clicked. The entries of the Add menu can also be dragged into the level.",
+    "The gizmo turns to the axes of the object (X, or the globe in the bar).",
+    "Triggers, sensors, fog volumes and probes show their outline in the viewport (Show > Volumes).",
     "New skills for AI agents: they play your game with keys and mouse. Opening a project updates its copies, `oxide skills update --user` yours.",
     "A project made with an earlier version gets what it lacks in its `Cargo.toml` when you open it.",
     "Packaged games no longer contain the folders of the computer they were made on; if something still does, Package says so.",
 ]
 fixed = [
+    "Glass is no longer magenta in the material preview and in the thumbnails.",
+    "A door caught while it closes opens away from who comes, not in their face.",
+    "A character thrown by a jump pad moves smoothly instead of in jumps.",
     "First person: the mouse turns the view from the first moment of Play, wherever the pointer was, and never stops at the edge of the screen.",
     "A Play started by an AI agent leaves the pointer to the program you are using.",
     "A body under an object that is turned and scaled stays where physics puts it.",

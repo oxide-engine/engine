@@ -509,3 +509,35 @@ fn radici_a_livelli_diversi() {
     let s = residency::select(m, |p| page_data(m, &b.encoded.streaming, p), &resident, &view);
     assert!(!s.clusters.is_empty());
 }
+
+/// What the brush of the vertex colours works on: every vertex and triangle of the
+/// source, read back from the pages.
+#[test]
+fn the_leaves_are_the_whole_mesh() {
+    let mut mesh = testmesh::cube_sphere(24, Vec3::ZERO, 1.0, 0.05);
+    mesh.validate().unwrap();
+    let dag = dag::build(&mut mesh);
+    let hierarchy = hierarchy::build(&dag);
+    let encoded = super::encode::encode("ball", &mesh, &dag, &hierarchy, 16);
+    let data = &encoded.mesh;
+    let page = |index: u32| {
+        let entry = &data.pages[index as usize];
+        Ok::<_, ()>(if entry.root == 1 {
+            std::borrow::Cow::Borrowed(&data.root_page_data[index as usize][..])
+        } else {
+            let start = entry.offset as usize;
+            std::borrow::Cow::Owned(bytemuck::pod_collect_to_vec(&encoded.streaming[start..start + entry.bytes as usize]))
+        })
+    };
+    let leaves = super::leaves::read(data, page).unwrap();
+    assert_eq!(leaves.triangles.len(), mesh.triangle_count());
+    let cells = (data.position_precision as f32).exp2();
+    let source: std::collections::HashSet<[i32; 3]> = mesh.positions.iter().map(|p| p.map(|v| (v * cells).round() as i32)).collect();
+    assert_eq!(leaves.places.len(), source.len(), "one vertex for each place");
+    assert!(leaves.places.iter().all(|place| source.contains(place)));
+    // A ball: the normals look out.
+    for (place, normal) in leaves.places.iter().zip(&leaves.normals) {
+        let out = Vec3::from_array(place.map(|v| v as f32)).normalize();
+        assert!(out.dot(Vec3::from_array(*normal)) > 0.8);
+    }
+}

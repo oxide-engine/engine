@@ -242,6 +242,15 @@ fn shape_like(primitive: Primitive, old: Option<Shape>) -> Shape {
     }
 }
 
+/// The mesh of an entity before it was subdivided or painted.
+fn original(entity: &EntityWorldMut, mesh: &Mesh3d) -> AssetId<bevy::mesh::Mesh> {
+    #[cfg(feature = "render")]
+    let mesh = oxide_render::vertex_paint::unpainted_mesh(mesh, entity.get(), entity.get());
+    #[cfg(not(feature = "render"))]
+    let _ = entity;
+    mesh.id()
+}
+
 /// A shape removed (Change Mesh, its undo, Details) takes its mesh and its
 /// material away. Those that someone else put in their place stay.
 fn shape_removed(removed: On<Remove<Shape>>, mut commands: Commands) {
@@ -252,7 +261,7 @@ fn shape_removed(removed: On<Remove<Shape>>, mut commands: Commands) {
             return;
         }
         if let Some(built) = entity.take::<BuiltMesh>()
-            && entity.get::<Mesh3d>().is_some_and(|mesh| mesh.id() == built.0)
+            && entity.get::<Mesh3d>().is_some_and(|mesh| original(&entity, mesh) == built.0)
         {
             entity.remove::<Mesh3d>();
         }

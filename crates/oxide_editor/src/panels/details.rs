@@ -1564,6 +1564,7 @@ impl Render for DetailsPanel {
                     live::LiveBindings::poll(self, entity, cx);
                     if query.is_empty() {
                         body = body.children(self.live.section());
+                        body = body.children(components.vertex_paint.then(|| vertex_paint_row(cx)));
                     }
                 }
                 // What the engine computes goes at the bottom, closed, like the
@@ -2169,6 +2170,15 @@ const USED_ASSETS: usize = 8;
 
 /// The assets the game has loaded for the entity (the model, the materials) and
 /// that no field already shows.
+/// The object has painted vertices: the way to the panel that shows them.
+fn vertex_paint_row(cx: &mut Context<DetailsPanel>) -> AnyElement {
+    let open = ui::icon_button("details-vertex-paint", "vertex-paint", Some(tr("Vertex Paint")), false, cx.listener(|_, _, _, cx| {
+        crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| workspace.show_panel(crate::panels::PanelKind::VertexPaint, cx));
+    }))
+    .tooltip(ui::tooltip(tr("This object has vertex colors of its own: open the brush")));
+    ui::property_row(ui::property_label(tr("Vertex Colors"), 0), open).into_any_element()
+}
+
 fn used_assets(entity: u64, values: &[(String, Value)], loaded: &[String], cx: &mut Context<DetailsPanel>) -> Vec<AnyElement> {
     let mut shown = HashSet::new();
     for (_, value) in values {

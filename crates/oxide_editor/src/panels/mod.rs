@@ -32,6 +32,7 @@ pub mod profiler;
 pub mod reference_viewer;
 pub mod render_settings;
 pub mod track_timeline;
+pub mod vertex_paint;
 pub mod water;
 pub mod level_settings;
 pub mod viewport;
@@ -39,6 +40,7 @@ pub mod viewport;
 pub use animation::AnimationPanel;
 pub use audio_mixer::AudioMixerPanel;
 pub use console_variables::ConsoleVariablesPanel;
+pub use vertex_paint::VertexPaintPanel;
 pub use water::WaterPanel;
 pub use content_browser::ContentBrowserPanel;
 pub use details::DetailsPanel;
@@ -81,10 +83,11 @@ pub enum PanelKind {
     TrackTimeline,
     LevelSettings,
     Water,
+    VertexPaint,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 21] = [
+    pub const ALL: [PanelKind; 22] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -106,6 +109,7 @@ impl PanelKind {
         Self::TrackTimeline,
         Self::LevelSettings,
         Self::Water,
+        Self::VertexPaint,
     ];
 
     /// Name in the saved layout. Once chosen it never changes.
@@ -132,6 +136,7 @@ impl PanelKind {
             Self::TrackTimeline => "oxide.track_timeline",
             Self::LevelSettings => "oxide.level_settings",
             Self::Water => "oxide.water",
+            Self::VertexPaint => "oxide.vertex_paint",
         }
     }
 
@@ -158,6 +163,7 @@ impl PanelKind {
             Self::TrackTimeline => "Track Timeline",
             Self::LevelSettings => "Level Settings",
             Self::Water => "Water",
+            Self::VertexPaint => "Vertex Paint",
         }
     }
 
@@ -185,6 +191,7 @@ impl PanelKind {
             Self::TrackTimeline => "track-timeline",
             Self::LevelSettings => "level-settings",
             Self::Water => "water-ocean",
+            Self::VertexPaint => "vertex-paint",
         }
     }
 
@@ -216,6 +223,7 @@ pub struct Panels {
     pub track_timeline: Entity<TrackTimelinePanel>,
     pub level_settings: Entity<LevelSettingsPanel>,
     pub water: Entity<WaterPanel>,
+    pub vertex_paint: Entity<VertexPaintPanel>,
 }
 
 impl Global for Panels {}
@@ -244,6 +252,7 @@ impl Panels {
             track_timeline: cx.new(TrackTimelinePanel::new),
             level_settings: cx.new(LevelSettingsPanel::new),
             water: cx.new(WaterPanel::new),
+            vertex_paint: cx.new(VertexPaintPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -280,6 +289,7 @@ impl Panels {
             PanelKind::TrackTimeline => panel_handle(panels.track_timeline.clone()),
             PanelKind::LevelSettings => panel_handle(panels.level_settings.clone()),
             PanelKind::Water => panel_handle(panels.water.clone()),
+            PanelKind::VertexPaint => panel_handle(panels.vertex_paint.clone()),
         }
     }
 
@@ -307,6 +317,7 @@ impl Panels {
             PanelKind::TrackTimeline => panels.track_timeline.entity_id(),
             PanelKind::LevelSettings => panels.level_settings.entity_id(),
             PanelKind::Water => panels.water.entity_id(),
+            PanelKind::VertexPaint => panels.vertex_paint.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -401,6 +412,10 @@ impl Panels {
             }
             PanelKind::Water => {
                 let panel = panels.water.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::VertexPaint => {
+                let panel = panels.vertex_paint.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

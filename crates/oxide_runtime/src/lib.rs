@@ -48,6 +48,10 @@ pub mod spline_edit;
 #[cfg(feature = "render")]
 pub mod weather;
 #[cfg(feature = "render")]
+pub mod vertex_paint;
+#[cfg(feature = "render")]
+pub mod volumes;
+#[cfg(feature = "render")]
 pub mod zones;
 #[cfg(feature = "render")]
 pub mod studio;
@@ -69,6 +73,9 @@ pub use oxide_remote::EditorOnly;
 /// Editor state seen by the game (selection, Play-In-Editor): `playing` is
 /// true during Play; outside the editor the resource does not exist.
 pub use oxide_remote::editor::EditorState;
+/// What a game can show and drag in the viewport of the editor for its own components:
+/// ghosts, handles, volumes, labels (`templates/showcase`, `src/patrol.rs`).
+pub use oxide_remote::editor as editor_tools;
 pub use primitives::{BaseColor, Shape};
 pub use hot_restart::{HotRestartPlugin, HotRestartPolicy};
 #[cfg(feature = "physics")]

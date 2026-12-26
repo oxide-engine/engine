@@ -276,16 +276,22 @@ const PATCHES: &[Patch] = &[
     // `main_transmissive_pass_3d`, so sky pixels (`depth == 0.0`) can still hold
     // black `clear_color` when copied into `view_transmission_texture`. Fall back
     // to the transmitted environment map (the atmosphere sky) on unrendered sky pixels.
+    // Each replacement stays ONE statement: the `@if(DEPTH_PREPASS)` above it
+    // covers only the next one, and what follows would stay without a depth prepass.
     Patch {
         file: "bevy_pbr/transmission.wesl",
         edits: &[
             (
+                "fn ior_corrected_roughness(",
+                "fn not_behind_the_glass(depth: f32, glass: f32, color: vec4<f32>) -> bool {\n    return depth > glass || (depth == 0.0 && max(color.r, max(color.g, color.b)) < 1e-4);\n}\n\nfn ior_corrected_roughness(",
+            ),
+            (
                 "if prepass_utils::prepass_depth(vec4<f32>(offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u) > frag_coord.z {",
-                "let sample_depth = prepass_utils::prepass_depth(vec4<f32>(offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u);\n    if sample_depth > frag_coord.z || (sample_depth == 0.0 && max(background_color.r, max(background_color.g, background_color.b)) < 1e-4) {",
+                "if not_behind_the_glass(prepass_utils::prepass_depth(vec4<f32>(offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u), frag_coord.z, background_color) {",
             ),
             (
                 "if prepass_utils::prepass_depth(vec4<f32>(modified_offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u) > frag_coord.z {",
-                "let sample_depth = prepass_utils::prepass_depth(vec4<f32>(modified_offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u);\n        if sample_depth > frag_coord.z || (sample_depth == 0.0 && max(sample.r, max(sample.g, sample.b)) < 1e-4) {",
+                "if not_behind_the_glass(prepass_utils::prepass_depth(vec4<f32>(modified_offset_position * view_bindings::view.viewport.zw, 0.0, 0.0), 0u), frag_coord.z, sample) {",
             ),
         ],
     },
@@ -489,20 +495,56 @@ mod tests {
         }
     }
 
+    fn bevy_sources() -> std::path::PathBuf {
+        let home = std::env::var("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap()).join(".cargo"));
+        let sources = std::fs::read_dir(home.join("registry/src")).unwrap();
+        sources.flatten().map(|entry| entry.path()).find(|path| path.join("bevy_pbr-0.20.1").is_dir()).expect("the sources of bevy_pbr 0.20.1")
+    }
+
+    fn shader_of(registry: &std::path::Path, patch: &Patch) -> String {
+        let (name, path) = patch.file.split_once('/').unwrap();
+        std::fs::read_to_string(registry.join(format!("{name}-0.20.1/src")).join(path)).unwrap().replace("\r\n", "\n")
+    }
+
     /// The texts the corrections look for are in the shaders of this Bevy.
     #[test]
     fn the_corrections_apply_to_bevys_shaders() {
-        let home = std::env::var("CARGO_HOME").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("USERPROFILE").unwrap()).join(".cargo"));
-        let sources = std::fs::read_dir(home.join("registry/src")).unwrap();
-        let registry = sources.flatten().map(|entry| entry.path()).find(|path| path.join("bevy_pbr-0.20.1").is_dir()).expect("the sources of bevy_pbr 0.20.1");
+        let registry = bevy_sources();
         for patch in PATCHES {
-            let (name, path) = patch.file.split_once('/').unwrap();
-            let file = registry.join(format!("{name}-0.20.1/src")).join(path);
-            let text = std::fs::read_to_string(&file).unwrap();
+            let text = shader_of(&registry, patch);
             if let Err(missing) = apply(patch, &text) {
                 panic!("{}: {missing:?}", patch.file);
             }
         }
+    }
+
+    /// An `@if` covers the statement after it and no more: a correction of that
+    /// statement stays one statement, or what follows is left without its first
+    /// half where the feature is off (the glass without a depth prepass, #107).
+    #[test]
+    fn a_correction_under_a_condition_is_one_statement() {
+        let registry = bevy_sources();
+        let mut conditional = 0;
+        for patch in PATCHES {
+            let text = shader_of(&registry, patch);
+            for (old, new) in patch.edits {
+                let before = text[..text.find(old).unwrap()].lines().rev().map(str::trim);
+                if !before.into_iter().find(|line| !line.is_empty() && !line.starts_with("//")).is_some_and(|line| line.starts_with("@if(") && line.ends_with(')')) {
+                    continue;
+                }
+                conditional += 1;
+                let mut depth = 0;
+                for (at, character) in new.char_indices() {
+                    match character {
+                        '{' | '(' => depth += 1,
+                        '}' | ')' => depth -= 1,
+                        ';' => assert!(depth > 0 || new[at + 1..].trim().is_empty(), "{}: {new}", patch.file),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        assert!(conditional >= 2, "the glass has two");
     }
 
     /// The skies on a cube have their own axes ([`cube_direction`]): a shader turns the

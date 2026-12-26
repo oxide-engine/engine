@@ -16,12 +16,14 @@ use bevy::prelude::*;
 use bevy::remote::{BrpResult, RemotePlugin};
 use bevy::window::PrimaryWindow;
 use oxide_protocol::editing::{ShowFlags, Snap, Stats, ViewMode, ViewQuality, methods as editing_methods};
-use oxide_protocol::{EditorPoll, GizmoMode, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
+use oxide_protocol::{EditorPoll, GizmoMode, GizmoSpace, PickRequest, PickResult, Selection, Simulation, TransformData, TransformEdit, methods};
 use serde_json::Value;
 
+mod brush;
 mod camera;
 mod gizmo;
 pub mod component_handles;
+pub mod ghosts;
 mod handles;
 pub mod labels;
 pub mod look_through;
@@ -33,17 +35,21 @@ mod ready;
 mod tool_input;
 mod vertex_snap;
 mod view;
+pub mod volumes;
 
+pub use brush::BrushInUse;
 pub use camera::{Combine, EditorCamera, Gesture, Navigation, StandbyCamera};
 pub use look_through::LookThroughSystems;
 pub use component_handles::{Handle, HandleId, HandleSystems, Handles, Motion};
 pub use gizmo::{DuplicateHook, EditorGizmos, GizmoDrag, GizmoFill, GizmoHalo, HelperGizmos, HiddenHelperGizmos, facing_camera};
 pub use handles::{EditorHandles, RadiusHandle, RadiusHandles, circle_points, sphere_outline};
+pub use ghosts::{Ghost, Ghosts};
 pub use labels::{Label, ViewportLabels};
+pub use volumes::{Volume, VolumeShape, VolumeSystems, Volumes};
 pub use icons::ActorIcon;
 pub use play_view::{EditorInput, ViewportOverlay};
 pub(crate) use tool_input::ToolInput;
-pub use picking::SurfaceRaycasts;
+pub use picking::{MeshUnderCursor, Picker, SurfaceRaycasts};
 pub use vertex_snap::{VertexSource, VertexSources};
 
 /// Editor entity (camera, visual helpers): the outliner does not show them and
@@ -79,6 +85,7 @@ pub struct EditorState {
     pub selection: Vec<Entity>,
     pub selection_revision: u64,
     pub gizmo_mode: GizmoMode,
+    pub gizmo_space: GizmoSpace,
     pub snap: Snap,
     pub view_mode: ViewMode,
     /// How the editor view is drawn (the renderer applies it).
@@ -105,6 +112,8 @@ pub struct EditorState {
     pub play_revision: u64,
     /// In Play but detached from the game camera (F8).
     pub ejected: bool,
+    /// In Play without a player (Simulate): it comes when the user possesses it.
+    pub simulating: bool,
     /// In Play with the mouse free (Shift+F1): input does not go to the game.
     pub mouse_released: bool,
     /// The user works in the editor now, not in another program.
@@ -114,8 +123,8 @@ pub struct EditorState {
     /// The viewport shows what a camera of the level sees ([`look_through`]).
     pub look_through: Option<look_through::Looking>,
     pub show: ShowFlags,
-    /// A brush uses the left button: gizmo and click selection stay silent.
-    pub brush_active: bool,
+    /// While a brush uses the left button the gizmo and the selection by click stay silent.
+    pub brush: brush::BrushInUse,
     /// Brush strokes on the terrain that the editor has not read yet.
     pub terrain_edits: Vec<oxide_protocol::terrain::TerrainEdit>,
     /// Shortcuts pressed in the viewport that the editor has not read yet.
@@ -196,7 +205,7 @@ impl Plugin for EditorToolsPlugin {
             .init_resource::<VertexSources>()
             .init_resource::<Navigation>()
             .init_resource::<RadiusHandles>()
-            .add_plugins((gizmo::plugin, component_handles::plugin, labels::plugin, view::plugin, play_view::plugin, tool_input::plugin, look_through::plugin, ready::plugin, icons::plugin))
+            .add_plugins((gizmo::plugin, component_handles::plugin, (ghosts::plugin, volumes::plugin), labels::plugin, view::plugin, play_view::plugin, tool_input::plugin, look_through::plugin, ready::plugin, icons::plugin))
             .add_systems(Startup, pause_simulation)
             .add_systems(PostStartup, camera::spawn_editor_camera)
             .add_systems(
@@ -266,6 +275,7 @@ pub fn register_methods(remote: RemotePlugin) -> RemotePlugin {
         .with_method_main(methods::GIZMO_SET_MODE, set_gizmo_mode)
         .with_method_main(methods::SIMULATION_SET, set_simulation)
         .with_method_main(editing_methods::GIZMO_SET_SNAP, set_snap)
+        .with_method_main(editing_methods::GIZMO_SET_SPACE, set_gizmo_space)
         .with_method_main(editing_methods::VIEW_SET_MODE, set_view_mode)
         .with_method_main(editing_methods::VIEW_SET_SHOW, set_show)
         .with_method_main(editing_methods::VIEW_QUALITY, set_quality)
@@ -360,6 +370,7 @@ fn poll(
         playing: state.playing,
         play_revision: state.play_revision,
         ejected: state.ejected,
+        simulating: state.simulating,
         mouse_released: state.mouse_released,
         snap: state.snap,
         view_mode: state.view_mode,
@@ -384,6 +395,12 @@ fn poll(
 fn set_gizmo_mode(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
     let mode: GizmoMode = crate::parse_params(params)?;
     editor_state(state)?.gizmo_mode = mode;
+    Ok(Value::Null)
+}
+
+fn set_gizmo_space(In(params): In<Option<Value>>, state: Option<ResMut<EditorState>>) -> BrpResult {
+    let space: GizmoSpace = crate::parse_params(params)?;
+    editor_state(state)?.gizmo_space = space;
     Ok(Value::Null)
 }
 
