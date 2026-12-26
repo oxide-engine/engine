@@ -21,7 +21,7 @@ Always the first one that is enough:
 | 1 | Bevy's pass as it is | It does what we need | Bloom, tone mapping |
 | 2 | **A pass of ours in the place of Bevy's**, on wgpu | The normal way to have something different. It stays portable | `temporal_upscale` instead of `taa`; perhaps the lighting (#66) |
 | 3 | Vulkan under wgpu (`wgpu_hal`, `ash`), on the device that wgpu opened | wgpu does not offer it | A second queue (#62), the upscalers of the makers (#39), acceleration structures of clusters |
-| 4 | A small fork | Only to correct a defect that cannot be avoided from outside | `third_party/wgpu-hal` |
+| 4 | A small fork | Only to correct a defect that cannot be avoided from outside | `third_party/wgpu-hal`, `third_party/bevy_rapier3d` (physics) |
 
 Rules for level 3:
 
@@ -178,8 +178,8 @@ freeing with a trim does more here than `OXIDE.md` says. That is a synthetic tes
 - About 0.4 ms a frame (reported, `OXIDE.md`: 12.4–12.5 to 12.9 ms).
 - 2.2 MB of source to carry, and the change to redo at each version of wgpu until it is accepted. The lines around it are
   the same in 31.0.1.
-- **`[patch.crates-io]` does not travel with a dependency.** It is in the workspace, in the six templates and by hand in
-  every project that exists. This is the real price of any fork, and one of Bevy would pay it too.
+- **`[patch.crates-io]` does not travel with a dependency.** It is in the workspace and in the six templates, and the
+  editor adds it to a project that lacks it when it opens it. This is the real price of any fork, and one of Bevy would pay it too.
 
 **Can it go upstream?** Yes, by joining what is there. [#10880](https://github.com/gfx-rs/wgpu/pull/10880) frees and trims
 every 64 resets, with an option for the number, and one reviewer has approved it.

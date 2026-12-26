@@ -7,8 +7,8 @@ description: Write, check and debug Tarsia, the gameplay language of OxideEngine
 
 Tarsia is the gameplay language of OxideEngine. A script is a `.ox` file anywhere
 under the project's `Content/` folder; it is compiled in milliseconds and reloaded in
-the running game when you save it, without restarting the game and without losing the
-state of the level. Heavy systems (physics, rendering, navmesh) stay in Rust; Tarsia
+the running game when you save it, also during Play, without restarting the game and
+without losing the state of the level. Heavy systems (physics, rendering, navmesh) stay in Rust; Tarsia
 calls them.
 
 ## The loop
@@ -20,8 +20,10 @@ calls them.
    message. Fix every error before going on.
 3. With the editor open the saved file is reloaded in the game by itself. Read
    `oxide editor log.read min_level=warn` to confirm, or to see runtime errors.
-4. Look at the result: `oxide editor entity.components entity=<id>` shows the script's
-   fields and its current state; `oxide editor editor.screenshot path=<file.png>`.
+4. Look at the result: `oxide editor play.start`, then make happen what the script waits for
+   (`oxide editor play.key key=KeyW seconds=1` walks up to the door);
+   `oxide editor entity.components entity=<id>` shows the script's fields and its current
+   state; `oxide editor editor.screenshot path=<file.png>`.
 
 `oxide tarsia graph <file.ox> --json` prints the states and transitions of a file,
 which is a quick way to check that a state machine has the shape you meant.
@@ -125,7 +127,8 @@ one copies it.
 Reading other entities: `player.Transform.position`; your own components without a
 prefix: `Transform.position`, `NavAgent.move_to(point, speed: 3.0)`. Engine calls you
 can rely on include `find_single(Component)`, `count(Component)`, `distance(a, b)`,
-`lerp(a, b, t)` and `clamp(x, min, max)` on floats, `log(message)`,
+`lerp(a, b, t)` and `clamp(x, min, max)` on floats, `min`, `max`, `abs`, `sqrt`, `sin`, `cos`,
+`log(message)`,
 `Physics.raycast_any(from, to, ignore: [self])`, `NavAgent.move_to`,
 `NavAgent.follow`, and `camera.mode(ThirdPerson | TopDown | PointAndClick, seconds)`,
 `camera.follow(entity)`. Do not invent other engine calls: `oxide tarsia check` reports
@@ -144,8 +147,10 @@ already used in the project's scripts, and functions you write yourself.
   entities see the state at the start of the tick, and `send`, `spawn` and `despawn`
   take effect after it. The result is the same on any machine.
 - **Saving keeps the game running.** Fields keep their values when their name and
-  type stay the same; a running state resumes if its shape did not change, otherwise
-  only that state restarts.
+  type stay the same. A component whose code did not change goes on from where it is; one
+  whose code changed starts again the state it is in, from its first line (from the initial
+  state when that one is gone or takes parameters). Write states that can start twice: keep
+  what must be done once in a field.
 
 ## Live patches
 

@@ -1066,3 +1066,89 @@ fn a_character_sets_off_a_volume() {
     steps(&mut app, 120);
     assert_eq!(app.world().resource::<Seen>().0, [(true, volume, character), (false, volume, character)]);
 }
+
+/// Rapier's own write-back turned the scale of the parent: a body under an object that is
+/// turned and stretched was shown somewhere else (#123).
+#[test]
+fn a_body_under_a_turned_and_scaled_parent_falls_straight_down() {
+    for scale in [Vec3::ONE, Vec3::new(1.0, 2.0, 4.0)] {
+        let mut app = app();
+        floor(&mut app);
+        let parent = Transform::from_xyz(3.0, -2.0, 1.0).with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)).with_scale(scale);
+        let parent = app.world_mut().spawn(parent).id();
+        let body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(1.0, 0.5, 1.0), ChildOf(parent))).id();
+        app.update();
+        let start = app.world().get::<GlobalTransform>(body).unwrap().translation();
+        // Still in the air: a stretched sphere topples when it lands on its tip.
+        steps(&mut app, 25);
+        let at = app.world().get::<GlobalTransform>(body).unwrap().translation();
+        assert!((at.truncate() - start.truncate()).length() < 0.02, "scale {scale}: from {start} to {at}");
+        assert!(at.z < start.z - 0.2, "scale {scale}: from {start} to {at}");
+        let handle = app.world().get::<rp::RapierRigidBodyHandle>(body).unwrap().0;
+        let mut physics = app.world_mut().query::<&rp::RapierRigidBodySet>();
+        let real = physics.single(app.world()).unwrap().bodies.get(handle).unwrap().translation();
+        assert!(at.distance(real) < 1e-3, "scale {scale}: shown at {at}, really at {real}");
+    }
+}
+
+#[test]
+fn a_character_walks_through_what_its_layers_ignore() {
+    const GLASS: u32 = 1 << 3;
+    let mut app = app();
+    floor(&mut app);
+    app.world_mut().spawn((
+        RigidBody::Static,
+        Collider::Cuboid { size: Vec3::new(0.5, 10.0, 4.0) },
+        CollisionLayers::new(GLASS, u32::MAX),
+        Transform::from_xyz(2.0, 0.0, 2.0),
+    ));
+    let character = app
+        .world_mut()
+        .spawn((
+            CharacterController::default(),
+            Collider::Capsule { radius: 0.4, height: 1.8 },
+            CharacterInput { velocity: FORWARD * 3.0, jump_speed: 0.0 },
+            Transform::from_xyz(0.0, 0.0, 0.95),
+        ))
+        .id();
+    let x = |app: &App| app.world().get::<Transform>(character).unwrap().translation.x;
+    steps(&mut app, 90);
+    assert!(x(&app) < 1.5, "the wall stops it: {}", x(&app));
+    app.world_mut().entity_mut(character).insert(CollisionLayers::new(1, !GLASS));
+    steps(&mut app, 90);
+    assert!(x(&app) > 3.5, "the wall is not there for it: {}", x(&app));
+    // Without layers of its own it meets everything again.
+    app.world_mut().get_mut::<Transform>(character).unwrap().translation.x = 0.0;
+    app.world_mut().entity_mut(character).remove::<CollisionLayers>();
+    steps(&mut app, 90);
+    assert!(x(&app) < 1.5, "the wall is back: {}", x(&app));
+}
+
+/// What a game writes `.before(PhysicsSystems)` counts in the same step.
+#[test]
+fn a_velocity_written_before_the_step_moves_the_body_in_it() {
+    let mut app = app();
+    let body = app
+        .world_mut()
+        .spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Damping { gravity_scale: 0.0, ..default() }, Velocity::default(), Transform::default()))
+        .id();
+    steps(&mut app, 3);
+    #[derive(Resource, Default)]
+    struct Steps(u32, f32);
+    app.init_resource::<Steps>();
+    app.add_systems(FixedUpdate, (|mut bodies: Query<&mut Velocity>| bodies.single_mut().unwrap().linear.x += 6.0).before(PhysicsSystems));
+    app.add_systems(
+        FixedUpdate,
+        (|bodies: Query<&Transform, With<Velocity>>, mut seen: ResMut<Steps>| {
+            if seen.0 == 0 {
+                seen.1 = bodies.single().unwrap().translation.x;
+            }
+            seen.0 += 1;
+        })
+        .after(PhysicsSystems),
+    );
+    steps(&mut app, 2);
+    let seen = app.world().resource::<Steps>();
+    assert!((seen.1 - 0.1).abs() < 0.01, "{} after the first of {} steps", seen.1, seen.0);
+    let _ = body;
+}

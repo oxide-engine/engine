@@ -26,6 +26,7 @@
 //! Cameraman orbits: from above the pointer stays); the editor frees it with
 //! Shift+F1, a game running on its own with Esc (a click captures it again).
 
+use bevy::math::DVec2;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use oxide_physics::{CharacterController, CharacterInput, CharacterState, Collider};
@@ -349,6 +350,13 @@ pub(crate) fn third_person_move(
     }
 }
 
+fn bring_to_the_middle(window: &mut Window) {
+    let middle = (window.physical_size() / 2).as_dvec2();
+    // Bevy moves the mouse only to a place that is not the one it knows.
+    let there = window.physical_cursor_position().is_some_and(|now| now.as_dvec2().distance(middle) < 0.5);
+    window.set_physical_cursor_position(Some(if there { middle + DVec2::X } else { middle }));
+}
+
 /// While a first-person controller plays, or a Cameraman orbits in third
 /// person, the mouse is captured (hidden and kept in the window); otherwise,
 /// and when the game ([`PlayerControls`]), the editor or Esc frees it, it is
@@ -363,14 +371,16 @@ fn capture_cursor(
     first_person: Query<(), With<FirstPersonController>>,
     cameras: Query<(&Cameraman, &Camera)>,
     mut freed: ResMut<FreedCursor>,
-    mut window: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
+    mut window: Query<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut captured: Local<bool>,
+    mut centred: Local<bool>,
 ) {
-    let Ok((window, mut cursor)) = window.single_mut() else { return };
+    let Ok((mut window, mut cursor)) = window.single_mut() else { return };
     let playing = state.is_none_or(|state| *state.get() == GameState::Playing);
     let wanted = match &editor {
-        // The editor frees the mouse itself (Shift+F1, Eject).
-        Some(editor) => editor.playing && !editor.input_is_for_editor(),
+        // The editor frees the mouse itself (Shift+F1, Eject). A Play that starts from the
+        // command line leaves it to the program the user is in.
+        Some(editor) => editor.playing && editor.in_front && !editor.input_is_for_editor(),
         None => {
             if keys.just_pressed(KeyCode::Escape) {
                 freed.0 = true;
@@ -383,12 +393,25 @@ fn capture_cursor(
     let orbiting = cameras.iter().any(|(cameraman, camera)| camera.is_active && cameraman.mode == CameraMode::ThirdPerson);
     let wanted = wanted && playing && !controls.mouse_shown() && window.focused && (!first_person.is_empty() || orbiting);
     if wanted {
+        if cursor.grab_mode != CursorGrabMode::Locked && !*centred && window.physical_width() > 0 {
+            // Windows locks the mouse where it is: after a click on Play that is the button,
+            // now Pause, and in a game on its own it can be another program. Every shot
+            // would be a click there. It goes to the middle of the game first, and is
+            // locked at the next frame, when it has arrived.
+            bring_to_the_middle(&mut window);
+            *centred = true;
+            return;
+        }
         if cursor.grab_mode != CursorGrabMode::Locked || cursor.visible {
             cursor.grab_mode = CursorGrabMode::Locked;
             cursor.visible = false;
         }
+        *centred = false;
         *captured = true;
-    } else if std::mem::take(&mut *captured) && editor.as_ref().is_none_or(|editor| !editor.input_is_for_editor()) {
+        return;
+    }
+    *centred = false;
+    if std::mem::take(&mut *captured) && editor.as_ref().is_none_or(|editor| !editor.input_is_for_editor()) {
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     }
@@ -467,10 +490,27 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<InputMap>().is_context_active(CONTEXT));
         assert_eq!(cursor(&app), (CursorGrabMode::None, true));
+        // The mouse is on a button of the menu: it goes to the middle, then it is locked.
+        app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::new(10.0, 10.0)));
         *app.world_mut().resource_mut::<PlayerControls>() = PlayerControls::default();
         app.update();
         assert!(app.world().resource::<InputMap>().is_context_active(CONTEXT));
+        assert_eq!(cursor(&app), (CursorGrabMode::None, true));
+        let place = |app: &App| app.world().get::<Window>(window).unwrap().cursor_position();
+        assert_eq!(place(&app), Some(Vec2::new(640.0, 360.0)));
+        app.update();
         assert_eq!(cursor(&app), (CursorGrabMode::Locked, false));
+        // While it is locked nobody moves it.
+        app.world_mut().get_mut::<Window>(window).unwrap().set_cursor_position(Some(Vec2::new(11.0, 10.0)));
+        app.update();
+        assert_eq!(place(&app), Some(Vec2::new(11.0, 10.0)));
+        // In the editor, only while the user is in it.
+        for in_front in [false, true, false] {
+            app.insert_resource(EditorState { playing: true, in_front, ..default() });
+            app.update();
+            app.update();
+            assert_eq!(cursor(&app).0 == CursorGrabMode::Locked, in_front);
+        }
         // Back in the editor nothing stays of what the game asked.
         app.world_mut().resource_mut::<PlayerControls>().enabled = false;
         app.insert_resource(EditorState::default());
