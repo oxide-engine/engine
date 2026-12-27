@@ -237,6 +237,8 @@ pub fn create_project(new: &NewGame) -> Result<oxide_project::Project> {
         project.config.game.start_level = Some(level);
         project.save()?;
     }
+    project.config.game.compile_shaders_first = Some(true);
+    project.save()?;
     if !template.cvars.is_empty() {
         project.config.cvars = template.cvars;
         project.save()?;
@@ -355,8 +357,9 @@ mod tests {
             let manifest = std::fs::read_to_string(template.dir.join("Cargo.toml")).unwrap();
             assert!(manifest.contains("{{oxide_runtime_path}}") && manifest.contains("{{bevy_version}}"), "{}: Cargo.toml", template.id);
             // Without wgpu-hal the memory of the game grows by gigabytes, without bevy_rapier3d
-            // bodies under a turned and scaled parent go elsewhere.
-            for corrected in ["wgpu-hal", "bevy_rapier3d"] {
+            // bodies under a turned and scaled parent go elsewhere, without bevy_render nothing
+            // compiles.
+            for corrected in ["wgpu-hal", "bevy_rapier3d", "bevy_render"] {
                 assert!(manifest.contains(&format!("{corrected} = {{ path = \"{{{{engine_path}}}}/third_party/{corrected}\" }}")), "{}: Cargo.toml", template.id);
                 assert!(engine().join("third_party").join(corrected).join("Cargo.toml").is_file());
             }

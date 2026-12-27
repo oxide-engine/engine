@@ -9,6 +9,14 @@ fn engine() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The description and the data of a `.glb`. The names in the first can be in another order: it
+/// depends on which crates are compiled together (`preserve_order` of `serde_json`).
+fn parts(glb: &[u8]) -> (serde_json::Value, &[u8]) {
+    let length = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let (description, data) = glb[20..].split_at(length);
+    (serde_json::from_slice(description).unwrap(), data)
+}
+
 /// When the import or the model changes: `OXIDE_BLESS=1 cargo test -p oxide_import --test mannequin`.
 #[test]
 fn the_mannequin_is_the_one_of_the_template() {
@@ -29,5 +37,5 @@ fn the_mannequin_is_the_one_of_the_template() {
     if std::env::var_os("OXIDE_BLESS").is_some() {
         std::fs::write(&builtin, &imported).unwrap();
     }
-    assert!(std::fs::read(&builtin).unwrap() == imported, "{} is not what the import writes now: run this test with OXIDE_BLESS=1", builtin.display());
+    assert!(parts(&std::fs::read(&builtin).unwrap()) == parts(&imported), "{} is not what the import writes now: run this test with OXIDE_BLESS=1", builtin.display());
 }

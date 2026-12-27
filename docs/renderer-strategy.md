@@ -21,7 +21,7 @@ Always the first one that is enough:
 | 1 | Bevy's pass as it is | It does what we need | Bloom, tone mapping |
 | 2 | **A pass of ours in the place of Bevy's**, on wgpu | The normal way to have something different. It stays portable | `temporal_upscale` instead of `taa`; perhaps the lighting (#66) |
 | 3 | Vulkan under wgpu (`wgpu_hal`, `ash`), on the device that wgpu opened | wgpu does not offer it | A second queue (#62), the upscalers of the makers (#39), acceleration structures of clusters |
-| 4 | A small fork | Only to correct a defect that cannot be avoided from outside | `third_party/wgpu-hal`, `third_party/bevy_rapier3d` (physics) |
+| 4 | A small fork | Only to correct a defect that cannot be avoided from outside | `third_party/wgpu-hal`, `third_party/bevy_render`, `third_party/bevy_rapier3d` (physics) |
 
 Rules for level 3:
 

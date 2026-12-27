@@ -647,6 +647,15 @@ impl WorldSchema {
             ],
         );
         s.namespaces.insert(
+            "shaders".into(),
+            vec![
+                live("ready", &[], Type::Bool, "Every shader known so far is compiled, and what is in view has what it needs: a loading screen can close."),
+                live("progress", &[], Type::Float, "0..1: how far the compilation of the shaders is. It never goes back."),
+                live("done", &[], Type::Int, "Shaders compiled so far."),
+                live("total", &[], Type::Int, "Shaders to compile; more can turn up while a level loads."),
+            ],
+        );
+        s.namespaces.insert(
             "level".into(),
             vec![live("open", &[("path", Type::String), ("at", optional(quantize.clone()))], Type::Void, "Opens a level (`.scn.ron`); `@persistent` patches, clock and music go on.")],
         );

@@ -18,7 +18,11 @@ pub mod hardware_rt;
 #[cfg(feature = "bevy")]
 pub mod lighting;
 #[cfg(feature = "bevy")]
+mod lists;
+#[cfg(feature = "bevy")]
 pub mod radiance_cache;
+#[cfg(feature = "bevy")]
+pub mod scene;
 #[cfg(feature = "bevy")]
 pub mod sdf;
 #[cfg(feature = "bevy")]

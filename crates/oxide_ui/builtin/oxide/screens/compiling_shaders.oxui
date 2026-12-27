@@ -1,0 +1,28 @@
+// What a game shows while its shaders are compiled, with the project setting "Compile Shaders
+// First". A file with this path in the Content of the project takes its place.
+(
+    root: (
+        id: "compiling_shaders",
+        class: ["screen"],
+        style: (background: "#08090d"),
+        children: [
+            (
+                id: "card",
+                style: (direction: Column, align: Center, gap: "18px", width: "420px"),
+                children: [
+                    (id: "game", kind: Text(), class: ["title"], style: (color: "text"), bind: [(to: Text, path: "ShaderScreen.game")]),
+                    (id: "bar", kind: ProgressBar(), style: (width: "100%", height: "6px", radius: "3px"), bind: [(to: Value, path: "ShaderCompilation.fraction")]),
+                    (
+                        id: "state",
+                        style: (direction: Row, justify: SpaceBetween, width: "100%"),
+                        children: [
+                            (id: "what", kind: Text(text: "@shaders.compiling"), class: ["hint"]),
+                            (id: "count", kind: Text(), class: ["hint"], bind: [(to: Text, path: "ShaderCompilation.percent", format: "{}%   {ShaderCompilation.done} / {ShaderCompilation.total}")]),
+                        ],
+                    ),
+                ],
+            ),
+            (id: "engine", kind: Text(text: "OxideEngine"), class: ["hint"], style: (position: Absolute, bottom: "24px", right: "28px", color: "#f2f4f850")),
+        ],
+    ),
+)

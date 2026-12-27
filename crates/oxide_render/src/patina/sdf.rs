@@ -14,12 +14,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bevy::asset::{AssetId, RenderAssetUsages};
-use bevy::camera::visibility::InheritedVisibility;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use bevy::render::extract_resource::ExtractResource;
-use bevy::render::RenderApp;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 use super::core::cards::{self, Card, CardSettings};
@@ -109,6 +106,9 @@ enum Entry {
     Unsupported,
 }
 
+/// Every how many frames the meshes without a field are looked for.
+const LOOK_FOR_MESHES_EVERY: u32 = 8;
+
 impl MeshSdfLibrary {
     pub fn get(&self, id: AssetId<Mesh>) -> Option<&Arc<MeshData>> {
         match self.entries.get(&id) {
@@ -119,6 +119,16 @@ impl MeshSdfLibrary {
 
     pub fn pending(&self) -> usize {
         self.entries.values().filter(|e| matches!(e, Entry::Baking(..) | Entry::Ready(Ready { again: Some(_), .. }))).count()
+    }
+
+    /// A mesh without a field, only with cards, for the tests.
+    #[cfg(test)]
+    pub(super) fn put_ready(&mut self, id: AssetId<Mesh>, cards: Vec<Card>) {
+        let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
+        let sdf = mesh_sdf::bake(&[[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], &[0, 1, 2], &MeshSdfSettings::default()).unwrap();
+        let data = Arc::new(MeshData { chunks: vec![ChunkData { sdf, cards }], level: 0 });
+        self.entries.insert(id, Entry::Ready(Ready { data, kind, bricks: Bricks::default(), again: None, fixed: false }));
+        self.revision += 1;
     }
 
     pub(super) fn bricks(&self, id: AssetId<Mesh>) -> Bricks {
@@ -136,38 +146,10 @@ impl MeshSdfLibrary {
     }
 }
 
-/// The instances with a distance field, copied into the render world every frame.
-#[derive(Resource, Default, Clone, ExtractResource)]
-#[extract_app(RenderApp)]
-pub struct SdfSceneSnapshot {
-    /// The ready meshes the scene uses (shared, no copy of the data): the
-    /// atlas keeps these and lets the others go, so the meshes of a level left
-    /// behind do not fill it.
-    pub meshes: Vec<(AssetId<Mesh>, Arc<MeshData>)>,
-    /// Changes when [`Self::meshes`] changes.
-    pub library_revision: u64,
-    /// The library's revision and the meshes in use the list was made from.
-    source: (u64, HashSet<AssetId<Mesh>>),
-    pub instances: Vec<SdfInstance>,
-    /// Changes when the instances or their transforms change.
-    pub instances_revision: u64,
-    /// At least one camera uses Patina.
-    pub active: bool,
-    /// The size of the atlas, in layers of 64 × 64 bricks.
-    pub atlas_layers: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SdfInstance {
-    pub entity: Entity,
-    pub mesh: AssetId<Mesh>,
-    pub world_from_local: Mat4,
-}
-
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MeshSdfLibrary>()
-        .init_resource::<SdfSceneSnapshot>()
-        .add_systems(PostUpdate, (request_bakes, collect_bakes, snapshot, sdf_fit::fit).chain().after(TransformSystems::Propagate));
+        .init_resource::<super::scene::SdfSceneSnapshot>()
+        .add_systems(PostUpdate, (request_bakes, collect_bakes, super::scene::follow, sdf_fit::fit).chain().after(TransformSystems::Propagate));
 }
 
 /// The materials of the scene, to know which entities are translucent.
@@ -269,7 +251,7 @@ fn meters_per_unit(scales: impl Iterator<Item = Vec3>) -> f32 {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 /// The mesh of an entity, and the original of one subdivided for Displacement.
 pub(super) type MeshOf = (Option<&'static Mesh3d>, Option<&'static TessellatedMesh>);
-type MeshOfItem<'a> = (Option<&'a Mesh3d>, Option<&'a TessellatedMesh>);
+pub(super) type MeshOfItem<'a> = (Option<&'a Mesh3d>, Option<&'a TessellatedMesh>);
 
 /// The mesh that Patina lights: never the subdivided copy, which changes with the distance
 /// and has no more shape than the original (the relief is only in the material).
@@ -301,6 +283,7 @@ fn request_bakes(
     >,
     scene_materials: SceneMaterials,
     cameras: Query<(), With<Patina>>,
+    mut frame: Local<u32>,
 ) {
     let mut removed = false;
     for event in mesh_events.read() {
@@ -313,7 +296,10 @@ fn request_bakes(
     if removed {
         library.revision += 1;
     }
-    if cameras.is_empty() {
+    // A field that begins to be made some frames later is missed by nobody, and a level has
+    // thousands of objects to look at.
+    *frame = frame.wrapping_add(1);
+    if cameras.is_empty() || !frame.is_multiple_of(LOOK_FOR_MESHES_EVERY) {
         return;
     }
     let resolve = |mesh3d: MeshOfItem, facet: Option<&FacetMesh3d>| {
@@ -518,64 +504,8 @@ fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn snapshot(
-    library: Res<MeshSdfLibrary>,
-    fallbacks: Res<FacetFallbackMeshes>,
-    mut snapshot: ResMut<SdfSceneSnapshot>,
-    cameras: Query<(), With<Patina>>,
-    // The internal meshes of the renderer (material preview, card proxies) are not scene.
-    instances: Query<
-        (Entity, MeshOf, Option<&FacetMesh3d>, &GlobalTransform, &InheritedVisibility),
-        (
-            Or<(With<Mesh3d>, With<FacetMesh3d>)>,
-            Without<crate::settings::RenderInternal>,
-            Without<PatinaCardProxy>,
-        ),
-    >,
-    scene_materials: SceneMaterials,
-    scalability: Option<Res<crate::scalability::RenderScalability>>,
-) {
-    snapshot.active = !cameras.is_empty();
-    snapshot.atlas_layers = sdf_fit::capacity(scalability.as_deref()).1;
-    let resolve = |mesh3d: MeshOfItem, facet: Option<&FacetMesh3d>| {
-        lit_mesh(mesh3d).map(|m| m.id()).or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
-    };
-    // The meshes in use, hidden instances included: one shown again does not
-    // load its mesh again.
-    let used: HashSet<AssetId<Mesh>> = instances
-        .iter()
-        .filter_map(|(entity, mesh3d, facet, ..)| {
-            let id = resolve(mesh3d, facet)?;
-            (library.get(id).is_some() && !scene_materials.is_translucent(entity)).then_some(id)
-        })
-        .collect();
-    if snapshot.source.0 != library.revision || snapshot.source.1 != used {
-        snapshot.meshes = meshes_in_use(&library, &used);
-        snapshot.library_revision += 1;
-        snapshot.source = (library.revision, used);
-    }
-    let mut current: Vec<SdfInstance> = instances
-        .iter()
-        .filter_map(|(entity, mesh3d, facet, transform, visibility)| {
-            let id = resolve(mesh3d, facet)?;
-            (visibility.get() && library.get(id).is_some() && !scene_materials.is_translucent(entity)).then_some(
-                SdfInstance { entity, mesh: id, world_from_local: transform.to_matrix() },
-            )
-        })
-        .collect();
-    // Stable order: the order of the query changes when an entity changes
-    // archetype (for example because of the RenderLayers of the captures), and it must not
-    // look like a new scene.
-    current.sort_unstable_by_key(|instance| instance.entity);
-    if current != snapshot.instances {
-        snapshot.instances = current;
-        snapshot.instances_revision += 1;
-    }
-}
-
 /// The ready meshes of the library that the scene uses.
-fn meshes_in_use(library: &MeshSdfLibrary, used: &HashSet<AssetId<Mesh>>) -> Vec<(AssetId<Mesh>, Arc<MeshData>)> {
+pub(super) fn meshes_in_use(library: &MeshSdfLibrary, used: &HashSet<AssetId<Mesh>>) -> Vec<(AssetId<Mesh>, Arc<MeshData>)> {
     let mut meshes: Vec<_> = library.ready().filter(|(id, _)| used.contains(id)).map(|(id, sdf)| (id, sdf.clone())).collect();
     sdf_fit::lightest_first(&mut meshes);
     meshes
@@ -588,14 +518,9 @@ mod tests {
     #[test]
     fn the_atlas_keeps_only_the_meshes_in_use() {
         let mut library = MeshSdfLibrary::default();
-        let ready = || {
-            let kind = Kind { unit: 1.0, two_sided: false, foliage: false };
-            let data = Arc::new(MeshData { chunks: Vec::new(), level: 0 });
-            Entry::Ready(Ready { data, kind, bricks: Bricks::default(), again: None, fixed: false })
-        };
         let (a, b) = (AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(1)), AssetId::<Mesh>::from(bevy::asset::uuid::Uuid::from_u128(2)));
-        library.entries.insert(a, ready());
-        library.entries.insert(b, ready());
+        library.put_ready(a, Vec::new());
+        library.put_ready(b, Vec::new());
         let used: HashSet<AssetId<Mesh>> = [a].into_iter().collect();
         let meshes = meshes_in_use(&library, &used);
         assert_eq!(meshes.len(), 1);
@@ -604,10 +529,9 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_has_compatible_access() {
+    fn systems_have_no_access_conflicts() {
         IntoSystem::into_system(request_bakes).initialize(&mut World::new());
         IntoSystem::into_system(collect_bakes).initialize(&mut World::new());
-        IntoSystem::into_system(snapshot).initialize(&mut World::new());
     }
 
     /// A field that is made again with less detail, and the place the first one had.

@@ -14,7 +14,8 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use super::core::mesh_sdf::MeshSdfSettings;
-use super::sdf::{MeshData, MeshSdfLibrary, SdfSceneSnapshot, bake_again};
+use super::scene::SdfSceneSnapshot;
+use super::sdf::{MeshData, MeshSdfLibrary, bake_again};
 use crate::facet::FacetMesh3d;
 use crate::scalability::RenderScalability;
 
@@ -114,7 +115,7 @@ pub(super) fn fit(
         .collect();
     now.sort_unstable_by(|a, b| b.cmp(a));
     let name = |id: AssetId<Mesh>| {
-        let users = || snapshot.instances.iter().filter(move |instance| instance.mesh == id).map(|instance| instance.entity);
+        let users = || snapshot.instances().filter(move |instance| instance.mesh == id).map(|instance| instance.entity);
         let named = users().find_map(|user| shapes.get(user).ok().and_then(|user| names.get(user).ok()).map(|(_, name)| name.to_string()));
         named.or_else(|| assets.as_ref()?.get_path(id).map(|path| path.to_string())).unwrap_or_else(|| "a mesh without a name".to_owned())
     };

@@ -1,6 +1,6 @@
 //! GPU readback of the Facet counters (and, with streaming, of the
-//! page requests): copy into a staging buffer at the end of the frame, map
-//! after submission, result a few frames later. Never blocks.
+//! page requests): copy into a staging buffer at the end of the frame, mapped
+//! by the submission itself, result a few frames later. Never blocks.
 
 use std::sync::{Arc, Mutex};
 
@@ -12,8 +12,6 @@ use bevy::render::renderer::{RenderContext, RenderDevice};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
     Free,
-    /// Copy recorded in this frame: it must be mapped after submission.
-    Copied,
     /// Waiting for the mapping.
     Mapping,
 }
@@ -54,37 +52,31 @@ impl ReadbackRing {
             return false;
         };
         copy(ctx, &slot.buffer);
-        slot.state = State::Copied;
+        let buffer = slot.buffer.clone();
+        let result = slot.result.clone();
+        let size = self.size;
+        // With the submission, which happens on another thread: mapping it from here would
+        // have to wait for it.
+        ctx.command_encoder().map_buffer_on_submit(&slot.buffer, MapMode::Read, .., move |outcome| {
+            let mut bytes = Vec::new();
+            if outcome.is_ok() {
+                if let Ok(range) = buffer.slice(..size).get_mapped_range() {
+                    bytes = range.to_vec();
+                }
+                buffer.unmap();
+            }
+            *result.lock().unwrap() = Some(bytes);
+        });
+        slot.state = State::Mapping;
         true
     }
 
-    /// After submission of the frame: starts the mappings and returns the results
-    /// that arrived (oldest first).
+    /// The results that arrived (oldest first).
     pub(crate) fn poll(&mut self, device: &RenderDevice) -> Vec<Vec<u8>> {
         let _ = device.poll(PollType::Poll);
         let mut ready = Vec::new();
         for slot in &mut self.slots {
             match slot.state {
-                State::Copied => {
-                    let buffer = slot.buffer.clone();
-                    let result = slot.result.clone();
-                    let size = self.size;
-                    slot.buffer.slice(..).map_async(MapMode::Read, move |outcome| {
-                        let bytes = match outcome {
-                            Ok(()) => {
-                                let bytes = match buffer.slice(..size).get_mapped_range() {
-                                    Ok(range) => range.to_vec(),
-                                    Err(_) => Vec::new(),
-                                };
-                                buffer.unmap();
-                                bytes
-                            }
-                            Err(_) => Vec::new(),
-                        };
-                        *result.lock().unwrap() = Some(bytes);
-                    });
-                    slot.state = State::Mapping;
-                }
                 State::Mapping => {
                     if let Some(bytes) = slot.result.lock().unwrap().take() {
                         if !bytes.is_empty() {

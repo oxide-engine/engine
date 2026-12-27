@@ -24,6 +24,10 @@ use crate::{AssetGuid, ContentPath};
 pub const PACK_MAGIC: &[u8; 4] = b"OXPK";
 pub const PACK_VERSION: u32 = 1;
 pub const PACK_ALIGN: u64 = 4096;
+/// The list of the shaders that the game asks for: in its folder ([`crate::Project::shaders_dir`])
+/// and in the archive.
+pub const SHADERS_FILE: &str = "shaders.oxshaders";
+pub const SHADERS_ASSET: &str = "oxide/shaders.oxshaders";
 const HEADER_SIZE: u64 = 32;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -35,6 +39,21 @@ pub struct PackIndex {
     /// The console variables of the project (`[cvars]`), names and values.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cvars: Vec<(String, String)>,
+    /// `[game] compile_shaders_first`.
+    #[serde(default)]
+    pub compile_shaders_first: bool,
+}
+
+impl PackIndex {
+    /// The settings of the project that the game needs.
+    pub fn of(config: &crate::ProjectConfig) -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            start_level: config.game.start_level.clone(),
+            cvars: crate::cvars::flatten(&config.cvars),
+            compile_shaders_first: config.game.compile_shaders_first == Some(true),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,18 +79,16 @@ pub struct PackStats {
     pub file_size: u64,
 }
 
-/// Writes the archive to `out` (through a temporary file).
+/// Writes the archive to `out` (through a temporary file), with the settings of `index`.
 pub fn write_pack<'a>(
     out: &Path,
     inputs: impl IntoIterator<Item = PackInput<'a>>,
-    start_level: Option<&str>,
-    cvars: Vec<(String, String)>,
+    mut index: PackIndex,
 ) -> anyhow::Result<PackStats> {
     let tmp = out.with_extension("oxpak.tmp");
     let mut writer = BufWriter::with_capacity(1 << 20, File::create(&tmp)?);
     writer.write_all(&[0; HEADER_SIZE as usize])?;
     let mut position = HEADER_SIZE;
-    let mut index = PackIndex { start_level: start_level.map(str::to_owned), cvars, ..Default::default() };
     let mut stats = PackStats::default();
 
     for input in inputs {
@@ -196,8 +213,12 @@ mod tests {
                 PackInput { path: "x/a.gltf", source: ga, file: &a },
                 PackInput { path: "x/b.ktx2", source: gb, file: &b },
             ],
-            Some("x/a.gltf"),
-            vec![("r.screen_percentage".to_owned(), "67".to_owned())],
+            PackIndex {
+                start_level: Some("x/a.gltf".to_owned()),
+                cvars: vec![("r.screen_percentage".to_owned(), "67".to_owned())],
+                compile_shaders_first: true,
+                ..Default::default()
+            },
         )
         .unwrap();
         assert_eq!(stats.entries, 2);
@@ -207,6 +228,7 @@ mod tests {
         let pack = PackReader::open(&out).unwrap();
         assert_eq!(pack.index().start_level.as_deref(), Some("x/a.gltf"));
         assert_eq!(pack.index().cvars, [("r.screen_percentage".to_owned(), "67".to_owned())]);
+        assert!(pack.index().compile_shaders_first);
         let ea = pack.get("x/a.gltf").unwrap();
         let eb = pack.get("x/b.ktx2").unwrap();
         assert_eq!(ea.offset % PACK_ALIGN, 0);

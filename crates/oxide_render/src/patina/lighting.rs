@@ -12,14 +12,15 @@ use bevy::camera::Exposure;
 use bevy::camera::visibility::RenderLayers;
 use bevy::light::{DirectionalLight, GlobalAmbientLight, PointLight, SpotLight};
 use bevy::prelude::*;
-use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
+use bevy::core_pipeline::schedule::camera_driver;
+use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::extract_resource::{ExtractResource, ExtractResourcePlugin};
 use bevy::render::render_resource::binding_types::{
     storage_buffer_read_only_sized, storage_buffer_sized, texture_2d, texture_storage_2d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
+use bevy::render::renderer::{RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
+use bevy::render::{RenderApp, RenderStartup};
 use bytemuck::{Pod, Zeroable};
 
 use super::core::units;
@@ -107,8 +108,8 @@ pub(super) fn build(app: &mut App) {
         .add_systems(PostUpdate, gather_lights.after(TransformSystems::Propagate));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app.add_systems(RenderStartup, init_lighting.after(super::sdf_gpu::init_sdf_gpu)).add_systems(
-        Render,
-        light_surface_cache.in_set(RenderSystems::PrepareBindGroups).after(super::sdf_gpu::compose_global_sdf),
+        RenderGraph,
+        light_surface_cache.in_set(RenderGraphSystems::Render).after(super::sdf_gpu::compose_global_sdf).before(camera_driver),
     );
 }
 
@@ -209,6 +210,23 @@ struct LightingGpu {
     cursor: usize,
     frame: u32,
     tiles_revision: u64,
+    /// Parameters, lights and tiles of the frame.
+    buffers: [Option<Buffer>; 3],
+}
+
+/// Writes `data` in a buffer that is kept from one frame to the next, a larger one when it is needed.
+fn write(device: &RenderDevice, queue: &RenderQueue, buffer: &mut Option<Buffer>, label: &'static str, usage: BufferUsages, data: &[u8]) {
+    let size = data.len() as u64;
+    let buffer = match buffer {
+        Some(buffer) if buffer.size() >= size => buffer,
+        _ => buffer.insert(device.create_buffer(&BufferDescriptor {
+            label: Some(label),
+            size: if usage == BufferUsages::UNIFORM { size } else { size.next_power_of_two() },
+            usage: usage | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })),
+    };
+    queue.write_buffer(buffer, 0, data);
 }
 
 fn init_lighting(
@@ -280,6 +298,7 @@ fn init_lighting(
         cursor: 0,
         frame: 0,
         tiles_revision: 0,
+        buffers: Default::default(),
     });
 }
 
@@ -294,8 +313,12 @@ fn light_surface_cache(
     queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
     views: Query<&Patina>,
-    recorder: Option<Res<DiagnosticsRecorder>>,
+    mut ctx: RenderContext,
 ) {
+    // Nobody sees it.
+    if views.is_empty() {
+        return;
+    }
     let (Some(surface), Some(lights)) = (surface, lights) else { return };
     // The cache light is one for all views: the highest counts.
     let tiles_per_frame = match views.iter().map(|p| p.quality).max() {
@@ -341,22 +364,12 @@ fn light_surface_cache(
         values: [pre_exposure, 2.0 * units::GLOBAL_SDF_CLIPMAP_EXTENT / 192.0, 50.0 * trace_scale, 0.0],
         sky: lights.sky,
     };
-    let params_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_lighting_params"),
-        contents: bytemuck::bytes_of(&params),
-        usage: BufferUsages::UNIFORM,
-    });
-    let light_data: Vec<GpuLight> = if lights.lights.is_empty() { vec![GpuLight::default()] } else { lights.lights.clone() };
-    let lights_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_lighting_lights"),
-        contents: bytemuck::cast_slice(&light_data),
-        usage: BufferUsages::STORAGE,
-    });
-    let tiles_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("patina_lighting_tiles"),
-        contents: bytemuck::cast_slice(&batch),
-        usage: BufferUsages::STORAGE,
-    });
+    let [params_buffer, lights_buffer, tiles_buffer] = &mut lighting.buffers;
+    let light_data: &[GpuLight] = if lights.lights.is_empty() { &[GpuLight::default()] } else { &lights.lights };
+    write(&device, &queue, params_buffer, "patina_lighting_params", BufferUsages::UNIFORM, bytemuck::bytes_of(&params));
+    write(&device, &queue, lights_buffer, "patina_lighting_lights", BufferUsages::STORAGE, bytemuck::cast_slice(light_data));
+    write(&device, &queue, tiles_buffer, "patina_lighting_tiles", BufferUsages::STORAGE, bytemuck::cast_slice(&batch));
+    let [Some(params_buffer), Some(lights_buffer), Some(tiles_buffer)] = &lighting.buffers else { return };
     let layout = |i: usize| pipeline_cache.get_bind_group_layout(&lighting.layouts[i]);
     let direct_group = device.create_bind_group(
         "patina_lighting_direct",
@@ -391,9 +404,10 @@ fn light_surface_cache(
             final_view,
         )),
     );
-    let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("patina_surface_cache_lighting") });
+    let recorder = ctx.diagnostic_recorder();
     let recorder = recorder.as_deref();
-    let span = recorder.time_span(&mut encoder, "patina_surface_cache_lighting");
+    let encoder = ctx.command_encoder();
+    let span = recorder.time_span(encoder, "patina_surface_cache_lighting");
     for (i, (group, scene)) in [(&direct_group, scene_none), (&radiosity_group, scene_final), (&combine_group, scene_none)]
         .into_iter()
         .enumerate()
@@ -405,8 +419,7 @@ fn light_surface_cache(
         pass.set_bind_group(2, global, &[]);
         pass.dispatch_workgroups(count as u32, 1, 1);
     }
-    span.end(&mut encoder);
-    queue.submit([encoder.finish()]);
+    span.end(encoder);
 }
 
 /// Clouds have no shadow in the GI: the sun is dimmed by the average part that

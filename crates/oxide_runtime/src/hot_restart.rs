@@ -381,6 +381,12 @@ fn restore_report_method(In(_): In<Option<Value>>, report: Option<Res<LastRestor
     serde_json::to_value(report.map(|r| r.0.clone())).map_err(internal)
 }
 
+/// The game was closed to be compiled again, and goes on from where it was.
+#[allow(dead_code)]
+pub(crate) fn is_restoring(world: &World) -> bool {
+    world.contains_resource::<PendingRestore>()
+}
+
 pub(crate) fn restore_at_startup(world: &mut World) {
     let Some(PendingRestore(path)) = world.remove_resource::<PendingRestore>() else {
         return;

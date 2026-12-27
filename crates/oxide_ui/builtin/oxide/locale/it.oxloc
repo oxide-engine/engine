@@ -25,6 +25,8 @@
         "pause.settings": "Impostazioni",
         "pause.main_menu": "Menu principale",
 
+        "shaders.compiling": "Compilazione degli shader",
+
         "match.won": "Hai vinto!",
         "match.lost": "Partita persa",
         "match.score": "Punteggio {}",

@@ -83,6 +83,11 @@ pub mod light_shadows;
 #[cfg(feature = "bevy")]
 mod environment_pace;
 #[cfg(feature = "bevy")]
+mod frame_commands;
+/// Shaders compiled before they are needed, and how far they are.
+#[cfg(feature = "bevy")]
+pub mod shader_preparation;
+#[cfg(feature = "bevy")]
 pub mod weather;
 /// Vertex colours painted on one object of a level.
 #[cfg(feature = "bevy")]
@@ -143,7 +148,7 @@ mod plugin {
                 crate::splat::SplatPlugin,
                 crate::probes::ProbePlugin,
                 (crate::facet::FacetPlugin, crate::shader_complexity::ShaderComplexityPlugin, crate::texture_streaming::TextureStreamingPlugin),
-                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin),
+                (crate::outline::OutlinePlugin, crate::sun_shadows::SunShadowsPlugin, crate::light_shadows::plugin, crate::environment_pace::EnvironmentPacePlugin, crate::frame_commands::FrameCommandsPlugin, crate::shader_preparation::ShaderPreparationPlugin),
                 crate::patina::PatinaPlugin { deferred_by_default: self.deferred_by_default },
             ));
         }

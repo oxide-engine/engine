@@ -362,12 +362,12 @@ impl Plugin for StartLevelPlugin {
         if !self.hosted {
             // Who joins a match opens the level of the match.
             let joins = matches!(crate::launch_args().into_match, Some(oxide_protocol::net::MatchLaunch::Join { .. }));
-            app.add_systems(PostStartup, load_start_level.run_if(move || !joins).in_set(StartLevelSystems).before(crate::hot_restart::restore_at_startup));
+            app.add_systems(PostStartup, load_start_level.run_if(move || !joins).run_if(not(resource_exists::<crate::shader_screen::ShaderScreen>)).in_set(StartLevelSystems).before(crate::hot_restart::restore_at_startup));
         }
     }
 }
 
-fn load_start_level(world: &mut World) {
+pub(crate) fn load_start_level(world: &mut World) {
     let Some(assets) = world.get_resource::<crate::assets::ProjectAssets>().cloned() else { return };
     let Some(level) = assets.start_level().map(str::to_owned) else { return };
     let text = match assets.read(&level).and_then(|bytes| Ok(String::from_utf8(bytes)?)) {

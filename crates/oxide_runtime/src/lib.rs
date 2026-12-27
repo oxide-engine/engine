@@ -61,6 +61,8 @@ pub mod studio;
 pub mod thumbnails;
 pub mod scene;
 mod server;
+pub mod shader_screen;
+mod threads;
 #[cfg(feature = "tarsia")]
 pub mod tarsia;
 #[cfg(feature = "tarsia")]
@@ -216,10 +218,12 @@ impl PluginGroup for OxidePlugins {
             })
             .add(remote)
             .add(OxideCorePlugin)
+            .add(threads::ThreadsPlugin)
             .add(cvars::CvarGluePlugin)
             .add(diagnostics::DebugPanicPlugin)
             .add(HotRestartPlugin)
             .add(scene::StartLevelPlugin { hosted })
+            .add(shader_screen::ShaderScreenPlugin { alone: !hosted && !server, title: self.title.clone(), name: name.clone() })
             .add(profiler::ProfilerPlugin { hosted })
             .add(console_commands::ConsoleCommandsPlugin { hosted })
             .add(game_window::GameWindowPlugin { hosted });

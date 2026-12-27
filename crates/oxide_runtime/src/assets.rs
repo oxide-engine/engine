@@ -47,6 +47,10 @@ pub struct ProjectAssetsPlugin {
     backend: Backend,
     /// `[game] start_level` of the project, or the one written in the archive.
     start_level: Option<String>,
+    /// `[game] compile_shaders_first`.
+    compile_shaders_first: bool,
+    /// Where the shaders that the game asks for are written, in development.
+    shaders: Option<PathBuf>,
 }
 
 /// Where the bytes come from. The interface towards Bevy is the same.
@@ -67,6 +71,8 @@ impl ProjectAssetsPlugin {
         let manifest = Manifest::read(&imported.join(MANIFEST_FILE))?;
         Ok(Self {
             start_level: project.config.game.start_level.clone(),
+            compile_shaders_first: project.config.game.compile_shaders_first == Some(true),
+            shaders: Some(project.shaders_dir()),
             content: Some(project.content_dir()),
             backend: Backend::Loose { imported, manifest: Arc::new(RwLock::new(manifest)) },
         })
@@ -75,7 +81,7 @@ impl ProjectAssetsPlugin {
     /// Opens an archive written by `oxide pack` or `oxide package`.
     pub fn open_pack(path: &Path) -> anyhow::Result<Self> {
         let pack = PackReader::open(path)?;
-        Ok(Self { content: None, start_level: pack.index().start_level.clone(), backend: Backend::Pack(Arc::new(pack)) })
+        Ok(Self { content: None, start_level: pack.index().start_level.clone(), compile_shaders_first: pack.index().compile_shaders_first, shaders: None, backend: Backend::Pack(Arc::new(pack)) })
     }
 
     /// In order: `--oxide-pack <file>`, `--oxide-project <folder>`,
@@ -159,6 +165,8 @@ impl Plugin for ProjectAssetsPlugin {
             versions: Default::default(),
             content: self.content.clone(),
             start_level: self.start_level.clone(),
+            compile_shaders_first: self.compile_shaders_first,
+            shaders: self.shaders.clone(),
         });
         #[cfg(feature = "render")]
         app.insert_resource(facet_sources(&self.backend)).insert_resource(oxide_render::facet::FacetPageSource(
@@ -247,6 +255,8 @@ pub struct ProjectAssets {
     /// bakes (probe cubemaps) are written there.
     content: Option<PathBuf>,
     start_level: Option<String>,
+    compile_shaders_first: bool,
+    shaders: Option<PathBuf>,
 }
 
 /// `@3/props/chair.gltf` → `props/chair.gltf`.
@@ -325,6 +335,16 @@ impl ProjectAssets {
     /// The level the game starts with outside the editor (`[game] start_level`).
     pub fn start_level(&self) -> Option<&str> {
         self.start_level.as_deref()
+    }
+
+    /// The shaders are compiled before the start level is seen (`[game] compile_shaders_first`).
+    pub fn compile_shaders_first(&self) -> bool {
+        self.compile_shaders_first
+    }
+
+    /// The folder of the shaders that the game asks for, in development.
+    pub fn shaders_dir(&self) -> Option<&Path> {
+        self.shaders.as_deref()
     }
 
     /// The project's console variables, if the assets come from an archive: a shipped game

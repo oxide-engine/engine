@@ -10,6 +10,34 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-27"
+title = "Twice as fast"
+summary = "Games full of objects run at about twice the frame rate, and their shaders are compiled before the level is seen instead of in the middle of it."
+also = [
+    "Scripts in a level with thousands of objects cost a small part of what they did: only what changed is looked at.",
+    "Global illumination no longer goes through the whole level every frame, and drawing uses more of the processor.",
+    "A game starts sooner: shaders are put together on many threads, and kept from one run to the next.",
+    "The shaders your game asks for are remembered while you play it, and go in the package. Play through your levels once before you package.",
+    "Your own loading screen: `ShaderCompilation.fraction` in a UI document, `shaders.progress()` and `shaders.ready()` in Tarsia, `ShaderCompilation` in Rust.",
+    "Projects made before get a line in their `Cargo.toml` when you open them. Turn on Compile Shaders First in Project Settings.",
+]
+fixed = [
+    "Objects that stand still are no longer written again by the physics at every step.",
+]
+
+[[release.highlight]]
+title = "More frames, same picture"
+text = "A shooter in a school with 3 200 objects went from 63 to 134 frames per second at 2560×1440 on an RTX 4080. Nothing to change in your project: the time was lost on the processor, and it was taken back in scripts, global illumination, materials and in how the work reaches the graphics card."
+media = "faster.webp"
+docs = "rendering/overview"
+
+[[release.highlight]]
+title = "Compile Shaders First"
+text = "The game opens on a screen with its name and a progress bar, and shows the level when all it needs is compiled: no stutters the first time something is seen. On in new projects; for yours, Project Settings > Project. Off, the loading screen is up to your game, which can read how far it is."
+media = "compile_shaders.webp"
+docs = "rendering/shader-preparation"
+
+[[release]]
 date = "2026-12-26"
 title = "Play together"
 summary = "Your game is played by several people: two on one screen, one who hosts, or a server that you put online. You write the game once."

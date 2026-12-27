@@ -10,6 +10,7 @@ pub(crate) const TEXT_FILES: &[(&str, &str)] = &[
     ("ui/theme.oxtheme", include_str!("../builtin/ui/theme.oxtheme")),
     ("oxide/locale/en.oxloc", include_str!("../builtin/oxide/locale/en.oxloc")),
     ("oxide/locale/it.oxloc", include_str!("../builtin/oxide/locale/it.oxloc")),
+    ("oxide/screens/compiling_shaders.oxui", include_str!("../builtin/oxide/screens/compiling_shaders.oxui")),
     ("ui/screens/main_menu.oxui", include_str!("../builtin/ui/screens/main_menu.oxui")),
     ("ui/screens/pause.oxui", include_str!("../builtin/ui/screens/pause.oxui")),
     ("ui/screens/settings.oxui", include_str!("../builtin/ui/screens/settings.oxui")),

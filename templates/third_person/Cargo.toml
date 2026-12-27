@@ -27,6 +27,9 @@ wgpu-hal = { path = "{{engine_path}}/third_party/wgpu-hal" }
 # The physics, with a correction for bodies under a turned and scaled parent
 # (third_party/bevy_rapier3d/OXIDE.md).
 bevy_rapier3d = { path = "{{engine_path}}/third_party/bevy_rapier3d" }
+# The commands of a frame in a few submissions, and compiled shaders kept on disk
+# (third_party/bevy_render/OXIDE.md).
+bevy_render = { path = "{{engine_path}}/third_party/bevy_render" }
 
 # As in the engine: the game's code rebuilds quickly, dependencies run
 # optimized.

@@ -1,11 +1,11 @@
-# wgpu-hal, with one change
+# wgpu-hal, with two changes
 
 `wgpu-hal` 30.0.2 as published on crates.io (MIT OR Apache-2.0, by the
 [wgpu](https://github.com/gfx-rs/wgpu) developers), without its examples and
 development dependencies. The engine and the project templates put it in the place of
 the published one with `[patch.crates-io]`.
 
-## What changes
+## Command buffers are given back
 
 `src/vulkan/command.rs`, `mod.rs` and `device.rs`; every place is marked `Oxide:`.
 
@@ -32,6 +32,15 @@ that `vkDestroyCommandPool` frees them, but this driver then never gives back th
 7 KB for each and what was recorded in it. Without that call the game grew by 43 MB a second,
 without end. A program that only records compute passes from twelve threads shows it too.
 Freeing them without a new pool, and trimming the pool, give back little.
+
+## When the driver has a submission
+
+`AFTER_SUBMIT` in `src/vulkan/mod.rs`: a function called at the end of every submission, on its
+thread. `wgpu` says that a frame was submitted only by returning from `Queue::submit`, after the
+callbacks of the buffers that were mapped. The engine submits on a thread of its own
+(`third_party/bevy_render/OXIDE.md`), and who writes a buffer meanwhile must wait for the
+submission but not for those callbacks: one of them may want a lock that the waiting system
+keeps.
 
 ## Until when
 

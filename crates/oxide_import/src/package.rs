@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use oxide_build::package::{AssetContext, AssetPackager, AssetReport};
 use oxide_project::manifest::MANIFEST_FILE;
-use oxide_project::pack::{PackInput, PackStats, write_pack};
+use oxide_project::pack::{PackIndex, PackInput, PackStats, SHADERS_ASSET, SHADERS_FILE, write_pack};
 use oxide_project::{AssetDatabase, Manifest, Project};
 
 use crate::{ImportOptions, import};
@@ -81,7 +81,7 @@ pub fn pack_project(
     summary.closure = closure.len();
     summary.excluded = db.assets.len() - closure.len();
 
-    let files: Vec<(String, PathBuf, _)> = manifest
+    let mut files: Vec<(String, PathBuf, _)> = manifest
         .entries
         .iter()
         .filter(|(path, entry)| {
@@ -90,6 +90,13 @@ pub fn pack_project(
         })
         .map(|(path, entry)| (path.clone(), imported.join(&entry.blob), entry.source))
         .collect();
+    // The shaders the game asked for while it was developed: the player waits less.
+    let shaders = project.shaders_dir().join(SHADERS_FILE);
+    if shaders.is_file() {
+        files.push((SHADERS_ASSET.to_owned(), shaders, oxide_project::AssetGuid::new()));
+    } else {
+        summary.warnings.push("no list of shaders yet: play the project once, and the packaged game compiles them before they are needed".to_owned());
+    }
     if let Some(parent) = out.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -97,8 +104,7 @@ pub fn pack_project(
     summary.stats = write_pack(
         out,
         files.iter().map(|(path, file, source)| PackInput { path, source: *source, file }),
-        start_level.as_deref(),
-        oxide_project::cvars::flatten(&project.config.cvars),
+        PackIndex::of(&project.config),
     )?;
     summary.write_time = started.elapsed();
     Ok(summary)

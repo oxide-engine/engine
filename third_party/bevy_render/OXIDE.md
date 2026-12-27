@@ -1,0 +1,63 @@
+# bevy_render, with a shorter frame and pipelines made ahead
+
+`bevy_render` 0.20.1 as published on crates.io (MIT or Apache-2.0, by the
+[Bevy](https://bevy.org) contributors), without its development dependencies. The engine and
+the project templates put it in the place of the published one with `[patch.crates-io]`;
+opening a project in the editor adds the line where it is missing.
+
+Every change is marked `Oxide:`. The figures are of the courtyard of a first person game
+(3 200 meshes, 2560×1440, Ryzen 9 5950X).
+
+## One encoder for many systems
+
+`src/renderer/render_context.rs`. Each system that draws had an encoder, and so a command
+buffer, of its own: about fifty in a frame. On the CPU each of them costs some 50 µs when it is
+submitted, however little there is in it, and turning them into the commands of Vulkan
+(`finish`) began only at the end of the frame, when nothing else could be done meanwhile.
+
+- `PendingCommandBuffers::set_in_order(true)` says that the systems with a `RenderContext` run
+  one at a time. From there on a system goes on in the encoder of the one before, until 60 µs of
+  recording are in it.
+- An encoder that is closed is finished at once, by one of three threads of its own
+  (`submission::encoding`), while the systems after it record. The order of the submission is
+  the same.
+
+Without `set_in_order` everything is as in Bevy. `oxide_render/src/frame_commands.rs` turns it
+on, with the schedules of the render graph on one thread. From 47 command buffers to 15, and the
+drawing of a frame from 5.2 ms of CPU to 3.8.
+
+## The submission on a thread of its own
+
+`src/renderer/submission.rs`. `PendingCommandBuffers::submit_aside` hands the frame to the thread
+"Submission", with the present after it, and the render world goes on. Who needs the frame to be
+with the driver waits for it:
+
+- `RenderQueue` is ours: every use of the queue waits until the driver has the frame
+  (`wait_for_the_driver`), and no longer. `that_never_waits` is for the main world.
+- `BufferSlice::map_async`, a new surface and the end of a measured frame wait for all of it.
+
+The callbacks of a submission can want a lock that somebody holds while writing with the queue.
+That is why the queue does not wait for the callbacks: `wgpu-hal` says when the driver has the
+frame (`AFTER_SUBMIT`). Only with Vulkan; elsewhere the frame is submitted as in Bevy.
+
+There is also no empty submission any more: the copy for screenshots and readbacks is submitted
+only when there is one to do.
+
+## Pipelines made ahead
+
+`src/render_resource/pipeline_cache.rs`, `pipeline_record.rs`, `shader_cache.rs`; what the engine
+does with them is in `docs/shader-preparation.md`.
+
+- `RecordedPipeline` is a pipeline that can be written in a file: its shaders are by name.
+  `PipelineCache::recorded` gives those that were asked for, `prepare` makes them before
+  anybody asks. One that is impossible on this machine is an error, not the end of the game.
+- Pipelines that are the same are made once.
+- The cache of the shaders is a copy of the one of `bevy_shader` 0.20.1 that puts several of
+  them together at once: Bevy's did it one at a time, under a lock. The composed text can be
+  kept from a run to the next (`ComposedShaders`).
+- `hurry` compiles with half the threads of the machine, for a loading screen.
+
+## Until when
+
+When the engine moves to another version of Bevy, look at `RenderContext`, `PipelineCache` and
+`ShaderCache` there. What is still missing goes on the new version.

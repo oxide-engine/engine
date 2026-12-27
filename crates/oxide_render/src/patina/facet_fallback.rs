@@ -47,6 +47,8 @@ const FOLIAGE_MIN_UNSHADOWED_RADIUS: f32 = units::MIN_OBJECT_RADIUS * 5.0;
 #[derive(Resource, Default)]
 pub struct FacetFallbackMeshes {
     meshes: HashMap<(AssetId<FacetAsset>, u32), Option<Handle<Mesh>>>,
+    /// Changes when one is made or goes away.
+    pub(super) revision: u64,
 }
 
 impl FacetFallbackMeshes {
@@ -84,6 +86,7 @@ impl FacetFallbackMeshes {
             .filter(|m| m.fallback.indices.len() >= 3)
             .map(|_| meshes.add(asset.fallback_mesh(mesh_index)));
         self.meshes.insert(key, handle);
+        self.revision += 1;
     }
 }
 
@@ -165,6 +168,7 @@ fn sync_facet_fallbacks(
         match event {
             AssetEvent::Modified { id } | AssetEvent::Removed { id } => {
                 fallbacks.meshes.retain(|(asset, _), _| asset != id);
+                fallbacks.revision += 1;
             }
             _ => {}
         }

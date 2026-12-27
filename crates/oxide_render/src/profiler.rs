@@ -257,8 +257,18 @@ pub fn group_allocations<'a>(allocations: impl Iterator<Item = (&'a str, u64)>) 
     groups
 }
 
+/// How often the list of the passes is made again: it goes through the history of each one, and
+/// at every frame that was a millisecond of what it measures.
+const PASSES_EVERY: Duration = Duration::from_millis(100);
+
 /// The passes from the diagnostics: `render/<span…>/elapsed_gpu` and `elapsed_cpu`.
-fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>, mut diagnostics: Diagnostics, mut timings: ResMut<GpuTimings>) {
+fn collect_gpu_timings(
+    store: Res<DiagnosticsStore>,
+    whole: Res<GpuFrameShared>,
+    mut diagnostics: Diagnostics,
+    mut timings: ResMut<GpuTimings>,
+    mut listed: Local<Option<Instant>>,
+) {
     let frame = whole.read();
     if let Some(ms) = frame.ms {
         diagnostics.add_measurement(&GPU_FRAME, || f64::from(ms));
@@ -269,6 +279,10 @@ fn collect_gpu_timings(store: Res<DiagnosticsStore>, whole: Res<GpuFrameShared>,
     timings.last_frame_ms = frame.ms.map(f64::from);
     timings.command_buffers = frame.command_buffers;
     timings.views = frame.views;
+    if listed.is_some_and(|at| at.elapsed() < PASSES_EVERY) {
+        return;
+    }
+    *listed = Some(Instant::now());
     let mut average: Vec<PassTiming> = Vec::new();
     let mut last: Vec<PassTiming> = Vec::new();
     let mut frames: Vec<Instant> = store

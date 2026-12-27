@@ -17,6 +17,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ClearColorConfig, ImageRenderTarget, RenderTarget, ScalingMode};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::image::Image;
 use bevy::light::NotShadowCaster;
 use bevy::platform::collections::{HashMap, HashSet};
@@ -30,7 +31,8 @@ use super::core::atlas::{self, AtlasRect, PageAllocator};
 use super::core::cards::Card;
 use super::core::views::{CardBox, CardPlace, SharedView};
 use super::facet_fallback::FacetFallbackMeshes;
-use super::sdf::{MeshSdfLibrary, SdfSceneSnapshot};
+use super::scene::{SdfInstance, SdfSceneSnapshot};
+use super::sdf::MeshSdfLibrary;
 use super::settings::Patina;
 use crate::facet::FacetMesh3d;
 use crate::material_graph::GraphMaterialAsset;
@@ -210,13 +212,46 @@ pub struct CardState {
     pub captured_at: u64,
 }
 
-/// The state of all the cards, copied into the render world when it changes.
+/// The state of all the cards, for the render world: shared, and copied only where it changes.
 #[derive(Resource, Default, Clone, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct SurfaceCacheSnapshot {
-    pub cards: HashMap<Entity, Vec<(Card, CardState)>>,
+    pub cards: Arc<EntityHashMap<EntityCards>>,
     pub revision: u64,
 }
+
+#[derive(Clone)]
+pub struct EntityCards {
+    pub states: Arc<Vec<(Card, CardState)>>,
+    /// The revision in which they changed.
+    pub changed: u64,
+}
+
+impl SurfaceCacheSnapshot {
+    /// The entities whose cards changed after `revision`.
+    pub fn changed_since(&self, revision: u64) -> impl Iterator<Item = Entity> {
+        let some = (revision != self.revision).then_some(&self.cards);
+        some.into_iter().flat_map(|cards| cards.iter()).filter(move |(_, cards)| cards.changed > revision).map(|(entity, _)| *entity)
+    }
+}
+
+/// A card that would like another capture.
+#[derive(Clone, Copy)]
+struct Request {
+    /// The lowest comes first.
+    priority: f32,
+    card: u32,
+    size: Option<(u32, u32)>,
+    /// It is large or near and has no light yet.
+    urgent: bool,
+}
+
+/// Every how many frames all the cards are asked again what size they want, a part in each
+/// frame: walking changes it slowly. What moves or is captured is asked at once.
+const VISIT_FRAMES: usize = 8;
+/// A camera that goes farther than this in a frame, in metres, is somewhere else: everything
+/// is asked again.
+const JUMP: f32 = 5.0;
 
 /// How many cameras can be at work, and how many can start in this frame.
 ///
@@ -267,7 +302,21 @@ pub struct SurfaceCache {
     again: HashMap<Entity, Vec<Instant>>,
     /// What could not be drawn yet: when to try again, and how long that wait is.
     resting: HashMap<Look, (Instant, Duration)>,
-    dirty: bool,
+    /// The places of the scene as they were looked at last, up to `scene_revision`.
+    places: Vec<Option<Entity>>,
+    place_of: EntityHashMap<u32>,
+    scene_revision: u64,
+    /// What the cards of each entity wait for.
+    waiting: EntityHashMap<Vec<Request>>,
+    /// Who has cards to capture again before the others (`captured_at` 0).
+    redo: EntityHashSet,
+    /// Who is to be asked again in this frame.
+    visit: EntityHashSet,
+    next_visit: usize,
+    /// Whose cards the render world does not know yet.
+    dirty: EntityHashSet,
+    /// How many cards have a capture.
+    captured_cards: usize,
     revision: u64,
     frame: u64,
     pub captured_total: u64,
@@ -285,7 +334,15 @@ impl Default for SurfaceCache {
             card_proxies: HashMap::default(),
             again: HashMap::default(),
             resting: HashMap::default(),
-            dirty: false,
+            places: Vec::new(),
+            place_of: EntityHashMap::default(),
+            scene_revision: 0,
+            waiting: EntityHashMap::default(),
+            redo: EntityHashSet::default(),
+            visit: EntityHashSet::default(),
+            next_visit: 0,
+            dirty: EntityHashSet::default(),
+            captured_cards: 0,
             revision: 0,
             frame: 0,
             captured_total: 0,
@@ -321,6 +378,7 @@ impl SurfaceCache {
     /// allocated when a camera is there for it (`start`).
     fn rect_for(&mut self, entity: Entity, card: u32, wanted: Option<(u32, u32)>, start: bool) -> Option<AtlasRect> {
         let (_, state) = self.cards.get_mut(&entity)?.1.get_mut(card as usize)?;
+        self.visit.insert(entity);
         let current = state.rect.map(|r| (r.w, r.h));
         if state.pending.is_some_and(|p| Some((p.w, p.h)) != wanted || wanted == current)
             && let Some(rect) = state.pending.take()
@@ -333,8 +391,9 @@ impl SurfaceCache {
                     if let Some(rect) = state.rect.take() {
                         self.allocator.free(rect);
                     }
+                    self.captured_cards -= usize::from(state.captured);
                     state.captured = false;
-                    self.dirty = true;
+                    self.dirty.insert(entity);
                 }
                 Some(_) if !start => return None,
                 // Nothing valid to keep: the old rectangle goes now.
@@ -342,7 +401,7 @@ impl SurfaceCache {
                     if let Some(rect) = state.rect.take() {
                         self.allocator.free(rect);
                     }
-                    self.dirty = true;
+                    self.dirty.insert(entity);
                     state.rect = self.allocator.allocate(w, h);
                 }
                 Some((w, h)) => {
@@ -371,17 +430,107 @@ impl SurfaceCache {
                     self.allocator.free(old);
                 }
                 state.pending = None;
-                self.dirty = true;
+                self.dirty.insert(job.entity);
             } else if state.rect == Some(taken.rect) {
                 // A recapture rewrites the same texels: the cards on the GPU do not
                 // change, and rebuilding the table every frame cost 1 ms of CPU.
-                self.dirty |= !state.captured;
+                if !state.captured {
+                    self.dirty.insert(job.entity);
+                }
             } else {
                 continue;
             }
+            self.captured_cards += usize::from(!state.captured);
             state.captured = true;
             self.captured_total += 1;
             state.captured_at = self.captured_total;
+        }
+        if !states.iter().any(|(_, state)| state.captured && state.captured_at == 0) {
+            self.redo.remove(&job.entity);
+        }
+        self.visit.insert(job.entity);
+    }
+
+    /// Takes the cards of `entity` away, and leaves their places in the atlas.
+    fn forget(&mut self, entity: Entity) {
+        let Some((_, states)) = self.cards.remove(&entity) else { return };
+        for (_, state) in states {
+            self.captured_cards -= usize::from(state.captured);
+            for rect in [state.rect, state.pending].into_iter().flatten() {
+                self.allocator.free(rect);
+            }
+        }
+        self.waiting.remove(&entity);
+        self.redo.remove(&entity);
+        self.dirty.insert(entity);
+    }
+
+    /// Looks at what changed in the scene: who left goes, who came or moved is asked again.
+    fn follow(&mut self, scene: &SdfSceneSnapshot) {
+        self.places.resize(scene.places.len(), None);
+        let mut left: Vec<(usize, Entity)> = Vec::new();
+        for (place, now) in scene.changed_since(self.scene_revision) {
+            let now = now.map(|instance| instance.entity);
+            if let Some(before) = std::mem::replace(&mut self.places[place], now).filter(|before| Some(*before) != now) {
+                left.push((place, before));
+            }
+            if let Some(entity) = now {
+                self.place_of.insert(entity, place as u32);
+                self.visit.insert(entity);
+            }
+        }
+        for (place, entity) in left {
+            // It may have another place now.
+            if self.place_of.get(&entity) == Some(&(place as u32)) {
+                self.place_of.remove(&entity);
+                self.visit.remove(&entity);
+                self.forget(entity);
+            }
+        }
+        self.scene_revision = scene.revision;
+    }
+
+    fn instance<'a>(&self, scene: &'a SdfSceneSnapshot, entity: Entity) -> Option<&'a SdfInstance> {
+        scene.places.get(*self.place_of.get(&entity)? as usize)?.instance.as_ref()
+    }
+
+    /// Asks the cards of an instance what size they want, seen from `camera`.
+    fn ask(&mut self, instance: &SdfInstance, library: &MeshSdfLibrary, camera: Vec3) {
+        let Some(data) = library.get(instance.mesh) else { return };
+        if self.cards.get(&instance.entity).is_some_and(|(mesh, _)| *mesh != instance.mesh) {
+            self.forget(instance.entity);
+        }
+        let (_, states) = self.cards.entry(instance.entity).or_insert_with(|| {
+            let new = CardState { rect: None, pending: None, captured: false, captured_at: 0 };
+            (instance.mesh, data.cards().map(|card| (*card, new)).collect())
+        });
+        let mut requests = self.waiting.remove(&instance.entity).unwrap_or_default();
+        requests.clear();
+        for (index, (card, state)) in states.iter().enumerate() {
+            let (axes, extent) = world_axes(card, &instance.world_from_local);
+            let center = instance.world_from_local.transform_point3(Vec3::from_array(card.center));
+            // Distance from the card box (0 inside).
+            let local = camera - center;
+            let outside = Vec3::from_array(std::array::from_fn(|axis| (local.dot(axes[axis]).abs() - extent[axis]).max(0.0)));
+            let distance = outside.length();
+            let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
+            let current = state.rect.map(|r| (r.w, r.h));
+            let wanted = match current {
+                Some(current) if state.captured => settled_size(current, wanted),
+                _ => wanted,
+            };
+            if wanted != current || state.pending.is_some() || (wanted.is_some() && !state.captured) {
+                requests.push(Request {
+                    // First those that matter most for the light: large and near.
+                    priority: distance * distance / (extent.x * extent.y).max(1e-4),
+                    card: index as u32,
+                    size: wanted,
+                    urgent: !state.captured && wanted.is_some_and(|(w, h)| w.max(h) >= URGENT_RESOLUTION),
+                });
+            }
+        }
+        if !requests.is_empty() {
+            self.waiting.insert(instance.entity, requests);
         }
     }
 
@@ -391,17 +540,19 @@ impl SurfaceCache {
         for (_, state) in states {
             state.captured_at = 0;
         }
+        self.redo.insert(entity);
         self.again.insert(entity, RECAPTURE_AFTER.map(|wait| now + wait).to_vec());
     }
 
     /// Puts the cards whose time has come in front of the queue.
     fn recapture_due(&mut self, now: Instant) {
-        let cards = &mut self.cards;
+        let (cards, redo) = (&mut self.cards, &mut self.redo);
         self.again.retain(|entity, times| {
             let Some((_, states)) = cards.get_mut(entity) else { return false };
             let waiting = times.len();
             times.retain(|time| *time > now);
             if times.len() < waiting {
+                redo.insert(*entity);
                 for (_, state) in states {
                     state.captured_at = 0;
                 }
@@ -506,10 +657,12 @@ fn recapture_after_shader_complexity(
 ) {
     let on = shader_complexity_on(active.as_deref());
     if *was_on && !on {
-        for (_, states) in cache.cards.values_mut() {
+        let cache = cache.as_mut();
+        for (entity, (_, states)) in &mut cache.cards {
             for (_, state) in states {
                 state.captured_at = 0;
             }
+            cache.redo.insert(*entity);
         }
     }
     *was_on = on;
@@ -611,83 +764,28 @@ fn update_surface_cache(
     };
 
     // 2. Cards of the instances: new, gone, desired resolution.
-    let alive: HashMap<Entity, usize> = scene.instances.iter().enumerate().map(|(i, inst)| (inst.entity, i)).collect();
-    let gone: Vec<Entity> = cache.cards.keys().filter(|e| !alive.contains_key(*e)).copied().collect();
-    for entity in gone {
-        if let Some((_, states)) = cache.cards.remove(&entity) {
-            for (_, state) in states {
-                for rect in [state.rect, state.pending].into_iter().flatten() {
-                    cache.allocator.free(rect);
-                }
-            }
-        }
-        cache.dirty = true;
-    }
-    cache.resting.retain(|look, _| !matches!(look, Look::Object(entity) if !alive.contains_key(entity)));
+    cache.follow(&scene);
+    let place_of = &cache.place_of;
+    cache.resting.retain(|look, _| !matches!(look, Look::Object(entity) if !place_of.contains_key(entity)));
     cache.recapture_due(now);
-    let still = cache.viewer.replace((camera, now)).is_none_or(|(was, at)| {
+    let before = cache.viewer.replace((camera, now));
+    let still = before.is_none_or(|(was, at)| {
         let seconds = now.saturating_duration_since(at).as_secs_f32();
         camera.distance(was) <= STILL_SPEED * seconds.max(1e-3)
     });
-    // (priority, entity, card, wanted size, it cannot wait)
-    let mut requests: Vec<(f32, Entity, u32, Option<(u32, u32)>, bool)> = Vec::new();
-    let mut resting: HashSet<Entity> = HashSet::default();
-    for instance in &scene.instances {
-        let Some(data) = library.get(instance.mesh) else { continue };
-        let mesh_changed = cache.cards.get(&instance.entity).is_some_and(|(mesh_id, _)| *mesh_id != instance.mesh);
-        if mesh_changed {
-            if let Some((_, old_states)) = cache.cards.remove(&instance.entity) {
-                for (_, state) in old_states {
-                    for rect in [state.rect, state.pending].into_iter().flatten() {
-                        cache.allocator.free(rect);
-                    }
-                }
-            }
-            cache.dirty = true;
-        }
-        let rests = !cache.resting.is_empty() && cache.rests(look_of(&targets, instance.entity), now);
-        if rests {
-            resting.insert(instance.entity);
-        }
-        let (_, states) = cache.cards.entry(instance.entity).or_insert_with(|| {
-            let cards = data
-                .cards()
-                .map(|card| (*card, CardState { rect: None, pending: None, captured: false, captured_at: 0 }))
-                .collect();
-            (instance.mesh, cards)
-        });
-        for (index, (card, state)) in states.iter().enumerate() {
-            let (axes, extent) = world_axes(card, &instance.world_from_local);
-            let center = instance.world_from_local.transform_point3(Vec3::from_array(card.center));
-            // Distance from the card box (0 inside).
-            let local = camera - center;
-            let outside = Vec3::new(
-                (local.dot(axes[0]).abs() - extent.x).max(0.0),
-                (local.dot(axes[1]).abs() - extent.y).max(0.0),
-                (local.dot(axes[2]).abs() - extent.z).max(0.0),
-            );
-            let distance = outside.length();
-            let wanted = atlas::desired_resolution([extent.x, extent.y], distance, atlas::PAGE_SIZE);
-            let current = state.rect.map(|r| (r.w, r.h));
-            let pending = state.pending.map(|r| (r.w, r.h));
-            let wanted = match current {
-                Some(current) if state.captured => settled_size(current, wanted),
-                _ => wanted,
-            };
-            if rests && wanted.is_some() {
-                continue;
-            }
-            if wanted != current || pending.is_some() || (wanted.is_some() && !state.captured) {
-                // First those that matter most for the light: large and near.
-                let priority = distance * distance / (extent.x * extent.y).max(1e-4);
-                let urgent = !state.captured && wanted.is_some_and(|(w, h)| w.max(h) >= URGENT_RESOLUTION);
-                requests.push((priority, instance.entity, index as u32, wanted, urgent));
-            }
+    let count = scene.places.len();
+    let slice = if before.is_none_or(|(was, _)| camera.distance(was) > JUMP) { count } else { count.div_ceil(VISIT_FRAMES) };
+    for _ in 0..slice {
+        cache.next_visit = (cache.next_visit + 1) % count;
+        cache.visit.extend(cache.places[cache.next_visit]);
+    }
+    for entity in std::mem::take(&mut cache.visit) {
+        if let Some(instance) = cache.instance(&scene, entity) {
+            cache.ask(instance, &library, camera);
         }
     }
-
-    // 3. Requests in priority order: first free, then allocate and capture within the budget.
-    requests.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // What could not be drawn waits; what is no longer wanted can go meanwhile.
+    let rests = |cache: &SurfaceCache, entity: Entity| !cache.resting.is_empty() && cache.rests(look_of(&targets, entity), now);
     let mut in_flight: HashSet<(Entity, u32)> = capture_cameras
         .iter()
         .filter_map(|(c, ..)| c.job.as_ref())
@@ -699,32 +797,40 @@ fn update_surface_cache(
     // sixteen more views each frame the game ran at half its speed for as long as
     // one walked, for a light that is already there at a coarser size. In a flight
     // over a wood few cards are captured too, but what is seen is on its way out.
-    let taken = || cache.cards.values().flat_map(|(_, states)| states).filter(|(_, state)| state.captured);
-    let captured = taken().count();
-    let opening = still && requests.len() > CAPTURE_BACKLOG && captured < OPENING_CARDS;
+    let waiting: usize = cache.waiting.values().map(Vec::len).sum();
+    let opening = still && waiting > CAPTURE_BACKLOG && cache.captured_cards < OPENING_CARDS;
     // The captures of a changed material (3b).
-    let to_redo = cache
-        .cards
-        .iter()
-        .any(|(entity, (_, states))| !resting.contains(entity) && states.iter().any(|(_, state)| state.captured && state.captured_at == 0));
-    let urgent = to_redo || requests.iter().any(|request| request.4);
+    let to_redo = |cache: &SurfaceCache, entity: Entity| cache.cards.get(&entity).is_some_and(|(_, states)| states.iter().any(|(_, state)| state.captured && state.captured_at == 0));
+    let redo: Vec<Entity> = cache.redo.iter().copied().filter(|&entity| to_redo(cache, entity) && !rests(cache, entity)).collect();
+    let urgent = !redo.is_empty()
+        || cache.waiting.iter().any(|(entity, waiting)| waiting.iter().any(|request| request.urgent) && !rests(cache, *entity));
     cache.frame = cache.frame.wrapping_add(1);
     let (cameras, starts) = capture_budget(opening, urgent, still, cache.frame);
     let idle = capture_cameras.iter().filter(|(capture, ..)| capture.job.is_none()).count();
     let mut free = cameras.saturating_sub(busy).min(starts).min(idle);
+
+    // 3. Requests in priority order: first free, then allocate and capture within the budget.
+    //    Without a camera to give, which is most of the frames, only what is no longer wanted:
+    //    thousands of cards may be waiting.
+    let mut requests: Vec<(Entity, Request)> = Vec::new();
+    for (entity, waiting) in &cache.waiting {
+        let rests = free == 0 || rests(cache, *entity);
+        requests.extend(waiting.iter().filter(|request| !rests || request.size.is_none()).map(|request| (*entity, *request)));
+    }
+    requests.sort_unstable_by(|a, b| a.1.priority.total_cmp(&b.1.priority));
     let mut shots: Vec<Shot> = Vec::new();
-    for (index, &(_, entity, card, wanted, _)) in requests.iter().enumerate() {
+    for (index, &(entity, Request { card, size: wanted, .. })) in requests.iter().enumerate() {
         // A capture in flight writes into its rectangle: that one is not freed yet.
         if in_flight.contains(&(entity, card)) {
             continue;
         }
         let Some(rect) = cache.rect_for(entity, card, wanted, free > 0) else { continue };
-        let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i]) else { continue };
+        let Some(instance) = cache.instance(&scene, entity) else { continue };
         free -= 1;
         in_flight.insert((entity, card));
         let mut shot = Shot::new(entity, card, rect, &cache.cards[&entity].1, &instance.world_from_local);
         // The other cards that wait and can be taken from the same picture.
-        for &(_, _, other, wanted, _) in requests[index + 1..].iter().filter(|request| request.1 == entity) {
+        for &(_, Request { card: other, size: wanted, .. }) in requests[index + 1..].iter().filter(|request| request.0 == entity) {
             let Some(size) = wanted.filter(|_| !in_flight.contains(&(entity, other))) else { continue };
             if shot.fits(other, size)
                 && let Some(rect) = cache.rect_for(entity, other, wanted, true)
@@ -740,18 +846,19 @@ fn update_surface_cache(
     //     picture. It costs a whole view of CPU, so every frame only while needed: the
     //     cards with a changed material. The others every `REFRESH_INTERVAL` frames.
     if free > 0 {
-        let oldest = cache
-            .cards
+        let everyone = redo.is_empty() && cache.frame.is_multiple_of(REFRESH_INTERVAL);
+        let others = everyone.then(|| cache.cards.keys().copied().filter(|&entity| !rests(cache, entity)));
+        let oldest = redo
             .iter()
-            .filter(|(entity, _)| !resting.contains(*entity))
-            .flat_map(|(entity, (_, states))| states.iter().enumerate().map(move |(i, (_, state))| (*entity, i as u32, state)))
+            .copied()
+            .chain(others.into_iter().flatten())
+            .flat_map(|entity| cache.cards[&entity].1.iter().enumerate().map(move |(i, (_, state))| (entity, i as u32, state)))
             .filter(|(.., state)| state.captured)
             .filter_map(|(entity, card, state)| state.rect.map(|rect| (state.captured_at, entity, card, rect)))
             .filter(|(_, entity, card, _)| !in_flight.contains(&(*entity, *card)))
             .min_by_key(|(at, ..)| *at);
-        if let Some((at, entity, card, rect)) = oldest
-            && (at == 0 || cache.frame.is_multiple_of(REFRESH_INTERVAL))
-            && let Some(instance) = alive.get(&entity).map(|&i| &scene.instances[i])
+        if let Some((_, entity, card, rect)) = oldest
+            && let Some(instance) = cache.instance(&scene, entity)
         {
             let states = &cache.cards[&entity].1;
             let mut shot = Shot::new(entity, card, rect, states, &instance.world_from_local);
@@ -797,21 +904,38 @@ fn update_surface_cache(
     if cache.log_timer.elapsed().as_secs_f32() > 2.0 {
         cache.log_timer = Instant::now();
         let cards: usize = cache.cards.values().map(|(_, v)| v.len()).sum();
-        let captured: usize = cache.cards.values().flat_map(|(_, v)| v.iter()).filter(|(_, s)| s.captured).count();
         debug!(
-            "patina surface cache: {cards} cards, {captured} captured, {} waiting, {} not drawn yet, {} of {} pages, {} captures in total",
-            requests.len(),
+            "patina surface cache: {cards} cards, {} captured, {} waiting, {} not drawn yet, {} of {} pages, {} captures in total",
+            cache.captured_cards,
+            waiting,
             cache.resting.len(),
             cache.pages_used(),
             cache.allocator.page_count(),
             cache.captured_total
         );
     }
-    if cache.dirty {
-        cache.dirty = false;
-        cache.revision += 1;
-        snapshot.cards = cache.cards.iter().map(|(&entity, (_, states))| (entity, states.clone())).collect();
-        snapshot.revision = cache.revision;
+    cache.publish(&mut snapshot);
+}
+
+impl SurfaceCache {
+    /// Gives the render world the cards that changed.
+    fn publish(&mut self, snapshot: &mut SurfaceCacheSnapshot) {
+        if self.dirty.is_empty() {
+            return;
+        }
+        self.revision += 1;
+        snapshot.revision = self.revision;
+        let cards = Arc::make_mut(&mut snapshot.cards);
+        for entity in self.dirty.drain() {
+            match self.cards.get(&entity) {
+                Some((_, states)) => {
+                    cards.insert(entity, EntityCards { states: Arc::new(states.clone()), changed: self.revision });
+                }
+                None => {
+                    cards.remove(&entity);
+                }
+            }
+        }
     }
 }
 
@@ -1076,6 +1200,47 @@ mod tests {
         assert_eq!(settled_size((64, 32), Some((32, 16))), Some((64, 32)));
         assert_eq!(settled_size((64, 32), Some((16, 8))), Some((16, 8)));
         assert_eq!(settled_size((64, 32), None), None);
+    }
+
+    #[test]
+    fn the_cards_follow_the_scene() {
+        let mut library = MeshSdfLibrary::default();
+        let mesh = AssetId::from(bevy::asset::uuid::Uuid::from_u128(1));
+        library.put_ready(mesh, vec![Card { center: [0.0; 3], extent: [1.0; 3], direction: 0 }]);
+        let (mut cache, mut snapshot) = (SurfaceCache::default(), SurfaceCacheSnapshot::default());
+        let [a, b] = [1, 2].map(|index| Entity::from_raw_u32(index).unwrap());
+        let place = |entity: Entity, changed| super::super::scene::Place {
+            instance: Some(SdfInstance { entity, mesh, world_from_local: Mat4::IDENTITY }),
+            changed,
+        };
+        let mut scene = SdfSceneSnapshot { places: Arc::new(vec![place(a, 1), place(b, 1)]), revision: 1, ..default() };
+        let look = |scene: &SdfSceneSnapshot, cache: &mut SurfaceCache, snapshot: &mut SurfaceCacheSnapshot| {
+            cache.follow(scene);
+            for entity in std::mem::take(&mut cache.visit) {
+                cache.ask(cache.instance(scene, entity).unwrap(), &library, Vec3::X * 2.0);
+            }
+            cache.publish(snapshot);
+        };
+        look(&scene, &mut cache, &mut snapshot);
+        assert_eq!((cache.cards.len(), cache.waiting.len()), (2, 2));
+        let Request { size, urgent, .. } = cache.waiting[&a][0];
+        assert!(urgent);
+        let rect = cache.rect_for(a, 0, size, true).unwrap();
+        let job = Shot::new(a, 0, rect, &cache.cards[&a].1, &Mat4::IDENTITY).job();
+        cache.captured(&job);
+        look(&scene, &mut cache, &mut snapshot);
+        assert_eq!((cache.captured_cards, cache.waiting.len()), (1, 1), "it has what it wants");
+        assert_eq!(snapshot.changed_since(0).collect::<Vec<_>>(), [a]);
+        let seen = snapshot.revision;
+        look(&scene, &mut cache, &mut snapshot);
+        assert_eq!(snapshot.revision, seen);
+        // One leaves, and the other takes its place in the same frame.
+        scene.places = Arc::new(vec![place(b, 2), super::super::scene::Place { instance: None, changed: 2 }]);
+        scene.revision = 2;
+        look(&scene, &mut cache, &mut snapshot);
+        assert!(!cache.cards.contains_key(&a) && cache.cards.contains_key(&b));
+        assert_eq!((cache.captured_cards, cache.pages_used(), cache.instance(&scene, b).unwrap().entity), (0, 0, b));
+        assert!(snapshot.cards.is_empty());
     }
 
     #[test]

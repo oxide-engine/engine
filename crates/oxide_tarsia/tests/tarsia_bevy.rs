@@ -616,6 +616,47 @@ system Director {
     assert_eq!(runtime.instances[&second].fields["owner"], Value::Entity(first.to_bits()));
 }
 
+/// The loading screen of `docs/shader-preparation.md`: the level opens once, when the shaders are ready.
+#[test]
+fn a_loading_level_waits_for_the_shaders() {
+    use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, TarsiaPlugin));
+    app.insert_resource(Time::<Fixed>::from_duration(Duration::from_secs_f32(0.25)));
+    let (ready, opened) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+    let mut hooks = app.world_mut().get_resource_or_init::<oxide_tarsia::bevy_runtime::TarsiaNativeHooks>();
+    let is_ready = ready.clone();
+    hooks.natives.insert("shaders".into(), Arc::new(move |name: &str, _: &[Value]| (name == "shaders.ready").then(|| Value::Bool(is_ready.load(Ordering::Relaxed)))));
+    let levels = opened.clone();
+    hooks.natives.insert("level".into(), Arc::new(move |_: &str, args: &[Value]| {
+        levels.lock().unwrap().push(args[0].clone());
+        Some(Value::Void)
+    }));
+    let source = r#"
+system OpenWhenReady {
+    initial state Loading {
+        when shaders.ready() {
+            become Opening
+        }
+    }
+    state Opening {
+        level.open("levels/main.scn.ron")
+        wait forever
+    }
+}
+"#;
+    app.world_mut().resource_mut::<TarsiaRuntime>().reload_source("scripts/loading.ox", source).unwrap();
+    for _ in 0..3 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    assert!(opened.lock().unwrap().is_empty());
+    ready.store(true, Ordering::Relaxed);
+    for _ in 0..3 {
+        app.world_mut().run_schedule(FixedUpdate);
+    }
+    assert_eq!(*opened.lock().unwrap(), [Value::String("levels/main.scn.ron".into())]);
+}
+
 /// A reload gives running instances the new default of a field they never
 /// changed, keeps the fields the game changed and drops removed ones.
 #[test]

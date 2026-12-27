@@ -16,6 +16,9 @@ wgpu-hal = { path = "third_party/wgpu-hal" }
 # A body under a parent that is turned and scaled stays where physics puts it:
 # see third_party/bevy_rapier3d/OXIDE.md.
 bevy_rapier3d = { path = "third_party/bevy_rapier3d" }
+# The commands of a frame in a few submissions, and compiled shaders kept on disk:
+# see third_party/bevy_render/OXIDE.md.
+bevy_render = { path = "third_party/bevy_render" }
 
 [workspace.dependencies]
 # Bevy: fissato qui e solo qui. Possono dipenderne soltanto

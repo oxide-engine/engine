@@ -510,6 +510,7 @@ mod natives {
         requests: Res<NativeRequests>,
         told: Res<super::ToldCalls>,
         hooks: Option<ResMut<TarsiaNativeHooks>>,
+        #[cfg(feature = "render")] compilation: Option<Res<oxide_render::shader_preparation::ShaderCompilation>>,
         #[cfg(feature = "audio")] analysis: Option<Res<oxide_audio::AudioAnalysis>>,
         #[cfg(feature = "audio")] clock: Option<Res<oxide_audio::MusicClock>>,
         #[cfg(feature = "audio")] structure: Option<Res<oxide_audio::MusicStructure>>,
@@ -528,6 +529,10 @@ mod natives {
             })
         };
         hooks.natives.insert("level".into(), level);
+        #[cfg(feature = "render")]
+        if let Some(compilation) = compilation.filter(|compilation| compilation.is_changed() || !hooks.natives.contains_key("shaders")) {
+            hooks.natives.insert("shaders".into(), shaders_hook(&compilation));
+        }
         #[cfg(feature = "gameplay")]
         hooks.natives.insert("camera".into(), told.telling(camera_hook(&requests)));
         #[cfg(feature = "gameplay")]
@@ -644,6 +649,21 @@ mod natives {
                 hooks.natives.insert("track".into(), track);
             }
         }
+    }
+
+    /// `shaders.*`: for a loading screen (`docs/shader-preparation.md`).
+    #[cfg(feature = "render")]
+    fn shaders_hook(compilation: &oxide_render::shader_preparation::ShaderCompilation) -> NativeHook {
+        let compilation = compilation.clone();
+        Arc::new(move |name: &str, _: &[Value]| {
+            Some(match name {
+                "shaders.ready" => Value::Bool(compilation.ready),
+                "shaders.progress" => Value::Float(compilation.fraction),
+                "shaders.done" => Value::Int(compilation.done as _),
+                "shaders.total" => Value::Int(compilation.total as _),
+                _ => return None,
+            })
+        })
     }
 
     /// `camera.*`: requests to the Cameraman (`docs/cameraman.md`), the camera to

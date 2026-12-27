@@ -55,6 +55,11 @@ use crate::vulkan::semaphore_list::{SemaphoreListMode, SemaphoreType};
 
 const MAX_TOTAL_ATTACHMENTS: usize = crate::MAX_COLOR_ATTACHMENTS * 2 + 1;
 
+/// Oxide: called on the thread of every submission as soon as the driver has it, before wgpu
+/// calls the callbacks of what it finished. `bevy_render` submits on a thread of its own and
+/// from here on others can use the queue.
+pub static AFTER_SUBMIT: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
 #[derive(Clone, Debug)]
 pub struct Api;
 
@@ -1495,6 +1500,10 @@ impl crate::Queue for Queue {
                 .queue_submit(self.raw, &[vk_info], fence_raw)
                 .map_err(map_host_device_oom_and_lost_err)?
         };
+        // Oxide: see `AFTER_SUBMIT`.
+        if let Some(after_submit) = AFTER_SUBMIT.get() {
+            after_submit();
+        }
         Ok(())
     }
 

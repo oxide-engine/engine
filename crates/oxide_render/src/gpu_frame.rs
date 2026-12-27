@@ -65,8 +65,7 @@ pub(crate) fn plugin(app: &mut App) {
         RenderGraph,
         (
             begin.in_set(RenderGraphSystems::Begin),
-            end.after(RenderGraphSystems::Render).before(RenderGraphSystems::Submit),
-            read_back.in_set(RenderGraphSystems::Finish),
+            end.after(RenderGraphSystems::Render).before(crate::frame_commands::submit),
         ),
     );
 }
@@ -106,7 +105,7 @@ fn begin(timestamps: Option<ResMut<Timestamps>>, device: Res<RenderDevice>, mut 
 }
 
 fn end(
-    timestamps: Option<Res<Timestamps>>,
+    timestamps: Option<ResMut<Timestamps>>,
     device: Res<RenderDevice>,
     cameras: Option<Res<SortedCameras>>,
     shared: Res<GpuFrameShared>,
@@ -117,24 +116,18 @@ fn end(
         frame.command_buffers = (pending.len() as u32).saturating_sub(1);
         frame.views = cameras.map_or(0, |cameras| cameras.0.len() as u32);
     }
-    let Some(timestamps) = timestamps else { return };
-    let Some(slot) = timestamps.open.map(|open| &timestamps.slots[open]) else { return };
+    let Some(mut timestamps) = timestamps else { return };
+    let period = timestamps.period;
+    let Some(slot) = timestamps.open.take().map(|open| &timestamps.slots[open]) else { return };
     let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("gpu_frame_end") });
     encoder.write_timestamp(&slot.queries, 1);
     encoder.resolve_query_set(&slot.queries, 0..2, &slot.resolved, 0);
     encoder.copy_buffer_to_buffer(&slot.resolved, 0, &slot.back, 0, 16);
-    pending.push_encoder(encoder, "gpu_frame_end");
-}
-
-fn read_back(timestamps: Option<ResMut<Timestamps>>, shared: Res<GpuFrameShared>) {
-    let Some(mut timestamps) = timestamps else { return };
-    let period = timestamps.period;
-    let Some(slot) = timestamps.open.take().map(|open| &timestamps.slots[open]) else { return };
     if let Ok(mut busy) = slot.busy.lock() {
         *busy = true;
     }
     let (busy, back, shared) = (slot.busy.clone(), slot.back.clone(), shared.clone());
-    slot.back.slice(..).map_async(MapMode::Read, move |result| {
+    encoder.map_buffer_on_submit(&slot.back, MapMode::Read, .., move |result| {
         if result.is_ok() {
             let ticks = back.slice(..).get_mapped_range().ok().and_then(|bytes| {
                 let (start, end) = bytes.first_chunk::<8>().zip(bytes.last_chunk::<8>())?;
@@ -149,6 +142,7 @@ fn read_back(timestamps: Option<ResMut<Timestamps>>, shared: Res<GpuFrameShared>
             *busy = false;
         }
     });
+    pending.push_encoder(encoder, "gpu_frame_end");
 }
 
 #[cfg(test)]
@@ -161,6 +155,5 @@ mod tests {
         IntoSystem::into_system(create).initialize(&mut world);
         IntoSystem::into_system(begin).initialize(&mut world);
         IntoSystem::into_system(end).initialize(&mut world);
-        IntoSystem::into_system(read_back).initialize(&mut world);
     }
 }

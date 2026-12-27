@@ -34,7 +34,7 @@ use super::core::instance::{self, InstanceError, MaterialInstance};
 use super::core::types::Value;
 use crate::materials::{error_material, pipelines_ready, shader_by_index, shader_failure, shader_index};
 use bevy::asset::io::Reader;
-use bevy::asset::{AssetLoader, LoadContext, LoadState, RenderAssetUsages};
+use bevy::asset::{AssetLoadFailedEvent, AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::{MeshAttributeCompressionFlags, MeshTag, MeshVertexBufferLayoutRef};
@@ -46,7 +46,7 @@ use bevy::pbr::{
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::shader::ShaderDefVal;
-use bevy::ecs::system::SystemParamItem;
+use bevy::ecs::system::{SystemParam, SystemParamItem};
 use bevy::ecs::system::lifetimeless::SRes;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
@@ -666,6 +666,18 @@ fn keep_while_compiling(current: Option<&Handle<Shader>>, next: Option<&Handle<S
     }
 }
 
+/// What tells [`build_graph_materials`] that it has something to do.
+#[derive(SystemParam)]
+struct MaterialNews<'w, 's> {
+    changed: Query<'w, 's, (), Changed<GraphMaterial>>,
+    removed: RemovedComponents<'w, 's, GraphMaterial>,
+    failed_textures: MessageReader<'w, 's, AssetLoadFailedEvent<Image>>,
+    /// The generation at which every mesh had its material.
+    settled_at: Local<'s, Option<u64>>,
+    /// The textures of some material were not looked at yet.
+    built_some: Local<'s, bool>,
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn build_graph_materials(
     mut commands: Commands,
@@ -690,6 +702,7 @@ fn build_graph_materials(
     mut images: ResMut<Assets<Image>>,
     mut state: ResMut<GraphMaterials>,
     mut built: Local<HashMap<Entity, Built>>,
+    mut news: MaterialNews,
 ) {
     if state.samplers.is_none() {
         state.samplers = Some((images.add(sampler_image(ImageAddressMode::Repeat)), images.add(sampler_image(ImageAddressMode::ClampToEdge))));
@@ -697,8 +710,10 @@ fn build_graph_materials(
     // A texture that does not load would leave the material without a bind group
     // (invisible mesh): it is replaced with the white one and rebuilt.
     let mut newly_failed = Vec::new();
-    for entry in built.values() {
-        for (path, handle) in &entry.textures {
+    let failed = news.failed_textures.read().count() > 0;
+    // Those of the materials built in the last frame may have failed for another one before.
+    if failed || std::mem::take(&mut *news.built_some) {
+        for (path, handle) in built.values().flat_map(|entry| &entry.textures) {
             if !state.failed_textures.contains(path) && matches!(assets.get_load_state(handle.id()), Some(LoadState::Failed(_))) {
                 newly_failed.push(path.clone());
             }
@@ -731,9 +746,12 @@ fn build_graph_materials(
         state.generation += 1;
     }
 
-    let mut seen = Vec::new();
-    for (entity, source, facet, standard_material, has_original, mesh, current) in &entities {
-        seen.push(entity);
+    // Nothing to do for the meshes that have their material, as long as nobody touches it: a
+    // level has thousands.
+    let removed = news.removed.read().count() > 0;
+    let all_settled = *news.settled_at == Some(state.generation) && !removed && news.changed.is_empty();
+    let mut unsettled = false;
+    for (entity, source, facet, standard_material, has_original, mesh, current) in entities.iter().filter(|_| !all_settled) {
         // Only the first time: later the mesh may carry the error material.
         if !has_original && !built.contains_key(&entity) && let Some(original) = standard_material {
             commands.entity(entity).insert(OriginalMaterial(original.0.clone()));
@@ -741,12 +759,14 @@ fn build_graph_materials(
         if built.get(&entity).is_some_and(|b| b.settled && b.generation == state.generation && &b.source == source) {
             continue;
         }
+        *news.built_some = true;
         let mut ctx = Resolver { state: &mut state, assets: &assets, graphs: &graphs, instances: &instances, shaders: &mut shaders, materials: &mut materials };
         let (resolved, textures) = ctx.resolve(entity, source);
         let was_failed = built.get(&entity).is_some_and(|b| b.failed);
         let warm = built.get_mut(&entity).and_then(|b| b.warm.take());
         match resolved {
             Resolved::Pending => {
+                unsettled = true;
                 built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: was_failed, warm });
             }
             Resolved::Ready(material) => {
@@ -779,6 +799,7 @@ fn build_graph_materials(
                             .id(),
                     };
                     let warm = Some(Warm { twin, material, since });
+                    unsettled = true;
                     built.insert(entity, Built { source: source.clone(), generation: state.generation, settled: false, textures, failed: false, warm });
                     continue;
                 }
@@ -826,6 +847,7 @@ fn build_graph_materials(
     }
     // Materials that nobody has used for some changes are let go.
     let generation = state.generation;
+    *news.settled_at = (!unsettled).then_some(generation);
     state.materials.retain(|_, (_, used)| *used + 8 >= generation);
     // A shader that Bevy cannot compile is discovered a few frames later:
     // ready materials are rechecked as long as they stay in view.
@@ -854,7 +876,7 @@ fn build_graph_materials(
     }
     // With the component removed, the mesh goes back to the material it had
     // (that of its glTF), or to a default `StandardMaterial`.
-    let gone: Vec<Entity> = built.keys().copied().filter(|e| !seen.contains(e)).collect();
+    let gone: Vec<Entity> = if removed { built.keys().copied().filter(|e| !entities.contains(*e)).collect() } else { Vec::new() };
     for entity in gone {
         if let Some(twin) = built.remove(&entity).and_then(|b| b.warm).map(|w| w.twin)
             && let Ok(mut twin) = commands.get_entity(twin)
@@ -1334,6 +1356,44 @@ mod tests {
         app.world().resource::<AssetServer>().reload("wall.oxmat");
         until(&mut app, &|app| shown(app).1);
         assert_eq!(shown(&app), (None, true));
+    }
+
+    #[test]
+    fn a_mesh_gets_its_own_material_back() {
+        use super::{GraphMaterial, GraphMaterialAsset, OriginalMaterial, build_graph_materials};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<Image>()
+            .init_asset::<Shader>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<GraphMaterialAsset>()
+            .init_asset::<crate::facet::FacetAsset>()
+            .init_asset::<super::MaterialGraphAsset>()
+            .init_asset::<super::MaterialInstanceAsset>()
+            .init_asset_loader::<super::MaterialGraphLoader>()
+            .init_asset_loader::<super::MaterialInstanceLoader>()
+            .init_resource::<super::GraphMaterials>()
+            .add_systems(PostUpdate, build_graph_materials);
+        let own = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial::default());
+        let mesh = app.world_mut().spawn((MeshMaterial3d(own.clone()), GraphMaterial::new("nowhere.oxmat"))).id();
+        for _ in 0..500 {
+            app.update();
+            if app.world().get::<MeshMaterial3d<StandardMaterial>>(mesh).is_some_and(|m| m.0 != own) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.world().get::<OriginalMaterial>(mesh).is_some());
+        // Some frames in which nothing happens, and one that comes meanwhile.
+        (0..3).for_each(|_| app.update());
+        let late = app.world_mut().spawn(GraphMaterial::new("nowhere.oxmat")).id();
+        (0..3).for_each(|_| app.update());
+        assert!(app.world().get::<MeshMaterial3d<StandardMaterial>>(late).is_some());
+        app.world_mut().entity_mut(mesh).remove::<GraphMaterial>();
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(mesh).map(|m| m.0.id()), Some(own.id()));
+        assert!(app.world().get::<OriginalMaterial>(mesh).is_none());
     }
 
     #[test]

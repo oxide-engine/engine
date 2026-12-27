@@ -76,11 +76,16 @@ pub struct GameSection {
     /// into the package, with what it uses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_level: Option<String>,
+    /// The game that runs on its own compiles its shaders before the start level is seen,
+    /// behind a screen of the engine (`docs/shader-preparation.md`). Without it, that screen
+    /// is up to the game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compile_shaders_first: Option<bool>,
 }
 
 impl GameSection {
     fn is_empty(&self) -> bool {
-        self.dir.is_none() && self.profile.is_none() && self.start_level.is_none()
+        self.dir.is_none() && self.profile.is_none() && self.start_level.is_none() && self.compile_shaders_first.is_none()
     }
 }
 
@@ -325,6 +330,11 @@ impl Project {
 
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join(CACHE_DIR)
+    }
+
+    /// Folder of the shaders that the game asked for (`docs/shader-preparation.md`).
+    pub fn shaders_dir(&self) -> PathBuf {
+        self.cache_dir().join("shaders")
     }
 
     pub fn database_path(&self) -> PathBuf {

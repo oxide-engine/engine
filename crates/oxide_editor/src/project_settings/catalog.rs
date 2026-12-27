@@ -67,6 +67,13 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "package.description", section: "game", title: "Description", description: "One line. Windows shows it in the Task Manager.", kind: Kind::Text },
     Setting { key: "package.copyright", section: "game", title: "Copyright", description: "One line in the properties of the file.", kind: Kind::Text },
     Setting { key: "game.start_level", section: "project", title: "Start Level", description: "The level the game opens with when it runs on its own.", kind: Kind::Level },
+    Setting {
+        key: "game.compile_shaders_first",
+        section: "project",
+        title: "Compile Shaders First",
+        description: "The game opens on a screen with its name and a progress bar, and shows the Start Level when its shaders are compiled: no stutters the first time something is seen. Off, that screen is up to your game.",
+        kind: Kind::Toggle,
+    },
     Setting { key: "project.show_readme_on_open", section: "project", title: "README on Open", description: "Show the project's README.md to who opens the project.", kind: Kind::Toggle },
     Setting {
         key: "game.profile",
@@ -134,7 +141,7 @@ pub fn default_value(key: &str, project: &Project) -> Value {
         "package.copyright" => package.publisher.as_ref().map_or(Value::Null, |publisher| json!(format!("© {publisher}"))),
         "package.executable" => json!(executable_name(project.name())),
         "package.output" => json!("Build"),
-        "project.show_readme_on_open" => json!(false),
+        "project.show_readme_on_open" | "game.compile_shaders_first" => json!(false),
         "import.quality" => json!("basic"),
         "import.max_point_lights" => json!(DEFAULT_POINT_LIGHT_BUDGET),
         _ => Value::Null,
