@@ -23,6 +23,7 @@ struct CompositeParams {
 @group(0) @binding(2) var gbuffer: texture_2d<u32>;
 @group(0) @binding(3) var depth_buffer: texture_depth_2d;
 @group(0) @binding(4) var irradiance: texture_2d<f32>;
+// rgb: the light of what the reflection rays hit; a: the share of them that hit something.
 @group(0) @binding(5) var reflections: texture_2d<f32>;
 // r: frames of the gather's history; g: how much of the sky the surface sees.
 @group(0) @binding(6) var gather_frames: texture_2d<f32>;
@@ -128,9 +129,9 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     let n_dot_v = saturate(dot(n, v));
     let traced = saturate((params.values.y - roughness) / 0.1);
     let rough_specular = e / 3.14159265;
-    let reflected = textureLoad(reflections, pixel, 0).rgb;
+    let reflected = textureLoad(reflections, pixel, 0);
     let ambient = ambient_of(base, metallic, reflectance, roughness, n_dot_v);
-    let specular = mix(rough_specular, reflected, traced) * ambient.mirrored;
+    let specular = mix(rough_specular, reflected.rgb, traced) * ambient.mirrored;
     // From the fixed pre-exposure of the cache to the exposure of the view.
     var radiance = (e * diffuse / 3.14159265 * occlusion + specular) / params.values.x * view.exposure;
     // The sky. Bevy lights every surface with the whole sky of the view's
@@ -140,7 +141,9 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
     // term). The same formulas as Bevy's, and never all of it: a surface that
     // goes below zero comes out black.
     let hidden = (1.0 - saturate(textureLoad(gather_frames, pixel, 0).g)) * params.values.w * 0.9;
-    if params.values.z > 0.0 && hidden > 0.0 {
+    // The share of what the surface mirrors that a traced reflection covers.
+    let covered = traced * saturate(reflected.a);
+    if params.values.z > 0.0 && (hidden > 0.0 || covered > 0.0) {
         // How much of the sky Bevy added (as in its deferred lighting), and how
         // much has to stay. The occlusion of the screen and the gather see the
         // same leaves: the darker of the two counts, not their product.
@@ -156,14 +159,15 @@ fn fragment(in: FullscreenInput) -> @location(0) vec4<f32> {
         // Diffuse: the irradiance map along the normal.
         let sky_diffuse = textureSampleLevel(sky_irradiance, sky_sampler, environment_direction(n), 0.0).rgb * ambient.scattered * taken_diffuse;
         // Specular: the radiance map along the reflection, blurred by the
-        // roughness, where no reflection ray was traced (those replace the sky
-        // by themselves where they hit).
+        // roughness. Where reflection rays were traced, the share of them that hit
+        // something: there the object is in the place of the sky. Never more than
+        // Bevy added, so what is left does not go below zero.
         let r = reflect(-v, n);
         let alpha = roughness * roughness;
         let smoothness = saturate(1.0 - alpha);
         let towards = normalize(mix(n, r, smoothness * (sqrt(smoothness) + alpha)));
         let level = roughness * f32(textureNumLevels(sky_radiance) - 1u);
-        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * ambient.mirrored * taken_specular * (1.0 - traced);
+        let sky_specular = textureSampleLevel(sky_radiance, sky_sampler, environment_direction(towards), level).rgb * ambient.mirrored * (taken_specular * (1.0 - traced) + added_specular * covered);
         radiance -= (sky_diffuse + sky_specular) * params.values.z * view.exposure;
     }
     return vec4(radiance, 0.0);

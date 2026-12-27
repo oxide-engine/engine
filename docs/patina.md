@@ -846,7 +846,10 @@ What exists (`reflections.wesl`, in the gather system):
     shifted by a random offset per pixel, so the accumulation converges
     faster than with white noise;
   - chain screen trace → SDF meshes → global SDF → sky, with the surface
-    cache light at SDF hits;
+    cache light at SDF hits. In the global SDF a ray passes over its own
+    surface (`trace_far`): leaving a floor at a low angle it stays for metres
+    within the half voxel where the field already says "surface", and the
+    floor mirrored itself in a dark band towards the horizon;
   - intensity limit.
 - **Screen trace** first (ch. 08 §3): up to 48 steps along the ray projected
   on screen (at most 40 m), with the depth of the ray interpolated in screen
@@ -864,9 +867,14 @@ What exists (`reflections.wesl`, in the gather system):
   cache).
 - **Views lit by an environment map** (the sky of the atmosphere, with
   `AtmosphereEnvironmentMapLight`): Bevy already adds the specular of its
-  environment map, unoccluded. A ray that reaches the sky then adds nothing,
-  and a ray that hits something adds the hit minus the environment map in
-  that direction, so the object takes the place of the sky behind it. Hits
+  environment map. A ray that reaches the sky then brings no light. Next to
+  the light of the hits the accumulation and the filter carry the share of
+  the rays that hit something, and the composite takes that share away from
+  the sky Bevy added: same map, same direction, same roughness level, same
+  occlusion. The object takes the place of the sky behind it, and what is left
+  never goes below zero (#138, see below). With these rays the settings do not
+  also turn on Bevy's screen-space reflections: the rays look on the screen
+  first already, and the same reflection would be added twice. Hits
   from the distance fields also get albedo × the environment's irradiance
   map, the diffuse sky light Bevy gives the same surface on screen and the
   cache does not have (its sky is `GlobalAmbientLight`).
@@ -953,6 +961,16 @@ ground has 4 m chunks with 10 cm voxels like any large mesh.
 - With the atmosphere's environment map the rays that reached the sky added
   `GlobalAmbientLight`, about nothing next to the real sky, and Bevy's sky
   was added on top without objects: see the environment map bullet above.
+
+**Yellow, red and black reflections under an overcast sky (#138).** A ray that
+hit something stored its light minus the sky behind it, read from the sharp
+`environment_map`. That map was the wrong one: Bevy lights with the filtered
+ones, and the clouds are laid over the sharp one (`weather/overcast.rs`) in the
+main pass, after Patina's rays had read it. So a clear blue sky was taken away
+from the light of a grey one, and blue, then green, then red went below zero.
+Ambient occlusion was not counted either: at a contact Bevy adds less sky than
+the whole. Now the rays read no sky at all, and the composite takes away a share
+of what Bevy added.
 
 **Objects vanishing from reflections for a moment.** When the camera moved
 and a card changed resolution, its old rectangle was freed at once and the

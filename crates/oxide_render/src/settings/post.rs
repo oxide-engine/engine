@@ -295,7 +295,11 @@ pub(super) fn apply(camera: &mut EntityCommands, s: &super::RenderSettings, defe
         });
     }
     let r = &s.screen_space_reflections;
-    if r.enabled && deferred {
+    // Patina's reflection rays already look on the screen first: with both, what a surface
+    // mirrors would be added twice.
+    let gi = &s.global_illumination;
+    let traced = gi.mode == super::GlobalIlluminationMode::Patina && gi.quality >= crate::patina::PatinaQuality::High;
+    if r.enabled && deferred && !traced {
         let full = r.max_roughness.clamp(0.0, 1.0);
         let gone = r.fade_roughness.clamp(full, 1.0).max(full + 1e-3);
         camera.insert(ScreenSpaceReflections {

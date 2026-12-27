@@ -119,8 +119,8 @@ pub struct GatherTextures {
     /// Reflections: half-resolution rays and full-resolution history.
     reflection_rays: (Texture, TextureView),
     reflection_history: [(Texture, TextureView); 2],
-    /// Per pixel, frames accumulated in `reflection_history` and the averaged
-    /// hit distance of the rays (Rg32Float).
+    /// Per pixel, frames accumulated in `reflection_history`, the averaged hit
+    /// distance of the rays and the share of them that hit something.
     reflection_frames: [(Texture, TextureView); 2],
     /// Spatial filter of the reflections: after the horizontal pass, and the result.
     reflection_denoise_temp: (Texture, TextureView),
@@ -320,7 +320,6 @@ fn init_gather(
                     c.3,
                     c.4,
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
-                    texture_cube(TextureSampleType::Float { filterable: true }),
                     sampler(SamplerBindingType::Filtering),
                     texture_2d(TextureSampleType::Float { filterable: false }),
                     texture_cube(TextureSampleType::Float { filterable: true }),
@@ -344,7 +343,7 @@ fn init_gather(
                     texture_2d(TextureSampleType::Float { filterable: false }),
                     texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                     texture_2d(TextureSampleType::Float { filterable: false }),
-                    texture_storage_2d(TextureFormat::Rg32Float, StorageTextureAccess::WriteOnly),
+                    texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 )
             },
         ),
@@ -591,8 +590,8 @@ fn prepare_gather(
                 storage_texture(&device, "patina_reflection_history_b", size),
             ],
             reflection_frames: [
-                storage_texture_with(&device, "patina_reflection_frames_a", size, TextureFormat::Rg32Float),
-                storage_texture_with(&device, "patina_reflection_frames_b", size, TextureFormat::Rg32Float),
+                storage_texture(&device, "patina_reflection_frames_a", size),
+                storage_texture(&device, "patina_reflection_frames_b", size),
             ],
             reflection_denoise_temp: storage_texture(&device, "patina_reflection_denoise_temp", size),
             reflection_denoised: storage_texture(&device, "patina_reflection_denoised", size),
@@ -895,9 +894,9 @@ pub(crate) fn patina_gather(
     let reflect_rt_mode = if reflect_trace_hw.is_some() { rt_mode } else { 0 };
     // With an environment map Bevy already lights the view with its sky: the
     // rays only replace it where they hit something (see reflections.wesl).
-    let (environment_view, irradiance_view, environment_intensity, environment_rotation) = match environment {
-        Some(env) => (&env.environment_map.texture_view, &env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
-        None => (&pipelines.no_environment, &pipelines.no_environment, 0.0, Quat::IDENTITY),
+    let (irradiance_view, environment_intensity, environment_rotation) = match environment {
+        Some(env) => (&env.diffuse_map.texture_view, env.intensity, env.rotation.inverse()),
+        None => (&pipelines.no_environment, 0.0, Quat::IDENTITY),
     };
     let history_view = history.filter(|h| h.valid.load(Ordering::Relaxed)).map(|h| &h.view);
     let reflection_params = GpuReflectionParams {
@@ -923,7 +922,6 @@ pub(crate) fn patina_gather(
             gbuffer,
             motion,
             &gather.reflection_rays.1,
-            environment_view,
             &pipelines.environment_sampler,
             history_view.unwrap_or(&pipelines.no_history),
             irradiance_view,

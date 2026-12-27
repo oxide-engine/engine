@@ -20,13 +20,16 @@
 // leave the screen or pass behind everything go on to the distance fields.
 //
 // With an environment map on the view (the sky of the atmosphere) Bevy already
-// adds its specular, unoccluded: then a ray that reaches the sky adds nothing
-// and a ray that hits something adds the difference between the hit and the
-// sky in that direction, so the object takes the place of the sky behind it.
+// adds its specular: then a ray that reaches the sky brings no light. Next to
+// the light of the hits goes the share of the rays that hit something (`covered`):
+// the composite takes that share away from the sky Bevy added, read as Bevy reads
+// it, so the object takes the place of the sky behind it. Subtracting the sky here,
+// ray by ray, took away more than there was: the map it was read from is not the one
+// Bevy lights with, and reflections went below zero (yellow, red, black).
 
 import bevy_render::view::View;
 import package::patina::shaders::sdf_scene::{
-    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, sample_global_hit, sample_mesh_hit, global_voxel_size,
+    trace_mesh_sdf, MeshSdfHit, trace_global_sdf, GlobalSdfHit, sample_global_hit, sample_mesh_hit, global_voxel_size,
     cull_slice, cull_cell, cull_objects,
 };
 @if(HARDWARE_RT)
@@ -34,7 +37,7 @@ import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
 struct ReflectionParams {
     // x: frame; y: hardware ray tracing (0 no, 1 yes, 2 right half); z: 1 when
-    // Bevy lights the view with an environment map (`sky_cube`); w: 1 when
+    // Bevy lights the view with an environment map; w: 1 when
     // `scene_history` holds the previous frame.
     counts: vec4<u32>,
     // x: pre-exposure; y: distance of the SDF meshes; z: maximum distance; w: maximum roughness.
@@ -57,15 +60,13 @@ struct ReflectionParams {
 @if(PASS_TRACE)
 @group(0) @binding(5) var rays_out: texture_storage_2d<rgba16float, write>;
 @if(PASS_TRACE)
-@group(0) @binding(6) var sky_cube: texture_cube<f32>;
-@if(PASS_TRACE)
-@group(0) @binding(7) var sky_sampler: sampler;
+@group(0) @binding(6) var sky_sampler: sampler;
 // The lit scene of the previous frame (Bevy's main texture, view exposure).
 @if(PASS_TRACE)
-@group(0) @binding(8) var scene_history: texture_2d<f32>;
+@group(0) @binding(7) var scene_history: texture_2d<f32>;
 // Irradiance map of the view's environment (Bevy's diffuse sky light).
 @if(PASS_TRACE)
-@group(0) @binding(9) var sky_irradiance: texture_cube<f32>;
+@group(0) @binding(8) var sky_irradiance: texture_cube<f32>;
 
 @if(PASS_RESOLVE)
 @group(0) @binding(5) var rays_in: texture_2d<f32>;
@@ -76,11 +77,11 @@ struct ReflectionParams {
 @if(PASS_RESOLVE)
 @group(0) @binding(8) var frames_in: texture_2d<f32>;
 @if(PASS_RESOLVE)
-@group(0) @binding(9) var frames_out: texture_storage_2d<rg32float, write>;
+@group(0) @binding(9) var frames_out: texture_storage_2d<rgba16float, write>;
 
 @if(PASS_DENOISE)
 @group(0) @binding(5) var denoise_in: texture_2d<f32>;
-// x: frames accumulated; y: averaged hit distance.
+// x: frames accumulated; y: averaged hit distance; z: share of the rays that hit something.
 @if(PASS_DENOISE)
 @group(0) @binding(6) var frames_now: texture_2d<f32>;
 @if(PASS_DENOISE)
@@ -147,16 +148,6 @@ fn sample_ggx(n: vec3<f32>, roughness: f32, u: vec2<f32>) -> vec3<f32> {
     return normalize(b1 * (sin_theta * cos(phi)) + b2 * (sin_theta * sin(phi)) + n * cos_theta);
 }
 
-// Radiance of the view's environment map towards `dir`, pre-exposed, as Bevy
-// reads it (rotation, then the axes of its cubemaps: see `axes.rs`).
-@if(PASS_TRACE)
-fn environment_radiance(dir: vec3<f32>) -> vec3<f32> {
-    let q = params.environment_rotation;
-    let t = 2.0 * cross(q.xyz, dir);
-    let d = dir + q.w * t + cross(q.xyz, t);
-    return textureSampleLevel(sky_cube, sky_sampler, d.yzx, 0.0).rgb * params.temporal.z * params.values.x;
-}
-
 // The diffuse light Bevy gives a surface with normal `n` from the environment
 // map, pre-exposed, for an albedo of 1. The surface cache does not have it (its
 // sky is the ambient light), so a hit off screen adds it, or it would look much
@@ -174,6 +165,8 @@ const SCREEN_TRACE_DISTANCE: f32 = 40.0;
 const SCREEN_TRACE_STEPS: u32 = 48u;
 // Screen hits closer than this (metres) are not trusted.
 const SCREEN_TRACE_MIN_DISTANCE: f32 = 0.1;
+// Voxels a ray may go along its own surface before what it finds counts anyway.
+const OWN_SURFACE_STEPS: u32 = 24u;
 
 struct ScreenHit {
     hit: bool,
@@ -248,6 +241,32 @@ fn screen_trace(origin: vec3<f32>, dir: vec3<f32>, jitter: f32) -> ScreenHit {
         previous = f;
     }
     return result;
+}
+
+// The global SDF, beyond the meshes nearby. A ray that leaves a floor at a low angle
+// stays for metres within half a voxel of it, where the field already says "surface":
+// the floor would mirror itself, a dark band towards the horizon. Such a hit (low over
+// the plane of the pixel, parallel to it: the normal of a hit is turned towards the ray,
+// so the floor seen from below its half voxel faces down) is passed over, a voxel at a
+// time so that a wall that stands on the floor is still found.
+@if(PASS_TRACE)
+fn trace_far(p: vec3<f32>, n: vec3<f32>, origin: vec3<f32>, dir: vec3<f32>) -> GlobalSdfHit {
+    var start = max(params.values.y - 0.1, 2.0 * global_voxel_size(0u));
+    var found = trace_global_sdf(origin, dir, start, params.values.z);
+    for (var i = 0u; i < OWN_SURFACE_STEPS && found.hit; i++) {
+        let voxel = global_voxel_size(found.clipmap);
+        let height = dot(origin + dir * found.t - p, n);
+        if height >= voxel || abs(dot(found.normal, n)) < 0.8 {
+            break;
+        }
+        start = found.t + voxel;
+        if start >= params.values.z {
+            found.hit = false;
+            break;
+        }
+        found = trace_global_sdf(origin, dir, start, params.values.z);
+    }
+    return found;
 }
 
 // The traced pixel in the 2×2 block rotates every frame (rook pattern, R08-05).
@@ -348,7 +367,7 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
         distance = best.t;
         hit_something = true;
     } else {
-        let global = trace_global_sdf(origin, dir, max(params.values.y - 0.1, 2.0 * global_voxel_size(0u)), params.values.z);
+        let global = trace_far(p, n, origin, dir);
         if global.hit {
             let s = sample_global_hit(global.clipmap, origin + dir * global.t, global.normal);
             radiance = select(vec3(0.0), s.lighting + s.albedo * environment_irradiance(global.normal), s.weight > 0.0);
@@ -360,9 +379,11 @@ fn trace(@builtin(global_invocation_id) id: vec3<u32>) {
     let peak = max(max(radiance.r, radiance.g), radiance.b);
     radiance *= min(1.0, params.sky.w * params.values.x / max(peak, 1e-6));
     // Bevy already adds the sky of its environment map: only what covers it.
-    if params.counts.z == 1u {
-        radiance = select(vec3(0.0), radiance - environment_radiance(dir), hit_something);
+    if params.counts.z == 1u && !hit_something {
+        radiance = vec3(0.0);
     }
+    // The distance also says whether the ray hit something: less than the maximum.
+    distance = select(params.values.z, min(distance, 0.999 * params.values.z), hit_something);
     textureStore(rays_out, vec2<i32>(id.xy), vec4(radiance, distance));
 }
 
@@ -411,6 +432,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var sum = vec3(0.0);
     var sum_sq = vec3(0.0);
     var hit_sum = 0.0;
+    var covered_sum = 0.0;
     var weight = 0.0;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
@@ -424,11 +446,13 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
             sum += ray.rgb * w;
             sum_sq += ray.rgb * ray.rgb * w;
             hit_sum += ray.a * w;
+            covered_sum += select(0.0, w, ray.a < 0.9995 * params.values.z);
             weight += w;
         }
     }
     let current = select(vec3(0.0), sum / weight, weight > 0.0);
     let hit = select(params.values.z, hit_sum / weight, weight > 0.0);
+    let covered = select(0.0, covered_sum / weight, weight > 0.0);
     let spread = sqrt(max(select(vec3(0.0), sum_sq / weight, weight > 0.0) - current * current, vec3(0.0)));
 
     // Temporal accumulation with reprojection (R08-19): bilinear history,
@@ -439,6 +463,7 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     var history = vec3(0.0);
     var history_frames = 0.0;
     var history_hit = 0.0;
+    var history_covered = 0.0;
     var total = 0.0;
     if all(previous_uv >= vec2(0.0)) && all(previous_uv < vec2(1.0)) {
         let f = previous_uv * vec2<f32>(size) - 0.5;
@@ -459,15 +484,18 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
             let accumulated = textureLoad(frames_in, t, 0);
             history_frames += accumulated.r * w;
             history_hit += accumulated.g * w;
+            history_covered += accumulated.b * w;
             total += w;
         }
     }
     var result = current;
     var frames = 1.0;
     var result_hit = hit;
+    var result_covered = covered;
     if total > 0.05 && weight > 0.0 {
         history /= total;
         history_hit /= total;
+        history_covered /= total;
         // Keep the history within the spread of this frame's rays: loose on a
         // still view (steady, but a light that moves is followed), tight while
         // the view moves, since the surface motion vectors do not follow a
@@ -475,12 +503,16 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
         let moved = length(motion * vec2<f32>(size));
         let k = 2.0 + 2.0 * (1.0 - saturate(moved * 2.0));
         history = clamp(history, current - k * spread, current + k * spread);
+        // The share of hits follows the same rule: its rays are 0 or 1.
+        let covered_spread = k * sqrt(max(covered * (1.0 - covered), 0.0));
+        history_covered = clamp(history_covered, covered - covered_spread, covered + covered_spread);
         frames = min(history_frames / total + 1.0, max(params.temporal.x, 1.0));
         result = mix(history, current, 1.0 / frames);
         result_hit = mix(history_hit, hit, 1.0 / frames);
+        result_covered = mix(history_covered, covered, 1.0 / frames);
     }
     textureStore(history_out, pixel, vec4(result, linear_depth));
-    textureStore(frames_out, pixel, vec4(frames, result_hit, 0.0, 0.0));
+    textureStore(frames_out, pixel, vec4(frames, result_hit, result_covered, 0.0));
 }
 
 // Spatial filter along `axis` (R08-20, simplified). The footprint is the
@@ -492,6 +524,17 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
 // convex surface, which shrinks what it reflects, is blurred little. A short
 // history (motion, disocclusion) widens the footprint up to twice. Neighbours
 // count only on the same surface (plane, normal) and with a similar roughness.
+// The result has the light of the hits and, in the alpha, their share.
+@if(PASS_DENOISE)
+fn denoise_input(pixel: vec2<i32>, axis: vec2<i32>) -> vec4<f32> {
+    let texel = textureLoad(denoise_in, pixel, 0);
+    // The first pass reads the history, whose alpha is the depth.
+    if axis.x == 1 {
+        return vec4(texel.rgb, textureLoad(frames_now, pixel, 0).b);
+    }
+    return texel;
+}
+
 @if(PASS_DENOISE)
 fn denoise(id: vec2<u32>, axis: vec2<i32>) {
     let size = vec2<u32>(textureDimensions(depth_buffer));
@@ -499,7 +542,7 @@ fn denoise(id: vec2<u32>, axis: vec2<i32>) {
         return;
     }
     let pixel = vec2<i32>(id);
-    let center = textureLoad(denoise_in, pixel, 0);
+    let center = denoise_input(pixel, axis);
     let depth = textureLoad(depth_buffer, pixel, 0);
     let g = textureLoad(gbuffer, pixel, 0);
     let roughness = unpack4x8unorm(g.x).a;
@@ -529,7 +572,7 @@ fn denoise(id: vec2<u32>, axis: vec2<i32>) {
     }
     let p = world_position(pixel, depth);
     let step = radius / f32(DENOISE_TAPS);
-    var sum = center.rgb;
+    var sum = center;
     var total = 1.0;
     for (var i = -DENOISE_TAPS; i <= DENOISE_TAPS; i++) {
         if i == 0 {
@@ -550,10 +593,10 @@ fn denoise(id: vec2<u32>, axis: vec2<i32>) {
         let facing = pow(saturate(dot(n, gbuffer_normal(t_g))), 8.0);
         let similar = exp2(-16.0 * abs(t_roughness - roughness));
         let w = exp2(-f32(i * i) / 8.0) * facing * similar * exp2(-PLANE_WEIGHT * plane * plane);
-        sum += textureLoad(denoise_in, t, 0).rgb * w;
+        sum += denoise_input(t, axis) * w;
         total += w;
     }
-    textureStore(denoise_out, pixel, vec4(sum / total, center.a));
+    textureStore(denoise_out, pixel, sum / total);
 }
 
 @if(PASS_DENOISE)
