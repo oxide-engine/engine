@@ -153,7 +153,6 @@ impl Plugin for OxidePhysicsPlugin {
             )
             .init_resource::<PhysicsWaits>()
             .configure_sets(FixedUpdate, PhysicsSystems.run_if(everything_arrived))
-            .add_systems(FixedUpdate, prune_stale_mass_events.before(rp::PhysicsSet::Writeback).in_set(PhysicsSystems))
             // Rapier propagates the transforms at every fixed step but does not
             // mark the trees that changed: Bevy skips those that are not marked.
             // With several steps in a frame, a body with children went back to
@@ -178,7 +177,6 @@ impl Plugin for OxidePhysicsPlugin {
                     bevy::transform::systems::mark_dirty_trees,
                     rp::RapierPhysicsPlugin::<rp::NoUserData>::get_systems(rp::PhysicsSet::SyncBackend),
                     show_to_queries,
-                    prune_stale_mass_events,
                 )
                     .chain()
                     .run_if(nothing_moves)
@@ -372,19 +370,6 @@ pub fn play_stopped(world: &mut World) {
     }
 }
 
-/// Drops `MassModifiedEvent`s for entities that were despawned (e.g. during a
-/// level switch while paused) so `bevy_rapier3d`'s `writeback_mass_properties`
-/// never panics looking up a missing `RapierContextEntityLink`.
-fn prune_stale_mass_events(
-    links: Query<&rp::RapierContextEntityLink>,
-    mut events: ResMut<Messages<rp::MassModifiedEvent>>,
-) {
-    let alive: Vec<rp::MassModifiedEvent> = events.drain().filter(|e| links.contains(e.0)).collect();
-    for event in alive {
-        events.write(event);
-    }
-}
-
 /// Rapier takes a step as long as Bevy's fixed step, even if the game changes it.
 fn follow_fixed_timestep(fixed: Res<Time<Fixed>>, mut mode: ResMut<rp::TimestepMode>) {
     let dt = fixed.timestep().as_secs_f32();
@@ -437,14 +422,19 @@ fn debug_draw_method(In(params): In<Option<Value>>, settings: Option<ResMut<Phys
     serde_json::to_value(PhysicsDebugDraw { enabled }).map_err(|err| internal_error(err.to_string()))
 }
 
-/// Configuration of Bevy's task pools meant for physics: the compute
-/// pool (the one used by the engine and by `par_iter`) takes all the cores
-/// except those reserved for IO and async work, which here are at most 2
-/// each instead of Bevy's 4. See `docs/physics.md` for the measurements.
+/// How the threads of the machine are shared out.
+///
+/// The compute pool, which runs the systems and splits their queries, has a few threads and
+/// not one per core: Bevy cuts the work in as many pieces as there are threads, and in a level
+/// of thousands of objects with a different set of components each a frame was thousands of
+/// tasks of a microsecond, that woke up twenty threads to do nothing. On a 5950X the same scene
+/// goes from 9.1 ms per frame with 26 threads to 8.4 with 6. The main thread and the one of the
+/// renderer work too, and Rapier has its own (see `docs/physics.md`).
 pub fn task_pool_options() -> bevy::app::TaskPoolOptions {
     let mut options = bevy::app::TaskPoolOptions::default();
     options.io.max_threads = 2;
     options.async_compute.max_threads = 2;
+    options.compute.max_threads = (available_parallelism() / 4).clamp(4, 6);
     // With fewer than 8 cores Bevy's split stays.
     if available_parallelism() < 8 {
         return bevy::app::TaskPoolOptions::default();

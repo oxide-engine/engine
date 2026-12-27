@@ -18,9 +18,10 @@ pub fn writeback_mass_properties(
     mut mass_modified: MessageReader<MassModifiedEvent>,
 ) {
     for entity in mass_modified.read() {
-        let link = link
-            .get(entity.0)
-            .expect("Could not find `RapierContextEntityLink`");
+        // Oxide: the entity may have gone since (a level that changes): it was a panic.
+        let Ok(link) = link.get(entity.0) else {
+            continue;
+        };
         let config = config
             .get(link.0)
             .expect("Could not find `RapierConfiguration`");

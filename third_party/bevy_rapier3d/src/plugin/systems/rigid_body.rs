@@ -521,6 +521,22 @@ pub fn writeback_rigid_bodies(
         let sim_to_render_time = sim_to_render_time
             .get(link.0)
             .expect("Could not get `SimulationToRenderTime`");
+        // Oxide: nothing to write for a body that stands still where the last step left it (the
+        // walls of a level): neither its place nor its velocity can be others.
+        let still = !matches!(*timestep_mode, TimestepMode::Interpolated { .. })
+            && rigid_body_set
+                .bodies
+                .get(handle)
+                .is_some_and(|rb| rb.is_fixed() || rb.is_sleeping());
+        if !still {
+            rigid_body_set.still.remove(&handle);
+        } else if let Some(rb) = rigid_body_set.bodies.get(handle) {
+            let place = *rb.position();
+            if rigid_body_set.still.insert(handle, place) == Some(place) {
+                continue;
+            }
+        }
+
         // TODO: do this the other way round: iterate through Rapier’s RigidBodySet on the active bodies,
         // and update the components accordingly. That way, we don’t have to iterate through the entities that weren’t changed
         // by physics (for example because they are sleeping).

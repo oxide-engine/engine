@@ -1264,6 +1264,9 @@ pub struct RapierRigidBodySet {
     /// For transform change detection.
     #[cfg_attr(feature = "serde-serialize", serde(skip))]
     pub(crate) last_body_transform_set: HashMap<RigidBodyHandle, GlobalTransform>,
+    // Oxide: where the bodies that stand still were when they were last written back.
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    pub(crate) still: HashMap<RigidBodyHandle, rapier::math::Pose>,
 }
 
 impl RapierRigidBodySet {
@@ -1306,6 +1309,7 @@ impl RapierRigidBodySet {
             self.map_soft_body_whole_proxy(entity, handle);
         }
         self.last_body_transform_set.clear();
+        self.still.clear();
     }
 
     /// Maps `entity` to the whole-body proxy of its soft body `handle` (or unmaps it if the soft
@@ -2047,6 +2051,7 @@ impl RapierContextSimulation {
                 if rigidbody_set.entity2body.get(&entity) == Some(&proxy) {
                     rigidbody_set.entity2body.remove(&entity);
                     rigidbody_set.last_body_transform_set.remove(&proxy);
+                    rigidbody_set.still.remove(&proxy);
                 }
             }
             for co_handle in rb.colliders() {
@@ -2669,6 +2674,7 @@ mod serde_shadows {
                 entity2body: HashMap::default(),
                 entity2soft_body: HashMap::default(),
                 last_body_transform_set: HashMap::default(),
+                still: HashMap::default(),
             };
             result.rebuild_entity_maps();
             result

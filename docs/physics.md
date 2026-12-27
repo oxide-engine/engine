@@ -135,10 +135,13 @@ natural and the types come from an external crate. `oxide_physics` covers both.
   sets it by hand. `simd8` uses the wide SIMD vectors in the solver.
 - **Bevy**: `oxide_runtime` sets `TaskPoolPlugin` with
   `oxide_physics::task_pool_options()`. IO and async compute take at most 2
-  threads each, instead of the default 4, and the rest goes to the compute pool.
-  That is the pool that runs systems in parallel, `par_iter`s and the queries
-  split with `par_chunk_map`. On the 5950X that is 28 threads instead of 24. With fewer
-  than 8 logical processors Bevy's own split stays.
+  threads each, instead of the default 4, and the compute pool from 4 to 6: a
+  quarter of the logical processors. That is the pool that runs systems in
+  parallel, `par_iter`s and the queries split with `par_chunk_map`. Bevy splits
+  a `par_iter` in as many pieces as there are threads, and the work of a frame is
+  thousands of pieces of a few microseconds: with 28 threads they spent more time
+  waking each other than working (110 fps against 117 in a game of 3 200 meshes on
+  the 5950X). With fewer than 8 logical processors Bevy's own split stays.
 - **Check**: the "cores used" column above. With Rapier at 16 threads ~9 cores
   work; the parallel queries on `PhysicsQuery` use ~5-8.
 
