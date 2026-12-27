@@ -173,6 +173,11 @@ impl CompiledUnit {
             && self.reg_count == other.reg_count
     }
 
+    /// It may read a console variable.
+    pub fn reads_cvars(&self) -> bool {
+        self.strings.iter().any(|name| name.starts_with("cvar."))
+    }
+
     /// The fields of other components that the code reads, as `(component, field)`.
     pub fn component_reads(&self) -> impl Iterator<Item = (&str, &str)> {
         self.code.iter().filter_map(|op| match op {
