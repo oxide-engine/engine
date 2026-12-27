@@ -55,7 +55,9 @@ does with them is in `docs/shader-preparation.md`.
 - The cache of the shaders is a copy of the one of `bevy_shader` 0.20.1 that puts several of
   them together at once: Bevy's did it one at a time, under a lock. The composed text can be
   kept from a run to the next (`ComposedShaders`).
-- `hurry` compiles with half the threads of the machine, for a loading screen.
+- `hurry` compiles with half the threads of the machine, for a loading screen. So do pipelines
+  asked for during play when more than four are waiting: Bevy leaves them to the threads of
+  the long tasks, which are two, and a level that opens came up one object at a time.
 
 ## Until when
 

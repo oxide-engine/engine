@@ -22,6 +22,7 @@ also = [
     "Projects made before get a line in their `Cargo.toml` when you open them. Turn on Compile Shaders First in Project Settings.",
 ]
 fixed = [
+    "A level opened during play, or for the first time in the editor, shows all its objects at once instead of one by one for many seconds.",
     "Objects that stand still are no longer written again by the physics at every step.",
 ]
 

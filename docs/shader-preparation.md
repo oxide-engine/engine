@@ -89,7 +89,12 @@ It can be deleted at any time. Without it the first start compiles what the leve
 it.
 
 The binary code that the driver makes is kept by the driver itself: on a machine where the game never ran,
-or after an update of the driver, the first start takes longer.
+or after an update of the driver, the first start takes longer. Fpstest has 330 pipelines: about 7 seconds
+the first time and 2 the next ones, on an RTX 4080 and a Ryzen 9 5950X.
+
+A level opened during play, with shaders that the list does not have yet, does not stop the game: they are
+compiled on half the threads of the machine, and things appear as they are ready. For a loading screen between
+two levels there is `start_again`.
 
 ## How it works
 

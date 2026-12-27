@@ -1322,6 +1322,34 @@ struct Way {
     checked: Option<RenderDevice>,
 }
 
+/// Oxide: one of the pipelines being made on the threads that the game shares with its other
+/// long tasks. They are two or little more: with a queue of pipelines, objects would appear
+/// one at a time for many seconds.
+struct Aside;
+
+static ASIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+impl Aside {
+    /// How many can wait there.
+    const FEW: usize = 4;
+
+    fn new() -> Self {
+        ASIDE.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        Self
+    }
+
+    fn many() -> bool {
+        ASIDE.load(core::sync::atomic::Ordering::Relaxed) >= Self::FEW
+    }
+}
+
+impl Drop for Aside {
+    // Also when the task is dropped before its end.
+    fn drop(&mut self) {
+        ASIDE.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 async fn checked(
     task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
     device: Option<RenderDevice>,
@@ -1348,8 +1376,10 @@ fn create_pipeline_task(
     way: Way,
 ) -> CachedPipelineState {
     let task = checked(task, way.checked);
-    if !sync && way.hurry {
-        // Oxide: threads of their own, that sleep the rest of the time.
+    // Oxide: a few are made aside, while the game goes on. Many at once (a level that opens, an
+    // effect with all its materials) are something the player is waiting to see.
+    if !sync && (way.hurry || Aside::many()) {
+        // Threads of their own, that sleep the rest of the time.
         static MANY: std::sync::OnceLock<bevy_tasks::TaskPool> = std::sync::OnceLock::new();
         let many = MANY.get_or_init(|| {
             bevy_tasks::TaskPoolBuilder::new()
@@ -1360,7 +1390,11 @@ fn create_pipeline_task(
         return CachedPipelineState::Creating(many.spawn(task));
     }
     if !sync {
-        return CachedPipelineState::Creating(bevy_tasks::AsyncComputeTaskPool::get().spawn(task));
+        let aside = Aside::new();
+        return CachedPipelineState::Creating(bevy_tasks::AsyncComputeTaskPool::get().spawn(async move {
+            let _aside = aside;
+            task.await
+        }));
     }
 
     match bevy_tasks::block_on(task) {
