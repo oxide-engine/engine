@@ -8,6 +8,7 @@
 //! - A `.gltf` with its own buffers and images goes into a folder of its own,
 //!   with the files it names, so their relative paths still work.
 //! - An `.fbx` becomes a `.glb` with the same name: the game reads glTF only.
+//! - A picture that is not a PNG or a JPEG (WebP, BMP, GIF, TIFF, TGA) becomes a `.png`.
 //! - Files the engine does not use (`.txt`, licences…) are left out.
 //! - On request a model becomes one model per object ([`split_model`]), as
 //!   the usual import with Combine Meshes off.
@@ -75,7 +76,13 @@ pub fn source_kind(source: &Path) -> Option<AssetKind> {
         return None;
     }
     let file = source.file_name()?.to_string_lossy().to_string();
-    if is_fbx(&file) { Some(AssetKind::Gltf) } else { AssetKind::from_path(&file) }
+    if is_fbx(&file) {
+        Some(AssetKind::Gltf)
+    } else if oxide_import::picture::becomes_png(&file) {
+        Some(AssetKind::Texture)
+    } else {
+        AssetKind::from_path(&file)
+    }
 }
 
 /// What a copy did.
@@ -126,7 +133,7 @@ pub fn copy_into_content(content: &Path, folder: &str, sources: &[PathBuf]) -> R
         if source.is_dir() {
             let name = source.file_name().context("a folder without a name")?.to_string_lossy().to_string();
             let dir = target.join(unique(&target, &name, ""));
-            copy_dir(source, &dir, content, &mut copied)?;
+            copy_dir(source, &dir, content, false, &mut copied)?;
         } else {
             copy_file(source, &target, content, &mut copied)?;
         }
@@ -163,6 +170,12 @@ fn copy_file(source: &Path, target: &Path, content: &Path, copied: &mut Copied) 
         copied.assets.push(content_path(destination.strip_prefix(content)?));
         return Ok(());
     }
+    if oxide_import::picture::becomes_png(&file) {
+        let destination = target.join(unique(target, split(&file).0, "png"));
+        convert_picture(source, &destination)?;
+        copied.assets.push(content_path(destination.strip_prefix(content)?));
+        return Ok(());
+    }
     let Some(kind) = AssetKind::from_path(&file) else {
         copied.skipped.push(source.to_path_buf());
         return Ok(());
@@ -195,18 +208,24 @@ fn copy_file(source: &Path, target: &Path, content: &Path, copied: &mut Copied) 
     Ok(())
 }
 
-fn copy_dir(source: &Path, destination: &Path, content: &Path, copied: &mut Copied) -> Result<()> {
+fn copy_dir(source: &Path, destination: &Path, content: &Path, model: bool, copied: &mut Copied) -> Result<()> {
     std::fs::create_dir_all(destination)?;
     let mut entries: Vec<_> = std::fs::read_dir(source)?.filter_map(|entry| entry.ok()).collect();
     entries.sort_by_key(|entry| entry.file_name());
+    // The images of a glTF, next to it or in a folder below, keep the name it calls them by.
+    let model = model || entries.iter().any(|entry| split(&entry.file_name().to_string_lossy()).1.eq_ignore_ascii_case("gltf"));
     for entry in entries {
         let path = entry.path();
         let to = destination.join(entry.file_name());
         if path.is_dir() {
-            copy_dir(&path, &to, content, copied)?;
+            copy_dir(&path, &to, content, model, copied)?;
         } else if is_fbx(&entry.file_name().to_string_lossy()) {
             let to = to.with_extension("glb");
             convert_fbx(&path, &to, copied)?;
+            copied.assets.push(content_path(to.strip_prefix(content)?));
+        } else if !model && oxide_import::picture::becomes_png(&entry.file_name().to_string_lossy()) {
+            let to = destination.join(unique(destination, split(&entry.file_name().to_string_lossy()).0, "png"));
+            convert_picture(&path, &to)?;
             copied.assets.push(content_path(to.strip_prefix(content)?));
         } else {
             // Inside a folder every file comes along: a glTF's buffers and
@@ -219,6 +238,13 @@ fn copy_dir(source: &Path, destination: &Path, content: &Path, copied: &mut Copi
         }
     }
     Ok(())
+}
+
+/// Pictures the engine has no asset for (WebP, BMP, TGA...) come in as PNG.
+fn convert_picture(source: &Path, destination: &Path) -> Result<()> {
+    let bytes = std::fs::read(source).with_context(|| format!("cannot read {}", source.display()))?;
+    let png = oxide_import::picture::to_png(&bytes).with_context(|| source.display().to_string())?;
+    std::fs::write(destination, png).with_context(|| format!("cannot write {}", destination.display()))
 }
 
 fn is_fbx(file: &str) -> bool {
@@ -472,6 +498,36 @@ mod tests {
         // A folder comes whole.
         let folder = copy_into_content(&content, "", &[outside.join("textures")]).unwrap();
         assert_eq!(folder.assets, vec!["textures/wood grain.png".to_owned()]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn other_pictures_come_in_as_png() {
+        let root = scratch("pictures");
+        let (outside, content) = (root.join("outside"), root.join("Content"));
+        std::fs::create_dir_all(outside.join("birds")).unwrap();
+        std::fs::create_dir_all(outside.join("model/maps")).unwrap();
+        std::fs::create_dir_all(&content).unwrap();
+        // The smallest BMP: one pixel of 24 bits.
+        let mut bmp = b"BM\x3a\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x18\0".to_vec();
+        bmp.resize(54, 0);
+        bmp.extend([30, 60, 200, 0]);
+        for file in ["wall.bmp", "birds/gull.BMP", "model/maps/wood.bmp"] {
+            std::fs::write(outside.join(file), &bmp).unwrap();
+        }
+        std::fs::write(outside.join("model/chair.gltf"), "{}").unwrap();
+        assert_eq!(source_kind(&outside.join("wall.bmp")), Some(AssetKind::Texture));
+
+        let copied = copy_into_content(&content, "", &[outside.join("wall.bmp"), outside.join("birds"), outside.join("model")]).unwrap();
+        assert_eq!(copied.assets, ["wall.png", "birds/gull.png", "model/chair.gltf"]);
+        assert!(std::fs::read(content.join("wall.png")).unwrap().starts_with(b"\x89PNG"));
+        assert!(content.join("model/maps/wood.bmp").is_file(), "a glTF calls its images by name");
+
+        // Not a picture at all: the import says so and leaves nothing behind.
+        std::fs::write(outside.join("page.webp"), "<html>403</html>").unwrap();
+        let error = format!("{:#}", copy_into_content(&content, "", &[outside.join("page.webp")]).unwrap_err());
+        assert!(error.contains("a web page"), "{error}");
+        assert!(!content.join("page.png").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

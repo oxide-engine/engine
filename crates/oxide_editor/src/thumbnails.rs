@@ -299,7 +299,7 @@ fn make(source: &Path, out: &Path) -> anyhow::Result<()> {
     if out.is_file() {
         return Ok(());
     }
-    let image = image::ImageReader::open(source)?.with_guessed_format()?.decode()?;
+    let image = oxide_import::picture::decode(&std::fs::read(source)?)?;
     let thumbnail = image.thumbnail(SIZE, SIZE).to_rgba8();
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)?;

@@ -11,6 +11,26 @@
 
 [[release]]
 date = "2026-12-27"
+title = "Clean reflections"
+summary = "Smooth and wet surfaces reflect with the right colors under any sky, and one bad picture no longer stops the import of all the others."
+also = [
+    "WebP, BMP, GIF, TIFF and TGA pictures become PNG when you import them. A WebP saved as `.jpg` works as it is.",
+    "A file that cannot be read says why: it is a web page left by a failed download, it is empty, it is an HEIC photo.",
+    "With global illumination at High or Ultra, Screen Space Reflections stay off: its rays already reflect what is on screen.",
+]
+fixed = [
+    "A picture that could not be read stopped the import of the whole project. Now the others come in, and the level keeps the version it had.",
+    "A floor no longer reflects itself in a dark band towards the horizon.",
+]
+
+[[release.highlight]]
+title = "No more yellow and black floors"
+text = "With global illumination at High or Ultra, wet asphalt and polished floors turned yellow, red and black where they reflected something, most of all under a cloudy sky. Now they show what is in front of them. If you had lowered the quality to Medium because of this, you can go back to High."
+media = "reflections.webp"
+docs = "rendering/patina"
+
+[[release]]
+date = "2026-12-27"
 title = "Twice as fast"
 summary = "Games full of objects run at about twice the frame rate, and their shaders are compiled before the level is seen instead of in the middle of it."
 also = [

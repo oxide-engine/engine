@@ -45,6 +45,9 @@ pub fn pack_project(
     if !report.script_errors.is_empty() {
         bail!("the Tarsia scripts do not compile:\n  {}", report.script_errors.join("\n  "));
     }
+    if !report.file_errors.is_empty() {
+        bail!("some files cannot be read: replace them, or delete them if the game does not use them\n  {}", report.file_errors.join("\n  "));
+    }
     summary.warnings.extend(report.warnings);
     summary.import_time = started.elapsed();
 

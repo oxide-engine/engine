@@ -102,6 +102,9 @@ pub struct ImportReport {
     /// Errors of the Tarsia scripts (`path:line: [code] message`), also among the
     /// warnings. The import goes on without them; packaging stops on them.
     pub script_errors: Vec<String>,
+    /// Files that could not be read or converted (`path: why`), also among the
+    /// warnings. The import goes on without them; packaging stops on them.
+    pub file_errors: Vec<String>,
     /// Models whose collision was made in this import.
     pub collisions_processed: usize,
     /// glTF files converted to virtualized geometry (Facet) and taken from the cache.
@@ -119,6 +122,19 @@ pub struct ImportReport {
     /// Music tracks analysed in this import (`.oxbeat`).
     pub tracks_analysed: usize,
     pub track_time: Duration,
+}
+
+impl ImportReport {
+    /// One file that did not come in: the others go on. What the last import made of
+    /// it stays, so that a file saved halfway does not vanish from the level.
+    fn file_failed(&mut self, record: &AssetRecord, logical: &str, error: &anyhow::Error, before: &Manifest, manifest: &mut Manifest) {
+        let line = format!("{}: {error:#}", record.path);
+        self.warnings.push(line.clone());
+        self.file_errors.push(line);
+        if let Some(entry) = before.entries.get(logical) {
+            manifest.entries.insert(logical.to_owned(), entry.clone());
+        }
+    }
 }
 
 /// Effective settings of a texture: they go into the cache key.
@@ -139,20 +155,35 @@ pub fn import(
     std::fs::create_dir_all(&imported)?;
     let mut report = ImportReport::default();
     let mut manifest = Manifest::new();
+    // What the last import made, for the files that cannot be read now.
+    let mut before = Manifest::read(&imported.join(MANIFEST_FILE)).unwrap_or_else(|_| Manifest::new());
+    before.entries.retain(|_, entry| imported.join(&entry.blob).is_file());
 
     // 1. Role of each texture, collected from all the glTF files that use it.
     let mut documents = Vec::new();
     let mut glbs = Vec::new();
     let mut roles: HashMap<AssetGuid, TextureRole> = HashMap::new();
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Gltf) {
-        let bytes = std::fs::read(content.join(&record.path))?;
+        let bytes = match std::fs::read(content.join(&record.path)) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                report.file_failed(record, &record.path, &error.into(), &before, &mut manifest);
+                continue;
+            }
+        };
         if bytes.starts_with(b"glTF") {
             // GLB: buffers and images are inside the file (animated characters,
             // plants, downloaded models): `convert_glb` compresses them there.
             glbs.push(record);
             continue;
         }
-        let mut doc = gltf::parse_document(&bytes).with_context(|| record.path.clone())?;
+        let mut doc = match gltf::parse_document(&bytes) {
+            Ok(doc) => doc,
+            Err(error) => {
+                report.file_failed(record, &record.path, &error, &before, &mut manifest);
+                continue;
+            }
+        };
         if record.gltf.as_ref().is_some_and(|settings| settings.materials == Some(false)) {
             drop_materials(&mut doc);
         }
@@ -223,35 +254,36 @@ pub fn import(
 
     let processed = AtomicUsize::new(0);
     let source_bytes = AtomicU64::new(0);
-    let results: Vec<anyhow::Result<(String, ManifestEntry)>> = jobs
-        .par_iter()
-        .map(|(record, job)| {
-            let key = cache_key(&[
-                &record.hash,
-                &format!("{job:?}"),
-                &format!("{:?}", options.quality),
-            ]);
-            let blob = format!("{key}.ktx2");
-            let out = imported.join(&blob);
-            if options.force || !out.is_file() {
-                let source = std::fs::read(content.join(&record.path))?;
-                source_bytes.fetch_add(source.len() as u64, Ordering::Relaxed);
-                let ktx2 = compress_texture(&source, job, options.quality)
-                    .with_context(|| format!("compressing {}", record.path))?;
-                write_atomic(&out, &ktx2)?;
-                processed.fetch_add(1, Ordering::Relaxed);
+    let make = |record: &AssetRecord, job: &TextureJob| -> anyhow::Result<ManifestEntry> {
+        let key = cache_key(&[&record.hash, &format!("{job:?}"), &format!("{:?}", options.quality)]);
+        let blob = format!("{key}.ktx2");
+        let out = imported.join(&blob);
+        if options.force || !out.is_file() {
+            let source = std::fs::read(content.join(&record.path))?;
+            source_bytes.fetch_add(source.len() as u64, Ordering::Relaxed);
+            let ktx2 = compress_texture(&source, job, options.quality)?;
+            write_atomic(&out, &ktx2)?;
+            processed.fetch_add(1, Ordering::Relaxed);
+        }
+        let size = std::fs::metadata(&out)?.len();
+        Ok(ManifestEntry { source: record.guid, blob, size })
+    };
+    let results: Vec<anyhow::Result<ManifestEntry>> = jobs.par_iter().map(|(record, job)| make(record, job)).collect();
+    let mut failed = 0;
+    for ((record, _), result) in jobs.iter().zip(results) {
+        let logical = with_extension(&record.path, "ktx2");
+        match result {
+            Ok(entry) => {
+                manifest.entries.insert(logical, entry);
             }
-            let size = std::fs::metadata(&out)?.len();
-            let logical = with_extension(&record.path, "ktx2");
-            Ok((logical, ManifestEntry { source: record.guid, blob, size }))
-        })
-        .collect();
-    for result in results {
-        let (logical, entry) = result?;
-        manifest.entries.insert(logical, entry);
+            Err(error) => {
+                failed += 1;
+                report.file_failed(record, &logical, &error, &before, &mut manifest);
+            }
+        }
     }
     report.textures_processed = processed.into_inner();
-    report.textures_cached = jobs.len() - report.textures_processed;
+    report.textures_cached = jobs.len() - report.textures_processed - failed;
     report.source_bytes += source_bytes.into_inner();
     report.texture_time = texture_start.elapsed();
 
@@ -396,11 +428,20 @@ pub fn import(
         )
     }) {
         if record.kind == AssetKind::Audio {
-            crate::sound::import_clip(&content, &imported, record, options.force, &mut manifest, &mut report)?;
+            if let Err(error) = crate::sound::import_clip(&content, &imported, record, options.force, &mut manifest, &mut report) {
+                report.file_failed(record, &record.path, &error, &before, &mut manifest);
+            }
             continue;
         }
-        let entry = copy_blob(&content, &imported, record, options.force, &mut report)?;
-        manifest.entries.insert(record.path.clone(), entry);
+        match copy_blob(&content, &imported, record, options.force, &mut report) {
+            Ok(entry) => {
+                manifest.entries.insert(record.path.clone(), entry);
+            }
+            Err(error) => {
+                report.file_failed(record, &record.path, &error, &before, &mut manifest);
+                continue;
+            }
+        }
         // The data of a terrain: same asset, another file.
         for path in oxide_project::companions(&record.path) {
             if let Ok(bytes) = std::fs::read(content.join(&path)) {
@@ -987,7 +1028,7 @@ fn compress_texture(
     job: &TextureJob,
     quality: ctt::Quality,
 ) -> anyhow::Result<Vec<u8>> {
-    let decoded = image::load_from_memory(source)?;
+    let decoded = crate::picture::decode(source)?;
     let mut rgba = decoded.to_rgba8();
     if let Some(max) = job.max_size {
         let (w, h) = rgba.dimensions();
@@ -1175,6 +1216,45 @@ mod tests {
 
     /// The images inside a GLB get BCn and mips, whatever their size; one that cannot
     /// be read stays as it is and the model still opens.
+    #[test]
+    fn a_picture_that_cannot_be_read_does_not_stop_the_others() {
+        let root = std::env::temp_dir().join(format!("oxide-bad-picture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let content = root.join("Content");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(root.join("Game.oxideprj"), "[project]\nname = \"Game\"\nformat = 1\n[content]\ndir = \"Content\"\n").unwrap();
+        let encode = |format, shade| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(8, 8, image::Rgb([shade, 60, 60]))).write_to(&mut bytes, format).unwrap();
+            bytes.into_inner()
+        };
+        // A WebP named .jpg, as browsers save it, a real JPEG, and a web page in the place of a picture.
+        std::fs::write(content.join("goldfinch.jpg"), encode(image::ImageFormat::WebP, 200)).unwrap();
+        std::fs::write(content.join("gull.jpg"), encode(image::ImageFormat::Jpeg, 90)).unwrap();
+        std::fs::write(content.join("titmouse.jpg"), "<!DOCTYPE html><html>403</html>").unwrap();
+        let project = Project::open(&root).unwrap();
+        let run = || {
+            let (db, _) = AssetDatabase::scan(&project).unwrap();
+            let options = ImportOptions { quality: ctt::Quality::UltraFast, ..Default::default() };
+            let report = import(&project, &db, &options).unwrap();
+            (report, Manifest::read(&project.imported_dir().join(MANIFEST_FILE)).unwrap())
+        };
+        let (report, manifest) = run();
+        assert!(manifest.entries.contains_key("goldfinch.ktx2") && manifest.entries.contains_key("gull.ktx2"));
+        assert!(!manifest.entries.contains_key("titmouse.ktx2"));
+        assert_eq!((report.textures_processed, report.textures_cached, report.file_errors.len()), (2, 0, 1));
+        assert!(report.file_errors[0].starts_with("titmouse.jpg: ") && report.file_errors[0].contains("a web page"), "{:?}", report.file_errors);
+        assert!(crate::pack_project(&project, &root.join("game.oxpak"), &ImportOptions { quality: ctt::Quality::UltraFast, ..Default::default() }).is_err());
+
+        // A good picture saved halfway: the level keeps the one it had.
+        let good = manifest.entries["gull.ktx2"].clone();
+        std::fs::write(content.join("gull.jpg"), b"").unwrap();
+        let (report, manifest) = run();
+        assert_eq!(report.file_errors.len(), 2);
+        assert_eq!(manifest.entries["gull.ktx2"], good);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn embedded_images_are_compressed() {
         use super::*;
