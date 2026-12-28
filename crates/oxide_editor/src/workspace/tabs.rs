@@ -193,6 +193,7 @@ impl TabGroupRenderer for OxideTabs {
                     crate::panels::ui_editor::PREVIEW_NAME => "UI Preview",
                     crate::panels::ui_editor::WIDGET_NAME => "Widget",
                     crate::tarsia_editor::PANEL_NAME => "Script",
+                    crate::query_editor::PANEL_NAME => "AI Query",
                     _ => "Panel",
                 }
             }));
@@ -211,6 +212,7 @@ impl TabGroupRenderer for OxideTabs {
                 crate::panels::ui_editor::PREVIEW_NAME => "ui",
                 crate::panels::ui_editor::WIDGET_NAME => "details",
                 crate::tarsia_editor::PANEL_NAME => "script",
+                crate::query_editor::PANEL_NAME => "ai-query",
                 _ => "document",
             });
             titles.push((title.clone(), icon_name));

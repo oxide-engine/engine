@@ -46,7 +46,7 @@ mod visualize;
 pub use settings::{LightingDataFormat, Patina, PatinaQuality, PatinaSettings};
 
 #[cfg(feature = "bevy")]
-pub use plugin::PatinaPlugin;
+pub use plugin::{PatinaPlugin, PatinaPrepares};
 
 #[cfg(feature = "bevy")]
 mod plugin {
@@ -57,6 +57,11 @@ mod plugin {
     use bevy::prelude::*;
     use bevy::render::extract_component::ExtractComponentPlugin;
     use bevy::render::extract_resource::ExtractResourcePlugin;
+
+    /// What the main world makes ready for the light: distance fields, cards and the meshes
+    /// they are taken from. A game that draws nothing turns it off (`Startup`, `PostUpdate`).
+    #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct PatinaPrepares;
 
     pub struct PatinaPlugin {
         /// Makes the opaque materials of all cameras deferred (and adds the

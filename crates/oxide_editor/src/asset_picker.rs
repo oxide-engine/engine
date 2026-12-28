@@ -44,6 +44,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "ParticleEffect", path) if path.starts_with(".definition.modules") && path.ends_with(".mesh") => &[AssetKind::Gltf],
         (true, "ReflectionProbe", ".cubemap") => &[AssetKind::HdrTexture],
         (true, "ParticleEffect", ".effect") => &[AssetKind::Effect],
+        (true, "AiQueryTester", ".query") => &[AssetKind::AiQuery],
         (true, "GaussianSplat", ".splat") => &[AssetKind::Splat],
         (true, "Animator", ".graph") => &[AssetKind::AnimGraph],
         (true, "AudioEmitter", ".clip") => &[AssetKind::Audio],

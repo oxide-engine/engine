@@ -12,7 +12,7 @@ use oxide_physics::{Collider, RigidBody};
 #[cfg(feature = "gameplay")]
 use oxide_axes::UP;
 #[cfg(feature = "gameplay")]
-use oxide_gameplay::prelude::{Door, DoorLeaf, FirstPersonController, Inventory, JumpPad, Mover, Pickup, PlayerPawn, ThirdPersonController};
+use oxide_gameplay::prelude::{AiSenses, AiTeam, AiVisible, Door, DoorLeaf, FirstPersonController, Inventory, JumpPad, Mover, NavAgent, Pickup, PlayerPawn, ThirdPersonController};
 #[cfg(feature = "gameplay")]
 use oxide_physics::{CharacterController, Sensor};
 
@@ -25,6 +25,7 @@ pub const JUMP_PAD: &str = "Jump Pad";
 pub const PICKUP: &str = "Pickup";
 pub const TRIGGER_VOLUME: &str = "Trigger Volume";
 pub const LAMP: &str = "Lamp";
+pub const AI_AGENT: &str = "AI Agent";
 
 /// The model of the engine's characters, and its state machine.
 pub const MANNEQUIN: &str = "embedded://oxide_runtime/mannequin/Mannequin.glb";
@@ -108,7 +109,7 @@ fn characters(app: &mut App) {
         engine(THIRD_PERSON_PLAYER, "player-third-person", "Players", "The Mannequin steered by the player, with the camera behind it"),
         |root| {
             body(root);
-            root.insert((ThirdPersonController::default(), PlayerPawn, Inventory::default()));
+            root.insert((ThirdPersonController::default(), PlayerPawn, Inventory::default(), AiTeam::new("Players"), AiVisible::default()));
         },
     )
     .add_actor(
@@ -116,6 +117,14 @@ fn characters(app: &mut App) {
         |root| {
             // Nothing to see, not even its shadow: the editor shows an icon.
             root.insert((FirstPersonController::default(), Collider::Capsule { radius: 0.4, height: HEIGHT }, PlayerPawn, Inventory::default()));
+            root.insert((AiTeam::new("Players"), AiVisible::default()));
+        },
+    )
+    .add_actor(
+        engine(AI_AGENT, "ai-agent", "Characters", "The Mannequin with eyes, ears and a memory, that finds its way on the navmesh: give it a state machine, a behavior tree or a script"),
+        |root| {
+            body(root);
+            root.insert((NavAgent::default(), AiSenses::default(), AiVisible::default(), AiTeam::new("Enemies")));
         },
     );
 }
@@ -229,7 +238,7 @@ mod tests {
         let mut app = app();
         let listed = crate::actors::methods::list(app.world_mut());
         let engine: Vec<_> = listed.iter().filter(|entry| entry.engine).collect();
-        assert_eq!(engine.len(), 9);
+        assert_eq!(engine.len(), 10);
         for entry in engine {
             assert_eq!(entry.error, None, "{}", entry.actor);
             assert!(!entry.icon.is_empty() && !entry.category.is_empty() && entry.description.len() > 20, "{entry:?}");

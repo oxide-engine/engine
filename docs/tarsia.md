@@ -336,6 +336,17 @@ The `camera` namespace drives the Cameraman, the camera rig of the gameplay fram
 | `camera.play_rail(name)`, `camera.pause_rail(name)`, `camera.stop_rail(name)` | runs, holds or stops the [Camera Rail](camera-rail.md) of that camera |
 | `camera.seek_rail(name, seconds)` | takes it to a moment of its run |
 
+The `ai` namespace says what an agent knows and asks where to go ([ai.md](ai.md)):
+
+| Call | What it does |
+|---|---|
+| `ai.sees(agent, other)`, `ai.knows(agent, other)` | it sees them now; it knows of them (seen, heard, told, remembered) |
+| `ai.enemy(agent)`, `ai.enemy_place(agent)` | the enemy that matters most, and where the agent thinks it is |
+| `ai.heard(agent)` | where the last noise came from |
+| `ai.noise(at, radius, by)` | makes a noise; `by` can be left out |
+| `ai.ask(agent, query, key, target)` | asks an AI Query; `target` can be left out |
+| `ai.waiting(agent, key)`, `ai.answer(agent, key)` | the answer has not come yet; the best place, or `none` |
+
 ```rust
 // A look from above at the start of the level, then back behind the player.
 component Overlook {

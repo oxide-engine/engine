@@ -190,6 +190,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
     }
+    // AI queries: their settings and the answer, with the viewport showing it.
+    if kind == AssetKind::AiQuery {
+        let editor = panel_handle(cx.new(|cx| crate::query_editor::QueryPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
     // Audio clips: the waveform editor.
     if kind == AssetKind::Audio {
         let editor = panel_handle(cx.new(|cx| crate::waveform::WaveformPanel::new(path.to_owned(), cx)));
@@ -540,6 +547,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::AnimGraph
         | AssetKind::WeatherPreset
         | AssetKind::Climate
+        | AssetKind::AiQuery
         | AssetKind::Actor
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),

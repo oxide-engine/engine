@@ -543,6 +543,7 @@ pub fn import(
                 | AssetKind::Terrain
                 | AssetKind::WeatherPreset
                 | AssetKind::Climate
+                | AssetKind::AiQuery
                 | AssetKind::Actor
         )
     }) {

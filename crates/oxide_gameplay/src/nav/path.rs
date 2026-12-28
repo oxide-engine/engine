@@ -73,6 +73,19 @@ impl NavMesh {
         best.filter(|(d, _)| *d <= max_distance + self.settings.agent_height).map(|(_, n)| n)
     }
 
+    /// Where one can walk above or below `p`: the surface nearest in height, at most
+    /// `up_down` metres away.
+    pub fn surface_at(&self, p: Vec3, up_down: f32) -> Option<Vec3> {
+        let grid = self.grid?;
+        let (x, y) = (((p.x - grid.origin.x) / grid.cell).floor(), ((p.y - grid.origin.y) / grid.cell).floor());
+        if x < 0.0 || y < 0.0 || x as usize >= grid.width || y as usize >= grid.depth {
+            return None;
+        }
+        let heights = self.column_nodes(x as usize, y as usize).filter(|node| !self.is_removed(*node)).map(|node| self.heights[node as usize]);
+        let height = heights.min_by(|a, b| (a - p.z).abs().total_cmp(&(b - p.z).abs()))?;
+        ((height - p.z).abs() <= up_down).then(|| p.with_z(height))
+    }
+
     /// The path from `from` to `to`, already shortened. The first point is `from`
     /// brought onto the navmesh, the last `to` brought onto the navmesh.
     pub fn find_path(&self, from: Vec3, to: Vec3) -> Option<Vec<Vec3>> {

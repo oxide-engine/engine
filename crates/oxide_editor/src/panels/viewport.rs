@@ -953,10 +953,10 @@ fn physical_point(bounds: gpui::Bounds<gpui::Pixels>, position: gpui::Point<gpui
 
 /// Assets a drop on the viewport places in the level: glTFs become
 /// instances, sounds Audio Emitters, splats Gaussian Splats, UI documents
-/// widgets.
+/// widgets, AI queries Query Testers.
 pub fn places(kind: oxide_project::AssetKind) -> bool {
     use oxide_project::AssetKind;
-    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat | AssetKind::Actor)
+    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat | AssetKind::Actor | AssetKind::AiQuery)
 }
 
 /// Whether the viewport takes this asset: one it places, or a material it
@@ -996,7 +996,7 @@ fn show_menu(session: gpui::Entity<Session>, density: Density) -> impl IntoEleme
             }
             menu
         });
-    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, sound radii, colliders, navmesh, zones and their weights, grid and gizmo"))
+    ui::with_tooltip("view-show-tip", button, tr("Show or hide actor icons, selection outline, sound radii, colliders, navmesh, what the AI sees and knows, zones and their weights, grid and gizmo"))
 }
 
 fn speed_text(speed: f32) -> String {

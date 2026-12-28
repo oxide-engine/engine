@@ -76,6 +76,7 @@ impl EditorWindow {
             subscriptions.push(cx.observe(&OutputDrawer::global(cx), |_, _, cx| cx.notify()));
             let toasts = crate::toasts::Toasts::global(cx);
             subscriptions.push(cx.observe(&toasts, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe(&crate::git::ProjectGit::global(cx), |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe(&super::CommandPaletteState::global(cx), move |this, _, cx| {
                 // The palette takes the place of the menu.
                 if super::CommandPaletteState::is_open(cx) {
@@ -654,6 +655,7 @@ impl EditorWindow {
             // The scene path can be long: it is shortened with "…".
             .child(div().min_w(px(0.)).overflow_hidden().text_ellipsis().whitespace_nowrap().child(scene))
             .children(crate::toasts::activity(cx))
+            .children(crate::git::panel::button(cx))
             .child(crate::toasts::bell(cx))
             .child(output_log_button(cx))
     }
@@ -809,6 +811,7 @@ impl Render for EditorWindow {
             })
             .children(crate::asset_picker::AssetPicker::render(window, cx))
             .when(self.main, |this| this.children(crate::toasts::render_visible(drawer::STATUS_BAR_HEIGHT, cx)))
+            .when(self.main, |this| this.children(crate::git::panel::render_visible(drawer::STATUS_BAR_HEIGHT, window, cx)))
             .when_some(hover, |this, hover| {
                 this.child(
                     div()

@@ -34,6 +34,46 @@ media = "virtual-textures.webp"
 docs = "rendering/overview"
 
 [[release]]
+date = "2026-12-28"
+title = "Agents that see, and Git in the editor"
+summary = "Agents see, hear, remember and choose where to go, with windows that show why. And the editor says what is not committed, and commits it."
+also = [
+    "Profiler: what the AI takes of each frame.",
+    "The editor says when the graphics card cannot draw Virtual Geometry and the normal meshes are used instead.",
+]
+fixed = [
+    "In a match, everybody has the character of the level, with everything it was given there.",
+    "A dedicated server no longer prepares global illumination that nobody sees: it starts sooner and leaves the processor to the game.",
+    "On graphics cards without Virtual Geometry, models and plants are drawn as normal meshes instead of being missing.",
+    "After Play, the memory of the graphics card goes back to what it was, and it no longer grows a little with every match and every size of the window.",
+    "Jump pads, water and explosions push again the objects that were already in the level: since the last build their mass was zero.",
+]
+
+[[release.highlight]]
+title = "Agents that see, hear and remember"
+text = "Put an AI Agent in the level: it notices who comes in front of it little by little, hears steps and shots, remembers the last place, and tells its team. Walls stop its sight, smoke and tall grass too. Behavior trees and Tarsia scripts know what it knows."
+media = "ai-senses.webp"
+docs = "gameplay/ai"
+
+[[release.highlight]]
+title = "Where should it go? Ask a query"
+text = "An AI Query thinks of many places, drops the wrong ones and takes the best: cover from who shoots, a way around, the safest start. Its window shows the places coloured by score while you change it, and a Query Tester in the level answers without Play."
+media = "ai-query.webp"
+docs = "gameplay/ai"
+
+[[release.highlight]]
+title = "Why did it do that?"
+text = "Window > AI Debugger (Shift+8) says what each agent sees, remembers and is doing, and how it chose. It keeps the last 20 seconds: pause, and go back to the moment."
+media = "ai-debugger.webp"
+docs = "gameplay/ai"
+
+[[release.highlight]]
+title = "Git in the status bar"
+text = "The branch and how many files are not committed, always in view. Click it, write what changed, Ctrl+Enter. New and changed assets are marked in the Content Browser, new projects start with the right .gitignore and .gitattributes, and in the others the editor suggests the missing lines."
+media = "git.webp"
+docs = "editor/git"
+
+[[release]]
 date = "2026-12-27"
 title = "Clean reflections"
 summary = "Smooth and wet surfaces reflect with the right colors under any sky, and one bad picture no longer stops the import of all the others."

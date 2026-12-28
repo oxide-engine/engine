@@ -149,7 +149,13 @@ impl MeshSdfLibrary {
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MeshSdfLibrary>()
         .init_resource::<super::scene::SdfSceneSnapshot>()
-        .add_systems(PostUpdate, (request_bakes, collect_bakes, super::scene::follow, sdf_fit::fit).chain().after(TransformSystems::Propagate));
+        .add_systems(
+            PostUpdate,
+            (request_bakes, collect_bakes, super::scene::follow, sdf_fit::fit)
+                .chain()
+                .after(TransformSystems::Propagate)
+                .in_set(super::PatinaPrepares),
+        );
 }
 
 /// The materials of the scene, to know which entities are translucent.
@@ -264,7 +270,7 @@ fn request_bakes(
     mut mesh_events: MessageReader<AssetEvent<Mesh>>,
     meshes: Res<Assets<Mesh>>,
     fallbacks: Res<FacetFallbackMeshes>,
-    facet_sources: Option<Res<crate::facet::FacetSources>>,
+    facet: crate::facet::FacetUse,
     instances: Query<
         (Entity, MeshOf, Option<&FacetMesh3d>, Has<PatinaFoliageProxy>),
         (
@@ -302,11 +308,11 @@ fn request_bakes(
     if cameras.is_empty() || !frame.is_multiple_of(LOOK_FOR_MESHES_EVERY) {
         return;
     }
-    let resolve = |mesh3d: MeshOfItem, facet: Option<&FacetMesh3d>| {
+    let resolve = |mesh3d: MeshOfItem, drawn: Option<&FacetMesh3d>| {
         lit_mesh(mesh3d)
-            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(m)))
+            .filter(|m| !facet.will_replace(m))
             .map(|m| m.id())
-            .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
+            .or_else(|| drawn.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)))
     };
     let mut pending: Vec<(AssetId<Mesh>, Vec<[f32; 3]>, Vec<u32>, bool, bool)> = Vec::new();
     for (entity, mesh3d, facet, foliage) in &instances {

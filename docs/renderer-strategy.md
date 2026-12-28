@@ -289,12 +289,13 @@ those cards come before any new system.
 | **DLSS, FSR 4, XeSS** | Per vendor | No | No |
 | **Temporal upscaling of ours** | Yes | Expected | Expected |
 
-**Without Facet the models disappear** (read in the code, not tried). `facet/plugin.rs` says that on a GPU without the
-features the meshes stay normal, but `replace_gltf_meshes` (`facet/asset.rs`) and the foliage of the terrain look only at
-the `--facet-off` argument, never at the GPU: they hand the models to Facet, whose passes then do not start
-(`init_pipelines` in `facet/render.rs`). It concerns old cards on Windows too, today. Once corrected, normal meshes are
-enough for the small templates and not for a forest: plants then become ordinary entities, at most 2,000 for each cell
-(`MAX_PLAIN` in `oxide_terrain/src/foliage.rs`).
+**Without Facet, normal meshes** (#63; tried with `OXIDE_DISABLE_FACET_FEATURES=1`). The main world knows from the first
+frame whether the card can run Facet (`FacetSupport`), and everybody who would hand something to Facet asks `FacetUse`.
+Models keep their meshes and materials. Plants use the light version that every imported model has in its `.facet` file
+(about 1/16 of the triangles), and all together stay under 40,000 pieces and 20 million triangles, the nearest first
+(`too_many` in `oxide_terrain/src/foliage.rs`): the Landscape template runs at 146 FPS, where all its plants as whole
+meshes ran at one and stopped the game after a minute. Far woods are bare: levels of detail for plants without Facet are
+the next step, needed on Linux, macOS and the web more than on Windows.
 
 **Facet on the web is not excluded for ever.** Chrome's notes of 15 December 2026 describe `atomic-vec2u-min-max`, 64-bit
 minimum and maximum on storage buffers, meant for the visibility buffer of a software raster. Facet would need its

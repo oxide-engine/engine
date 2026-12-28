@@ -176,6 +176,10 @@ Outcomes you would not see elsewhere (a failed save, build or import, packaging)
 
 From code: `Toast::error(title).text(…).show_log().show(cx)` (`crates/oxide_editor/src/toasts.rs`). From the command line: `toast.list`, `toast.show`, `toast.dismiss` and `toast.action`.
 
+## Git
+
+The button with the branch in the status bar says what is not committed and commits it; the Content Browser marks new and changed assets. See [git.md](git.md).
+
 ## Shortcuts and commands
 
 **Ctrl+P** opens the command palette. Shortcuts are changed in **Edit › Editor Preferences… › Keyboard Shortcuts** and saved in the settings. The defaults:

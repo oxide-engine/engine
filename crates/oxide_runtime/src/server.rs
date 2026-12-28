@@ -57,6 +57,14 @@ impl Plugin for ServerPlugin {
             )
                 .run_if(|| false),
         );
+        // The light of Patina is a picture too, and its distance fields take whole cores for
+        // minutes.
+        #[cfg(feature = "render")]
+        {
+            use oxide_render::patina::PatinaPrepares;
+            app.configure_sets(Startup, PatinaPrepares.run_if(|| false));
+            app.configure_sets(PostUpdate, PatinaPrepares.run_if(|| false));
+        }
         // Hundreds of short systems, most with nothing to do: waking the other threads for
         // them costs more than the systems (at rest, 1.4 cores against a fraction of one),
         // and rented machines have one or two. The physics has threads of its own.

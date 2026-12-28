@@ -393,6 +393,16 @@ pub struct ShowFlags {
     /// Colours every Flow water domain by its simulation cost (green cheap,
     /// yellow moderate, red heavy).
     pub water_cost: bool,
+    /// Of the agents: what they see and what hides the others.
+    pub ai_sight: bool,
+    /// The last known places of who they do not see, and how they know.
+    pub ai_memory: bool,
+    /// The noises, when they are made.
+    pub ai_noises: bool,
+    /// The candidates of the last queries, coloured by score.
+    pub ai_queries: bool,
+    /// The four above for every agent, not only for the selected ones.
+    pub ai_all: bool,
     /// The style of the selection outline.
     pub selection: SelectionStyle,
 }
@@ -408,6 +418,11 @@ impl Default for ShowFlags {
             outline: true,
             audio_radii: false,
             water_cost: false,
+            ai_sight: false,
+            ai_memory: false,
+            ai_noises: false,
+            ai_queries: false,
+            ai_all: false,
             zones: false,
             volumes: true,
             zone_weights: false,

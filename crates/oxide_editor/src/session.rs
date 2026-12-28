@@ -262,6 +262,8 @@ pub struct Session {
     /// The snap the game showed the last time it was sent again: a game that
     /// keeps showing it (one that cannot take it) is not sent it on every poll.
     snap_resent: Option<Snap>,
+    /// It was said that this card draws the normal meshes: once is enough.
+    told_normal_meshes: bool,
     pub view_mode: ViewMode,
     /// Speed of the viewport camera, in meters per second.
     pub camera_speed: f32,
@@ -346,10 +348,20 @@ pub enum ShowItem {
     AudioRadii,
     /// Every Flow domain coloured by its simulation cost.
     WaterCost,
+    /// What the agents see and what hides the others.
+    AiSight,
+    /// The last known places of who the agents do not see.
+    AiMemory,
+    /// The noises, when they are made.
+    AiNoises,
+    /// The candidates of the last queries.
+    AiQueries,
+    /// The four above for every agent.
+    AiAll,
 }
 
 impl ShowItem {
-    pub const ALL: [ShowItem; 13] = [
+    pub const ALL: [ShowItem; 18] = [
         Self::Grid,
         Self::Gizmos,
         Self::Icons,
@@ -360,6 +372,11 @@ impl ShowItem {
         Self::Colliders,
         Self::Navmesh,
         Self::Skeletons,
+        Self::AiSight,
+        Self::AiMemory,
+        Self::AiNoises,
+        Self::AiQueries,
+        Self::AiAll,
         Self::Zones,
         Self::ZoneWeights,
         Self::GameView,
@@ -380,6 +397,11 @@ impl ShowItem {
             Self::SelectionOutline => "outline",
             Self::AudioRadii => "audio_radii",
             Self::WaterCost => "water_cost",
+            Self::AiSight => "ai_sight",
+            Self::AiMemory => "ai_memory",
+            Self::AiNoises => "ai_noises",
+            Self::AiQueries => "ai_queries",
+            Self::AiAll => "ai_all",
         }
     }
 
@@ -422,6 +444,11 @@ impl ShowItem {
             Self::SelectionOutline => "Selection Outline",
             Self::AudioRadii => "Sound Attenuation",
             Self::WaterCost => "Water Cost",
+            Self::AiSight => "AI Senses",
+            Self::AiMemory => "AI Knowledge",
+            Self::AiNoises => "AI Noises",
+            Self::AiQueries => "AI Queries",
+            Self::AiAll => "All AI Agents",
         }
     }
 
@@ -434,6 +461,11 @@ impl ShowItem {
             Self::SelectionOutline => "An outline around the selected meshes, fainter where they are hidden, and a highlight on the mesh under the cursor",
             Self::AudioRadii => "The attenuation radii of every sound emitter; the selected ones always show theirs",
             Self::WaterCost => "Colours every Flow water domain by its cost (green cheap, yellow moderate, red heavy)",
+            Self::AiSight => "What the characters see and what hides the others from them: the selected ones, or all with All AI Agents",
+            Self::AiMemory => "Where the characters think the others are, how old that is and how they know: seen, heard or told",
+            Self::AiNoises => "A circle where something can be heard, as far as it goes",
+            Self::AiQueries => "The places the last query weighed, from red to green, and the one it picked",
+            Self::AiAll => "Shows the above for every character, not only for the selected ones",
             Self::Colliders => "The collision shapes of physics",
             Self::Navmesh => "Where characters can walk",
             Self::Skeletons => "The bones of animated characters",
@@ -453,6 +485,11 @@ impl ShowItem {
             Self::SelectionOutline => "show-outline",
             Self::AudioRadii => "show-audio-radii",
             Self::WaterCost => "water-ocean",
+            Self::AiSight => "ai-senses",
+            Self::AiMemory => "ai-memory",
+            Self::AiNoises => "ai-noise",
+            Self::AiQueries => "ai-query",
+            Self::AiAll => "ai-all",
             Self::Colliders => "physics-cube",
             Self::Navmesh => "player-start",
             Self::Skeletons => "skeleton",
@@ -544,6 +581,7 @@ impl Session {
                 selection_style: crate::settings::Settings::global(cx).selection_style.sanitized(),
                 camera_speed_save: None,
                 view_modes: Vec::new(),
+                told_normal_meshes: false,
                 stats: None,
                 clipboard: None,
                 details: None,
@@ -856,6 +894,11 @@ impl Session {
                 this.send_snap(cx);
                 this.send_gizmo_space(cx);
                 this.state = GameState::Connected;
+                if hello.without_virtual_geometry && !std::mem::replace(&mut this.told_normal_meshes, true) {
+                    crate::toasts::Toast::warning(tr("This graphics card cannot draw virtual geometry"))
+                        .text(tr("Models are shown as normal meshes: large ones cost more to draw than they do for players with a newer card."))
+                        .show(cx);
+                }
                 for item in [ShowItem::Grid, ShowItem::Colliders, ShowItem::Navmesh] {
                     // The editor's flags travel together; the others start off.
                     let changed = match item {
@@ -2240,6 +2283,11 @@ impl Session {
             outline: self.shows(ShowItem::SelectionOutline),
             audio_radii: self.shows(ShowItem::AudioRadii),
             water_cost: self.shows(ShowItem::WaterCost),
+            ai_sight: self.shows(ShowItem::AiSight),
+            ai_memory: self.shows(ShowItem::AiMemory),
+            ai_noises: self.shows(ShowItem::AiNoises),
+            ai_queries: self.shows(ShowItem::AiQueries),
+            ai_all: self.shows(ShowItem::AiAll),
             selection: self.selection_style,
         }
     }

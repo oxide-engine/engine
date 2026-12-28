@@ -266,7 +266,7 @@ fn kind_rank(kind: AssetKind) -> u8 {
     use AssetKind::*;
     match kind {
         Scene => 0,
-        Script => 1,
+        Script | AiQuery => 1,
         Actor => 1,
         Gltf => 2,
         Material | MaterialInstance | MaterialFunction => 3,

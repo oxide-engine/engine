@@ -37,7 +37,8 @@ impl FacetPlugin {
     }
 }
 
-/// What the GPU offers, decided at renderer startup.
+/// What the GPU offers, decided before the first frame, in the main world and in the one
+/// that draws.
 #[derive(Resource, Clone, Debug)]
 pub struct FacetSupport {
     pub adapter: String,
@@ -50,6 +51,35 @@ pub struct FacetSupport {
 }
 
 impl FacetSupport {
+    fn of(device: &RenderDevice, adapter: &RenderAdapterInfo) -> Self {
+        let limits = device.limits();
+        Self {
+            adapter: format!("{} ({:?}, {})", adapter.name, adapter.backend, adapter.driver_info),
+            missing: FacetPlugin::required_features().difference(device.features()),
+            max_buffer_size: limits.max_buffer_size,
+            max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
+            max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
+            max_binding_array_elements: limits.max_binding_array_elements_per_shader_stage,
+        }
+    }
+
+    fn tell(&self) {
+        if self.supported() {
+            info!(
+                "Facet: {} — buffer max {} MiB, max storage binding {} MiB, workgroups per dimension {}",
+                self.adapter,
+                self.max_buffer_size >> 20,
+                self.max_storage_buffer_binding_size >> 20,
+                self.max_compute_workgroups_per_dimension
+            );
+        } else {
+            warn!(
+                "This graphics card cannot draw virtual geometry: models are shown as normal meshes ({}: missing features {:?}, binding array elements {})",
+                self.adapter, self.missing, self.max_binding_array_elements
+            );
+        }
+    }
+
     pub fn supported(&self) -> bool {
         self.missing.is_empty() && self.max_binding_array_elements >= material::MAX_ALPHA_TEXTURES
     }
@@ -141,6 +171,16 @@ impl Plugin for FacetPlugin {
         // in a plugin that may come after this one.
         let reader = app.world().get_resource::<super::FacetPageSource>().map(|s| s.0.clone());
         app.register_asset_loader(FacetLoader { reader });
+        // Both worlds: the one that draws, and the one that chooses which meshes Facet takes.
+        // A dedicated server has no graphics card to ask.
+        let world = app.world();
+        let (Some(device), Some(adapter)) = (world.get_resource::<RenderDevice>(), world.get_resource::<RenderAdapterInfo>()) else { return };
+        let support = FacetSupport::of(device, adapter);
+        support.tell();
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.insert_resource(support.clone());
+        }
+        app.insert_resource(support);
     }
 
     fn build(&self, app: &mut App) {
@@ -218,7 +258,7 @@ impl Plugin for FacetPlugin {
             }))
             .init_resource::<FacetStats>()
             .init_resource::<FacetDebugView>()
-            .add_systems(RenderStartup, (probe_support, render::init_pipelines).chain())
+            .add_systems(RenderStartup, render::init_pipelines)
             .init_resource::<material::ExtractedMaterials>()
             .init_resource::<material::FacetMaterials>()
             .add_systems(
@@ -283,33 +323,6 @@ impl Plugin for FacetPlugin {
                 ),
             );
     }
-}
-
-fn probe_support(mut commands: Commands, device: Res<RenderDevice>, adapter: Res<RenderAdapterInfo>) {
-    let limits = device.limits();
-    let support = FacetSupport {
-        adapter: format!("{} ({:?}, {})", adapter.name, adapter.backend, adapter.driver_info),
-        missing: FacetPlugin::required_features().difference(device.features()),
-        max_buffer_size: limits.max_buffer_size,
-        max_storage_buffer_binding_size: limits.max_storage_buffer_binding_size as u64,
-        max_compute_workgroups_per_dimension: limits.max_compute_workgroups_per_dimension,
-        max_binding_array_elements: limits.max_binding_array_elements_per_shader_stage,
-    };
-    if support.supported() {
-        info!(
-            "Facet: {} — buffer max {} MiB, max storage binding {} MiB, workgroups per dimension {}",
-            support.adapter,
-            support.max_buffer_size >> 20,
-            support.max_storage_buffer_binding_size >> 20,
-            support.max_compute_workgroups_per_dimension
-        );
-    } else {
-        error!(
-            "Facet is off on {}: missing features {:?} (binding array elements: {})",
-            support.adapter, support.missing, support.max_binding_array_elements
-        );
-    }
-    commands.insert_resource(support);
 }
 
 fn arg_value(name: &str) -> Option<String> {

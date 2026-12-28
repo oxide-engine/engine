@@ -300,6 +300,15 @@ impl ContentBrowserPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let state = ProjectState::global(cx);
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&crate::git::ProjectGit::global(cx), |_, git, cx| {
+            // The filter works on the project, which does not know git.
+            let not_committed = git.read(cx).marked_assets();
+            ProjectState::global(cx).update(cx, |state, cx| {
+                state.not_committed = not_committed;
+                cx.notify();
+            });
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             search: None,
@@ -542,6 +551,26 @@ impl ContentBrowserPanel {
         });
     }
 
+    /// The files that are not committed of the item the menu was opened on, and of the others
+    /// selected with it.
+    fn git_files(&self, path: String, cx: &App) -> Vec<String> {
+        let clicked = if self.menu_is_folder { Item::Folder(path) } else { Item::Asset(path) };
+        let mut items = ProjectState::global(cx).read(cx).selection();
+        if !items.contains(&clicked) {
+            items = vec![clicked];
+        }
+        let mut files: Vec<String> = items
+            .iter()
+            .flat_map(|item| match item {
+                Item::Asset(path) => crate::git::files_at(path, false, cx),
+                Item::Folder(path) => crate::git::files_at(path, true, cx),
+            })
+            .collect();
+        files.sort();
+        files.dedup();
+        files
+    }
+
     fn render_menu(&self, position: Point<Pixels>, target: MenuTarget, cx: &mut Context<Self>) -> AnyElement {
         const OPEN: (&str, &str, MenuAction) = ("open", "Open", |_, path, _, _, cx| crate::asset_actions::open_asset(&path, cx));
         const INSTANCE: (&str, &str, MenuAction) = ("material-instance", "Create Material Instance", |_, path, _, _, cx| {
@@ -574,6 +603,14 @@ impl ContentBrowserPanel {
         });
         const REIMPORT: (&str, &str, MenuAction) = ("restart", "Reimport", |_, path, _, _, cx| {
             ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx))
+        });
+        const COMMIT: (&str, &str, MenuAction) = ("git-commit", "Commit…", |this, path, _, _, cx| {
+            let files = this.git_files(path, cx);
+            crate::git::panel_for(&files, cx);
+        });
+        const DISCARD: (&str, &str, MenuAction) = ("reset-default", "Discard Changes…", |this, path, _, window, cx| {
+            let files = this.git_files(path, cx);
+            crate::git::ask_discard(files, window, cx);
         });
         const EXPLORER: (&str, &str, MenuAction) = ("folder", "Show in Explorer", |_, path, _, _, cx| {
             if let Some(open) = &ProjectState::global(cx).read(cx).current {
@@ -643,6 +680,11 @@ impl ContentBrowserPanel {
                 vec![first, vec![REFERENCES], vec![RENAME, DUPLICATE], tools, vec![DELETE]]
             }
         };
+        let mut groups = groups;
+        let (is_folder, not_background) = (matches!(target, MenuTarget::Folder { .. }), target != MenuTarget::Background);
+        if not_background && !crate::git::files_at(&path, is_folder, cx).is_empty() {
+            groups.insert(groups.len().saturating_sub(1), vec![COMMIT, DISCARD]);
+        }
         // With several items selected Delete says how many.
         let selected = ProjectState::global(cx).read(cx).selection().len();
         let mut list = div()
@@ -696,11 +738,12 @@ impl ContentBrowserPanel {
 
     fn toolbar(&self, search: &Entity<InputState>, cx: &mut Context<Self>) -> impl IntoElement {
         let state = ProjectState::global(cx);
-        let (busy, kind_filter, count, pending, has_project, in_level_only) = {
+        let (busy, kind_filter, count, pending, has_project, in_level_only, not_committed_only) = {
             let s = state.read(cx);
             let count = s.current.as_ref().map_or(0, |open| open.db.assets.len());
-            (s.busy.clone(), s.kind_filter.clone(), count, s.thumbnails.pending(), s.current.is_some(), s.in_level_only)
+            (s.busy.clone(), s.kind_filter.clone(), count, s.thumbnails.pending(), s.current.is_some(), s.in_level_only, s.not_committed_only)
         };
+        let in_git = crate::git::ProjectGit::global(cx).read(cx).status().is_some();
         // A click chooses a type; Ctrl+click adds or removes one.
         let filter_button = |id: &'static str, label: &'static str, kind: Option<AssetKind>| {
             let state = state.clone();
@@ -818,6 +861,18 @@ impl ContentBrowserPanel {
                     })
                 })
                 .tooltip(ui::tooltip(tr("Only the scripts that run in the open level: systems, its patches and the scripts of its objects")))
+            })
+            .when(in_git, |bar| {
+                let state = state.clone();
+                bar.child(
+                    ui::icon_button("filter-not-committed", "git-commit", Some(tr("Not Committed")), not_committed_only, move |_, _, cx| {
+                        state.update(cx, |state, cx| {
+                            state.not_committed_only = !state.not_committed_only;
+                            cx.notify();
+                        })
+                    })
+                    .tooltip(ui::tooltip(tr("Only the assets that are new or changed since the last commit"))),
+                )
             })
             .child(div().flex_1())
             .child(div().text_xs().text_color(rgb(if busy.is_some() { ui::WARN } else { ui::TEXT_DIM })).child(status))
@@ -966,6 +1021,10 @@ impl ContentBrowserPanel {
         let game_draws = Session::global(cx).read(cx).state.is_connected();
 
         let start_level = state.read(cx).start_level().map(str::to_owned);
+        let git_marks: std::collections::HashMap<String, oxide_project::git::Change> = {
+            let git = crate::git::ProjectGit::global(cx).read(cx);
+            records.iter().filter_map(|record| Some((record.path.clone(), git.mark(&record.path)?))).collect()
+        };
         // With the menu open a tile's tooltip would cover it.
         let menu_open = self.menu.is_some();
 
@@ -1087,6 +1146,7 @@ impl ContentBrowserPanel {
                     .child(text)
                     .tooltip(ui::tooltip(why.clone()))
             });
+            let git_badge = git_marks.get(&record.path).map(|change| git_badge(("content-git", index), *change, list));
             let label = match self.rename_box(&Item::Asset(path.clone()), false) {
                 Some(input) => input,
                 None => div()
@@ -1127,7 +1187,7 @@ impl ContentBrowserPanel {
                             .border_color(rgb(kind_color(kind)))
                             .child(picture),
                     )
-                    .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label).children(level_badge))
+                    .child(div().flex_1().min_w(px(80.)).flex().items_center().gap_1().children(start_badge).child(label).children(level_badge).children(git_badge))
                     .children(preview_button)
                     .child(div().w(px(LIST_KIND_WIDTH)).flex_none().child(kind_text))
                     .when(searching, |row| {
@@ -1156,7 +1216,8 @@ impl ContentBrowserPanel {
                             .child(picture)
                             .children(preview_button)
                             .children(start_badge)
-                            .children(level_badge),
+                            .children(level_badge)
+                            .children(git_badge),
                     )
                     .child(label)
                     .child(kind_text)
@@ -1312,15 +1373,53 @@ fn toggle_kind(kinds: &mut Vec<AssetKind>, kind: Option<AssetKind>, add: bool) {
     }
 }
 
+/// How an asset differs from the last commit: a letter in the corner of its picture.
+fn git_badge(id: impl Into<gpui::ElementId>, change: oxide_project::git::Change, list: bool) -> impl IntoElement {
+    let (words, letter, color) = crate::git::describe(change);
+    div()
+        .id(id)
+        .when(!list, |badge| badge.absolute().top(px(4.)).right(px(4.)))
+        .flex_none()
+        .size(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .bg(ui::with_alpha(0x111111, 0.85))
+        .border_1()
+        .border_color(rgb(color))
+        .text_size(px(10.))
+        .font_weight(gpui::FontWeight::BOLD)
+        .text_color(rgb(color))
+        .child(letter)
+        .tooltip(ui::tooltip(words))
+}
+
+/// A folder with something not committed inside: a dot.
+fn git_folder_badge(id: SharedString, change: oxide_project::git::Change, list: bool) -> impl IntoElement {
+    let color = if change == oxide_project::git::Change::Conflict { ui::ERROR } else { 0xe0b040 };
+    div()
+        .id(id)
+        .when(!list, |badge| badge.absolute().top(px(6.)).right(px(6.)))
+        .flex_none()
+        .size(px(8.))
+        .rounded_full()
+        .bg(rgb(color))
+        .tooltip(ui::tooltip(crate::git::describe_folder(change)))
+}
+
 /// The bar that says the view is filtered ("Filtering: Audio · 3 of 154 ·
 /// Clear"), like the filter chips of another engine.
 fn filter_bar(shown: usize, cx: &mut Context<ContentBrowserPanel>) -> impl IntoElement {
     let state = ProjectState::global(cx);
-    let (kind, search, total, in_level_only) = {
+    let (kind, search, total, in_level_only, not_committed_only) = {
         let s = state.read(cx);
-        (s.kind_filter.clone(), s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()), s.in_level_only)
+        (s.kind_filter.clone(), s.search.trim().to_owned(), s.current.as_ref().map_or(0, |open| open.db.assets.len()), s.in_level_only, s.not_committed_only)
     };
     let mut parts: Vec<String> = Vec::new();
+    if not_committed_only {
+        parts.push(tr("not committed").to_string());
+    }
     if in_level_only {
         parts.push(tr("scripts in this level").to_string());
     }
@@ -1423,6 +1522,7 @@ impl ContentBrowserPanel {
         let item = Item::Folder(tile.folder.clone());
         let selected = !tile.up && selection.contains(&item);
         let folder = tile.folder;
+        let git_badge = crate::git::ProjectGit::global(cx).read(cx).folder_mark(&folder).filter(|_| !tile.up).map(|change| git_folder_badge(SharedString::from(format!("content-git-{folder}")), change, list));
         let label = match self.rename_box(&item, false).filter(|_| !tile.up) {
             Some(input) => input,
             None => div().w_full().text_xs().when(!list, |label| label.text_center()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(tile.label.clone()).into_any_element(),
@@ -1443,6 +1543,7 @@ impl ContentBrowserPanel {
                 .border_color(rgb(ui::ROW_LINE))
                 .child(div().flex_none().size(px(20.)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, 16.)))
                 .child(label)
+                .children(git_badge)
         } else {
             item_div
                 .w(px(thumb + 16.))
@@ -1452,7 +1553,7 @@ impl ContentBrowserPanel {
                 .gap_1()
                 .p_1()
                 .rounded(px(4.))
-                .child(div().size(px(thumb)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, (thumb * 0.6).round())))
+                .child(div().relative().size(px(thumb)).flex().items_center().justify_center().child(crate::icons::icon(tile.icon, FOLDER_COLOR, (thumb * 0.6).round())).children(git_badge))
                 .child(label)
         };
         let item_div = drop_target(item_div, folder.clone());
@@ -1533,6 +1634,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::Script => 0x56d4dd,
         // The Sky family's blue (`oxide_protocol::icon_colors`).
         AssetKind::WeatherPreset | AssetKind::Climate => oxide_protocol::icon_colors::SKY,
+        AssetKind::AiQuery => oxide_protocol::icon_colors::AI,
         AssetKind::Actor => crate::icons::ACTOR_COLOR,
     }
 }
@@ -1563,6 +1665,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Script => "script",
         AssetKind::WeatherPreset => "weather-preset",
         AssetKind::Climate => "climate",
+        AssetKind::AiQuery => "ai-query",
         AssetKind::Actor => "actor",
     }
 }

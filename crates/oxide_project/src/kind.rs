@@ -64,6 +64,8 @@ pub enum AssetKind {
     WeatherPreset,
     /// Climate (`.oxclimate`, RON): the presets of each season, for the forecast.
     Climate,
+    /// AI query (`.oxquery`, RON): how to find the best place (`docs/ai.md`).
+    AiQuery,
     /// Actor (`.oxactor`, RON): objects made once and placed in the levels many
     /// times (`docs/actors.md`).
     Actor,
@@ -99,7 +101,7 @@ impl AssetKind {
         use AssetKind::*;
         matches!(
             self,
-            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | Actor
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | AiQuery | Actor
         )
     }
 
@@ -132,6 +134,7 @@ impl AssetKind {
             "oxterrain" => Self::Terrain,
             "oxweather" => Self::WeatherPreset,
             "oxclimate" => Self::Climate,
+            "oxquery" => Self::AiQuery,
             "oxactor" => Self::Actor,
             _ => return None,
         })

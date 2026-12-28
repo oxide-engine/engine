@@ -2,9 +2,12 @@
 //! state, saves, input, navmesh, AI and the Cameraman. Names and parameters in
 //! `oxide_protocol::gameplay`.
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
 use bevy::reflect::serde::TypedReflectSerializer;
 use bevy::remote::BrpResult;
+use oxide_protocol::ai::{AiQuery, DebugAsk, QueryPreview, QueryRun, methods as ai_methods};
 use oxide_protocol::gameplay::{
     AiDefinition, AiDefinitionKind, AiEntity, CameraClickParams, CameraModeName, CameraModeParams, CameraRailAction, CameraRailParams, CameraRailState,
     CameraRailStates, CameraTargetParams, CameraViewParams, DebugDraw,
@@ -15,7 +18,9 @@ use serde_json::{Value, json};
 
 use crate::camera_rail::{CameraRail, CameraRailCommand, RailAction, RailPlayer};
 use crate::cameraman::{CameraMode, Cameraman, CameramanAction, CameramanRig, apply_action};
-use crate::ai::{BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, StateMachine, StateMachineDef, StateMachines};
+use crate::ai::debug::{self, AiHistory, EditedQuery};
+use crate::ai::query::run_now;
+use crate::ai::{BehaviorTree, QueryAsk, BehaviorTreeRunner, BehaviorTrees, Blackboard, StateMachine, StateMachineDef, StateMachines};
 use crate::flow::{GameFlow, GameMode, GameState, MatchState};
 use crate::character::PlayerControls;
 use crate::input::{ActionState, InjectedInput, InputMap, InputSource, Rebinding};
@@ -42,6 +47,9 @@ pub fn register_methods(plugin: OxideRemotePlugin) -> OxideRemotePlugin {
         .with_method(methods::AI_AGENTS, ai_agents)
         .with_method(methods::AI_INSPECT, ai_inspect)
         .with_method(methods::AI_DEFINE, ai_define)
+        .with_method(ai_methods::DEBUG, ai_debug)
+        .with_method(ai_methods::QUERY_PREVIEW, ai_query_preview)
+        .with_method(ai_methods::QUERY_RUN, ai_query_run)
         .with_method(methods::CAMERA_STATE, camera_state)
         .with_method(methods::CAMERA_MODE, camera_mode)
         .with_method(methods::CAMERA_TARGET, camera_target)
@@ -322,6 +330,50 @@ fn ai_inspect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })),
         "blackboard": reflect_json(world, &blackboard),
     }))
+}
+
+fn ai_debug(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let ask: DebugAsk = optional(params)?;
+    if !world.contains_resource::<AiHistory>() {
+        return Err(not_enabled());
+    }
+    serde_json::to_value(debug::tell(world, ask)).map_err(|error| internal_error(error.to_string()))
+}
+
+fn ai_query_preview(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: QueryPreview = parse_params(params)?;
+    let query = params.query.as_deref().map(AiQuery::from_ron).transpose().map_err(invalid_params)?;
+    let result = world.resource_scope(|world, mut edited: Mut<EditedQuery>| {
+        if edited.query.as_deref() != query.as_ref() || edited.path != params.path || edited.chosen != params.chosen {
+            edited.query = query.map(Arc::new);
+            (edited.path, edited.chosen) = (params.path, params.chosen);
+        }
+        edited.result(world)
+    });
+    serde_json::to_value(result.as_deref()).map_err(|error| internal_error(error.to_string()))
+}
+
+fn ai_query_run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let params: QueryRun = parse_params(params)?;
+    let query = AiQuery::from_ron(&params.query).map_err(invalid_params)?;
+    let object = |bits: Option<u64>| match bits {
+        Some(bits) => Entity::try_from_bits(bits).filter(|entity| world.get_entity(*entity).is_ok()).map(Some).ok_or_else(|| invalid_params("entity not found")),
+        None => Ok(None),
+    };
+    let (asker, target) = (object(params.entity)?, object(params.target)?);
+    // From a place: somebody who is there only to ask.
+    let stand_in = match (asker, params.at) {
+        (Some(_), _) => None,
+        (None, Some(at)) => Some(world.spawn((oxide_remote::EditorOnly, GlobalTransform::from_translation(at.into()))).id()),
+        (None, None) => return Err(invalid_params("say who asks (`entity`) or from where (`at`)")),
+    };
+    let ask = QueryAsk { query: params.path, given: Some(Arc::new(query)), key: "run".into(), target, full: true, ..default() };
+    let answer = asker.or(stand_in).and_then(|asker| run_now(world, asker, ask));
+    if let Some(stand_in) = stand_in {
+        world.despawn(stand_in);
+    }
+    let answer = answer.ok_or_else(|| internal_error("the query could not be run"))?;
+    serde_json::to_value(&*answer.result).map_err(|error| internal_error(error.to_string()))
 }
 
 fn ai_define(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {

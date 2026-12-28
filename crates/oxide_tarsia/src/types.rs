@@ -646,6 +646,21 @@ impl WorldSchema {
                 live("show_mouse", &[("on", optional(Type::Bool))], Type::Void, "The mouse free and visible, instead of turning the camera."),
             ],
         );
+        let agent = || ("agent", Type::Entity(vec![]));
+        s.namespaces.insert(
+            "ai".into(),
+            vec![
+                live("sees", &[agent(), ("other", Type::Entity(vec![]))], Type::Bool, "The agent sees the other now, and has noticed it (AI Senses)."),
+                live("knows", &[agent(), ("other", Type::Entity(vec![]))], Type::Bool, "The agent knows of the other: it sees it, or remembers it, or was told."),
+                live("enemy", &[agent()], optional(Type::Entity(vec![])), "The enemy the agent cares about most: the nearest in sight, or the one it is surest of."),
+                live("enemy_place", &[agent()], optional(Type::Vec3), "Where the agent thinks that enemy is: the last place it knows."),
+                live("heard", &[agent()], optional(Type::Vec3), "Where the last noise the agent heard came from."),
+                live("noise", &[("at", Type::Vec3), ("radius", Type::Float), ("by", optional(Type::Entity(vec![])))], Type::Void, "Makes a noise that agents hear up to `radius` metres away; who hears it knows where `by` is."),
+                live("ask", &[agent(), ("query", Type::String), ("key", Type::String), ("target", optional(Type::Entity(vec![])))], Type::Void, "Asks an AI Query (`.oxquery`) for the agent; the answer comes some frames later, under `key`."),
+                live("waiting", &[agent(), ("key", Type::String)], Type::Bool, "The answer to the question `key` has not come yet."),
+                live("answer", &[agent(), ("key", Type::String)], optional(Type::Vec3), "The best place the question `key` found; `none` while it waits and when nothing was good."),
+            ],
+        );
         s.namespaces.insert(
             "shaders".into(),
             vec![

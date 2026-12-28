@@ -291,6 +291,13 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_live::dispatch(method, &params, cx) {
         return step;
     }
+    if let Some(step) = crate::git::control::dispatch(method, &params, cx) {
+        return step;
+    }
+    // The AI: queries, and what the agents know.
+    if let Some(step) = crate::control_ai::dispatch(method, &params, cx) {
+        return step;
+    }
     // The weather: the level's Sky, gameplay's weather, presets and the preview.
     if let Some(step) = crate::control_weather::dispatch(method, &params, cx) {
         return step;
@@ -1829,7 +1836,7 @@ fn parse_panel(name: &str) -> Result<PanelKind> {
         .into_iter()
         .find(|kind| kind.name() == normalized || kind.name().trim_start_matches("oxide.") == normalized)
         .with_context(|| {
-            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint")
+            format!("unknown panel {name:?}: viewport, outliner, details, output_log, content_browser, import_settings, render_settings, lights, audio_mixer, particles, profiler, animation, landscape, console_variables, reference_viewer, live, outputs, find_in_project, track_timeline, level_settings, water, vertex_paint, players, ai_debugger")
         })
 }
 

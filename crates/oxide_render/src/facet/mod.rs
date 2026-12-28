@@ -42,7 +42,7 @@ mod texture_feedback;
 pub use streaming::StreamingStats;
 
 #[cfg(feature = "bevy")]
-pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, PageData, StaysMesh};
+pub use asset::{FacetAsset, FacetLoader, FacetMesh3d, FacetPageReader, FacetPageSource, FacetSources, FacetUse, PageData, StaysMesh};
 #[cfg(feature = "bevy")]
 pub use bulk::{BulkInstance, FacetInstances, Foot, OnGround};
 #[cfg(feature = "bevy")]

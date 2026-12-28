@@ -408,7 +408,10 @@ pub fn replace_scene(world: &mut World, text: &str, level: &str) -> Result<usize
     let _ = level;
     crate::actors::instance::spawn_waiting(world);
     #[cfg(feature = "gameplay")]
-    oxide_gameplay::level_opened(world);
+    {
+        crate::actors::characters::remember(world);
+        oxide_gameplay::level_opened(world);
+    }
     Ok(scene.entities.len())
 }
 

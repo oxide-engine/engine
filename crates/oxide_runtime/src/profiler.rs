@@ -295,6 +295,14 @@ fn snapshot_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         memory: MemoryStats { ..process_memory() },
         ..default()
     };
+    #[cfg(feature = "gameplay")]
+    if let Some(history) = world.get_resource::<oxide_gameplay::ai::debug::AiHistory>() {
+        let costs = ["AI queries", "AI senses"].into_iter().zip(history.cost());
+        snapshot.cpu_ai = costs
+            .filter(|(_, (_, peak))| *peak >= 1.0)
+            .map(|(name, (micros, peak))| Timing { name: name.into(), ms: f64::from(micros) / 1000.0, max_ms: f64::from(peak) / 1000.0 })
+            .collect();
+    }
     #[cfg(feature = "render")]
     {
         if let Some(gpu) = world.get_resource::<oxide_render::profiler::GpuTimings>() {

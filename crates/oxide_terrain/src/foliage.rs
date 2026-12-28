@@ -27,7 +27,7 @@ use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::ground;
 use oxide_remote::EditorOnly;
 use oxide_render::facet::core::{dag, encode, hierarchy};
-use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetSources, Foot, OnGround};
+use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetUse, Foot, OnGround};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
 use std::sync::Arc;
 
@@ -35,6 +35,13 @@ use std::sync::Arc;
 const PLANTS_PER_FRAME: f32 = 24_000.0;
 /// Plants as normal meshes in a block, at most.
 const MAX_PLAIN: usize = 2_000;
+/// Pieces of plants as normal meshes in all the blocks, at most: each one is an object of
+/// its own.
+const MAX_PLAIN_PIECES: f32 = 40_000.0;
+/// Triangles of the plants as normal meshes in all the blocks, at most.
+const MAX_PLAIN_TRIANGLES: f32 = 20_000_000.0;
+/// Triangles of a mesh that has no data to count them.
+const SOME_TRIANGLES: f32 = 1_000.0;
 /// How long the virtualized geometry of a mesh is waited for, in seconds.
 const FACET_WAIT: f32 = 20.0;
 
@@ -54,6 +61,7 @@ enum Geometry {
         mesh: Mesh3d,
         material: Option<MeshMaterial3d<StandardMaterial>>,
         graph: Option<GraphMaterial>,
+        triangles: f32,
     },
 }
 
@@ -91,6 +99,8 @@ struct Loading {
     converting: HashMap<Entity, Task<Option<FacetAsset>>>,
     /// `None`: the mesh cannot be virtualized.
     converted: HashMap<Entity, Option<Handle<FacetAsset>>>,
+    /// Where Facet does not draw: the light version of each mesh.
+    light: HashMap<Entity, (Handle<FacetAsset>, Option<Handle<Mesh>>)>,
 }
 
 enum Prototype {
@@ -258,11 +268,11 @@ fn update_prototypes(
     roots: Query<Entity, With<PrototypeRoot>>,
     carriers: Query<(Entity, Option<&MeshMaterial3d<GraphMaterialAsset>>), With<FoliageMaterialCarrier>>,
     server: Res<AssetServer>,
-    (paths, sources): (Option<Res<AssetPaths>>, Option<Res<FacetSources>>),
+    (paths, facet_use): (Option<Res<AssetPaths>>, FacetUse),
     time: Res<Time<Real>>,
     children: Query<&Children>,
     parts: Query<PartData>,
-    meshes: Res<Assets<Mesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut facets: Option<ResMut<Assets<FacetAsset>>>,
     mut standard_materials: ResMut<Assets<StandardMaterial>>,
     (graph_assets, graph_state): (Option<Res<Assets<GraphMaterialAsset>>>, Option<Res<GraphMaterials>>),
@@ -295,7 +305,7 @@ fn update_prototypes(
             let root = commands
                 .spawn((Name::new("Foliage Mesh"), EditorOnly, PrototypeRoot, Transform::default(), Visibility::Hidden, WorldAssetRoot(handle)))
                 .id();
-            let loading = Loading { root, ready: false, since: time.elapsed_secs(), converting: default(), converted: default() };
+            let loading = Loading { root, ready: false, since: time.elapsed_secs(), converting: default(), converted: default(), light: default() };
             foliage.prototypes.insert(path, Prototype::Loading(loading));
         }
     }
@@ -357,14 +367,14 @@ fn update_prototypes(
         }
     }
 
-    let off = std::env::args().any(|a| a == "--facet-off");
+    let off = !facet_use.is_on();
     for (path, prototype) in &mut foliage.prototypes {
         let Prototype::Loading(loading) = prototype else { continue };
         if !loading.ready {
             continue;
         }
         let recent = time.elapsed_secs() - loading.since < FACET_WAIT;
-        let virtualized = sources.as_ref().is_some_and(|s| s.0.contains(path));
+        let virtualized = facet_use.draws(path);
         let mut out = Vec::new();
         let mut waiting = false;
         for (entity, at, facet, mesh, material, graph, graph_mat) in children.iter_descendants(loading.root).filter_map(|e| parts.get(e).ok()) {
@@ -407,7 +417,23 @@ fn update_prototypes(
                 continue;
             }
             let Some(mesh) = mesh else { continue };
-            let plain = Part { local, top: 0.0, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned() } };
+            let mut mesh = mesh.clone();
+            if let Some((file, label)) = facet_use.light_version(&mesh.0) {
+                let (asset, light) = loading.light.entry(entity).or_insert_with(|| (server.load(file), None));
+                if light.is_none() {
+                    match facets.as_ref().and_then(|facets| facets.get(asset.id())) {
+                        Some(asset) => *light = asset.mesh_index(&label).map(|index| meshes.add(asset.fallback_mesh(index))),
+                        None if recent => {
+                            waiting = true;
+                            continue;
+                        }
+                        None => {}
+                    }
+                }
+                mesh = light.clone().map_or(mesh, Mesh3d);
+            }
+            let triangles = meshes.get(&mesh.0).map_or(SOME_TRIANGLES, |mesh| mesh.indices().map_or(mesh.count_vertices(), |indices| indices.len()) as f32 / 3.0);
+            let plain = Part { local, top: 0.0, geometry: Geometry::Plain { mesh: mesh.clone(), material: material.cloned(), graph: graph.cloned(), triangles } };
             let Some(facets) = facets.as_mut().filter(|_| !graph_plain_only && !off) else {
                 out.push(plain);
                 continue;
@@ -592,7 +618,10 @@ fn update_cells(
             if !can_be_drawn(def) {
                 continue;
             }
-            let size = block_cells(def);
+            // Normal meshes are an object for each plant however large the block, and small
+            // blocks end where the room for them does.
+            let plain = matches!(prototypes.get(&normalize(&def.mesh)), Some(Prototype::Ready(parts)) if plain_cost(parts).is_some());
+            let size = if plain { 1 } else { block_cells(def) };
             let block_of = |cell: IVec2| cell.div_euclid(IVec2::splat(size));
             for &cell in own.bins[kind].keys() {
                 let block = block_of(cell);
@@ -617,6 +646,25 @@ fn update_cells(
             }
         }
     }
+    let count = |key: &CellKey| -> f32 {
+        let Some(state) = state_of(key.terrain) else { return 0.0 };
+        let kind = &state.def().foliage[key.kind];
+        let grown = if kind.layer.is_empty() { 0.0 } else { (CELL * key.size as f32).powi(2) / 100.0 * kind.density };
+        let painted = &painted[&key.terrain];
+        key.cells().map(|cell| painted.at(key.kind, cell).len()).sum::<usize>() as f32 + grown
+    };
+    let plain: Vec<(CellKey, f32, [f32; 2])> = wanted
+        .iter()
+        .filter_map(|(key, &distance)| {
+            let kind = &state_of(key.terrain)?.def().foliage[key.kind];
+            let Some(Prototype::Ready(parts)) = prototypes.get(&normalize(&kind.mesh)) else { return None };
+            let cost = plain_cost(parts)?;
+            Some((*key, distance, cost.map(|each| each * count(key).min(MAX_PLAIN as f32))))
+        })
+        .collect();
+    for key in too_many(plain) {
+        wanted.remove(&key);
+    }
     cells.retain(|key, cell| {
         let keep = wanted.contains_key(key);
         if !keep {
@@ -636,11 +684,10 @@ fn update_cells(
     let mut budget = PLANTS_PER_FRAME;
     let all = missing.len();
     missing.retain(|(key, _)| {
-        let Some(state) = state_of(key.terrain).filter(|_| budget > 0.0) else { return false };
-        let kind = &state.def().foliage[key.kind];
-        let grown = if kind.layer.is_empty() { 0.0 } else { (CELL * key.size as f32).powi(2) / 100.0 * kind.density };
-        let painted = &painted[&key.terrain];
-        budget -= key.cells().map(|cell| painted.at(key.kind, cell).len()).sum::<usize>() as f32 + grown + 50.0;
+        if budget <= 0.0 || state_of(key.terrain).is_none() {
+            return false;
+        }
+        budget -= count(key) + 50.0;
         true
     });
     search.unfinished = missing.len() < all;
@@ -732,10 +779,39 @@ fn update_cells(
     }
 }
 
-/// The plants of a block as normal meshes, for translucent graph materials or `--facet-off`.
+/// What a plant costs as normal meshes: its pieces and their triangles. `None` when Facet
+/// draws all of it.
+fn plain_cost(parts: &[Part]) -> Option<[f32; 2]> {
+    let cost = parts.iter().fold([0.0, 0.0], |[pieces, triangles], part| match &part.geometry {
+        Geometry::Plain { triangles: own, .. } => [pieces + 1.0, triangles + own],
+        Geometry::Facet { .. } => [pieces, triangles],
+    });
+    (cost[0] > 0.0).then_some(cost)
+}
+
+/// Normal meshes cost much more than what Facet draws: the blocks that are left out, once
+/// the nearest have taken all there is. A kind of plant ends at a distance, without holes;
+/// the others go on while there is room for them.
+fn too_many(mut blocks: Vec<(CellKey, f32, [f32; 2])>) -> Vec<CellKey> {
+    blocks.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut left = [MAX_PLAIN_PIECES, MAX_PLAIN_TRIANGLES];
+    let mut ended: HashSet<(Entity, usize)> = HashSet::default();
+    blocks.retain(|(key, _, cost)| {
+        let kind = (key.terrain, key.kind);
+        if ended.contains(&kind) || cost.iter().zip(left).any(|(cost, left)| *cost > left) {
+            ended.insert(kind);
+            return true;
+        }
+        left.iter_mut().zip(cost).for_each(|(left, cost)| *left -= cost);
+        false
+    });
+    blocks.into_iter().map(|(key, ..)| key).collect()
+}
+
+/// The plants of a block as normal meshes, for translucent graph materials or where Facet is off.
 fn spawn_plain(commands: &mut Commands, part: &Part, override_graph: Option<&GraphMaterial>, plants: &[Standing], shadows: bool) -> Entity {
     let root = commands.spawn((EditorOnly, Transform::default(), Visibility::default())).id();
-    let Geometry::Plain { mesh, material, graph } = &part.geometry else { return root };
+    let Geometry::Plain { mesh, material, graph, .. } = &part.geometry else { return root };
     for Standing { at, reach: distance, .. } in plants.iter().take(MAX_PLAIN) {
         let at = Transform::from_matrix(Mat4::from(*at * part.local));
         let mut plant = commands.spawn((EditorOnly, ChildOf(root), mesh.clone(), at, bevy::picking::Pickable::IGNORE));
@@ -745,7 +821,8 @@ fn spawn_plain(commands: &mut Commands, part: &Part, override_graph: Option<&Gra
             plant.insert(material.clone());
         }
         if *distance > 0.0 {
-            plant.insert(VisibilityRange::abrupt(0.0, *distance));
+            // The renderer has room for 65,535 different distances, and each plant has its own.
+            plant.insert(VisibilityRange::abrupt(0.0, (*distance / 4.0).ceil() * 4.0));
         }
         if !shadows {
             plant.insert(bevy::light::NotShadowCaster);
@@ -762,6 +839,18 @@ mod tests {
     fn foliage_systems_have_no_access_conflicts() {
         IntoSystem::into_system(update_prototypes).initialize(&mut World::new());
         IntoSystem::into_system(update_cells).initialize(&mut World::new());
+    }
+
+    #[test]
+    fn normal_meshes_end_where_the_room_for_them_does() {
+        let key = |kind, x| CellKey { terrain: Entity::PLACEHOLDER, kind, block: IVec2::new(x, 0), size: 1 };
+        let trees = |x| (key(0, x), x as f32 * 32.0, [100.0, MAX_PLAIN_TRIANGLES * 0.4]);
+        let grass = |x| (key(1, x), x as f32 * 32.0, [1000.0, 1000.0]);
+        let left_out = too_many((0..8).rev().flat_map(|x| [trees(x), grass(x)]).collect());
+        let ends = |kind| left_out.iter().filter(|key| key.kind == kind).map(|key| key.block.x).min();
+        assert_eq!((ends(0), ends(1)), (Some(2), None), "two blocks of trees, all the grass");
+        assert_eq!(left_out.len(), 6, "and no tree further away");
+        assert!(too_many(Vec::new()).is_empty());
     }
 
     #[test]
@@ -810,7 +899,7 @@ mod tests {
             let geometry = if facet {
                 Geometry::Facet { asset: default(), mesh: 0, material: default(), graph: None }
             } else {
-                Geometry::Plain { mesh: default(), material: Some(default()), graph: None }
+                Geometry::Plain { mesh: default(), material: Some(default()), graph: None, triangles: 100.0 }
             };
             let part = Part { local: Affine3A::IDENTITY, top: 1.0, geometry };
             app.world_mut().resource_mut::<Foliage>().prototypes.insert("tree.glb".into(), Prototype::Ready(vec![part]));

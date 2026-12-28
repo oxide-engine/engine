@@ -83,6 +83,7 @@ pub const RUNTIME_TYPES: &[&str] = &[
     "oxide_gameplay::player::PlayerInput",
     "oxide_gameplay::player::ControlledBy",
     "oxide_gameplay::player::Controls",
+    "oxide_gameplay::ai::senses::Awareness",
     "oxide_gameplay::mechanisms::DoorState",
     "oxide_gameplay::mechanisms::MoverState",
     "oxide_gameplay::mechanisms::Taken",
@@ -114,8 +115,8 @@ pub fn hot_restart_type_paths() -> Vec<&'static str> {
 /// Everything a game needs.
 pub mod prelude {
     pub use crate::ai::{
-        AiAppExt, AiSystems, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
-        Condition, StateChanged, StateMachine, StateMachineDef, StateMachines, Test,
+        AiAppExt, AiBudget, AiNoise, AiNoiseMaker, AiQueries, AiSensed, AiSenses, AiSightBlocker, AiSystems, AiTeam, AiVisible, Attitude, Awareness, BbValue, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, Blackboard, BtNode, BtStatus,
+        Condition, QueryAnswered, QueryAppExt, QueryAsk, QueryInput, QueryPlace, Sensed, StateChanged, StateMachine, StateMachineDef, StateMachines, TeamRelations, Test,
     };
     pub use crate::camera_rail::{CameraRail, CameraRailCommand, CameraRailSystems, RailAction, RailEnd, RailLook, RailPace, RailPlayer, RailRun, RailTiming, RailTurn};
     pub use crate::cameraman::{

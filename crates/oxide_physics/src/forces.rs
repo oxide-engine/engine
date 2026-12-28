@@ -112,7 +112,7 @@ pub(crate) fn plugin(app: &mut App) {
         .add_systems(FixedUpdate, read_state.in_set(crate::PhysicsSystems).after(rp::PhysicsSet::Writeback));
 }
 
-/// A body with `Forces` gets the engine's force, impulse and mass components.
+/// A body with `Forces` gets the engine's force and impulse components.
 fn add_engine_components(
     mut commands: Commands,
     context: rp::ReadRapierContext,
@@ -120,7 +120,9 @@ fn add_engine_components(
 ) {
     for (entity, has_velocity, handle) in &bodies {
         let mut entity = commands.entity(entity);
-        entity.try_insert((rp::ExternalForce::default(), rp::ExternalImpulse::default(), rp::ReadMassProperties::default()));
+        // Not the mass: a body has it already (`RigidBody` requires it), and it is only written
+        // when it changes. Put here again it was 0 for ever, and no impulse moved the body.
+        entity.try_insert((rp::ExternalForce::default(), rp::ExternalImpulse::default()));
         // With a `Velocity` the engine's one comes from it.
         if !has_velocity {
             // The one it has already: a body that gets `Forces` while it moves goes on moving.
