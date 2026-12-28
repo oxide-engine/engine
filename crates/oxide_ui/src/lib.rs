@@ -26,6 +26,7 @@ pub mod binding;
 mod brp;
 mod builtin;
 mod build;
+mod font_memory;
 pub mod locale;
 pub mod nav;
 pub mod preview;
@@ -106,6 +107,7 @@ impl Plugin for OxideUiPlugin {
                 nav::plugin,
                 settings::plugin,
                 world::plugin,
+                font_memory::plugin,
                 preview::plugin,
                 screens::plugin,
             ));
