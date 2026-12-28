@@ -86,6 +86,11 @@ impl PreviewDesk<'_, '_> {
         self.preview.still = still;
     }
 
+    /// Whether the material asked for last is on its mesh, and not only on its way.
+    pub fn drawn(&self) -> bool {
+        self.preview.material().is_some_and(|material| self.materials.is_drawn(material))
+    }
+
     /// Updates what the preview shows and replies with the latest images.
     pub fn answer(&mut self, request: &protocol::PreviewParams) -> Result<PreviewReply, String> {
         let session: String = request.session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();

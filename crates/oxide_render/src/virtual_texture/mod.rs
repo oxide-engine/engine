@@ -113,6 +113,19 @@ const VIEWS: [(Visualization, &str, &str); 3] = [
     (Visualization::VirtualTextureMissing, "Missing", "Green: as sharp as the pixel would like. Red: the page or the tile it needs is not there yet"),
 ];
 
+/// What the graph materials bind and import when there are no virtual textures at all.
+pub(crate) fn absent(app: &mut App) {
+    load_shader_library!(app, "virtual_texture.wesl");
+}
+
+/// The resources of [`absent`], when the device is there.
+pub(crate) fn absent_bindings(render_app: &mut SubApp) {
+    let Some(device) = render_app.world().get_resource::<RenderDevice>().cloned() else { return };
+    render_app
+        .insert_resource(stream::NoVirtualTextures(stream::VirtualTextureBindings::nothing(&device)))
+        .insert_resource(stream::VirtualTextureBindings::nothing(&device));
+}
+
 pub struct VirtualTexturePlugin;
 
 impl Plugin for VirtualTexturePlugin {

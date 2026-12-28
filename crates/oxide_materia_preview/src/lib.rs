@@ -20,6 +20,7 @@ use bevy::asset::AssetMetaCheck;
 use bevy::camera::CameraPlugin;
 use bevy::core_pipeline::CorePipelinePlugin;
 use bevy::diagnostic::FrameCountPlugin;
+use bevy::gizmos::GizmoPlugin;
 use bevy::input::InputPlugin;
 use bevy::light::LightPlugin;
 use bevy::log::{Level, LogPlugin};
@@ -108,9 +109,12 @@ fn studio(canvas: &str, base: &str) -> App {
         ImagePlugin::default(),
         MeshPlugin,
         CameraPlugin,
+        // Nothing draws gizmos, but the lights have some and look for them.
+        GizmoPlugin,
         LightPlugin,
         CorePipelinePlugin,
-        PbrPlugin::default(),
+        // No models here, so nobody to ask for the materials of a glTF.
+        PbrPlugin { gltf_enable_standard_materials: false, ..default() },
     ))
     .add_plugins(MaterialStudioPlugin);
     app

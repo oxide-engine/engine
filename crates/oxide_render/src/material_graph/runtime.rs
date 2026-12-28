@@ -591,6 +591,13 @@ impl GraphMaterials {
         self.status.get(&normalize(path))
     }
 
+    /// Whether the graphics card has all it needs to draw the material: its shader is not
+    /// only written ([`MaterialState::Ready`]) but compiled, for a mesh in view.
+    pub fn is_drawn(&self, path: &str) -> bool {
+        let path = normalize(path);
+        self.variants.iter().any(|(key, variant)| matches!(variant, Variant::Ready(_, shader) if key.0 == path && pipelines_ready(shader) == Some(true)))
+    }
+
     /// Throws away compiled shaders and materials: the files have changed.
     pub fn invalidate(&mut self) {
         self.variants.clear();

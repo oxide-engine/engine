@@ -92,7 +92,7 @@ fn show(options: Res<Options>, mut view: ResMut<View>, mut desk: PreviewDesk, mu
     let problem = match reply {
         Ok(reply) if reply.status.state == MaterialState::Failed => reply.status.error.or_else(|| reply.status.diagnostics.into_iter().find(|d| d.error).map(|d| d.message)),
         Ok(reply) => {
-            if reply.status.state == MaterialState::Ready && !page.told {
+            if reply.status.state == MaterialState::Ready && !page.told && desk.drawn() {
                 view.ready_frames += 1;
                 if view.ready_frames > SETTLE {
                     page.told = true;

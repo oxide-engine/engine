@@ -84,6 +84,10 @@ A browser gives the program one thread, that cannot wait, and WebGPU in the plac
   Bevy), and the systems still share their encoders.
 - `AFTER_SUBMIT` is named only where wgpu has Vulkan.
 - The clock is the one of `bevy_platform`: the one of the standard library panics there.
+- The pipelines are made aside (`src/render_resource/pipeline_web.rs`): the browser compiles them
+  on threads of its own, several at once, and goes on drawing. As Bevy asks for them, each one
+  stops every page for as long as it takes, two or three seconds for a PBR material that the
+  browser has never seen. `block_on_render_pipeline` does not wait.
 
 ## Until when
 

@@ -2000,6 +2000,7 @@ dependencies = [
  "tracy-client",
  "variadics_please",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "weak-table",
  "web-sys",
  "wesl",

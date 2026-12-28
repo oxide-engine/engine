@@ -25,6 +25,9 @@ param(
     [string]$Bindgen = 'wasm-bindgen',
     # wasm-opt of Binaryen, if there is one: smaller files.
     [string]$WasmOpt = '',
+    # To try a change: larger and slower programs, with the names of the functions in the errors, built in a fraction of
+    # the time. Not for the site.
+    [switch]$Dev,
     # Where they go.
     [string]$Out = (Join-Path $PSScriptRoot '../../web-materia/public/app')
 )
@@ -40,7 +43,9 @@ foreach ($name in $Program) {
     $crate = $crates[$name]
     Push-Location $root
     try {
-        cargo build --profile web --target wasm32-unknown-unknown -p $crate
+        $how = $Dev ? @('--profile', 'dev', '--config', 'profile.dev.debug=false') : @('--profile', 'web')
+        if ($Dev -and $name -eq 'preview') { $how += @('--features', 'bevy/debug') }
+        cargo build @how --target wasm32-unknown-unknown -p $crate
         if ($LASTEXITCODE) { throw "cargo build of $crate failed" }
         $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     }
@@ -48,7 +53,9 @@ foreach ($name in $Program) {
 
     $folder = Join-Path $Out $name
     New-Item -ItemType Directory -Force $folder | Out-Null
-    & $Bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir $folder --out-name "materia_$name" (Join-Path $target "wasm32-unknown-unknown/web/$crate.wasm")
+    $built = $Dev ? 'debug' : 'web'
+    $strip = $Dev ? @() : @('--remove-name-section', '--remove-producers-section')
+    & $Bindgen --target web --no-typescript @strip --out-dir $folder --out-name "materia_$name" (Join-Path $target "wasm32-unknown-unknown/$built/$crate.wasm")
     if ($LASTEXITCODE) { throw "wasm-bindgen of $crate failed" }
 
     $wasm = Join-Path $folder "materia_${name}_bg.wasm"
