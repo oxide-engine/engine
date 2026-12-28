@@ -28,7 +28,6 @@
 //! (terrains, decals, the UI, material graphs, scripts) gets all of it.
 
 mod density;
-pub mod ktx2;
 mod streamer;
 
 use std::collections::{HashMap, HashSet};
@@ -43,6 +42,7 @@ use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderApp, RenderSystems};
 
+pub use crate::texture_files::ktx2;
 use ktx2::{HEAD_BYTES, KtxFile, level_size};
 pub(crate) use streamer::TextureStreamer;
 

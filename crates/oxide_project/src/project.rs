@@ -168,6 +168,10 @@ pub struct ImportSection {
     /// Maximum side of the processed textures. The sources stay untouched.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_texture_size: Option<u32>,
+    /// The textures of the models and of the graph materials with the pixels of a square of
+    /// this side, or more, are virtual by themselves (default 8192, 0 is never).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_texture_size: Option<u32>,
     /// Point lights per glTF beyond which the import merges them into a
     /// grid (default 256).
     #[serde(default, skip_serializing_if = "Option::is_none")]

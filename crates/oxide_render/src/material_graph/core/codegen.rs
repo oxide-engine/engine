@@ -180,6 +180,11 @@ pub struct Compiled {
     pub uses_subsurface: bool,
     /// The graph reads the weather (its nodes of the Weather category).
     pub uses_weather: bool,
+    /// The graph reads the virtual texture of the ground.
+    pub uses_ground: bool,
+    /// There is a Runtime Virtual Texture Output: `oxmat_page_surface` is what the material
+    /// writes in the ground.
+    pub page_output: bool,
     /// Hash of the WESL: two graphs with the same hash use the same pipeline.
     pub hash: u64,
     pub warnings: Vec<Diagnostic>,
@@ -199,7 +204,7 @@ impl Compiled {
              \x20   var in: OxIn;\n\
              \x20   in.frag_coord = position;\n\
              \x20   in.world_normal = vec3<f32>(0.0, 0.0, 1.0);\n\
-             \x20   let surface = oxmat_surface(in);\n\
+             \x20   let surface = {page}(in);\n\
              \x20   return vec4<f32>(surface.base_color + surface.emissive + surface.normal, surface.opacity * oxmat_opacity(in));\n\
              }}\n\n\
              @vertex\n\
@@ -209,12 +214,37 @@ impl Compiled {
              \x20   in.world_normal = vec3<f32>(0.0, 0.0, 1.0);\n\
              \x20   return vec4<f32>(position + oxmat_wpo(in), 1.0);\n\
              }}\n",
-            self.body.replace("@group(OXMAT_GROUP)", "@group(3)")
+            self.body.replace("@group(OXMAT_GROUP)", "@group(3)"),
+            page = self.page_function()
         )
     }
 }
 
 impl Compiled {
+    /// The slots whose texture can be a virtual one.
+    pub fn tiled_slots(&self) -> [bool; MAX_TEXTURES] {
+        std::array::from_fn(|slot| wgsl_lib::reads_tiles(&self.body, slot))
+    }
+
+    /// The WESL module for Bevy when some of the textures are virtual.
+    pub fn wesl_with_tiles(&self) -> String {
+        super::wesl::module(&self.body, &self.settings, self.uses_wpo, self.uses_ground, self.uses_transmission, true)
+    }
+
+    /// The function that says what the material writes in the virtual texture of the ground.
+    pub fn page_function(&self) -> &'static str {
+        if self.page_output { "oxmat_page_surface" } else { "oxmat_surface" }
+    }
+
+    /// Whether a point always looks the same, whoever looks at it and whenever, and gives off
+    /// no light: only then its look can be drawn once and kept (the runtime virtual texture).
+    pub fn is_still(&self) -> bool {
+        !["in.time", "in.view_dir", "in.camera_position", "in.pixel_depth", "in.scene_depth", "in.screen_uv", "in.frag_coord"]
+            .iter()
+            .any(|input| self.body.contains(input))
+            && self.body.contains("    surface.emissive = vec3<f32>(0.0);\n")
+    }
+
     /// The functions of the graph as layers of a material that mixes several
     /// (the terrain): each name takes the prefix `prefix`, the parameters are
     /// read from `params` (an expression of type `OxParams`), the textures from the
@@ -1210,6 +1240,43 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         surface.insert("base_color", "vec3<f32>(0.0)".to_owned());
     }
 
+    // ----- what goes in the virtual texture of the ground
+    let mut page_lines = Vec::new();
+    let mut page = BTreeMap::new();
+    let mut page_nodes = graph.nodes.iter().filter(|n| n.kind == nodes::VIRTUAL_TEXTURE_OUTPUT);
+    let page_node = page_nodes.next().filter(|_| options.previews.is_empty());
+    for node in page_nodes {
+        shared.push(Diagnostic {
+            node: Some(node.id),
+            pin: None,
+            severity: Severity::Error,
+            message: "A material has a single Runtime Virtual Texture Output: delete this one".to_owned(),
+        });
+        failed = true;
+    }
+    if let Some(node) = page_node {
+        let def = nodes::find(nodes::VIRTUAL_TEXTURE_OUTPUT).expect("in the library");
+        let mut em = Emitter::new(lib, Stage::Fragment, &mut shared);
+        let mut ctx = NodeCtx { em: &mut em, frame: &frame, node, def };
+        for pin in &def.inputs {
+            let PinKind::Fixed(ty) = pin.kind else { continue };
+            match ctx.input_as(&pin.name, ty) {
+                Ok(expr) => {
+                    page.insert(pin.name.as_str(), expr);
+                }
+                Err(Reported) => failed = true,
+            }
+        }
+        if let Some(normal) = page.get("normal").cloned() {
+            let tbn = ctx.tbn();
+            page.insert("normal", format!("normalize({tbn} * {normal})"));
+        }
+        page_lines.append(&mut em.lines);
+        for (key, ty) in std::mem::take(&mut em.types) {
+            pin_types.entry(key).or_insert(ty);
+        }
+    }
+
     // ----- opacity only (depth prepass and shadows)
     let mut opacity_lines = Vec::new();
     let mut opacity_expr = "1.0".to_owned();
@@ -1339,7 +1406,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
             graph.source_of(out.id, "subsurface").is_some()
                 || out.inputs.get("subsurface").and_then(Value::as_f32).is_some_and(|v| v > 0.001)
         });
-    for (name, default) in [
+    const FIELDS: [(&str, &str); 13] = [
         ("base_color", "vec3<f32>(0.8)"),
         ("metallic", "0.0"),
         ("roughness", "0.5"),
@@ -1353,10 +1420,24 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         ("ior", "1.5"),
         ("thickness", "0.0"),
         ("subsurface", "0.0"),
-    ] {
+    ];
+    for (name, default) in FIELDS {
         body.push_str(&format!("    surface.{name} = {};\n", field(name, default)));
     }
     body.push_str("    return surface;\n}\n\n");
+    if page_node.is_some() {
+        body.push_str("// What goes in the virtual texture of the ground.\n");
+        body.push_str("fn oxmat_page_surface(in: OxIn) -> OxSurface {\n");
+        for line in &page_lines {
+            body.push_str(line);
+            body.push('\n');
+        }
+        body.push_str("    var surface: OxSurface;\n");
+        for (name, default) in FIELDS {
+            body.push_str(&format!("    surface.{name} = {};\n", page.get(name).map_or(default, String::as_str)));
+        }
+        body.push_str("    return surface;\n}\n\n");
+    }
     body.push_str("// Only the opacity (or the mask): for the depth prepass and shadows.\n");
     body.push_str("fn oxmat_opacity(in: OxIn) -> f32 {\n");
     for line in &opacity_lines {
@@ -1373,7 +1454,8 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
     body.push_str(&format!("    return {wpo_expr};\n}}\n"));
 
     let uses_weather = shared.helpers.contains("weather");
-    let wesl = super::wesl::module(&body, &settings, uses_wpo);
+    let uses_ground = shared.helpers.contains("ground");
+    let wesl = super::wesl::module(&body, &settings, uses_wpo, uses_ground, uses_transmission, false);
     let hash = fnv1a(wesl.as_bytes());
     Ok(Compiled {
         wesl,
@@ -1389,6 +1471,8 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
         uses_transmission,
         uses_subsurface,
         uses_weather,
+        uses_ground,
+        page_output: page_node.is_some(),
         hash,
         warnings: shared.diagnostics,
         pin_types,

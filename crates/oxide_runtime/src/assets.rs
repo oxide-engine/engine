@@ -24,6 +24,8 @@ use oxide_project::pack::PackReader;
 use oxide_project::{Manifest, Project};
 #[cfg(feature = "render")]
 use oxide_render::texture_streaming::StreamedTextures;
+#[cfg(feature = "render")]
+use oxide_render::virtual_texture::stream::VirtualTextures;
 
 /// Command-line argument with the project folder. Alternatively
 /// the environment variable `OXIDE_PROJECT` is used.
@@ -146,9 +148,11 @@ impl Plugin for ProjectAssetsPlugin {
     fn build(&self, app: &mut App) {
         let backend = self.backend.clone();
         #[cfg(feature = "render")]
-        let streamed = {
-            app.init_resource::<StreamedTextures>();
-            app.world().resource::<StreamedTextures>().clone()
+        let (streamed, tiled) = {
+            app.init_resource::<StreamedTextures>().init_resource::<VirtualTextures>();
+            let tiled = app.world().resource::<VirtualTextures>().clone();
+            tiled.set_tiled(tiled_textures(&self.backend));
+            (app.world().resource::<StreamedTextures>().clone(), tiled)
         };
         app.register_asset_source(
             AssetSourceId::Default,
@@ -157,6 +161,8 @@ impl Plugin for ProjectAssetsPlugin {
                     backend: backend.clone(),
                     #[cfg(feature = "render")]
                     streamed: streamed.clone(),
+                    #[cfg(feature = "render")]
+                    tiled: tiled.clone(),
                 })
             }),
         );
@@ -216,15 +222,27 @@ impl oxide_render::facet::FacetPageReader for ProjectPageReader {
 /// primitives are drawn by Facet.
 #[cfg(feature = "render")]
 fn facet_sources(backend: &Backend) -> oxide_render::facet::FacetSources {
-    let paths: Vec<String> = match backend {
+    oxide_render::facet::FacetSources(
+        processed_paths(backend).iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
+    )
+}
+
+/// The textures whose large levels the import cut into tiles.
+#[cfg(feature = "render")]
+fn tiled_textures(backend: &Backend) -> Vec<String> {
+    let paths = processed_paths(backend);
+    paths.iter().filter_map(|path| path.strip_suffix(oxide_project::VIRTUAL_TEXTURE)).map(|stem| format!("{stem}.ktx2")).collect()
+}
+
+/// The logical paths of all the processed files.
+#[cfg(feature = "render")]
+fn processed_paths(backend: &Backend) -> Vec<String> {
+    match backend {
         Backend::Loose { manifest, .. } => {
             manifest.read().map(|m| m.entries.keys().cloned().collect()).unwrap_or_default()
         }
         Backend::Pack(pack) => pack.index().entries.keys().cloned().collect(),
-    };
-    oxide_render::facet::FacetSources(
-        paths.iter().filter_map(|p| p.strip_suffix(".facet")).map(str::to_owned).collect(),
-    )
+    }
 }
 
 /// Puts `plugin` in place of the `ProjectAssetsPlugin` that `OxidePlugins` may
@@ -273,6 +291,12 @@ impl ProjectAssets {
         self.content.as_deref()
     }
 
+    /// The textures (`a.ktx2`) that have tiles in the manifest as it is now.
+    #[cfg(feature = "render")]
+    pub fn tiled_textures(&self) -> Vec<String> {
+        tiled_textures(&self.backend)
+    }
+
     /// The glTFs that have Facet data in the manifest as it is now.
     #[cfg(feature = "render")]
     pub fn facet_sources(&self) -> oxide_render::facet::FacetSources {
@@ -318,8 +342,8 @@ impl ProjectAssets {
     /// The names under which the textures in `paths` are loaded by the models that use
     /// them: a texture that changed is to be loaded again under those too.
     #[cfg(feature = "render")]
-    pub(crate) fn streamed_names(streamed: &StreamedTextures, paths: &[String]) -> Vec<String> {
-        streamed.paths().into_iter().filter(|name| paths.contains(&logical(Path::new(name)))).collect()
+    pub(crate) fn streamed_names(streamed: &StreamedTextures, tiled: Vec<String>, paths: &[String]) -> Vec<String> {
+        streamed.paths().into_iter().chain(tiled).filter(|name| paths.contains(&logical(Path::new(name)))).collect()
     }
 
     /// The logical paths of the assets that begin with `prefix`.
@@ -370,6 +394,11 @@ impl ProjectAssets {
     }
 }
 
+/// The largest side of a texture that any GPU of ours takes: of a larger virtual texture, who
+/// does not read the tiles gets the first level that fits.
+#[cfg(feature = "render")]
+const MAX_TEXTURE_SIDE: u32 = 16384;
+
 /// Resolves logical paths with the manifest (development) or with the TOC
 /// of the archive (shipped game).
 struct ManifestReader {
@@ -377,6 +406,9 @@ struct ManifestReader {
     /// The textures that load with their small mips alone.
     #[cfg(feature = "render")]
     streamed: StreamedTextures,
+    /// The ones whose large mips are in tiles.
+    #[cfg(feature = "render")]
+    tiled: VirtualTextures,
 }
 
 /// The logical path of an asset, whatever version of it is asked for.
@@ -402,10 +434,44 @@ fn read_whole(backend: &Backend, path: &Path) -> Result<Vec<u8>, AssetReaderErro
 impl ManifestReader {
     fn bytes(&self, path: &Path) -> Result<Vec<u8>, AssetReaderError> {
         #[cfg(feature = "render")]
+        if let Some(bytes) = self.virtual_texture(path) {
+            return bytes;
+        }
+        #[cfg(feature = "render")]
         if let Some(bytes) = self.small_mips(path) {
             return Ok(bytes);
         }
         read_whole(&self.backend, path)
+    }
+
+    /// A texture with tiles. For the materials, that read them, only the small levels; for
+    /// anybody else (terrains, decals, the UI, scripts) all of them, put together again.
+    /// `None` for any other file.
+    #[cfg(feature = "render")]
+    fn virtual_texture(&self, path: &Path) -> Option<Result<Vec<u8>, AssetReaderError>> {
+        use oxide_render::facet::FacetPageReader;
+        use oxide_render::texture_files::tiles::TileFile;
+        let logical = logical(path);
+        if !self.tiled.is_tiled(&logical) {
+            return None;
+        }
+        let tiles = oxide_project::texture_tiles(&logical)?;
+        let reader = ProjectPageReader { backend: self.backend.clone() };
+        let read = |offset, bytes| reader.read_range(&tiles, offset, bytes);
+        let name = path.to_string_lossy().replace('\\', "/");
+        let small = match read_whole(&self.backend, path) {
+            Ok(small) => small,
+            Err(error) => return Some(Err(error)),
+        };
+        if oxide_project::streamed_texture(strip_version(&name)).is_some() {
+            // Without its tiles it stays blurred, but it is there.
+            if let Err(error) = self.tiled.open(&name, read) {
+                warn!("the tiles of {logical} cannot be read, only its small levels are seen: {error}");
+            }
+            return Some(Ok(small));
+        }
+        let whole = TileFile::open(read).and_then(|file| file.whole(&small, MAX_TEXTURE_SIDE, read));
+        Some(whole.map_err(|error| AssetReaderError::Io(Arc::new(error))))
     }
 
     /// The small mips of a texture that streams. `None` for any other file, and for a
@@ -466,7 +532,7 @@ mod tests {
             let small = streamed.open(name, file.len() as u64, read).unwrap().expect("large enough to stream");
             assert!(small.len() < file.len());
         }
-        let mut names = ProjectAssets::streamed_names(&streamed, &["oak.ktx2".to_owned()]);
+        let mut names = ProjectAssets::streamed_names(&streamed, vec!["wall.stream.ktx2".to_owned()], &["oak.ktx2".to_owned()]);
         names.sort();
         assert_eq!(names, ["@2/oak.stream.ktx2", "oak.stream.ktx2"]);
     }

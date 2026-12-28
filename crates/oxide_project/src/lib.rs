@@ -47,6 +47,15 @@ pub type ContentPath = String;
 /// brings the large ones when they are seen (`oxide_render::texture_streaming`).
 pub const STREAMED_TEXTURE: &str = ".stream.ktx2";
 
+/// How the name of the tiles of a virtual texture ends: they are next to its `.ktx2`, which
+/// has only the small levels (`oxide_render::texture_files::tiles`).
+pub const VIRTUAL_TEXTURE: &str = ".vt";
+
+/// The tiles of a processed texture, if it is virtual (`a.ktx2` → `a.vt`).
+pub fn texture_tiles(path: &str) -> Option<ContentPath> {
+    path.strip_suffix(".ktx2").map(|stem| format!("{stem}{VIRTUAL_TEXTURE}"))
+}
+
 /// The asset behind the name a texture has in a processed glTF
 /// (`a.stream.ktx2` → `a.ktx2`). `None` for any other asset.
 pub fn streamed_texture(path: &str) -> Option<ContentPath> {

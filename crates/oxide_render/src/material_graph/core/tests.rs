@@ -1338,7 +1338,7 @@ fn foliage_subsurface_pin_packs_gbuffer_and_stays_off_by_default() {
     assert!(compiled.uses_subsurface);
     assert!(compiled.body.contains("surface.subsurface = f32(0.6)"), "{}", compiled.body);
     assert!(compiled.wesl.contains("<< 28u"));
-    assert!(crate::facet::graph::module(&compiled).contains("surface.subsurface"));
+    assert!(crate::facet::graph::module(&compiled, false).contains("surface.subsurface"));
     assert!(compiled.warnings.is_empty(), "{:?}", compiled.warnings);
     naga_check(&compiled.validation_wgsl());
 }
@@ -1383,12 +1383,12 @@ fn the_weather_setting_reaches_both_g_buffers() {
     let mut graph = MaterialGraph::new_material();
     let automatic = compile_ok(&graph);
     assert!(!automatic.wesl.contains("0x08000000u") && !automatic.wesl.contains("//<weather flag>"));
-    assert!(crate::facet::graph::module(&automatic).contains("const OXMAT_FACET_WEATHER: u32 = 0u;"));
+    assert!(crate::facet::graph::module(&automatic, false).contains("const OXMAT_FACET_WEATHER: u32 = 0u;"));
     for weather in [WeatherResponse::Ignored, WeatherResponse::Custom] {
         graph.settings.weather = weather;
         let compiled = compile_ok(&graph);
         assert!(compiled.wesl.contains("out.deferred.a |= 0x08000000u;"), "{weather:?}");
-        assert!(crate::facet::graph::module(&compiled).contains("const OXMAT_FACET_WEATHER: u32 = 8u;"));
+        assert!(crate::facet::graph::module(&compiled, false).contains("const OXMAT_FACET_WEATHER: u32 = 8u;"));
         assert_ne!(compiled.hash, automatic.hash);
         assert_eq!(MaterialGraph::from_ron(&graph.to_ron()).unwrap().settings.weather, weather);
     }

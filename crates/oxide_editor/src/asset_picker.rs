@@ -35,7 +35,8 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
     let known: &[AssetKind] = match (component.starts_with("oxide_"), name, path) {
         (true, "ShaderMaterial", ".shader") => &[AssetKind::Shader],
         (true, "ShaderMaterial", ".base_color_texture" | ".texture")
-        | (true, "Decal", ".image")
+        | (true, "Decal", ".image" | ".normal" | ".surface")
+        | (true, "LandscapeSpline", ".albedo" | ".normal" | ".surface")
         | (true, "Projector" | "Screen", ".image") => &[AssetKind::Texture, AssetKind::HdrTexture],
         // The files of the modules (`.definition.modules[6].0.texture`).
         (true, "ParticleEffect", path) if path.starts_with(".definition.modules") && path.ends_with(".texture") => &[AssetKind::Texture],
@@ -49,7 +50,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "AssetInstance", ".path") => &[AssetKind::Gltf],
         (true, "Terrain", ".asset") => &[AssetKind::Terrain],
         (true, "UiRoot", ".document") => &[AssetKind::Ui],
-        (true, "GraphMaterial", ".material") => &[AssetKind::Material, AssetKind::MaterialInstance],
+        (true, "GraphMaterial" | "LandscapeSpline", ".material") => &[AssetKind::Material, AssetKind::MaterialInstance],
         (true, "TarsiaScript", ".script") => &[AssetKind::Script],
         // The weather (`docs/weather.md`): the climate, the effects, the sounds (the
         // preset has its grid of icons).

@@ -106,7 +106,7 @@ fn app() -> App {
         .add_systems(PostUpdate, (update_textures, choose_ground, materials, update_chunks).chain().in_set(TerrainSystems::Render))
         .add_systems(Last, draw);
     let ground = app.world_mut().resource_scope(|world, mut images: Mut<Assets<Image>>| {
-        GroundTexture::new(1, &mut images, &mut world.resource_mut::<Assets<ShaderBuffer>>())
+        GroundTexture::new(1, oxide_render::ground_pages::AtlasSize::NONE, &mut images, &mut world.resource_mut::<Assets<ShaderBuffer>>())
     });
     app.insert_resource(ground);
     let mut computed = ComputedCameraValues::default();

@@ -13,11 +13,17 @@ pub const CAMERAMAN: &str = "oxide_gameplay::cameraman::Cameraman";
 pub const CAMERA_RAIL: &str = "oxide_gameplay::camera_rail::CameraRail";
 pub const CAMERA_TOUR: &str = "oxide_gameplay::camera_tour::CameraTour";
 
+/// A path or a road drawn in the ground, and a mesh drawn in it (`docs/terrain.md`).
+pub const LANDSCAPE_SPLINE: &str = "oxide_terrain::LandscapeSpline";
+pub const DRAW_IN_VIRTUAL_TEXTURE: &str = "oxide_terrain::DrawInVirtualTexture";
+
 /// The icon of a component in Add Component (a name of `icons::ICONS`).
 pub fn icon(component: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => Some("cameraman"),
         CAMERA_RAIL | CAMERA_TOUR => Some("camera-rail"),
+        LANDSCAPE_SPLINE => Some("landscape-path"),
+        DRAW_IN_VIRTUAL_TEXTURE => Some("decal"),
         _ => None,
     }
 }
@@ -33,6 +39,12 @@ pub fn description(component: &str) -> Option<&'static str> {
         ),
         CAMERA_TOUR => Some(
             "On the camera of a Camera Rail: the player goes into the shot with C, holds it with Space, goes to any moment with the bar and comes back with C, with the keys on the screen. Meanwhile the player stands still and the mouse is free.",
+        ),
+        LANDSCAPE_SPLINE => Some(
+            "A path or a road on the landscape along the spline of this entity: it takes the shape of the ground, and the rocks and the grass near it blend with it. The landscape needs its Runtime Virtual Texture.",
+        ),
+        DRAW_IN_VIRTUAL_TEXTURE => Some(
+            "The mesh is also drawn on the landscape under it, seen from above, in its Runtime Virtual Texture: what blends with the ground blends with it too.",
         ),
         _ => None,
     }
@@ -60,6 +72,12 @@ pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
             ".stops.seconds" => Some("When the run gets there, in seconds from its start."),
             _ => None,
         },
+        LANDSCAPE_SPLINE => landscape_spline_field(path),
+        DRAW_IN_VIRTUAL_TEXTURE => match path.as_str() {
+            ".opacity" => Some("How much of the ground it hides: 1 all of it."),
+            ".order" => Some("Where two are in the same place, the one with the higher order is on top."),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -71,6 +89,9 @@ pub fn hidden_groups(component: &str, value: &Value) -> Vec<&'static str> {
         return camera_rail_hidden(value);
     }
     let hidden: &[&str] = match component {
+        LANDSCAPE_SPLINE if value.get("material").and_then(Value::as_str).is_some_and(|material| !material.trim().is_empty()) => {
+            &["albedo", "normal", "surface", "color", "roughness", "metallic"]
+        }
         CAMERAMAN => match value.get("mode").and_then(Value::as_str) {
             Some("ThirdPerson") => &["top_down", "point_and_click"],
             Some("TopDown") => &["third_person", "point_and_click"],
@@ -104,6 +125,23 @@ fn camera_rail_hidden(value: &Value) -> Vec<&'static str> {
         hidden.extend(["return_view", "lock_player", "show_mouse", "blend_in", "blend_out"]);
     }
     hidden
+}
+
+fn landscape_spline_field(path: &str) -> Option<&'static str> {
+    Some(match path {
+        ".material" => "The material of the path. Empty: the textures, the colour, the roughness and the metallic below.",
+        ".albedo" => "The picture of the path: its top goes forward.",
+        ".normal" => "The normal map of the path.",
+        ".surface" => "Ambient occlusion in red, roughness in green, metallic in blue.",
+        ".color" => "Multiplies the picture. Its alpha is how much of the ground the path hides.",
+        ".width" => "How wide the path is where a point of the spline has width 1, in m.",
+        ".falloff" => "How far from its borders the path begins to fade into the ground, in m.",
+        ".raggedness" => "0 a clean border, as a paved road. 1 a ragged one, as a trodden path.",
+        ".tiling" => "How much ground one repetition of the pictures covers, in m.",
+        ".clear_plants" => "The plants that grow by themselves stay off the path. The ones painted by hand stay where they are.",
+        ".order" => "Where two paths cross, the one with the higher order is on top.",
+        _ => return None,
+    })
 }
 
 fn camera_rail_field(path: &str) -> Option<&'static str> {

@@ -145,12 +145,32 @@ pub(crate) fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyE
             move |_, _, cx| change_meta(path.clone(), move |meta| meta.texture.get_or_insert_with(TextureSettings::default).max_size = Some(size), cx),
         ));
     }
+    let is_virtual = oxide_project::texture_tiles(&processed_name(&record.path)).is_some_and(|tiles| open.manifest.get(&tiles).is_some());
+    let mut virtual_texture = div().flex().flex_wrap().gap_1();
+    for (id, value) in [("auto", None), ("on", Some(true)), ("off", Some(false))] {
+        let path = path.clone();
+        let label = match (value, settings.virtual_texture) {
+            // What the size decided, as long as it is what decides.
+            (None, None) if is_virtual => tr("Auto: on"),
+            (None, None) => tr("Auto: off"),
+            (None, Some(_)) => tr("Auto"),
+            (Some(true), _) => tr("On"),
+            (Some(false), _) => tr("Off"),
+        };
+        virtual_texture = virtual_texture.child(
+            ui::tool_button(SharedString::from(format!("virtual-texture-{id}")), label, settings.virtual_texture == value, move |_, _, cx| {
+                change_meta(path.clone(), move |meta| meta.texture.get_or_insert_with(TextureSettings::default).virtual_texture = value, cx)
+            })
+            .tooltip(ui::tooltip(virtual_texture_help(value))),
+        );
+    }
     div()
         .flex()
         .flex_col()
         .child(section(tr("Texture Compression")))
         .child(row(tr("Role"), roles))
         .child(row(tr("Max size"), sizes))
+        .child(row(tr("Virtual Texture"), virtual_texture))
         .child(
             div()
                 .px_3()
@@ -159,6 +179,20 @@ pub(crate) fn texture_settings(open: &OpenProject, record: &AssetRecord) -> AnyE
                 .child(tr("KTX2 with mipmaps and zstd. Color: BC7 sRGB · Normal: BC5 · Linear: BC7.")),
         )
         .into_any_element()
+}
+
+/// What each choice of *Virtual Texture* does, for its tooltip.
+pub(crate) fn virtual_texture_help(value: Option<bool>) -> SharedString {
+    match value {
+        None => tr("Large textures of models and materials become virtual by themselves: see Virtual Texture Size in the Project Settings"),
+        Some(true) => tr("The texture is cut into tiles, and only the ones that are seen take video memory. For very large textures"),
+        Some(false) => tr("The whole texture is in video memory when it is seen from near"),
+    }
+}
+
+/// The processed file of a texture (`a.png` → `a.ktx2`).
+fn processed_name(path: &str) -> String {
+    path.rsplit_once('.').map_or_else(|| path.to_owned(), |(stem, _)| format!("{stem}.ktx2"))
 }
 
 pub(crate) fn gltf_settings(open: &OpenProject, record: &AssetRecord) -> AnyElement {

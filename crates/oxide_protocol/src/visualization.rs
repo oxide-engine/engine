@@ -195,6 +195,14 @@ visualizations! {
     FacetOcclusionPass = "facet.occlusion_pass",
     FacetPages = "facet.pages",
 
+    // Virtual textures: the ground in pages and the textures in tiles.
+    /// Each page (or tile) of a colour of its own.
+    VirtualTexturePages = "virtual_texture.pages",
+    /// The level each pixel reads.
+    VirtualTextureLevels = "virtual_texture.levels",
+    /// How far what is there is from what each pixel would like: green to red.
+    VirtualTextureMissing = "virtual_texture.missing",
+
     // Optimization: what the pixels cost (the usual Optimization Viewmodes).
     /// Each pixel coloured by the estimated cost of the shaders that draw it,
     /// green to red to white; translucent layers add up.

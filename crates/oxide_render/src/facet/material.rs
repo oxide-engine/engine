@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::asset::AssetId;
 use bevy::image::Image;
+use bevy::math::Affine2;
 use bevy::pbr::{MeshMaterial3d, StandardMaterial};
 use bevy::prelude::*;
 use bevy::render::Extract;
@@ -66,7 +67,8 @@ struct GpuMaterial {
     roughness: f32,
     reflectance: f32,
     flags: u32,
-    _pad: [u32; 2],
+    /// The numbers of the textures that are virtual ([`crate::virtual_texture::stream::pack`]).
+    virtual_textures: [u32; 2],
 }
 
 /// Distinct color textures of the materials with alpha mask in a frame
@@ -94,7 +96,8 @@ pub(crate) struct GpuAlphaMaterial {
     /// The estimated cost of the material, as a fraction of the Shader
     /// Complexity scale (`crate::shader_complexity`).
     complexity: f32,
-    _pad: u32,
+    /// The number of the texture if it is a virtual one.
+    virtual_texture: u32,
 }
 
 /// Raster groups per frame (`MAX_BINS` in `bins.wesl`), the first is not used.
@@ -139,7 +142,7 @@ impl ExtractedMaterial {
                 roughness: m.perceptual_roughness,
                 reflectance: m.reflectance,
                 flags,
-                _pad: [0; 2],
+                virtual_textures: [0; 2],
             },
             textures: [
                 m.base_color_texture.as_ref().map(|h| h.id()),
@@ -185,6 +188,8 @@ pub(crate) struct ExtractedGraphMaterial {
     shader: Handle<Shader>,
     params: [Vec4; MAX_PARAMS],
     textures: [Option<AssetId<Image>>; MAX_TEXTURES],
+    /// The numbers of the ones that are virtual.
+    virtual_textures: [u32; MAX_TEXTURES],
     flags: u32,
     /// Masked or with World Position Offset: mask and offset are
     /// evaluated in the graph's raster.
@@ -213,6 +218,7 @@ impl ExtractedGraphMaterial {
             shader: g.facet_shader.clone()?,
             params: g.params.v,
             textures: std::array::from_fn(|slot| g.textures[slot].as_ref().map(|h| h.id())),
+            virtual_textures: g.virtual_textures,
             flags,
             own_raster: matches!(m.base.alpha_mode, AlphaMode::Mask(_)) || g.uses_wpo,
             displaced: g.uses_wpo,
@@ -286,6 +292,8 @@ pub(crate) struct MaterialDraw {
     /// The standard material, or the fallback one for graphs.
     pub(crate) bind_group: BindGroup,
     pub(crate) graph: Option<GraphDraw>,
+    /// Some of its textures are virtual.
+    pub(crate) tiled: bool,
 }
 
 /// A slot with a graph material.
@@ -334,6 +342,8 @@ pub(crate) struct FacetMaterials {
     /// Group 1 of the raster: alpha test per slot and color texture (always
     /// [`MAX_ALPHA_TEXTURES`], the free ones with the fallback one).
     pub(crate) alpha: Option<BindGroup>,
+    /// Some of the masks are virtual textures.
+    pub(crate) tiled_masks: bool,
     /// The raster groups of this frame: group `i + 1` is `bins[i]`.
     pub(crate) bins: Vec<RasterBin>,
 }
@@ -344,16 +354,17 @@ impl FacetMaterials {
         self.index.clear();
     }
 
-    /// The UV matrix and the textures of each slot; nothing for a graph material, whose
-    /// textures do not stream.
+    /// The transform of the UVs and the textures of each slot; nothing for a graph material,
+    /// that asks for its textures by itself.
     pub(crate) fn standard_textures<'a>(
         &'a self,
         extracted: &'a ExtractedMaterials,
-    ) -> impl Iterator<Item = (Mat2, Vec<AssetId<Image>>)> + 'a {
+    ) -> impl Iterator<Item = (Affine2, [Option<AssetId<Image>>; 5])> + 'a {
         self.slots.iter().map(|slot| match slot {
             InstanceMaterial::Standard(id) => extracted.standard.get(id).map_or_else(Default::default, |material| {
-                let matrix = Mat2::from_cols(material.params.uv_x.into(), material.params.uv_y.into());
-                (matrix, material.textures.iter().flatten().copied().collect())
+                let params = &material.params;
+                let matrix = Mat2::from_cols(params.uv_x.into(), params.uv_y.into());
+                (Affine2::from_mat2_translation(matrix, params.uv_offset.into()), material.textures)
             }),
             _ => Default::default(),
         })
@@ -410,6 +421,8 @@ pub(crate) fn graph_layout_entries() -> Vec<BindGroupLayoutEntry> {
             (116, texture()),
             (117, texture()),
             (118, texture()),
+            // The numbers of the textures that are virtual.
+            (119, uniform_buffer_sized(false, size(MAX_TEXTURES * size_of::<u32>()))),
             (120, sampler(SamplerBindingType::Filtering)),
             (122, sampler(SamplerBindingType::Filtering)),
             (123, uniform_buffer_sized(false, size(size_of::<crate::weather::gpu::GpuWeatherData>()))),
@@ -450,8 +463,10 @@ pub(crate) fn prepare_material_bind_groups(
     device: Res<RenderDevice>,
     weather: Option<Res<crate::weather::gpu::WeatherDataGpu>>,
     weather_map: Option<Res<crate::weather::depth_map::PrecipitationMapGpu>>,
+    streamer: Option<Res<crate::virtual_texture::stream::TileStreamer>>,
 ) {
     let Some(pipelines) = pipelines else { return };
+    let number = |id: AssetId<Image>| streamer.as_ref().map_or(0, |streamer| streamer.index(id));
     let materials = &mut *materials;
     let sampler = materials
         .sampler
@@ -532,6 +547,11 @@ pub(crate) fn prepare_material_bind_groups(
             contents: bytemuck::cast_slice(&graph.params),
             usage: BufferUsages::UNIFORM,
         });
+        let virtual_textures = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_graph_virtual_textures"),
+            contents: bytemuck::cast_slice(&graph.virtual_textures),
+            usage: BufferUsages::UNIFORM,
+        });
         let bind_group = device.create_bind_group(
             "facet_graph_material",
             &graph_layout,
@@ -545,6 +565,7 @@ pub(crate) fn prepare_material_bind_groups(
                 (116, views[5]),
                 (117, views[6]),
                 (118, views[7]),
+                (119, virtual_textures.as_entire_binding()),
                 (120, &graph_samplers.0),
                 (122, &graph_samplers.1),
                 (123, weather.buffer.as_entire_binding()),
@@ -618,7 +639,7 @@ pub(crate) fn prepare_material_bind_groups(
                 texture: NO_TEXTURE,
                 raster_bin,
                 complexity,
-                _pad: 0,
+                virtual_texture: 0,
             };
             let Some((m, cutoff)) = material.and_then(|m| Some((m, m.alpha_cutoff?))) else { return opaque };
             let texture = match m.textures[0].and_then(|id| Some((id, images.get(id)?))) {
@@ -645,13 +666,14 @@ pub(crate) fn prepare_material_bind_groups(
                 texture,
                 raster_bin,
                 complexity,
-                _pad: 0,
+                virtual_texture: m.textures[0].map_or(0, number),
             }
         })
         .collect();
     if overflow {
         warn_once!("Facet: more than {MAX_ALPHA_TEXTURES} alpha-masked textures in a frame, the others only use the base color");
     }
+    materials.tiled_masks = alpha.iter().any(|material| material.virtual_texture != 0);
     if alpha.is_empty() {
         alpha.push(bytemuck::Zeroable::zeroed());
     }
@@ -683,6 +705,8 @@ pub(crate) fn prepare_material_bind_groups(
                 InstanceMaterial::Fallback | InstanceMaterial::Graph(_) => None,
             }
             .unwrap_or_else(ExtractedMaterial::fallback);
+            let numbers = material.textures.map(|texture| texture.map_or(0, number));
+            material.params.virtual_textures = crate::virtual_texture::stream::pack(numbers);
             let bits = [BASE_TEXTURE, METALLIC_ROUGHNESS_TEXTURE, NORMAL_TEXTURE, EMISSIVE_TEXTURE, OCCLUSION_TEXTURE];
             let views: Vec<&TextureView> = material
                 .textures
@@ -722,7 +746,11 @@ pub(crate) fn prepare_material_bind_groups(
                     &sampler,
                 )),
             );
-            MaterialDraw { bind_group, graph }
+            let tiled = numbers.iter().any(|&number| number != 0);
+            if tiled {
+                pipelines.queue_tiled(&pipeline_cache);
+            }
+            MaterialDraw { bind_group, graph, tiled }
         })
         .collect();
 }

@@ -16,7 +16,7 @@
 //!   other meshes. After the resolve the pyramid for the next frame is built.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::asset::{AssetEvent, AssetId, embedded_asset, load_embedded_asset};
@@ -49,6 +49,7 @@ use super::core::format::PAGE_BYTES;
 use super::streaming::{Loader, REQUEST_CAPACITY, Streaming};
 use super::{FacetDebugView, FacetStats};
 use crate::ground::GroundBindings;
+use crate::virtual_texture::stream::{FIRST_FACET_BINDING, VirtualTextureBindings};
 use crate::view_style::ViewStyle;
 
 /// `MODE_WIREFRAME` of `facet.wesl`: not a debug view, the camera chooses it.
@@ -147,11 +148,10 @@ pub(crate) struct FacetPipelines {
     bin_offsets: CachedComputePipelineId,
     bin_scatter: CachedComputePipelineId,
     clear: CachedComputePipelineId,
-    raster: CachedRenderPipelineId,
-    raster_software: CachedComputePipelineId,
-    /// Depth-only raster in the shadow maps: perspective and orthographic
-    /// (without depth clipping, like Bevy's cascades).
-    pub(crate) shadow: [CachedRenderPipelineId; 2],
+    textured: TexturedPipelines,
+    /// The same for the virtual textures, from the first one on ([`Self::tiled`]): who has none
+    /// does not pay for them.
+    tiled: OnceLock<TexturedPipelines>,
     /// The software raster's depth of a light view into its shadow map.
     shadow_resolve: CachedRenderPipelineId,
     shadow_resolve_layout: BindGroupLayoutDescriptor,
@@ -178,11 +178,80 @@ pub(crate) struct FacetPipelines {
     texture_feedback: CachedComputePipelineId,
     resolve_depth: CachedRenderPipelineId,
     resolve_material: CachedRenderPipelineId,
-    /// One variant per G-buffer: bit 0 normal prepass, bit 1 motion vector.
-    material: [CachedRenderPipelineId; 4],
     resolve: HashMap<TextureFormat, CachedRenderPipelineId>,
     shader: Handle<Shader>,
     fullscreen: VertexState,
+}
+
+/// The pipelines that read the textures of the standard materials.
+struct TexturedPipelines {
+    raster: CachedRenderPipelineId,
+    raster_software: CachedComputePipelineId,
+    /// Depth-only raster in the shadow maps: perspective and orthographic
+    /// (without depth clipping, like Bevy's cascades).
+    shadow: [CachedRenderPipelineId; 2],
+    /// One variant per G-buffer: bit 0 normal prepass, bit 1 motion vector.
+    material: [CachedRenderPipelineId; 4],
+}
+
+impl TexturedPipelines {
+    /// `raster`, `resolve`: group 0; `alpha`, `material`: group 1. `tiles`: some of the
+    /// textures may be virtual.
+    fn queue(
+        cache: &PipelineCache,
+        shader: &Handle<Shader>,
+        [raster, resolve, alpha, material]: [&BindGroupLayoutDescriptor; 4],
+        tiles: bool,
+    ) -> Self {
+        let shader_defs: Vec<bevy::shader::ShaderDefVal> = if tiles { vec!["VIRTUAL_TEXTURES".into()] } else { Vec::new() };
+        let layout = vec![raster.clone(), alpha.clone()];
+        let vertex = VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() };
+        let fragment = |entry: &'static str, targets| {
+            Some(FragmentState { shader: shader.clone(), shader_defs: shader_defs.clone(), entry_point: Some(entry.into()), targets, ..default() })
+        };
+        Self {
+            raster: cache.queue_render_pipeline(RenderPipelineDescriptor {
+                label: Some("facet_raster_hardware".into()),
+                layout: layout.clone(),
+                immediate_size: 8,
+                vertex: vertex.clone(),
+                fragment: fragment(
+                    "raster_fragment",
+                    vec![Some(ColorTargetState { format: TextureFormat::R8Uint, blend: None, write_mask: ColorWrites::empty() })],
+                ),
+                ..default()
+            }),
+            raster_software: cache.queue_compute_pipeline(ComputePipelineDescriptor {
+                label: Some("facet_raster_software".into()),
+                layout: layout.clone(),
+                immediate_size: 8,
+                shader: shader.clone(),
+                shader_defs: shader_defs.clone(),
+                entry_point: Some("raster_software".into()),
+                ..default()
+            }),
+            shadow: [false, true].map(|unclipped| {
+                cache.queue_render_pipeline(RenderPipelineDescriptor {
+                    label: Some("facet_shadow".into()),
+                    layout: layout.clone(),
+                    immediate_size: 8,
+                    vertex: vertex.clone(),
+                    primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
+                    depth_stencil: Some(shadow_depth_state()),
+                    // Only the alpha test: the pipeline writes the depth.
+                    fragment: fragment("shadow_fragment", vec![]),
+                    ..default()
+                })
+            }),
+            material: [0usize, 1, 2, 3].map(|variant| {
+                let mut pipeline = material_pipeline(resolve, material, shader, shader, "material_fragment", variant);
+                if let Some(fragment) = &mut pipeline.fragment {
+                    fragment.shader_defs = shader_defs.clone();
+                }
+                cache.queue_render_pipeline(pipeline)
+            }),
+        }
+    }
 }
 
 const STAGES: ShaderStages = ShaderStages::VERTEX_FRAGMENT.union(ShaderStages::COMPUTE);
@@ -205,7 +274,9 @@ pub(crate) fn init_pipelines(
     let write = || storage_buffer_sized(false, None);
     let unfilterable = || texture_2d(TextureSampleType::Float { filterable: false });
     let ground = |filterable| texture_2d_array(TextureSampleType::Float { filterable });
-    let raster_layout = BindGroupLayoutDescriptor::new(
+    // The tiles of the virtual textures: a mask may be in one, and so are the materials.
+    let tiles = VirtualTextureBindings::layout(FIRST_FACET_BINDING, ShaderStages::FRAGMENT.union(ShaderStages::COMPUTE));
+    let mut raster_layout = BindGroupLayoutDescriptor::new(
         "facet_raster_layout",
         &BindGroupLayoutEntries::with_indices(
             STAGES,
@@ -229,6 +300,7 @@ pub(crate) fn init_pipelines(
             ),
         ),
     );
+    raster_layout.entries.extend_from_slice(&tiles);
     let bins_layout = BindGroupLayoutDescriptor::new(
         "facet_bins_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -236,7 +308,7 @@ pub(crate) fn init_pipelines(
             ((1, read()), (2, read()), (16, read()), (20, read()), (33, write()), (34, write())),
         ),
     );
-    let resolve_layout = BindGroupLayoutDescriptor::new(
+    let mut resolve_layout = BindGroupLayoutDescriptor::new(
         "facet_resolve_layout",
         &BindGroupLayoutEntries::with_indices(
             STAGES,
@@ -258,9 +330,12 @@ pub(crate) fn init_pipelines(
                 (53, ground(false)),
                 (54, ground(true)),
                 (55, ground(true)),
+                (58, ground(true)),
+                (59, sampler(SamplerBindingType::Filtering)),
             ),
         ),
     );
+    resolve_layout.entries.extend_from_slice(&tiles);
     let clear_layout = BindGroupLayoutDescriptor::new(
         "facet_clear_layout",
         &BindGroupLayoutEntries::with_indices(
@@ -378,7 +453,6 @@ pub(crate) fn init_pipelines(
     });
     let material_layout = super::material::material_layout();
     let alpha_layout = super::material::alpha_layout();
-    let raster_layouts = vec![raster_layout.clone(), alpha_layout.clone()];
     let bin = |label: &'static str, entry: &'static str| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(label.into()),
@@ -419,61 +493,12 @@ pub(crate) fn init_pipelines(
         }),
         ..default()
     });
-    let material = [0usize, 1, 2, 3].map(|variant| {
-        pipeline_cache.queue_render_pipeline(material_pipeline(
-            &resolve_layout,
-            &material_layout,
-            &shader,
-            &shader,
-            "material_fragment",
-            variant,
-        ))
-    });
-    let raster = pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-        label: Some("facet_raster_hardware".into()),
-        layout: raster_layouts.clone(),
-        immediate_size: 8,
-        vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
-        fragment: Some(FragmentState {
-            shader: shader.clone(),
-            entry_point: Some("raster_fragment".into()),
-            targets: vec![Some(ColorTargetState {
-                format: TextureFormat::R8Uint,
-                blend: None,
-                write_mask: ColorWrites::empty(),
-            })],
-            ..default()
-        }),
-        ..default()
-    });
+    let textured =
+        TexturedPipelines::queue(&pipeline_cache, &shader, [&raster_layout, &resolve_layout, &alpha_layout, &material_layout], false);
     commands.insert_resource(FacetPipelines {
         clear: compute("facet_clear", &clear_layout, &shader, "clear", 8),
-        raster_software: pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
-            label: Some("facet_raster_software".into()),
-            layout: raster_layouts.clone(),
-            immediate_size: 8,
-            shader: shader.clone(),
-            entry_point: Some("raster_software".into()),
-            ..default()
-        }),
-        shadow: [false, true].map(|unclipped| {
-            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-                label: Some("facet_shadow".into()),
-                layout: raster_layouts.clone(),
-                immediate_size: 8,
-                vertex: VertexState { shader: shader.clone(), entry_point: Some("raster_vertex".into()), ..default() },
-                primitive: PrimitiveState { unclipped_depth: unclipped, ..default() },
-                depth_stencil: Some(shadow_depth_state()),
-                // Only the alpha test: the pipeline writes the depth.
-                fragment: Some(FragmentState {
-                    shader: shader.clone(),
-                    entry_point: Some("shadow_fragment".into()),
-                    targets: vec![],
-                    ..default()
-                }),
-                ..default()
-            })
-        }),
+        textured,
+        tiled: OnceLock::new(),
         shadow_resolve,
         shadow_resolve_layout,
         far_shadow,
@@ -501,12 +526,10 @@ pub(crate) fn init_pipelines(
         }),
         resolve_depth,
         resolve_material,
-        material,
         material_layout,
         graph_layout: super::material::graph_layout(),
         alpha_layout,
         deferred_layout,
-        raster,
         raster_layout,
         resolve_layout,
         clear_layout,
@@ -1383,11 +1406,11 @@ pub(crate) fn prepare_bind_groups(
     pipelines: Option<ResMut<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
     view_uniforms: Res<ViewUniforms>,
-    ground: Option<Res<GroundBindings>>,
+    (ground, tiles): (Option<Res<GroundBindings>>, Option<Res<VirtualTextureBindings>>),
     device: Res<RenderDevice>,
 ) {
-    let (Some(mut pipelines), Some(mesh), Some(view_binding), Some(ground), Some((paint_rows, paint_tables))) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, paint.buffers())
+    let (Some(mut pipelines), Some(mesh), Some(view_binding), Some(ground), Some(tiles), Some((paint_rows, paint_tables))) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, tiles, paint.buffers())
     else {
         return;
     };
@@ -1398,11 +1421,12 @@ pub(crate) fn prepare_bind_groups(
         let layout = |l: &BindGroupLayoutDescriptor| pipeline_cache.get_bind_group_layout(l);
         // Pass 1: the "previous pass" is zeros; pass 2: pass 1.
         let first_args = [&mesh.zero_args, &buffers.args[0]];
+        let tiles = tiles.entries(FIRST_FACET_BINDING);
         let raster = [0, 1].map(|pass| {
             device.create_bind_group(
                 "facet_raster",
                 &layout(&pipelines.raster_layout),
-                &BindGroupEntries::with_indices((
+                &[&BindGroupEntries::with_indices((
                     (0, mesh.pages.as_entire_binding()),
                     (1, buffers.visible.as_entire_binding()),
                     (2, resources.instances.as_entire_binding()),
@@ -1419,7 +1443,7 @@ pub(crate) fn prepare_bind_groups(
                     (50, ground.params.as_entire_binding()),
                     (51, &ground.sampler),
                     (52, &ground.relief),
-                )),
+                ))[..], &tiles[..]].concat(),
             )
         });
         let bins = [0, 1].map(|pass| {
@@ -1439,7 +1463,7 @@ pub(crate) fn prepare_bind_groups(
         let resolve = device.create_bind_group(
             "facet_resolve",
             &layout(&pipelines.resolve_layout),
-            &BindGroupEntries::with_indices((
+            &[&BindGroupEntries::with_indices((
                 (0, mesh.pages.as_entire_binding()),
                 (1, buffers.visible.as_entire_binding()),
                 (2, resources.instances.as_entire_binding()),
@@ -1457,7 +1481,9 @@ pub(crate) fn prepare_bind_groups(
                 (53, &ground.height),
                 (54, &ground.color),
                 (55, &ground.normal),
-            )),
+                (58, &ground.surface),
+                (59, &ground.page_sampler),
+            ))[..], &tiles[..]].concat(),
         );
         let clear = device.create_bind_group(
             "facet_clear",
@@ -1558,19 +1584,39 @@ struct Pipelines<'a> {
     hzb_next: &'a ComputePipeline,
     resolve_depth: &'a RenderPipeline,
     resolve_material: &'a RenderPipeline,
+    /// The shadow maps, perspective and orthographic.
+    shadow: [&'a RenderPipeline; 2],
     material: [&'a RenderPipeline; 4],
+    /// For the materials with virtual textures. Until they are compiled the others show the
+    /// coarse picture that is always there.
+    tiled_material: Option<[&'a RenderPipeline; 4]>,
     bin_count: &'a ComputePipeline,
     bin_offsets: &'a ComputePipeline,
     bin_scatter: &'a ComputePipeline,
 }
 
 impl<'a> Pipelines<'a> {
-    fn get(pipelines: &FacetPipelines, cache: &'a PipelineCache, format: Option<TextureFormat>) -> Option<Self> {
+    fn get(
+        pipelines: &FacetPipelines,
+        materials: &super::material::FacetMaterials,
+        cache: &'a PipelineCache,
+        format: Option<TextureFormat>,
+    ) -> Option<Self> {
         let compute = |id| cache.get_compute_pipeline(id);
+        let render = |id| cache.get_render_pipeline(id);
+        let masks = |set: &TexturedPipelines| Some((render(set.raster)?, compute(set.raster_software)?, [render(set.shadow[0])?, render(set.shadow[1])?]));
+        let surfaces = |set: &TexturedPipelines| {
+            let [a, b, c, d] = set.material.map(render);
+            Some([a?, b?, c?, d?])
+        };
+        let plain = &pipelines.textured;
+        let tiled = pipelines.tiled.get();
+        let (raster, raster_software, shadow) = tiled.filter(|_| materials.tiled_masks).and_then(masks).or_else(|| masks(plain))?;
         Some(Self {
             clear: compute(pipelines.clear)?,
-            raster: cache.get_render_pipeline(pipelines.raster)?,
-            raster_software: compute(pipelines.raster_software)?,
+            raster,
+            raster_software,
+            shadow,
             resolve: match format {
                 Some(format) => Some(cache.get_render_pipeline(*pipelines.resolve.get(&format)?)?),
                 None => None,
@@ -1586,12 +1632,8 @@ impl<'a> Pipelines<'a> {
             hzb_next: compute(pipelines.hzb_next)?,
             resolve_depth: cache.get_render_pipeline(pipelines.resolve_depth)?,
             resolve_material: cache.get_render_pipeline(pipelines.resolve_material)?,
-            material: [
-                cache.get_render_pipeline(pipelines.material[0])?,
-                cache.get_render_pipeline(pipelines.material[1])?,
-                cache.get_render_pipeline(pipelines.material[2])?,
-                cache.get_render_pipeline(pipelines.material[3])?,
-            ],
+            material: surfaces(plain)?,
+            tiled_material: tiled.and_then(surfaces),
             bin_count: compute(pipelines.bin_count)?,
             bin_offsets: compute(pipelines.bin_offsets)?,
             bin_scatter: compute(pipelines.bin_scatter)?,
@@ -1773,7 +1815,7 @@ pub(crate) fn early_pass(
 ) {
     let (camera, depth, view_offset, res, groups, prepass) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
-    let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, Some(res.format)) else { return };
+    let Some(p) = Pipelines::get(&pipelines, &materials, &pipeline_cache, Some(res.format)) else { return };
     let Some(alpha) = materials.alpha.as_ref() else { return };
     if prepass.deferred.is_none() || prepass.deferred_lighting_pass_id.is_none() {
         return;
@@ -1816,7 +1858,7 @@ pub(crate) fn main_pass<const DEFERRED: bool>(
 ) {
     let (camera, target, depth, view_offset, res, groups, prepass) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
-    let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, Some(res.format)) else { return };
+    let Some(p) = Pipelines::get(&pipelines, &materials, &pipeline_cache, Some(res.format)) else { return };
     let Some(alpha) = materials.alpha.as_ref() else { return };
     let offset = view_offset.offset;
     let gbuffer = prepass.and_then(|t| Some((t.deferred.as_ref()?, t.deferred_lighting_pass_id.as_ref()?, t)));
@@ -1976,7 +2018,7 @@ pub(crate) fn wireframe_pass(
     let (camera, target, depth, view_offset, res, groups, style) = view.into_inner();
     let Some(pipelines) = pipelines else { return };
     if *style == ViewStyle::Wireframe
-        && let Some(p) = Pipelines::get(&pipelines, &pipeline_cache, Some(res.format))
+        && let Some(p) = Pipelines::get(&pipelines, &materials, &pipeline_cache, Some(res.format))
         && let Some(alpha) = materials.alpha.as_ref()
     {
         resolve_color(&mut ctx, &p, camera, target, depth, groups, alpha, view_offset.offset, MODE_WIREFRAME);
@@ -2394,6 +2436,14 @@ fn material_pipeline(
 }
 
 impl FacetPipelines {
+    /// A material has virtual textures: the pipelines that read them, if they are not there yet.
+    pub(crate) fn queue_tiled(&self, cache: &PipelineCache) {
+        self.tiled.get_or_init(|| {
+            let layouts = [&self.raster_layout, &self.resolve_layout, &self.alpha_layout, &self.material_layout];
+            TexturedPipelines::queue(cache, &self.shader, layouts, true)
+        });
+    }
+
     pub(crate) fn material_layout(&self) -> &BindGroupLayoutDescriptor {
         &self.material_layout
     }
@@ -2594,7 +2644,8 @@ fn resolve_gbuffer(
                 pass.set_bind_group(1, &g.bind_group, &[]);
             }
             None => {
-                pass.set_render_pipeline(p.material[variant]);
+                let materials = p.tiled_material.as_ref().filter(|_| draw.tiled).unwrap_or(&p.material);
+                pass.set_render_pipeline(materials[variant]);
                 pass.set_immediates(0, bytemuck::bytes_of(&[index as u32, 0u32]));
                 pass.set_bind_group(1, &draw.bind_group, &[]);
             }
@@ -2865,7 +2916,7 @@ pub(crate) fn prepare_shadow_bind_groups(
     (options, pixel_error): (Res<ShadowOptions>, Res<PixelError>),
     pipelines: Option<Res<FacetPipelines>>,
     pipeline_cache: Res<PipelineCache>,
-    (view_uniforms, ground): (Res<ViewUniforms>, Option<Res<GroundBindings>>),
+    (view_uniforms, ground, tiles): (Res<ViewUniforms>, Option<Res<GroundBindings>>, Option<Res<VirtualTextureBindings>>),
     (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
     mut far_views: Local<DynamicUniformBuffer<ViewUniform>>,
     mut created: Local<bool>,
@@ -2877,8 +2928,8 @@ pub(crate) fn prepare_shadow_bind_groups(
         }
         return;
     };
-    let (Some(pipelines), Some(mesh), Some(view_binding), Some(ground), Some((paint_rows, paint_tables))) =
-        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, paint.buffers())
+    let (Some(pipelines), Some(mesh), Some(view_binding), Some(ground), Some(tiles), Some((paint_rows, paint_tables))) =
+        (pipelines, gpu.buffers.as_ref(), view_uniforms.uniforms.binding(), ground, tiles, paint.buffers())
     else {
         return;
     };
@@ -2981,7 +3032,7 @@ pub(crate) fn prepare_shadow_bind_groups(
         device.create_bind_group(
             "facet_shadow_raster",
             &layout(&pipelines.raster_layout),
-            &BindGroupEntries::with_indices((
+            &[&BindGroupEntries::with_indices((
                 (0, mesh.pages.as_entire_binding()),
                 (1, b.visible.as_entire_binding()),
                 (2, res.instances.as_entire_binding()),
@@ -2999,7 +3050,7 @@ pub(crate) fn prepare_shadow_bind_groups(
                 (50, ground.params.as_entire_binding()),
                 (51, &ground.sampler),
                 (52, &ground.relief),
-            )),
+            ))[..], &tiles.entries(FIRST_FACET_BINDING)[..]].concat(),
         )
     };
     let groups = |res: &FacetViewResources,
@@ -3203,13 +3254,8 @@ impl ShadowContext<'_> {
         span_name: &'static str,
     ) {
         let Some(alpha) = self.materials.alpha.as_ref() else { return };
-        let Some(p) = Pipelines::get(self.pipelines, self.cache, None) else { return };
-        let (Some(perspective), Some(orthographic)) = (
-            self.cache.get_render_pipeline(self.pipelines.shadow[0]),
-            self.cache.get_render_pipeline(self.pipelines.shadow[1]),
-        ) else {
-            return;
-        };
+        let Some(p) = Pipelines::get(self.pipelines, self.materials, self.cache, None) else { return };
+        let [perspective, orthographic] = p.shadow;
         // Software raster for the small clusters when asked for (and once its
         // resolve is compiled: until then everything goes to the hardware).
         let resolve = self.cache.get_render_pipeline(self.pipelines.shadow_resolve).filter(|_| self.options.raster != 2);

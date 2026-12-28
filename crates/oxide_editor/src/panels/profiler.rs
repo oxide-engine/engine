@@ -8,7 +8,7 @@
 
 use gpui_component::scroll::ScrollableElement as _;
 use super::{PanelKind, bounds_tracker, panel_presentation};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, tr_dyn, trf};
 use crate::session::Session;
 use crate::ui;
 use gpui::{Bounds, Context, FocusHandle, Hsla, Pixels, Render, SharedString, Window, canvas, div, fill, point, prelude::*, px, relative, rgb, size};
@@ -541,6 +541,30 @@ impl ProfilerPanel {
                     Some(trf("{n} allocations", &[("n", &group.allocations)]).to_string()),
                 ));
             }
+        }
+
+        // Virtual textures: how full each atlas is.
+        if !s.virtual_textures.is_empty() {
+            body = body.child(section(tr("Virtual Textures")));
+        }
+        for atlas in &s.virtual_textures {
+            let blurred = atlas.bias > 0.0;
+            let tip = if blurred {
+                trf("What is seen does not fit: everything gives up {levels} levels. Give it more memory", &[("levels", &format!("{:.1}", atlas.bias))])
+            } else {
+                trf(
+                    "{wanted} pages seen, {missing} not there yet, {updated} brought in by the last frame, {outdated} to draw again",
+                    &[("wanted", &atlas.wanted), ("missing", &atlas.missing), ("updated", &atlas.updated), ("outdated", &atlas.outdated)],
+                )
+            };
+            body = body.child(bar_row(
+                SharedString::from(format!("virtual-texture-{}", atlas.name)),
+                format!("  {}", tr_dyn(&atlas.name)),
+                vec![bytes(atlas.bytes), format!("{} / {}", atlas.resident, atlas.pages)],
+                atlas.resident as f32 / atlas.pages.max(1) as f32,
+                if blurred { 0xe57373 } else { 0x4db6ac },
+                Some(tip.to_string()),
+            ));
         }
 
         // Counts.

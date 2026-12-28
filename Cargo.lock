@@ -3604,6 +3604,7 @@ dependencies = [
  "log",
  "miniz_oxide 0.8.9",
  "profiling",
+ "rayon",
  "thiserror 2.0.21",
  "zstd",
 ]
@@ -3617,6 +3618,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cc",
  "paste",
+ "rayon",
 ]
 
 [[package]]
@@ -8561,6 +8563,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",
+ "wgsl-parse",
  "zstd",
 ]
 
@@ -8637,6 +8640,7 @@ dependencies = [
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
+ "oxide_spline",
  "serde",
  "serde_json",
  "zstd",

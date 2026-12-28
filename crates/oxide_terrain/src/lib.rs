@@ -11,6 +11,7 @@ pub mod render;
 pub mod store;
 pub mod tool;
 mod virtual_texture;
+pub mod writers;
 
 pub use query::{TerrainPoint, TerrainQuery};
 pub use render::{TerrainChunk, TerrainSystems};
@@ -18,6 +19,7 @@ pub use remote::{TerrainContent, register_methods};
 /// The requests of [`TerrainQuery`].
 pub use oxide_protocol::terrain::{TerrainArea, TerrainScatter};
 pub use store::{Terrain, TerrainAsset, Terrains};
+pub use writers::{DrawInVirtualTexture, LandscapeSpline};
 
 use bevy::prelude::*;
 
@@ -38,11 +40,12 @@ impl Plugin for OxideTerrainPlugin {
             .add_systems(PostUpdate, gi::update_proxies.in_set(TerrainSystems::Around))
             .init_resource::<horizon::TerrainHorizons>()
             .add_systems(PostUpdate, horizon::update_horizons.in_set(TerrainSystems::Around))
-            .add_plugins((render::TerrainRenderPlugin, virtual_texture::VirtualTexturePlugin, foliage::plugin, tool::plugin));
+            .add_plugins((render::TerrainRenderPlugin, virtual_texture::VirtualTexturePlugin, foliage::plugin, tool::plugin, writers::plugin));
     }
 }
 
-/// The types hot-restart keeps: the terrain is scene data.
-pub fn persistent_type_paths() -> [&'static str; 1] {
-    [<Terrain as bevy::reflect::TypePath>::type_path()]
+/// The types hot-restart keeps: the terrain, and what is drawn in it, are scene data.
+pub fn persistent_type_paths() -> [&'static str; 3] {
+    use bevy::reflect::TypePath;
+    [Terrain::type_path(), LandscapeSpline::type_path(), DrawInVirtualTexture::type_path()]
 }

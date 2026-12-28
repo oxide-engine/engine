@@ -86,6 +86,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { key: "package.executable", section: "packaging", title: "File Name", description: "The name of the .exe: letters, digits, - and _.", kind: Kind::Text },
     Setting { key: "import.quality", section: "import", title: "Texture Quality", description: "How carefully textures are compressed. Slower ones look a little better and take much longer.", kind: Kind::Choice },
     Setting { key: "import.max_texture_size", section: "import", title: "Max Texture Size", description: "Larger textures are reduced to this side. The files in Content stay as they are.", kind: Kind::Choice },
+    Setting { key: "import.virtual_texture_size", section: "import", title: "Virtual Texture Size", description: "The textures of models and materials with at least the pixels of a square of this side are cut into tiles, and only the ones that are seen take video memory. Virtual Texture in the Import Settings of a texture comes first.", kind: Kind::Choice },
     Setting { key: "import.max_point_lights", section: "import", title: "Point Light Budget", description: "A model with more point lights than this has them merged into a grid.", kind: Kind::Choice },
 ];
 
@@ -121,6 +122,9 @@ pub fn choices(key: &str) -> Vec<(Value, &'static str)> {
         "import.max_texture_size" => std::iter::once((Value::Null, "Source"))
             .chain([(json!(1024), "1024"), (json!(2048), "2048"), (json!(4096), "4096")])
             .collect(),
+        "import.virtual_texture_size" => {
+            vec![(json!(0), "Never"), (json!(2048), "2048"), (json!(4096), "4096"), (json!(8192), "8192"), (json!(16384), "16384")]
+        }
         "import.max_point_lights" => vec![(json!(16), "16"), (json!(64), "64"), (json!(128), "128"), (json!(256), "256"), (json!(1024), "1024")],
         _ => Vec::new(),
     }
@@ -144,6 +148,7 @@ pub fn default_value(key: &str, project: &Project) -> Value {
         "project.show_readme_on_open" | "game.compile_shaders_first" => json!(false),
         "import.quality" => json!("basic"),
         "import.max_point_lights" => json!(DEFAULT_POINT_LIGHT_BUDGET),
+        "import.virtual_texture_size" => json!(oxide_import::virtual_textures::DEFAULT_VIRTUAL_TEXTURE_SIZE),
         _ => Value::Null,
     }
 }
@@ -309,6 +314,7 @@ mod tests {
             ("package.executable", json!("other")),
             ("import.quality", json!("fast")),
             ("import.max_texture_size", json!(2048)),
+            ("import.virtual_texture_size", json!(4096)),
             ("import.max_point_lights", json!(64)),
         ] {
             let config = changed(&project, key, &value).unwrap_or_else(|error| panic!("{key}: {error:#}"));

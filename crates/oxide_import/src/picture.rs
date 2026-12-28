@@ -23,7 +23,7 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
     }
     match image::guess_format(bytes) {
         Ok(ImageFormat::Avif) => bail!("it is an AVIF picture, which the engine does not read: save it as PNG or JPEG"),
-        Ok(format) => image::load_from_memory_with_format(bytes, format).with_context(|| format!("the {} picture is damaged or incomplete", name_of(format))),
+        Ok(format) => read(bytes, format).with_context(|| format!("the {} picture is damaged or incomplete", name_of(format))),
         Err(_) => match other_kind(bytes) {
             Some(kind) => bail!("it is not a picture but {kind}: download it again, or save it as PNG or JPEG"),
             // A TGA has no mark at its start: it is recognized by reading it.
@@ -32,6 +32,14 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<DynamicImage> {
                 .context("it is not a picture the engine reads (PNG, JPEG, WebP, BMP, GIF, TIFF, TGA)"),
         },
     }
+}
+
+/// Without the limit on the memory that the library sets for unknown files: a picture of
+/// 16384 pixels a side is past it.
+fn read(bytes: &[u8], format: ImageFormat) -> image::ImageResult<DynamicImage> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), format);
+    reader.no_limits();
+    reader.decode()
 }
 
 /// The picture as a PNG file.

@@ -10,7 +10,7 @@ default = ["bevy"]
 # Plugin, GPU passes and shaders. Without this feature only the CPU cores
 # remain (`facet::core`, `patina::core`: builder, format, CPU references), used by
 # oxide_import, the CLI and the editor, which do not link Bevy.
-bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar", "dep:indexmap", "dep:nonmax", "dep:oxide_zones", "dep:wgpu", "dep:zstd", "dep:serde_json"]
+bevy = ["dep:bevy", "dep:oxide_protocol", "dep:oxide_cvar", "dep:indexmap", "dep:nonmax", "dep:oxide_zones", "dep:wgpu", "dep:serde_json"]
 
 [dependencies]
 # `bevy_solari`: the ray tracing scene (BLAS/TLAS) for Patina's hardware ray tracing.
@@ -50,14 +50,16 @@ naga = { version = "=30.0.2", features = ["wgsl-in"] }
 # The timestamps of the whole frame (`gpu_frame`): Bevy does not re-export the
 # query sets. The version of Bevy, without features of our own.
 wgpu = { version = "=30.0.2", default-features = false, optional = true }
-# The levels of the textures that stream, compressed one by one (`texture_streaming`).
-zstd = { version = "0.13", optional = true }
+# The levels and the tiles of the textures, compressed one by one (`texture_files`).
+zstd = "0.13"
 # The first part of the file of the shaders to prepare (`shader_preparation`).
 serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 # Reading back the KTX2 files written by the probe bake (same version as Bevy).
 ktx2 = "=0.5.0"
+# The parser of the shaders at run time, stricter than the one of naga (same version as Bevy).
+wgsl-parse = { version = "0.6", features = ["naga-ext", "wesl"] }
 
 [[example]]
 name = "facet_probe"

@@ -11,6 +11,7 @@ use crate::core::near::{self, DIVIDED};
 use crate::core::{Rect, Scale};
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
 use crate::virtual_texture::{CurrentGround, GroundEdits, choose_ground};
+use crate::writers::collect_writers;
 use bevy::asset::{AssetEventSystems, LoadState, RenderAssetUsages};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::{NoAutoAabb, VisibilitySystems};
@@ -189,6 +190,14 @@ pub struct TerrainShader {
     ground: Handle<ShaderBuffer>,
     #[storage(146, read_only)]
     patches: Handle<ShaderBuffer>,
+    /// The pages of the look of the ground (`ground_pages.wesl`).
+    #[texture(147, dimension = "2d_array")]
+    #[sampler(148)]
+    page_color: Handle<Image>,
+    #[texture(149, dimension = "2d_array")]
+    page_normal: Handle<Image>,
+    #[texture(150, dimension = "2d_array")]
+    page_surface: Handle<Image>,
     #[reflect(ignore)]
     shader: Option<Handle<Shader>>,
     /// Draws a normal mesh (the stand-in for GI) instead of the chunks.
@@ -231,9 +240,12 @@ impl MaterialExtension for TerrainShader {
     ) -> Result<(), SpecializedMeshPipelineError> {
         let Some(shader) = shader_by_index(key.bind_group_data.shader) else { return Ok(()) };
         let proxy = key.bind_group_data.proxy;
+        // Where `ground_pages.wesl` finds its bindings.
+        descriptor.vertex.shader_defs.push("GROUND_IN_MATERIAL".into());
         let horizon = key.bind_group_data.horizon;
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader.clone();
+            fragment.shader_defs.push("GROUND_IN_MATERIAL".into());
             if proxy || horizon {
                 fragment.shader_defs.push("TERRAIN_PROXY".into());
             }
@@ -335,6 +347,11 @@ pub struct TerrainGpu {
     missing: u32,
     /// Graph materials of the layers, seen at this generation.
     graphs: u64,
+    /// A layer changes by itself or gives off light: what it looks like cannot be drawn once
+    /// in the virtual texture.
+    pub(crate) changes: bool,
+    /// The names of those layers.
+    changing: Vec<String>,
 }
 
 #[derive(Resource, Default)]
@@ -347,6 +364,13 @@ pub struct TerrainGpus {
     grids: Vec<Handle<Mesh>>,
     /// The patches near the camera, for the shader.
     patches: Handle<ShaderBuffer>,
+}
+
+impl TerrainGpus {
+    /// The layers of a terrain whose material changes by itself.
+    pub(crate) fn changing_layers(&self, asset: &str) -> &[String] {
+        self.terrains.get(&normalize(asset)).map(|gpu| gpu.changing.as_slice()).unwrap_or_default()
+    }
 }
 
 /// The most patches near the camera.
@@ -404,7 +428,7 @@ impl Plugin for TerrainRenderPlugin {
             .init_resource::<TerrainGpus>()
             .init_resource::<Views>()
             .add_systems(Startup, create_grids)
-            .add_systems(PostUpdate, (update_textures, choose_ground, update_materials, update_chunks).chain().in_set(TerrainSystems::Render));
+            .add_systems(PostUpdate, (update_textures, choose_ground, collect_writers, update_materials, update_chunks).chain().in_set(TerrainSystems::Render));
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(uploads)
@@ -551,6 +575,8 @@ fn update_textures(
                 waiting: true,
                 missing: 0,
                 graphs: 0,
+                changes: false,
+                changing: Vec::new(),
             };
             gpus.terrains.insert(path.clone(), gpu);
         }
@@ -823,7 +849,13 @@ fn update_materials(
         let textures: Vec<Option<Handle<Image>>> =
             (0..MAX_TEXTURES).map(|i| gpu.textures.get(i).filter(|_| matches!(states[i], LoadState::Loaded)).map(|t| t.1.clone())).collect();
         gpu.shader = Some(code.clone());
-        let shader = TerrainShader { cost, ..shader(state, gpu, &gpus.samplers, textures, &layers, code, slot, (&ground.params, &gpus.patches)) };
+        let changing = def.layers.iter().zip(&layers).filter(|(_, graph)| graph.as_ref().is_some_and(|graph| !graph.compiled.is_still()));
+        gpu.changing = changing.map(|(layer, _)| layer.name.clone()).collect();
+        gpu.changes = !gpu.changing.is_empty();
+        if gpu.changes && def.virtual_texture.enabled {
+            warn_once!("terrain: {path} does not read its virtual texture, the material of {} changes by itself", gpu.changing.join(", "));
+        }
+        let shader = TerrainShader { cost, ..shader(state, gpu, &gpus.samplers, textures, &layers, code, slot, (&ground, &gpus.patches)) };
         let mut base = StandardMaterial { perceptual_roughness: 1.0, ..default() };
         if cost {
             let (terrain, _) = terrain_cost(&base, shader.uniform.layer_count);
@@ -865,7 +897,12 @@ fn graph_source(layers: &[Option<LayerMaterial>], slot: &impl Fn(&str) -> Option
             layer.textures.iter().map(|t| slot(t).map_or_else(|| "white_texture".to_owned(), |s| format!("layer_{s}"))).collect();
         let code = layer.compiled.layer_wgsl(&format!("l{i}_"), &format!("graph_params.layers[{i}]"), &textures);
         out.push_str(&code.replace("oxmat_sampler_repeat", "layer_sampler").replace("oxmat_sampler_clamp", "clamp_sampler"));
-        let _ = writeln!(cases, "        case {i}u: {{ s = l{i}_oxmat_surface(in); }}");
+        // In the pages goes what the material says of them, if it does.
+        let _ = writeln!(
+            cases,
+            "        case {i}u: {{\n@if(TERRAIN_PAGES)\n            s = l{i}_{}(in);\n@if(!TERRAIN_PAGES)\n            s = l{i}_oxmat_surface(in);\n        }}",
+            layer.compiled.page_function()
+        );
     }
     out.push_str(&GRAPH_SURFACE.replace("CASES", cases.trim_end()));
     out
@@ -927,7 +964,7 @@ fn shader(
     graphs: &[Option<LayerMaterial>],
     code: Handle<Shader>,
     slot: impl Fn(&str) -> Option<usize>,
-    (ground, patches): (&Handle<ShaderBuffer>, &Handle<ShaderBuffer>),
+    (ground, patches): (&GroundTexture, &Handle<ShaderBuffer>),
 ) -> TerrainShader {
     let (def, scale) = (state.def(), state.scale());
     let mut uniform = TerrainUniform {
@@ -980,8 +1017,11 @@ fn shader(
         layer_0, layer_1, layer_2, layer_3, layer_4, layer_5, layer_6, layer_7, layer_8, layer_9, layer_10, layer_11, layer_12, layer_13, layer_14, layer_15, layer_16, layer_17, layer_18, layer_19, layer_20, layer_21, layer_22, layer_23, layer_24, layer_25, layer_26, layer_27, layer_28, layer_29, layer_30, layer_31,
         graph,
         relief: None,
-        ground: ground.clone(),
+        ground: ground.params.clone(),
         patches: patches.clone(),
+        page_color: ground.color.clone(),
+        page_normal: ground.normal.clone(),
+        page_surface: ground.surface.clone(),
         shader: Some(code),
         proxy: false,
         horizon: false,

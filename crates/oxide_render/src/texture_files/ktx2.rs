@@ -144,6 +144,59 @@ impl KtxFile {
         Ok(out)
     }
 
+    /// The `VkFormat` of the blocks.
+    pub fn format(&self) -> u32 {
+        u32_at(&self.head, 12)
+    }
+
+    /// The blocks of a level, row by row, out of the whole file.
+    pub fn level(&self, level: u32, file: &[u8]) -> Result<Vec<u8>> {
+        let entry = self.levels.get(level as usize).ok_or_else(|| invalid("there is no such level"))?;
+        let bytes = file.get(entry.offset as usize..(entry.offset + entry.bytes) as usize).ok_or(ErrorKind::UnexpectedEof)?;
+        let mut out = vec![0; entry.decompressed as usize];
+        let (width, _) = level_size(self.width, self.height, level);
+        self.unpack(level, bytes, &mut out, width.div_ceil(4) as usize * 16)?;
+        Ok(out)
+    }
+
+    /// Another texture of the same kind with these levels, the largest first. `pack`:
+    /// compressed, for a file; otherwise ready to be read at once.
+    pub fn with_levels(&self, width: u32, height: u32, levels: &[Vec<u8>], pack: bool) -> Result<Vec<u8>> {
+        let old_index = HEADER + self.levels.len() * LEVEL_ENTRY;
+        let index = HEADER + levels.len() * LEVEL_ENTRY;
+        let descriptors = &self.head[old_index..];
+        let moved = |offset: u64| if offset == 0 { 0 } else { offset - old_index as u64 + index as u64 };
+        let mut out = self.head[..HEADER].to_vec();
+        for (at, value) in [(20, width), (24, height), (40, levels.len() as u32), (44, if pack { ZSTANDARD } else { 0 })] {
+            out[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        for at in [48, 56] {
+            let offset = moved(u64::from(u32_at(&self.head, at))) as u32;
+            out[at..at + 4].copy_from_slice(&offset.to_le_bytes());
+        }
+        let offset = moved(u64_at(&self.head, 64));
+        out[64..72].copy_from_slice(&offset.to_le_bytes());
+        out.resize(index, 0);
+        out.extend_from_slice(descriptors);
+        for (level, blocks) in levels.iter().enumerate().rev() {
+            if !pack || level + 1 == levels.len() {
+                out.resize(out.len().next_multiple_of(16), 0);
+            }
+            let entry = HEADER + level * LEVEL_ENTRY;
+            let offset = out.len() as u64;
+            if pack {
+                out.extend_from_slice(&zstd::bulk::compress(blocks, 0)?);
+            } else {
+                out.extend_from_slice(blocks);
+            }
+            let bytes = out.len() as u64 - offset;
+            for (k, value) in [offset, bytes, blocks.len() as u64].into_iter().enumerate() {
+                out[entry + k * 8..entry + k * 8 + 8].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        Ok(out)
+    }
+
     /// Decompresses a level into `out`, whose rows of blocks are `row_bytes` apart: the
     /// layout of a buffer that is copied to a texture. `bytes` are those of the level.
     pub fn unpack(&self, level: u32, bytes: &[u8], out: &mut [u8], row_bytes: usize) -> Result<()> {

@@ -27,6 +27,8 @@ mod material;
 #[cfg(feature = "bevy")]
 pub(crate) use material::graph_layout_entries;
 #[cfg(feature = "bevy")]
+pub(crate) use readback::ReadbackRing;
+#[cfg(feature = "bevy")]
 mod paint;
 #[cfg(feature = "bevy")]
 mod plugin;

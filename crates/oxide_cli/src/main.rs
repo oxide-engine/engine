@@ -201,9 +201,10 @@ fn run() -> anyhow::Result<()> {
                 );
             }
             println!(
-                "import: {} textures processed, {} from cache, {} not used yet (role from the name), {} glTF, {} disabled lights removed",
+                "import: {} textures processed, {} from cache, {} virtual, {} not used yet (role from the name), {} glTF, {} disabled lights removed",
                 report.textures_processed,
                 report.textures_cached,
+                report.textures_virtual,
                 report.textures_unreferenced,
                 report.gltf_processed,
                 report.lights_removed,

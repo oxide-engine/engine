@@ -196,25 +196,29 @@ fn oxmat_facet_shade(packed: u32, position: vec4<f32>) -> GBuffer {
     // As the graph wrapper for Bevy: Base Color up to 1, the surface's own
     // light goes into Emissive; unlit shows both.
     // Next to the ground it stands on it takes the look of the ground.
-    let ground = ground_look(instance, world, n);
-    let base_color = mix(saturate(surface.base_color * instance_tint(instance)), ground.color, ground.weight);
-    let roughness = clamp(mix(surface.roughness, ground.roughness, ground.weight), 0.045, 1.0);
+    let soil = ground_look(instance, world, n);
+    let base_color = mix(saturate(surface.base_color * instance_tint(instance)), soil.color, soil.weight);
+    let roughness = clamp(mix(surface.roughness, soil.roughness, soil.weight), 0.045, 1.0);
     var emissive = surface.emissive;
     var flags = DEFERRED_MESH_FLAGS_SHADOW_RECEIVER_BIT;
     if (immediates.b & OXMAT_FACET_FOG) != 0u {
         flags |= DEFERRED_FLAGS_FOG_ENABLED_BIT;
     }
     var color_word = pack_unorm4x8_(vec4(pow(base_color, vec3(1.0 / 2.2)), roughness));
-    if (immediates.b & OXMAT_FACET_UNLIT) != 0u {
+    let viewed = vt_view() != 0u;
+    if (immediates.b & OXMAT_FACET_UNLIT) != 0u || viewed {
         flags |= DEFERRED_FLAGS_UNLIT_BIT;
         color_word = pack_unorm4x8_(vec4(0.0, 0.0, 0.0, roughness));
         emissive = base_color + surface.emissive;
+        if viewed {
+            emissive = vt_view_color(base_color);
+        }
     }
     flags |= OXMAT_FACET_WEATHER;
     flags |= (u32(round(saturate(surface.subsurface) * 15.0)) & 0x0fu) << 4u;
-    let normal = normalize(mix(normalize(surface.normal), ground.normal, ground.weight * ground.weight));
-    let metallic = mix(saturate(surface.metallic), ground.metallic, ground.weight);
-    let occlusion = mix(saturate(surface.ambient_occlusion), ground.occlusion, ground.weight);
+    let normal = normalize(mix(normalize(surface.normal), soil.normal, soil.weight * soil.weight));
+    let metallic = mix(saturate(surface.metallic), soil.metallic, soil.weight);
+    let occlusion = mix(saturate(surface.ambient_occlusion), soil.occlusion, soil.weight);
     let props = pack_unorm4x8_(vec4(saturate(surface.specular), metallic, occlusion, 0.0));
     let deferred = vec4(
         color_word,
@@ -373,6 +377,7 @@ fn graph_shadow_fragment(in: OxFacetRaster, @builtin(front_facing) front: bool) 
 @fragment
 fn graph_fragment(in: MaterialVertexOutput) -> GBuffer {
     let pixel = vec2<u32>(in.position.xy);
+    let asks = vt_asks(pixel);
     let own = u32(textureLoad(visbuffer_read, pixel).r & 0xfffffffflu);
     let last = textureDimensions(visbuffer_read) - vec2(1u);
     let quad = pixel & vec2(~1u);
@@ -384,6 +389,8 @@ fn graph_fragment(in: MaterialVertexOutput) -> GBuffer {
         let repeated = packed == seen[0] || packed == seen[1] || packed == seen[2];
         if oxmat_facet_mine(vis) && !repeated {
             seen[k] = packed;
+            // The tiles of what the pixel shows, not of its neighbours.
+            vt_asking = asks && packed == own;
             let g = oxmat_facet_shade(packed, in.position);
             if packed == own {
                 out = g;
@@ -395,9 +402,12 @@ fn graph_fragment(in: MaterialVertexOutput) -> GBuffer {
 "#;
 
 /// The graph can be drawn in Facet: opaque or Masked, with or without World
-/// Position Offset.
+/// Position Offset. A mask that depends on the ground is not: the raster does not have it.
 pub fn compatible(compiled: &Compiled) -> bool {
-    matches!(compiled.settings.blend, BlendMode::Opaque | BlendMode::Masked) && !compiled.uses_transmission
+    let mask = compiled.body.split("fn oxmat_opacity(").nth(1).and_then(|rest| rest.split("\n}\n").next()).unwrap_or_default();
+    matches!(compiled.settings.blend, BlendMode::Opaque | BlendMode::Masked)
+        && !compiled.uses_transmission
+        && !mask.contains("oxmat_ground_read(")
 }
 
 /// The graph is Masked (the mask is evaluated in the raster).
@@ -425,9 +435,12 @@ pub fn cutoff(compiled: &Compiled) -> f32 {
     if masked(compiled) { compiled.settings.opacity_mask_threshold } else { 0.0 }
 }
 
-/// The Facet WESL module for the graph: materials pass and raster.
-pub fn module(compiled: &Compiled) -> String {
-    let body = compiled.body.replace("@group(OXMAT_GROUP)", GROUP);
+/// The Facet WESL module for the graph: materials pass and raster. `tiles`: some of its
+/// textures are virtual ([`crate::virtual_texture::stream`]).
+pub fn module(compiled: &Compiled, tiles: bool) -> String {
+    let body = if tiles { crate::material_graph::core::wgsl_lib::with_tiles(&compiled.body) } else { compiled.body.clone() };
+    let body = body.replace("@group(OXMAT_GROUP)", GROUP);
+    let body = if compiled.uses_ground { crate::material_graph::core::wgsl_lib::with_ground(&body) } else { body };
     let mut out = String::with_capacity(FACET.len() + body.len() + FRAGMENT.len() + 128);
     out.push_str(FACET);
     out.push('\n');
@@ -437,7 +450,13 @@ pub fn module(compiled: &Compiled) -> String {
     let weather = if compiled.settings.weather.handled() { 8 } else { 0 };
     out.push_str(&format!("/// The deferred flag that keeps the surface pass of the weather off (Weather: None or Custom).\nconst OXMAT_FACET_WEATHER: u32 = {weather}u;\n"));
     out.push_str(crate::material_graph::core::wesl::VIEW_FROM_WORLD);
-    out.push_str(FRAGMENT);
+    if tiles {
+        // It writes the tiles it would like: without this the depth test, that keeps each
+        // material to its own pixels, would come after the shading.
+        out.push_str(&FRAGMENT.replace("@fragment\nfn graph_fragment(", "@fragment\n@early_depth_test()\nfn graph_fragment("));
+    } else {
+        out.push_str(&FRAGMENT.replace("            vt_asking = asks && packed == own;\n", "").replace("    let asks = vt_asks(pixel);\n", ""));
+    }
     out
 }
 
@@ -454,7 +473,7 @@ mod tests {
     fn modulo_con_il_grafo_e_il_fragment() {
         let compiled = compile(examples::stone());
         assert!(super::compatible(&compiled));
-        let module = super::module(&compiled);
+        let module = super::module(&compiled, false);
         assert!(module.contains("fn graph_fragment"));
         assert!(module.contains("fn oxmat_surface"));
         assert!(!module.contains("OXMAT_GROUP"));
@@ -466,11 +485,49 @@ mod tests {
     }
 
     #[test]
+    fn the_modules_are_valid_with_and_without_virtual_textures() {
+        for graph in [examples::stone(), examples::foliage()] {
+            let compiled = compile(graph);
+            for tiles in [false, true] {
+                crate::facet::texture_feedback::tests::validate(&super::module(&compiled, tiles));
+            }
+        }
+    }
+
+    #[test]
+    fn a_graph_with_virtual_textures_asks_for_its_tiles() {
+        let mut graph = core::graph::MaterialGraph::new_material();
+        let out = graph.output_node().expect("output").id;
+        let texture = graph.add_node("texture_sample", [0.0, 0.0]);
+        graph.link(texture, "rgb", out, "base_color");
+        let triplanar = graph.add_node("triplanar_normal", [0.0, 0.0]);
+        graph.link(triplanar, "normal", out, "normal");
+        for (node, path) in [(texture, "wall.png"), (triplanar, "wall_n.png")] {
+            graph.set_prop(node, "texture", core::types::Value::Texture(path.into()));
+        }
+        let compiled = compile(graph);
+        assert_eq!(compiled.tiled_slots()[..3], [true, true, false]);
+        let module = super::module(&compiled, true);
+        assert!(module.contains("oxmat_sample(0u, false, oxmat_tex0, oxmat_sampler_repeat, "), "{module}");
+        assert!(module.contains("oxmat_triplanar_normal(1u, oxmat_tex1, "));
+        assert!(module.contains("@early_depth_test()\n") && module.contains("vt_asking = asks"));
+        crate::facet::texture_feedback::tests::validate(&module);
+        let plain = super::module(&compiled, false);
+        assert!(!plain.contains("oxmat_sample(") && !plain.contains("vt_asking = asks") && !plain.contains("early_depth_test"));
+        crate::facet::texture_feedback::tests::validate(&plain);
+        // In Bevy's pipelines too.
+        let wesl = compiled.wesl_with_tiles();
+        wgsl_parse::parse_str(&wesl).unwrap_or_else(|error| panic!("{error}"));
+        assert!(wesl.contains("vt_asking = vt_asks(") && wesl.contains("@early_depth_test()\n") && wesl.contains("vt_view_color("));
+        assert!(!compiled.wesl.contains("vt_asking") && !compiled.wesl.contains("//<"));
+    }
+
+    #[test]
     fn maschera_nel_raster() {
         let mut compiled = compile(examples::foliage());
         compiled.uses_wpo = false;
         assert!(super::compatible(&compiled) && super::masked(&compiled));
-        let module = super::module(&compiled);
+        let module = super::module(&compiled, false);
         assert!(module.contains("const OXMAT_FACET_CUTOFF: f32 = 0.4;"));
         for entry in ["fn graph_raster_vertex", "fn graph_raster_fragment", "fn graph_shadow_fragment", "fn oxmat_opacity"] {
             assert!(module.contains(entry), "{entry}");
@@ -482,7 +539,7 @@ mod tests {
         let compiled = compile(examples::foliage());
         assert!(compiled.uses_wpo && super::compatible(&compiled) && super::own_raster(&compiled));
         assert!(super::wpo_margin(&compiled) > 0.0);
-        let module = super::module(&compiled);
+        let module = super::module(&compiled, false);
         assert!(module.contains("const OXMAT_FACET_WPO: bool = true;"));
         assert!(module.contains("fn oxmat_facet_offset") && module.contains("fn oxmat_wpo"));
     }
@@ -499,7 +556,7 @@ mod tests {
         assert!(super::compatible(&compiled) && super::own_raster(&compiled));
         // Only the reach of the height: no World Position Offset.
         assert!((super::wpo_margin(&compiled) - 0.08).abs() < 1e-6);
-        let module = super::module(&compiled);
+        let module = super::module(&compiled, false);
         assert!(module.contains("const OXMAT_FACET_WPO: bool = true;"));
         assert!(module.contains("fn oxmat_displaced") && module.contains("fn oxmat_surface_at"));
         // With World Position Offset too, the two margins add up.

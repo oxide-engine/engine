@@ -521,6 +521,7 @@ pub fn project_status(cx: &App) -> Value {
             "changed": last.changed,
             "textures_processed": last.textures_processed,
             "textures_cached": last.textures_cached,
+            "textures_virtual": last.textures_virtual,
             "gltf_processed": last.gltf_processed,
             "splats_processed": last.splats_processed,
             "lights_merged": last.lights_merged.iter().map(|(path, merge)| json!({
@@ -601,6 +602,7 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         Some(_) => bail!("role must be a string"),
     };
     let max_size = optional_u32(params, "max_size")?;
+    let virtual_texture = optional_bool(params, "virtual_texture")?;
     let merge = optional_bool(params, "merge_point_lights")?;
     let lights = optional_u32(params, "max_point_lights")?;
     let virtual_geometry = optional_bool(params, "virtual_geometry")?;
@@ -672,7 +674,7 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
     {
         bail!("max_sh_degree goes from 0 to 3");
     }
-    let texture_change = role.is_some() || max_size.is_some();
+    let texture_change = role.is_some() || max_size.is_some() || virtual_texture.is_some();
     let gltf_change = merge.is_some()
         || lights.is_some()
         || pivot.is_some()
@@ -684,7 +686,7 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
         || facet_fallback_triangles.is_some()
         || !model.is_empty();
     if texture_change && kind != oxide_project::AssetKind::Texture {
-        bail!("role and max_size apply to textures only");
+        bail!("role, max_size and virtual_texture apply to textures only");
     }
     if gltf_change && kind != oxide_project::AssetKind::Gltf {
         bail!(
@@ -706,6 +708,9 @@ fn content_settings(params: &Value, cx: &mut App) -> Result<Step> {
                     }
                     if let Some(max_size) = max_size {
                         texture.max_size = max_size;
+                    }
+                    if let Some(virtual_texture) = virtual_texture {
+                        texture.virtual_texture = virtual_texture;
                     }
                 }
                 if gltf_change {

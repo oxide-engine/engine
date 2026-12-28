@@ -416,6 +416,9 @@ fn apply_settings(meta: &mut oxide_project::AssetMeta, asset: &str, settings: &I
             if settings.texture.max_size.is_some() {
                 texture.max_size = settings.texture.max_size;
             }
+            if settings.texture.virtual_texture.is_some() {
+                texture.virtual_texture = settings.texture.virtual_texture;
+            }
         }
         _ => {}
     }

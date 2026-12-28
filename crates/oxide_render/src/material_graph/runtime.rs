@@ -32,9 +32,10 @@ use super::core::codegen::{CompileOptions, INTERNAL_PREFIX, Compiled, Diagnostic
 use super::core::graph::{BlendMode, MaterialGraph, PinRef, ShadingModel};
 use super::core::instance::{self, InstanceError, MaterialInstance};
 use super::core::types::Value;
+use crate::ground::{GroundReaders, GroundTexture};
 use crate::materials::{error_material, pipelines_ready, shader_by_index, shader_failure, shader_index};
 use bevy::asset::io::Reader;
-use bevy::asset::{AssetLoadFailedEvent, AssetLoader, LoadContext, LoadState, RenderAssetUsages};
+use bevy::asset::{AssetMut, AssetLoadFailedEvent, AssetLoader, LoadContext, LoadState, RenderAssetUsages};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::camera::primitives::Aabb;
 use bevy::mesh::{MeshAttributeCompressionFlags, MeshTag, MeshVertexBufferLayoutRef};
@@ -49,13 +50,17 @@ use bevy::shader::ShaderDefVal;
 use bevy::ecs::system::{SystemParam, SystemParamItem};
 use bevy::ecs::system::lifetimeless::SRes;
 use bevy::render::render_asset::RenderAssets;
+use bevy::render::render_resource::binding_types::{sampler, storage_buffer_read_only_sized, texture_2d_array};
 use bevy::render::render_resource::{
-    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntry, BufferInitDescriptor, BufferUsages, Extent3d, Face,
-    RenderPipelineDescriptor, SamplerBindingType, ShaderType, SpecializedMeshPipelineError, TextureDimension, TextureFormat, TextureView,
-    TextureViewDimension, UnpreparedBindingResource,
+    AsBindGroup, AsBindGroupError, BindGroupBuilder, BindGroupLayout, BindGroupLayoutEntries, BindGroupLayoutEntry, Buffer, BufferInitDescriptor,
+    BufferUsages, Extent3d, Face, RenderPipelineDescriptor, SamplerBindingType, ShaderStages, ShaderType, SpecializedMeshPipelineError,
+    TextureDimension, TextureFormat, TextureSampleType, TextureView, TextureViewDimension, UnpreparedBindingResource,
 };
+use bevy::render::RenderApp;
+use bevy::render::storage::GpuShaderBuffer;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::{FallbackImage, GpuImage};
+use crate::virtual_texture::stream::{FIRST_MATERIAL_BINDING, NoVirtualTextures, VirtualTextureBindings, VirtualTextures};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -169,13 +174,18 @@ impl Default for GraphParams {
 /// The extension of `StandardMaterial` with the graph's shader and data. The
 /// bindings are those declared by `core::codegen` (110–122) and, for the Weather
 /// nodes, the weather of the view (123–125), which is the renderer's own: its buffers
-/// change every frame without touching the materials.
+/// change every frame without touching the materials. The nodes that read the ground have
+/// the bindings of `ground_pages.wesl` (145–151), the same as the terrain.
 #[derive(Asset, Reflect, Debug, Clone, Default)]
 pub struct GraphShader {
     #[reflect(ignore)]
     pub params: GraphParams,
     /// Bindings 111–118.
     pub textures: [Option<Handle<Image>>; MAX_TEXTURES],
+    /// The numbers of the textures that are virtual (`crate::virtual_texture::stream`), 0
+    /// for the others: `textures` has only their small levels. Binding 119, and with one of
+    /// them the bindings of `virtual_texture.wesl` (152–157).
+    pub virtual_textures: [u32; MAX_TEXTURES],
     /// 1×1 images that carry the two shared samplers (repeat, clamped to the edge).
     pub sampler_repeat: Option<Handle<Image>>,
     pub sampler_clamp: Option<Handle<Image>>,
@@ -206,6 +216,11 @@ pub struct GraphShader {
     pub moving_outline: bool,
     /// Two-sided foliage light transmission is active (`Subsurface` pin connected or > 0).
     pub uses_subsurface: bool,
+    /// The ground, for a graph with nodes that read its virtual texture ([`follow_ground`]).
+    #[reflect(ignore)]
+    pub ground: Option<GroundTexture>,
+    #[reflect(ignore)]
+    pub uses_ground: bool,
 }
 
 /// The pipeline key: the shader (index in the registry of
@@ -230,6 +245,9 @@ impl AsBindGroup for GraphShader {
         SRes<FallbackImage>,
         Option<SRes<crate::weather::gpu::WeatherDataGpu>>,
         Option<SRes<crate::weather::depth_map::PrecipitationMapGpu>>,
+        SRes<RenderAssets<GpuShaderBuffer>>,
+        Option<SRes<NoGround>>,
+        (Option<SRes<VirtualTextureBindings>>, Option<SRes<NoVirtualTextures>>),
     );
 
     fn label() -> &'static str {
@@ -244,11 +262,13 @@ impl AsBindGroup for GraphShader {
         &self,
         _layout: &BindGroupLayout,
         device: &RenderDevice,
-        (images, fallback, weather, map): &mut SystemParamItem<'_, '_, Self::Param>,
+        (images, fallback, weather, map, buffers, no_ground, (tiles, no_tiles)): &mut SystemParamItem<'_, '_, Self::Param>,
         _force_no_bindless: bool,
         output: &mut BindGroupBuilder,
     ) -> Result<(), AsBindGroupError> {
-        let (Some(weather), Some(map)) = (weather, map) else { return Err(AsBindGroupError::RetryNextUpdate) };
+        let (Some(weather), Some(map), Some(no_ground), Some(tiles), Some(no_tiles)) = (weather, map, no_ground, tiles, no_tiles) else {
+            return Err(AsBindGroupError::RetryNextUpdate);
+        };
         let image = |handle: &Option<Handle<Image>>| match handle {
             Some(handle) => images.get(handle).ok_or(AsBindGroupError::RetryNextUpdate),
             None => Ok(&fallback.d2),
@@ -263,17 +283,111 @@ impl AsBindGroup for GraphShader {
         for (binding, handle) in (111..).zip(&self.textures) {
             output.push((binding, texture(&image(handle)?.texture_view)));
         }
+        output.push((
+            119,
+            UnpreparedBindingResource::Buffer(device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("graph_shader_virtual_textures"),
+                contents: bytemuck::cast_slice(&self.virtual_textures),
+                usage: BufferUsages::UNIFORM,
+            })),
+        ));
+        let tiles = if self.virtual_textures == [0; MAX_TEXTURES] { &no_tiles.0 } else { &**tiles };
+        output.extend(tiles.unprepared());
         for (binding, handle) in [(120, &self.sampler_repeat), (122, &self.sampler_clamp)] {
             output.push((binding, UnpreparedBindingResource::Sampler(SamplerBindingType::Filtering, image(handle)?.sampler.clone())));
         }
         output.push((123, UnpreparedBindingResource::Buffer(weather.buffer.clone())));
         output.push((124, texture(&map.view)));
         output.push((125, UnpreparedBindingResource::Buffer(map.uniform.clone())));
+        let layers = |view: &TextureView| UnpreparedBindingResource::TextureView(TextureViewDimension::D2Array, view.clone());
+        match &self.ground {
+            Some(ground) => {
+                let image = |handle| images.get(handle).ok_or(AsBindGroupError::RetryNextUpdate);
+                let params = buffers.get(&ground.params).ok_or(AsBindGroupError::RetryNextUpdate)?;
+                let color = image(&ground.color)?;
+                output.push((145, UnpreparedBindingResource::Buffer(params.buffer.clone())));
+                output.push((147, layers(&color.texture_view)));
+                output.push((148, UnpreparedBindingResource::Sampler(SamplerBindingType::Filtering, color.sampler.clone())));
+                output.push((149, layers(&image(&ground.normal)?.texture_view)));
+                output.push((150, layers(&image(&ground.surface)?.texture_view)));
+                output.push((151, layers(&image(&ground.height)?.texture_view)));
+            }
+            None => {
+                let nothing = &fallback.d2_array;
+                output.push((145, UnpreparedBindingResource::Buffer(no_ground.0.clone())));
+                output.push((148, UnpreparedBindingResource::Sampler(SamplerBindingType::Filtering, nothing.sampler.clone())));
+                output.extend([147, 149, 150, 151].map(|binding| (binding, layers(&nothing.texture_view))));
+            }
+        }
         Ok(())
     }
 
     fn bind_group_layout_entries(_device: &RenderDevice, _force_no_bindless: bool) -> Vec<BindGroupLayoutEntry> {
-        crate::facet::graph_layout_entries()
+        let layers = |filterable| texture_2d_array(TextureSampleType::Float { filterable });
+        let ground = BindGroupLayoutEntries::with_indices(
+            ShaderStages::FRAGMENT,
+            (
+                (145, storage_buffer_read_only_sized(false, None)),
+                (147, layers(true)),
+                (148, sampler(SamplerBindingType::Filtering)),
+                (149, layers(true)),
+                (150, layers(true)),
+                (151, layers(false)),
+            ),
+        );
+        let mut entries = crate::facet::graph_layout_entries();
+        entries.extend_from_slice(&ground);
+        entries.extend(VirtualTextureBindings::layout(FIRST_MATERIAL_BINDING, ShaderStages::FRAGMENT));
+        entries
+    }
+}
+
+/// What the graphs that do not read the ground bind in its place.
+#[derive(Resource)]
+pub struct NoGround(Buffer);
+
+impl FromWorld for NoGround {
+    fn from_world(world: &mut World) -> Self {
+        let mut bytes = bytemuck::bytes_of(&crate::ground::GpuGround::NONE).to_vec();
+        bytes.extend([0; 16]);
+        Self(world.resource::<RenderDevice>().create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("no_ground"),
+            contents: &bytes,
+            usage: BufferUsages::STORAGE,
+        }))
+    }
+}
+
+/// The textures of the ground are others when its size or its memory change.
+fn follow_ground(
+    ground: Option<Res<GroundTexture>>,
+    readers: Option<ResMut<GroundReaders>>,
+    mut materials: ResMut<Assets<GraphMaterialAsset>>,
+) {
+    let (Some(ground), Some(mut readers)) = (ground, readers) else { return };
+    let any = materials.iter().any(|(_, material)| material.extension.uses_ground);
+    readers.set_if_neq(GroundReaders(any));
+    let same = |material: &GraphMaterialAsset| {
+        !material.extension.uses_ground || material.extension.ground.as_ref().is_some_and(|had| had.color == ground.color && had.height == ground.height)
+    };
+    let others: Vec<_> = materials.iter().filter(|(_, material)| !same(material)).map(|(id, _)| id).collect();
+    for id in others {
+        if let Some(mut material) = materials.get_mut(id) {
+            material.extension.ground = Some(ground.clone());
+        }
+    }
+}
+
+/// The atlases of the virtual textures are others when their memory changes.
+fn follow_virtual_textures(textures: Option<Res<VirtualTextures>>, mut materials: ResMut<Assets<GraphMaterialAsset>>, mut generation: Local<u32>) {
+    let Some(now) = textures.map(|textures| textures.generation()) else { return };
+    if std::mem::replace(&mut *generation, now) == now {
+        return;
+    }
+    let users: Vec<_> = materials.iter().filter(|(_, material)| material.extension.virtual_textures != [0; MAX_TEXTURES]).map(|(id, _)| id).collect();
+    for id in users {
+        // Writing is what marks an asset as changed.
+        materials.get_mut(id).map(AssetMut::into_inner);
     }
 }
 
@@ -318,9 +432,12 @@ impl MaterialExtension for GraphShader {
         // depth-only one (shadows too) when the mask discards pixels.
         if let Some(fragment) = descriptor.fragment.as_mut() {
             fragment.shader = shader.clone();
+            // Where `ground_pages.wesl` and `virtual_texture.wesl` find their bindings.
+            fragment.shader_defs.extend(["GROUND_IN_MATERIAL".into(), "VIRTUAL_TEXTURE_IN_MATERIAL".into()]);
         }
         if key.bind_group_data.uses_wpo {
             descriptor.vertex.shader = shader;
+            descriptor.vertex.shader_defs.extend(["GROUND_IN_MATERIAL".into(), "VIRTUAL_TEXTURE_IN_MATERIAL".into()]);
         }
         if key.bind_group_data.uses_displacement {
             add_prepass_normals(descriptor, layout)?;
@@ -384,8 +501,11 @@ pub struct GraphMaterials {
     variants: HashMap<(String, Vec<(String, bool)>), Variant>,
     /// Shaders by WESL hash: the same code is the same pipeline.
     shaders: HashMap<u64, Handle<Shader>>,
-    /// The shaders for Facet, by the graph's WESL hash.
-    facet_shaders: HashMap<(u64, u32), Handle<Shader>>,
+    /// The ones for the materials with virtual textures.
+    tiled_shaders: HashMap<u64, Handle<Shader>>,
+    /// The shaders for Facet, by the graph's WESL hash, by the threshold of its mask and by
+    /// whether some of the textures are virtual.
+    facet_shaders: HashMap<(u64, u32, bool), Handle<Shader>>,
     /// Bevy materials shared among the entities with the same result.
     /// The generation is the last one in which someone used it.
     materials: HashMap<String, (Handle<GraphMaterialAsset>, u64)>,
@@ -483,6 +603,12 @@ impl GraphMaterials {
         self.generation
     }
 
+    /// The textures of the project are others (an ordinary one became virtual, or the
+    /// opposite): the materials look for theirs again.
+    pub fn textures_changed(&mut self) {
+        self.generation += 1;
+    }
+
     /// A file that was not there has come: what failed is tried again.
     fn try_again(&mut self) {
         self.absent.clear();
@@ -516,12 +642,18 @@ impl Plugin for MaterialGraphPlugin {
                 PostUpdate,
                 (
                     enable_camera_transmission,
-                    (watch_files, build_graph_materials, measure_glass).chain().in_set(MaterialGraphSystems),
+                    (watch_files, build_graph_materials, follow_ground, follow_virtual_textures, measure_glass).chain().in_set(MaterialGraphSystems),
                 ),
             );
         super::preview::build(app);
         super::clock::build(app);
         super::tessellation::build(app);
+    }
+
+    fn finish(&self, app: &mut App) {
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.init_resource::<NoGround>();
+        }
     }
 }
 
@@ -669,6 +801,8 @@ fn keep_while_compiling(current: Option<&Handle<Shader>>, next: Option<&Handle<S
 /// What tells [`build_graph_materials`] that it has something to do.
 #[derive(SystemParam)]
 struct MaterialNews<'w, 's> {
+    /// The textures that are virtual.
+    tiles: Option<Res<'w, VirtualTextures>>,
     changed: Query<'w, 's, (), Changed<GraphMaterial>>,
     removed: RemovedComponents<'w, 's, GraphMaterial>,
     failed_textures: MessageReader<'w, 's, AssetLoadFailedEvent<Image>>,
@@ -760,7 +894,7 @@ fn build_graph_materials(
             continue;
         }
         *news.built_some = true;
-        let mut ctx = Resolver { state: &mut state, assets: &assets, graphs: &graphs, instances: &instances, shaders: &mut shaders, materials: &mut materials };
+        let mut ctx = Resolver { state: &mut state, assets: &assets, graphs: &graphs, instances: &instances, shaders: &mut shaders, materials: &mut materials, tiles: news.tiles.as_deref() };
         let (resolved, textures) = ctx.resolve(entity, source);
         let was_failed = built.get(&entity).is_some_and(|b| b.failed);
         let warm = built.get_mut(&entity).and_then(|b| b.warm.take());
@@ -855,7 +989,10 @@ fn build_graph_materials(
         .variants
         .iter()
         .filter_map(|(key, variant)| match variant {
-            Variant::Ready(_, shader) if shader_failure(shader).is_some() => Some(key.0.clone()),
+            Variant::Ready(compiled, shader) => {
+                let tiled = state.tiled_shaders.get(&compiled.hash);
+                [Some(shader), tiled].into_iter().flatten().any(|shader| shader_failure(shader).is_some()).then(|| key.0.clone())
+            }
             _ => None,
         })
         .collect();
@@ -863,8 +1000,9 @@ fn build_graph_materials(
         for path in broken {
             let keys: Vec<_> = state.variants.keys().filter(|k| k.0 == path).cloned().collect();
             for key in keys {
-                if let Some(Variant::Ready(_, shader)) = state.variants.get(&key) {
-                    let message = shader_failure(shader).unwrap_or_default();
+                if let Some(Variant::Ready(compiled, shader)) = state.variants.get(&key) {
+                    let tiled = state.tiled_shaders.get(&compiled.hash);
+                    let message = shader_failure(shader).or_else(|| shader_failure(tiled?)).unwrap_or_default();
                     error!("Material graph '{path}': the generated shader does not compile:\n{message}");
                     let diagnostic = Diagnostic { node: None, pin: None, severity: Severity::Error, message: format!("The generated shader does not compile: {message}") };
                     state.variants.insert(key, Variant::Failed(vec![diagnostic]));
@@ -903,6 +1041,7 @@ struct Resolver<'a> {
     instances: &'a Assets<MaterialInstanceAsset>,
     shaders: &'a mut Assets<Shader>,
     materials: &'a mut Assets<GraphMaterialAsset>,
+    tiles: Option<&'a VirtualTextures>,
 }
 
 struct Evaluated {
@@ -938,6 +1077,7 @@ pub struct LayerMaterials<'w> {
     instances: Res<'w, Assets<MaterialInstanceAsset>>,
     pub shaders: ResMut<'w, Assets<Shader>>,
     materials: ResMut<'w, Assets<GraphMaterialAsset>>,
+    tiles: Option<Res<'w, VirtualTextures>>,
 }
 
 impl LayerMaterials<'_> {
@@ -955,6 +1095,7 @@ impl LayerMaterials<'_> {
             instances: &self.instances,
             shaders: &mut self.shaders,
             materials: &mut self.materials,
+            tiles: self.tiles.as_deref(),
         };
         match resolver.evaluate(&GraphMaterial::new(path)) {
             Ok(e) => LayerState::Ready(LayerMaterial {
@@ -1156,12 +1297,24 @@ impl Resolver<'_> {
         // 5. Bevy's material, shared by whoever has the same result.
         let texture_paths = instance::texture_paths(&compiled, &overrides);
         let mut textures: [Option<Handle<Image>>; MAX_TEXTURES] = Default::default();
+        let mut virtual_textures = [0; MAX_TEXTURES];
+        let tiled_slots = compiled.tiled_slots();
         let mut watched = Vec::new();
         for (slot, texture_path) in texture_paths.iter().enumerate() {
             if texture_path.trim().is_empty() || self.state.failed_textures.contains(texture_path) {
                 continue;
             }
-            let handle: Handle<Image> = self.assets.load(crate::decals::content_texture_path(texture_path));
+            let mut file = crate::decals::content_texture_path(texture_path);
+            // Of a virtual texture only the small levels, and its number in the shader. What
+            // the graph does not simply sample is loaded whole.
+            if let Some(tiles) = self.tiles.filter(|tiles| tiled_slots[slot] && tiles.is_tiled(&file)) {
+                let small = crate::virtual_texture::stream::small_path(&file);
+                virtual_textures[slot] = tiles.reserve(&small);
+                if virtual_textures[slot] != 0 {
+                    file = small;
+                }
+            }
+            let handle: Handle<Image> = self.assets.load(file);
             watched.push((texture_path.clone(), handle.clone()));
             textures[slot] = Some(handle);
         }
@@ -1174,7 +1327,8 @@ impl Resolver<'_> {
         // Transmission decides the pass the mesh is drawn in, and is not in the
         // shader when it is a value changed live.
         let glass = compiled.uses_transmission;
-        let material_key = format!("{path}|{owner:?}|{unlit}|{glass}|{:?}|{:x}|{:?}|{texture_paths:?}", statics, compiled.hash, compiled.settings);
+        let material_key =
+            format!("{path}|{owner:?}|{unlit}|{glass}|{:?}|{:x}|{:?}|{texture_paths:?}|{virtual_textures:?}", statics, compiled.hash, compiled.settings);
         let generation = self.state.generation;
         let cost = *self.state.costs.entry(compiled.hash).or_insert_with(|| match crate::shader_cost::graph_cost(&compiled) {
             Ok(cost) => Some(cost),
@@ -1204,16 +1358,29 @@ impl Resolver<'_> {
             None => {
                 let settings = &compiled.settings;
                 let (repeat, clamp) = self.state.samplers.clone().unzip();
+                let tiles = virtual_textures != [0; MAX_TEXTURES];
+                let shader = if tiles {
+                    let hash = compiled.hash;
+                    self.state
+                        .tiled_shaders
+                        .entry(hash)
+                        .or_insert_with(|| {
+                            self.shaders.add(Shader::from_wesl(compiled.wesl_with_tiles(), format!("oxide_material_graph/t{hash:016x}.wesl")))
+                        })
+                        .clone()
+                } else {
+                    shader
+                };
                 let facet_shader = crate::facet::graph::compatible(&compiled).then(|| {
                     let hash = compiled.hash;
                     let cutoff = crate::facet::graph::cutoff(&compiled).to_bits();
                     self.state
                         .facet_shaders
-                        .entry((hash, cutoff))
+                        .entry((hash, cutoff, tiles))
                         .or_insert_with(|| {
                             self.shaders.add(Shader::from_wesl(
-                                crate::facet::graph::module(&compiled),
-                                format!("oxide_material_graph/f{hash:016x}_{cutoff:08x}.wesl"),
+                                crate::facet::graph::module(&compiled, tiles),
+                                format!("oxide_material_graph/f{hash:016x}_{cutoff:08x}{}.wesl", if tiles { "_t" } else { "" }),
                             ))
                         })
                         .clone()
@@ -1241,6 +1408,7 @@ impl Resolver<'_> {
                     extension: GraphShader {
                         params,
                         textures,
+                        virtual_textures,
                         sampler_repeat: repeat,
                         sampler_clamp: clamp,
                         shader: Some(shader),
@@ -1253,6 +1421,8 @@ impl Resolver<'_> {
                         moving_outline: (compiled.uses_wpo || settings.blend != BlendMode::Opaque)
                             && (compiled.uses_weather || compiled.body.contains("in.time")),
                         uses_subsurface: compiled.uses_subsurface,
+                        ground: None,
+                        uses_ground: compiled.uses_ground,
                     },
                 });
                 self.state.materials.insert(material_key, (material.clone(), generation));

@@ -22,7 +22,7 @@ import bevy_render::globals::Globals;
 @if(TERRAIN_NEAR)
 import oxide_render::ground::ground_place;
 @if(!TERRAIN_VIRTUAL)
-import oxide_render::ground::Ground;
+import oxide_render::ground_pages::{ground, ground_surface_at, ground_level, ground_step, ground_trust, ground_view_color};
 
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -117,13 +117,12 @@ struct TerrainUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(140) var layer_30: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(141) var layer_31: texture_2d<f32>;
 
-// The ground around the camera: its relief, and the patches that give it shape.
+// The ground around the camera: its relief, and the patches that give it shape. What it
+// looks like is in the pages of `ground_pages.wesl`, bindings 145 and 147 to 150.
 @if(TERRAIN_NEAR)
 @group(constants::MATERIAL_BIND_GROUP) @binding(143) var ground_relief: texture_2d_array<f32>;
 @if(TERRAIN_NEAR)
 @group(constants::MATERIAL_BIND_GROUP) @binding(144) var ground_sampler: sampler;
-@if(!TERRAIN_VIRTUAL)
-@group(constants::MATERIAL_BIND_GROUP) @binding(145) var<storage, read> ground: Ground;
 // First sample (x, y); then in z, four bits each, the side of the patch as a power of two,
 // its quad and those of its neighbours (as a power of two, plus 8).
 @if(TERRAIN_NEAR)
@@ -668,13 +667,147 @@ fn eval_layer(
     );
 }
 
+// From a pixel to the next ones, in the UVs of the terrain: the weights are read also where
+// not all the pixels around do it.
+var<private> uv_dx: vec2<f32>;
+var<private> uv_dy: vec2<f32>;
+
 // What a view sees of the ground.
 @if(!TERRAIN_VIRTUAL)
 fn terrain_surface(uv: vec2<f32>, position: vec3<f32>, normal: vec3<f32>, pixel: vec4<f32>) -> Surface {
     // The textures as sharp as the view wants them: more so with an upscaler, which draws
     // fewer pixels than it shows.
     let bias = exp2(layer_mip_bias());
-    return layered_surface(uv, position, dpdx(position) * bias, dpdy(position) * bias, length(position - view.world_position), normal, pixel);
+    let dx = dpdx(position) * bias;
+    let dy = dpdy(position) * bias;
+    let dist = length(position - view.world_position);
+    uv_dx = dpdx(uv);
+    uv_dy = dpdy(uv);
+@if(!TERRAIN_PROXY) {
+    if ground.terrain_reads != 0u {
+        return surface_in_pages(uv, position, dx, dy, dist, normal, pixel);
+    }
+}
+    return layered_surface(uv, position, dx, dy, dist, normal, pixel);
+}
+
+// From a pixel to the next one, for the pages. `normal`: the one of the terrain, without its
+// relief.
+@if(!TERRAIN_VIRTUAL && !TERRAIN_PROXY)
+fn page_step(step: vec3<f32>, position: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
+    // The pixels of a view are all the same height, in a perspective one per metre of distance.
+    let away = select(1.0, length(position - view.world_position), view.clip_from_view[3][3] == 0.0);
+    let pixel = away * 2.0 / (view.clip_from_view[1][1] * view.viewport.w) * exp2(layer_mip_bias());
+    return ground_step((ground.local_from_world * vec4<f32>(step, 0.0)).xy, pixel, normal.z);
+}
+
+// The look of the ground from its virtual texture. Very near the layers are sharper than
+// its finest page, and take over.
+@if(!TERRAIN_VIRTUAL && !TERRAIN_PROXY)
+fn surface_in_pages(
+    uv: vec2<f32>,
+    position: vec3<f32>,
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    dist: f32,
+    normal: vec3<f32>,
+    pixel: vec4<f32>,
+) -> Surface {
+    let place = (ground.local_from_world * vec4<f32>(position, 1.0)).xy;
+    let across = page_step(dx, position, normal);
+    let down = page_step(dy, position, normal);
+    let look = ground_surface_at(place, across, down);
+    let part = ground_trust(look, ground_level(across, down));
+    var near: Surface;
+    if part < 1.0 {
+        near = layered_surface(uv, position, dx, dy, dist, normal, pixel);
+        if part <= 0.0 {
+            return near;
+        }
+    }
+    var out: Surface;
+    out.albedo = look.color;
+    // Normals go with the inverse transpose.
+    out.normal = normalize((vec4<f32>(look.normal, 0.0) * ground.local_from_world).xyz);
+    out.roughness = look.roughness;
+    out.metallic = look.metallic;
+    out.occlusion = look.occlusion;
+    out.emissive = vec3<f32>(0.0);
+    out.reflectance = 0.5;
+    // The woods from afar change with the distance: they are not in the pages.
+    let a = textureSampleGrad(weights_a, data_sampler, uv, uv_dx, uv_dy);
+    let b = textureSampleGrad(weights_b, data_sampler, uv, uv_dx, uv_dy);
+    let total = max(dot(a, vec4<f32>(1.0)) + dot(b, vec4<f32>(1.0)), 1e-4);
+    var weights = array<f32, 8>(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
+    out = with_woods(out, &weights, 1.0 / total, position, dx, dy, dist, normal);
+    if part < 1.0 {
+        out.albedo = mix(near.albedo, out.albedo, part);
+        out.normal = normalize(mix(near.normal, out.normal, part));
+        out.roughness = mix(near.roughness, out.roughness, part);
+        out.metallic = mix(near.metallic, out.metallic, part);
+        out.occlusion = mix(near.occlusion, out.occlusion, part);
+        out.emissive = near.emissive * (1.0 - part);
+        out.reflectance = mix(near.reflectance, out.reflectance, part);
+    }
+    return out;
+}
+
+// Woods whose trees are too far to be drawn. Without this a wooded slope turns into a lawn
+// at the distance where the last tree fades out. `scale`: what the weights add up to.
+@if(!TERRAIN_VIRTUAL)
+fn with_woods(
+    surface: Surface,
+    weights: ptr<function, array<f32, 8>>,
+    scale: f32,
+    position: vec3<f32>,
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+    dist: f32,
+    normal: vec3<f32>,
+) -> Surface {
+    var out = surface;
+    var wood = 0.0;
+    var wood_color = vec3<f32>(0.0);
+    for (var layer = 0u; layer < terrain.layer_count; layer++) {
+        let canopy = terrain.layers[layer].canopy;
+        if canopy.a <= 0.0 || (*weights)[layer] <= 0.0 || dist < canopy.a * 0.6 {
+            continue;
+        }
+        let part = (*weights)[layer] * scale * smoothstep(canopy.a * 0.6, canopy.a, dist);
+        wood += part;
+        wood_color += canopy.rgb * part;
+    }
+    if wood > 0.001 {
+        // Round crowns, each of its own tone, with the dark between them, and stands of
+        // different trees. Crowns smaller than a couple of pixels are flattened out.
+        let footprint = max(length(dx), length(dy));
+        let bent = position + (vec3<f32>(
+            value_noise_2d(position.xy * 0.11),
+            value_noise_2d(position.yx * 0.11 + vec2<f32>(5.3, 9.1)),
+            0.5,
+        ) - 0.5) * 7.0;
+        let crown = nearest_crown(bent / CROWN_SPACING);
+        let seen = smoothstep(3.5, 1.2, footprint);
+        // Taller trees over the others, a few crowns wide: what is left to see of a wood
+        // when its crowns are too small.
+        let group = nearest_crown(bent / (CROWN_SPACING * 4.2) + vec3<f32>(17.0, 5.0, 11.0));
+        let grouped = smoothstep(16.0, 5.0, footprint);
+        let open = mix(0.6, smoothstep(0.8, 0.25, length(crown.xyz)), seen)
+            * mix(0.85, mix(0.55, 1.1, smoothstep(0.85, 0.3, length(group.xyz))), grouped);
+        let stands = value_noise_2d(position.xy * 0.018 + vec2<f32>(11.3, 4.7));
+        // Dark conifers and lighter leaves, more of one or of the other from place to place.
+        let kind = mix(1.0, select(0.72, 1.24, crown.w * 0.7 + stands * 0.6 > 0.62), seen);
+        wood_color *= mix(0.45, 1.3, open) * kind * mix(0.75, 1.25, stands) / wood;
+        out.albedo = mix(out.albedo, wood_color, wood);
+        let domes = crown.xyz * 1.2 * seen + group.xyz * 0.8 * grouped;
+        out.normal = normalize(mix(out.normal, normalize(normal + domes), wood));
+        out.roughness = mix(out.roughness, 1.0, wood);
+        // Leaves turned every way have no sheen: with one, the crowns against the sun
+        // were rows of white dashes.
+        out.reflectance *= 1.0 - wood;
+        out.occlusion = mix(out.occlusion, mix(0.35, 0.95, open), wood);
+    }
+    return out;
 }
 
 // The layers in a point. `dx`, `dy`: from there to the next pixels, in metres; `dist`: how
@@ -694,8 +827,8 @@ fn layered_surface(
     let sample_uv = clamp(vec2<f32>(1.0) - abs(vec2<f32>(1.0) - fract(uv * 0.5) * 2.0), vec2<f32>(0.001), vec2<f32>(0.999));
 @else
     let sample_uv = uv;
-    var a = textureSample(weights_a, data_sampler, sample_uv);
-    var b = textureSample(weights_b, data_sampler, sample_uv);
+    var a = textureSampleGrad(weights_a, data_sampler, sample_uv, uv_dx, uv_dy);
+    var b = textureSampleGrad(weights_b, data_sampler, sample_uv, uv_dx, uv_dy);
 @if(TERRAIN_HORIZON)
     // A small terrain has foothills instead of its image, with layers of their own.
     let foothills = 1.0 - smoothstep(1000.0, 2000.0, f32(min(terrain.size.x, terrain.size.y)) * terrain.spacing);
@@ -811,51 +944,8 @@ fn layered_surface(
     out.relief = relief / max(painted, 1e-4);
     out.reflectance = 0.5;
 
-@if(!TERRAIN_VIRTUAL) {
-    // Woods whose trees are too far to be drawn. Without this a wooded slope turns into
-    // a lawn at the distance where the last tree fades out.
-    var wood = 0.0;
-    var wood_color = vec3<f32>(0.0);
-    for (var layer = 0u; layer < terrain.layer_count; layer++) {
-        let canopy = terrain.layers[layer].canopy;
-        if canopy.a <= 0.0 || weights[layer] <= 0.0 || dist < canopy.a * 0.6 {
-            continue;
-        }
-        let part = weights[layer] * scale * smoothstep(canopy.a * 0.6, canopy.a, dist);
-        wood += part;
-        wood_color += canopy.rgb * part;
-    }
-    if wood > 0.001 {
-        // Round crowns, each of its own tone, with the dark between them, and stands of
-        // different trees. Crowns smaller than a couple of pixels are flattened out.
-        let footprint = max(length(dx), length(dy));
-        let bent = position + (vec3<f32>(
-            value_noise_2d(position.xy * 0.11),
-            value_noise_2d(position.yx * 0.11 + vec2<f32>(5.3, 9.1)),
-            0.5,
-        ) - 0.5) * 7.0;
-        let crown = nearest_crown(bent / CROWN_SPACING);
-        let seen = smoothstep(3.5, 1.2, footprint);
-        // Taller trees over the others, a few crowns wide: what is left to see of a wood
-        // when its crowns are too small.
-        let group = nearest_crown(bent / (CROWN_SPACING * 4.2) + vec3<f32>(17.0, 5.0, 11.0));
-        let grouped = smoothstep(16.0, 5.0, footprint);
-        let open = mix(0.6, smoothstep(0.8, 0.25, length(crown.xyz)), seen)
-            * mix(0.85, mix(0.55, 1.1, smoothstep(0.85, 0.3, length(group.xyz))), grouped);
-        let stands = value_noise_2d(position.xy * 0.018 + vec2<f32>(11.3, 4.7));
-        // Dark conifers and lighter leaves, more of one or of the other from place to place.
-        let kind = mix(1.0, select(0.72, 1.24, crown.w * 0.7 + stands * 0.6 > 0.62), seen);
-        wood_color *= mix(0.45, 1.3, open) * kind * mix(0.75, 1.25, stands) / wood;
-        out.albedo = mix(out.albedo, wood_color, wood);
-        let domes = crown.xyz * 1.2 * seen + group.xyz * 0.8 * grouped;
-        out.normal = normalize(mix(out.normal, normalize(normal + domes), wood));
-        out.roughness = mix(out.roughness, 1.0, wood);
-        // Leaves turned every way have no sheen: with one, the crowns against the sun
-        // were rows of white dashes.
-        out.reflectance *= 1.0 - wood;
-        out.occlusion = mix(out.occlusion, mix(0.35, 0.95, open), wood);
-    }
-}
+@if(!TERRAIN_VIRTUAL)
+    out = with_woods(out, &weights, scale, position, dx, dy, dist, normal);
 @if(TERRAIN_HORIZON) {
     // Distant hills: break up uniform green with forest-belt canopy tones and soften
     // grazing normals / colour saturation into subtle atmospheric aerial perspective.
@@ -914,6 +1004,18 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * surface.occlusion;
     pbr_input.world_normal = normal;
     pbr_input.N = surface.normal;
+@if(!TERRAIN_PROXY) {
+    if ground.view != 0u {
+        // What the virtual texture holds, in place of the ground.
+        let place = (ground.local_from_world * vec4<f32>(in.world_position.xyz, 1.0)).xy;
+        let bias = exp2(layer_mip_bias());
+        let across = page_step(dpdx(in.world_position.xyz) * bias, in.world_position.xyz, normal);
+        let down = page_step(dpdy(in.world_position.xyz) * bias, in.world_position.xyz, normal);
+        pbr_input.material.base_color = vec4<f32>(ground_view_color(ground_surface_at(place, across, down), place), 1.0);
+        pbr_input.material.flags |= pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
+        pbr_input.material.emissive = vec4<f32>(0.0);
+    }
+}
 
 @if(PREPASS_PIPELINE)
     var out = deferred_output(in, pbr_input);
@@ -949,7 +1051,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
 // ---------------------------------------------------------------------------
 // The runtime virtual texture of the ground (`virtual_texture.rs`): the layers seen from
-// above, one texel of a level at a time.
+// above, one texel at a time. With `TERRAIN_PAGES`, what they look like, in pages; without
+// it their shape, in the levels around the camera.
 
 @if(TERRAIN_VIRTUAL)
 struct VirtualGround {
@@ -964,12 +1067,13 @@ struct VirtualPiece {
     // The rectangle of the texture to draw, in texels.
     first: vec2<u32>,
     size: vec2<u32>,
-    // First texel of the level, counted from the origin of the terrain.
+    // The place of a texel, counted from the origin of the terrain: the first one of the
+    // rectangle in a page, the first one of the window in a level.
     origin: vec2<i32>,
-    // Metres per texel, texels per side.
+    // Metres per texel, texels per side of the texture.
     texel: f32,
     texels: u32,
-    // How far who looks at this level is.
+    // How far who looks at it is.
     dist: f32,
     unused_a: f32,
     unused_b: f32,
@@ -987,12 +1091,19 @@ struct VirtualVertex {
     @location(0) @interpolate(flat) piece: u32,
 }
 
-@if(TERRAIN_VIRTUAL)
+@if(TERRAIN_VIRTUAL && TERRAIN_PAGES)
 struct VirtualTexel {
+    // With metallic.
     @location(0) color: vec4<f32>,
+    // X and Y, in the space of the terrain.
     @location(1) normal: vec4<f32>,
-    @location(2) relief: f32,
-    @location(3) height: f32,
+    // Roughness and occlusion.
+    @location(2) surface: vec4<f32>,
+}
+@if(TERRAIN_VIRTUAL && !TERRAIN_PAGES)
+struct VirtualTexel {
+    @location(0) relief: f32,
+    @location(1) height: f32,
 }
 
 @if(TERRAIN_VIRTUAL)
@@ -1008,10 +1119,14 @@ fn virtual_vertex(@builtin(vertex_index) index: u32, @builtin(instance_index) in
 @fragment
 fn virtual_fragment(in: VirtualVertex) -> VirtualTexel {
     let piece = virtual_pieces[in.piece];
+    let at = vec2<i32>(floor(in.position.xy));
+@if(TERRAIN_PAGES)
+    let cell = piece.origin + at - vec2<i32>(piece.first);
+@if(!TERRAIN_PAGES)
     let texels = i32(piece.texels);
+@if(!TERRAIN_PAGES)
     // The ground of this texel: the level goes around its texture.
-    let from_origin = vec2<i32>(floor(in.position.xy)) - piece.origin;
-    let cell = piece.origin + ((from_origin % texels) + texels) % texels;
+    let cell = piece.origin + (((at - piece.origin) % texels) + texels) % texels;
     let plane = (vec2<f32>(cell) + 0.5) * piece.texel;
 
     let last = vec2<f32>(terrain.size - 1u);
@@ -1027,21 +1142,30 @@ fn virtual_fragment(in: VirtualVertex) -> VirtualTexel {
     let dy = (to_world * vec4<f32>(0.0, piece.texel, slope.y * piece.texel, 0.0)).xyz;
     // Normals go with the inverse transpose.
     let normal = normalize((vec4<f32>(-slope, 1.0, 0.0) * virtual_ground.local_from_world).xyz);
-    let surface = layered_surface(uv, position, dx, dy, piece.dist, normal, in.position);
+    let step = piece.texel / (terrain.spacing * vec2<f32>(terrain.size));
+    uv_dx = vec2<f32>(step.x, 0.0);
+    uv_dy = vec2<f32>(0.0, step.y);
+@if(TERRAIN_PAGES)
+    // Who reads the pages filters them again: they are drawn a little sharper.
+    let footprint = 0.7;
+@if(!TERRAIN_PAGES)
+    let footprint = 1.0;
+    let surface = layered_surface(uv, position, dx * footprint, dy * footprint, piece.dist, normal, in.position);
 
+    var out: VirtualTexel;
+@if(TERRAIN_PAGES) {
+    out.color = vec4<f32>(surface.albedo, saturate(surface.metallic));
+    out.normal = vec4<f32>(normalize((vec4<f32>(surface.normal, 0.0) * to_world).xyz).xy * 0.5 + 0.5, 0.0, 1.0);
+    out.surface = vec4<f32>(clamp(surface.roughness, 0.045, 1.0), saturate(surface.occlusion), 0.0, 1.0);
+}
+@if(!TERRAIN_PAGES) {
     // Flat at the border, where another mesh begins.
     let border = min(min(sample.x, sample.y), min(last.x - sample.x, last.y - sample.y)) * terrain.spacing;
     let relief = surface.relief * virtual_ground.relief * smoothstep(0.0, 2.0, border);
     let up = normalize(vec3<f32>(-slope, 1.0));
-    var out: VirtualTexel;
-    out.color = vec4<f32>(surface.albedo, clamp(surface.roughness, 0.045, 1.0));
-    out.normal = vec4<f32>(
-        normalize((vec4<f32>(surface.normal, 0.0) * to_world).xyz).xy * 0.5 + 0.5,
-        saturate(surface.occlusion),
-        saturate(surface.metallic),
-    );
     out.relief = relief;
     // Beyond the border there is nothing to stand on.
     out.height = select(height + relief / up.z, -1e6, border < 0.0);
+}
     return out;
 }

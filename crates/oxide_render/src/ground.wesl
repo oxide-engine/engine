@@ -19,6 +19,29 @@ struct Ground {
     finest: f32,
     // How many levels there are: 0, there is no ground to read.
     levels: f32,
+
+    // The pages of the look (`ground_pages.wesl`). Where they are, in the space of the
+    // terrain: the smallest and the largest X and Y.
+    area: vec4<f32>,
+    // Metres per texel of level 0.
+    page_texel: f32,
+    // Levels given up because the atlas does not hold what is seen.
+    page_bias: f32,
+    // How many levels of pages there are: 0, there are none.
+    page_levels: u32,
+    // Pages per side of the window of a level.
+    page_window: u32,
+    // Slots per side of a layer of the atlas, and texels.
+    atlas_slots: u32,
+    atlas_side: f32,
+    // 1: the terrain reads the pages. 0: its layers, as if there were none.
+    terrain_reads: u32,
+    // Bits of `VIEW_*` in `ground_pages.wesl`.
+    view: u32,
+    // First page of the window of each level: two levels per vector.
+    page_origins: array<vec4<i32>, 8>,
+    // The page table: per level, a word for each page of its window.
+    page_table: array<u32>,
 }
 
 // `REACH` in `ground.rs`: metres per side of the first level.

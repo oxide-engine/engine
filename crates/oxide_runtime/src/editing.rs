@@ -89,6 +89,30 @@ pub fn create(world: &mut World, kind: EntityKind, parent: Option<Entity>) -> En
     create_all(world, kind, parent, None)[0]
 }
 
+/// What is drawn on a landscape starts on it: where the middle of the view meets it, or under
+/// `position`.
+#[cfg(feature = "terrain")]
+fn on_the_terrain(world: &mut World, position: Vec3) -> Vec3 {
+    /// Farther than this the object would be too small to see.
+    const REACH: f32 = 60.0;
+    let view = world.query_filtered::<&GlobalTransform, With<EditorCamera>>().iter(world).next().copied();
+    ask_the_terrain(world, |terrain| {
+        view.and_then(|view| terrain.raycast(Ray3d::new(view.translation(), view.forward()), REACH))
+            .or_else(|| terrain.point(position))
+            .map(|point| point.position)
+    })
+    .unwrap_or(position)
+}
+
+#[cfg(feature = "terrain")]
+fn ask_the_terrain<T>(world: &mut World, ask: impl FnOnce(&oxide_terrain::TerrainQuery) -> Option<T>) -> Option<T> {
+    if !world.contains_resource::<oxide_terrain::Terrains>() {
+        return None;
+    }
+    let mut state: bevy::ecs::system::SystemState<oxide_terrain::TerrainQuery> = bevy::ecs::system::SystemState::new(world);
+    ask(&state.get(world).ok()?)
+}
+
 /// Creates an entity of the chosen type in front of the editor camera (or
 /// at the parent's origin). The first is the entity; after it, the ones it needs
 /// that are not its children.
@@ -105,6 +129,13 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
     let world_position = match snap {
         Some(step) if step > 0.0 => (world_position / step).round() * step,
         _ => world_position,
+    };
+    #[cfg(feature = "terrain")]
+    let ground = match kind {
+        EntityKind::GroundDecal | EntityKind::LandscapePath if parent.is_none() => {
+            Some(ground.unwrap_or_else(|| on_the_terrain(world, world_position)))
+        }
+        _ => ground,
     };
     let world_position = ground.map_or(world_position, |ground| ground + UP * rest_height(kind));
     let transform = match parent.and_then(|parent| world.get::<GlobalTransform>(parent).copied()) {
@@ -260,6 +291,32 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
         EntityKind::Decal => {
             #[cfg(feature = "render")]
             entity.insert((oxide_render::decals::Decal::default(), transform.with_scale(Vec3::new(2.0, 2.0, 1.0))));
+        }
+        // Flat, whatever the view: the terrain gives it its slope.
+        EntityKind::GroundDecal => {
+            #[cfg(feature = "render")]
+            entity.insert((
+                oxide_render::decals::Decal { kind: oxide_render::decals::DecalKind::Ground, ..default() },
+                transform.with_rotation(Quat::IDENTITY).with_scale(Vec3::new(2.0, 2.0, 1.0)),
+            ));
+        }
+        // Twenty metres of path going forward: its points are dragged where it has to go.
+        EntityKind::LandscapePath => {
+            #[cfg(feature = "terrain")]
+            {
+                let mut points = [Vec3::new(-10.0, 0.0, 0.0), Vec3::new(-3.0, 1.5, 0.0), Vec3::new(4.0, -1.0, 0.0), Vec3::new(10.0, 0.0, 0.0)];
+                if parent.is_none() {
+                    entity.world_scope(|world| {
+                        ask_the_terrain(world, |terrain| {
+                            for point in &mut points {
+                                point.z = terrain.point(world_position + *point)?.position.z - world_position.z;
+                            }
+                            Some(())
+                        })
+                    });
+                }
+                entity.insert((oxide_terrain::LandscapeSpline::default(), oxide_render::zones::Spline::path(points)));
+            }
         }
         // Without a clip: it is chosen in the inspector (or a sound is dragged from the
         // Content Browser, which creates the emitter already with the clip).

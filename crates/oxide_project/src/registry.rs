@@ -239,14 +239,18 @@ impl AssetRegistry {
 pub struct TextureSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<TextureRole>,
-    /// Lato massimo in pixel; prevale su `[import] max_texture_size`.
+    /// Largest side in pixels; takes precedence over `[import] max_texture_size`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
+    /// Keeps on the GPU only the tiles that are seen. Without it, the size decides
+    /// (`[import] virtual_texture_size`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtual_texture: Option<bool>,
 }
 
 impl TextureSettings {
     pub fn is_empty(&self) -> bool {
-        self.role.is_none() && self.max_size.is_none()
+        self.role.is_none() && self.max_size.is_none() && self.virtual_texture.is_none()
     }
 }
 
@@ -573,7 +577,7 @@ mod tests {
         registry.assets.insert("a.png".into(), AssetMeta::new(AssetGuid::new()));
         registry.save(&content).unwrap();
         let meta = AssetRegistry::update(&content, "a.png", |meta| {
-            meta.texture = Some(TextureSettings { role: Some(TextureRole::Normal), max_size: None });
+            meta.texture = Some(TextureSettings { role: Some(TextureRole::Normal), ..Default::default() });
         })
         .unwrap();
         assert_eq!(meta.texture.unwrap().role, Some(TextureRole::Normal));
@@ -634,7 +638,7 @@ mod tests {
         let content = temp_content("rename");
         let guid = AssetGuid::new();
         let mut registry = AssetRegistry::default();
-        registry.assets.insert("a.png".into(), AssetMeta { guid, texture: Some(TextureSettings { role: None, max_size: Some(256) }), gltf: None, splat: None });
+        registry.assets.insert("a.png".into(), AssetMeta { guid, texture: Some(TextureSettings { max_size: Some(256), ..Default::default() }), gltf: None, splat: None });
         registry.save(&content).unwrap();
         AssetRegistry::rename(&content, "a.png", "b.png").unwrap();
         AssetRegistry::duplicate(&content, "b.png", "c.png").unwrap();

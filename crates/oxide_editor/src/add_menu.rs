@@ -44,6 +44,8 @@ const FAMILIES: &[(&str, &str, &[EntityKind])] = &[
             EntityKind::ZoneSphere,
             EntityKind::ZoneRegion,
             EntityKind::Decal,
+            EntityKind::GroundDecal,
+            EntityKind::LandscapePath,
         ],
     ),
     (

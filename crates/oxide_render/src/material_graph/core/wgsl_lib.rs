@@ -36,6 +36,119 @@ pub fn collect(names: impl IntoIterator<Item = &'static str>) -> String {
 
 /// The weather (`crate::weather_shader`) in a material: the bindings are the ones
 /// `material_graph::runtime` and `facet::material` fill.
+/// The virtual texture of the ground for who has none: the terrain itself, whose layers
+/// would read what they are writing, and the checks without a game. The modules of the
+/// renderer put [`GROUND_READ`] in its place.
+pub const GROUND: &str = r#"
+struct oxmat_Ground {
+    base_color: vec3<f32>,
+    metallic: f32,
+    // In the world.
+    normal: vec3<f32>,
+    roughness: f32,
+    occlusion: f32,
+    // Metres of the point above the ground.
+    above: f32,
+    // 0 where there is no ground to read, 1 where there is.
+    mask: f32,
+}
+fn oxmat_ground_read(position: vec3<f32>, mip_bias: f32) -> oxmat_Ground {
+    return oxmat_Ground(vec3<f32>(0.0), 0.0, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0, 0.0, 0.0);
+}"#;
+
+/// What takes the place of `oxmat_ground_read` where the pages can be read
+/// (`ground_pages.wesl`).
+const GROUND_READ: &str = r#"fn oxmat_ground_read(position: vec3<f32>, mip_bias: f32) -> oxmat_Ground {
+    var out = oxmat_Ground(vec3<f32>(0.0), 0.0, vec3<f32>(0.0, 0.0, 1.0), 1.0, 1.0, 0.0, 0.0);
+    let across = length(dpdx(position));
+    let down = length(dpdy(position));
+    if ground.page_levels == 0u || ground.levels < 0.5 {
+        return out;
+    }
+    // As fine as the pixel is on the surface, not on the ground under it: up a wall the
+    // ground is always under the same point.
+    let pixel = max(min(across, down), max(across, down) / 8.0) * exp2(mip_bias);
+    let p = (ground.local_from_world * vec4<f32>(position, 1.0)).xyz;
+    let place = ground_place(p.xy, pixel, ground.eye.xy, ground.size, ground.finest, ground.levels);
+    let look = ground_surface_at(p.xy, vec2<f32>(pixel, 0.0), vec2<f32>(0.0, pixel));
+    out.base_color = look.color;
+    out.metallic = look.metallic;
+    // Normals go with the inverse transpose.
+    out.normal = normalize((vec4<f32>(look.normal, 0.0) * ground.local_from_world).xyz);
+    out.roughness = look.roughness;
+    out.occlusion = look.occlusion;
+    out.above = (p.z - ground_height_at(place)) * length(ground.world_from_local[2].xyz);
+    out.mask = look.weight * place.inside;
+    return out;
+}"#;
+
+/// The imports of [`GROUND_READ`].
+pub const GROUND_IMPORTS: &str = "import oxide_render::ground::ground_place;\nimport oxide_render::ground_pages::{ground, ground_surface_at, ground_height_at};\n";
+
+/// The body of a graph that reads the real pages of the ground.
+pub fn with_ground(body: &str) -> String {
+    let stub = &GROUND[GROUND.find("fn oxmat_ground_read").expect("in the text")..];
+    body.replacen(stub, GROUND_READ, 1)
+}
+
+/// What the graphs whose textures are virtual read them with (`virtual_texture.wesl`).
+const TILES_READ: &str = r#"
+@group(OXMAT_GROUP) @binding(119) var<uniform> oxmat_virtual: array<vec4<u32>, 2>;
+fn oxmat_sample(slot: u32, clamped: bool, t: texture_2d<f32>, s: sampler, uv: vec2<f32>, bias: f32) -> vec4<f32> {
+    let index = oxmat_virtual[slot >> 2u][slot & 3u];
+    if index == 0u {
+        return textureSampleBias(t, s, uv, bias);
+    }
+    let sharper = exp2(bias);
+    return vt_sample(index, vec2<bool>(clamped), t, s, uv, dpdx(uv) * sharper, dpdy(uv) * sharper);
+}
+"#;
+
+/// The imports of [`with_tiles`].
+pub const TILES_IMPORTS: &str =
+    "import oxide_render::virtual_texture::virtual_texture::{vt_asking, vt_asks, vt_sample, vt_view, vt_view_color};\n";
+
+/// The helpers that read a texture they are given.
+const TILED_HELPERS: [&str; 2] = ["oxmat_triplanar", "oxmat_triplanar_normal"];
+
+/// How the code of a graph reads the texture of a slot, in the ways that work on tiles too.
+fn tiled_reads(slot: usize) -> [String; 4] {
+    let helper = |name: &str| format!("{name}(oxmat_tex{slot}, ");
+    [
+        format!("textureSampleBias(oxmat_tex{slot}, oxmat_sampler_repeat, "),
+        format!("textureSampleBias(oxmat_tex{slot}, oxmat_sampler_clamp, "),
+        helper(TILED_HELPERS[0]),
+        helper(TILED_HELPERS[1]),
+    ]
+}
+
+/// Whether the texture of a slot can be a virtual one: all the graph does with it is
+/// sampling it in the fragment. Otherwise it is loaded whole.
+pub fn reads_tiles(body: &str, slot: usize) -> bool {
+    let name = format!("oxmat_tex{slot}");
+    let uses = body.match_indices(&name).filter(|(at, _)| !body[at + name.len()..].starts_with(|c: char| c.is_ascii_digit())).count();
+    let tiled: usize = tiled_reads(slot).iter().map(|read| body.matches(read.as_str()).count()).sum();
+    // One is the declaration.
+    tiled > 0 && uses == tiled + 1
+}
+
+/// The body of a graph that can read virtual textures, with their numbers in the binding 119.
+pub fn with_tiles(body: &str) -> String {
+    let mut out = body.to_owned();
+    for slot in 0..super::codegen::MAX_TEXTURES {
+        let [repeat, clamp, triplanar, normal] = tiled_reads(slot);
+        out = out.replace(&repeat, &format!("oxmat_sample({slot}u, false, oxmat_tex{slot}, oxmat_sampler_repeat, "));
+        out = out.replace(&clamp, &format!("oxmat_sample({slot}u, true, oxmat_tex{slot}, oxmat_sampler_clamp, "));
+        out = out.replace(&triplanar, &format!("{}({slot}u, oxmat_tex{slot}, ", TILED_HELPERS[0]));
+        out = out.replace(&normal, &format!("{}({slot}u, oxmat_tex{slot}, ", TILED_HELPERS[1]));
+    }
+    for helper in TILED_HELPERS {
+        out = out.replace(&format!("fn {helper}(t: "), &format!("fn {helper}(slot: u32, t: "));
+    }
+    out = out.replace("textureSampleBias(t, s, ", "oxmat_sample(slot, false, t, s, ");
+    out + TILES_READ
+}
+
 const WEATHER: &str = concat!(
     include_str!("../../weather/types.wgsl"),
     "\n@group(OXMAT_GROUP) @binding(123) var<uniform> oxw_data: OxwData;\n",
@@ -46,6 +159,7 @@ const WEATHER: &str = concat!(
 
 pub const HELPERS: &[Helper] = &[
     Helper { name: "weather", deps: &[], source: WEATHER },
+    Helper { name: "ground", deps: &[], source: GROUND },
     Helper {
         name: "mat3",
         deps: &[],

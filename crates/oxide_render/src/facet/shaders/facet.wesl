@@ -11,7 +11,12 @@ import bevy_pbr::deferred::types::{
 };
 import bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_;
 import bevy_render::utils::octahedral_encode;
-import oxide_render::ground::{Ground, GroundPlace, ground_place};
+import oxide_render::ground::{GroundPlace, ground_place};
+import oxide_render::ground_pages::{ground, ground_surface_at, ground_height_at};
+import oxide_render::virtual_texture::virtual_texture::{
+    VirtualPlace, vt_alike, vt_ask, vt_asking, vt_asks, vt_clamped, vt_packed, vt_place, vt_place_at, vt_read, vt_sample,
+    vt_texels_in_uv, vt_tiles, vt_view, vt_view_color,
+};
 
 // The alpha mask textures are a binding array.
 enable wgpu_binding_array;
@@ -68,14 +73,10 @@ struct Immediates {
 /// halves of the visible list continue in pass 2.
 @group(0) @binding(20) var<storage, read> first_args: array<u32>;
 
-/// The ground around the camera (`ground.rs`), for what stands on it: relief, height,
-/// colour with the roughness, normal with occlusion and metallic.
-@group(0) @binding(50) var<storage, read> facet_ground: Ground;
+/// The shape of the ground around the camera (`ground.rs`), for what stands on it. Its
+/// look and its height are in `ground_pages.wesl`, with bindings 50, 53 to 55, 58 and 59.
 @group(0) @binding(51) var facet_ground_sampler: sampler;
 @group(0) @binding(52) var facet_ground_relief: texture_2d_array<f32>;
-@group(0) @binding(53) var facet_ground_height: texture_2d_array<f32>;
-@group(0) @binding(54) var facet_ground_color: texture_2d_array<f32>;
-@group(0) @binding(55) var facet_ground_normal: texture_2d_array<f32>;
 
 /// The vertex colours painted on the objects of the level (`paint.rs`). For each
 /// instance: `[first instance, count, first word of its table + 1 (0 = not painted)…]`.
@@ -102,10 +103,18 @@ struct AlphaMaterial {
     /// The estimated cost of the material (fraction of the Shader Complexity
     /// scale), for `MODE_SHADER_COMPLEXITY`.
     complexity: f32,
-    _pad2: u32,
+    /// The number of the texture if it is a virtual one (`virtual_texture.wesl`).
+    virtual_texture: u32,
 }
 
 const NO_TEXTURE: u32 = 0xffffffffu;
+
+/// Whether the textures of the standard materials may be virtual: without any the pipelines
+/// are the ones that do not look (`TexturedPipelines` in `render.rs`).
+@if(VIRTUAL_TEXTURES)
+const TILES: bool = true;
+@if(!VIRTUAL_TEXTURES)
+const TILES: bool = false;
 
 @group(1) @binding(30) var<storage, read> alpha_materials: array<AlphaMaterial>;
 /// Color texture of the materials with alpha mask (`MAX_ALPHA_TEXTURES`).
@@ -253,7 +262,13 @@ fn alpha_visible_grad(material: u32, raw_uv: vec2<f32>, raw_ddx: vec2<f32>, raw_
     if m.texture != NO_TEXTURE {
         let t = mat2x2<f32>(m.uv_x, m.uv_y);
         let uv = t * raw_uv + m.uv_offset;
-        alpha *= textureSampleGrad(alpha_textures[m.texture], alpha_sampler, uv, t * raw_ddx, t * raw_ddy).a;
+        if TILES && m.virtual_texture != 0u {
+            let at = vt_place(m.virtual_texture, vt_clamped(m.virtual_texture), uv, t * raw_ddx, t * raw_ddy);
+            let tiles = vt_tiles(m.virtual_texture, at);
+            alpha *= tiles.texel.a + tiles.small * textureSampleGrad(alpha_textures[m.texture], alpha_sampler, at.free, at.dx, at.dy).a;
+        } else {
+            alpha *= textureSampleGrad(alpha_textures[m.texture], alpha_sampler, uv, t * raw_ddx, t * raw_ddy).a;
+        }
     }
     return alpha >= m.cutoff;
 }
@@ -348,7 +363,7 @@ const ON_RELIEF: u32 = 0x40000000u;
 
 /// How much of the relief of the ground is left at a distance from its camera.
 fn ground_relief_left(distance: f32) -> f32 {
-    return 1.0 - smoothstep(facet_ground.relief.x, facet_ground.relief.y, distance);
+    return 1.0 - smoothstep(ground.relief.x, ground.relief.y, distance);
 }
 
 fn ground_relief_at(place: GroundPlace) -> f32 {
@@ -364,7 +379,7 @@ var<private> ground_lift_kept: vec3<f32>;
 /// By how much the relief of the ground moves an instance that follows it: as much as the
 /// terrain raises its own vertices at the foot (`near_relief` in `terrain.wesl`).
 fn ground_lift(instance: Instance) -> vec3<f32> {
-    if (instance.flags & ON_RELIEF) == 0u || facet_ground.levels < 0.5 {
+    if (instance.flags & ON_RELIEF) == 0u || ground.levels < 0.5 {
         return vec3(0.0);
     }
     let m = instance.world_from_local;
@@ -373,14 +388,14 @@ fn ground_lift(instance: Instance) -> vec3<f32> {
         return ground_lift_kept;
     }
     // Columns 0 and 1 of the matrix end with the way to the foot, column 2 with the slope.
-    let foot = (facet_ground.local_from_world * vec4(origin.xy + vec2(m[0].w, m[1].w), origin.z, 1.0)).xyz;
-    let distance = distance(foot, facet_ground.eye);
+    let foot = (ground.local_from_world * vec4(origin.xy + vec2(m[0].w, m[1].w), origin.z, 1.0)).xyz;
+    let distance = distance(foot, ground.eye);
     let left = ground_relief_left(distance);
     var lift = vec3(0.0);
     if left > 0.0 {
-        let place = ground_place(foot.xy, distance / 160.0, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
+        let place = ground_place(foot.xy, distance / 160.0, ground.eye.xy, ground.size, ground.finest, ground.levels);
         let up = ground_relief_at(place) * left * (1.0 + m[2].w);
-        lift = (facet_ground.world_from_local * vec4(0.0, 0.0, up, 0.0)).xyz;
+        lift = (ground.world_from_local * vec4(0.0, 0.0, up, 0.0)).xyz;
     }
     ground_lifted = origin;
     ground_lift_kept = lift;
@@ -632,7 +647,10 @@ fn raster_software(
         vertex_alpha = vec3(vertex_color(item.x, page, c, tri.x).a, vertex_color(item.x, page, c, v1).a, vertex_color(item.x, page, c, v2).a);
         inv_w = vec3(screen_inv_w[tri.x], screen_inv_w[v1], screen_inv_w[v2]);
         if alpha_material.texture != NO_TEXTURE {
-            let texels = vec2<f32>(textureDimensions(alpha_textures[alpha_material.texture]));
+            var texels = vec2<f32>(textureDimensions(alpha_textures[alpha_material.texture]));
+            if TILES && alpha_material.virtual_texture != 0u {
+                texels = vt_texels_in_uv(alpha_material.virtual_texture);
+            }
             let e1 = (uv1 - uv0) * texels;
             let e2 = (uv2 - uv0) * texels;
             // Both areas are doubled: the ratio does not change.
@@ -661,7 +679,15 @@ fn raster_software(
                     var alpha = alpha_material.base_alpha * dot(vertex_alpha, b);
                     if alpha_material.texture != NO_TEXTURE {
                         let uv = uv0 * b.x + uv1 * b.y + uv2 * b.z;
-                        alpha *= textureSampleLevel(alpha_textures[alpha_material.texture], alpha_sampler, uv, lod).a;
+                        let index = alpha_material.virtual_texture;
+                        if TILES && index != 0u {
+                            let at = vt_place_at(index, vt_clamped(index), uv, lod);
+                            let tiles = vt_tiles(index, at);
+                            alpha *= tiles.texel.a
+                                + tiles.small * textureSampleGrad(alpha_textures[alpha_material.texture], alpha_sampler, at.free, at.dx, at.dy).a;
+                        } else {
+                            alpha *= textureSampleLevel(alpha_textures[alpha_material.texture], alpha_sampler, uv, lod).a;
+                        }
                     }
                     if alpha < alpha_material.cutoff {
                         continue;
@@ -950,20 +976,6 @@ struct GroundLook {
     weight: f32,
 }
 
-/// The height of the ground in a level: the four texels around, not every GPU filters
-/// this format.
-fn ground_height_in(uv: vec2<f32>, level: i32) -> f32 {
-    let size = i32(facet_ground.size);
-    let at = uv * facet_ground.size - 0.5;
-    let first = vec2<i32>(floor(at));
-    let part = at - floor(at);
-    let a = ((first % size) + size) % size;
-    let b = (a + 1) % size;
-    let low = mix(textureLoad(facet_ground_height, a, level, 0).r, textureLoad(facet_ground_height, vec2(b.x, a.y), level, 0).r, part.x);
-    let high = mix(textureLoad(facet_ground_height, vec2(a.x, b.y), level, 0).r, textureLoad(facet_ground_height, b, level, 0).r, part.x);
-    return mix(low, high, part.y);
-}
-
 fn ground_hash(cell: vec3<i32>) -> f32 {
     var h = bitcast<u32>(cell.x * 374761393 + cell.y * 668265263 + cell.z * 1440662683);
     h = (h ^ (h >> 13u)) * 1274126177u;
@@ -989,20 +1001,17 @@ fn ground_noise(p: vec3<f32>) -> f32 {
 fn ground_look(instance: Instance, world: vec3<f32>, normal: vec3<f32>) -> GroundLook {
     var look: GroundLook;
     let reach = f32((instance.flags >> 26u) & 0x0fu) * 0.1;
-    if reach <= 0.0 || facet_ground.levels < 0.5 {
+    if reach <= 0.0 || ground.levels < 0.5 {
         return look;
     }
-    let p = (facet_ground.local_from_world * vec4(world, 1.0)).xyz;
-    let distance = distance(p, facet_ground.eye);
+    let p = (ground.local_from_world * vec4(world, 1.0)).xyz;
+    let distance = distance(p, ground.eye);
     let pixel = distance * 2.0 / (abs(view.clip_from_view[1][1]) * view.viewport.w) * exp2(view.mip_bias);
-    var place = ground_place(p.xy, pixel, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
+    let place = ground_place(p.xy, pixel, ground.eye.xy, ground.size, ground.finest, ground.levels);
     if place.inside <= 0.0 {
         return look;
     }
-    var height = ground_height_in(place.uv, place.level);
-    if place.blend > 0.0 {
-        height = mix(height, ground_height_in(place.coarse_uv, place.coarse_level), place.blend);
-    }
+    var height = ground_height_at(place);
     // The height is with the whole relief: far away the ground is flat.
     let left = ground_relief_left(distance);
     if left < 1.0 {
@@ -1020,27 +1029,20 @@ fn ground_look(instance: Instance, world: vec3<f32>, normal: vec3<f32>) -> Groun
     }
     // Up a wall the ground would be drawn out into streaks: it is unfolded instead, as if
     // what is a hand above were a hand away.
-    let unfolded = p.xy + (vec4(normal, 0.0) * facet_ground.world_from_local).xy * max(metres, 0.0);
-    place = ground_place(unfolded, pixel, facet_ground.eye.xy, facet_ground.size, facet_ground.finest, facet_ground.levels);
-    let color = mix(
-        textureSampleLevel(facet_ground_color, facet_ground_sampler, place.uv, place.level, 0.0),
-        textureSampleLevel(facet_ground_color, facet_ground_sampler, place.coarse_uv, place.coarse_level, 0.0),
-        place.blend,
-    );
-    let packed = mix(
-        textureSampleLevel(facet_ground_normal, facet_ground_sampler, place.uv, place.level, 0.0),
-        textureSampleLevel(facet_ground_normal, facet_ground_sampler, place.coarse_uv, place.coarse_level, 0.0),
-        place.blend,
-    );
-    let across = packed.xy * 2.0 - 1.0;
-    let local_normal = vec3(across, sqrt(max(1.0 - dot(across, across), 0.0)));
-    look.color = color.rgb;
-    look.roughness = color.a;
+    let unfolded = p.xy + (vec4(normal, 0.0) * ground.world_from_local).xy * max(metres, 0.0);
+    // One level of the pages is enough for a hint of the ground: a hair past it, as from
+    // there on two would be read.
+    let level = round(log2(max(pixel, 1e-6) / ground.page_texel) + ground.page_bias) - ground.page_bias + 0.005;
+    let texel = ground.page_texel * exp2(level);
+    let surface = ground_surface_at(unfolded, vec2(texel, 0.0), vec2(0.0, texel));
+    look.weight *= surface.weight;
+    look.color = surface.color;
+    look.roughness = surface.roughness;
     // Normals go with the inverse transpose.
-    look.normal = normalize((vec4(local_normal, 0.0) * facet_ground.local_from_world).xyz);
+    look.normal = normalize((vec4(surface.normal, 0.0) * ground.local_from_world).xyz);
     // The ground and what stands in it hide the sky from one another where they meet.
-    look.occlusion = packed.z * mix(0.45, 1.0, saturate(metres / reach));
-    look.metallic = packed.w;
+    look.occlusion = surface.occlusion * mix(0.45, 1.0, saturate(metres / reach));
+    look.metallic = surface.metallic;
     return look;
 }
 
@@ -1056,8 +1058,8 @@ struct Material {
     roughness: f32,
     reflectance: f32,
     flags: u32,
-    _pad0: u32,
-    _pad1: u32,
+    /// The numbers of the five textures that are virtual (`vt_packed`), 0 for the others.
+    virtual_textures: vec2<u32>,
 }
 
 const MATERIAL_BASE_TEXTURE: u32 = 1u;
@@ -1078,6 +1080,27 @@ const MATERIAL_VERTEX_OCCLUSION: u32 = 512u;
 @group(1) @binding(4) var emissive_texture: texture_2d<f32>;
 @group(1) @binding(5) var occlusion_texture: texture_2d<f32>;
 @group(1) @binding(6) var material_sampler: sampler;
+
+/// Where the pixel falls in the virtual textures of the material: the ones that have the same
+/// shape share it.
+var<private> material_place: VirtualPlace;
+var<private> material_placed: u32 = 0u;
+
+/// The texture `k` of the material (in the order of its bindings), virtual or not.
+fn material_texture(k: u32, image: texture_2d<f32>, uv: vec2<f32>, ddx: vec2<f32>, ddy: vec2<f32>) -> vec4<f32> {
+    if !TILES {
+        return textureSampleGrad(image, material_sampler, uv, ddx, ddy);
+    }
+    let index = vt_packed(material.virtual_textures, k);
+    if index == 0u {
+        return textureSampleGrad(image, material_sampler, uv, ddx, ddy);
+    }
+    if material_placed == 0u || !vt_alike(material_placed, index) {
+        material_place = vt_place(index, vt_clamped(index), uv, ddx, ddy);
+        material_placed = index;
+    }
+    return vt_read(index, material_place, image, material_sampler);
+}
 
 @fragment
 fn resolve_depth(in: FullscreenVertexOutput) -> @builtin(frag_depth) f32 {
@@ -1183,10 +1206,15 @@ fn uv_in_pixel(position: vec2<f32>, page: u32, c: u32, tri: vec3<u32>, p0: vec3<
 // ---------------------------------------------------------------------------
 // Which mip each material needs (`texture_feedback.rs`).
 
-/// The UV matrix of a material, scaled by the shape of its texture.
+/// `GpuFeedbackMaterial` in `texture_feedback.rs`.
 struct FeedbackMaterial {
     uv_x: vec2<f32>,
     uv_y: vec2<f32>,
+    uv_offset: vec2<f32>,
+    /// The shape of its texture: a square of the UVs times this is a square of texels.
+    aspect: f32,
+    _pad: u32,
+    virtual_textures: vec2<u32>,
 }
 
 @group(1) @binding(40) var<storage, read> feedback_materials: array<FeedbackMaterial>;
@@ -1222,9 +1250,13 @@ fn texture_feedback(@builtin(global_invocation_id) id: vec3<u32>) {
     let p1 = place(instance, decode_position(page, c, tri.y, grid), wind_phase());
     let p2 = place(instance, decode_position(page, c, tri.z, grid), wind_phase());
     let at = uv_in_pixel(vec2<f32>(pixel) + 0.5, page, c, tri, p0, p1, p2);
-    let uv_matrix = mat2x2<f32>(feedback_materials[slot].uv_x, feedback_materials[slot].uv_y);
-    let across = length(uv_matrix * at.ddx);
-    let down = length(uv_matrix * at.ddy);
+    let asking = feedback_materials[slot];
+    let uv_matrix = mat2x2<f32>(asking.uv_x, asking.uv_y);
+    let ddx = uv_matrix * at.ddx;
+    let ddy = uv_matrix * at.ddy;
+    let shape = vec2(asking.aspect, 1.0 / asking.aspect);
+    let across = length(ddx * shape);
+    let down = length(ddy * shape);
     // An anisotropic sampler looks at the short side of the pixel, up to a limit.
     let part = max(min(across, down), max(across, down) / MATERIAL_ANISOTROPY);
     // No UVs, or a triangle seen from its edge: nothing to say.
@@ -1232,6 +1264,25 @@ fn texture_feedback(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     atomicMax(&texture_needs[slot], u32(clamp(64.0 - log2(part), 0.1, 128.0) * 256.0));
+    // The tiles of the virtual textures: here, as a write in the material pass would take
+    // away its early depth test.
+    if all(asking.virtual_textures == vec2(0u)) {
+        return;
+    }
+    let uv = uv_matrix * at.uv + asking.uv_offset;
+    var spot: VirtualPlace;
+    var placed = 0u;
+    for (var k = 0u; k < 5u; k++) {
+        let index = vt_packed(asking.virtual_textures, k);
+        if index == 0u {
+            continue;
+        }
+        if placed == 0u || !vt_alike(placed, index) {
+            spot = vt_place(index, vt_clamped(index), uv, ddx, ddy);
+            placed = index;
+        }
+        vt_ask(index, spot);
+    }
 }
 
 @fragment
@@ -1263,7 +1314,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
 
     var base_color = material.base_color;
     if (material.flags & MATERIAL_BASE_TEXTURE) != 0u {
-        base_color *= textureSampleGrad(base_color_texture, material_sampler, uv, ddx, ddy);
+        base_color *= material_texture(0u, base_color_texture, uv, ddx, ddy);
     }
     // Per-vertex colors, like `StandardMaterial` with Bevy's COLOR attribute.
     var vertex_occlusion = 1.0;
@@ -1282,17 +1333,17 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     var metallic = material.metallic;
     var roughness = material.roughness;
     if (material.flags & MATERIAL_METALLIC_ROUGHNESS_TEXTURE) != 0u {
-        let mr = textureSampleGrad(metallic_roughness_texture, material_sampler, uv, ddx, ddy);
+        let mr = material_texture(1u, metallic_roughness_texture, uv, ddx, ddy);
         metallic *= mr.b;
         roughness *= mr.g;
     }
     var emissive = material.emissive.rgb;
     if (material.flags & MATERIAL_EMISSIVE_TEXTURE) != 0u {
-        emissive *= textureSampleGrad(emissive_texture, material_sampler, uv, ddx, ddy).rgb;
+        emissive *= material_texture(3u, emissive_texture, uv, ddx, ddy).rgb;
     }
     var occlusion = vertex_occlusion;
     if (material.flags & MATERIAL_OCCLUSION_TEXTURE) != 0u {
-        occlusion *= textureSampleGrad(occlusion_texture, material_sampler, uv, ddx, ddy).r;
+        occlusion *= material_texture(4u, occlusion_texture, uv, ddx, ddy).r;
     }
 
     // Interpolated normal, then normal map in the tangent space of the triangle.
@@ -1319,7 +1370,7 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
             var bt = (e1 * duv2.x - e2 * duv1.x) / r;
             t = normalize(t - n * dot(n, t));
             bt = normalize(bt - n * dot(n, bt) - t * dot(t, bt));
-            var tn = textureSampleGrad(normal_texture, material_sampler, uv, ddx, ddy).rgb * 2.0 - 1.0;
+            var tn = material_texture(2u, normal_texture, uv, ddx, ddy).rgb * 2.0 - 1.0;
             if (material.flags & MATERIAL_TWO_COMPONENT_NORMAL) != 0u {
                 tn.z = sqrt(max(1.0 - tn.x * tn.x - tn.y * tn.y, 0.0));
             }
@@ -1330,14 +1381,14 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
         }
     }
 
-    let ground = ground_look(instance, world, n);
-    if ground.weight > 0.0 {
-        base_color = vec4(mix(base_color.rgb, ground.color, ground.weight), base_color.a);
-        roughness = mix(roughness, ground.roughness, ground.weight);
-        metallic = mix(metallic, ground.metallic, ground.weight);
-        occlusion = mix(occlusion, ground.occlusion, ground.weight);
+    let soil = ground_look(instance, world, n);
+    if soil.weight > 0.0 {
+        base_color = vec4(mix(base_color.rgb, soil.color, soil.weight), base_color.a);
+        roughness = mix(roughness, soil.roughness, soil.weight);
+        metallic = mix(metallic, soil.metallic, soil.weight);
+        occlusion = mix(occlusion, soil.occlusion, soil.weight);
         // The shape stays its own up to the soil.
-        n = normalize(mix(n, ground.normal, ground.weight * ground.weight));
+        n = normalize(mix(n, soil.normal, soil.weight * soil.weight));
     }
     // What the eye sees faces the eye. A normal that a crown or a normal map bent past the
     // edge has no light to give back, and left black stains on the leaves.
@@ -1351,10 +1402,15 @@ fn material_fragment(in: MaterialVertexOutput) -> GBuffer {
     // Bits 4..7 carry 4-bit two-sided foliage subsurface strength (0 = off).
     flags |= ((instance.flags >> 8u) & 0x0fu) << 4u;
     var color_word = pack_unorm4x8_(vec4(pow(base_color.rgb, vec3(1.0 / 2.2)), roughness));
-    if (material.flags & MATERIAL_UNLIT) != 0u {
+    // A view mode of the virtual textures is a plain colour, as an unlit material.
+    let viewed = vt_view() != 0u;
+    if (material.flags & MATERIAL_UNLIT) != 0u || viewed {
         flags |= DEFERRED_FLAGS_UNLIT_BIT;
         color_word = pack_unorm4x8_(vec4(0.0, 0.0, 0.0, roughness));
         emissive = base_color.rgb;
+        if viewed {
+            emissive = vt_view_color(base_color.rgb);
+        }
     }
     let props = pack_unorm4x8_(vec4(material.reflectance, metallic, occlusion, 0.0));
     let deferred = vec4(

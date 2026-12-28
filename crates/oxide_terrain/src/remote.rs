@@ -5,6 +5,7 @@ use crate::core::TerrainData;
 use crate::core::heightmap::Heightmap;
 use crate::foliage::Foliage;
 use crate::query::TerrainQuery;
+use crate::render::TerrainGpus;
 use crate::store::{Saved, Terrain, TerrainState, Terrains, encode, normalize};
 use crate::tool::{self, TerrainTool};
 use bevy::prelude::*;
@@ -71,11 +72,24 @@ fn state(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
                 unsaved: state.is_some_and(TerrainState::unsaved),
                 painted: state.iter().flat_map(|state| &state.data().plants).map(|(kind, plants)| (kind.clone(), plants.len())).collect(),
                 visible_plants: foliage.plants(entity),
+                virtual_texture_problem: virtual_texture_problem(world, state, &terrain.asset),
             }
         })
         .collect();
     list.sort_by_key(|info| info.entity);
     reply(TerrainList { terrains: list, tool: ToolState { brush: world.resource::<TerrainTool>().brush.clone(), preview_at_center: false } })
+}
+
+/// The layers that change by themselves, for who wonders why the pages are not read.
+fn virtual_texture_problem(world: &World, state: Option<&TerrainState>, asset: &str) -> String {
+    let changing = world.get_resource::<TerrainGpus>().map(|gpus| gpus.changing_layers(asset)).unwrap_or_default();
+    match state {
+        Some(state) if state.def().virtual_texture.enabled && !changing.is_empty() => format!(
+            "The material of {} changes by itself or gives off light: it cannot be drawn once and kept, so the terrain works out its layers at every pixel",
+            changing.join(", ")
+        ),
+        _ => String::new(),
+    }
 }
 
 fn create_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {

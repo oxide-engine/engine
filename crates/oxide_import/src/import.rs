@@ -12,9 +12,10 @@
 //! pipeline version): renaming a source costs nothing, changing
 //! a setting redoes only what is needed.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -26,6 +27,9 @@ use oxide_project::{
 };
 use rayon::prelude::*;
 use serde_json::Value;
+
+use crate::virtual_textures::{self, DEFAULT_VIRTUAL_TEXTURE_SIZE, TILES_VERSION, UdimSet};
+use oxide_render::texture_files::tiles;
 
 pub use ctt::Quality;
 
@@ -90,6 +94,8 @@ pub struct ImportReport {
     /// Textures nothing uses yet: processed with the role their name
     /// suggests, so they are ready when a material picks them.
     pub textures_unreferenced: usize,
+    /// Textures cut into tiles, new and from the cache.
+    pub textures_virtual: usize,
     pub gltf_processed: usize,
     pub lights_removed: usize,
     /// glTF files whose point lights were merged: (path, result).
@@ -137,11 +143,65 @@ impl ImportReport {
     }
 }
 
+/// Texels of the pictures that are compressed at the same time: each takes some twenty bytes
+/// of memory. One that is larger is compressed alone.
+const TEXELS_AT_ONCE: u64 = 4 * 8192 * 8192;
+
 /// Effective settings of a texture: they go into the cache key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct TextureJob {
     role: TextureRole,
     max_size: Option<u32>,
+}
+
+/// A texture to import: an ordinary one, or a virtual one with the sides of its pictures.
+struct TextureTask<'a> {
+    record: &'a AssetRecord,
+    job: TextureJob,
+    virtual_size: Option<(u32, u32)>,
+    set: Option<&'a UdimSet<'a>>,
+    /// Of one of its pictures.
+    texels: u64,
+}
+
+/// Does `work` on all the items, the heaviest first, on as many threads as there are
+/// processors and with `limit` of weight at the same time at most. The threads are not the
+/// ones of rayon: one that waits for a part of its work would begin another item.
+fn run_by_weight<T: Sync, R: Send>(items: &[T], weight: impl Fn(&T) -> u64, limit: u64, work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let mut queue: Vec<(usize, u64)> = items.iter().map(&weight).enumerate().map(|(k, weight)| (k, weight.min(limit))).collect();
+    queue.sort_by_key(|&(k, weight)| (weight, std::cmp::Reverse(k)));
+    // What is still to do, the heaviest last, and the weight at work.
+    let state = Mutex::new((queue, 0u64));
+    let done = Condvar::new();
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(items.len());
+    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
+        let worker = || {
+            let mut results = Vec::new();
+            let mut state_now = state.lock().unwrap();
+            loop {
+                let (queue, busy) = &mut *state_now;
+                if queue.is_empty() {
+                    return results;
+                }
+                // The heaviest that there is room for.
+                let Some(at) = queue.iter().rposition(|&(_, weight)| *busy + weight <= limit) else {
+                    state_now = done.wait(state_now).unwrap();
+                    continue;
+                };
+                let (k, weight) = queue.remove(at);
+                *busy += weight;
+                drop(state_now);
+                results.push((k, work(&items[k])));
+                state_now = state.lock().unwrap();
+                state_now.1 -= weight;
+                done.notify_all();
+            }
+        };
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+        workers.into_iter().flat_map(|worker| worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    });
+    results.sort_by_key(|(k, _)| *k);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 pub fn import(
@@ -211,6 +271,9 @@ pub fn import(
         }
     }
 
+    // The ones that read a virtual texture by its tiles.
+    let read_by_tiles: HashSet<AssetGuid> = roles.keys().copied().collect();
+
     // 1c. And those of the terrain layers.
     for record in db.assets.values().filter(|r| r.kind == AssetKind::Terrain) {
         let text = std::fs::read_to_string(content.join(&record.path)).unwrap_or_default();
@@ -235,17 +298,41 @@ pub fn import(
 
     // 2. Textures, in parallel.
     let texture_start = Instant::now();
-    let jobs: Vec<(&AssetRecord, TextureJob)> = db
+    let (sets, parts) = virtual_textures::udim_sets(db);
+    let virtual_from = project.config.import.virtual_texture_size.unwrap_or(DEFAULT_VIRTUAL_TEXTURE_SIZE);
+    let jobs: Vec<TextureTask> = db
         .assets
         .values()
-        .filter(|r| r.kind == AssetKind::Texture)
-        .filter_map(|record| {
+        // The other pictures of a UDIM set are inside the first one, unless somebody uses them.
+        .filter(|r| r.kind == AssetKind::Texture && !(parts.contains(&r.guid) && !roles.contains_key(&r.guid)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|record| {
             let settings = record.texture.clone().unwrap_or_default();
             let role = settings.role.or_else(|| roles.get(&record.guid).copied()).unwrap_or_else(|| role_from_name(&record.path));
             let max_size = settings.max_size.or(project.config.import.max_texture_size);
-            Some((record, TextureJob { role, max_size }))
+            let set = sets.get(&record.guid);
+            let read_by_tiles = read_by_tiles.contains(&record.guid);
+            let maybe = settings.virtual_texture.unwrap_or(set.is_some() || read_by_tiles && virtual_from > 0);
+            // The pictures of a set get the sides of the largest one.
+            let sides = match set {
+                Some(set) => set.pictures.iter().flatten().filter_map(|picture| virtual_textures::sides(&content.join(&picture.path))).reduce(|a, b| (a.0.max(b.0), a.1.max(b.1))),
+                None => virtual_textures::sides(&content.join(&record.path)),
+            };
+            let virtual_size = sides
+                .filter(|_| maybe)
+                .and_then(|sides| virtual_textures::virtual_size(sides, max_size, settings.virtual_texture, virtual_from, read_by_tiles, set.is_some()));
+            let texels = sides.map_or(1, |(width, height)| u64::from(width) * u64::from(height));
+            TextureTask { record, job: TextureJob { role, max_size }, virtual_size, set: set.filter(|_| virtual_size.is_some()), texels }
         })
         .collect();
+    for task in &jobs {
+        let wanted = task.record.texture.as_ref().is_some_and(|settings| settings.virtual_texture == Some(true));
+        if wanted && task.virtual_size.is_none() {
+            report.warnings.push(format!("{}: too small to be a virtual texture ({} pixels or less), imported as an ordinary one", task.record.path, tiles::COARSE_SIDE));
+        }
+    }
+    report.textures_virtual = jobs.iter().filter(|task| task.virtual_size.is_some()).count();
     report.textures_unreferenced = db
         .assets
         .values()
@@ -254,31 +341,63 @@ pub fn import(
 
     let processed = AtomicUsize::new(0);
     let source_bytes = AtomicU64::new(0);
-    let make = |record: &AssetRecord, job: &TextureJob| -> anyhow::Result<ManifestEntry> {
-        let key = cache_key(&[&record.hash, &format!("{job:?}"), &format!("{:?}", options.quality)]);
-        let blob = format!("{key}.ktx2");
-        let out = imported.join(&blob);
-        if options.force || !out.is_file() {
-            let source = std::fs::read(content.join(&record.path))?;
+    // The texture, and its tiles if it is virtual.
+    let make = |task: &TextureTask| -> anyhow::Result<(ManifestEntry, Option<ManifestEntry>)> {
+        let (record, job) = (task.record, &task.job);
+        let (settings, quality) = (format!("{job:?}"), format!("{:?}", options.quality));
+        let read = |record: &AssetRecord| -> anyhow::Result<Vec<u8>> {
+            let source = std::fs::read(content.join(&record.path)).with_context(|| record.path.clone())?;
             source_bytes.fetch_add(source.len() as u64, Ordering::Relaxed);
-            let ktx2 = compress_texture(&source, job, options.quality)?;
-            write_atomic(&out, &ktx2)?;
+            Ok(source)
+        };
+        let entry = |blob: String| -> anyhow::Result<ManifestEntry> {
+            let size = std::fs::metadata(imported.join(&blob))?.len();
+            Ok(ManifestEntry { source: record.guid, blob, size })
+        };
+        let Some(sides) = task.virtual_size else {
+            let blob = format!("{}.ktx2", cache_key(&[&record.hash, &settings, &quality]));
+            let out = imported.join(&blob);
+            if options.force || !out.is_file() {
+                write_atomic(&out, &compress_texture(&read(record)?, job, None, options.quality)?)?;
+                processed.fetch_add(1, Ordering::Relaxed);
+            }
+            return Ok((entry(blob)?, None));
+        };
+        let pictures: Vec<Option<&AssetRecord>> = task.set.map_or_else(|| vec![Some(record)], |set| set.pictures.clone());
+        let shape = format!("tiles {TILES_VERSION} {sides:?} {:?}", task.set.map(|set| (set.columns, set.rows)));
+        let mut parts = vec![settings.as_str(), &quality, &shape];
+        parts.extend(pictures.iter().map(|picture| picture.map_or("", |picture| picture.hash.as_str())));
+        let key = cache_key(&parts);
+        let (blob, tiles_blob) = (format!("{key}.ktx2"), format!("{key}{}", oxide_project::VIRTUAL_TEXTURE));
+        let (out, tiles_out) = (imported.join(&blob), imported.join(&tiles_blob));
+        if options.force || !out.is_file() || !tiles_out.is_file() {
+            let pictures = pictures
+                .into_iter()
+                .map(|picture| picture.map(|picture| compress_texture(&read(picture)?, job, Some(sides), options.quality).with_context(|| picture.path.clone())).transpose())
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let (columns, rows) = task.set.map_or((1, 1), |set| (set.columns, set.rows));
+            let cut = tiles::Set { columns, rows, pictures }.cut()?.context("it has no level to cut into tiles")?;
+            write_atomic(&tiles_out, &cut.tiles)?;
+            write_atomic(&out, &cut.coarse)?;
             processed.fetch_add(1, Ordering::Relaxed);
         }
-        let size = std::fs::metadata(&out)?.len();
-        Ok(ManifestEntry { source: record.guid, blob, size })
+        Ok((entry(blob)?, Some(entry(tiles_blob)?)))
     };
-    let results: Vec<anyhow::Result<ManifestEntry>> = jobs.par_iter().map(|(record, job)| make(record, job)).collect();
+    let results = run_by_weight(&jobs, |task| task.texels, TEXELS_AT_ONCE, make);
     let mut failed = 0;
-    for ((record, _), result) in jobs.iter().zip(results) {
+    for (TextureTask { record, .. }, result) in jobs.iter().zip(results) {
         let logical = with_extension(&record.path, "ktx2");
+        let tiles = oxide_project::texture_tiles(&logical);
         match result {
-            Ok(entry) => {
+            Ok((entry, cut)) => {
+                manifest.entries.extend(tiles.zip(cut));
                 manifest.entries.insert(logical, entry);
             }
             Err(error) => {
                 failed += 1;
                 report.file_failed(record, &logical, &error, &before, &mut manifest);
+                let kept = tiles.and_then(|tiles| before.entries.get(&tiles).map(|entry| (tiles, entry.clone())));
+                manifest.entries.extend(kept);
             }
         }
     }
@@ -872,7 +991,7 @@ fn compress_embedded(doc: &mut Value, bin: &[u8], max_size: Option<u32>, quality
         .par_iter()
         .map(|(image, role, range)| {
             let source = bin.get(range.clone()).context("the image is past the end of the file");
-            (*image, source.and_then(|source| compress_texture(source, &TextureJob { role: *role, max_size }, quality)))
+            (*image, source.and_then(|source| compress_texture(source, &TextureJob { role: *role, max_size }, None, quality)))
         })
         .collect();
     let mut failed = Vec::new();
@@ -1023,14 +1142,18 @@ fn rewrite_gltf(doc: &mut Value) -> usize {
 }
 
 /// Decodes, possibly downsizes, and compresses to KTX2.
+/// `sides`: the ones the texture must have, instead of the largest one of the job.
 fn compress_texture(
     source: &[u8],
     job: &TextureJob,
+    sides: Option<(u32, u32)>,
     quality: ctt::Quality,
 ) -> anyhow::Result<Vec<u8>> {
     let decoded = crate::picture::decode(source)?;
-    let mut rgba = decoded.to_rgba8();
-    if let Some(max) = job.max_size {
+    let mut rgba = decoded.into_rgba8();
+    if let Some((width, height)) = sides.filter(|sides| *sides != rgba.dimensions()) {
+        rgba = image::imageops::resize(&rgba, width, height, image::imageops::FilterType::Triangle);
+    } else if let Some(max) = job.max_size.filter(|_| sides.is_none()) {
         let (w, h) = rgba.dimensions();
         if w.max(h) > max {
             let scale = max as f32 / w.max(h) as f32;
@@ -1256,6 +1379,93 @@ mod tests {
     }
 
     #[test]
+    fn work_is_done_once_in_order_and_within_the_limit() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let items: Vec<u64> = (0..200).map(|k| k * 7 % 23 + 1).chain([500]).collect();
+        let (now, most) = (AtomicU64::new(0), AtomicU64::new(0));
+        let results = run_by_weight(&items, |&weight| weight, 40, |&weight| {
+            let busy = now.fetch_add(weight.min(40), Ordering::SeqCst) + weight.min(40);
+            most.fetch_max(busy, Ordering::SeqCst);
+            std::thread::yield_now();
+            now.fetch_sub(weight.min(40), Ordering::SeqCst);
+            weight * 2
+        });
+        assert_eq!(results, items.iter().map(|weight| weight * 2).collect::<Vec<_>>());
+        assert!(most.into_inner() <= 40);
+        assert!(run_by_weight(&[0u64; 0], |_| 0, 1, |_| ()).is_empty());
+    }
+
+    /// A large texture of a model comes in as tiles, with its small levels next to them; a
+    /// UDIM set is one texture; and the packaged game has both files.
+    #[test]
+    fn virtual_textures_have_tiles_next_to_them() {
+        use oxide_render::texture_files::{ktx2::KtxFile, tiles::TileFile};
+        let root = std::env::temp_dir().join(format!("oxide-virtual-textures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let content = root.join("Content");
+        std::fs::create_dir_all(&content).unwrap();
+        std::fs::write(
+            root.join("Game.oxideprj"),
+            "[project]\nname = \"Game\"\nformat = 1\n[content]\ndir = \"Content\"\n[import]\nvirtual_texture_size = 2048\n",
+        )
+        .unwrap();
+        let picture = |side: u32| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            let image = image::RgbImage::from_fn(side, side, |x, y| image::Rgb([(x / 7) as u8, (y / 5) as u8, (x ^ y) as u8]));
+            image::DynamicImage::ImageRgb8(image).write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        };
+        std::fs::write(content.join("wall.png"), picture(2048)).unwrap();
+        std::fs::write(content.join("poster.png"), picture(2048)).unwrap();
+        for name in ["skin.1001.png", "skin.1002.png", "skin.1011.png"] {
+            std::fs::write(content.join(name), picture(1024)).unwrap();
+        }
+        let gltf = r#"{"asset":{"version":"2.0"},"images":[{"uri":"wall.png"},{"uri":"skin.1001.png"}],"textures":[{"source":0},{"source":1}],
+            "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},{"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}]}"#;
+        std::fs::write(content.join("room.gltf"), gltf).unwrap();
+        let project = Project::open(&root).unwrap();
+        let options = ImportOptions { quality: ctt::Quality::UltraFast, ..Default::default() };
+        let run = || {
+            let (db, _) = AssetDatabase::scan(&project).unwrap();
+            let report = import(&project, &db, &options).unwrap();
+            (report, Manifest::read(&project.imported_dir().join(MANIFEST_FILE)).unwrap())
+        };
+        let (report, manifest) = run();
+        assert_eq!((report.textures_virtual, report.textures_processed), (2, 3), "{:?}", report.warnings);
+        assert!(!manifest.entries.contains_key("poster.vt"), "nobody reads its tiles");
+        assert!(!manifest.entries.contains_key("skin.1002.ktx2"), "it is inside the first one");
+        let blob = |name: &str| std::fs::read(project.imported_dir().join(&manifest.entries[name].blob)).unwrap();
+        let open = |name: &str| {
+            let bytes = blob(name);
+            TileFile::open(|offset, len| Ok(bytes[offset as usize..(offset + len) as usize].to_vec())).unwrap()
+        };
+        let wall = open("wall.vt");
+        assert_eq!((wall.width, wall.levels, wall.count()), (2048, 2, 256 + 64));
+        assert_eq!(KtxFile::read_head(&blob("wall.ktx2")).unwrap().unwrap().width, 512);
+        let skin = open("skin.1001.vt");
+        assert_eq!((skin.width, skin.height, skin.columns, skin.rows), (2048, 2048, 2, 2));
+
+        let (report, _) = run();
+        assert_eq!((report.textures_processed, report.textures_cached), (0, 3), "all from the cache");
+
+        // The switch of the texture wins over its size.
+        let mut registry = oxide_project::AssetRegistry::load(&content).unwrap();
+        let settings = |on| Some(oxide_project::TextureSettings { virtual_texture: Some(on), ..Default::default() });
+        registry.assets.get_mut("wall.png").unwrap().texture = settings(false);
+        registry.assets.get_mut("poster.png").unwrap().texture = settings(true);
+        registry.save(&content).unwrap();
+        let (_, manifest) = run();
+        assert!(!manifest.entries.contains_key("wall.vt") && manifest.entries.contains_key("poster.vt"));
+
+        let pack = root.join("game.oxpak");
+        crate::pack_project(&project, &pack, &options).unwrap();
+        let pack = oxide_project::pack::PackReader::open(&pack).unwrap();
+        let entry = pack.get("poster.vt").unwrap();
+        assert!(TileFile::open(|offset, len| pack.read_range(entry, offset, len)).is_ok());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn embedded_images_are_compressed() {
         use super::*;
         let mut png = Vec::new();
@@ -1342,7 +1552,7 @@ mod tests {
         let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([128, 128, 255, 255]));
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let job = TextureJob { role: TextureRole::Normal, max_size: Some(32) };
-        let ktx2 = compress_texture(&png, &job, ctt::Quality::UltraFast).unwrap();
+        let ktx2 = compress_texture(&png, &job, None, ctt::Quality::UltraFast).unwrap();
         assert_eq!(&ktx2[..12], b"\xABKTX 20\xBB\r\n\x1A\n");
         // vkFormat right after the identifier: BC5 UNORM.
         assert_eq!(u32::from_le_bytes(ktx2[12..16].try_into().unwrap()), 141);

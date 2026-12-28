@@ -127,6 +127,7 @@ fn oxmat_inputs(in: VertexOutput, world_normal: vec3<f32>) -> OxIn {
 @if(!PREPASS_PIPELINE || DEFERRED_PREPASS)
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+//<ask for tiles>
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     let surface = oxmat_surface(oxmat_inputs(in, pbr_input.world_normal));
 
@@ -162,6 +163,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         pbr_input.material.base_color = vec4<f32>(pbr_input.material.base_color.rgb + surface.emissive, pbr_input.material.base_color.a);
         pbr_input.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
     }
+//<view of the tiles>
 
 @if(PREPASS_PIPELINE)
     var out = deferred_output(in, pbr_input);
@@ -398,8 +400,20 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 }
 "#;
 
-/// The complete WESL module of a material.
-pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String {
+/// Before the graph, with virtual textures: the pixels that ask for their tiles.
+const ASK_FOR_TILES: &str = "    vt_asking = vt_asks(vec2<u32>(in.position.xy));\n";
+
+/// A view mode of the virtual textures shows its colour as it is.
+const VIEW_TILES: &str = r#"    if vt_view() != 0u {
+        pbr_input.material.base_color = vec4<f32>(vt_view_color(saturate(surface.base_color)), pbr_input.material.base_color.a);
+        pbr_input.material.emissive = vec4<f32>(0.0, 0.0, 0.0, pbr_input.material.emissive.a);
+        pbr_input.material.flags |= pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT;
+    }
+"#;
+
+/// The complete WESL module of a material. `tiles`: some of its textures are virtual
+/// (`virtual_texture::stream`).
+pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool, uses_ground: bool, uses_transmission: bool, tiles: bool) -> String {
     // The alpha that ends up in `base_color.a`: the mask for Masked,
     // the opacity for translucent ones (for opaque ones `alpha_discard` puts 1).
     let alpha = match settings.blend {
@@ -411,13 +425,33 @@ pub fn module(body: &str, settings: &MaterialSettings, uses_wpo: bool) -> String
     if uses_wpo {
         module.push_str(VERTEX_IMPORTS);
     }
+    let body = if uses_ground {
+        module.push_str(super::wgsl_lib::GROUND_IMPORTS);
+        super::wgsl_lib::with_ground(body)
+    } else {
+        body.to_owned()
+    };
+    let body = if tiles {
+        module.push_str(super::wgsl_lib::TILES_IMPORTS);
+        super::wgsl_lib::with_tiles(&body)
+    } else {
+        body
+    };
     module.push_str(PRELUDE);
     module.push_str(VIEW_FROM_WORLD);
     module.push_str(&body.replace("@group(OXMAT_GROUP)", "@group(constants::MATERIAL_BIND_GROUP)"));
     // Bit 3 of the deferred flags, in the top byte of the word: the surface pass of
     // the weather (`weather/surface.wesl`) skips the pixel.
     let weather = if settings.weather.handled() { "@if(PREPASS_PIPELINE)\n    out.deferred.a |= 0x08000000u;\n" } else { "" };
-    module.push_str(&FRAGMENT.replace("OXMAT_ALPHA", alpha).replace("//<weather flag>\n", weather));
+    let mut fragment = FRAGMENT.replace("OXMAT_ALPHA", alpha).replace("//<weather flag>\n", weather);
+    let (ask, view) = if tiles { (ASK_FOR_TILES, VIEW_TILES) } else { ("", "") };
+    fragment = fragment.replace("//<ask for tiles>\n", ask).replace("//<view of the tiles>\n", view);
+    // It writes the tiles it would like: where no pixel is thrown away the depth test is told
+    // to stay before the shading, which would otherwise be done for what is hidden too.
+    if tiles && settings.blend == BlendMode::Opaque && !uses_transmission {
+        fragment = fragment.replacen("@fragment\nfn fragment(", "@fragment\n@early_depth_test()\nfn fragment(", 1);
+    }
+    module.push_str(&fragment);
     // The graph's vertex exists only with World Position Offset: without it, Bevy's one stays.
     if uses_wpo {
         module.push_str(VERTEX);

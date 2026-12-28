@@ -131,6 +131,28 @@ pub struct Counts {
     pub command_buffers: u32,
 }
 
+/// How an atlas of virtual texture pages is doing, in the last frame.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct VirtualTextureStats {
+    /// What it holds: the ground, or the format of the streaming textures.
+    pub name: String,
+    /// Video memory of the atlas, in bytes: always the same, whatever is seen.
+    pub bytes: u64,
+    /// Pages it has room for, pages that are there.
+    pub pages: u32,
+    pub resident: u32,
+    /// Pages the frame asked for, and the ones of them that were not there.
+    pub wanted: u32,
+    pub missing: u32,
+    /// Pages drawn or loaded in the frame, and pages that wait to be drawn again because
+    /// the ground changed.
+    pub updated: u32,
+    pub outdated: u32,
+    /// Levels given up everywhere because what is seen does not fit: above 0 the picture is
+    /// blurred, and the atlas should be larger.
+    pub bias: f32,
+}
+
 /// The times of the system groups and of the passes, with memory and counts.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct ProfilerSnapshot {
@@ -155,6 +177,8 @@ pub struct ProfilerSnapshot {
     pub gpu_timestamps: bool,
     pub memory: MemoryStats,
     pub counts: Counts,
+    /// The atlases of the virtual textures that are in use.
+    pub virtual_textures: Vec<VirtualTextureStats>,
     pub overlay: OverlayMode,
     /// The game is built with Tracy (feature `oxide_runtime/tracy`).
     pub tracy: bool,

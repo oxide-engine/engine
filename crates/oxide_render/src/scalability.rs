@@ -41,6 +41,7 @@ pub struct RenderScalability {
     pub shadows: ShadowsScalability,
     pub ssao: AmbientOcclusionScalability,
     pub streaming: StreamingScalability,
+    pub vt: VirtualTextureScalability,
     pub patina: PatinaScalability,
     pub terrain: TerrainScalability,
     pub weather: WeatherScalability,
@@ -61,6 +62,7 @@ impl Default for RenderScalability {
             shadows: default(),
             ssao: default(),
             streaming: default(),
+            vt: default(),
             patina: default(),
             terrain: default(),
             weather: default(),
@@ -268,6 +270,22 @@ impl Default for StreamingScalability {
     }
 }
 
+/// `r.vt.*`: the streaming virtual textures ([`virtual_texture::stream`](crate::virtual_texture::stream)).
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(Default, Clone)]
+pub struct VirtualTextureScalability {
+    #[reflect(@CvarRange::new(16.0, 4096.0), @CvarHelp("Video memory of the tiles of the virtual textures, in MiB, however many and large the textures are. When what is seen does not fit, everything gets a little blurred."))]
+    pub pool_mib: u32,
+    #[reflect(@CvarRange::new(1.0, 512.0), @CvarHelp("Tiles of the virtual textures copied to the GPU in a frame at most, 18 KiB each. More of them make the picture sharp sooner when the camera turns."))]
+    pub upload_tiles: u32,
+}
+
+impl Default for VirtualTextureScalability {
+    fn default() -> Self {
+        Self { pool_mib: 256, upload_tiles: 64 }
+    }
+}
+
 /// `r.terrain.*`: the shape of the ground near the camera ([`ground`](crate::ground)).
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default, Clone)]
@@ -276,13 +294,29 @@ pub struct TerrainScalability {
     pub displacement: bool,
     #[reflect(@CvarRange::new(8.0, 512.0), @CvarHelp("Metres from the camera where the relief of the ground has gone flat."))]
     pub displacement_distance: f32,
-    #[reflect(@CvarRange::new(256.0, 4096.0), @CvarHelp("Texels per side of each level of the virtual texture of the ground, rounded to a power of two: 1024 is a centimetre near the camera and 117 MB."))]
+    #[reflect(@CvarRange::new(256.0, 4096.0), @CvarHelp("Texels per side of each level of the shape of the ground (relief and height), rounded to a power of two: 1024 is a centimetre near the camera and 50 MB."))]
     pub virtual_texture_size: u32,
+    #[reflect(@CvarHelp("The terrains with a virtual texture read their look from its pages. Off: they work out their layers at every pixel, as those without one."))]
+    pub virtual_texture: bool,
+    #[reflect(@CvarRange::new(8.0, 2048.0), @CvarHelp("Video memory of the pages of the virtual texture of the ground, in MiB, for the terrains that do not say their own. Less than what is seen needs makes the ground blurred."))]
+    pub virtual_texture_mib: u32,
+    #[reflect(@CvarRange::new(1.0, 64.0), @CvarHelp("Pages of the virtual texture of the ground drawn in a frame at most, of 128 texels per side. More of them make the ground sharp sooner when the camera turns, and take more time in those frames."))]
+    pub virtual_texture_pages: u32,
+    #[reflect(@CvarHelp("Compresses the pages of the virtual texture of the ground (BC7 and BC5): 3 bytes per texel in place of 8."))]
+    pub virtual_texture_compression: bool,
 }
 
 impl Default for TerrainScalability {
     fn default() -> Self {
-        Self { displacement: true, displacement_distance: 64.0, virtual_texture_size: 1024 }
+        Self {
+            displacement: true,
+            displacement_distance: 64.0,
+            virtual_texture_size: 1024,
+            virtual_texture: true,
+            virtual_texture_mib: 160,
+            virtual_texture_pages: 32,
+            virtual_texture_compression: true,
+        }
     }
 }
 

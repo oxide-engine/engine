@@ -74,6 +74,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("font", include_bytes!("../assets/icons/font.svg")),
     ("audio", include_bytes!("../assets/icons/audio.svg")),
     ("decal", include_bytes!("../assets/icons/decal.svg")),
+    ("landscape-path", include_bytes!("../assets/icons/landscape-path.svg")),
     ("probe", include_bytes!("../assets/icons/probe.svg")),
     ("fog", include_bytes!("../assets/icons/fog.svg")),
     ("render-settings", include_bytes!("../assets/icons/render-settings.svg")),
@@ -399,6 +400,7 @@ pub enum EntityIcon {
     /// Entity with an `Animator` (animated character).
     Animated,
     Terrain,
+    LandscapePath,
     /// Root of the game UI.
     UiRoot,
     /// The level's settings (`LevelMusic`, `LevelPatches`): under the Level
@@ -431,7 +433,7 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 37] = [
+    pub const DETECTED: [EntityIcon; 38] = [
         Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
@@ -451,6 +453,7 @@ impl EntityIcon {
         Self::ReflectionProbe,
         Self::Decal,
         Self::Terrain,
+        Self::LandscapePath,
         Self::UiRoot,
         Self::Fixture,
         Self::Projector,
@@ -501,6 +504,7 @@ impl EntityIcon {
             // In Bevy 0.20 the root of an instantiated glTF is `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
+            Self::LandscapePath => &["LandscapeSpline"],
             Self::UiRoot => &["UiRoot"],
             Self::LevelSettings => &["LevelMusic", "LevelPatches"],
             Self::Fixture => &["Fixture"],
@@ -541,6 +545,7 @@ impl EntityIcon {
             Self::Splat => "splat",
             Self::Animated => "animation",
             Self::Terrain => "terrain",
+            Self::LandscapePath => "landscape-path",
             Self::UiRoot => "ui",
             Self::LevelSettings => "level-settings",
             Self::Fixture => "fixture",
@@ -581,7 +586,7 @@ impl EntityIcon {
             Self::Particles => colors::PARTICLES,
             Self::Splat => colors::SPLAT,
             Self::Animated => colors::ANIMATED,
-            Self::Terrain => colors::TERRAIN,
+            Self::Terrain | Self::LandscapePath => colors::TERRAIN,
             Self::UiRoot => colors::UI,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Screen | Self::Laser | Self::LaserZone => colors::LIVE,
@@ -617,6 +622,7 @@ impl EntityIcon {
             Self::Script => "Tarsia Script",
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
+            Self::LandscapePath => "Landscape Path",
             Self::UiRoot => "UI Root",
             Self::LevelSettings => "Level Settings",
             Self::Fixture => "Fixture",
@@ -731,7 +737,8 @@ mod tests {
             assert!(ICONS.iter().any(|(name, _)| *name == kind.svg_name()), "{kind:?}");
         }
         // The icons of Add Component.
-        for component in [crate::component_info::CAMERAMAN, crate::component_info::CAMERA_RAIL] {
+        use crate::component_info::{CAMERA_RAIL, CAMERAMAN, DRAW_IN_VIRTUAL_TEXTURE, LANDSCAPE_SPLINE};
+        for component in [CAMERAMAN, CAMERA_RAIL, LANDSCAPE_SPLINE, DRAW_IN_VIRTUAL_TEXTURE] {
             let name = crate::component_info::icon(component).unwrap();
             assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }

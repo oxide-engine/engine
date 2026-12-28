@@ -10,6 +10,8 @@ use super::types::{self, PinType, Value};
 use std::sync::LazyLock;
 
 pub const MATERIAL_OUTPUT: &str = "material_output";
+/// What a material writes in the virtual texture of the ground.
+pub const VIRTUAL_TEXTURE_OUTPUT: &str = "runtime_virtual_texture_output";
 pub const FUNCTION_INPUT: &str = "function_input";
 pub const FUNCTION_OUTPUT: &str = "function_output";
 pub const FUNCTION_CALL: &str = "function_call";
@@ -794,6 +796,61 @@ static LIBRARY: LazyLock<Vec<NodeDef>> = LazyLock::new(|| {
             .choice("wind", "Wind", &["Own", "Weather"])
             .custom(emit_simple_wind)
             .kw("foliage sway wpo weather"),
+        // ----- Runtime virtual texture --------------------------------------
+        node(
+            "runtime_virtual_texture_sample",
+            "Runtime Virtual Texture Sample",
+            "Texture",
+            "The ground under this point, from the virtual texture of the terrain: its layers with the decals and the roads on them. Height Above is how far the point is from the ground, in metres; Mask is 0 where there is no ground to read.",
+        )
+            .o("base_color", V3, "")
+            .o("roughness", F, "")
+            .o("metallic", F, "")
+            .o("normal", V3, "")
+            .o("ambient_occlusion", F, "")
+            .o("height_above", F, "")
+            .o("mask", F, "")
+            .custom(emit_ground_sample)
+            .frag()
+            .kw("rvt terrain landscape ground virtual texture read"),
+        node(
+            "blend_with_ground",
+            "Blend with Ground",
+            "Surface",
+            "A surface that takes the look of the terrain where it stands on it: all of it at the ground, none of it Height metres above. Softness 0 is a clean edge; add noise to Offset (metres) for a ragged one.",
+        )
+            .i("base_color", V3, v3(0.8, 0.8, 0.8))
+            .i("roughness", F, f(0.5))
+            .i("metallic", F, f(0.0))
+            .i("normal", V3, v3(0.0, 0.0, 1.0))
+            .i("ambient_occlusion", F, f(1.0))
+            .i("height", F, f(0.5))
+            .i("softness", F, f(0.7))
+            .i("offset", F, f(0.0))
+            .o("base_color", V3, "")
+            .o("roughness", F, "")
+            .o("metallic", F, "")
+            .o("normal", V3, "")
+            .o("ambient_occlusion", F, "")
+            .o("amount", F, "")
+            .custom(emit_blend_with_ground)
+            .frag()
+            .kw("rvt terrain landscape runtime virtual texture rock moss soil"),
+        node(
+            VIRTUAL_TEXTURE_OUTPUT,
+            "Runtime Virtual Texture Output",
+            "Texture",
+            "What the material writes in the virtual texture of the terrain, when it is on a terrain layer, a road or a mesh drawn in it. Without this node it writes what Material Output says.",
+        )
+            .i("base_color", V3, v3(0.8, 0.8, 0.8))
+            .i("metallic", F, f(0.0))
+            .i("roughness", F, f(0.5))
+            .i("normal", V3, v3(0.0, 0.0, 1.0))
+            .i("ambient_occlusion", F, f(1.0))
+            .i("opacity", F, f(1.0))
+            .custom(emit_material_output)
+            .frag()
+            .kw("rvt terrain landscape ground virtual texture write decal road"),
         // ----- Weather ----------------------------------------------------
         node("weather", "Weather", "Weather", "The weather of this moment, 0..1. Open Sky is 1 outdoors and 0 under a roof.")
             .o("rain", F, "oxw_data.precipitation.x")
@@ -884,6 +941,54 @@ fn emit_material_output(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 /// Automatic the surface pass would do it a second time.
 pub fn changes_with_weather(kind: &str) -> bool {
     matches!(kind, "wet_surface" | "snow_surface" | "dust_surface")
+}
+
+/// Reads the ground under the point, once however many nodes ask for it.
+fn ground_under(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> String {
+    ctx.helper("ground");
+    let s = ctx.unique("ground");
+    ctx.line(format!("    let {s} = oxmat_ground_read(in.world_position, in.mip_bias);"));
+    s
+}
+
+fn emit_ground_sample(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let s = ground_under(ctx);
+    let tbn = ctx.tbn();
+    Ok(vec![
+        out("base_color", format!("{s}.base_color"), PinType::Vec3),
+        out("roughness", format!("{s}.roughness"), PinType::Float),
+        out("metallic", format!("{s}.metallic"), PinType::Float),
+        out("normal", format!("({s}.normal * {tbn})"), PinType::Vec3),
+        out("ambient_occlusion", format!("{s}.occlusion"), PinType::Float),
+        out("height_above", format!("{s}.above"), PinType::Float),
+        out("mask", format!("{s}.mask"), PinType::Float),
+    ])
+}
+
+fn emit_blend_with_ground(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
+    let base_color = ctx.input_as("base_color", PinType::Vec3)?;
+    let roughness = ctx.input_as("roughness", PinType::Float)?;
+    let metallic = ctx.input_as("metallic", PinType::Float)?;
+    let normal = ctx.input_as("normal", PinType::Vec3)?;
+    let occlusion = ctx.input_as("ambient_occlusion", PinType::Float)?;
+    let height = ctx.input_as("height", PinType::Float)?;
+    let softness = ctx.input_as("softness", PinType::Float)?;
+    let offset = ctx.input_as("offset", PinType::Float)?;
+    let s = ground_under(ctx);
+    let tbn = ctx.tbn();
+    let reach = ctx.bind(PinType::Float, &format!("max({height}, 0.001)"));
+    let edge = ctx.bind(PinType::Float, &format!("{reach} * (1.0 - clamp({softness}, 0.02, 1.0))"));
+    let amount = ctx.bind(PinType::Float, &format!("{s}.mask * (1.0 - smoothstep({edge}, {reach}, {s}.above + {offset}))"));
+    // The shape of the surface shows longer than its colour.
+    let bent = format!("normalize(mix({normal}, {s}.normal * {tbn}, {amount} * {amount}))");
+    Ok(vec![
+        out("base_color", format!("mix({base_color}, {s}.base_color, {amount})"), PinType::Vec3),
+        out("roughness", format!("mix({roughness}, {s}.roughness, {amount})"), PinType::Float),
+        out("metallic", format!("mix({metallic}, {s}.metallic, {amount})"), PinType::Float),
+        out("normal", bent, PinType::Vec3),
+        out("ambient_occlusion", format!("mix({occlusion}, {s}.occlusion, {amount})"), PinType::Float),
+        out("amount", amount, PinType::Float),
+    ])
 }
 
 /// An optional numeric input: `-1` (worked out by the shader) when nothing is given.

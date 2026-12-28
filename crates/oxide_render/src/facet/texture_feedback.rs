@@ -27,13 +27,18 @@ const BYTES: u64 = (1 + MATERIALS as u64) * 4;
 const SCALE: f32 = 256.0;
 const ORIGIN: f32 = 64.0;
 
-/// `FeedbackMaterial` in `facet.wesl`: the UV matrix of a material, with the shape of its
-/// texture inside, so that a square of the UVs is a square of texels.
+/// `FeedbackMaterial` in `facet.wesl`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct GpuFeedbackMaterial {
     uv_x: [f32; 2],
     uv_y: [f32; 2],
+    uv_offset: [f32; 2],
+    /// The shape of its texture: a square of the UVs times this is a square of texels.
+    aspect: f32,
+    _pad: u32,
+    /// The numbers of the textures that are virtual, packed.
+    virtual_textures: [u32; 2],
 }
 
 /// The textures of each material of a frame.
@@ -69,6 +74,7 @@ pub(crate) fn prepare(
     materials: Res<FacetMaterials>,
     extracted: Res<super::material::ExtractedMaterials>,
     mut streamer: Option<ResMut<TextureStreamer>>,
+    tiles: Option<Res<crate::virtual_texture::stream::TileStreamer>>,
     pipeline_cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
 ) {
@@ -77,20 +83,27 @@ pub(crate) fn prepare(
     let Some(streamer) = streamer.as_mut() else { return };
     let mut asked = Asked::new();
     let mut gpu = Vec::new();
-    for (matrix, textures) in materials.standard_textures(&extracted) {
-        let textures: Vec<_> = textures.into_iter().filter(|id| streamer.streams(id)).collect();
+    let mut any_tiles = false;
+    for (transform, textures) in materials.standard_textures(&extracted) {
+        let numbers = textures.map(|texture| texture.zip(tiles.as_ref()).map_or(0, |(id, tiles)| tiles.index(id)));
+        any_tiles |= numbers != [0; 5];
+        let textures: Vec<_> = textures.into_iter().flatten().filter(|id| streamer.streams(id)).collect();
         if gpu.len() == MATERIALS {
             textures.into_iter().for_each(|id| streamer.saw(id, f32::NEG_INFINITY));
             continue;
         }
         let aspect = textures.first().and_then(|id| streamer.aspect(id)).unwrap_or(1.0);
         gpu.push(GpuFeedbackMaterial {
-            uv_x: [matrix.x_axis.x * aspect, matrix.x_axis.y / aspect],
-            uv_y: [matrix.y_axis.x * aspect, matrix.y_axis.y / aspect],
+            uv_x: transform.matrix2.x_axis.to_array(),
+            uv_y: transform.matrix2.y_axis.to_array(),
+            uv_offset: transform.translation.to_array(),
+            aspect,
+            _pad: 0,
+            virtual_textures: crate::virtual_texture::stream::pack(numbers),
         });
         asked.push(textures);
     }
-    if asked.iter().all(Vec::is_empty) {
+    if asked.iter().all(Vec::is_empty) && !any_tiles {
         return;
     }
     feedback.frame = feedback.frame.wrapping_add(1);
@@ -175,7 +188,7 @@ fn pixel_of(frame: u32) -> [u32; 2] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// What the shaders of Facet take from Bevy, enough to check them without a GPU. What
@@ -183,7 +196,7 @@ mod tests {
     const FROM_BEVY: &str = "
         struct View {
             clip_from_world: mat4x4<f32>, unjittered_clip_from_world: mat4x4<f32>, world_from_clip: mat4x4<f32>,
-            world_from_view: mat4x4<f32>, clip_from_view: mat4x4<f32>, world_position: vec3<f32>, viewport: vec4<f32>,
+            world_from_view: mat4x4<f32>, view_from_world: mat4x4<f32>, clip_from_view: mat4x4<f32>, world_position: vec3<f32>, viewport: vec4<f32>,
             frustum: array<vec4<f32>, 6>, frame_count: u32, mip_bias: f32,
         }
         struct FullscreenVertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
@@ -198,7 +211,15 @@ mod tests {
 
     #[test]
     fn the_shaders_of_facet_are_valid() {
-        for source in [include_str!("shaders/facet.wesl"), include_str!("shaders/cull.wesl")] {
+        validate(include_str!("shaders/facet.wesl"));
+        validate(include_str!("shaders/cull.wesl"));
+    }
+
+    /// Checks a module of Facet with what it imports.
+    pub(crate) fn validate(source: &str) {
+        wgsl_parse::parse_str(source).unwrap_or_else(|error| panic!("{error}"));
+        let source = crate::virtual_texture::plain(source, false);
+        {
             let (mut enable, mut body, mut importing) = (String::new(), String::new(), false);
             for line in source.lines() {
                 importing |= line.starts_with("import ");
@@ -210,7 +231,9 @@ mod tests {
                 importing &= !line.ends_with(';');
             }
             let ground = include_str!("../ground.wesl");
-            let source = format!("{enable}{FROM_BEVY}{ground}{body}");
+            let pages = crate::virtual_texture::plain(include_str!("../ground_pages.wesl"), false);
+            let tiles = crate::virtual_texture::plain(include_str!("../virtual_texture/virtual_texture.wesl"), false);
+            let source = format!("{enable}{FROM_BEVY}{ground}{pages}{tiles}{body}");
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
             let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all());
             validator.validate(&module).unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));

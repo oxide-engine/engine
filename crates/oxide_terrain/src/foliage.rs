@@ -15,6 +15,7 @@ use crate::core::data::PaintedPlant;
 use crate::core::foliage::{CELL, Standing, block_cells, cell_of, grow, grow_distance, transform};
 use crate::render::shown;
 use crate::store::{Terrain, TerrainState, Terrains, normalize};
+use crate::writers::Clearings;
 use bevy::camera::visibility::VisibilityRange;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::gltf::GltfAssetLabel;
@@ -499,6 +500,8 @@ fn update_cells(
     terrains: Res<Terrains>,
     scene: Query<(Entity, &Terrain, Ref<GlobalTransform>, &InheritedVisibility)>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    clearings: Res<Clearings>,
+    mut cleared: Local<Clearings>,
 ) {
     let Foliage { prototypes, cells, painted, material_carriers, search, leaving } = &mut *foliage;
     leaving.swap(0, 1);
@@ -540,6 +543,17 @@ fn update_cells(
         }
     }
     painted.retain(|entity, _| known.contains(entity));
+    if clearings.is_changed() {
+        for (entity, rect) in clearings.changes(&cleared) {
+            edited = true;
+            for (key, cell) in cells.iter_mut().filter(|(key, _)| key.terrain == entity) {
+                let first = (key.block * key.size).as_vec2() * CELL;
+                cell.stale |= !rect.intersect(Rect::from_corners(first, first + CELL * key.size as f32)).is_empty();
+            }
+        }
+        *cleared = Clearings::clone(&clearings);
+    }
+    let clearings = &*clearings;
 
     // The types with a mesh, and a material when they have their own.
     let can_be_drawn = |def: &oxide_protocol::terrain::FoliageType| {
@@ -641,7 +655,7 @@ fn update_cells(
                 let mut plants = Vec::new();
                 for cell in key.cells() {
                     let grown = if kind.layer.is_empty() { Vec::new() } else { grow(data, scale, def, key.kind, cell) };
-                    let grown = grown.iter().map(|p| (p, grow_distance(kind)));
+                    let grown = grown.iter().filter(|p| !clearings.has(key.terrain, p.position)).map(|p| (p, grow_distance(kind)));
                     let here = painted[&key.terrain].at(key.kind, cell).iter().map(|p| (p, kind.draw_distance)).chain(grown);
                     let here = here.filter_map(|(p, reach)| transform(data, scale, kind, p, reach));
                     plants.extend(here.map(|plant| Standing { at: world * plant.at, ..plant }));
@@ -787,6 +801,7 @@ mod tests {
                 .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
                 .init_resource::<Terrains>()
                 .init_resource::<Foliage>()
+                .init_resource::<Clearings>()
                 .add_systems(PostUpdate, crate::store::begin_frame.in_set(crate::TerrainSystems::Begin))
                 .add_systems(PostUpdate, update_cells.in_set(crate::TerrainSystems::Follow));
             let kind = oxide_protocol::terrain::FoliageType { name: "Tree".into(), mesh: "tree.glb".into(), ..default() };

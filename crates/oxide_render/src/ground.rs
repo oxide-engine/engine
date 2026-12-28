@@ -1,14 +1,17 @@
-//! The runtime virtual texture of the ground: colour, normal, relief and height of the
-//! terrain around the camera, drawn once from its layers and kept, so that others can
-//! read them for the price of a texture. The terrain draws it (`virtual_texture` in
-//! `oxide_terrain`) and reads the relief to give shape to the ground near the camera;
-//! Facet reads it to blend a rock with the ground it stands on.
+//! The runtime virtual texture of the ground: what the terrain looks like and what shape it
+//! has, drawn once from its layers and kept, so that others can read it for the price of a
+//! texture. The terrain draws it (`virtual_texture` in `oxide_terrain`) and reads it in
+//! place of its layers; Facet and the graph materials read it to blend a rock with the
+//! ground it stands on. It is in two parts:
 //!
-//! It is a clipmap: [`LEVELS`] square windows around the camera, each twice as wide as
-//! the one before with the same number of texels. While the camera moves only the strip
-//! of ground that comes into a window is drawn, over the one that went out: a texel of a
-//! level is always the same place of the world, wrapped around ([`Clipmap`]). Shaders
-//! read it with `ground.wesl`.
+//! - the **look** (colour, normal, roughness, occlusion, metallic) is in pages, at the
+//!   resolution they are seen at ([`crate::ground_pages`]);
+//! - the **shape** (relief and height) is needed all around the camera and by the vertices
+//!   too, which cannot ask for a page. It is a clipmap: [`LEVELS`] square windows around the
+//!   camera, each twice as wide as the one before with the same number of texels. While the
+//!   camera moves only the strip of ground that comes into a window is drawn, over the one
+//!   that went out: a texel of a level is always the same place of the world, wrapped around
+//!   ([`Clipmap`]). Shaders read it with `ground.wesl`.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -23,6 +26,9 @@ use bevy::render::storage::{GpuShaderBuffer, ShaderBuffer};
 use bevy::render::texture::GpuImage;
 use bevy::render::{Render, RenderSystems};
 
+use crate::ground_pages::{AtlasSize, GpuGroundPages};
+use crate::ground_writers::{GroundWriters, WriterPass};
+
 /// Windows, each twice as wide as the one before.
 pub const LEVELS: usize = 8;
 /// Metres per side of the first one (`GROUND_REACH` in `ground.wesl`).
@@ -31,10 +37,6 @@ pub const REACH: f32 = 10.24;
 /// than to draw.
 const STEP: i32 = 8;
 
-/// sRGB colour, and roughness in the alpha.
-pub const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
-/// X and Y of the normal in the space of the terrain, occlusion, metallic.
-pub const NORMAL_FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 /// Metres above the ground of the physics.
 pub const RELIEF_FORMAT: TextureFormat = TextureFormat::R16Float;
 /// Height with the relief, in the space of the terrain.
@@ -45,35 +47,52 @@ pub struct GroundPlugin;
 impl Plugin for GroundPlugin {
     fn build(&self, app: &mut App) {
         bevy::shader::load_shader_library!(app, "ground.wesl");
-        app.add_plugins(ExtractResourcePlugin::<GroundTexture>::default()).add_systems(PreStartup, create);
+        bevy::shader::load_shader_library!(app, "ground_pages.wesl");
+        app.init_resource::<GroundReaders>()
+            .init_resource::<GroundWriters>()
+            .add_plugins((ExtractResourcePlugin::<GroundTexture>::default(), ExtractResourcePlugin::<GroundWriters>::default()))
+            .add_systems(PreStartup, create);
+        if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
+            crate::ground_pages::add_shaders(&mut shaders);
+            crate::ground_writers::add_shaders(&mut shaders);
+        }
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app.add_systems(Render, prepare_bindings.in_set(RenderSystems::PrepareResources));
+            crate::ground_pages::build(render_app);
+            render_app.init_resource::<WriterPass>();
         }
     }
 }
 
 fn create(mut commands: Commands, mut images: ResMut<Assets<Image>>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
-    let empty = GroundTexture::new(1, &mut images, &mut buffers);
+    let empty = GroundTexture::new(1, AtlasSize::NONE, &mut images, &mut buffers);
     commands.insert_resource(empty);
 }
 
 /// The textures, one layer per level. Without a terrain that asks for more they are of
 /// one texel: who reads them always has something to bind.
-#[derive(Resource, Clone, ExtractResource)]
+#[derive(Resource, Clone, Debug, ExtractResource)]
 #[extract_app(RenderApp)]
 pub struct GroundTexture {
-    /// Texels per side of a level.
+    /// Texels per side of a level of the shape.
     pub size: u32,
-    pub color: Handle<Image>,
-    pub normal: Handle<Image>,
     pub relief: Handle<Image>,
     pub height: Handle<Image>,
-    /// A [`GpuGround`], written at every frame by who draws the ground.
+    /// The atlas of the pages of the look.
+    pub atlas: AtlasSize,
+    /// sRGB colour, and metallic in the alpha.
+    pub color: Handle<Image>,
+    /// X and Y of the normal in the space of the terrain.
+    pub normal: Handle<Image>,
+    /// Roughness and occlusion.
+    pub surface: Handle<Image>,
+    /// A [`GpuGround`] and the page table after it, written by who draws the ground.
     pub params: Handle<ShaderBuffer>,
 }
 
 impl GroundTexture {
-    pub fn new(size: u32, images: &mut Assets<Image>, buffers: &mut Assets<ShaderBuffer>) -> Self {
+    pub fn new(size: u32, atlas: AtlasSize, images: &mut Assets<Image>, buffers: &mut Assets<ShaderBuffer>) -> Self {
+        let [color, normal, surface] = atlas.images().map(|image| images.add(image));
         let mut image = |format, filter| {
             let extent = Extent3d { width: size, height: size, depth_or_array_layers: LEVELS as u32 };
             let mut image = Image::new_uninit(extent, TextureDimension::D2, format, RenderAssetUsages::RENDER_WORLD);
@@ -90,12 +109,14 @@ impl GroundTexture {
         };
         Self {
             size,
-            color: image(COLOR_FORMAT, ImageFilterMode::Linear),
-            normal: image(NORMAL_FORMAT, ImageFilterMode::Linear),
+            atlas,
+            color,
+            normal,
+            surface,
             relief: image(RELIEF_FORMAT, ImageFilterMode::Linear),
             // Not every GPU filters this one.
             height: image(HEIGHT_FORMAT, ImageFilterMode::Nearest),
-            params: buffers.add(ShaderBuffer::new(vec![GpuGround::NONE], RenderAssetUsages::RENDER_WORLD)),
+            params: buffers.add(ShaderBuffer::new(atlas.empty_table(), RenderAssetUsages::RENDER_WORLD)),
         }
     }
 
@@ -105,15 +126,23 @@ impl GroundTexture {
     }
 }
 
+/// Whether a material reads the ground: it must be drawn even if nothing of the terrain
+/// itself asks for it.
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub struct GroundReaders(pub bool);
+
 /// The textures as the shaders of this crate bind them: the last ones that were ready.
 #[derive(Resource)]
 pub(crate) struct GroundBindings {
     source: Handle<Image>,
     pub color: TextureView,
     pub normal: TextureView,
+    pub surface: TextureView,
     pub relief: TextureView,
     pub height: TextureView,
+    /// For the relief, and for the pages.
     pub sampler: Sampler,
+    pub page_sampler: Sampler,
     pub params: Buffer,
 }
 
@@ -129,19 +158,21 @@ fn prepare_bindings(
         return;
     }
     let view = |handle: &Handle<Image>| images.get(handle).map(|image| image.texture_view.clone());
-    let (Some(color), Some(normal), Some(relief), Some(height)) =
-        (view(&texture.color), view(&texture.normal), view(&texture.relief), view(&texture.height))
+    let (Some(color), Some(normal), Some(surface), Some(relief), Some(height)) =
+        (view(&texture.color), view(&texture.normal), view(&texture.surface), view(&texture.relief), view(&texture.height))
     else {
         return;
     };
-    let (Some(image), Some(params)) = (images.get(&texture.color), buffers.get(&texture.params)) else { return };
+    let (Some(pages), Some(shape), Some(params)) = (images.get(&texture.color), images.get(&texture.relief), buffers.get(&texture.params)) else { return };
     commands.insert_resource(GroundBindings {
         source: texture.color.clone(),
         color,
         normal,
+        surface,
         relief,
         height,
-        sampler: image.sampler.clone(),
+        sampler: shape.sampler.clone(),
+        page_sampler: pages.sampler.clone(),
         params: params.buffer.clone(),
     });
 }
@@ -157,6 +188,7 @@ pub struct GpuGround {
     pub relief: Vec2,
     pub finest: f32,
     pub levels: f32,
+    pub pages: GpuGroundPages,
 }
 
 impl GpuGround {
@@ -169,6 +201,7 @@ impl GpuGround {
         relief: Vec2::new(1.0, 2.0),
         finest: 0.0,
         levels: 0.0,
+        pages: GpuGroundPages::NONE,
     };
 }
 
@@ -408,8 +441,8 @@ mod tests {
         assert!(shader.contains(&format!("const GROUND_REACH: f32 = {REACH};")));
         assert!(shader.contains("(0.5 * size - 10.0) * texel") && STEP + 1 < 10, "a texel around for the filter");
         naga::front::wgsl::parse_str(shader).unwrap_or_else(|error| panic!("{}", error.emit_to_string(shader)));
-        // Matrices, vector with the size, then four numbers.
-        assert_eq!(size_of::<GpuGround>(), 160);
+        // Matrices, vector with the size, then four numbers and what says where the pages are.
+        assert_eq!(size_of::<GpuGround>(), 160 + size_of::<GpuGroundPages>());
     }
 
     #[test]

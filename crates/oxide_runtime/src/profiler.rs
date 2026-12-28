@@ -314,6 +314,9 @@ fn snapshot_method(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
             snapshot.memory.texture_bytes = render.texture_bytes;
             snapshot.counts.facet_clusters = render.facet_clusters;
         }
+        if let Some(atlases) = world.get_resource::<oxide_render::virtual_texture::VirtualTextureShared>() {
+            snapshot.virtual_textures = atlases.read();
+        }
     }
     to_json(snapshot)
 }

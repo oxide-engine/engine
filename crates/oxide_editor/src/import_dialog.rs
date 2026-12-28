@@ -50,6 +50,7 @@ impl Mode {
 }
 
 const SIZES: [u32; 5] = [256, 512, 1024, 2048, 4096];
+const VIRTUAL_TEXTURE: [(&str, Option<bool>); 3] = [("Auto", None), ("On", Some(true)), ("Off", Some(false))];
 const PIVOTS: [(Pivot, &str); 3] = [(Pivot::File, "As in the File"), (Pivot::Center, "Center"), (Pivot::BottomCenter, "Bottom Center")];
 
 /// The open dialog, for `content.import_dialog`.
@@ -64,11 +65,11 @@ pub fn open(items: Vec<ImportItem>, folder: String, cx: &mut App) {
 
 fn open_mode(items: Vec<ImportItem>, folder: String, mode: Mode, cx: &mut App) {
     let (width, height) = match mode {
-        // A model has many settings, a texture two.
+        // A model has many settings, a texture three.
         Mode::Single if items.first().is_some_and(|item| item.kind() == Some(AssetKind::Gltf)) => (640., 720.),
-        Mode::Single => (560., 430.),
+        Mode::Single => (560., 480.),
         Mode::Bulk => (520., 300.),
-        Mode::Table => (1440., 620.),
+        Mode::Table => (1570., 620.),
     };
     let title = title(&items, mode);
     let options = WindowOptions {
@@ -165,6 +166,7 @@ pub struct ItemChange {
     pub ignore_vertex_colors: Option<bool>,
     pub role: Option<Option<TextureRole>>,
     pub max_size: Option<Option<u32>>,
+    pub virtual_texture: Option<Option<bool>>,
 }
 
 impl ItemChange {
@@ -204,6 +206,11 @@ impl ItemChange {
             ignore_vertex_colors: flag("ignore_vertex_colors")?,
             role,
             max_size,
+            virtual_texture: match value.get("virtual_texture") {
+                None => None,
+                Some(serde_json::Value::Null) => Some(None),
+                Some(on) => Some(Some(on.as_bool().context("virtual_texture: true, false or null")?)),
+            },
         })
     }
 
@@ -236,6 +243,9 @@ impl ItemChange {
                 }
                 if let Some(size) = self.max_size {
                     settings.texture.max_size = size;
+                }
+                if let Some(on) = self.virtual_texture {
+                    settings.texture.virtual_texture = on;
                 }
             }
             _ => {}
@@ -274,6 +284,10 @@ fn size_label(size: Option<u32>) -> SharedString {
         None => tr("Project"),
         Some(size) => size.to_string().into(),
     }
+}
+
+fn virtual_texture_label(value: Option<bool>) -> SharedString {
+    tr(VIRTUAL_TEXTURE.iter().find(|(_, choice)| *choice == value).map_or("Auto", |(label, _)| label))
 }
 
 fn pivot_label(pivot: Option<Pivot>) -> SharedString {
@@ -462,10 +476,25 @@ impl ImportView {
                         cx.listener(move |view, _: &ClickEvent, _, cx| view.change(Target::One(0), AssetKind::Texture, |item| item.settings.texture.max_size = size, cx)),
                     ));
                 }
+                let mut virtual_texture = div().flex().flex_wrap().gap_1();
+                for (id, value) in VIRTUAL_TEXTURE {
+                    virtual_texture = virtual_texture.child(
+                        ui::tool_button(
+                            SharedString::from(format!("import-virtual-texture-{id}")),
+                            tr(id),
+                            settings.texture.virtual_texture == value,
+                            cx.listener(move |view, _: &ClickEvent, _, cx| {
+                                view.change(Target::One(0), AssetKind::Texture, |item| item.settings.texture.virtual_texture = value, cx)
+                            }),
+                        )
+                        .tooltip(ui::tooltip(crate::panels::import_settings::virtual_texture_help(value))),
+                    );
+                }
                 body = body
                     .child(crate::panels::import_settings::section(tr("Texture Compression")))
                     .child(row("Role", roles.into_any_element()))
-                    .child(row("Max size", sizes.into_any_element()));
+                    .child(row("Max size", sizes.into_any_element()))
+                    .child(row("Virtual Texture", virtual_texture.into_any_element()));
             }
             _ => {
                 body = body.child(div().p_3().text_sm().text_color(rgb(ui::TEXT_DIM)).child(tr("No import settings: this file is copied as it is.")));
@@ -533,7 +562,7 @@ impl ImportView {
 
     // ------------------------------------------------------------------- table
 
-    const COLUMNS: [(&'static str, f32); 9] = [
+    const COLUMNS: [(&'static str, f32); 10] = [
         ("File", 0.),
         ("Type", 90.),
         ("Pivot", 150.),
@@ -543,6 +572,7 @@ impl ImportView {
         ("Foliage", 140.),
         ("Role", 190.),
         ("Max Size", 110.),
+        ("Virtual Texture", 130.),
     ];
 
     fn cell(width: f32, content: impl IntoElement) -> gpui::Div {
@@ -687,14 +717,15 @@ impl ImportView {
             .into_any_element()
         });
 
-        // Role and max size of textures.
-        for column in ["role", "size"] {
+        // Role, max size and tiles of textures.
+        for column in ["role", "size", "virtual"] {
             cells.push(if fits(AssetKind::Texture) {
-                let label: SharedString = if column == "role" {
-                    shared(AssetKind::Texture, &|item| role_label(item.settings.texture.role).to_string()).map_or(mixed.clone(), SharedString::from)
-                } else {
-                    shared(AssetKind::Texture, &|item| size_label(item.settings.texture.max_size).to_string()).map_or(mixed.clone(), SharedString::from)
-                };
+                let label = match column {
+                    "role" => shared(AssetKind::Texture, &|item| role_label(item.settings.texture.role).to_string()),
+                    "size" => shared(AssetKind::Texture, &|item| size_label(item.settings.texture.max_size).to_string()),
+                    _ => shared(AssetKind::Texture, &|item| virtual_texture_label(item.settings.texture.virtual_texture).to_string()),
+                }
+                .map_or(mixed.clone(), SharedString::from);
                 let this = cx.entity();
                 let id = SharedString::from(format!("table-{column}-{key}"));
                 let button = Button::new(id).label(SharedString::from(format!("{label} ▾"))).small();
@@ -705,6 +736,18 @@ impl ImportView {
                                 let this = this.clone();
                                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
                                     this.update(cx, |view, cx| view.change(target, AssetKind::Texture, |item| item.settings.texture.role = role, cx))
+                                }));
+                            }
+                            menu
+                        })
+                        .into_any_element()
+                } else if column == "virtual" {
+                    button
+                        .dropdown_menu(move |mut menu, _, _| {
+                            for (label, value) in VIRTUAL_TEXTURE {
+                                let this = this.clone();
+                                menu = menu.item(PopupMenuItem::new(tr(label)).on_click(move |_, _, cx| {
+                                    this.update(cx, |view, cx| view.change(target, AssetKind::Texture, |item| item.settings.texture.virtual_texture = value, cx))
                                 }));
                             }
                             menu
@@ -918,7 +961,7 @@ mod tests {
         let mut gltf = ImportItem::new(dir.join("scene.gltf"));
         let mut texture = ImportItem::new(dir.join("rock_n.png"));
         let change = ItemChange::from_json(&serde_json::json!({
-            "split": true, "pivot": "bottom_center", "virtual_geometry": true, "role": "normal", "max_size": 1024
+            "split": true, "pivot": "bottom_center", "virtual_geometry": true, "role": "normal", "max_size": 1024, "virtual_texture": true
         }))
         .unwrap();
         for item in [&mut model, &mut gltf, &mut texture] {
@@ -932,6 +975,7 @@ mod tests {
         assert!(!gltf.settings.split);
         assert_eq!(texture.settings.texture.role, Some(TextureRole::Normal));
         assert_eq!(texture.settings.texture.max_size, Some(1024));
+        assert_eq!(texture.settings.texture.virtual_texture, Some(true));
         assert!(texture.settings.gltf.virtual_geometry.is_none());
 
         // Off clears the foliage switches, which need virtual geometry.

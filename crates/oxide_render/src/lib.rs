@@ -33,6 +33,10 @@ pub mod decals;
 #[cfg(feature = "bevy")]
 pub mod ground;
 #[cfg(feature = "bevy")]
+pub mod ground_pages;
+#[cfg(feature = "bevy")]
+pub mod ground_writers;
+#[cfg(feature = "bevy")]
 pub mod height_fog;
 #[cfg(feature = "bevy")]
 pub mod film_grain;
@@ -99,10 +103,14 @@ pub mod weather_shader;
 mod temporal_upscale;
 #[cfg(feature = "bevy")]
 pub mod vfx;
+/// The files of the imported textures: levels and tiles.
+pub mod texture_files;
 #[cfg(feature = "bevy")]
 pub mod texture_streaming;
 #[cfg(feature = "bevy")]
 pub mod view_resolution;
+#[cfg(feature = "bevy")]
+pub mod virtual_texture;
 #[cfg(feature = "bevy")]
 pub mod view_style;
 #[cfg(feature = "bevy")]
@@ -141,7 +149,7 @@ mod plugin {
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),
-                (crate::decals::DecalPlugin, crate::ground::GroundPlugin),
+                (crate::decals::DecalPlugin, crate::ground::GroundPlugin, crate::virtual_texture::VirtualTexturePlugin),
                 crate::materials::CustomMaterialPlugin,
                 crate::material_graph::MaterialGraphPlugin,
                 crate::vfx::VfxPlugin,

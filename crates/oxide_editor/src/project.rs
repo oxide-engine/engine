@@ -42,6 +42,8 @@ pub struct ImportSummary {
     pub moved: Vec<(String, String)>,
     pub textures_processed: usize,
     pub textures_cached: usize,
+    /// The ones cut into tiles.
+    pub textures_virtual: usize,
     pub gltf_processed: usize,
     pub splats_processed: usize,
     pub lights_merged: Vec<(String, LightMerge)>,
@@ -1021,6 +1023,7 @@ fn scan_and_import(project: &Project, request: &ImportRequest) -> Result<ImportO
         moved: request.moved.iter().chain(&scan.moved).cloned().collect(),
         textures_processed: report.textures_processed,
         textures_cached: report.textures_cached,
+        textures_virtual: report.textures_virtual,
         gltf_processed: report.gltf_processed,
         splats_processed: report.splats_processed,
         lights_merged: report.lights_merged,

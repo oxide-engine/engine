@@ -19,6 +19,7 @@ pub mod package;
 pub mod picture;
 mod sound;
 pub mod splat;
+pub mod virtual_textures;
 
 pub use import::{ImportOptions, ImportReport, import};
 pub use package::{OxpakPackager, pack_project};

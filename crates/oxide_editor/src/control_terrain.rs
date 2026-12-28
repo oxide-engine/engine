@@ -179,14 +179,20 @@ fn find(client: &BrpClient, params: &Value) -> Result<TerrainInfo> {
 /// Changes the given fields; those that do not exist are an error.
 fn merge<T: Serialize + DeserializeOwned>(value: &mut T, patch: &Map<String, Value>) -> Result<()> {
     let mut whole = serde_json::to_value(&*value)?;
-    let fields = whole.as_object_mut().context("not an object")?;
+    merge_fields(whole.as_object_mut().context("not an object")?, patch)?;
+    *value = serde_json::from_value(whole)?;
+    Ok(())
+}
+
+/// The fields of a group (`virtual_texture`) that are not in the patch stay as they are.
+fn merge_fields(fields: &mut Map<String, Value>, patch: &Map<String, Value>) -> Result<()> {
     for (key, new) in patch {
-        match fields.get_mut(key) {
-            Some(old) => *old = new.clone(),
-            None => bail!("unknown field `{key}`; one of {}", fields.keys().cloned().collect::<Vec<_>>().join(", ")),
+        match (fields.get_mut(key), new) {
+            (Some(Value::Object(old)), Value::Object(new)) => merge_fields(old, new)?,
+            (Some(old), new) => *old = new.clone(),
+            (None, _) => bail!("unknown field `{key}`; one of {}", fields.keys().cloned().collect::<Vec<_>>().join(", ")),
         }
     }
-    *value = serde_json::from_value(whole)?;
     Ok(())
 }
 
@@ -223,6 +229,18 @@ mod tests {
         merge(&mut layer, json!({ "tiling": 8.0, "color": [1.0, 0.0, 0.0] }).as_object().unwrap()).unwrap();
         assert_eq!((layer.tiling, layer.color), (8.0, [1.0, 0.0, 0.0]));
         assert!(merge(&mut layer, json!({ "colour": 1 }).as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn a_field_of_a_group_changes_alone() {
+        let mut def = TerrainDef::default();
+        def.virtual_texture.memory = 64;
+        merge(&mut def, json!({ "virtual_texture": { "enabled": false, "area": [0.0, 0.0, 8.0, 8.0] } }).as_object().unwrap()).unwrap();
+        assert!(!def.virtual_texture.enabled);
+        assert_eq!((def.virtual_texture.memory, def.virtual_texture.area), (64, Some([0.0, 0.0, 8.0, 8.0])));
+        merge(&mut def, json!({ "virtual_texture": { "area": null } }).as_object().unwrap()).unwrap();
+        assert_eq!(def.virtual_texture.area, None);
+        assert!(merge(&mut def, json!({ "virtual_texture": { "size": 1 } }).as_object().unwrap()).is_err());
     }
 
     #[test]

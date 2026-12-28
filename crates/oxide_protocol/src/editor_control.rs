@@ -1142,8 +1142,8 @@ pub mod methods {
     /// default) and imports them with their settings, as the Import dialog
     /// does. The settings: `"split"` (one model per object), `"pivot"`,
     /// `"virtual_geometry"`, `"alpha_blend_as_mask"`, `"ignore_vertex_colors"`
-    /// and the options of a model (below) for models; `"role"`, `"max_size"`
-    /// for textures.
+    /// and the options of a model (below) for models; `"role"`, `"max_size"`,
+    /// `"virtual_texture"` for textures.
     ///
     /// The options of a model, also in `content.settings`; `null` puts one
     /// back to its default. `"scale"` (1) multiplies its size; `"axes"`
@@ -1172,7 +1172,8 @@ pub mod methods {
     /// `{ "path" | "paths": [..] }`: redoes the processed files even if the cache is valid.
     pub const CONTENT_REIMPORT: &str = "content.reimport";
     /// `{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" |
-    ///   "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null,
+    ///   "linear", "max_size"?: n | null, "virtual_texture"?: bool | null,
+    ///   "merge_point_lights"?: bool | null,
     ///   "max_point_lights"?: n | null, "pivot"?: "file" | "center" |
     ///   "bottom_center" | null, "pivot_offset"?: [x, y, z] | null,
     ///   "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null,
@@ -1663,15 +1664,15 @@ pub mod methods {
         (MESH_COLLISION_REGENERATE, r#"{ "path": <model>, "collision"?: <mode>, "max_hulls"?: 1..128 }"#),
         (MESH_COLLISION_VIEW, r#"{ "path"?: <model>, "show"?: bool }"#),
         (CONTENT_MOVE, r#"{ "paths": [<asset or folder>], "folder": <destination folder> }"#),
-        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "scale"?: number, "axes"?: "y_up" | "z_up", "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "role"?, "max_size"?, "dialog"?: bool (open the Import dialog) }"#),
-        (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "scale"?, "axes"?, "turn"?, "animations"?, "materials"?, "normals"?, "smoothing_angle"?, "tangents"?, "collision"?, "max_hulls"?, "role"?, "max_size"? }"#),
+        (CONTENT_IMPORT, r#"{} | { "files": <path> | [<path> | { "path", <setting>… }], "folder"?: <content folder>, "split"?: bool (one model per object), "pivot"?, "virtual_geometry"?: bool, "alpha_blend_as_mask"?: bool, "ignore_vertex_colors"?: bool, "scale"?: number, "axes"?: "y_up" | "z_up", "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "role"?, "max_size"?, "virtual_texture"?: bool | null, "dialog"?: bool (open the Import dialog) }"#),
+        (CONTENT_IMPORT_DIALOG, r#"{ "action"?: "import" | "advanced" | "cancel", "split"?, "pivot"?, "virtual_geometry"?, "alpha_blend_as_mask"?, "ignore_vertex_colors"?, "scale"?, "axes"?, "turn"?, "animations"?, "materials"?, "normals"?, "smoothing_angle"?, "tangents"?, "collision"?, "max_hulls"?, "role"?, "max_size"?, "virtual_texture"? }"#),
         (CONTENT_REIMPORT, r#"{ "path": <content path> } | { "paths": [<content path>] }"#),
-        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
+        (CONTENT_SETTINGS, r#"{ "path", "role"?: "auto" | "color" | "color_alpha" | "normal" | "linear", "max_size"?: n | null, "virtual_texture"?: bool | null (tiles of which only the ones that are seen are in video memory; null = by size), "merge_point_lights"?: bool | null, "max_point_lights"?: n | null, "pivot"?: "file" | "center" | "bottom_center" | null, "pivot_offset"?: [x, y, z] | null, "virtual_geometry"?: bool | null, "alpha_blend_as_mask"?: bool | null, "ignore_vertex_colors"?: bool | null, "facet_tessellation"?: metres | null (subdivide the Facet clusters for Displacement), "facet_fallback_triangles"?: 128..500000 | null (triangle budget of the Facet fallback mesh for ray tracing and GI), "scale"?: number, "axes"?: "y_up" | "z_up" (models) | "y_down" (splats) | null, "turn"?: 0 | 90 | 180 | 270, "animations"?: bool, "materials"?: bool, "normals"?: "file" | "compute", "smoothing_angle"?: degrees, "tangents"?: "file" | "compute", "collision"?: "auto" | "file" | "box" | "sphere" | "capsule" | "hull" | "hulls" | "mesh" | "none", "max_hulls"?: 1..128, "max_sh_degree"?: 0..3 | null }"#),
         (CONTENT_THUMBNAIL, r#"{ "path": <content path> }"#),
         (CONTENT_SPAWN, r#"{ "path": <glTF, sound, .oxui, .oxactor or splat (.ply, .spz) content path> | <name of an actor made in code>, "x"?: 0..1, "y"?: 0..1, "position"?: [x, y, z] }"#),
         (TERRAIN_LIST, "{}"),
         (TERRAIN_CREATE, r#"{ "size"?: meters, "heightmap"?: <file>, "asset"?: <content path .oxterrain> }"#),
-        (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, y], "spacing"?: m, "min_height"?: m, "max_height"?: m, "height_blend"?: 0..1, "horizon"?: bool }"#),
+        (TERRAIN_SET, r#"{ "terrain"?: <content path or name>, "chunks"?: [x, y], "spacing"?: m, "min_height"?: m, "max_height"?: m, "height_blend"?: 0..1, "horizon"?: bool, "virtual_texture"?: { "enabled"?: bool, "texel_size"?: m, "memory"?: MiB (0 = r.terrain.virtual_texture_mib), "area"?: [min x, min y, max x, max y] | null } }"#),
         (TERRAIN_LAYER, r#"{ "terrain"?, "layer": <name or index, new name to add>, "name"?, "material"?: <.oxmat or .oxmatinst>, "albedo"?, "normal"?, "surface"?, "height"?, "color"?: [r, g, b], "roughness"?, "metallic"?, "tiling"?: m, "normal_strength"?, "displacement"?: m, "canopy_color"?: [r, g, b], "canopy_distance"?: m, "canopy_height"?: m, "triplanar"?: bool, "anti_tiling"?: bool, "remove"?: true }"#),
         (TERRAIN_IMPORT, r#"{ "terrain"?, "file": <PNG, R16 or RAW file> }"#),
         (TERRAIN_TOOL, r#"{ "tool": "raise" | "lower" | "smooth" | "flatten" | "noise" | "ramp" | "paint" | "foliage" | null, "radius"?: m, "strength"?: 0..1, "falloff"?: 0..1, "layer"?: <name or index>, "noise_size"?: m, "foliage"?: [<plant>], "erase"?: bool }"#),

@@ -481,6 +481,10 @@ pub enum EntityKind {
     ReflectionProbe,
     /// Decal projected onto surfaces.
     Decal,
+    /// A decal drawn in the virtual texture of the terrain (`Decal` of the kind `Ground`).
+    GroundDecal,
+    /// A path on the terrain along a spline (`LandscapeSpline`).
+    LandscapePath,
     /// Sound source (`AudioEmitter`), spatial.
     AudioEmitter,
     /// Particle effect.
@@ -527,7 +531,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 40] = [
+    pub const ALL: [EntityKind; 42] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -548,6 +552,8 @@ impl EntityKind {
         Self::FogVolume,
         Self::ReflectionProbe,
         Self::Decal,
+        Self::GroundDecal,
+        Self::LandscapePath,
         Self::AudioEmitter,
         Self::ParticleEffect,
         Self::UiRoot,
@@ -593,6 +599,8 @@ impl EntityKind {
             Self::FogVolume => "Fog Volume",
             Self::ReflectionProbe => "Reflection Probe",
             Self::Decal => "Decal",
+            Self::GroundDecal => "Ground Decal",
+            Self::LandscapePath => "Landscape Path",
             Self::AudioEmitter => "Audio Emitter",
             Self::ParticleEffect => "Particle Effect",
             Self::UiRoot => "UI Root",
@@ -639,6 +647,8 @@ impl EntityKind {
             Self::FogVolume => "fog_volume",
             Self::ReflectionProbe => "reflection_probe",
             Self::Decal => "decal",
+            Self::GroundDecal => "ground_decal",
+            Self::LandscapePath => "landscape_path",
             Self::AudioEmitter => "audio_emitter",
             Self::ParticleEffect => "particle_effect",
             Self::UiRoot => "ui_root",

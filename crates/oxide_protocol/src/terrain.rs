@@ -46,6 +46,8 @@ pub struct TerrainDef {
     pub height_blend: f32,
     /// Procedural distant horizon skirt stitched around the terrain border.
     pub horizon: bool,
+    /// The runtime virtual texture: the look of the ground drawn once in pages and read.
+    pub virtual_texture: TerrainVirtualTexture,
     /// Material layers. The first one is what covers a new terrain.
     pub layers: Vec<TerrainLayer>,
     pub foliage: Vec<FoliageType>,
@@ -60,6 +62,7 @@ impl Default for TerrainDef {
             max_height: 256.0,
             height_blend: 0.45,
             horizon: true,
+            virtual_texture: TerrainVirtualTexture::default(),
             layers: vec![
                 TerrainLayer { name: "Grass".into(), color: [0.13, 0.2, 0.06], roughness: 0.95, ..Default::default() },
                 TerrainLayer { name: "Dirt".into(), color: [0.22, 0.15, 0.09], roughness: 0.95, ..Default::default() },
@@ -113,6 +116,7 @@ impl TerrainDef {
         }
         finite(&mut self.height_blend, 0.45);
         self.height_blend = self.height_blend.clamp(0.0, 1.0);
+        self.virtual_texture.sanitize();
         self.layers.truncate(MAX_LAYERS);
         if self.layers.is_empty() {
             self.layers.push(TerrainLayer { name: "Base".into(), ..Default::default() });
@@ -176,6 +180,49 @@ impl TerrainDef {
             }
         }
         out
+    }
+}
+
+/// The runtime virtual texture of a terrain: its layers, with the decals and the roads on
+/// them, are drawn once in the pages of a texture, and the terrain, the materials and what
+/// blends with the ground read those.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TerrainVirtualTexture {
+    /// The terrain reads its look from the pages. Off, it works out its layers at every
+    /// pixel; there are pages all the same if something else reads them.
+    pub enabled: bool,
+    /// Metres per texel of the finest level. Nearer than that the layers are sharper, and
+    /// the terrain goes back to them.
+    pub texel_size: f32,
+    /// Video memory of the pages, in MiB (0: `r.terrain.virtual_texture_mib`).
+    pub memory: u32,
+    /// The ground they cover: the smallest X and Y and the largest ones, in metres in the
+    /// space of the terrain. Without it, the whole terrain.
+    pub area: Option<[f32; 4]>,
+}
+
+impl TerrainVirtualTexture {
+    /// The finest and the coarsest texel there may be, in metres.
+    pub const TEXEL_SIZES: [f32; 2] = [0.0005, 0.1];
+    /// The most memory a terrain may ask for, in MiB.
+    pub const MAX_MEMORY: u32 = 2048;
+
+    fn sanitize(&mut self) {
+        if !self.texel_size.is_finite() {
+            self.texel_size = Self::default().texel_size;
+        }
+        self.texel_size = self.texel_size.clamp(Self::TEXEL_SIZES[0], Self::TEXEL_SIZES[1]);
+        self.memory = self.memory.min(Self::MAX_MEMORY);
+        if self.area.is_some_and(|[x0, y0, x1, y1]| !(x1 > x0 && y1 > y0) || !(x0 + y0 + x1 + y1).is_finite()) {
+            self.area = None;
+        }
+    }
+}
+
+impl Default for TerrainVirtualTexture {
+    fn default() -> Self {
+        Self { enabled: true, texel_size: 0.00125, memory: 0, area: None }
     }
 }
 
@@ -399,6 +446,10 @@ pub struct TerrainInfo {
     pub painted: std::collections::BTreeMap<String, usize>,
     /// Plants drawn at the moment.
     pub visible_plants: usize,
+    /// Why the terrain does not read its virtual texture although it has one; empty when it
+    /// does, or when it is turned off.
+    #[serde(default)]
+    pub virtual_texture_problem: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]

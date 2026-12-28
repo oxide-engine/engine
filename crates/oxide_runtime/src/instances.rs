@@ -441,6 +441,22 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         request.paths = with_facet_models(std::mem::take(&mut request.paths), &toggled);
         world.insert_resource(fresh);
     }
+    // The textures that are virtual now, or are not any more. Who loaded one that changed is
+    // told to load it again below.
+    #[cfg(feature = "render")]
+    if manifest
+        && let Some(fresh) = world.get_resource::<ProjectAssets>().map(ProjectAssets::tiled_textures)
+        && let Some(tiled) = world.get_resource::<oxide_render::virtual_texture::stream::VirtualTextures>().cloned()
+    {
+        let names = tiled.paths();
+        if tiled.set_tiled(fresh) {
+            // Under the names they had until now.
+            request.paths.extend(ProjectAssets::streamed_names(&Default::default(), names, &request.paths));
+            if let Some(mut graphs) = world.get_resource_mut::<oxide_render::material_graph::GraphMaterials>() {
+                graphs.textures_changed();
+            }
+        }
+    }
     // The collision has a file of its own: it changes without the model.
     #[cfg(feature = "physics")]
     if manifest {
@@ -511,8 +527,11 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         }
     }
     #[cfg(feature = "render")]
-    if let Some(streamed) = world.get_resource::<oxide_render::texture_streaming::StreamedTextures>() {
-        let names = ProjectAssets::streamed_names(streamed, &request.paths);
+    if let Some(streamed) = world.get_resource::<oxide_render::texture_streaming::StreamedTextures>()
+        && let Some(tiled) = world.get_resource::<oxide_render::virtual_texture::stream::VirtualTextures>()
+    {
+        let mut names = ProjectAssets::streamed_names(streamed, tiled.paths(), &request.paths);
+        names.retain(|name| !request.paths.contains(name));
         request.paths.extend(names);
     }
     for path in request.paths {

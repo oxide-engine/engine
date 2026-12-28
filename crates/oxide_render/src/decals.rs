@@ -7,7 +7,7 @@
 //! the wall and +X points up. The scale of the `Transform` is the size: X the
 //! height of the picture, Y its width, Z the depth of the box (`Clustered`).
 //!
-//! Two kinds, Bevy's own:
+//! Three kinds, the first two Bevy's own:
 //! - `Forward` (default): a quad in the XY plane of the entity (1×1 m, scaled
 //!   by the `Transform`) that blends with the depth of the scene. It is drawn
 //!   after the lighting, so it works on the pixels of Facet and with Patina. It
@@ -16,6 +16,10 @@
 //!   (forward and deferred). It does not reach the pixels of Facet, which
 //!   writes the G-buffer by itself. It needs Bevy's `pbr_clustered_decals`
 //!   feature, which the engine does not enable: without it nothing is drawn.
+//! - `Ground`: drawn in the runtime virtual texture of the terrain under it, from above,
+//!   whatever the height of the entity. It follows the ground and the relief of its layers,
+//!   costs nothing however many there are, and what blends with the ground blends with it
+//!   too. It is only seen on a terrain that has the virtual texture on.
 //!
 //! The image is a path of the Content: `decals/crack.png` loads the imported
 //! texture (`decals/crack.ktx2`).
@@ -33,6 +37,7 @@ pub enum DecalKind {
     #[default]
     Forward,
     Clustered,
+    Ground,
 }
 
 #[derive(Component, Reflect, Clone, PartialEq, Debug)]
@@ -48,11 +53,19 @@ pub struct Decal {
     /// longer takes it; fades linearly up to there. Bevy uses 8 m by default,
     /// too much for a decal on a wall: here 0.5.
     pub depth_fade: f32,
+    /// Normal map, path in the Content; empty = the shape of the surface.
+    pub normal: String,
+    /// Ground: occlusion in red and roughness in green, path in the Content.
+    pub surface: String,
+    /// Ground: multiplies the roughness of the texture.
+    pub roughness: f32,
+    /// Ground: where two are in the same place, the one with the higher order is on top.
+    pub order: i32,
 }
 
 impl Default for Decal {
     fn default() -> Self {
-        Self { kind: DecalKind::Forward, image: String::new(), color: Color::WHITE, depth_fade: 0.5 }
+        Self { kind: DecalKind::Forward, image: String::new(), color: Color::WHITE, depth_fade: 0.5, normal: String::new(), surface: String::new(), roughness: 0.9, order: 0 }
     }
 }
 
@@ -113,8 +126,8 @@ fn build_decals(
         if built.get(&entity) == Some(decal) {
             continue;
         }
-        let image: Option<Handle<Image>> =
-            (!decal.image.trim().is_empty()).then(|| assets.load(content_texture_path(&decal.image)));
+        let load = |path: &str| -> Option<Handle<Image>> { (!path.trim().is_empty()).then(|| assets.load(content_texture_path(path))) };
+        let image = load(&decal.image);
         let mut e = commands.entity(entity);
         e.remove::<BevyDecal>();
         match decal.kind {
@@ -123,6 +136,7 @@ fn build_decals(
                     base: StandardMaterial {
                         base_color: decal.color,
                         base_color_texture: image,
+                        normal_map_texture: load(&decal.normal),
                         alpha_mode: AlphaMode::Blend,
                         ..default()
                     },
@@ -134,6 +148,8 @@ fn build_decals(
             DecalKind::Clustered => {
                 e.insert(ClusteredDecal { base_color_texture: image, ..default() });
             }
+            // The terrain draws it (`oxide_terrain::writers`).
+            DecalKind::Ground => {}
         }
         built.insert(entity, decal.clone());
     }

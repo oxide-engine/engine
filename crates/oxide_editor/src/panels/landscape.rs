@@ -19,9 +19,11 @@ use gpui::{
 use gpui_component::dock::BasePanel;
 use oxide_project::{AssetKind, TextureRole, TextureSettings};
 use oxide_protocol::terrain::{
-    CHUNK_QUADS, CreateTerrain, FoliageType, ImportHeightmap, MAX_CHUNKS, MAX_LAYERS, SetTerrain, TerrainDef, TerrainEdit, TerrainInfo, TerrainLayer, TerrainList, Tool, ToolBrush,
-    ToolState, methods,
+    CHUNK_QUADS, CreateTerrain, FoliageType, ImportHeightmap, MAX_CHUNKS, MAX_LAYERS, SetTerrain, TerrainDef, TerrainEdit, TerrainInfo, TerrainLayer, TerrainList,
+    TerrainVirtualTexture, Tool, ToolBrush, ToolState, methods,
 };
+use oxide_protocol::editing::{EntityKind, ViewMode};
+use oxide_protocol::visualization::Visualization;
 use oxide_render::material_graph::core::Value;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -45,7 +47,7 @@ impl Page {
         (Self::Sculpt, "Sculpt", "terrain-raise", "Shape the ground"),
         (Self::Paint, "Paint", "terrain-paint", "Paint grass, rock, sand and other materials on the ground"),
         (Self::Foliage, "Foliage", "foliage", "Paint trees, bushes, grass and rocks"),
-        (Self::Manage, "Manage", "terrain", "Size of the terrain and heights from an image"),
+        (Self::Manage, "Manage", "terrain", "Size of the terrain, heights from an image, virtual texture"),
     ];
 
     fn of(tool: Tool) -> Self {
@@ -832,7 +834,84 @@ impl LandscapePanel {
             .child(row("t-blend", "Height Blend", "0 blends layers linearly, higher values make raised rocks and roots poke through borders", blend))
             .child(row("t-horizon", "Distant Horizon", "Extends rolling distant foothills smoothly around the terrain border", horizon))
             .child(div().flex().p_2().child(heightmap_button("t-import", tr("Import Heightmap…"), cx)))
+            .child(self.virtual_texture(def, window, cx))
             .into_any_element()
+    }
+
+    /// The runtime virtual texture: one button turns it on, the rest is ready.
+    fn virtual_texture(&mut self, def: &TerrainDef, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let texture = &def.virtual_texture;
+        let on = self.toggle("t-rvt", texture.enabled, |def, on| def.virtual_texture.enabled = on, cx);
+        let mut out = div().flex().flex_col().child(title(tr("Runtime Virtual Texture"))).child(row(
+            "t-rvt-row",
+            "Enabled",
+            "Draws the layers once, with the paths and the ground decals on them, and reads them back: a ground with many layers costs as much as one, and rocks and plants can blend with it",
+            on,
+        ));
+        if !texture.enabled {
+            return out.into_any_element();
+        }
+        let [finest, coarsest] = TerrainVirtualTexture::TEXEL_SIZES.map(|meters| f64::from(meters) * 1000.);
+        let millimeters = NumberOptions { unit: Some("mm"), ..NumberOptions::range(finest, coarsest).slider(finest, 20., 2.) };
+        let detail = self.number("t-rvt-texel", texture.texel_size * 1000., millimeters, |def, v| def.virtual_texture.texel_size = v / 1000., window, cx);
+        let unit = if texture.memory == 0 { "MiB (Auto)" } else { "MiB" };
+        let memory = NumberOptions { unit: Some(unit), integer: true, ..NumberOptions::range(0., TerrainVirtualTexture::MAX_MEMORY.into()).slider(0., 512., 1.) };
+        let memory = self.number("t-rvt-memory", texture.memory as f32, memory, |def, v| def.virtual_texture.memory = v.round() as u32, window, cx);
+        let whole = {
+            let [x, y] = def.extent();
+            [-x * 0.5, -y * 0.5, x * 0.5, y * 0.5]
+        };
+        let part = self.toggle("t-rvt-part", texture.area.is_some(), move |def, on| def.virtual_texture.area = on.then_some(whole), cx);
+        out = out
+            .child(row("t-rvt-texel-row", "Texel Size", "How fine it is near the camera. Nearer than this the ground draws its layers, as without it", detail))
+            .child(row("t-rvt-memory-row", "Memory", "Video memory it may take. 0 follows the Textures quality of the game", memory))
+            .child(row("t-rvt-part-row", "Only A Part", "Covers only a rectangle of the terrain instead of all of it", part));
+        if let Some([x0, y0, x1, y1]) = texture.area {
+            let mut side = |key, value, i: usize| {
+                let options = NumberOptions { unit: Some("m"), ..Default::default() };
+                let set = move |def: &mut TerrainDef, v: f32| {
+                    if let Some(area) = &mut def.virtual_texture.area {
+                        area[i] = v;
+                    }
+                };
+                self.number(key, value, options, set, window, cx)
+            };
+            let (from_x, to_x) = (side("t-rvt-x0", x0, 0), side("t-rvt-x1", x1, 2));
+            let (from_y, to_y) = (side("t-rvt-y0", y0, 1), side("t-rvt-y1", y1, 3));
+            out = out
+                .child(row("t-rvt-x", "From / To X", "Forward, in meters from the middle of the terrain", pair(from_x, to_x)))
+                .child(row("t-rvt-y", "From / To Y", "To the right, in meters from the middle of the terrain", pair(from_y, to_y)));
+        }
+        let problem = self.asset.as_ref().and_then(|asset| {
+            let list = self.list.as_ref()?;
+            list.terrains.iter().find(|info| &info.asset == asset).map(|info| info.virtual_texture_problem.clone())
+        });
+        if let Some(problem) = problem.filter(|problem| !problem.is_empty()) {
+            out = out.child(div().px_2().py_1().text_xs().text_color(rgb(ui::WARN)).child(problem));
+        }
+        let pages = ViewMode::Visualize(Visualization::VirtualTexturePages);
+        let session = Session::global(cx);
+        let shown = session.read(cx).view_mode == pages;
+        let show = ui::icon_button("t-rvt-show", "visualize", Some(tr("Show Pages")), shown, cx.listener(move |_, _, _, cx| {
+            Session::global(cx).update(cx, |session, cx| session.set_view_mode(if shown { ViewMode::Lit } else { pages }, cx));
+        }));
+        let add = |id, icon, kind: EntityKind, tip| {
+            ui::icon_button(id, icon, Some(tr(kind.label())), false, cx.listener(move |_, _, _, cx| {
+                Session::global(cx).update(cx, |session, cx| session.create_entity(kind, None, None, cx));
+            }))
+            .tooltip(ui::tooltip(tr(tip)))
+        };
+        out.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .p_2()
+                .child(add("t-rvt-path", "landscape-path", EntityKind::LandscapePath, "A path or a road along a spline, drawn on the ground"))
+                .child(add("t-rvt-decal", "decal", EntityKind::GroundDecal, "A picture drawn on the ground: leaves, stains, tracks"))
+                .child(show.tooltip(ui::tooltip(tr("Colors the ground by page: what is kept, and how fine")))),
+        )
+        .into_any_element()
     }
 
     /// The level has no terrain: start here.
