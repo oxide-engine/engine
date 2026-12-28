@@ -27,7 +27,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use bevy::image::{ImageAddressMode, ImageSampler};
@@ -38,6 +37,7 @@ use bevy::render::render_resource::binding_types::{sampler, storage_buffer_read_
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue};
 use bevy::render::RenderApp;
+use oxide_platform::background::Workers;
 
 use super::cache::{Grid, MAX_SLOTS, Page, PageCache, SLOT, Shape, SpaceId};
 use super::requests::Requests;
@@ -356,8 +356,7 @@ pub(crate) struct TileStreamer {
     /// The texture that owns a space, to throw away what was read for another one.
     owners: HashMap<SpaceId, u32>,
     requests: Requests,
-    jobs: Option<Sender<Job>>,
-    ready: Mutex<Receiver<Ready>>,
+    readers: Option<Workers<Job, Ready>>,
     reading: HashSet<(SpaceId, Page)>,
     /// Tiles that were read and wait for room, or for the coarser one.
     waiting: Vec<Ready>,
@@ -488,31 +487,16 @@ fn atlas_texture(device: &RenderDevice, layers: u32, format: TextureFormat) -> T
 impl TileStreamer {
     /// Without somewhere to read from, a virtual texture stays at its small levels.
     pub(crate) fn new(source: Option<Arc<dyn FacetPageReader>>, device: &RenderDevice, generation: Arc<AtomicU32>) -> Self {
-        let (results, ready) = channel();
-        let jobs = source.map(|source| {
-            let (jobs, queue) = channel::<Job>();
-            let queue = Arc::new(Mutex::new(queue));
-            for k in 0..IO_THREADS {
-                let (queue, results, source) = (queue.clone(), results.clone(), source.clone());
-                // The threads end when the streamer (and with it `jobs`) goes away.
-                let spawned = std::thread::Builder::new().name(format!("tile-io-{k}")).spawn(move || {
-                    loop {
-                        let job = queue.lock().map_err(|_| ()).and_then(|queue| queue.recv().map_err(|_| ()));
-                        let Ok(Job { space, page, file, place }) = job else { break };
-                        let blocks = tiles_path(&file.path)
-                            .ok_or_else(|| io::ErrorKind::NotFound.into())
-                            .and_then(|path| source.read_range(&path, place.offset, place.bytes))
-                            .and_then(|bytes| place.unpack(&bytes));
-                        if results.send(Ready { space, page, file, blocks, since: 0 }).is_err() {
-                            break;
-                        }
-                    }
-                });
-                if let Err(error) = spawned {
-                    error!("virtual textures: {error}");
-                }
-            }
-            jobs
+        let readers = source.and_then(|source| {
+            let read = move |Job { space, page, file, place }: Job| {
+                let blocks = tiles_path(&file.path)
+                    .ok_or_else(|| io::ErrorKind::NotFound.into())
+                    .and_then(|path| source.read_range(&path, place.offset, place.bytes))
+                    .and_then(|bytes| place.unpack(&bytes));
+                Ready { space, page, file, blocks, since: 0 }
+            };
+            // The threads end when the streamer goes away.
+            Workers::new("tile-io", IO_THREADS, read).inspect_err(|error| error!("virtual textures: {error}")).ok()
         });
         let mut cache = PageCache::default();
         for _ in Pool::ALL {
@@ -524,8 +508,7 @@ impl TileStreamer {
             textures: HashMap::new(),
             owners: HashMap::new(),
             requests: Requests::new(device, "virtual_texture_requests", 1),
-            jobs,
-            ready: Mutex::new(ready),
+            readers,
             reading: HashSet::new(),
             waiting: Vec::new(),
             failed: HashSet::new(),
@@ -636,7 +619,7 @@ impl TileStreamer {
 
     /// The tiles that arrived go in the atlas, `budget` at most.
     fn install(&mut self, mut budget: u32, queue: &RenderQueue) {
-        let arrived: Vec<Ready> = self.ready.lock().map(|ready| ready.try_iter().collect()).unwrap_or_default();
+        let arrived = self.readers.as_ref().map(Workers::done).unwrap_or_default();
         for mut tile in arrived {
             self.reading.remove(&(tile.space, tile.page));
             if let Err(error) = &tile.blocks {
@@ -681,7 +664,7 @@ impl TileStreamer {
 
     /// Asks the threads for what is missing, the coarse tiles first.
     fn read(&mut self) {
-        let Some(jobs) = &self.jobs else { return };
+        let Some(readers) = &self.readers else { return };
         let files: HashMap<SpaceId, &Arc<VirtualFile>> = self.textures.values().map(|texture| (texture.space, &texture.file)).collect();
         for (space, page) in self.cache.missing() {
             if self.reading.len() + self.waiting.len() >= READING {
@@ -694,7 +677,7 @@ impl TileStreamer {
             }
             let Some(place) = file.tiles.index(page.level, page.x as u32, page.y as u32).and_then(|index| file.tiles.place(index)) else { continue };
             self.reading.insert((space, page));
-            let _ = jobs.send(Job { space, page, file: Arc::clone(file), place });
+            readers.give(Job { space, page, file: Arc::clone(file), place });
         }
     }
 

@@ -16,12 +16,13 @@ use bevy_ecs::world::unsafe_world_cell::UnsafeWorldCell;
 use bevy_ecs::world::DeferredWorld;
 #[cfg(feature = "trace")]
 use bevy_log::info_span;
+// Oxide: the clock of the standard library panics in a browser.
+use bevy_platform::time::Instant;
 #[cfg(not(target_arch = "wasm32"))]
 use bevy_tasks::Task;
 use core::marker::PhantomData;
 use core::time::Duration;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
 use wgpu::CommandBuffer;
 
 #[derive(Default)]
@@ -55,6 +56,8 @@ impl PendingCommandBuffersInner {
                 encoder.finish()
             })));
         }
+        #[cfg(all(target_arch = "wasm32", not(feature = "trace")))]
+        let _ = name;
         #[cfg(target_arch = "wasm32")]
         self.commands.push(PendingCommandBuffer::Encoder {
             encoder,

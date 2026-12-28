@@ -134,24 +134,42 @@ pub fn generate(threads: usize) -> Vec<u8> {
     std::thread::scope(|scope| {
         for (chunk_index, chunk) in data.chunks_mut(per_thread * slice).enumerate() {
             scope.spawn(move || {
-                for (local_z, layer) in chunk.chunks_mut(slice).enumerate() {
-                    let z = chunk_index * per_thread + local_z;
-                    for y in 0..SIZE {
-                        for x in 0..SIZE {
-                            let p = [(x as f32 + 0.5) / SIZE as f32, (y as f32 + 0.5) / SIZE as f32, (z as f32 + 0.5) / SIZE as f32];
-                            let t = texel(p);
-                            let o = (y * SIZE + x) * 4;
-                            for c in 0..4 {
-                                layer[o + c] = (t[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                            }
-                        }
-                    }
+                for (k, row) in chunk.chunks_mut(SIZE * 4).enumerate() {
+                    fill_row(chunk_index * per_thread * SIZE + k, row);
                 }
             });
         }
     });
     equalize_red(&mut data);
     data
+}
+
+/// [`generate`] where there is one thread, that draws the page too: a few milliseconds at a time.
+#[cfg(target_arch = "wasm32")]
+pub async fn generate_between_frames() -> Vec<u8> {
+    use oxide_platform::time::{Duration, Instant};
+    let mut data = vec![0u8; SIZE * SIZE * SIZE * 4];
+    let mut since = Instant::now();
+    for (k, row) in data.chunks_mut(SIZE * 4).enumerate() {
+        fill_row(k, row);
+        if since.elapsed() > Duration::from_millis(4) {
+            oxide_platform::background::breathe().await;
+            since = Instant::now();
+        }
+    }
+    equalize_red(&mut data);
+    data
+}
+
+/// The texels of a row along X; the rows go along Y, slice after slice.
+fn fill_row(row: usize, out: &mut [u8]) {
+    let at = |k: usize| (k as f32 + 0.5) / SIZE as f32;
+    for (x, out) in out.chunks_mut(4).enumerate() {
+        let t = texel([at(x), at(row % SIZE), at(row / SIZE)]);
+        for c in 0..4 {
+            out[c] = (t[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    }
 }
 
 /// Replaces the R channel with its rank, in [0, 255].

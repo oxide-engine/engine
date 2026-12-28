@@ -9,8 +9,9 @@
 
 use bevy::ecs::schedule::{ScheduleLabel, Schedules, SingleThreadedExecutor};
 use bevy::prelude::*;
-use bevy::render::renderer::{PendingCommandBuffers, RenderGraph, RenderGraphSystems, RenderAdapterInfo, RenderQueue};
-use bevy::render::settings::Backends;
+use bevy::render::renderer::{PendingCommandBuffers, RenderGraph, RenderGraphSystems};
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::render::{renderer::{RenderAdapterInfo, RenderQueue}, settings::Backends};
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderStartup};
 
 pub(crate) struct FrameCommandsPlugin;
@@ -43,6 +44,13 @@ fn begin(mut pending: ResMut<PendingCommandBuffers>) {
     pending.set_in_order(true);
 }
 
+/// In a browser there is nobody to give the submission to.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn submit(mut pending: ResMut<PendingCommandBuffers>) {
+    pending.set_in_order(false);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn submit(mut pending: ResMut<PendingCommandBuffers>, queue: Res<RenderQueue>, adapter: Res<RenderAdapterInfo>) {
     pending.set_in_order(false);
     // Only there it is known when the driver has the frame.

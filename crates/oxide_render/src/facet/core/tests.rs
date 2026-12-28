@@ -247,7 +247,7 @@ fn stampa_statistiche() {
         ("sphere 128", testmesh::cube_sphere(128, Vec3::ZERO, 1.0, 0.05)),
         ("islands 100x16", testmesh::islands(100, 16)),
     ] {
-        let t = std::time::Instant::now();
+        let t = oxide_platform::time::Instant::now();
         let dag = built(&mesh);
         let h = hierarchy::build(&dag);
         println!(

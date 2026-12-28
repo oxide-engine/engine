@@ -2,6 +2,11 @@
 pub mod raw_vulkan_init;
 mod render_context;
 mod render_device;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod submission;
+// Oxide: a browser has one thread.
+#[cfg(target_arch = "wasm32")]
+#[path = "submission_web.rs"]
 pub mod submission;
 mod wgpu_wrapper;
 
@@ -170,6 +175,7 @@ impl RenderQueue {
     }
 
     /// Oxide: the queue without waiting, for who submits.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn at_once(&self) -> &Queue {
         &self.queue
     }

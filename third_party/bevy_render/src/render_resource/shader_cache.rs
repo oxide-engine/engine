@@ -11,13 +11,14 @@ use alloc::{collections::BTreeMap, string::String, sync::Arc, vec::Vec};
 use bevy_asset::AssetId;
 use bevy_log::warn;
 use bevy_platform::collections::{HashMap, HashSet};
+use bevy_platform::time::Instant;
 use bevy_shader::{
     CachedPipelineId, Shader, ShaderCacheError, ShaderCacheSource, ShaderDefVal, ShaderImport,
     ShaderResolver, Source, ValidateShader,
 };
 use core::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use wesl::syntax::{ModulePath, PathOrigin};
 
 /// Where composed shaders are kept from a run of the game to the next.

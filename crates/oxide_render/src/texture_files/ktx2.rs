@@ -8,6 +8,8 @@
 
 use std::io::{Error, ErrorKind, Result};
 
+use oxide_platform::zstandard;
+
 const IDENTIFIER: [u8; 12] = *b"\xABKTX 20\xBB\r\n\x1A\n";
 const HEADER: usize = 80;
 const LEVEL_ENTRY: usize = 24;
@@ -185,7 +187,7 @@ impl KtxFile {
             let entry = HEADER + level * LEVEL_ENTRY;
             let offset = out.len() as u64;
             if pack {
-                out.extend_from_slice(&zstd::bulk::compress(blocks, 0)?);
+                out.extend_from_slice(&zstandard::compress(blocks, 0)?);
             } else {
                 out.extend_from_slice(blocks);
             }
@@ -204,7 +206,7 @@ impl KtxFile {
         let (row, rows) = (width.div_ceil(4) as usize * 16, height.div_ceil(4) as usize);
         let whole;
         let data = if self.zstandard {
-            whole = zstd::bulk::decompress(bytes, self.levels[level as usize].decompressed as usize)?;
+            whole = zstandard::decompress(bytes, self.levels[level as usize].decompressed as usize)?;
             &whole[..]
         } else {
             bytes
@@ -252,7 +254,7 @@ pub(crate) mod tests {
         for level in (0..count).rev() {
             let (w, h) = level_size(width, height, level);
             let plain = texels(level, w.div_ceil(4) * h.div_ceil(4) * 16);
-            let packed = zstd::bulk::compress(&plain, 0).unwrap();
+            let packed = zstandard::compress(&plain, 0).unwrap();
             entries[level as usize] = [(start + data.len()) as u64, packed.len() as u64, plain.len() as u64];
             data.extend_from_slice(&packed);
         }
@@ -307,7 +309,7 @@ pub(crate) mod tests {
         let reader = ::ktx2::Reader::new(&tail).expect("a valid KTX2");
         assert_eq!((reader.header().pixel_width, reader.header().level_count), (128, 8));
         let first = reader.levels().next().unwrap();
-        assert_eq!(zstd::bulk::decompress(first.data, 1 << 20).unwrap().len(), 128 * 128);
+        assert_eq!(zstandard::decompress(first.data, 1 << 20).unwrap().len(), 128 * 128);
     }
 
     #[test]

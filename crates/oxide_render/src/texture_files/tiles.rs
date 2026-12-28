@@ -28,6 +28,8 @@
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Result};
 
+use oxide_platform::zstandard;
+
 use super::ktx2::{KtxFile, level_size};
 
 /// Texels of a page that are its own, per side.
@@ -197,7 +199,7 @@ impl TileFile {
 impl Place {
     /// The blocks of a tile, row by row, out of its bytes in the file.
     pub fn unpack(&self, bytes: &[u8]) -> Result<Vec<u8>> {
-        let tile = if self.packed { zstd::bulk::decompress(bytes, TILE_BYTES)? } else { bytes.to_vec() };
+        let tile = if self.packed { zstandard::decompress(bytes, TILE_BYTES)? } else { bytes.to_vec() };
         if tile.len() != TILE_BYTES {
             return Err(invalid("a tile does not have the size it should"));
         }
@@ -287,7 +289,7 @@ impl Set {
             pages.sort_by_key(|&[x, y]| morton(x, y));
             for [x, y] in pages {
                 let tile = blocks.tile(x, y);
-                let small = zstd::bulk::compress(&tile, 3)?;
+                let small = zstandard::compress(&tile, 3)?;
                 let (bytes, packed) = if small.len() < tile.len() { (small, PACKED) } else { (tile, 0) };
                 let entry = match known.get(&bytes) {
                     Some(&entry) => entry,

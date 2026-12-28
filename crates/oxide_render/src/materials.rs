@@ -32,7 +32,7 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache, PipelineDescriptor};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{ShaderCacheError, ShaderDefVal, load_shader_library};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The complete material: `StandardMaterial` plus the shader data.
 pub type CustomMaterial = ExtendedMaterial<StandardMaterial, OxideShader>;

@@ -1,0 +1,37 @@
+[package]
+name = "oxide_platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What changes from a system to another, in one place for the runtime of OxideEngine: the clock, the work in the background, the folders of the user"
+
+# A pool of threads for heavy work. A browser has none.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1"
+# The textures, the saves and the file of the shaders to prepare.
+zstd = "0.13"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The clock of the browser, the same one Bevy uses there.
+web-time = "1.1"
+# `setTimeout`: the work in the background is done between a frame and the next.
+wasm-bindgen = "0.2"
+# Zstandard in Rust, the same one Bevy uses for its KTX2.
+ruzstd = "0.9"
+
+[dev-dependencies]
+# The Zstandard of a browser reads what the one of the desktop writes, and the other way round.
+ruzstd = "0.9"
+
+# The local time.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The tests of what a browser does, run by node (`docs/portability.md`).
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-test = "0.3"
