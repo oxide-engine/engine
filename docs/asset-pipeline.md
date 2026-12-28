@@ -176,6 +176,7 @@ If an import step needs Bevy, a worker process that links the runtime runs it (`
 - Windows desktop: **BC7** for color and data (sRGB for color), **BC5** for normals (Z rebuilt in the shader: `StandardMaterial` turns on `TWO_COMPONENT_NORMAL_MAP` by itself with a 2-channel format), **BC6H** for HDR (to do). No Basis/UASTC: it is needed only where GPU formats vary, and we are Windows only.
 - **KTX2 container with zstd**, full mips generated at import. Bevy's KTX2 loader loads it directly; no transcoding at runtime.
 - A processed glTF names its textures `….stream.ktx2`: the same file, which may load with its small mips alone ([texture streaming](rendering.md#texture-streaming)). Each mip is compressed on its own and the small ones come first, so they are read without the large ones.
+- A **virtual texture** (`virtual_texture` in the settings of the texture, or by its size: `[import] virtual_texture_size`, 8192) is cut into tiles right after it is compressed: the `.ktx2` keeps the levels up to 512 texels, the `.vt` next to it has the tiles, each zstd on its own and read alone, also from the `.oxpak` ([virtual-textures.md](virtual-textures.md#streaming-virtual-textures)). UDIM sets (`name.1001.png`…) become one texture.
 - `max_texture_size` in the project and `max_size` per texture. For Sponza at 2048: 80 4K textures go from ~1.7 GB of VRAM (4K BC7 with mips) to ~0.45 GB.
 - ctt quality `basic` by default; `oxide import --quality slow` for final builds.
 

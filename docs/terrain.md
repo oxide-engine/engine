@@ -246,16 +246,16 @@ oxide editor foliage.set name="Boulder" ground_blend=0.4
   announced, so the buffer of the patches reaches the GPU with the entities that draw it
   (`render::order_systems`). The first time the relief is in view the chunks stay until the
   pipelines of the patches are compiled.
-- **The virtual texture of the ground** (`virtual_texture.rs`, and `ground.rs` in
+- **The shape of the ground** (`virtual_texture.rs`, and `ground.rs` in
   `oxide_render`): the vertices would have to mix up to eight layers each. The
-  look of the ground around the camera is instead drawn once, seen from above, and kept:
-  colour and roughness, normal with occlusion and metallic, relief, height. It is a
-  clipmap of eight squares around the camera, from 10 m to 1.3 km wide, each with the
-  same number of texels (`r.terrain.virtual_texture_size`: 1024, a centimetre in the first,
-  117 MB in all). While the camera moves only the strips that come into the squares are
+  relief and the height of the ground around the camera are instead drawn once, seen from
+  above, and kept in a clipmap of eight squares around the camera, from 10 m to 1.3 km wide,
+  each with the same number of texels (`r.terrain.virtual_texture_size`: 1024, a centimetre
+  in the first). While the camera moves only the strips that come into the squares are
   drawn; after a jump, one square per frame from the widest, so what is missing is
-  blurred for a moment and never empty. A brush stroke draws its rectangle again. The
-  pixels of the terrain still read the layers, which are sharper.
+  blurred for a moment and never empty. A brush stroke draws its rectangle again. The look
+  of the ground (colour, normal, roughness) is in the pages of its
+  [Runtime Virtual Texture](virtual-textures.md#runtime-virtual-texture-the-ground).
 - **Who stands on it**: plants, rocks and trees rise and sink with the ground under their
   foot (`ground_lift` in `facet.wesl`), in the shadows too.
 - **Ground Blend** (`FoliageType::ground_blend`, metres, up to 1.5; 0 = off): within that
@@ -269,6 +269,22 @@ oxide editor foliage.set name="Boulder" ground_blend=0.4
   what the strips cost.
 - **Settings** (`r.terrain.*`, group `sg.effects`): `r.terrain.displacement`,
   `r.terrain.displacement_distance`, `r.terrain.virtual_texture_size`.
+
+## Runtime Virtual Texture, paths and ground decals
+
+A landscape draws the mix of its layers once, in the pages of a virtual texture, and reads
+those instead of up to eight layers at every pixel. The pages also carry what lies on the
+ground: **ground decals** (*Add → Ground Decal*) and **paths and roads** along a spline
+(*Add → Landscape Path*), which take its shape, and which rocks and plants with a Ground
+Blend blend with too. The settings are in *Manage*, **Runtime Virtual Texture**, and in
+`terrain.set`:
+
+```powershell
+oxide editor terrain.set virtual_texture='{"enabled": true, "texel_size": 0.00125, "memory": 0}'
+```
+
+How it works, the nodes that read and write it, the view modes and the figures are in
+[virtual-textures.md](virtual-textures.md).
 
 ## Querying the terrain
 

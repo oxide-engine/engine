@@ -258,6 +258,10 @@ An instance uses the shader of its parent and changes only uniforms and textures
 | Flipbook | `flipbook` | uv, columns, rows, fps, time | uv | The UVs of one frame of a sprite sheet, advancing over time. |
 | Parallax | `parallax` | uv, height, scale | uv | Shifts UVs along the view by a height (0..1) to fake depth: one step, cheap. |
 | Parallax Occlusion | `parallax_occlusion` | texture, uv, height_scale, reference_plane, min_steps, max_steps, relief_steps | uv, height, depth_offset | Marches the view ray through a height texture and gives the UVs it really hits (see below). |
+| Runtime Virtual Texture Sample | `runtime_virtual_texture_sample` |  | base_color, roughness, metallic, normal, ambient_occlusion, height_above, mask | The landscape under this point, with its decals and paths. Height Above is how far the point is from the ground, in metres; Mask is 0 where there is no ground to read. |
+| Runtime Virtual Texture Output | `runtime_virtual_texture_output` | base_color, metallic, roughness, normal, ambient_occlusion, opacity |  | What the material writes in the ground when it is on a landscape layer, a path or a mesh drawn in it, if it is not what Material Output says. |
+
+The textures of *Texture Sample*, *Normal Map* and the *Triplanar* nodes may be [streaming virtual textures](virtual-textures.md#streaming-virtual-textures): nothing changes in the graph. The other nodes that read one (Parallax Occlusion, World Position Offset) load it whole.
 
 **Parallax Occlusion** is Bevy's relief mapping (`parallax_mapping.wesl` of `StandardMaterial`) as a node, the same idea. The ray enters at the top of the heights and goes down one layer at a time until it is below them (steep parallax); then **Occlusion** blends the last two layers (one more read, can swim a little) or **Relief** refines them with a binary search (Relief Steps reads, sharper). The layers go from Min Steps, looking straight at the surface, to Max Steps at grazing angles (at most 256).
 - **Height**: the Height Texture (property, or a Texture Object / Texture Parameter on the pin) in the chosen Channel, white high. In the loop it is read with `textureSampleLevel` at the mip the original UVs would use (no derivatives inside a loop). A procedural texture (Brick, Noise…) plugged into the pin works too: its pattern is computed at every step.
@@ -304,6 +308,7 @@ Panner, Rotator and Flipbook read this time when their Time input is not connect
 | Blend Normals | `blend_normals` | a, b | normal | Combines two tangent-space normals (detail over base). |
 | Normal Strength | `normal_strength` | normal, strength | normal | Makes a tangent-space normal flatter or stronger. |
 | Normal From Height | `normal_from_height` | height, strength | normal | A tangent-space normal from a height value (from noise or a texture). Strength is the height of the bumps in meters: start small (0.05). |
+| Blend with Ground | `blend_with_ground` | base_color, roughness, metallic, normal, ambient_occlusion, height, softness, offset | base_color, roughness, metallic, normal, ambient_occlusion, amount | The surface takes the look of the landscape where it stands on it: all of it at the ground, none of it Height metres above. Noise in Offset makes the edge ragged ([virtual-textures.md](virtual-textures.md#runtime-virtual-texture-the-ground)). |
 | Simple Wind | `simple_wind` | position, direction, strength, speed, frequency, mask, time | offset | A swaying offset for World Position Offset: grass and leaves. *Wind*: its own, or the Weather's (direction and force). |
 
 ### Weather

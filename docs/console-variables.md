@@ -43,9 +43,15 @@ quality limits, the lowest always applies.
 | `r.streaming.enabled` | 1 | 0: the textures of the models are loaded whole ([texture streaming](rendering.md#texture-streaming)) |
 | `r.streaming.pool_mib` | 2048 | memory for the textures of the models, in MiB; when what is seen does not fit, the largest lose a mip first |
 | `r.streaming.upload_mib` | 16 | how much of the textures on their way is copied to the GPU in a frame, in MiB |
+| `r.vt.pool_mib` | 256 | memory of the tiles of the [streaming virtual textures](virtual-textures.md#streaming-virtual-textures), in MiB |
+| `r.vt.upload_tiles` | 64 | tiles copied to the GPU in a frame at most |
 | `r.terrain.displacement` | 1 | gives the ground near the camera the relief of its layers ([the relief of the ground](terrain.md#the-relief-of-the-ground)); 0: as smooth as its samples |
 | `r.terrain.displacement_distance` | 64 | metres from the camera where the relief has gone flat |
-| `r.terrain.virtual_texture_size` | 1024 | texels per side of each level of the virtual texture of the ground, rounded to a power of two (1024: a centimetre near the camera, 117 MB) |
+| `r.terrain.virtual_texture_size` | 1024 | texels per side of each level of the shape of the ground (relief and height), rounded to a power of two (1024: a centimetre near the camera) |
+| `r.terrain.virtual_texture` | 1 | 0: no landscape reads its look from its [Runtime Virtual Texture](virtual-textures.md#runtime-virtual-texture-the-ground), for comparison |
+| `r.terrain.virtual_texture_mib` | 160 | memory of the pages of a landscape that does not choose it, in MiB |
+| `r.terrain.virtual_texture_pages` | 32 | pages of the ground drawn in a frame at most |
+| `r.terrain.virtual_texture_compression` | 1 | 0: the pages of the ground stay as they are drawn, for comparison |
 | `r.patina.distance_field_mib` | 64 | video memory of the distance fields of the meshes, in MiB (16–256); a level that needs more gets coarser fields, the heaviest meshes first |
 | `r.patina.max_quality` | `High` | highest Patina GI quality (`Low`, `Medium`, `High`, `Ultra`) |
 | `r.water.max_cascades` | 4 | wave cascades the water draws (1–4); fewer drops the finest ripples first, floating bodies still feel every cascade |
@@ -84,7 +90,7 @@ A game starts at **High**.
 | `sg.effects` | `r.ssr.enabled`, `r.motion_blur.max_samples`, `r.ssao.max_quality`, `r.terrain.*` |
 | `sg.volumetrics` | `r.clouds.*`, `r.height_fog.max_steps` |
 | `sg.gi` | `r.patina.max_quality`, `r.patina.distance_field_mib`, `r.patina.trace_distance_scale` |
-| `sg.textures` | `r.streaming.pool_mib` |
+| `sg.textures` | `r.streaming.pool_mib`, `r.vt.pool_mib`, `r.terrain.virtual_texture_mib` |
 | `sg.water` | `r.water.*` |
 
 The values of each level (the `TABLE` in the code). Low and Medium come
@@ -106,6 +112,8 @@ changes (a test checks it, variable by variable).
 | `r.terrain.displacement` | 0 | 1 | 1 | 1 |
 | `r.terrain.displacement_distance` | 16 | 32 | 64 | 64 |
 | `r.terrain.virtual_texture_size` | 512 | 512 | 1024 | 1024 |
+| `r.terrain.virtual_texture_pages` | 12 | 20 | 32 | 48 |
+| `r.terrain.virtual_texture_mib` | 64 | 96 | 160 | 256 |
 | `r.clouds.max_steps` | 24 | 48 | 128 | 256 |
 | `r.clouds.shadows` | 0 | 1 | 1 | 1 |
 | `r.clouds.max_distance` | 15000 | 25000 | 0 | 0 |
@@ -114,6 +122,7 @@ changes (a test checks it, variable by variable).
 | `r.patina.distance_field_mib` | 32 | 64 | 64 | 128 |
 | `r.patina.trace_distance_scale` | 0.5 | 0.75 | 1 | 1 |
 | `r.streaming.pool_mib` | 512 | 1024 | 2048 | 3072 |
+| `r.vt.pool_mib` | 96 | 160 | 256 | 512 |
 | `r.water.max_cascades` | 3 | 4 | 4 | 4 |
 | `r.water.screen_reflections` | 0 | 1 | 1 | 1 |
 | `r.water.traced_reflections` | 0 | 0 | 1 | 1 |

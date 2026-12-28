@@ -58,6 +58,9 @@ The panel reads the game four times a second, and only while it is visible.
   - loaded textures and their size estimate in bytes.
 
   If the backend does not report allocations, VRAM is "not available".
+- **Virtual Textures**: for each atlas (the ground, the textures, the normal maps) its memory,
+  the pages in use, wanted and missing, the ones that arrived in the last frame, and how much
+  coarser the picture is because the memory is not enough ([virtual-textures.md](virtual-textures.md)).
 - **Counts**:
   - entities;
   - meshes;

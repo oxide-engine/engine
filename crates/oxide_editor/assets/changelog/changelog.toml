@@ -10,6 +10,30 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-28"
+title = "Virtual textures"
+summary = "Paths, decals and rocks become part of the ground they are on, and a texture of any size takes only the memory of the part you see."
+also = [
+    "New Materia Editor nodes: Blend with Ground, Runtime Virtual Texture Sample and Runtime Virtual Texture Output.",
+    "Pictures named `skin.1001.png`, `skin.1002.png`… (UDIM) are imported as one texture.",
+    "New view modes in the Virtual Texture group: Pages, Levels and Missing. The Profiler shows the memory of each kind and how much of it is in use.",
+    "Projects with many large textures import several times faster.",
+    "The valley of the Landscape template has two new trails, and its ground takes about half the time to draw on cliffs and seen from above.",
+]
+
+[[release.highlight]]
+title = "Paths and decals drawn in the ground"
+text = "Add > Landscape Path draws a road or a trail along a spline and keeps the plants off it. Add > Ground Decal lays leaves, mud or tracks on the ground and follows its shape. Rocks and plants that blend with the ground take the colors of the path they stand on. Settings: Landscape panel, Manage > Runtime Virtual Texture."
+media = "ground-path.webp"
+docs = "rendering/terrain"
+
+[[release.highlight]]
+title = "8K textures without the memory of 8K"
+text = "A texture of 8192 pixels or more is cut into tiles when you import it, and the game keeps on the graphics card only the tiles in view. It works on models, on material graphs and in packaged games. Turn it on or off for each texture in Import Settings > Virtual Texture, and choose the size in the Project Settings."
+media = "virtual-textures.webp"
+docs = "rendering/overview"
+
+[[release]]
 date = "2026-12-27"
 title = "Clean reflections"
 summary = "Smooth and wet surfaces reflect with the right colors under any sky, and one bad picture no longer stops the import of all the others."

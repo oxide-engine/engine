@@ -185,6 +185,9 @@ then exchanges the texture when it is whole.
 the largest: `oxide editor game.brp method=oxide.command.run params='{"line": "r.streaming.list"}'`, or the same line in
 the console. `r.streaming.enabled 0` loads everything, for comparison.
 
+A texture larger than **Virtual Texture Size** in the Project Settings is not kept in whole mips but in tiles, of which
+only the ones that are seen are on the GPU: [virtual textures](virtual-textures.md).
+
 ## How a camera shows the scene (`ViewStyle`)
 
 `oxide_render::view_style::ViewStyle` is a camera component: `Lit`, `Unlit`, `Wireframe`. It applies only to that camera. The
