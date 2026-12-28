@@ -46,6 +46,35 @@ fn along(pixel: vec2<i32>, axis: vec2<i32>, here: vec3<f32>, z: f32, up: vec3<f3
     return (next + ray * (dot(up, here - next) / toward)).xy - here.xy;
 }
 
+// Where what is in a pixel looks, from the depth of two pixels beside it.
+fn looks(pixel: vec2<i32>, here: vec3<f32>, side: i32) -> vec3<f32> {
+    let a = pixel + vec2<i32>(side, 0);
+    let b = pixel + vec2<i32>(0, side);
+    let depths = vec2<f32>(textureLoad(depth, a, 0), textureLoad(depth, b, 0));
+    // The sky, or the border of the picture.
+    if any(depths <= vec2<f32>(0.0)) {
+        return vec3<f32>(0.0);
+    }
+    let out = cross(local_at(a, depths.x) - here, local_at(b, depths.y) - here);
+    let up = out / max(length(out), 1e-20);
+    return select(up, -up, up.z < 0.0);
+}
+
+// Where the ground looks, as it is seen, and in `w` 1 for what is not ground: leaves and trunks
+// look elsewhere at each pixel, or to the side. On ground that rises in front of the view a level
+// taken for flat ground would be far too coarse.
+fn seen_up(pixel: vec2<i32>, here: vec3<f32>) -> vec4<f32> {
+    const STEEPEST: f32 = 0.4;
+    let up = looks(pixel, here, 1);
+    let other = looks(pixel, here, -1);
+    if up.z < STEEPEST || dot(up, other) < 0.95 {
+        // As a slope that faces the view: texels as large as the pixel.
+        let away = here.xy - asked_ground.eye.xy;
+        return vec4<f32>(-away / max(length(away), 1e-6) * 0.7071, 0.7071, 1.0);
+    }
+    return vec4<f32>(up, 0.0);
+}
+
 fn height_at(texel: vec2<i32>, level: i32) -> f32 {
     let size = i32(asked_ground.size);
     // The levels wrap around.
@@ -100,9 +129,10 @@ fn ground_feedback(@builtin(global_invocation_id) id: vec3<u32>) {
     if any(here.xy < asked_ground.area.xy) || any(here.xy > asked_ground.area.zw) {
         return;
     }
-    // Beyond the known shape the ground is taken as flat.
-    var up = vec3<f32>(0.0, 0.0, 1.0);
-    var above = 0.0;
+    // Beyond the known shape, the one that is seen.
+    let seen = seen_up(pixel, here);
+    var up = seen.xyz;
+    var above = seen.w;
     // Leaves and walls far above the ground do not look at it.
     if asked_ground.levels > 0.5 {
         let place = ground_place(here.xy, 0.0, asked_ground.eye.xy, asked_ground.size, asked_ground.finest, asked_ground.levels);

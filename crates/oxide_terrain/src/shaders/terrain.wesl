@@ -737,8 +737,14 @@ fn surface_in_pages(
     // The woods from afar change with the distance: they are not in the pages.
     let a = textureSampleGrad(weights_a, data_sampler, uv, uv_dx, uv_dy);
     let b = textureSampleGrad(weights_b, data_sampler, uv, uv_dx, uv_dy);
-    let total = max(dot(a, vec4<f32>(1.0)) + dot(b, vec4<f32>(1.0)), 1e-4);
-    var weights = array<f32, 8>(a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w);
+    // As sharp as `layered_surface` makes them: from where trees are not drawn any more, the
+    // heights of the layers are all the same.
+    let most = max(max(max(a.x, a.y), max(a.z, a.w)), max(max(b.x, b.y), max(b.z, b.w)));
+    let floor_score = select(0.0, max(most - blend_depth(), 0.0), terrain.shading.x > 0.001);
+    let near_a = max(a - floor_score, vec4<f32>(0.0));
+    let near_b = max(b - floor_score, vec4<f32>(0.0));
+    let total = max(dot(near_a, vec4<f32>(1.0)) + dot(near_b, vec4<f32>(1.0)), 1e-4);
+    var weights = array<f32, 8>(near_a.x, near_a.y, near_a.z, near_a.w, near_b.x, near_b.y, near_b.z, near_b.w);
     out = with_woods(out, &weights, 1.0 / total, position, dx, dy, dist, normal);
     if part < 1.0 {
         out.albedo = mix(near.albedo, out.albedo, part);
@@ -808,6 +814,11 @@ fn with_woods(
         out.occlusion = mix(out.occlusion, mix(0.35, 0.95, open), wood);
     }
     return out;
+}
+
+// How much less than the strongest layer another one may count and still be seen.
+fn blend_depth() -> f32 {
+    return mix(0.32, 0.14, terrain.shading.x);
 }
 
 // The layers in a point. `dx`, `dy`: from there to the next pixels, in metres; `dist`: how
@@ -903,8 +914,7 @@ fn layered_surface(
             scores[layer] = s;
             max_score = max(max_score, s);
         }
-        let depth = mix(0.32, 0.14, hb);
-        let floor_score = max_score - depth;
+        let floor_score = max_score - blend_depth();
         for (var layer = 0u; layer < terrain.layer_count; layer++) {
             if (active_mask & (1u << layer)) == 0u {
                 weights[layer] = 0.0;
