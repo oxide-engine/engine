@@ -132,6 +132,26 @@ impl LayoutCache {
     }
 }
 
+/// Oxide: a fragment shader that writes in a buffer and wants the depth test before says
+/// `@early_depth_test(force)` to naga. The parser of WESL does not know `force`: a shader says
+/// `@early_depth_test()`, that comes out of it without the parentheses, and the rest is put here.
+fn with_early_depth_test(source: String) -> String {
+    const ATTRIBUTE: &str = "@early_depth_test";
+    if !source.contains(ATTRIBUTE) {
+        return source;
+    }
+    let mut parts = source.split(ATTRIBUTE);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.push_str(ATTRIBUTE);
+        if !part.trim_start().starts_with('(') {
+            out.push_str("(force)");
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 fn load_module(
     render_device: &RenderDevice,
     shader_source: ShaderCacheSource,
@@ -144,7 +164,7 @@ fn load_module(
         ShaderCacheSource::SpirV(_) => {
             unimplemented!("Enable feature \"shader_format_spirv\" to use SPIR-V shaders")
         }
-        ShaderCacheSource::Wgsl(src) => ShaderSource::Wgsl(Cow::Owned(src)),
+        ShaderCacheSource::Wgsl(src) => ShaderSource::Wgsl(Cow::Owned(with_early_depth_test(src))),
     };
     let module_descriptor = ShaderModuleDescriptor {
         label: None,

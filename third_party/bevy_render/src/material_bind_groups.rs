@@ -151,6 +151,9 @@ pub struct MaterialBindlessSlab {
     /// The buffers that contain plain old data (i.e. the structure-level
     /// `#[data]` attribute of `AsBindGroup`).
     data_buffers: HashMap<BindlessIndex, MaterialDataBuffer>,
+    /// Oxide: the bindings that are the same for all the materials of the slab, by binding
+    /// number (see [`split_shared_bindings`]).
+    shared: Vec<(u32, UnpreparedBindingResource)>,
 
     /// A list of free slot IDs.
     free_slots: Vec<MaterialBindGroupSlot>,
@@ -960,9 +963,11 @@ impl MaterialBindGroupBindlessAllocator {
         &mut self,
         unprepared_bind_group: &mut BindGroupBuilder,
     ) -> MaterialBindingId {
+        let shared = split_shared_bindings(unprepared_bind_group, &self.bindless_descriptor);
         for (slab_index, slab) in self.slabs.iter_mut().enumerate() {
             trace!("Trying to allocate in slab {}", slab_index);
             if let Ok(slot) = slab.try_allocate(unprepared_bind_group, self.slab_capacity) {
+                slab.share(shared);
                 return MaterialBindingId {
                     group: MaterialBindGroupIndex(slab_index as u32),
                     slot,
@@ -983,6 +988,10 @@ impl MaterialBindGroupBindlessAllocator {
         else {
             panic!("An allocation into an empty slab should always succeed")
         };
+        self.slabs
+            .last_mut()
+            .expect("We just pushed a slab")
+            .share(shared);
 
         MaterialBindingId { group, slot }
     }
@@ -997,11 +1006,16 @@ impl MaterialBindGroupBindlessAllocator {
         existing_binding_id: MaterialBindingId,
         unprepared_bind_group: &mut BindGroupBuilder,
     ) -> bool {
-        self.slabs
-            .get_mut(existing_binding_id.group.0 as usize)
-            .is_some_and(|slab| {
-                slab.try_update_data(existing_binding_id.slot, unprepared_bind_group)
-            })
+        let shared = split_shared_bindings(unprepared_bind_group, &self.bindless_descriptor);
+        if let Some(slab) = self.slabs.get_mut(existing_binding_id.group.0 as usize)
+            && slab.try_update_data(existing_binding_id.slot, unprepared_bind_group)
+        {
+            slab.share(shared);
+            return true;
+        }
+        // It is going to be allocated anew, with all it had.
+        unprepared_bind_group.binding_resources.extend(shared);
+        false
     }
 
     /// Deallocates the material with the given binding ID.
@@ -1061,7 +1075,38 @@ impl MaterialBindGroupBindlessAllocator {
     }
 }
 
+/// Oxide: takes out of a material the bindings that are not in its bindless descriptor, because
+/// their number is beyond its last index: they are the same for all the materials, and the bind
+/// group of a slab has them once. The virtual textures give their atlases this way.
+fn split_shared_bindings(
+    builder: &mut BindGroupBuilder,
+    descriptor: &BindlessDescriptor,
+) -> Vec<(u32, UnpreparedBindingResource)> {
+    let own = descriptor.resources.len() as u32;
+    let resources = &mut builder.binding_resources.0;
+    if resources.iter().all(|(index, _)| *index < own) {
+        return vec![];
+    }
+    let shared = resources
+        .extract_if(.., |(index, _)| *index >= own)
+        .collect();
+    shared
+}
+
 impl MaterialBindlessSlab {
+    /// Oxide: the bindings that are the same for all its materials. Whoever comes last says
+    /// which they are.
+    fn share(&mut self, shared: Vec<(u32, UnpreparedBindingResource)>) {
+        let same = self.shared.len() == shared.len()
+            && self.shared.iter().zip(&shared).all(|(old, new)| {
+                old.0 == new.0 && BindingResourceId::from(&old.1) == BindingResourceId::from(&new.1)
+            });
+        if !same {
+            self.shared = shared;
+            self.bind_group = None;
+        }
+    }
+
     /// Attempts to allocate the given unprepared bind group in this slab.
     ///
     /// If the allocation succeeds, this method returns the slot that the
@@ -1710,6 +1755,27 @@ impl MaterialBindlessSlab {
             });
         }
 
+        // Oxide: what is the same for all the materials.
+        for &(binding, ref resource) in &self.shared {
+            bind_group_entries.push(BindGroupEntry {
+                binding,
+                resource: match resource {
+                    UnpreparedBindingResource::Buffer(buffer) => buffer.as_entire_binding(),
+                    UnpreparedBindingResource::TextureView(_, view) => {
+                        BindingResource::TextureView(view)
+                    }
+                    UnpreparedBindingResource::Sampler(_, sampler) => {
+                        BindingResource::Sampler(sampler)
+                    }
+                    UnpreparedBindingResource::ShaderBuffer(_)
+                    | UnpreparedBindingResource::Data(_) => {
+                        error!("The shared binding {binding} is of a kind that cannot be shared");
+                        continue;
+                    }
+                },
+            });
+        }
+
         self.bind_group = Some(render_device.create_bind_group(
             Some(label),
             &pipeline_cache.get_bind_group_layout(bind_group_layout),
@@ -2321,6 +2387,7 @@ impl MaterialBindlessSlab {
             buffers,
             shader_buffers,
             data_buffers,
+            shared: vec![],
             free_slots: vec![],
             live_allocation_count: 0,
             allocated_resource_count: 0,

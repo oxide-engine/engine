@@ -59,6 +59,22 @@ does with them is in `docs/shader-preparation.md`.
   asked for during play when more than four are waiting: Bevy leaves them to the threads of
   the long tasks, which are two, and a level that opens came up one object at a time.
 
+## The depth test before a shader that writes
+
+`src/render_resource/pipeline_cache.rs`. A fragment shader that writes in a buffer runs before the
+depth test, also where it is hidden, unless it says `@early_depth_test(force)`. Naga knows it and
+the parser of WESL does not: a shader says `@early_depth_test()`, and the rest is added to the
+composed text. The virtual textures ask for their tiles this way.
+
+## Bindings that all the materials of a slab share
+
+`src/material_bind_groups.rs`. The materials that Bevy draws together ("bindless") are in one bind
+group, where each kind of resource is an array and each material has its places in it. A resource
+that is the same for all of them, as an atlas or a buffer the shader writes in, had no way to be
+there. Now a material gives it with a binding number beyond the last index of its descriptor
+(`split_shared_bindings`), and the bind group has it once. Without it each material with virtual
+textures was a draw of its own in every pass.
+
 ## Until when
 
 When the engine moves to another version of Bevy, look at `RenderContext`, `PipelineCache` and
