@@ -19,7 +19,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use oxide_audio::MusicClock;

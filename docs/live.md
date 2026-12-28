@@ -952,6 +952,8 @@ Messages in `oxide_protocol::outputs`; editor control methods
 
 ### Spout
 
+Only on Windows. Elsewhere an output that is sent, or that shows a sender, has the error in its row.
+
 - Spout 2 written in Rust on `windows` (D3D11, DXGI, shared memory), no
   Spout SDK and no DLL: the protocol is the documented one (sender list
   `SpoutSenderNames`, per-sender shared memory with the texture handle,
@@ -996,6 +998,7 @@ Messages in `oxide_protocol::outputs`; editor control methods
 
 ### Recording
 
+- Only on Windows; elsewhere `live.outputs.record` answers with an error.
 - An output records to an **MP4 (H.264)** with Media Foundation's sink
   writer: the encoder of Windows, nothing to ship or license, the file
   plays everywhere. Rejected: an image sequence plus ffmpeg (huge files and

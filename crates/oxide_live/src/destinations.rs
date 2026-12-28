@@ -123,7 +123,7 @@ impl DestinationTable {
 
     fn new_guid(&mut self) -> String {
         self.counter += 1;
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nanos = oxide_platform::time::SystemTime::now().duration_since(oxide_platform::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let mixed = nanos ^ (u128::from(self.counter) << 64) ^ (u128::from(std::process::id()) << 96);
         format!("{mixed:032x}")
     }
