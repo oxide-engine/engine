@@ -18,3 +18,7 @@
 	path = tools/release
 	url = ../oxideengine-release.git
 	update = none
+[submodule "web-materia"]
+	path = web-materia
+	url = ../oxideengine-materia.git
+	update = none
