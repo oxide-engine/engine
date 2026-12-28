@@ -160,22 +160,23 @@ the pages). *Terrain* is the pass that writes the ground, in milliseconds of the
 
 | where | terrain, before | terrain, now | whole frame, before | whole frame, now |
 |---|---|---|---|---|
-| lake | 1.37 / 1.37 | 0.91 / 0.90 | 10.26 / 10.43 | 9.87 / 9.97 |
-| wood | 1.41 / 1.47 | 0.97 / 1.05 | 10.01 / 10.24 | 9.68 / 10.19 |
-| cliff | 1.58 / 1.83 | 0.99 / 1.06 | 9.61 / 10.05 | 9.19 / 9.35 |
-| top, the whole valley in view | 3.82 / 3.86 | 1.47 / 1.50 | 8.14 / 8.23 | 5.60 / 5.65 |
-| foot, among the trees | 0.43 / 0.42 | 0.39 / 0.38 | 10.80 / 11.34 | 11.97 / 11.06 |
-| flying over the lake | – | – | 11.03 / 11.20 | 11.29 / 11.14 |
-| flying over the wood | – | – | 10.02 / 10.29 | 9.92 / 9.96 |
-| flying along the cliff | – | – | 8.97 / 9.10 | 9.30 / 9.31 |
+| lake | 1.37 / 1.37 | 0.64 / 0.67 | 10.26 / 10.43 | 9.71 / 9.78 |
+| wood | 1.41 / 1.47 | 0.73 / 0.77 | 10.01 / 10.24 | 9.58 / 9.68 |
+| cliff | 1.58 / 1.83 | 0.90 / 1.00 | 9.61 / 10.05 | 9.08 / 9.26 |
+| top, the whole valley in view | 3.82 / 3.86 | 1.43 / 1.46 | 8.14 / 8.23 | 5.59 / 5.62 |
+| foot, among the trees | 0.43 / 0.42 | 0.31 / 0.30 | 10.80 / 11.34 | 11.23 / 11.32 |
+| flying over the lake | – | – | 11.03 / 11.20 | 10.88 / 10.95 |
+| flying over the wood | – | – | 10.02 / 10.29 | 9.65 / 9.68 |
+| flying along the cliff | – | – | 8.97 / 9.10 | 8.91 / 9.26 |
 
 The gain is where a lot of ground is in view. Where plants cover it, very near a steep rock (the
-pixels mix the layers as before) and in flight (new pages come into view all the time) there is
-none: among the trees and along the cliff the frame takes 0.3–0.4 ms more. Drawing the pages takes up to 0.07 ms, compressing them up to
-0.04, writing down the requests 0.02. The pages take 156 MiB of video memory (2925 of them).
+pixels mix the layers as before) and in flight (new pages come into view all the time) the frame
+takes about the same time as before. Drawing the pages takes up to 0.13 ms, compressing them up to
+0.05, writing down the requests 0.02. The pages take 156 MiB of video memory (2925 of them).
 
 **Compressed pages or not**, with the same 160 MiB: 2925 pages against 1125. Without
-compression the ground is 0.5–1.2 levels coarser than it should be; with it, at most 0.2. The
+compression the ground is 1 to 1.5 levels coarser than it should be; with it, half a level at
+most, and nothing at all with 256 MiB (`r.terrain.virtual_texture_mib`, what *Ultra* has). The
 time of the frame is the same within the noise.
 
 **Streaming virtual textures.** Sponza with its 4K textures, all of them virtual (*Virtual
