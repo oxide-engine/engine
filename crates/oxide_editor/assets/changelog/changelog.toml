@@ -11,6 +11,20 @@
 
 [[release]]
 date = "2026-12-28"
+title = "The Materia Editor in your browser"
+summary = "Draw a material on materia.oxideengine.com without installing anything, download it, and use it in your game."
+also = [
+    "The documentation has live materials, to turn with the mouse, and a graph to change without leaving the page.",
+]
+
+[[release.highlight]]
+title = "Your materials, also in a browser"
+text = "materia.oxideengine.com has the same editor and the same renderer, on a computer with WebGPU. Download saves the .oxmat: put it in the Content folder of your project. To show somebody a material, there is a component for web pages."
+media = "materia-web.webp"
+docs = "content/materials"
+
+[[release]]
+date = "2026-12-28"
 title = "Agents that see, paths in the ground, and Git in the editor"
 summary = "Agents see, hear and choose where to go. Paths and decals become part of the ground, and huge textures take little memory. The editor commits your work to Git."
 also = [
