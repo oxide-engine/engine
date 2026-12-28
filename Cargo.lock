@@ -8389,6 +8389,7 @@ dependencies = [
  "oxide_curve",
  "oxide_devloop",
  "oxide_import",
+ "oxide_materia",
  "oxide_project",
  "oxide_protocol",
  "oxide_render",
@@ -8467,6 +8468,60 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.61.3",
+]
+
+[[package]]
+name = "oxide_materia"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-component",
+ "gpui-pre",
+ "image",
+ "oxide_material",
+ "oxide_project",
+ "oxide_protocol",
+ "ron",
+ "serde",
+ "serde_json",
+ "smallvec",
+ "web-time",
+]
+
+[[package]]
+name = "oxide_materia_preview"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "futures-channel",
+ "js-sys",
+ "oxide_protocol",
+ "oxide_render",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "oxide_materia_web"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui-component",
+ "gpui-kit-assets",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "js-sys",
+ "oxide_materia",
+ "oxide_material",
+ "oxide_project",
+ "oxide_protocol",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

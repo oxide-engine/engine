@@ -40,8 +40,9 @@ pub fn kind_for(key: &str) -> Option<&'static str> {
 }
 
 /// The node of the placement key held right now, if one is.
-pub fn held() -> Option<&'static str> {
-    KEYS.iter().find(|(key, _)| crate::win32::key_down(*key)).map(|(_, kind)| *kind)
+pub fn held(cx: &gpui::App) -> Option<&'static str> {
+    let host = crate::host::get(cx);
+    KEYS.iter().find(|(key, _)| host.key_down(*key)).map(|(_, kind)| *kind)
 }
 
 /// "S + Click" for the tooltips and the node list.
@@ -52,7 +53,7 @@ pub fn hint(kind: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_render::material_graph::core::nodes;
+    use oxide_material::nodes;
 
     #[test]
     fn every_key_places_a_known_node_once() {

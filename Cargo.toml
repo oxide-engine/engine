@@ -64,6 +64,7 @@ oxide_devloop = { path = "crates/oxide_devloop" }
 oxide_physics = { path = "crates/oxide_physics" }
 oxide_render = { path = "crates/oxide_render", default-features = false }
 oxide_material = { path = "crates/oxide_material" }
+oxide_materia = { path = "crates/oxide_materia" }
 oxide_gameplay = { path = "crates/oxide_gameplay" }
 oxide_audio = { path = "crates/oxide_audio" }
 oxide_ui = { path = "crates/oxide_ui" }
@@ -149,3 +150,13 @@ opt-level = 3
 
 [profile.development.package.oxide_wave]
 opt-level = 3
+
+# The programs in WebAssembly of materia.oxideengine.com (`tools/web/build.ps1`): the
+# bytes to download count more than the last bit of speed.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

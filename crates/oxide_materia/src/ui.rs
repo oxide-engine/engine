@@ -76,6 +76,9 @@ pub fn bar_divider() -> Div {
 /// The padding above and below the bar above the tabs.
 pub const BAR_PADDING_Y: f32 = 3.;
 
+/// The font of code: in a browser there are only the fonts the program brings along.
+pub const MONO_FONT: &str = if cfg!(target_arch = "wasm32") { "Lato" } else { "Consolas" };
+
 /// The violet of the Materia Editor, the colour of its logo.
 pub const MATERIA_VIOLET: u32 = 0x9d6bff;
 
@@ -246,7 +249,7 @@ fn label_splitter() -> impl IntoElement {
                     window.on_mouse_event(|event: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture && event.button == MouseButton::Left && LABEL_DRAG.with(|drag| drag.take()).is_some() {
                             let width = label_width();
-                            crate::settings::update(cx, |settings| settings.property_label_width = width);
+                            crate::host::get(cx).set_label_width(width, cx);
                         }
                     });
                 },
@@ -523,6 +526,25 @@ pub fn with_alpha(color: u32, alpha: f32) -> Hsla {
     color
 }
 
+/// The Reset to Default arrow, yellow.
+pub fn reset_button(id: SharedString, hint: SharedString) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(20.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .cursor_pointer()
+        .hover(|this| this.bg(rgb(0x3d3d3d)))
+        .child(crate::icons::icon("reset-default", RESET_COLOR, 12.))
+        .tooltip(tooltip(hint))
+}
+
+/// The colour of the Reset to Default arrow.
+pub const RESET_COLOR: u32 = 0xe0a526;
+
 #[cfg(test)]
 mod tests {
     use super::pretty_name;
@@ -571,7 +593,10 @@ mod scroll_tests {
             }
         }
         let mut found = Vec::new();
-        visit(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        // The desktop editor too: this crate has the rule and the elements.
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        visit(&here.join("src"), &mut found);
+        visit(&here.join("../oxide_editor/src"), &mut found);
         assert!(
             found.is_empty(),
             "areas that scroll without a scrollbar (use overflow_y_scrollbar() or ui::scroll_column): {found:#?}"

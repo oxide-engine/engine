@@ -10,17 +10,10 @@
 //! The editors live in a registry by path and not in the panel: detaching
 //! or re-docking a document recreates the panel, not the work in progress.
 
-pub mod canvas;
-pub mod document;
-pub mod editor;
-pub mod fields;
+mod host;
 pub mod instance;
-pub mod layout;
-pub mod picker;
-pub mod placement;
-pub mod preview;
-pub mod promote;
-pub mod ramp;
+
+pub use oxide_materia::{canvas, document, editor, fields, picker, placement, preview, promote};
 
 pub use editor::MaterialEditor;
 pub use instance::InstanceEditor;
@@ -136,6 +129,7 @@ pub fn closed(path: &str, cx: &mut App) {
 
 /// Registers the panel and the deferred opening of freshly created assets.
 pub fn init(cx: &mut App) {
+    oxide_materia::host::set(host::EditorHost, cx);
     let project = ProjectState::global(cx);
     cx.observe(&project, |project, cx| {
         let Some(path) = OPEN_WHEN_IMPORTED.with(|pending| pending.borrow().clone()) else { return };

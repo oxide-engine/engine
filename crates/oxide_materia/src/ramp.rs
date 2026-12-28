@@ -9,8 +9,8 @@ use super::fields::{self, NumberOptions};
 use crate::i18n::tr;
 use crate::ui;
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, SharedString, Window, canvas, div, prelude::*, px, relative, rgb};
-use oxide_render::material_graph::core::types::{self, RampStop};
-use oxide_render::material_graph::core::{MaterialGraph, Node, NodeId, Value};
+use oxide_material::types::{self, RampStop};
+use oxide_material::{MaterialGraph, Node, NodeId, Value};
 
 /// The stops as stored (not sorted: the selection keeps its index while a
 /// stop is dragged past another).

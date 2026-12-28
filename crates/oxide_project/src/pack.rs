@@ -193,6 +193,12 @@ pub fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usiz
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
 }
 
+/// There are no files to open here (a browser): packs are for packaged games.
+#[cfg(not(any(windows, unix)))]
+pub fn read_at(_file: &File, _buf: &mut [u8], _offset: u64) -> std::io::Result<usize> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,9 +10,9 @@ use crate::i18n::{tr, tr_dyn, trf};
 use crate::node_canvas::{self, Camera, Decoration, MenuItem, Overlay, Scene, SearchMenu};
 use crate::ui;
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
-use oxide_render::material_graph::core::codegen::NodePins;
-use oxide_render::material_graph::core::nodes::{self, PinDefault, PinKind};
-use oxide_render::material_graph::core::{Node, PinRef, PinType};
+use oxide_material::codegen::NodePins;
+use oxide_material::nodes::{self, PinDefault, PinKind};
+use oxide_material::{Node, PinRef, PinType};
 
 
 /// The header colour of the nodes of a category.
@@ -57,9 +57,9 @@ pub fn node_icon(kind: &str) -> Option<&'static str> {
 
 /// The colours of a ramp sampled along its bar, for drawing it.
 pub fn ramp_samples(node: &Node) -> Vec<gpui::Hsla> {
-    use oxide_render::material_graph::core::types;
+    use oxide_material::types;
     let stops = match node.props.get("stops") {
-        Some(oxide_render::material_graph::core::Value::Ramp(stops)) => stops.clone(),
+        Some(oxide_material::Value::Ramp(stops)) => stops.clone(),
         _ => types::default_ramp(),
     };
     let mode = node.prop_text("interpolation").unwrap_or(types::RAMP_MODES[0]);
@@ -73,7 +73,7 @@ fn node_title(node: &Node) -> String {
     match node.kind.as_str() {
         nodes::FUNCTION_CALL => {
             let path = node.prop_text("function").unwrap_or_default();
-            if path.trim().is_empty() { "Material Function".to_owned() } else { crate::project::file_name(path).trim_end_matches(".oxmatfn").to_owned() }
+            if path.trim().is_empty() { "Material Function".to_owned() } else { crate::file_name(path).trim_end_matches(".oxmatfn").to_owned() }
         }
         nodes::FUNCTION_INPUT | nodes::FUNCTION_OUTPUT => {
             let name = node.prop_text("name").unwrap_or_default();
@@ -263,7 +263,7 @@ impl MaterialEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_render::material_graph::core::{MaterialGraph, Value};
+    use oxide_material::{MaterialGraph, Value};
 
     #[test]
     fn titles_show_what_matters() {

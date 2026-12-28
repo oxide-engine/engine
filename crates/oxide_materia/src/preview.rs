@@ -11,16 +11,15 @@
 //! changed the requests follow one another without pauses, so the image
 //! follows the mouse.
 
-use crate::session::Session;
 use crate::i18n::{tr, tr_dyn};
 use crate::ui;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, RenderImage, SharedString, Window, div, px, rgb};
 use oxide_protocol::material::{self as protocol, FrameData, MaterialStatus, PreviewNode, PreviewParams, PreviewReply};
-use oxide_render::material_graph::core::NodeId;
+use oxide_material::NodeId;
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Between two requests.
 const INTERVAL: Duration = Duration::from_millis(110);
@@ -194,7 +193,7 @@ pub fn picture(preview: &Preview, side: f32) -> AnyElement {
 /// number of the viewport's Shader Complexity view, with its colour.
 pub fn cost_line(status: Option<&MaterialStatus>) -> Option<AnyElement> {
     let cost = status?.cost?;
-    let [r, g, b] = oxide_render::shader_cost::cost_color(cost.fraction).map(|linear| {
+    let [r, g, b] = oxide_material::cost::cost_color(cost.fraction).map(|linear| {
         let srgb = if linear <= 0.0031308 { linear * 12.92 } else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
         (srgb.clamp(0.0, 1.0) * 255.0).round() as u32
     });
@@ -397,20 +396,8 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
         again(cx, wait);
         return;
     }
-    let Some(client) = Session::global(cx).read(cx).client() else {
-        let preview = host.preview();
-        if preview.connected {
-            preview.connected = false;
-            preview.status = None;
-            cx.notify();
-        }
-        again(cx, Duration::from_millis(600));
-        return;
-    };
     let source = host.preview_source();
     let preview = host.preview();
-    preview.in_flight = true;
-    preview.last = Some(Instant::now());
     let nodes = source.nodes.clone();
     let params = PreviewParams {
         session: source.session,
@@ -430,15 +417,22 @@ fn request<H: PreviewHost>(host: &mut H, cx: &mut Context<H>) {
         skip_thumbnails: nodes.is_empty()
             || preview.thumbnails_of == nodes && preview.thumbnails_at.is_some_and(|at| at.elapsed() < THUMBNAILS_INTERVAL),
     };
+    let Some(answer) = crate::host::get(cx).preview(params, cx) else {
+        let preview = host.preview();
+        if preview.connected {
+            preview.connected = false;
+            preview.status = None;
+            cx.notify();
+        }
+        again(cx, Duration::from_millis(600));
+        return;
+    };
+    let preview = host.preview();
+    preview.in_flight = true;
+    preview.last = Some(Instant::now());
     let count = nodes.len();
     cx.spawn(async move |this, cx| {
-        let result = cx
-            .background_executor()
-            .spawn(async move {
-                let value = client.call(protocol::methods::PREVIEW, Some(serde_json::to_value(&params)?))?;
-                Ok::<PreviewReply, anyhow::Error>(serde_json::from_value(value)?)
-            })
-            .await;
+        let result = answer.await;
         // While the view is turned, the next image is requested right away,
         // without waiting to have decoded this one.
         let mut chained = false;

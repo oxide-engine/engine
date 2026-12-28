@@ -14,6 +14,7 @@
 //! - [`examples`]: the template's example materials.
 
 pub mod codegen;
+pub mod cost;
 pub mod examples;
 pub mod graph;
 pub mod instance;

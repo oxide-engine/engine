@@ -15,7 +15,7 @@ use gpui::{
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
-use oxide_render::material_graph::core::Value;
+use oxide_material::Value;
 use std::collections::HashMap;
 
 /// What the user typed or dragged.
@@ -266,10 +266,10 @@ pub fn text_field<H: FieldHost>(host: &mut H, key: &str, text: &str, placeholder
 /// A project asset, to pick from the list.
 pub fn asset_field<H: FieldHost>(key: &str, current: &str, kinds: Vec<oxide_project::AssetKind>, target: H::Target, cx: &mut Context<H>) -> AnyElement {
     let host = cx.entity().downgrade();
-    let pick = move |path: String, window: &mut Window, cx: &mut gpui::App| {
+    let pick = std::rc::Rc::new(move |path: String, window: &mut Window, cx: &mut gpui::App| {
         let _ = host.update(cx, |host, cx| host.apply_field(&target, FieldEdit::Text(path), false, window, cx));
-    };
-    crate::asset_picker::field(format!("{}|{key}", cx.entity_id()), current, kinds, pick, cx)
+    });
+    crate::host::get(cx).asset_field(format!("{}|{key}", cx.entity_id()).into(), current, kinds, pick, cx)
 }
 
 /// Options of a numeric field.

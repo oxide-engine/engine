@@ -7,8 +7,8 @@
 //!
 //! Plain functions on the graph: the document wraps them in an undo step.
 
-use oxide_render::material_graph::core::nodes;
-use oxide_render::material_graph::core::{MaterialGraph, NodeId, PinRef, Value};
+use oxide_material::nodes;
+use oxide_material::{MaterialGraph, NodeId, PinRef, Value};
 
 /// A constant node and the parameter node it becomes (same output pins).
 const PAIRS: &[(&str, &str)] = &[
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(node.props.get("default"), Some(&Value::Vec2([0.1, 0.0])));
         assert_eq!(graph.source_of(panner, "speed"), Some(&PinRef::new(speed, "out")));
         // Its output pin is where the wire was dropped.
-        let pins = oxide_render::material_graph::core::node_pins(node, &oxide_render::material_graph::core::NoFunctions);
+        let pins = oxide_material::node_pins(node, &oxide_material::NoFunctions);
         let pin = super::super::layout::pin_position(node, &pins, "out", true).unwrap();
         assert!((pin[0] - at[0]).abs() < 0.01 && (pin[1] - at[1]).abs() < 0.01, "{pin:?}");
         // Time has no value of its own: nothing to promote.

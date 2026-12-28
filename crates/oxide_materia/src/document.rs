@@ -7,9 +7,10 @@
 //! start.
 
 use super::layout;
-use oxide_render::material_graph::core::codegen::{FunctionLibrary, NodePins, Severity, Validation, node_pins, validate};
-use oxide_render::material_graph::core::nodes::{self, NodeDef, PinKind};
-use oxide_render::material_graph::core::{Comment, Link, MaterialGraph, Node, NodeId, PinRef, PinType, Value, conversion};
+use crate::files;
+use oxide_material::codegen::{FunctionLibrary, NodePins, Severity, Validation, node_pins, validate};
+use oxide_material::nodes::{self, NodeDef, PinKind};
+use oxide_material::{Comment, Link, MaterialGraph, Node, NodeId, PinRef, PinType, Value, conversion};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -41,16 +42,13 @@ impl FunctionLibrary for DiskFunctions {
         if let Some(cached) = self.cache.borrow().get(&path) {
             return cached.clone();
         }
-        let loaded = std::fs::read_to_string(self.content.join(&path)).ok().and_then(|text| MaterialGraph::from_ron(&text).ok());
+        let loaded = files::read(&self.content.join(&path)).ok().and_then(|text| MaterialGraph::from_ron(&text).ok());
         self.cache.borrow_mut().insert(path, loaded.clone());
         loaded
     }
 }
 
-/// When the file was last written.
-pub(super) fn modified(file: &Path) -> Option<std::time::SystemTime> {
-    std::fs::metadata(file).and_then(|data| data.modified()).ok()
-}
+pub use crate::files::modified;
 
 struct Snapshot {
     label: String,
@@ -85,13 +83,13 @@ pub struct Document {
     redo: Vec<Snapshot>,
     saved: MaterialGraph,
     /// When the file was last read or written here.
-    stamp: Option<std::time::SystemTime>,
+    stamp: Option<files::Stamp>,
 }
 
 impl Document {
     pub fn open(path: &str, content: &Path) -> anyhow::Result<Self> {
         let file = content.join(path);
-        let text = std::fs::read_to_string(&file)?;
+        let text = files::read(&file)?;
         let graph = MaterialGraph::from_ron(&text)?;
         Ok(Self::from_graph(path, file, content, graph))
     }
@@ -134,10 +132,7 @@ impl Document {
     }
 
     pub fn save(&mut self) -> std::io::Result<()> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        std::fs::write(&self.file, self.graph.to_ron())?;
+        files::write(&self.file, &self.graph.to_ron())?;
         self.saved = self.graph.clone();
         self.stamp = modified(&self.file);
         Ok(())
@@ -153,7 +148,7 @@ impl Document {
             return false;
         }
         // Half written: it is read again at the next change of the project.
-        let Some(graph) = std::fs::read_to_string(&self.file).ok().and_then(|text| MaterialGraph::from_ron(&text).ok()) else { return false };
+        let Some(graph) = files::read(&self.file).ok().and_then(|text| MaterialGraph::from_ron(&text).ok()) else { return false };
         self.stamp = stamp;
         let dirty = self.is_dirty();
         if graph == self.saved {
@@ -667,7 +662,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_render::material_graph::core::GraphKind;
+    use oxide_material::GraphKind;
 
     fn document() -> Document {
         let dir = std::env::temp_dir().join(format!("oxide-matdoc-{}-{:?}", std::process::id(), std::thread::current().id()));

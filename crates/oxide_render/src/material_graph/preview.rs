@@ -27,14 +27,18 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
 use bevy::pbr::wireframe::NoWireframe;
 use bevy::pbr::{ScreenSpaceTransmission, ScreenSpaceTransmissionQuality};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
-use std::time::{Duration, Instant};
+use bevy::platform::time::Instant;
+use bevy::window::WindowRef;
+use std::time::Duration;
 
 /// When still, every how many frames the preview is redrawn anyway (textures and
 /// shaders that finish loading).
@@ -129,6 +133,11 @@ pub struct MaterialPreview {
     pub thumbnails: Option<PreviewFrame>,
     /// Columns of the thumbnail grid.
     pub thumbnail_columns: u32,
+    /// The studio is drawn in the window and not in an image to read back: a page that
+    /// only shows a material. To set before the first request.
+    pub on_screen: bool,
+    /// With `on_screen`: out of sight, nothing is drawn and everything is kept.
+    pub still: bool,
     studio: Option<Studio>,
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
@@ -230,6 +239,7 @@ pub struct PreviewCamera;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MaterialPreview>()
+        .init_resource::<super::preview_desk::PreviewSessions>()
         .add_observer(collect_frame)
         .add_systems(First, bury)
         .add_systems(PostUpdate, update_preview.before(super::runtime::MaterialGraphSystems));
@@ -333,11 +343,15 @@ fn update_preview(
                 ChildOf(root),
             ))
             .id();
+        if preview.on_screen {
+            // The window is the picture, and the page around it the backdrop.
+            commands.entity(camera).insert(RenderTarget::Window(WindowRef::Primary));
+        }
         // Checkered backdrop behind the subject, child of the camera.
         commands.spawn((
             Name::new("Material Preview Backdrop"),
             RenderInternal,
-            Mesh3d(meshes.add(Rectangle::new(8.0, 8.0))),
+            Mesh3d(meshes.add(backdrop_mesh(if preview.on_screen { 4.0 } else { 1.0 }))),
             MeshMaterial3d(backdrop),
             Transform::from_xyz(0.0, 0.0, -9.0),
             NotShadowCaster,
@@ -473,17 +487,33 @@ fn update_preview(
     preview.frames = preview.frames.wrapping_add(1);
     // Animated materials move while the material clock runs (always, inside the editor).
     let animated = clock.is_some_and(|clock| clock.running()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
-    let studio_now = preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST;
+    let studio_now = if preview.on_screen { !preview.still } else { preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST };
     // The thumbnails not in the same frame as the studio, when still.
     let grid_now = preview.grid_fresh > 0 || (preview.frames + IDLE_FRAMES / 2) % IDLE_FRAMES < IDLE_BURST;
     preview.studio_fresh = preview.studio_fresh.saturating_sub(1);
     preview.grid_fresh = preview.grid_fresh.saturating_sub(1);
     if let Some(studio) = &mut preview.studio {
+        if preview.on_screen {
+            // Nobody reads it back.
+            studio.reader.warm = WARM_FRAMES;
+        }
         wake(&mut commands, &mut cameras, studio.camera, &mut studio.reader, &studio.image, studio_now);
     }
     if let Some(grid) = &mut preview.grid {
         wake(&mut commands, &mut cameras, grid.camera, &mut grid.reader, &grid.image, grid_now);
     }
+}
+
+/// The checkers behind the subject, 8 m high and `aspect` times as wide: a window can be
+/// much wider than an image of the preview.
+fn backdrop_mesh(aspect: f32) -> Mesh {
+    let mut mesh = Rectangle::new(8.0 * aspect, 8.0).mesh().build();
+    if let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for uv in uvs {
+            uv[0] *= aspect;
+        }
+    }
+    mesh
 }
 
 fn spawn_subject(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: &str) -> Entity {
@@ -566,7 +596,11 @@ fn collect_frame(
         return;
     }
     // From a number that grows even if the game restarts.
+    #[cfg(not(target_arch = "wasm32"))]
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
+    // A page has no clock of the system, and starts from nothing each time.
+    #[cfg(target_arch = "wasm32")]
+    let now = 0;
     preview.serial = now.max(preview.serial + 1);
     *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }
@@ -629,6 +663,7 @@ fn f32_to_f16(value: f32) -> u16 {
     }
 }
 
+/// It repeats: the backdrop of a wide window shows it more than once.
 fn checker_image() -> Image {
     const SIZE: usize = 64;
     let mut data = Vec::with_capacity(SIZE * SIZE * 4);
@@ -639,13 +674,15 @@ fn checker_image() -> Image {
             data.extend_from_slice(&[value, value, value + 2, 255]);
         }
     }
-    Image::new(
+    let mut image = Image::new(
         Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
-    )
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: ImageAddressMode::Repeat, ..default() });
+    image
 }
 
 #[cfg(test)]

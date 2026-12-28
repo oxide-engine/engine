@@ -688,7 +688,7 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
                             .flex()
                             .flex_col()
                             .text_size(px(11. * zoom))
-                            .font_family("Consolas")
+                            .font_family(ui::MONO_FONT)
                             .text_color(rgb(*color))
                             .children(text.lines().map(|line| div().h(px(ROW * zoom)).flex().items_center().whitespace_nowrap().child(SharedString::from(line.to_owned())))),
                     )

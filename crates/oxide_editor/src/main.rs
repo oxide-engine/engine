@@ -13,6 +13,8 @@
 //! oxide_editor … --nosplash             without the startup splash (only this time)
 //! ```
 
+use oxide_materia::{i18n, node_canvas, number_box, ui};
+
 mod actions;
 mod actor_tree;
 mod actor_window;
@@ -61,7 +63,6 @@ mod folders;
 mod help;
 mod import_dialog;
 mod import_files;
-mod i18n;
 mod icons;
 mod level_scripts;
 mod local_state;
@@ -87,15 +88,11 @@ mod strings;
 mod model_viewer;
 mod model_collision;
 mod model_options;
-mod node_canvas;
 mod patch_doc;
 mod patch_view;
 mod thumbnail_view;
 mod thumbnails;
 mod toasts;
-mod number_box;
-mod number_expr;
-mod ui;
 mod ui_editor;
 mod undo;
 mod updates;

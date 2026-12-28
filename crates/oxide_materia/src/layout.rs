@@ -1,9 +1,9 @@
 //! Geometry of the graph on the canvas, in graph units (pixels at zoom 1): it
 //! is used both by drawing and by "what is under the mouse", so they agree.
 
-use oxide_render::material_graph::core::codegen::NodePins;
-use oxide_render::material_graph::core::nodes::{self, PinKind};
-use oxide_render::material_graph::core::{Comment, MaterialGraph, Node, NodeId, PinType};
+use oxide_material::codegen::NodePins;
+use oxide_material::nodes::{self, PinKind};
+use oxide_material::{Comment, MaterialGraph, Node, NodeId, PinType};
 use crate::node_canvas::{Hit as CanvasHit, Scene, SceneComment, SceneNode, ScenePin, SceneWire, Shape};
 use std::collections::BTreeMap;
 
@@ -203,7 +203,7 @@ pub fn bounds_of(graph: &MaterialGraph, pins: &BTreeMap<NodeId, NodePins>, ids: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_render::material_graph::core::codegen::{NoFunctions, node_pins};
+    use oxide_material::codegen::{NoFunctions, node_pins};
     use crate::node_canvas::bezier;
 
     fn pins_for(graph: &MaterialGraph) -> BTreeMap<NodeId, NodePins> {

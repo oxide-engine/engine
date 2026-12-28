@@ -13,6 +13,7 @@
 //! (shared by all the pickers, kept in the editor preferences).
 
 use super::fields::{self, FieldEdit, FieldHost, Fields, NumberOptions};
+use crate::host::{Eyedropper, Picking};
 use crate::i18n::tr;
 use crate::ui;
 use gpui::{
@@ -199,7 +200,7 @@ pub struct ColorPicker {
 impl Drop for ColorPicker {
     fn drop(&mut self) {
         if self.sampling.is_some() {
-            crate::win32::eyedropper::stop(true);
+            stop_eyedropper(true);
         }
     }
 }
@@ -230,7 +231,7 @@ impl ColorPicker {
         cx.emit(PickerEvent::End);
         let color = self.picked.linear();
         let previous = self.remembered.replace(color);
-        crate::settings::remember_color(color, previous, cx);
+        crate::host::get(cx).remember_color(color, previous, cx);
     }
 
     /// Sets a whole colour as one edit (a recent colour, the eyedropper).
@@ -248,18 +249,19 @@ impl ColorPicker {
         if self.sampling.is_some() {
             return self.cancel_eyedropper(cx);
         }
-        crate::win32::eyedropper::start();
+        let Some(eyedropper) = crate::host::get(cx).eyedropper() else { return };
+        EYEDROPPER.with(|current| current.set(Some(eyedropper)));
+        eyedropper.start();
         let task = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(SAMPLE_EVERY).await;
-                let outcome = crate::win32::eyedropper::poll();
-                let escape = crate::win32::escape_down();
+                let outcome = eyedropper.poll();
                 let alive = this.update(cx, |this, cx| {
-                    match (outcome, escape) {
-                        (_, true) | (crate::win32::eyedropper::Outcome::Cancelled, _) => this.cancel_eyedropper(cx),
-                        (crate::win32::eyedropper::Outcome::Picked(x, y), _) => {
+                    match outcome {
+                        Picking::Cancelled => this.cancel_eyedropper(cx),
+                        Picking::Picked(pixel) => {
                             let before = this.sampling.take().map(|sampling| sampling.before);
-                            match crate::win32::screen_pixel(x, y) {
+                            match pixel {
                                 Some(pixel) => {
                                     let mut picked = before.unwrap_or(this.picked);
                                     picked.intensity = 1.;
@@ -270,9 +272,9 @@ impl ColorPicker {
                             }
                             finish_eyedropper(cx);
                         }
-                        (crate::win32::eyedropper::Outcome::Waiting, _) => {
+                        Picking::Waiting(pixel) => {
                             // The colour under the cursor, shown in the picker only.
-                            if let Some(pixel) = crate::win32::cursor_position().and_then(|(x, y)| crate::win32::screen_pixel(x, y))
+                            if let Some(pixel) = pixel
                                 && let Some(sampling) = &this.sampling
                             {
                                 let mut picked = sampling.before;
@@ -456,7 +458,7 @@ impl ColorPicker {
 
     /// The last colours chosen in any picker: a click takes one.
     fn recent_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let recent = crate::settings::Settings::global(cx).recent_colors.clone();
+        let recent = crate::host::get(cx).recent_colors(cx);
         let mut row = div().flex().flex_wrap().gap(px(3.)).items_center();
         if recent.is_empty() {
             row = row.child(div().text_xs().text_color(rgb(ui::TEXT_DIM)).child(tr("Recent colors appear here.")));
@@ -483,19 +485,28 @@ impl ColorPicker {
     }
 }
 
+thread_local! {
+    /// The eyedropper in use: a picker that is dropped has no context to ask the host.
+    static EYEDROPPER: std::cell::Cell<Option<&'static dyn Eyedropper>> = const { std::cell::Cell::new(None) };
+}
+
+fn stop_eyedropper(force: bool) -> bool {
+    EYEDROPPER.with(std::cell::Cell::get).is_none_or(|eyedropper| eyedropper.stop(force))
+}
+
 /// Once the pick is over the hook goes away (after the release of the click).
 fn finish_eyedropper(cx: &mut App) {
-    if crate::win32::eyedropper::stop(false) {
+    if stop_eyedropper(false) {
         return;
     }
     cx.spawn(async move |cx| {
         for _ in 0..200 {
             cx.background_executor().timer(SAMPLE_EVERY).await;
-            if crate::win32::eyedropper::stop(false) {
+            if stop_eyedropper(false) {
                 return;
             }
         }
-        crate::win32::eyedropper::stop(true);
+        stop_eyedropper(true);
     })
     .detach();
 }

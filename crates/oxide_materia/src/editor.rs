@@ -27,27 +27,25 @@ use super::document::Document;
 use super::fields::{self, FieldEdit, FieldHost, Fields};
 use super::layout::{self, Hit};
 use super::picker::{ColorPicker, PickerEvent};
-use crate::settings::Settings;
 use super::preview::{self, Preview, PreviewHost, PreviewSource};
 use crate::actions;
-use crate::panels::content_browser::DraggedAsset;
 use crate::i18n::{tr, tr_dyn, trf};
-use crate::project::ProjectState;
-use crate::session::Session;
+use crate::host;
+use crate::clipboard;
 use crate::ui;
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, Point, Render, ScrollEvent, SharedString, Subscription, Window, canvas, div, point, prelude::*, px, rgb,
 };
 use gpui_component::input::{InputEvent, InputState};
 use oxide_protocol::material as protocol;
-use oxide_render::material_graph::core::codegen::Severity;
-use oxide_render::material_graph::core::nodes::{self, NodeDef, PropKind};
-use oxide_render::material_graph::core::{BlendMode, GraphKind, MaterialGraph, NodeId, PinRef, PinType, ShadingModel, Value, WeatherResponse};
+use oxide_material::codegen::Severity;
+use oxide_material::nodes::{self, NodeDef, PropKind};
+use oxide_material::{BlendMode, GraphKind, MaterialGraph, NodeId, PinRef, PinType, ShadingModel, Value, WeatherResponse};
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 pub const MIN_ZOOM: f32 = 0.15;
 pub const MAX_ZOOM: f32 = 2.5;
@@ -161,7 +159,7 @@ impl MenuEntry {
     pub fn title(&self) -> String {
         match self {
             Self::Node { def, .. } => def.title.to_owned(),
-            Self::Function { path, .. } => crate::project::file_name(path).trim_end_matches(".oxmatfn").to_owned(),
+            Self::Function { path, .. } => crate::file_name(path).trim_end_matches(".oxmatfn").to_owned(),
             Self::Comment => "Comment".to_owned(),
             Self::Promote { .. } => "Promote to Parameter".to_owned(),
         }
@@ -224,7 +222,7 @@ impl MenuEntry {
 }
 
 pub struct MaterialEditor {
-    pub(super) focus: FocusHandle,
+    pub focus: FocusHandle,
     pub doc: Document,
     /// Screen = graph × zoom + pan (from the corner of the canvas).
     pub(super) pan: [f32; 2],
@@ -251,7 +249,7 @@ pub struct MaterialEditor {
     fields: Fields<Target>,
     side_tab: SideTab,
     palette_query: String,
-    pub(crate) preview: Preview,
+    pub preview: Preview,
     /// Edits go straight to the scene meshes that use the material.
     live: bool,
     /// The graph the game has in place of the file (RON).
@@ -273,31 +271,16 @@ pub struct MaterialEditor {
 
 impl MaterialEditor {
     pub fn new(doc: Document, cx: &mut Context<Self>) -> Self {
-        let project = ProjectState::global(cx);
-        let session = Session::global(cx);
-        let observers = vec![
-            // A reimport may have changed the functions called by the graph.
-            cx.observe(&project, |this, _, cx| {
-                this.doc.follow_file();
-                this.doc.reload_functions();
-                cx.notify();
-            }),
-            // The game restarted: the live version must be sent again.
-            cx.observe(&session, |this, session, cx| {
-                if session.read(cx).client().is_none() {
-                    this.live_sent = None;
-                } else {
-                    this.push_live(cx);
-                }
-            }),
+        let mut observers = host::get(cx).watch(cx);
+        observers.push(
             // Every edit reaches the game, also with the document behind the
             // level (an edit from the control API, the last one before
             // changing tab): the game draws this graph and not the file.
             cx.observe_self(|this, cx| {
-                super::set_dirty(&this.doc.path, this.doc.is_dirty(), cx);
+                host::get(cx).set_dirty(&this.doc.path, this.doc.is_dirty(), cx);
                 this.push_live(cx);
             }),
-        ];
+        );
         Self {
             focus: cx.focus_handle(),
             doc,
@@ -331,6 +314,23 @@ impl MaterialEditor {
         }
     }
 
+    /// Files of the project changed: this graph's own, or the functions it calls.
+    pub fn files_changed(&mut self, cx: &mut Context<Self>) {
+        self.doc.follow_file();
+        self.doc.reload_functions();
+        cx.notify();
+    }
+
+    /// The game that draws the material came (`true`) or went away: a new one has to be
+    /// given the live version again.
+    pub fn game_changed(&mut self, connected: bool, cx: &mut Context<Self>) {
+        if connected {
+            self.push_live(cx);
+        } else {
+            self.live_sent = None;
+        }
+    }
+
     pub fn is_function(&self) -> bool {
         self.doc.graph.kind == GraphKind::Function
     }
@@ -350,7 +350,7 @@ impl MaterialEditor {
 
     // ----- coordinates -----------------------------------------------------
 
-    pub(super) fn to_graph(&self, position: Point<Pixels>) -> layout::Point {
+    pub fn to_graph(&self, position: Point<Pixels>) -> layout::Point {
         let origin = self.canvas.get().origin;
         [(f32::from(position.x - origin.x) - self.pan[0]) / self.zoom, (f32::from(position.y - origin.y) - self.pan[1]) / self.zoom]
     }
@@ -411,18 +411,15 @@ impl MaterialEditor {
 
     /// Saves the graph to its file. `false` if the write fails.
     pub fn save(&mut self, cx: &mut Context<Self>) -> bool {
-        match self.doc.save() {
+        match host::get(cx).save(&mut self.doc, cx) {
             Ok(()) => {
-                super::set_dirty(&self.doc.path, false, cx);
+                host::get(cx).set_dirty(&self.doc.path, false, cx);
                 let errors = self.doc.errors();
                 if errors > 0 {
                     self.toast(trf("Saved with {count} error(s): the game shows the error material", &[("count", &errors)]), true, cx);
                 } else {
                     self.toast(tr("Saved"), false, cx);
                 }
-                // The project watcher reimports the file and the game reloads it.
-                let path = self.doc.path.clone();
-                ProjectState::global(cx).update(cx, |state, cx| state.reimport(vec![path], cx));
                 true
             }
             Err(error) => {
@@ -451,15 +448,12 @@ impl MaterialEditor {
         if self.live && self.doc.errors() > 0 {
             return;
         }
-        let Some(client) = Session::global(cx).read(cx).client() else { return };
         let request = protocol::SetLive { path: self.doc.path.clone(), graph: wanted.clone(), instance: None };
+        let Some(answer) = host::get(cx).set_live(request, cx) else { return };
         self.live_pending = true;
         cx.spawn(async move |this, cx| {
             // One send at a time: edits that arrive meanwhile go out together afterwards.
-            let result = cx
-                .background_executor()
-                .spawn(async move { client.call(protocol::methods::SET_LIVE, Some(serde_json::to_value(&request)?)).map(|_| ()) })
-                .await;
+            let result = answer.await;
             let _ = this.update(cx, |this, cx| {
                 this.live_pending = false;
                 // After an error it is tried again at the next news from the game.
@@ -478,30 +472,17 @@ impl MaterialEditor {
         if self.live_sent.take().is_none() {
             return;
         }
-        let Some(client) = Session::global(cx).read(cx).client() else { return };
         let request = protocol::SetLive { path: self.doc.path.clone(), graph: None, instance: None };
-        cx.background_executor()
-            .spawn(async move {
-                if let Ok(params) = serde_json::to_value(&request) {
-                    let _ = client.call(protocol::methods::SET_LIVE, Some(params));
-                }
-            })
-            .detach();
+        if let Some(answer) = host::get(cx).set_live(request, cx) {
+            answer.detach();
+        }
     }
 
     /// Assigns the material to the entities selected in the scene.
     fn apply_to_selection(&mut self, cx: &mut Context<Self>) {
-        let selection = Session::global(cx).read(cx).selection.clone();
-        if selection.is_empty() {
+        if !host::get(cx).apply_to_selection(&self.doc.path, cx) {
             self.toast(tr("Select a mesh in the level first"), true, cx);
-            return;
         }
-        let path = self.doc.path.clone();
-        Session::global(cx).update(cx, |session, cx| {
-            for entity in selection {
-                session.assign_material(entity, path.clone(), cx);
-            }
-        });
     }
 
     // ----- commands --------------------------------------------------------
@@ -522,17 +503,23 @@ impl MaterialEditor {
 
     fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.doc.copy_text() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            clipboard::write(text, cx);
         }
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
         let at = self.cursor;
-        if self.doc.paste_text(&text, Some(at)) == 0 {
-            self.toast(tr("Nothing to paste: the clipboard has no nodes"), true, cx);
-        }
-        cx.notify();
+        let read = clipboard::read(cx);
+        cx.spawn(async move |this, cx| {
+            let Some(text) = read.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.doc.paste_text(&text, Some(at)) == 0 {
+                    this.toast(tr("Nothing to paste: the clipboard has no nodes"), true, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
@@ -546,7 +533,8 @@ impl MaterialEditor {
 
     /// Node Preview applies to all nodes of all graphs, and is remembered.
     fn toggle_node_previews(&mut self, cx: &mut Context<Self>) {
-        crate::settings::update(cx, |settings| settings.material_node_previews ^= true);
+        let host = host::get(cx);
+        host.set_node_previews(!host.node_previews(cx), cx);
         cx.notify();
     }
 
@@ -554,22 +542,7 @@ impl MaterialEditor {
 
     /// The material functions of the project (not the open one: it would call itself).
     fn project_functions(&self, cx: &App) -> Vec<(String, String)> {
-        let state = ProjectState::global(cx).read(cx);
-        let Some(open) = state.current.as_ref() else { return Vec::new() };
-        let content = open.content_dir();
-        open.db
-            .assets
-            .values()
-            .filter(|record| record.kind == oxide_project::AssetKind::MaterialFunction && record.path != self.doc.path)
-            .map(|record| {
-                let description = std::fs::read_to_string(content.join(&record.path))
-                    .ok()
-                    .and_then(|text| MaterialGraph::from_ron(&text).ok())
-                    .map(|graph| graph.description)
-                    .unwrap_or_default();
-                (record.path.clone(), description)
-            })
-            .collect()
+        host::get(cx).functions(cx).into_iter().filter(|(path, _)| *path != self.doc.path).collect()
     }
 
     /// The search entries: filtered by text and, with a wire in hand, by type.
@@ -807,7 +780,7 @@ impl MaterialEditor {
             }
             Hit::Empty => {
                 // A placement key held (S, V, M, A…): its node, where the click is.
-                if let Some(kind) = super::placement::held().filter(|_| !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
+                if let Some(kind) = super::placement::held(cx).filter(|_| !event.modifiers.control && !event.modifiers.alt && !event.modifiers.shift) {
                     self.place_node(kind, p, cx);
                     return;
                 }
@@ -824,11 +797,7 @@ impl MaterialEditor {
         // Double click on a function call: opens the function.
         let function = self.doc.graph.node(id).filter(|node| node.kind == nodes::FUNCTION_CALL).and_then(|node| node.prop_text("function")).map(str::to_owned);
         if let Some(path) = function.filter(|path| !path.trim().is_empty()) {
-            cx.defer(move |cx| {
-                crate::workspace::Workspace::global(cx).update(cx, |workspace, cx| {
-                    workspace.open_asset_document(path, cx);
-                })
-            });
+            cx.defer(move |cx| host::get(cx).open(path, cx));
         }
     }
 
@@ -1215,7 +1184,7 @@ impl MaterialEditor {
             AssetKind::MaterialFunction if path != self.doc.path => self.doc.add_function_call(path, at),
             _ => {
                 let problem = trf("{name} is not a texture or a material function", &[("name", &label)]);
-                crate::toasts::Toast::warning(problem.clone()).show(cx);
+                host::get(cx).warn(problem.clone(), cx);
                 return Err(problem);
             }
         };
@@ -1349,7 +1318,7 @@ impl MaterialEditor {
             )
             .child(ui::bar_separator())
             .child(
-                ui::save_button("mat-save", if dirty { tr("● Save") } else { tr("Save") }, dirty, cx.listener(|this, _, _, cx| {
+                ui::save_button("mat-save", host::get(cx).save_label(dirty), dirty, cx.listener(|this, _, _, cx| {
                     this.save(cx);
                 }))
                 .tooltip(ui::tooltip(SharedString::from(actions::tip(&tr("Save"), "file.save_scene", cx)))),
@@ -1372,11 +1341,11 @@ impl MaterialEditor {
                 cx.notify();
             }))
             .child(
-                ui::icon_button("mat-node-preview", "visualize", Some(tr("Node Preview")), Settings::global(cx).material_node_previews, cx.listener(|this, _, _, cx| this.toggle_node_previews(cx)))
+                ui::icon_button("mat-node-preview", "visualize", Some(tr("Node Preview")), host::get(cx).node_previews(cx), cx.listener(|this, _, _, cx| this.toggle_node_previews(cx)))
                     .tooltip(ui::tooltip(SharedString::from(actions::tip(&tr("Show a preview inside every node"), "graph.node_preview", cx)))),
             )
             .child(div().w(px(1.)).h(px(16.)).mx_1().bg(rgb(0x444444)))
-            .when(!self.is_function(), |bar| {
+            .when(!self.is_function() && host::get(cx).has_level(), |bar| {
                 bar.child(button("mat-live", tr("Live"), self.live, cx, |this, _, cx| {
                     this.live = !this.live;
                     cx.notify();
@@ -1545,7 +1514,7 @@ impl MaterialEditor {
                 // The name of a parameter is its own: no default to go back to.
                 let reset = (prop.name != "name" && value != prop.default).then(|| {
                     let prop_name = prop.name.to_owned();
-                    crate::panels::details::reset_button(SharedString::from(format!("mat-reset|{}|{}", node.id, prop.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
+                    ui::reset_button(SharedString::from(format!("mat-reset|{}|{}", node.id, prop.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
                         this.doc.reset_prop(id, &prop_name);
                         cx.notify();
                     }))
@@ -1586,7 +1555,7 @@ impl MaterialEditor {
             let changed = node.inputs.contains_key(&pin.name) && default.as_ref() != Some(&value);
             let reset = changed.then(|| {
                 let pin_name = pin.name.clone();
-                crate::panels::details::reset_button(SharedString::from(format!("mat-reset-input|{}|{}", node.id, pin.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
+                ui::reset_button(SharedString::from(format!("mat-reset-input|{}|{}", node.id, pin.name)), tr("Reset to Default")).on_click(cx.listener(move |this, _, _, cx| {
                     this.doc.reset_input(id, &pin_name);
                     cx.notify();
                 }))
@@ -1744,7 +1713,7 @@ impl MaterialEditor {
                 .child(Self::row(tr("Tessellation Edge"), edge));
             // What the edge costs, on the mesh of the preview.
             if let Some(triangles) = self.preview.triangles {
-                let count = trf("{count} triangles", &[("count", &crate::model_viewer::thousands(triangles))]);
+                let count = trf("{count} triangles", &[("count", &crate::thousands(triangles))]);
                 let count = div().text_size(px(11.)).text_color(rgb(ui::TEXT_DIM)).child(count);
                 rows = rows.child(Self::row(tr("Preview Mesh"), count.into_any_element()));
             }
@@ -2175,7 +2144,7 @@ impl Render for MaterialEditor {
             self.previewed = self.doc.revision;
             self.preview.touch();
         }
-        layout::set_node_previews(Settings::global(cx).material_node_previews);
+        layout::set_node_previews(host::get(cx).node_previews(cx));
         // In another window (detached document) the text boxes are recreated.
         let window_id = window.window_handle().window_id();
         if self.window != Some(window_id) {
@@ -2201,6 +2170,23 @@ impl Render for MaterialEditor {
         let details = self.details(window, cx);
         let side = self.side_panel(window, cx);
         let graph_canvas = self.render_canvas(window, cx);
+        let graph_area = div()
+            .id("mat-canvas")
+            .relative()
+            .flex_1()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .bg(rgb(0x1a1a1a))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::canvas_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::canvas_mouse_down))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                if this.drag.is_none() {
+                    this.cursor = this.to_graph(event.position);
+                }
+            }))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.canvas_scroll(event, cx)));
+        let graph_area = host::get(cx).drop_target(graph_area, cx).child(graph_canvas);
         let menu_open = self.menu.is_some();
         let context = self.context.clone().map(|(at, target)| self.render_context(at, target, cx));
 
@@ -2280,33 +2266,7 @@ impl Render for MaterialEditor {
                             .child(div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(details)),
                     )
                     .child(
-                        div()
-                            .id("mat-canvas")
-                            .relative()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .bg(rgb(0x1a1a1a))
-                            .on_mouse_down(MouseButton::Left, cx.listener(Self::canvas_mouse_down))
-                            .on_mouse_down(MouseButton::Right, cx.listener(Self::canvas_mouse_down))
-                            .on_mouse_down(MouseButton::Middle, cx.listener(Self::canvas_mouse_down))
-                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                                if this.drag.is_none() {
-                                    this.cursor = this.to_graph(event.position);
-                                }
-                            }))
-                            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| this.canvas_scroll(event, cx)))
-                            // Textures (and material functions) from the Content Browser.
-                            .drag_over::<DraggedAsset>(|style, asset, _, _| {
-                                let color = if accepts_drop(asset.kind) { ui::ACCENT } else { ui::ERROR };
-                                style.border_2().border_color(rgb(color)).bg(ui::with_alpha(color, 0.08))
-                            })
-                            .on_drop(cx.listener(|this, asset: &DraggedAsset, window, cx| {
-                                let at = this.to_graph(window.mouse_position());
-                                let _ = this.drop_asset(&asset.path, asset.kind, &asset.label, at, cx);
-                                this.focus.focus(window, cx);
-                            }))
-                            .child(graph_canvas),
+                        graph_area,
                     )
                     .child(side),
             )
@@ -2343,7 +2303,7 @@ impl Render for MaterialEditor {
 }
 
 /// The assets that can be dropped on the canvas.
-fn accepts_drop(kind: oxide_project::AssetKind) -> bool {
+pub fn accepts_drop(kind: oxide_project::AssetKind) -> bool {
     use oxide_project::AssetKind;
     matches!(kind, AssetKind::Texture | AssetKind::HdrTexture | AssetKind::MaterialFunction)
 }
@@ -2396,7 +2356,7 @@ pub fn short_value(value: &Value) -> String {
         Value::Vec3(v) => format!("({}, {}, {})", n(&v[0]), n(&v[1]), n(&v[2])),
         Value::Vec4(v) | Value::Color(v) => format!("({}, {}, {}, {})", n(&v[0]), n(&v[1]), n(&v[2]), n(&v[3])),
         Value::Bool(b) => b.to_string(),
-        Value::Text(text) | Value::Texture(text) => crate::project::file_name(text).to_owned(),
+        Value::Text(text) | Value::Texture(text) => crate::file_name(text).to_owned(),
         Value::Ramp(stops) => format!("{} stops", stops.len()),
     }
 }
@@ -2404,8 +2364,8 @@ pub fn short_value(value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxide_render::material_graph::core::codegen::{CompileOptions, NoFunctions, compile};
-    use oxide_render::material_graph::core::examples;
+    use oxide_material::codegen::{CompileOptions, NoFunctions, compile};
+    use oxide_material::examples;
 
     #[test]
     fn function_preview_is_a_valid_unlit_material() {

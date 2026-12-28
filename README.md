@@ -141,6 +141,9 @@ The editor and the game are **separate processes**. The editor starts the game a
 | `oxide_runtime` | `OxidePlugins`: what a game adds to its Bevy `App`. Scenes (`.scn.ron`) and assets at runtime. |
 | `oxide_remote` | The game's side of the editor link: Bevy Remote Protocol, `oxide.*` methods, editor tools inside the game world (camera, picking, gizmos). |
 | `oxide_protocol` | The contract between editor and game, and the types of the editor control API. |
+| `oxide_material` | The graph materials: format, nodes, WESL generation. No Bevy, runs in a browser too. |
+| `oxide_materia` | The Materia Editor as a view (GPUI), for the desktop editor and for the web page. |
+| `oxide_materia_web`, `oxide_materia_preview` | The two programs of <https://materia.oxideengine.com>: the editor and the live material in WebAssembly. |
 | `oxide_render` | The renderer: Facet, Patina, material graph, effects, painted vertex colors (`docs/vertex-paint.md`). |
 | `oxide_physics`, `oxide_gameplay`, `oxide_audio`, `oxide_ui`, `oxide_animation`, `oxide_terrain`, `oxide_cvar` | Engine subsystems, each behind a feature of `oxide_runtime`. |
 | `oxide_zones`, `oxide_spline` | Zones that change values of the level by place (a sphere, a region drawn with a spline), and splines edited in the viewport. See `docs/zones.md`. |

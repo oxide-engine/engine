@@ -12,18 +12,18 @@ use oxide_protocol::GizmoMode;
 use oxide_protocol::editing::{EntityKind, ViewMode};
 use std::path::PathBuf;
 
+// Those of the graph come with it: the same types here and in the browser.
+pub use oxide_materia::actions::{Copy, Delete, Duplicate, GizmoRotate, GizmoScale, GizmoTranslate, GraphAddNode, GraphComment, GraphFrame, GraphNodePreview, Paste, Redo, SaveScene, SelectAll, SelectNone, ToggleGameView, Undo};
+
 actions!(
     oxide_editor,
     [
-        Undo,
-        Redo,
         OpenProject,
         ImportAssets,
         PackageProject,
         InstallBlenderAddon,
         NewScene,
         OpenScene,
-        SaveScene,
         SaveSceneAs,
         ResetLayout,
         RestartGame,
@@ -42,12 +42,6 @@ actions!(
         CheckForUpdates,
         ShowAbout,
         Quit,
-        Duplicate,
-        Delete,
-        Copy,
-        Paste,
-        SelectAll,
-        SelectNone,
         Rename,
         CreateActor,
         ApplyActor,
@@ -115,12 +109,8 @@ actions!(
         ToggleShow,
         LaunchShow,
         ShowOutputs,
-        GizmoTranslate,
-        GizmoRotate,
-        GizmoScale,
         GizmoSpaceToggle,
         FrameSelected,
-        ToggleGameView,
         ToggleLookThrough,
         PreviewWeatherOff,
         ViewLit,
@@ -128,10 +118,6 @@ actions!(
         ViewWireframe,
         ViewShaderComplexity,
         ToggleOverviewFinal,
-        GraphAddNode,
-        GraphFrame,
-        GraphComment,
-        GraphNodePreview,
     ]
 );
 
