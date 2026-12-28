@@ -111,7 +111,7 @@ component Door {
 | `for x in list { … } else { … }` | `else` runs when the list is empty. Adapters: `.enumerate()`, `.take(n)`, `.shuffled()`, `.cycled()`, `.filter(…)` |
 | `for e in entities with mut Transform, Spinner without Dead within r of pos` | Query of the world; `within` uses the spatial index |
 | `fn f(a: float) -> float`, `task t() requires NavAgent`, `pub` | Functions and tasks; `pub` exports them; tasks cannot be recursive |
-| `use ai.vision.can_see` | Imports from another file: `Content/ai/vision.ox` is module `ai.vision` |
+| `use bots.vision.can_see` | Imports from another file: `Content/bots/vision.ox` is module `bots.vision` |
 | `event Hit(amount: float)`, `send Hit(5.0) to target`, `on Hit(amount) { … }` | Fire-and-forget messages |
 | `interface I { request Claim(by: entity) -> int }`, `ask Claim(self) from other`, `on Claim(by) -> int { … }` | Messages with a reply |
 | `spawn Orc { position: p, speed: 3.0, Health.current: 50.0 }` | An instance of an Actor (`.oxactor`) by name: its place, the exported fields of its script, the fields of its Rust components. Returns the entity |
