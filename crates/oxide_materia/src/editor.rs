@@ -53,6 +53,11 @@ pub const MAX_ZOOM: f32 = 2.5;
 pub const SNAP: f32 = 10.;
 /// Pixels of movement before a right click becomes a pan of the view.
 const PAN_THRESHOLD: f32 = 4.;
+/// Below this width of the window there is one column of panels, not two.
+const NARROW: f32 = 960.;
+/// Side of the preview, and the part of the window's height it does not go beyond.
+const PREVIEW_SIDE: f32 = 284.;
+const PREVIEW_SHARE: f32 = 0.36;
 /// Pixels from an edge of the canvas within which a drag scrolls the view.
 const EDGE_PAN_MARGIN: f32 = 36.;
 /// How fast a drag scrolls the view with the pointer on an edge, pixels per second.
@@ -1721,8 +1726,8 @@ impl MaterialEditor {
         rows.into_any_element()
     }
 
-    fn preview_panel(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let side = 284.;
+    fn preview_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let side = (f32::from(window.viewport_size().height) * PREVIEW_SHARE).round().clamp(PREVIEW_SIDE * 0.5, PREVIEW_SIDE);
         let status = self.preview.status.clone();
         let picture = preview::picture(&self.preview, side);
         let controls = preview::controls(self, cx);
@@ -1738,7 +1743,7 @@ impl MaterialEditor {
             .child(
                 div()
                     .id("mat-preview")
-                    .w(px(side))
+                    .w(px(PREVIEW_SIDE))
                     .h(px(side))
                     .mx_2()
                     .mt_2()
@@ -1770,7 +1775,7 @@ impl MaterialEditor {
             .into_any_element()
     }
 
-    fn side_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn side_panel(&mut self, stacked: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.side_tab;
         let problems = self.doc.validation.diagnostics.len();
         let tab_button = |id: &'static str, label: SharedString, which: SideTab, cx: &mut Context<Self>| {
@@ -1801,11 +1806,9 @@ impl MaterialEditor {
             SideTab::Problems => self.problems_panel(cx),
         };
         div()
-            .w(px(280.))
-            .flex_none()
+            .map(|panel| if stacked { panel.w_full().flex_1().min_h(px(0.)).border_t_1() } else { panel.w(px(280.)).flex_none().border_l_1() })
             .flex()
             .flex_col()
-            .border_l_1()
             .border_color(rgb(ui::BORDER))
             .bg(rgb(ui::PANEL_BG))
             .child(tabs)
@@ -2166,9 +2169,13 @@ impl Render for MaterialEditor {
         });
 
         let toolbar = self.toolbar(cx).into_any_element();
-        let preview_panel = self.preview_panel(cx);
+        let preview_panel = self.preview_panel(window, cx);
         let details = self.details(window, cx);
-        let side = self.side_panel(window, cx);
+        // Without room for a column on the right (an editor inside a page) its panel
+        // goes on the left, over the details.
+        let narrow = window.viewport_size().width < px(NARROW);
+        let side = self.side_panel(narrow, window, cx);
+        let (stacked, side) = if narrow { (Some(side), None) } else { (None, Some(side)) };
         let graph_canvas = self.render_canvas(window, cx);
         let graph_area = div()
             .id("mat-canvas")
@@ -2263,12 +2270,11 @@ impl Render for MaterialEditor {
                             .border_r_1()
                             .border_color(rgb(ui::BORDER))
                             .child(preview_panel)
+                            .children(stacked)
                             .child(div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(details)),
                     )
-                    .child(
-                        graph_area,
-                    )
-                    .child(side),
+                    .child(graph_area)
+                    .children(side),
             )
             .children(self.picker.as_ref().map(|(picker, at, _)| picker_overlay(picker.clone(), *at)))
             .children(context)

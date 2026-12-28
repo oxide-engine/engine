@@ -1099,6 +1099,23 @@ fn example_materials_compile_and_match_the_template() {
     assert!(foliage.textures.is_empty());
 }
 
+/// Those of materia.oxideengine.com and of the documentation, which nobody opens in an
+/// editor before the readers do. `web-materia` is an optional submodule.
+#[test]
+fn the_materials_of_the_site_compile() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web-materia/public/materials");
+    let Ok(files) = std::fs::read_dir(&folder) else { return };
+    let function = |path: &str| std::fs::read_to_string(folder.join(path)).ok().and_then(|text| MaterialGraph::from_ron(&text).ok());
+    for file in files.map(|file| file.expect("readable").path()).filter(|file| file.extension().is_some_and(|ext| ext == "oxmat")) {
+        let name = file.display();
+        let graph = MaterialGraph::from_ron(&std::fs::read_to_string(&file).expect("readable")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let validation = validate(&graph, &function);
+        assert!(!validation.has_errors(), "{name}: {:#?}", validation.diagnostics);
+        let compiled = compile(&graph, &function, &CompileOptions::default()).unwrap_or_else(|d| panic!("{name}: {d:#?}"));
+        naga_check(&compiled.validation_wgsl());
+    }
+}
+
 #[test]
 fn imports_come_before_every_declaration() {
     // WESL wants all the `import`s at the top of the module: the vertex ones too.

@@ -11,6 +11,9 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         include_bytes!("../../oxide_editor/assets/fonts/Lato-Regular.ttf").as_slice().into(),
         include_bytes!("../../oxide_editor/assets/fonts/Lato-Bold.ttf").as_slice().into(),
+        // The arrows and marks of the buttons: on a desktop they come from the fonts of the
+        // system (assets/LICENSE-symbols.txt says where these come from).
+        include_bytes!("../assets/symbols.ttf").as_slice().into(),
     ]
 }
 

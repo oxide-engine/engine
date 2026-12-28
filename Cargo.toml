@@ -156,7 +156,7 @@ opt-level = 3
 [profile.web]
 inherits = "release"
 opt-level = "s"
-lto = "fat"
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
