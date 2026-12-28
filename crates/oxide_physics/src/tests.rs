@@ -1115,6 +1115,24 @@ fn a_body_under_a_turned_and_scaled_parent_falls_straight_down() {
     }
 }
 
+/// A jump pad, water, an explosion: they push bodies that were there long before.
+#[test]
+fn forces_added_to_a_body_that_is_there_know_its_mass() {
+    let mut app = app();
+    floor(&mut app);
+    let body = app.world_mut().spawn((RigidBody::Dynamic, Collider::Sphere { radius: 0.5 }, Transform::from_xyz(0.0, 0.0, 0.5))).id();
+    steps(&mut app, 30);
+    app.world_mut().entity_mut(body).insert(Forces::default());
+    steps(&mut app, 3);
+    let mut forces = app.world_mut().get_mut::<Forces>(body).unwrap();
+    let mass = forces.mass();
+    assert!(mass > 0.1, "{mass}");
+    forces.add_impulse(UP * 5.0 * mass);
+    steps(&mut app, 10);
+    let height = app.world().get::<Transform>(body).unwrap().translation.z;
+    assert!(height > 0.9, "{height}");
+}
+
 #[test]
 fn a_character_walks_through_what_its_layers_ignore() {
     const GLASS: u32 = 1 << 3;
