@@ -6,6 +6,7 @@
 //! would hold hundreds of megabytes. After a while its entity in the render world is
 //! replaced with a new one: exactly what a camera that never drew has.
 
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::camera::Camera;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::post_process::auto_exposure::AutoExposure;
@@ -36,19 +37,29 @@ type Watched = (Without<KeepsMemory>, Without<RenderInternal>);
 fn let_go(
     mut commands: Commands,
     time: Res<Time<Real>>,
-    mut cameras: Query<(Entity, &Camera, Has<RenderEntity>, Option<&mut AutoExposure>), Watched>,
+    mut cameras: Query<(Entity, &Camera, Has<RenderEntity>, Option<&mut AutoExposure>, Option<&ContrastAdaptiveSharpening>), Watched>,
     // The cameras that hold something, and when they last drew.
     mut drew: Local<EntityHashMap<Duration>>,
+    // The sharpening of the cameras that let go in the next frame.
+    mut sharpening: Local<EntityHashMap<ContrastAdaptiveSharpening>>,
 ) {
     let now = time.elapsed();
-    for (entity, camera, _, _) in &cameras {
+    for (entity, camera, ..) in &cameras {
         if camera.is_active {
             drew.insert(entity, now);
         }
     }
     drew.retain(|&entity, last| {
-        let Ok((_, _, in_renderer, exposure)) = cameras.get_mut(entity) else { return false };
-        if now.saturating_sub(*last) < AFTER {
+        let taken = sharpening.remove(&entity);
+        let Ok((_, camera, in_renderer, exposure, sharpens)) = cameras.get_mut(entity) else { return false };
+        if taken.is_none() && now.saturating_sub(*last) < AFTER {
+            return true;
+        }
+        // Bevy takes the pipeline of the sharpening away one step after the sharpening, and
+        // complains in the log when the entity is no more: it goes a frame before.
+        if let (None, true, Some(sharpens)) = (&taken, in_renderer, sharpens) {
+            sharpening.insert(entity, sharpens.clone());
+            commands.entity(entity).remove::<ContrastAdaptiveSharpening>();
             return true;
         }
         if in_renderer {
@@ -60,7 +71,10 @@ fn let_go(
                 exposure.set_changed();
             }
         }
-        false
+        if let Some(taken) = taken {
+            commands.entity(entity).insert_if_new(taken);
+        }
+        camera.is_active
     });
 }
 
@@ -95,7 +109,7 @@ mod tests {
         app.add_plugins((MinimalPlugins, extract, CameraMemoryPlugin));
         app.sub_app_mut(RenderApp).update_schedule = Some(Render.intern());
         app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
-        let camera = |active| (Camera { is_active: active, ..default() }, SyncToRenderWorld::default());
+        let camera = |active| (Camera { is_active: active, ..default() }, SyncToRenderWorld::default(), ContrastAdaptiveSharpening::default());
         let [game, never, editor] = [app.world_mut().spawn(camera(true)).id(), app.world_mut().spawn(camera(false)).id(), app.world_mut().spawn((camera(true), KeepsMemory)).id()];
         let run = |app: &mut App, frames: u32| (0..frames).for_each(|_| app.update());
         run(&mut app, 2);
@@ -112,7 +126,17 @@ mod tests {
         }
         run(&mut app, 3);
         assert_eq!(stand_in(&app, game), first[0], "Play again after a moment");
-        run(&mut app, 10);
+        // The sharpening is away for a frame, with the old entity still there.
+        let mut away = 0;
+        for _ in 0..10 {
+            run(&mut app, 1);
+            if app.world().get::<ContrastAdaptiveSharpening>(game).is_none() {
+                away += 1;
+                assert_eq!(stand_in(&app, game), first[0]);
+            }
+        }
+        assert_eq!(away, 1);
+        assert!(app.world().get::<ContrastAdaptiveSharpening>(game).is_some());
         let second = stand_in(&app, game);
         assert_ne!(second, first[0]);
         assert_eq!([never, editor].map(|camera| stand_in(&app, camera)), [first[1], first[2]]);

@@ -12,7 +12,7 @@
 [[release]]
 date = "2026-12-28"
 title = "Virtual textures, agents that see, Git"
-summary = "Paths and decals become part of the ground, and huge textures take only the memory of what you see. Agents see, hear and choose where to go. And the editor commits your work."
+summary = "Paths become part of the ground, huge textures take the memory of what you see, agents see, hear and choose where to go, and the editor commits your work."
 also = [
     "New Materia Editor nodes: Blend with Ground, Runtime Virtual Texture Sample and Runtime Virtual Texture Output.",
     "Pictures named `skin.1001.png`, `skin.1002.png`… (UDIM) are imported as one texture.",
