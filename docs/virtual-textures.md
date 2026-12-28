@@ -170,8 +170,8 @@ the pages). *Terrain* is the pass that writes the ground, in milliseconds of the
 | flying along the cliff | – | – | 8.97 / 9.10 | 9.30 / 9.31 |
 
 The gain is where a lot of ground is in view. Where plants cover it, very near a steep rock (the
-pixels mix the layers as before) and in flight (new pages come into view all the time) the frame
-takes the same time as before. Drawing the pages takes up to 0.07 ms, compressing them up to
+pixels mix the layers as before) and in flight (new pages come into view all the time) there is
+none: among the trees and along the cliff the frame takes 0.3–0.4 ms more. Drawing the pages takes up to 0.07 ms, compressing them up to
 0.04, writing down the requests 0.02. The pages take 156 MiB of video memory (2925 of them).
 
 **Compressed pages or not**, with the same 160 MiB: 2925 pages against 1125. Without
