@@ -8608,6 +8608,7 @@ dependencies = [
  "oxide_live",
  "oxide_net",
  "oxide_physics",
+ "oxide_platform",
  "oxide_project",
  "oxide_protocol",
  "oxide_remote",

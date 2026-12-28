@@ -22,6 +22,8 @@ use std::sync::{Mutex, OnceLock};
 use bevy::log::BoxedLayer;
 use bevy::log::tracing_subscriber::Layer;
 use bevy::prelude::*;
+use oxide_platform::folders::local_data;
+use oxide_platform::time::LocalTime;
 
 const LOG_FILE: &str = "game.log";
 const PREV_LOG_FILE: &str = "game.prev.log";
@@ -53,14 +55,6 @@ pub(crate) fn init(title: &str, hosted: bool) {
     }
 }
 
-/// Where the data of who uses this machine are kept.
-fn data_dir() -> Option<PathBuf> {
-    if cfg!(windows) {
-        return std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    }
-    std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))
-}
-
 /// The folder that whoever starts the program chose for its data (`--data`, `OXIDE_DATA_DIR`).
 fn given_dir() -> Option<PathBuf> {
     let mut args = std::env::args_os().skip_while(|arg| arg != "--data").skip(1);
@@ -74,7 +68,7 @@ pub fn user_data_dir(title: &str) -> PathBuf {
     if let Some(dir) = given_dir() {
         return dir;
     }
-    data_dir().map_or_else(|| PathBuf::from("."), |base| base.join(sanitize(title)))
+    local_data().map_or_else(|| PathBuf::from("."), |base| base.join(sanitize(title)))
 }
 
 /// Log folder for this game, if it can be derived.
@@ -83,7 +77,7 @@ pub fn log_dir(title: &str) -> Option<PathBuf> {
         return Some(PathBuf::from(dir));
     }
     if given_dir().is_none() {
-        data_dir()?;
+        local_data()?;
     }
     Some(user_data_dir(title).join("logs"))
 }
@@ -112,7 +106,7 @@ fn open_log(dir: &Path) -> io::Result<File> {
         // in that case write to a separate file instead of mixing the lines.
         let _ = std::fs::remove_file(dir.join(PREV_LOG_FILE));
         if std::fs::rename(&current, dir.join(PREV_LOG_FILE)).is_err() {
-            return File::create(dir.join(format!("game-{}.log", std::process::id())));
+            return File::create(dir.join(format!("game-{}.log", oxide_platform::process_id())));
         }
     }
     File::create(current)
@@ -199,7 +193,7 @@ fn panic_report(
     let _ = writeln!(out, "=== Crash report of {title} ===");
     let _ = writeln!(out, "Local time:  {}", local_timestamp());
     let _ = writeln!(out, "Executable:  {exe}");
-    let _ = writeln!(out, "Process:     {}", std::process::id());
+    let _ = writeln!(out, "Process:     {}", oxide_platform::process_id());
     let _ = writeln!(out, "Thread:      {}", thread.name().unwrap_or("(unnamed)"));
     let _ = writeln!(out, "Location:    {location}");
     let _ = writeln!(out, "Message:     {message}");
@@ -264,32 +258,9 @@ fn raw_frames() -> Vec<String> {
         .collect()
 }
 
-/// In UTC: the clock of a server.
-#[cfg(not(windows))]
 fn local_timestamp() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_secs());
-    let (days, time) = (secs / 86_400, secs % 86_400);
-    // Days from the civil calendar (Howard Hinnant's algorithm), counted from 1 March 0000.
-    let z = days + 719_468;
-    let era = z / 146_097;
-    let day_of_era = z % 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
-    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}-{:02}{:02}{:02}", time / 3600, time / 60 % 60, time % 60)
-}
-
-#[cfg(windows)]
-fn local_timestamp() -> String {
-    // SAFETY: GetLocalTime has no preconditions.
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
+    let t = LocalTime::now();
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
 }
 
 #[cfg(not(windows))]
