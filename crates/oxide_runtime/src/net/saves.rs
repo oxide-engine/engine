@@ -13,7 +13,7 @@ use oxide_protocol::LaunchArgs;
 use oxide_remote::{CurrentLevel, EditorOnly};
 
 use super::{GoneObjects, MadeActor, PlayedLevel};
-use crate::actors::{Actor, ActorState};
+use crate::actors::ActorState;
 
 /// Every how many minutes a world that a server keeps is saved.
 const SERVER_SAVES_EVERY: f32 = 5.0;
@@ -147,7 +147,7 @@ fn build(world: &mut World, entity: Entity) {
     if world.get::<Transform>(entity).is_none() {
         world.entity_mut(entity).insert(made.at);
     }
-    world.entity_mut(entity).insert(Actor { actor: made.actor.clone(), changes: made.changes });
+    super::put(world, entity, made.clone());
     if let Err(err) = crate::actors::instance::make(world, entity) {
         warn!("save: {} cannot be made again: {err}", made.actor);
         return;

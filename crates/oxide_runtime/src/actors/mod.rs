@@ -11,6 +11,7 @@
 //! - [`instance`]: making an instance, finding what it changes, bringing it to
 //!   a new version of its actor;
 //! - [`engine`]: the actors that come with the engine;
+//! - `characters`: the character of a level, for the players after the first;
 //! - [`methods`]: what the editor asks.
 
 use bevy::ecs::entity::MapEntities;
@@ -20,6 +21,8 @@ use oxide_protocol::actors::SourcePlace;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+#[cfg(feature = "gameplay")]
+pub(crate) mod characters;
 pub mod definition;
 #[cfg(feature = "physics")]
 pub mod engine;
@@ -134,7 +137,7 @@ pub struct ActorReady {
 }
 
 /// The components of this module that are state of the world, not of the level.
-pub(crate) const RUNTIME_TYPES: &[&str] = &["oxide_runtime::actors::ActorPart", "oxide_runtime::actors::ActorState"];
+pub(crate) const RUNTIME_TYPES: &[&str] = &["oxide_runtime::actors::ActorPart", "oxide_runtime::actors::ActorState", "oxide_runtime::actors::characters::AddedInLevel"];
 pub(crate) const ACTOR: &str = "oxide_runtime::actors::Actor";
 
 /// What an actor declared in code is called and how it is shown.
@@ -258,26 +261,7 @@ pub(crate) fn plugin(app: &mut App) {
     #[cfg(feature = "physics")]
     engine::plugin(app);
     #[cfg(feature = "gameplay")]
-    app.insert_resource(
-        oxide_gameplay::prelude::PlayerActorSpawner::new(|commands, actor, at| {
-            commands.spawn((Name::new(methods::label(actor).to_owned()), Actor::new(actor), at)).id()
-        })
-        .like(|commands, like, at| {
-            let made = commands.spawn(at).id();
-            commands.queue(move |world: &mut World| {
-                let name = world.get::<Name>(like).cloned();
-                let Some(actor) = world.get::<Actor>(like).map(|actor| actor.actor.clone()) else {
-                    warn!("the character of the level is not an actor: only one player can have it. A Player Start with an actor gives one to everybody");
-                    world.despawn(made);
-                    return;
-                };
-                if let Ok(mut made) = world.get_entity_mut(made) {
-                    made.insert((Actor::new(actor), name.unwrap_or_else(|| Name::new("Player"))));
-                }
-            });
-            made
-        }),
-    );
+    characters::plugin(app);
     #[cfg(feature = "render")]
     window::plugin(app);
 }

@@ -33,8 +33,18 @@ component Spark {
 }
 ";
 
+/// A component of the game.
+#[derive(Component, Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Component, Default)]
+struct Standing {
+    #[entities]
+    on: Option<Entity>,
+    points: u32,
+}
+
 fn app() -> App {
     let mut app = crate::actors::tests::app();
+    app.register_type::<Standing>();
     app.add_plugins((bevy::state::app::StatesPlugin, bevy::input::InputPlugin, oxide_physics::OxidePhysicsPlugin))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 64.0)))
         .insert_resource(GameMode { start_in_menu: false, lives: 0, respawn_delay_secs: 0.2, ..default() })
@@ -186,6 +196,43 @@ fn a_level_of_actors_is_the_same_for_everybody() {
         // The whole actor, from our own files.
         assert!(client.world().get::<ThirdPersonController>(mine).is_some() && client.world().get::<Children>(mine).is_some());
         assert_eq!(client.world_mut().query_filtered::<(), With<ThirdPersonController>>().iter(client.world()).count(), 3);
+    }
+}
+
+/// The level has one character, changed there: everybody gets it as it is in the level, not
+/// as its actor is, nor as the first player has it by now.
+#[test]
+fn everybody_has_the_character_of_the_level() {
+    let mut app = app();
+    let world = app.world_mut();
+    let floor = world.spawn((Name::new("Floor"), RigidBody::Static, Collider::Cuboid { size: Vec3::new(80.0, 80.0, 1.0) }, Transform::from_xyz(0.0, 0.0, -0.5), Visibility::default())).id();
+    let hero = world.spawn_actor("Third Person Player", Transform::from_xyz(0.0, 0.0, 0.92)).unwrap();
+    let usual = world.get::<ThirdPersonController>(hero).unwrap().clone();
+    let run = usual.run_speed + 1.5;
+    world.get_mut::<ThirdPersonController>(hero).unwrap().run_speed = run;
+    world.entity_mut(hero).insert((Name::new("Hero"), Standing { on: Some(floor), points: 7 }));
+    let level = crate::scene::serialize(world).unwrap().0;
+
+    let mut all = Match::in_level(level);
+    let first = my_pawn(&mut all.server).unwrap();
+    all.server.world_mut().get_mut::<ThirdPersonController>(first).unwrap().run_speed = 1.0;
+    all.server.world_mut().get_mut::<Standing>(first).unwrap().points = 0;
+    all.join();
+    all.join();
+    let floor = the(&mut all.server, "Floor");
+    for (_, controls) in all.server.world_mut().query::<(&PlayerState, &Controls)>().iter(all.server.world()).filter(|(_, controls)| controls.pawn() != Some(first)) {
+        let pawn = all.server.world().entity(controls.pawn().unwrap());
+        assert_eq!(pawn.get::<ThirdPersonController>().unwrap().run_speed, run);
+        assert_eq!(pawn.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7 }));
+        assert_eq!(pawn.get::<Name>().unwrap().as_str(), "Hero");
+    }
+    for client in &mut all.clients {
+        let floor = the(client, "Floor");
+        let mine = my_pawn(client).unwrap();
+        let mine = client.world().entity(mine);
+        assert_eq!(mine.get::<ThirdPersonController>().unwrap().run_speed, run);
+        assert_eq!(mine.get::<ThirdPersonController>().unwrap().walk_speed, usual.walk_speed);
+        assert_eq!(mine.get::<Standing>(), Some(&Standing { on: Some(floor), points: 7 }));
     }
 }
 

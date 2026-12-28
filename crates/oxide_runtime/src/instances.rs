@@ -238,8 +238,9 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     let sound = is_sound(&request.path);
     let ui = is_ui_document(&request.path);
     let splat = is_splat(&request.path);
-    if !is_instantiable(&request.path) && !sound && !ui && !splat {
-        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents and Gaussian splats can be placed in the level", request.path));
+    let query = request.path.ends_with(".oxquery");
+    if !is_instantiable(&request.path) && !sound && !ui && !splat && !query {
+        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents, Gaussian splats and AI queries can be placed in the level", request.path));
     }
     // A splat is imported to `<source>.oxsplat`.
     let imported = if splat { format!("{}.oxsplat", request.path) } else { request.path.clone() };
@@ -261,6 +262,17 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     #[cfg(not(feature = "audio"))]
     if sound {
         return Err("audio is not enabled in this game".to_owned());
+    }
+    // A query becomes an object that asks it from where it stands.
+    #[cfg(feature = "gameplay")]
+    if query {
+        let tester = oxide_gameplay::ai::debug::AiQueryTester { query: request.path.clone(), ..Default::default() };
+        let name = Name::new(format!("{name} Tester"));
+        return Ok(world.spawn((name, Transform::from_translation(position), Visibility::default(), tester)).id());
+    }
+    #[cfg(not(feature = "gameplay"))]
+    if query {
+        return Err("gameplay is not enabled in this game".to_owned());
     }
     // A splat source becomes a Gaussian Splat with that file.
     #[cfg(feature = "render")]

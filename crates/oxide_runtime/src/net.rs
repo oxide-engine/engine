@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::actors::characters::AddedInLevel;
 use crate::actors::{Actor, ActorChange, ActorPart, ActorState};
 use crate::instances::AssetInstance;
 use crate::primitives::{BaseColor, Shape};
@@ -43,6 +44,9 @@ pub struct MadeActor {
     /// What it changed of its actor when it was made.
     #[entities]
     pub changes: Vec<ActorChange>,
+    /// What it has besides its actor: a character like the one of the level.
+    #[entities]
+    pub added: AddedInLevel,
     /// Where it was made: for what is not told where it is, and for the scale.
     pub at: Transform,
 }
@@ -250,7 +254,16 @@ fn name_all(world: &mut World, told: &mut bool) {
     for root in actors {
         let id = next_id(world);
         let actor = world.get::<Actor>(root).map(|actor| actor.actor.clone()).unwrap_or_default();
-        let made = MadeActor { actor, changes: crate::actors::changes(world, root), at: world.get::<Transform>(root).copied().unwrap_or_default() };
+        let added = world.get::<AddedInLevel>(root).cloned().unwrap_or_default();
+        let made = MadeActor { actor, changes: crate::actors::changes(world, root), added, at: world.get::<Transform>(root).copied().unwrap_or_default() };
+        // What it names in the level is the same object for the others only if they are told
+        // of it, also when nothing else of it is shared: a floor, a wall.
+        let named = made.changes.iter().filter_map(|change| change.entity).chain(made.added.named.iter().map(|named| named.entity));
+        for object in named.collect::<Vec<_>>() {
+            if world.get::<ObjectId>(object).is_some() && world.get::<OnlyHere>(object).is_none() {
+                world.entity_mut(object).insert(Replicated);
+            }
+        }
         world.entity_mut(root).insert((id, Made, made, Replicated));
         saves::mark(world, root);
     }
@@ -366,17 +379,31 @@ fn take_away_gone(gone: Res<GoneObjects>, objects: Query<(Entity, Ref<ObjectId>)
     }
 }
 
+/// The entity becomes the instance that was made: its objects are not there yet.
+fn put(world: &mut World, entity: Entity, made: MadeActor) {
+    if !made.added.components.is_empty()
+        && let Err(err) = crate::actors::characters::add(world, entity, &made.added)
+    {
+        warn!("match: {} is without what its level adds: {err}", made.actor);
+    }
+    world.entity_mut(entity).insert(Actor { actor: made.actor, changes: made.changes });
+}
+
 /// On a client: the actor is built from our own files.
 fn build_made_actor(arrived: On<Insert<MadeActor>>, made: Query<(&MadeActor, Has<Transform>)>, role: Res<Role>, mut commands: Commands) {
     if *role != Role::Client {
         return;
     }
     let Ok((made, placed)) = made.get(arrived.entity) else { return };
-    let mut entity = commands.entity(arrived.entity);
     if !placed {
-        entity.try_insert(made.at);
+        commands.entity(arrived.entity).try_insert(made.at);
     }
-    entity.try_insert(Actor { actor: made.actor.clone(), changes: made.changes.clone() });
+    let (entity, made) = (arrived.entity, made.clone());
+    commands.queue(move |world: &mut World| {
+        if world.get_entity(entity).is_ok() {
+            put(world, entity, made);
+        }
+    });
 }
 
 // ---- the level
