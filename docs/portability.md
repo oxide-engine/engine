@@ -30,6 +30,10 @@ something, on the thread that draws.
   (`Pending::poll`, `Workers::done`, `poll_once`). `Pending::wait` does the work itself.
 - **Long work stops the page.** Give it in small jobs, or let the page have its turns in the middle with
   `background::breathe().await`, as the noise of the clouds does.
+- **A shader takes seconds.** A PBR one is a second or more, and made in the usual way it stops every page of the
+  browser. Our copy of `bevy_render` asks for it with `createRenderPipelineAsync` (`pipeline_web.rs`): until it is
+  ready the mesh is not drawn. So the first image is as late as the shaders it needs: the studio of the Materia
+  Editor (`MaterialStudioPlugin`) keeps them few.
 - **No files**: `std::fs` answers with an error. Whoever reads has to do without, or to be given the bytes.
 - **No libraries in C or C++.** Zstandard is `zstd` on the desktop and `ruzstd` in a browser
   (`oxide_platform::zstandard`); the builder of Facet's DAG needs meshoptimizer, so `dag::build` is not

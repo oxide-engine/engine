@@ -39,9 +39,26 @@ $locked = (Select-String -Path (Join-Path $root 'Cargo.lock') -Pattern 'name = "
 $found = (& $Bindgen --version) -replace '^wasm-bindgen ', ''
 if ($found -ne $locked) { throw "wasm-bindgen is $found, Cargo.lock wants $locked" }
 
+# The compiler writes the paths of the sources in the program, and with them the name of who builds it: as in a packaged
+# game (crates/oxide_build/src/package/paths.rs), each folder gets a name that says what it is. The last that matches
+# counts: the wide ones go first.
+$cargoHome = $env:CARGO_HOME ? $env:CARGO_HOME : (Join-Path $HOME '.cargo')
+Push-Location $root
+try { $sysroot = rustc --print sysroot } finally { Pop-Location }
+$folders = @(
+    , @($HOME, '~')
+    , @($sysroot, 'toolchain')
+    , @((Join-Path $sysroot 'lib/rustlib/src/rust'), 'rust')
+    , @((Join-Path $cargoHome 'git/checkouts'), 'crates')
+    Get-ChildItem (Join-Path $cargoHome 'registry/src') -Directory | ForEach-Object { , @($_.FullName, 'crates') }
+    , @($root.Path, 'engine')
+)
+$flags = @($env:RUSTFLAGS -split ' ' | Where-Object { $_ }) + @($folders | ForEach-Object { "--remap-path-prefix=$([IO.Path]::GetFullPath($_[0]))=$($_[1])" })
+
 foreach ($name in $Program) {
     $crate = $crates[$name]
     Push-Location $root
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
     try {
         $how = $Dev ? @('--profile', 'dev', '--config', 'profile.dev.debug=false') : @('--profile', 'web')
         if ($Dev -and $name -eq 'preview') { $how += @('--features', 'bevy/debug') }
@@ -49,7 +66,10 @@ foreach ($name in $Program) {
         if ($LASTEXITCODE) { throw "cargo build of $crate failed" }
         $target = (cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).target_directory
     }
-    finally { Pop-Location }
+    finally {
+        Remove-Item Env:CARGO_ENCODED_RUSTFLAGS
+        Pop-Location
+    }
 
     $folder = Join-Path $Out $name
     New-Item -ItemType Directory -Force $folder | Out-Null
@@ -63,6 +83,9 @@ foreach ($name in $Program) {
         & $WasmOpt -Os --all-features $wasm -o $wasm
         if ($LASTEXITCODE) { throw "wasm-opt of $crate failed" }
     }
+    $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($wasm)).Replace('/', '\')
+    $user = $HOME.Substring([IO.Path]::GetPathRoot($HOME).Length)
+    if ($text.Contains("$user\", [StringComparison]::OrdinalIgnoreCase)) { throw "$wasm has the folder of this user in it: not for the site" }
     # The module says too: a change in the JavaScript alone must reach the reader.
     $hash = [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($wasm) + [IO.File]::ReadAllBytes((Join-Path $folder "materia_$name.js")))
     [ordered]@{
