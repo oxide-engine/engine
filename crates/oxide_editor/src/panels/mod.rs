@@ -11,6 +11,7 @@ use std::time::Instant;
 pub mod anim_document;
 pub mod anim_edit;
 pub mod animation;
+pub mod ai_debugger;
 pub mod asset_document;
 pub mod ui_editor;
 pub mod audio_mixer;
@@ -39,6 +40,7 @@ pub mod level_settings;
 pub mod viewport;
 
 pub use animation::AnimationPanel;
+pub use ai_debugger::AiDebuggerPanel;
 pub use audio_mixer::AudioMixerPanel;
 pub use console_variables::ConsoleVariablesPanel;
 pub use vertex_paint::VertexPaintPanel;
@@ -87,10 +89,11 @@ pub enum PanelKind {
     Water,
     VertexPaint,
     Players,
+    AiDebugger,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 23] = [
+    pub const ALL: [PanelKind; 24] = [
         Self::Viewport,
         Self::Outliner,
         Self::Details,
@@ -114,6 +117,7 @@ impl PanelKind {
         Self::Water,
         Self::VertexPaint,
         Self::Players,
+        Self::AiDebugger,
     ];
 
     /// Name in the saved layout. Once chosen it never changes.
@@ -142,6 +146,7 @@ impl PanelKind {
             Self::Water => "oxide.water",
             Self::VertexPaint => "oxide.vertex_paint",
             Self::Players => "oxide.players",
+            Self::AiDebugger => "oxide.ai_debugger",
         }
     }
 
@@ -170,6 +175,7 @@ impl PanelKind {
             Self::Water => "Water",
             Self::VertexPaint => "Vertex Paint",
             Self::Players => "Players",
+            Self::AiDebugger => "AI Debugger",
         }
     }
 
@@ -199,6 +205,7 @@ impl PanelKind {
             Self::Water => "water-ocean",
             Self::VertexPaint => "vertex-paint",
             Self::Players => "players",
+            Self::AiDebugger => "ai-debugger",
         }
     }
 
@@ -232,6 +239,7 @@ pub struct Panels {
     pub water: Entity<WaterPanel>,
     pub vertex_paint: Entity<VertexPaintPanel>,
     pub players: Entity<PlayersPanel>,
+    pub ai_debugger: Entity<AiDebuggerPanel>,
 }
 
 impl Global for Panels {}
@@ -262,6 +270,7 @@ impl Panels {
             water: cx.new(WaterPanel::new),
             vertex_paint: cx.new(VertexPaintPanel::new),
             players: cx.new(PlayersPanel::new),
+            ai_debugger: cx.new(AiDebuggerPanel::new),
         };
         cx.set_global(panels);
         cx.set_global(PanelBounds::default());
@@ -300,6 +309,7 @@ impl Panels {
             PanelKind::Water => panel_handle(panels.water.clone()),
             PanelKind::VertexPaint => panel_handle(panels.vertex_paint.clone()),
             PanelKind::Players => panel_handle(panels.players.clone()),
+            PanelKind::AiDebugger => panel_handle(panels.ai_debugger.clone()),
         }
     }
 
@@ -329,6 +339,7 @@ impl Panels {
             PanelKind::Water => panels.water.entity_id(),
             PanelKind::VertexPaint => panels.vertex_paint.entity_id(),
             PanelKind::Players => panels.players.entity_id(),
+            PanelKind::AiDebugger => panels.ai_debugger.entity_id(),
         };
         PanelId::from(entity_id)
     }
@@ -431,6 +442,10 @@ impl Panels {
             }
             PanelKind::Players => {
                 let panel = panels.players.clone();
+                area.remove_panel(panel, window, cx)
+            }
+            PanelKind::AiDebugger => {
+                let panel = panels.ai_debugger.clone();
                 area.remove_panel(panel, window, cx)
             }
         }

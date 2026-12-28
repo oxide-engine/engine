@@ -32,12 +32,14 @@ pub enum NewAsset {
     WeatherPreset,
     /// A climate for the forecast (`.oxclimate`).
     Climate,
+    /// How the AI finds the best place (`.oxquery`, `docs/ai.md`).
+    AiQuery,
     /// Objects to place many times (`.oxactor`, `docs/actors.md`).
     Actor,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Level,
         Self::Actor,
         Self::Script,
@@ -52,6 +54,7 @@ impl NewAsset {
         Self::Locale,
         Self::WeatherPreset,
         Self::Climate,
+        Self::AiQuery,
     ];
 
     pub fn kind(self) -> AssetKind {
@@ -68,6 +71,7 @@ impl NewAsset {
             Self::Script | Self::Patch => AssetKind::Script,
             Self::WeatherPreset => AssetKind::WeatherPreset,
             Self::Climate => AssetKind::Climate,
+            Self::AiQuery => AssetKind::AiQuery,
             Self::Actor => AssetKind::Actor,
         }
     }
@@ -88,6 +92,7 @@ impl NewAsset {
             Self::Locale => ("Language", "The texts of the game in one language."),
             Self::WeatherPreset => ("Weather Preset", "Clouds, rain, snow, dust, wind and storms: a weather the Sky can show."),
             Self::Climate => ("Climate", "Which weather each season brings, for a weather that changes by itself."),
+            Self::AiQuery => (oxide_protocol::ai::QUERY_LABEL, "Finds the best place for a character: cover, a way around the enemy, where to come back into the game."),
             Self::Actor => (oxide_protocol::actors::LABEL, "Objects made once and placed many times: change the actor and all of them change."),
         }
     }
@@ -106,6 +111,7 @@ impl NewAsset {
             Self::Script | Self::Patch => "ox",
             Self::WeatherPreset => "oxweather",
             Self::Climate => "oxclimate",
+            Self::AiQuery => oxide_protocol::ai::QUERY_EXTENSION,
             Self::Actor => oxide_protocol::actors::EXTENSION,
         }
     }
@@ -125,6 +131,7 @@ impl NewAsset {
             Self::Patch => "NewPatch",
             Self::WeatherPreset => "NewWeather",
             Self::Climate => "NewClimate",
+            Self::AiQuery => "NewQuery",
             Self::Actor => "NewActor",
         }
     }
@@ -157,6 +164,7 @@ impl NewAsset {
             Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
             Self::WeatherPreset => oxide_weather_core::WeatherPreset { name: name.to_string(), ..Default::default() }.to_ron() + "\n",
             Self::Actor => crate::actors::new_text(name, parent),
+            Self::AiQuery => oxide_protocol::ai::AiQuery::example().to_ron() + "\n",
             Self::Climate => {
                 let mut climate = oxide_weather_core::engine_climate("temperate").context("no climate")?;
                 climate.name = name.to_string();

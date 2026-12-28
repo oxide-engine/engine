@@ -333,8 +333,15 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
             };
             // `in_level`: only the `.ox` files that run in the open level.
             let in_level = params.get("in_level").and_then(Value::as_bool);
+            // `not_committed`: only what git does not have as it is.
+            let not_committed = params.get("not_committed").and_then(Value::as_bool);
+            let marked = crate::git::ProjectGit::global(cx).read(cx).marked_assets();
             let paths = crate::level_scripts::in_level_paths(cx);
             state.update(cx, |state, cx| {
+                state.not_committed = marked;
+                if let Some(not_committed) = not_committed {
+                    state.not_committed_only = not_committed;
+                }
                 state.in_level_paths = paths;
                 if let Some(in_level) = in_level {
                     state.in_level_only = in_level;
@@ -367,6 +374,7 @@ pub fn dispatch(method: &str, params: &Value, cx: &mut App) -> Option<Result<Ste
                     Item::Folder(path) => json!({ "path": path, "folder": true }),
                 }).collect::<Vec<_>>(),
                 "in_level": s.in_level_only,
+                "not_committed": s.not_committed_only,
                 "visible": s.visible_assets().len(),
             })))
         })(),

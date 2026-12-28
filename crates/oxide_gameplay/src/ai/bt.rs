@@ -15,6 +15,8 @@
 //!   running one is interrupted.
 //! - `Action(name)`: done by the game (see the `ai` module). It stays `Running`
 //!   until a system calls `succeed()` or `fail()` on the runner.
+//! - `Query { query, key }`: asks a query ([`super::query`]) and waits for the answer:
+//!   the best place is under `key` in the blackboard. It fails when there is none.
 //! - `Check(condition)`, `Wait(seconds)`, `Set { key, value }` on the
 //!   blackboard; decorators `Invert`, `Succeed`, `Repeat`, `Cooldown`.
 //!
@@ -33,6 +35,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::query::{AiQueries, QueryAsk};
 use super::{BbValue, Blackboard, Condition};
 
 /// A tree node as it is written (code or RON).
@@ -51,6 +54,8 @@ pub enum BtNode {
     Action(String),
     Wait(f32),
     Set { key: String, value: BbValue },
+    /// The best place, from a `.oxquery`, under `key` in the blackboard.
+    Query { query: String, key: String },
 }
 
 impl BtNode {
@@ -72,6 +77,10 @@ impl BtNode {
 
     pub fn wait(secs: f32) -> Self {
         Self::Wait(secs)
+    }
+
+    pub fn query(query: impl Into<String>, key: impl Into<String>) -> Self {
+        Self::Query { query: query.into(), key: key.into() }
     }
 
     pub fn invert(child: BtNode) -> Self {
@@ -100,6 +109,7 @@ pub enum BtKind {
     Action(String),
     Wait(f32),
     Set(String, BbValue),
+    Query { query: String, key: String },
 }
 
 /// A compiled node.
@@ -127,6 +137,7 @@ impl BtFlatNode {
             BtKind::Action(name) => format!("Action {name}"),
             BtKind::Wait(s) => format!("Wait {s}s"),
             BtKind::Set(k, v) => format!("Set {k} = {v:?}"),
+            BtKind::Query { query, key } => format!("Query {query} → {key}"),
         }
     }
 }
@@ -173,6 +184,7 @@ fn compile(node: &BtNode, depth: u32, out: &mut Vec<BtFlatNode>) -> u32 {
         BtNode::Action(name) => (BtKind::Action(name.clone()), vec![]),
         BtNode::Wait(s) => (BtKind::Wait(*s), vec![]),
         BtNode::Set { key, value } => (BtKind::Set(key.clone(), value.clone()), vec![]),
+        BtNode::Query { query, key } => (BtKind::Query { query: query.clone(), key: key.clone() }, vec![]),
     };
     out.push(BtFlatNode { kind, children: Vec::new(), end: 0, depth });
     let ids: Vec<u32> = children.into_iter().map(|c| compile(c, depth + 1, out)).collect();
@@ -253,6 +265,9 @@ pub struct BehaviorTreeRunner {
     pub time: f32,
     /// The tree the memories were prepared with.
     loaded: String,
+    /// The `Query` node that waits for its answer.
+    #[reflect(ignore)]
+    asked: Option<u32>,
 }
 
 impl Default for BehaviorTreeRunner {
@@ -275,6 +290,7 @@ impl BehaviorTreeRunner {
             memory: Vec::new(),
             time: 0.0,
             loaded: String::new(),
+            asked: None,
         }
     }
 
@@ -383,6 +399,8 @@ impl Ctx<'_> {
                 if condition.eval(self.blackboard) { BtStatus::Success } else { BtStatus::Failure }
             }
             BtKind::Action(name) => self.action(index, name),
+            // An action the engine does (`answer_trees`).
+            BtKind::Query { query, .. } => self.action(index, query),
             BtKind::Wait(secs) => {
                 let memory = &mut self.runner.memory[index as usize];
                 memory.timer += self.dt;
@@ -461,6 +479,7 @@ impl Ctx<'_> {
         self.runner.action_node = Some(index);
         self.runner.outcome = ActionOutcome::Running;
         self.runner.action_secs = 0.0;
+        self.runner.asked = None;
         BtStatus::Running
     }
 
@@ -479,6 +498,32 @@ impl Ctx<'_> {
         }
         if self.runner.action_node.is_some_and(|node| node >= index && node < end) {
             self.clear_action();
+        }
+    }
+}
+
+/// The `Query` nodes: asks for the trees that got to one, and tells them how it went.
+pub(crate) fn ask_for_trees(mut commands: Commands, trees: Res<BehaviorTrees>, mut agents: Query<(Entity, &mut BehaviorTreeRunner, Option<&mut AiQueries>)>) {
+    for (agent, mut runner, queries) in &mut agents {
+        if runner.outcome != ActionOutcome::Running {
+            continue;
+        }
+        let Some(node) = runner.action_node else { continue };
+        let Some(BtKind::Query { query, key }) = trees.get(&runner.tree).and_then(|tree| tree.nodes.get(node as usize)).map(|node| &node.kind) else { continue };
+        let Some(mut queries) = queries else {
+            commands.entity(agent).try_insert(AiQueries::default());
+            continue;
+        };
+        // The answer to a question of before the node began is not its answer.
+        if runner.asked != Some(node) {
+            if !queries.is_waiting(key) {
+                queries.ask(QueryAsk::new(query.clone(), key.clone()));
+                runner.asked = Some(node);
+            }
+        } else if !queries.is_waiting(key) {
+            let found = queries.answer(key).is_some_and(|answer| answer.best.is_some());
+            runner.asked = None;
+            if found { runner.succeed() } else { runner.fail() }
         }
     }
 }

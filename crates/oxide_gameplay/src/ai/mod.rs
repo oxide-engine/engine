@@ -14,11 +14,18 @@
 //!   [`BehaviorTreeRunner::is_running`] for its action, does the work and
 //!   calls `succeed()` or `fail()` when it is done.
 //!
+//! What an agent knows of the others is in [`senses`], and the best place to go is found by
+//! [`query`]; [`debug`] shows both in the editor (`docs/ai.md`).
+//!
 //! Trees and machines are updated in parallel (one agent per task) in
 //! [`AiSystems`], before `GameplaySystems`.
 
 pub mod bt;
+pub mod debug;
 pub mod fsm;
+mod judge;
+pub mod query;
+pub mod senses;
 
 use std::collections::HashMap;
 
@@ -26,8 +33,11 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use bt::{ActionOutcome, BehaviorTree, BehaviorTreeRunner, BehaviorTrees, BtKind, BtNode, BtStatus};
+pub use query::{AiBudget, AiQueries, Queries, QueryAnswer, QueryAnswered, QueryAppExt, QueryAsk, QueryInput, QueryPlace};
+pub use senses::{AiNoise, AiNoiseMaker, AiSensed, AiSenses, AiSightBlocker, AiTeam, AiVisible, Attitude, Awareness, How, Known, Sensed, Sight, TeamRelations};
 pub use fsm::{StateChanged, StateDef, StateMachine, StateMachineDef, StateMachines, Transition};
 
+use crate::character::game_running;
 use crate::flow::GameplaySystems;
 
 /// A blackboard value.
@@ -198,7 +208,21 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<StateMachines>()
         .add_message::<StateChanged>()
         .configure_sets(Update, AiSystems.before(GameplaySystems))
-        .add_systems(Update, (fsm::tick_machines, bt::tick_trees).chain().in_set(AiSystems).run_if(oxide_net::has_authority));
+        .add_plugins((query::plugin, senses::plugin, debug::plugin))
+        .add_systems(
+            Update,
+            (
+                (senses::wake, senses::show_players, senses::make_noise, senses::sense).chain().run_if(game_running),
+                senses::sleep.run_if(not(game_running)),
+                fsm::tick_machines,
+                bt::tick_trees,
+                bt::ask_for_trees,
+                query::answer,
+            )
+                .chain()
+                .in_set(AiSystems)
+                .run_if(oxide_net::has_authority),
+        );
 }
 
 /// Convenience for registering definitions while building the app.

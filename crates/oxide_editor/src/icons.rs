@@ -167,6 +167,15 @@ const ICONS: &[(&str, &[u8])] = &[
     ("axes-actor", include_bytes!("../assets/icons/axes-actor.svg")),
     ("select-all", include_bytes!("../assets/icons/select-all.svg")),
     ("simulate", include_bytes!("../assets/icons/simulate.svg")),
+    ("ai-all", include_bytes!("../assets/icons/ai-all.svg")),
+    ("ai-debugger", include_bytes!("../assets/icons/ai-debugger.svg")),
+    ("ai-memory", include_bytes!("../assets/icons/ai-memory.svg")),
+    ("ai-noise", include_bytes!("../assets/icons/ai-noise.svg")),
+    ("ai-query", include_bytes!("../assets/icons/ai-query.svg")),
+    ("ai-senses", include_bytes!("../assets/icons/ai-senses.svg")),
+    ("ai-smoke", include_bytes!("../assets/icons/ai-smoke.svg")),
+    ("git-branch", include_bytes!("../assets/icons/git-branch.svg")),
+    ("git-commit", include_bytes!("../assets/icons/git-commit.svg")),
     ("players", include_bytes!("../assets/icons/players.svg")),
     ("vertex-paint", include_bytes!("../assets/icons/vertex-paint.svg")),
     ("erase", include_bytes!("../assets/icons/erase.svg")),
@@ -399,6 +408,8 @@ pub enum EntityIcon {
     /// Entity with an `Animator` (animated character).
     Animated,
     Terrain,
+    /// Asks an AI query from where it stands (`AiQueryTester`).
+    QueryTester,
     /// Root of the game UI.
     UiRoot,
     /// The level's settings (`LevelMusic`, `LevelPatches`): under the Level
@@ -431,7 +442,7 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 37] = [
+    pub const DETECTED: [EntityIcon; 38] = [
         Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
@@ -451,6 +462,7 @@ impl EntityIcon {
         Self::ReflectionProbe,
         Self::Decal,
         Self::Terrain,
+        Self::QueryTester,
         Self::UiRoot,
         Self::Fixture,
         Self::Projector,
@@ -501,6 +513,7 @@ impl EntityIcon {
             // In Bevy 0.20 the root of an instantiated glTF is `WorldAssetRoot`.
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
+            Self::QueryTester => &["AiQueryTester"],
             Self::UiRoot => &["UiRoot"],
             Self::LevelSettings => &["LevelMusic", "LevelPatches"],
             Self::Fixture => &["Fixture"],
@@ -541,6 +554,7 @@ impl EntityIcon {
             Self::Splat => "splat",
             Self::Animated => "animation",
             Self::Terrain => "terrain",
+            Self::QueryTester => "ai-query",
             Self::UiRoot => "ui",
             Self::LevelSettings => "level-settings",
             Self::Fixture => "fixture",
@@ -582,6 +596,7 @@ impl EntityIcon {
             Self::Splat => colors::SPLAT,
             Self::Animated => colors::ANIMATED,
             Self::Terrain => colors::TERRAIN,
+            Self::QueryTester => colors::AI,
             Self::UiRoot => colors::UI,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
             Self::Fixture | Self::Projector | Self::Screen | Self::Laser | Self::LaserZone => colors::LIVE,
@@ -617,6 +632,7 @@ impl EntityIcon {
             Self::Script => "Tarsia Script",
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
+            Self::QueryTester => "AI Query Tester",
             Self::UiRoot => "UI Root",
             Self::LevelSettings => "Level Settings",
             Self::Fixture => "Fixture",
@@ -651,6 +667,7 @@ pub fn actor_icon(name: &str) -> &'static str {
     match name {
         "camera" => "camera",
         "effect" => "particles",
+        "ai-agent" => "ai-debugger",
         "sound" => "audio",
         "player" => "player-start",
         "player-third-person" => "player-third-person",

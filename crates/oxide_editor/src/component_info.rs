@@ -13,11 +13,24 @@ pub const CAMERAMAN: &str = "oxide_gameplay::cameraman::Cameraman";
 pub const CAMERA_RAIL: &str = "oxide_gameplay::camera_rail::CameraRail";
 pub const CAMERA_TOUR: &str = "oxide_gameplay::camera_tour::CameraTour";
 
+/// What the AI is made of (`docs/ai.md`).
+pub const AI_SENSES: &str = "oxide_gameplay::ai::senses::AiSenses";
+pub const AI_VISIBLE: &str = "oxide_gameplay::ai::senses::AiVisible";
+pub const AI_TEAM: &str = "oxide_gameplay::ai::senses::AiTeam";
+pub const AI_SIGHT_BLOCKER: &str = "oxide_gameplay::ai::senses::AiSightBlocker";
+pub const AI_NOISE_MAKER: &str = "oxide_gameplay::ai::senses::AiNoiseMaker";
+pub const AI_QUERY_TESTER: &str = "oxide_gameplay::ai::debug::AiQueryTester";
+
 /// The icon of a component in Add Component (a name of `icons::ICONS`).
 pub fn icon(component: &str) -> Option<&'static str> {
     match component {
         CAMERAMAN => Some("cameraman"),
         CAMERA_RAIL | CAMERA_TOUR => Some("camera-rail"),
+        AI_SENSES | AI_VISIBLE => Some("ai-senses"),
+        AI_TEAM => Some("ai-all"),
+        AI_SIGHT_BLOCKER => Some("ai-smoke"),
+        AI_NOISE_MAKER => Some("ai-noise"),
+        AI_QUERY_TESTER => Some("ai-query"),
         _ => None,
     }
 }
@@ -34,6 +47,12 @@ pub fn description(component: &str) -> Option<&'static str> {
         CAMERA_TOUR => Some(
             "On the camera of a Camera Rail: the player goes into the shot with C, holds it with Space, goes to any moment with the bar and comes back with C, with the keys on the screen. Meanwhile the player stands still and the mouse is free.",
         ),
+        AI_SENSES => Some("The eyes, the ears and the memory of a character: it notices who has AI Visible, hears noises, remembers where they were and tells its team."),
+        AI_VISIBLE => Some("Characters with AI Senses can see this. Put it on the player too."),
+        AI_TEAM => Some("The side it is on: the same name is a friend, another one an enemy, no name is nobody's business."),
+        AI_SIGHT_BLOCKER => Some("Hides what is behind it without being solid: smoke, tall grass. A sphere, as large as its scale makes it."),
+        AI_NOISE_MAKER => Some("Makes a noise that characters hear while it moves fast enough: steps, wheels."),
+        AI_QUERY_TESTER => Some("Asks an AI query from where it stands while you edit the level, and shows the answer. It does nothing in the game."),
         _ => None,
     }
 }
@@ -60,8 +79,47 @@ pub fn field_tooltip(component: &str, path: &str) -> Option<&'static str> {
             ".stops.seconds" => Some("When the run gets there, in seconds from its start."),
             _ => None,
         },
+        AI_SENSES => ai_senses_field(path),
+        AI_VISIBLE => match path.as_str() {
+            ".height" => Some("How tall it is, in m: characters look at its head, its chest and its feet."),
+            ".stands_out" => Some("How much it stands out: 1 as usual, 0.5 is noticed in twice the time (crouched, in the dark), 0 is never seen."),
+            _ => None,
+        },
+        AI_TEAM => (path == ".name").then_some("The name of the team. Who has the same one is a friend, who has another one an enemy."),
+        AI_SIGHT_BLOCKER => match path.as_str() {
+            ".radius" => Some("The radius of the sphere, in m, times the scale of the object."),
+            ".density" => Some("How much each metre of it hides: at 1, two metres let 13% of the light through."),
+            _ => None,
+        },
+        AI_NOISE_MAKER => match path.as_str() {
+            ".radius" => Some("How far it can be heard, in m."),
+            ".min_speed" => Some("Slower than this it makes no noise, in m/s: who sneaks is not heard."),
+            ".every_secs" => Some("Seconds between a noise and the next."),
+            _ => None,
+        },
+        AI_QUERY_TESTER => match path.as_str() {
+            ".query" => Some("The AI Query to ask."),
+            ".target" => Some("The name of the object the question is about. Empty: nobody."),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+fn ai_senses_field(path: &str) -> Option<&'static str> {
+    Some(match path {
+        ".sight_range" => "How far it sees, in m. Drag the circle in the viewport. 0: it is blind.",
+        ".sight_angle" => "How wide it sees, from one side to the other, in degrees. Drag the point at the edge in the viewport.",
+        ".near_range" => "Closer than this, in m, it feels who is there, behind it too.",
+        ".eye_height" => "How high its eyes are above the ground, in m.",
+        ".notice_secs" => "How long it takes to notice somebody close, in front of it and in full view, in seconds. Farther away and at the edge of the eye it takes longer.",
+        ".hearing_range" => "The farthest it hears a noise, in m. 0: it is deaf.",
+        ".through_walls" => "What is left of the reach of a noise behind a wall, from 0 to 1.",
+        ".memory_secs" => "After how long it forgets who it does not see any more, in seconds.",
+        ".report_range" => "How far away its team hears of the enemies it sees, in m. 0: it says nothing.",
+        ".report_delay" => "How long it takes to tell the team, in seconds.",
+        _ => return None,
+    })
 }
 
 /// The top-level fields of a component to leave out of Details, by field

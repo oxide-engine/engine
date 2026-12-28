@@ -33,6 +33,8 @@ impl Plugin for TarsiaGluePlugin {
             .init_resource::<ToldCalls>()
             .add_systems(PreUpdate, natives::publish_runtime_natives)
             .add_systems(Update, natives::apply_native_requests);
+        #[cfg(feature = "gameplay")]
+        app.add_systems(PreUpdate, natives::publish_ai_natives);
         #[cfg(feature = "physics")]
         oxide_tarsia::bevy_runtime::answer_physics_with::<EnginePhysics>(app);
         app.insert_resource(TarsiaActors(std::sync::Arc::new(crate::tarsia_actors::EngineActors)));
@@ -448,6 +450,7 @@ fn set_field_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// `level.*` ask for changes (applied in `Update`). `midi.*` and `osc.*`
 /// come from `oxide_live`.
 mod natives {
+    use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
 
     use bevy::prelude::*;
@@ -473,6 +476,10 @@ mod natives {
         PlayerControls(bool),
         #[cfg(feature = "gameplay")]
         ShowMouse(bool),
+        #[cfg(feature = "gameplay")]
+        Noise(oxide_gameplay::ai::AiNoise),
+        #[cfg(feature = "gameplay")]
+        Ask(Entity, oxide_gameplay::ai::QueryAsk),
     }
 
     #[derive(Resource, Clone, Default)]
@@ -682,6 +689,77 @@ mod natives {
         })
     }
 
+    /// `ai.*`: what the agents know, as of this frame, and their questions.
+    #[cfg(feature = "gameplay")]
+    pub(super) fn publish_ai_natives(
+        requests: Res<NativeRequests>,
+        hooks: Option<ResMut<TarsiaNativeHooks>>,
+        agents: Query<(Entity, Option<&oxide_gameplay::ai::Awareness>, Option<&oxide_gameplay::ai::AiQueries>)>,
+    ) {
+        let Some(mut hooks) = hooks else { return };
+        let mut seen: HashMap<u64, (Option<oxide_gameplay::ai::Awareness>, Vec<String>, Vec<(String, Option<Vec3>)>)> = HashMap::new();
+        for (entity, aware, queries) in &agents {
+            if aware.is_none() && queries.is_none() {
+                continue;
+            }
+            let waiting = queries.map(|queries| queries.waiting().map(str::to_owned).collect()).unwrap_or_default();
+            let answers = queries.map(|queries| queries.answers().iter().map(|answer| (answer.key.clone(), answer.best.map(|best| best.place))).collect()).unwrap_or_default();
+            seen.insert(entity.to_bits(), (aware.cloned(), waiting, answers));
+        }
+        let requests = requests.clone();
+        // Asked in this frame: the agent does not know yet that it waits.
+        let asked: Mutex<Vec<(u64, String)>> = Mutex::default();
+        let hook: NativeHook = Arc::new(move |name: &str, args: &[Value]| {
+            let object = |index: usize| match args.get(index) {
+                Some(Value::Entity(bits)) => Entity::try_from_bits(*bits),
+                _ => None,
+            };
+            let place = |index: usize| match args.get(index) {
+                Some(Value::Vec3(place)) => Some(Vec3::from_array(*place)),
+                _ => None,
+            };
+            let agent = object(0).and_then(|agent| seen.get(&agent.to_bits()));
+            let aware = agent.and_then(|agent| agent.0.as_ref());
+            let shown = |place: Option<Vec3>| place.map_or(Value::None, |place| Value::Vec3(place.to_array()));
+            let is_asked = |key: &str| object(0).is_some_and(|agent| asked.lock().is_ok_and(|asked| asked.iter().any(|(other, asked)| *other == agent.to_bits() && asked == key)));
+            Some(match name {
+                "ai.sees" => Value::Bool(aware.zip(object(1)).is_some_and(|(aware, other)| aware.sees(other))),
+                "ai.knows" => Value::Bool(aware.zip(object(1)).is_some_and(|(aware, other)| aware.knows(other).is_some())),
+                "ai.enemy" => aware.and_then(|aware| aware.target()).map_or(Value::None, |enemy| Value::Entity(enemy.entity.to_bits())),
+                "ai.enemy_place" => shown(aware.and_then(|aware| aware.target()).map(|enemy| enemy.place)),
+                "ai.heard" => shown(aware.and_then(|aware| aware.heard).map(|(place, _)| place)),
+                "ai.noise" => {
+                    if let Some(at) = place(0) {
+                        requests.push(NativeRequest::Noise(oxide_gameplay::ai::AiNoise { by: object(2), at, radius: number(args, 1).unwrap_or(10.0) }));
+                    }
+                    Value::Void
+                }
+                "ai.ask" => {
+                    if let (Some(agent), Some(query), Some(key)) = (object(0), text(args, 1), text(args, 2)) {
+                        if let Ok(mut asked) = asked.lock() {
+                            asked.push((agent.to_bits(), key.clone()));
+                        }
+                        let mut ask = oxide_gameplay::ai::QueryAsk::new(query, key);
+                        ask.target = object(3);
+                        requests.push(NativeRequest::Ask(agent, ask));
+                    }
+                    Value::Void
+                }
+                "ai.waiting" => {
+                    let key = text(args, 1).unwrap_or_default();
+                    Value::Bool(is_asked(&key) || agent.is_some_and(|agent| agent.1.contains(&key)))
+                }
+                "ai.answer" => {
+                    let key = text(args, 1).unwrap_or_default();
+                    let waits = is_asked(&key) || agent.is_none_or(|agent| agent.1.contains(&key));
+                    shown(agent.filter(|_| !waits).and_then(|agent| agent.2.iter().find(|(other, _)| *other == key)).and_then(|(_, place)| *place))
+                }
+                _ => return None,
+            })
+        });
+        hooks.natives.insert("ai".into(), hook);
+    }
+
     #[cfg(feature = "gameplay")]
     fn camera_hook(requests: &NativeRequests) -> NativeHook {
         use oxide_gameplay::cameraman::{CameraMode, CameramanCommand};
@@ -762,12 +840,29 @@ mod natives {
         #[cfg(feature = "gameplay")] mut views: Option<ResMut<Messages<oxide_gameplay::view::ViewCommand>>>,
         #[cfg(feature = "gameplay")] mut rails: Option<ResMut<Messages<oxide_gameplay::camera_rail::CameraRailCommand>>>,
         #[cfg(feature = "gameplay")] mut controls: Option<ResMut<oxide_gameplay::character::PlayerControls>>,
+        #[cfg(feature = "gameplay")] mut noises: Option<ResMut<Messages<oxide_gameplay::ai::AiNoise>>>,
+        #[cfg(feature = "gameplay")] mut agents: Query<&mut oxide_gameplay::ai::AiQueries>,
+        #[cfg(feature = "gameplay")] mut commands: Commands,
         mut levels: Option<ResMut<LevelRequests>>,
         #[cfg(feature = "audio")] mut music: Option<ResMut<oxide_audio::MusicPlayer>>,
     ) {
         let pending = requests.0.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
+        // Of agents that never asked anything before.
+        #[cfg(feature = "gameplay")]
+        let mut first_asks: HashMap<Entity, oxide_gameplay::ai::AiQueries> = HashMap::new();
         for request in pending {
             match request {
+                #[cfg(feature = "gameplay")]
+                NativeRequest::Noise(noise) => {
+                    if let Some(noises) = noises.as_mut() {
+                        noises.write(noise);
+                    }
+                }
+                #[cfg(feature = "gameplay")]
+                NativeRequest::Ask(agent, ask) => match agents.get_mut(agent) {
+                    Ok(mut queries) => queries.ask(ask),
+                    Err(_) => first_asks.entry(agent).or_default().ask(ask),
+                },
                 #[cfg(feature = "audio")]
                 NativeRequest::Music(play) => {
                     if let Some(music) = music.as_mut() {
@@ -817,6 +912,10 @@ mod natives {
                 }
             }
         }
+        #[cfg(feature = "gameplay")]
+        for (agent, queries) in first_asks {
+            commands.entity(agent).try_insert(queries);
+        }
     }
 
     #[cfg(test)]
@@ -828,6 +927,36 @@ mod natives {
             let mut world = World::new();
             IntoSystem::into_system(publish_runtime_natives).initialize(&mut world);
             IntoSystem::into_system(apply_native_requests).initialize(&mut world);
+            #[cfg(feature = "gameplay")]
+            IntoSystem::into_system(publish_ai_natives).initialize(&mut world);
+        }
+
+        /// What a script asks an agent for the first time reaches it, and until the answer
+        /// comes the script is told to wait.
+        #[cfg(feature = "gameplay")]
+        #[test]
+        fn a_script_asks_a_query_and_waits_for_it() {
+            use oxide_gameplay::ai::{AiNoise, AiQueries};
+            let mut app = App::new();
+            app.init_resource::<NativeRequests>().init_resource::<TarsiaNativeHooks>().add_message::<AiNoise>();
+            app.add_systems(Update, (publish_ai_natives, apply_native_requests).chain());
+            let agent = app.world_mut().spawn_empty().id();
+            app.update();
+            let hook = app.world().resource::<TarsiaNativeHooks>().natives["ai"].clone();
+            let who = Value::Entity(agent.to_bits());
+            let key = Value::String("cover".into());
+            assert_eq!(hook("ai.waiting", &[who.clone(), key.clone()]), Some(Value::Bool(false)));
+            hook("ai.ask", &[who.clone(), Value::String("ai/cover.oxquery".into()), key.clone()]);
+            assert_eq!(hook("ai.waiting", &[who.clone(), key.clone()]), Some(Value::Bool(true)), "in the same frame");
+            assert_eq!(hook("ai.answer", &[who.clone(), key.clone()]), Some(Value::None));
+            assert_eq!(hook("ai.enemy", &[who.clone()]), Some(Value::None));
+            hook("ai.noise", &[Value::Vec3([1.0, 2.0, 0.0]), Value::Float(5.0)]);
+            app.update();
+            assert_eq!(app.world().get::<AiQueries>(agent).unwrap().waiting().collect::<Vec<_>>(), ["cover"]);
+            assert_eq!(app.world().resource::<Messages<AiNoise>>().len(), 1);
+            app.update();
+            let hook = app.world().resource::<TarsiaNativeHooks>().natives["ai"].clone();
+            assert_eq!(hook("ai.waiting", &[who, key]), Some(Value::Bool(true)), "in the next ones");
         }
 
         #[cfg(feature = "gameplay")]

@@ -484,6 +484,13 @@ impl ProfilerPanel {
                 .children(timing_rows("cpu-render", &s.cpu_render, scale, 0xb39ddb));
         }
 
+        if !s.cpu_ai.is_empty() {
+            body = body
+                .child(section(tr("CPU · AI (part of the game thread)")))
+                .child(header(tr("avg"), tr("max")))
+                .children(timing_rows("cpu-ai", &s.cpu_ai, scale, oxide_protocol::icon_colors::AI));
+        }
+
         body = body.child(section(tr("GPU · passes"))).child(header(tr("GPU"), tr("CPU")));
         if !s.gpu_timestamps {
             body = body.child(

@@ -163,7 +163,7 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// All the asset types, in the order of the filters.
-pub const ALL_KINDS: [AssetKind; 24] = [
+pub const ALL_KINDS: [AssetKind; 25] = [
     AssetKind::Scene,
     AssetKind::Actor,
     AssetKind::Terrain,
@@ -188,6 +188,7 @@ pub const ALL_KINDS: [AssetKind; 24] = [
     AssetKind::Script,
     AssetKind::WeatherPreset,
     AssetKind::Climate,
+    AssetKind::AiQuery,
 ];
 
 /// English name of an asset type, for the interface.
@@ -216,6 +217,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Script => "Tarsia Script",
         AssetKind::WeatherPreset => "Weather Preset",
         AssetKind::Climate => "Climate",
+        AssetKind::AiQuery => oxide_protocol::ai::QUERY_LABEL,
         AssetKind::Actor => oxide_protocol::actors::LABEL,
     }
 }
@@ -246,6 +248,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Script => "script",
         AssetKind::WeatherPreset => "weather_preset",
         AssetKind::Climate => "climate",
+        AssetKind::AiQuery => "ai_query",
         AssetKind::Actor => "actor",
     }
 }
@@ -330,9 +333,13 @@ pub struct ProjectState {
     pub kind_filter: Vec<AssetKind>,
     /// "In This Level": only the `.ox` files that run in the open level.
     pub in_level_only: bool,
+    /// Only what is not committed.
+    pub not_committed_only: bool,
     /// Those files, refreshed by whoever shows them
     /// ([`crate::level_scripts::in_level_paths`]).
     pub in_level_paths: std::collections::HashSet<String>,
+    /// The assets git does not have as they are (`crate::git`).
+    pub not_committed: std::collections::HashSet<String>,
     /// Grows with every project opened: the results of a previous one are discarded.
     generation: u64,
     /// The thumbnails the game draws are being requested.
@@ -379,7 +386,9 @@ impl ProjectState {
                 revealed: None,
                 kind_filter: Vec::new(),
                 in_level_only: false,
+                not_committed_only: false,
                 in_level_paths: Default::default(),
+                not_committed: Default::default(),
                 generation: 0,
                 asking_thumbnails: false,
             }
@@ -459,6 +468,7 @@ impl ProjectState {
         self.search = String::new();
         self.kind_filter.clear();
         self.in_level_only = false;
+        self.not_committed_only = false;
         self.busy = None;
         self.queued = None;
         self.dirty = None;
@@ -777,13 +787,14 @@ impl ProjectState {
         open.assets_of(&self.folder, self.filtering(), &self.search, &self.kind_filter)
             .into_iter()
             .filter(|record| !self.in_level_only || self.in_level_paths.contains(&record.path))
+            .filter(|record| !self.not_committed_only || self.not_committed.contains(&record.path))
             .cloned()
             .collect()
     }
 
     /// `true` with a search text or a type filter active.
     pub fn filtering(&self) -> bool {
-        !self.search.trim().is_empty() || !self.kind_filter.is_empty() || self.in_level_only
+        !self.search.trim().is_empty() || !self.kind_filter.is_empty() || self.in_level_only || self.not_committed_only
     }
 
     /// Takes the Content Browser to the folder of the asset and selects it.
@@ -801,6 +812,7 @@ impl ProjectState {
         self.search.clear();
         self.kind_filter.clear();
         self.in_level_only = false;
+        self.not_committed_only = false;
     }
 
     /// The thumbnail of an asset, if ready; otherwise it asks the worker

@@ -203,6 +203,8 @@ commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
 
 ## Behavior trees and state machines
 
+What the agents see and hear, and how they choose where to go, is in [ai.md](ai.md).
+
 ```ron
 // Content/ai/hunter.bt.ron
 Selector([
@@ -235,6 +237,7 @@ fn chase(mut q: Query<(&mut BehaviorTreeRunner, &mut NavAgent)>, player: Single<
 | `Check((key, test))` | Checks the blackboard. `test`: `IsTrue`, `IsFalse`, `Greater(x)`, `Less(x)`, `Equals(v)`, `Exists`, `Missing`. |
 | `Action("name")` | Implemented by the game. It stays `Running` until a system calls `succeed()` or `fail()`; if the branch is interrupted, `is_running` returns false. |
 | `Wait(s)`, `Set(key, value)` | Wait; write to the blackboard. |
+| `Query(query: "ai/cover.oxquery", key: "cover")` | Asks an AI Query and puts the place in the blackboard; fails when none is good ([ai.md](ai.md)). |
 
 ### State machines
 

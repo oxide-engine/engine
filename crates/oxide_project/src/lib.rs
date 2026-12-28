@@ -21,6 +21,7 @@ pub mod collision;
 pub mod cvars;
 #[cfg(feature = "index")]
 pub mod db;
+pub mod git;
 pub mod gltf;
 pub mod guid;
 pub mod kind;

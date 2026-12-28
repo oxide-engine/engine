@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod actors;
+pub mod ai;
 pub mod animation;
 pub mod audio;
 pub mod cvar;
@@ -86,6 +87,10 @@ pub mod methods {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Hello {
     pub protocol_version: u32,
+    /// The graphics card has not what virtual geometry needs: models are drawn as normal
+    /// meshes. With a default, because the answer of a game of another version is read too.
+    #[serde(default)]
+    pub without_virtual_geometry: bool,
 }
 
 /// Rectangle of the viewport in physical pixels, relative to the client area of

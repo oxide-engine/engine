@@ -274,19 +274,8 @@ impl Project {
         let project = Self { root: root.to_owned(), file, config };
         project.save()?;
         std::fs::create_dir_all(project.content_dir())?;
-        // Appended to an existing `.gitignore` (for example the template's).
-        let ignore = root.join(".gitignore");
-        let mut text = std::fs::read_to_string(&ignore).unwrap_or_default();
-        for line in [format!("/{CACHE_DIR}/"), "/Build/".to_owned(), format!("/{USER_CVARS_FILE}")] {
-            if !text.lines().any(|existing| existing.trim() == line) {
-                if !text.is_empty() && !text.ends_with('\n') {
-                    text.push('\n');
-                }
-                text.push_str(&line);
-                text.push('\n');
-            }
-        }
-        std::fs::write(&ignore, text)?;
+        // Added to those of the template, if it brings them.
+        crate::git::write_files(root)?;
         Ok(project)
     }
 
@@ -458,7 +447,7 @@ name = \"X\"
         std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
         let mut project = Project::create(&root, "Test").unwrap();
         let ignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
-        assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n/Saved/cvars.toml\n");
+        assert_eq!(ignore, "/target\n/.oxide/\n/Build/\n/Saved\n*.pdb\n");
         assert!(project.game_dir().is_err());
         std::fs::write(root.join("Cargo.toml"), "[package]").unwrap();
         assert_eq!(project.game_dir().unwrap(), root);

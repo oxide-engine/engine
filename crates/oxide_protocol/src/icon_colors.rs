@@ -29,6 +29,9 @@ pub const CAMERA: u32 = 0xe6e9ee;
 /// Where the player starts: green.
 pub const PLAYER_START: u32 = 0x7fd08a;
 
+/// The AI: teams, senses, queries: rose.
+pub const AI: u32 = 0xf28ba8;
+
 /// Sky, fog, reflection probes and Render Settings: the blue family.
 pub const SKY: u32 = 0x6fb8f2;
 pub const FOG: u32 = 0xa3c6e6;

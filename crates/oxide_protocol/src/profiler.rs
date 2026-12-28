@@ -144,6 +144,9 @@ pub struct ProfilerSnapshot {
     pub cpu_main: Vec<Timing>,
     /// CPU time of the render world per phase (prepare, queue, render…).
     pub cpu_render: Vec<Timing>,
+    /// What the AI takes of the game thread (queries, senses); empty without agents.
+    #[serde(default)]
+    pub cpu_ai: Vec<Timing>,
     /// GPU passes, the most expensive first.
     pub gpu: Vec<PassTiming>,
     /// Sum of the top-level GPU passes, ms.

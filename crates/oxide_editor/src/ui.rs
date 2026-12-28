@@ -368,6 +368,7 @@ pub fn pretty_name(name: &str) -> String {
         }
         start_word = false;
     }
+    let mut out = out.split(' ').map(|word| if let "Ai" | "Ui" = word { word.to_uppercase() } else { word.to_owned() }).collect::<Vec<_>>().join(" ");
     out.push_str(generic);
     out
 }
@@ -532,6 +533,8 @@ mod tests {
         assert_eq!(pretty_name("CascadeShadowConfig"), "Cascade Shadow Config");
         assert_eq!(pretty_name("HDRSettings"), "HDR Settings");
         assert_eq!(pretty_name("translation"), "Translation");
+        assert_eq!(pretty_name("AiSenses"), "AI Senses");
+        assert_eq!(pretty_name("Aim"), "Aim");
         assert_eq!(pretty_name("0"), "0");
         assert_eq!(pretty_name("MeshMaterial3d<bevy_pbr::StandardMaterial>"), "Mesh Material3d<bevy_pbr::StandardMaterial>");
     }

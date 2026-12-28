@@ -292,7 +292,8 @@ pub mod methods {
     /// editor's own view. Without parameters only answers `{ entity }`.
     pub const VIEWPORT_LOOK_THROUGH: &str = "viewport.look_through";
     /// `{ "colliders"?, "navmesh"?, "grid"?, "gizmos"?, "skeletons"?, "icons"?,
-    /// "volumes"?, "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"? }`
+    /// "volumes"?, "zones"?, "zone_weights"?, "game_view"?, "outline"?, "audio_radii"?,
+    /// "ai_sight"?, "ai_memory"?, "ai_noises"?, "ai_queries"?, "ai_all"? }`
     /// (bool): what is shown over the scene (`icons`: the actor icons;
     /// `volumes`: the outlines of triggers, fog volumes and reflection probes;
     /// `zones`: a faint outline of every zone; `zone_weights`: the weight of
@@ -762,6 +763,36 @@ pub mod methods {
     /// `{ "path", "from"?, "overwrite"?, …values }`: a new project preset, empty or a
     /// copy of another (*Copy to Project* of an engine preset).
     pub const WEATHER_PRESET_NEW: &str = "weather.preset.new";
+    /// `{ "panel"?: bool }`: how the project is with git (`docs/git.md`): `{ state, branch,
+    /// files: [{ path, change, size }], not_pushed, identity, suggestions, unsaved }`. The
+    /// paths are from the folder of the project. `panel` opens or closes the panel.
+    pub const GIT_STATUS: &str = "git.status";
+    /// `{ "message", "paths"? }`: commits files or folders of the project as they are on the
+    /// disk (default: everything), and nothing else; answers `{ commit, files, left }`.
+    pub const GIT_COMMIT: &str = "git.commit";
+    /// `{ "paths" }`: takes files or folders back to the last commit. What was changed is
+    /// lost; new files go to the Recycle Bin.
+    pub const GIT_DISCARD: &str = "git.discard";
+    /// `{ "apply"?: bool }`: the lines `.gitignore` and `.gitattributes` should have and do
+    /// not; with `apply` they are added.
+    pub const GIT_IGNORE: &str = "git.ignore";
+    /// No parameters: makes a git repository of the project ("Start Version Control").
+    pub const GIT_START: &str = "git.start";
+    /// `{ "path" }`: an AI query (`.oxquery`, `docs/ai.md`): `{ query, text }`, as JSON and
+    /// as the text of its file.
+    pub const AI_QUERY_GET: &str = "ai.query.get";
+    /// `{ "path", "query" }`: writes a query, given as JSON or as the text of the file; a
+    /// new file is made. What the game would refuse (too many points) is an error.
+    pub const AI_QUERY_SET: &str = "ai.query.set";
+    /// `{ "path" | "query", "entity"? | "at"?, "target"?, "limit"? }`: runs a query now and
+    /// answers `{ picked, good, count, candidates, tests, ms, … }`: the candidates from the
+    /// best, each with the value and the score of every test, or the test that dropped it.
+    /// Without `entity` and `at` the selected object asks.
+    pub const AI_QUERY_RUN: &str = "ai.query.run";
+    /// `{ "entity"?, "ago"? }`: the agents of the running game (`{ agents, chosen, … }`)
+    /// and, of one, what it knows of the others and how, its blackboard, state, behavior
+    /// tree and queries; now or up to twenty seconds ago.
+    pub const AI_DEBUG: &str = "ai.debug";
     /// `{ "entity" }`: the points of a spline (`{ entity, closed, length,
     /// points: [{ position, world, mode, tangent, width, roll }], selected }`).
     /// A spline is the outline of a region zone (`entity.create kind=zone_region`).
@@ -1379,7 +1410,7 @@ pub mod methods {
         (MUSIC_STOP, r#"{ "fade"?: seconds }"#),
         (LEVEL_OPEN, r#"{ "path": <.scn.ron content path>, "at"?: "now" | "next_beat" | "next_bar" }"#),
         (LEVEL_CURRENT, "{}"),
-        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" }"#),
+        (PANEL_SHOW, r#"{ "panel": "viewport" | "outliner" | "details" | "output_log" | "content_browser" | "import_settings" | "render_settings" | "lights" | "audio_mixer" | "particles" | "profiler" | "animation" | "landscape" | "console_variables" | "reference_viewer" | "live" | "outputs" | "find_in_project" | "track_timeline" | "level_settings" | "water" | "vertex_paint" | "players" | "ai_debugger" }"#),
         (PANEL_FLOAT, r#"{ "panel", "x"?: px, "y"?: px }"#),
         (PANEL_DOCK, r#"{ "panel", "window"?: "main" | <id>, "next_to"?: <panel>, "zone"?: "center" | "left" | "right" | "top" | "bottom" }"#),
         (PANEL_CLOSE, r#"{ "panel": <panel> }"#),
@@ -1460,7 +1491,7 @@ pub mod methods {
         (VIEWPORT_CAMERA_SPEED, r#"{ "speed"?: m/s }"#),
         (VIEWPORT_QUALITY, r#"{ "anti_aliasing"?: "scene" | "off" | "fxaa" | "smaa" | "taa" | "tsr", "textures"?, "shadows"?, "effects"?: "low" | "medium" | "high", "resolution"?: 0 (what the antialiasing wants) | 50 | 75 | 100 }"#),
         (VIEWPORT_LOOK_THROUGH, r#"{ "entity"?: <id> | "name"?: string } | { "off": true } | {}"#),
-        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool }"#),
+        (VIEWPORT_SHOW, r#"{ "colliders"?: bool, "navmesh"?: bool, "grid"?: bool, "gizmos"?: bool, "skeletons"?: bool, "icons"?: bool, "volumes"?: bool, "zones"?: bool, "zone_weights"?: bool, "game_view"?: bool, "outline"?: bool, "audio_radii"?: bool, "water_cost"?: bool, "ai_sight"?: bool, "ai_memory"?: bool, "ai_noises"?: bool, "ai_queries"?: bool, "ai_all"?: bool }"#),
         (VIEWPORT_SELECTION_STYLE, r##"{ "color"?: "#rrggbb", "width"?: px, "hover"?: bool }"##),
         (PREFERENCES_LIST, r#"{ "section"?: "appearance" | "viewport" | "build" | "startup" | "language" | "keyboard", "search"?: string }"#),
         (PREFERENCES_GET, r#"{ "key": "<section>.<name>" }"#),
@@ -1613,6 +1644,15 @@ pub mod methods {
         (WEATHER_PRESET_GET, r#"{ "path": "rain" | <content path .oxweather> }"#),
         (WEATHER_PRESET_SET, r#"{ "path": <content path .oxweather>, "name"?: s, "icon"?: "Rain", "cloud_coverage"?: 0-1, "fog"?: 0-1, "rain"?: 0-1, "snow"?: 0-1, "dust"?: 0-1, "thunder"?: 0-1, "gusts"?: 0-1, "wind"?: m/s | [x, y], "wind_from_sky"?: bool }"#),
         (WEATHER_PRESET_NEW, r#"{ "path": <content path .oxweather>, "from"?: "rain" | <path>, "overwrite"?: bool, ...values }"#),
+        (GIT_STATUS, r#"{ "panel"?: bool }"#),
+        (GIT_COMMIT, r#"{ "message", "paths"?: [<file or folder of the project>] (default: all) }"#),
+        (GIT_DISCARD, r#"{ "paths": [<file or folder of the project>] }"#),
+        (GIT_IGNORE, r#"{ "apply"?: bool }"#),
+        (GIT_START, "{}"),
+        (AI_QUERY_GET, r#"{ "path": <.oxquery> }"#),
+        (AI_QUERY_SET, r#"{ "path": <.oxquery>, "query": <text of the file> | { "generators": […], "tests": […], "pick": "Best" } }"#),
+        (AI_QUERY_RUN, r#"{ "path"?: <.oxquery>, "query"?: <text> | {…}, "entity"?: id (default: the selected one), "at"?: [x, y, z], "target"?: id, "limit"?: n }"#),
+        (AI_DEBUG, r#"{ "entity"?: id, "ago"?: seconds }"#),
         (SPLINE_GET, r#"{ "entity": <id> }"#),
         (WATER_QUERY, r#"{ "position"?: [x, y, z] }"#),
         (WATER_BODIES, "{}"),
@@ -1647,7 +1687,7 @@ pub mod methods {
         (CONTENT_SEARCH, r#"{ "text": string, "kind"?: <kind> }"#),
         (CONTENT_FIND, r#"{ "text": string, "kinds"?: [<kind>], "limit"?: number, "show"?: bool }"#),
         (CONTENT_INFO, r#"{ "path": <content path> }"#),
-        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level) }"#),
+        (CONTENT_BROWSE, r#"{ "folder"?: string, "search"?: string, "kind"?: <kind> | null, "kinds"?: [<kind>], "select"?: <asset or folder> | [<asset or folder>] | null, "in_level"?: bool (only the .ox files that run in the open level), "not_committed"?: bool (only what is new or changed for git) }"#),
         (CONTENT_VIEW, r#"{ "thumbnail_size"?: number (0 = list) }"#),
         (CONTENT_REVEAL, r#"{ "path": <content path> }"#),
         (CONTENT_CREATE, r#"{ "kind": "scene" | "script" | "patch" | "material" | "material_instance" | "material_function" | "effect" | "animation" | "ui" | "ui_theme" | "locale", "name": string, "folder"?: string, "parent"?: <content path> }"#),

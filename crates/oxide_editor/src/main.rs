@@ -46,7 +46,10 @@ mod control_collision;
 mod control_terrain;
 mod control_ui;
 mod control_wave;
+mod git;
+mod control_ai;
 mod control_weather;
+mod query_editor;
 mod weather_editor;
 mod create_asset;
 mod curve_editor;
@@ -138,6 +141,7 @@ fn main() {
         })
         .detach();
         ProjectState::init(cx);
+        crate::git::ProjectGit::init(cx);
         Panels::init(cx);
         workspace::OutputDrawer::init(cx);
         workspace::CommandPaletteState::init(cx);

@@ -143,9 +143,15 @@ impl Plugin for OxideRemotePlugin {
     }
 }
 
-fn hello(In(_): In<Option<Value>>) -> BrpResult {
+/// There when the graphics card cannot draw virtual geometry: the runtime, which knows the
+/// renderer, puts it here and the editor says it.
+#[derive(Resource)]
+pub struct WithoutVirtualGeometry;
+
+fn hello(In(_): In<Option<Value>>, normal_meshes: Option<Res<WithoutVirtualGeometry>>) -> BrpResult {
     Ok(serde_json::to_value(Hello {
         protocol_version: PROTOCOL_VERSION,
+        without_virtual_geometry: normal_meshes.is_some(),
     })
     .expect("Hello always serializes"))
 }
