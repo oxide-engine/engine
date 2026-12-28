@@ -1,7 +1,7 @@
 //! The model of a material graph and its on-disk format (`.oxmat`,
 //! `.oxmatfn`: RON).
 
-use super::types::Value;
+use crate::types::Value;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -157,7 +157,7 @@ impl Default for MaterialSettings {
     }
 }
 
-/// A node. `kind` is the name of the type in the library ([`super::nodes`]).
+/// A node. `kind` is the name of the type in the library ([`crate::nodes`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
@@ -296,15 +296,15 @@ impl MaterialGraph {
             description: String::new(),
             next_id: 1,
         };
-        graph.add_node(super::nodes::MATERIAL_OUTPUT, [0.0, 0.0]);
+        graph.add_node(crate::nodes::MATERIAL_OUTPUT, [0.0, 0.0]);
         graph
     }
 
     /// An empty function: an input and an output connected.
     pub fn new_function() -> Self {
         let mut graph = Self { kind: GraphKind::Function, nodes: Vec::new(), next_id: 1, ..Self::new_material() };
-        let input = graph.add_node(super::nodes::FUNCTION_INPUT, [-300.0, 0.0]);
-        let output = graph.add_node(super::nodes::FUNCTION_OUTPUT, [100.0, 0.0]);
+        let input = graph.add_node(crate::nodes::FUNCTION_INPUT, [-300.0, 0.0]);
+        let output = graph.add_node(crate::nodes::FUNCTION_OUTPUT, [100.0, 0.0]);
         graph.connect(PinRef::new(input, "out"), PinRef::new(output, "value"));
         graph
     }
@@ -319,7 +319,7 @@ impl MaterialGraph {
     pub fn add_node(&mut self, kind: &str, pos: [f32; 2]) -> NodeId {
         let id = self.alloc_id();
         let mut node = Node::new(id, kind, pos);
-        if let Some(def) = super::nodes::find(kind) {
+        if let Some(def) = crate::nodes::find(kind) {
             for prop in &def.props {
                 node.props.insert(prop.name.to_owned(), prop.default.clone());
             }
@@ -379,7 +379,7 @@ impl MaterialGraph {
 
     /// The Material Output node (the first, if by mistake there is more than one).
     pub fn output_node(&self) -> Option<&Node> {
-        self.nodes.iter().find(|n| n.kind == super::nodes::MATERIAL_OUTPUT)
+        self.nodes.iter().find(|n| n.kind == crate::nodes::MATERIAL_OUTPUT)
     }
 
     /// The exposed parameters, in the order of the nodes (by group and then name
@@ -387,7 +387,7 @@ impl MaterialGraph {
     pub fn parameters(&self) -> Vec<Parameter> {
         let mut parameters: Vec<Parameter> = Vec::new();
         for node in &self.nodes {
-            let Some(def) = super::nodes::find(&node.kind) else { continue };
+            let Some(def) = crate::nodes::find(&node.kind) else { continue };
             let Some(param_ty) = def.parameter else { continue };
             let name = node.prop_text("name").unwrap_or_default().trim().to_owned();
             if name.is_empty() || parameters.iter().any(|p| p.name == name) {

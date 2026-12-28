@@ -8470,6 +8470,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxide_material"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "ron",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "oxide_net"
 version = "0.1.0"
 dependencies = [
@@ -8554,6 +8564,7 @@ dependencies = [
  "nonmax",
  "oxide_axes",
  "oxide_cvar",
+ "oxide_material",
  "oxide_protocol",
  "oxide_weather_core",
  "oxide_zones",

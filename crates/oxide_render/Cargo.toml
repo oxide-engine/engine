@@ -22,6 +22,8 @@ oxide_cvar = { workspace = true, optional = true }
 oxide_zones = { workspace = true, optional = true }
 # The weather's values, presets and functions of time (no Bevy).
 oxide_weather_core = { workspace = true }
+# The graph materials without the renderer: `material_graph::core`.
+oxide_material = { workspace = true }
 # The axes of the world and the conversions of what comes with Y up.
 oxide_axes = { workspace = true }
 # The render phase of the selection outline (`outline/mask.rs`): the same

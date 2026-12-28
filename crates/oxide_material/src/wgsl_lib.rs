@@ -34,7 +34,7 @@ pub fn collect(names: impl IntoIterator<Item = &'static str>) -> String {
     out
 }
 
-/// The weather (`crate::weather_shader`) in a material: the bindings are the ones
+/// The weather (`crate::weather`) in a material: the bindings are the ones
 /// `material_graph::runtime` and `facet::material` fill.
 /// The virtual texture of the ground for who has none: the terrain itself, whose layers
 /// would read what they are writing, and the checks without a game. The modules of the
@@ -135,7 +135,7 @@ pub fn reads_tiles(body: &str, slot: usize) -> bool {
 /// The body of a graph that can read virtual textures, with their numbers in the binding 119.
 pub fn with_tiles(body: &str) -> String {
     let mut out = body.to_owned();
-    for slot in 0..super::codegen::MAX_TEXTURES {
+    for slot in 0..crate::codegen::MAX_TEXTURES {
         let [repeat, clamp, triplanar, normal] = tiled_reads(slot);
         out = out.replace(&repeat, &format!("oxmat_sample({slot}u, false, oxmat_tex{slot}, oxmat_sampler_repeat, "));
         out = out.replace(&clamp, &format!("oxmat_sample({slot}u, true, oxmat_tex{slot}, oxmat_sampler_clamp, "));
@@ -150,11 +150,11 @@ pub fn with_tiles(body: &str) -> String {
 }
 
 const WEATHER: &str = concat!(
-    include_str!("../../weather/types.wgsl"),
+    include_str!("weather/types.wgsl"),
     "\n@group(OXMAT_GROUP) @binding(123) var<uniform> oxw_data: OxwData;\n",
     "@group(OXMAT_GROUP) @binding(124) var oxw_map_depth: texture_2d<f32>;\n",
     "@group(OXMAT_GROUP) @binding(125) var<uniform> oxw_map: OxwMap;\n\n",
-    include_str!("../../weather/functions.wgsl"),
+    include_str!("weather/functions.wgsl"),
 );
 
 pub const HELPERS: &[Helper] = &[

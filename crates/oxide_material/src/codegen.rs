@@ -9,15 +9,15 @@
 //! - `body`: pure WGSL (structs, bindings, helpers and the three functions
 //!   `oxmat_surface`, `oxmat_opacity`, `oxmat_wpo`), which naga validates on its own;
 //! - `wesl`: the module for Bevy, that is `body` plus the entry points that
-//!   hook it into the passes of `StandardMaterial` ([`super::wesl`]).
+//!   hook it into the passes of `StandardMaterial` ([`crate::wesl`]).
 //!
 //! The validation ([`validate`]) uses the same emitter on all the nodes,
 //! even those not connected to the output, and collects the errors per node.
 
-use super::graph::{BlendMode, GraphKind, MaterialGraph, MaterialSettings, Node, NodeId, PinRef, ShadingModel, WeatherResponse, fnv1a};
-use super::nodes::{self, NodeDef, PinDef, PinDefault, PinKind};
-use super::types::{PinType, Value, convert_expr};
-use super::wgsl_lib;
+use crate::graph::{BlendMode, GraphKind, MaterialGraph, MaterialSettings, Node, NodeId, PinRef, ShadingModel, WeatherResponse, fnv1a};
+use crate::nodes::{self, NodeDef, PinDef, PinDefault, PinKind};
+use crate::types::{PinType, Value, convert_expr};
+use crate::wgsl_lib;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -228,7 +228,7 @@ impl Compiled {
 
     /// The WESL module for Bevy when some of the textures are virtual.
     pub fn wesl_with_tiles(&self) -> String {
-        super::wesl::module(&self.body, &self.settings, self.uses_wpo, self.uses_ground, self.uses_transmission, true)
+        crate::wesl::module(&self.body, &self.settings, self.uses_wpo, self.uses_ground, self.uses_transmission, true)
     }
 
     /// The function that says what the material writes in the virtual texture of the ground.
@@ -291,8 +291,8 @@ pub fn layer_types() -> &'static str {
 pub fn layer_weather(texture: &str) -> String {
     format!(
         "{}\nvar<private> oxw_data: OxwData;\nvar<private> oxw_map: OxwMap;\n\n{}\n",
-        crate::weather_shader::TYPES,
-        crate::weather_shader::FUNCTIONS.replace("oxw_map_depth", texture)
+        crate::weather::TYPES,
+        crate::weather::FUNCTIONS.replace("oxw_map_depth", texture)
     )
 }
 
@@ -1455,7 +1455,7 @@ pub fn compile(graph: &MaterialGraph, lib: &dyn FunctionLibrary, options: &Compi
 
     let uses_weather = shared.helpers.contains("weather");
     let uses_ground = shared.helpers.contains("ground");
-    let wesl = super::wesl::module(&body, &settings, uses_wpo, uses_ground, uses_transmission, false);
+    let wesl = crate::wesl::module(&body, &settings, uses_wpo, uses_ground, uses_transmission, false);
     let hash = fnv1a(wesl.as_bytes());
     Ok(Compiled {
         wesl,

@@ -8,7 +8,7 @@
 //! - [`preview`] (feature `bevy`): the preview for the editor, rendered by the game.
 //! - [`tessellation`] (feature `bevy`): meshes subdivided for Displacement.
 
-pub mod core;
+pub use oxide_material as core;
 
 #[cfg(feature = "bevy")]
 pub mod clock;

@@ -99,8 +99,7 @@ pub mod camera_memory;
 #[cfg(feature = "bevy")]
 pub mod vertex_paint;
 /// The weather for the shaders, shared by its passes and the material graph.
-#[path = "weather/shader.rs"]
-pub mod weather_shader;
+pub use oxide_material::weather as weather_shader;
 #[cfg(feature = "bevy")]
 mod temporal_upscale;
 #[cfg(feature = "bevy")]

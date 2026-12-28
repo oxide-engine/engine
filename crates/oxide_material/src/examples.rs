@@ -2,10 +2,10 @@
 //! code: the files are regenerated with `oxide material examples <folder>` and a
 //! test checks that those in the repository are up to date and compile.
 
-use super::graph::{BlendMode, Comment, MaterialGraph, NodeId, WeatherResponse};
-use super::instance::MaterialInstance;
-use super::nodes;
-use super::types::{RampStop, Value};
+use crate::graph::{BlendMode, Comment, MaterialGraph, NodeId, WeatherResponse};
+use crate::instance::MaterialInstance;
+use crate::nodes;
+use crate::types::{RampStop, Value};
 
 /// Where the examples are in the Content.
 pub const FOLDER: &str = "materials";

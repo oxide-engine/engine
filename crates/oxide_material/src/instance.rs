@@ -4,9 +4,9 @@
 //! the textures change. Static switches are an exception, as they choose the code: with
 //! values different from the parent the instance has a variant of its own of the shader.
 
-use super::codegen::{Compiled, MAX_PARAMS, MAX_TEXTURES};
-use super::graph::{FORMAT_VERSION, INSTANCE_EXTENSION, MaterialGraph};
-use super::types::{PinType, Value};
+use crate::codegen::{Compiled, MAX_PARAMS, MAX_TEXTURES};
+use crate::graph::{FORMAT_VERSION, INSTANCE_EXTENSION, MaterialGraph};
+use crate::types::{PinType, Value};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

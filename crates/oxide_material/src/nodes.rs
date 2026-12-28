@@ -5,8 +5,8 @@
 //! in braces are the input pins already converted, `{T}` is the dynamic type
 //! of the node); the others a function ([`CustomEmit`]).
 
-use super::codegen::{NodeCtx, Out, R, Stage};
-use super::types::{self, PinType, Value};
+use crate::codegen::{NodeCtx, Out, R, Stage};
+use crate::types::{self, PinType, Value};
 use std::sync::LazyLock;
 
 pub const MATERIAL_OUTPUT: &str = "material_output";
@@ -104,7 +104,7 @@ pub struct NodeDef {
     pub static_parameter: bool,
     /// Uses derivatives or screen data: not valid for World Position Offset.
     pub fragment_only: bool,
-    /// Functions of [`super::wgsl_lib`] to include (template nodes).
+    /// Functions of [`crate::wgsl_lib`] to include (template nodes).
     pub helpers: &'static [&'static str],
     pub custom: Option<CustomEmit>,
     /// Does not appear in the "add node" menu of the materials.
@@ -934,7 +934,7 @@ fn emit_material_output(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     for (pin, ty) in pins {
         failed |= ctx.input_as(&pin, ty).is_err();
     }
-    if failed { Err(super::codegen::Reported) } else { Ok(Vec::new()) }
+    if failed { Err(crate::codegen::Reported) } else { Ok(Vec::new()) }
 }
 
 /// The node puts the weather on the surface: with the material's Weather on
@@ -1302,7 +1302,7 @@ fn node_sampler(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
 fn sample(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<String> {
     let texture = node_texture(ctx)?;
     // A procedural texture: computed here, at these UVs if they are connected.
-    if super::codegen::procedural_node(&texture).is_some() {
+    if crate::codegen::procedural_node(&texture).is_some() {
         let uv = if ctx.is_connected("uv") { Some(ctx.input_as("uv", PinType::Vec2)?) } else { None };
         return ctx.procedural_at(&texture, uv);
     }
@@ -1337,7 +1337,7 @@ fn emit_normal_map(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 
 fn emit_triplanar(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let texture = node_texture(ctx)?;
-    if super::codegen::procedural_node(&texture).is_some() {
+    if crate::codegen::procedural_node(&texture).is_some() {
         return ctx.error("Triplanar projects a texture asset: connect World Position to the procedural texture's UV input instead");
     }
     let position = ctx.input_as("position", PinType::Vec3)?;
@@ -1359,7 +1359,7 @@ fn emit_triplanar(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
 
 fn emit_triplanar_normal(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     let texture = node_texture(ctx)?;
-    if super::codegen::procedural_node(&texture).is_some() {
+    if crate::codegen::procedural_node(&texture).is_some() {
         return ctx.error("Triplanar projects a texture asset: connect World Position to the procedural texture's UV input instead");
     }
     let position = ctx.input_as("position", PinType::Vec3)?;
@@ -1528,7 +1528,7 @@ fn emit_procedural(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
     if let Some(cell) = cell {
         outs.push(out("cell", cell, PinType::Float));
     }
-    outs.push(out(PROCEDURAL_TEXTURE_PIN, super::codegen::procedural_marker(ctx.node().id), PinType::Texture2d));
+    outs.push(out(PROCEDURAL_TEXTURE_PIN, crate::codegen::procedural_marker(ctx.node().id), PinType::Texture2d));
     Ok(outs)
 }
 
@@ -1554,7 +1554,7 @@ fn emit_parallax_occlusion(ctx: &mut NodeCtx<'_, '_, '_, '_>) -> R<Vec<Out>> {
         "A" => "a",
         _ => "r",
     };
-    let procedural = super::codegen::procedural_node(&texture).is_some();
+    let procedural = crate::codegen::procedural_node(&texture).is_some();
     let p = ctx.unique("pom");
     let tbn = ctx.tbn();
     let uv0 = ctx.bind(PinType::Vec2, &uv);

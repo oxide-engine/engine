@@ -1,14 +1,16 @@
-//! The core of the graph materials, without Bevy: used by the game (to
-//! compile the `.oxmat` files on load), the importer and the editor.
+//! The graph materials: the model, the nodes, the checks and the shaders they
+//! become. No Bevy, no GPUI and no C or C++ libraries: the game uses it to compile the
+//! `.oxmat` files when it loads them, the importer, the CLI and the editor to read and
+//! edit them, and the Materia Editor in the browser (`docs/material-graph.md`).
 //!
 //! - [`types`]: pin types, values, implicit conversions;
-//! - [`graph`]: the model and the RON format (`.oxmat`, `.oxmatfn`), with
-//!   version and migration;
+//! - [`graph`]: the model and the RON format (`.oxmat`, `.oxmatfn`);
 //! - [`nodes`]: the node library;
 //! - [`codegen`]: validation and WGSL generation;
 //! - [`wesl`]: the WESL module for Bevy's passes;
 //! - [`instance`]: material instances (`.oxmatinst`);
 //! - [`usage`]: the textures used by a graph, for the import;
+//! - [`weather`]: what the weather does to a surface, as WGSL;
 //! - [`examples`]: the template's example materials.
 
 pub mod codegen;
@@ -18,6 +20,7 @@ pub mod instance;
 pub mod nodes;
 pub mod types;
 pub mod usage;
+pub mod weather;
 pub mod wesl;
 pub mod wgsl_lib;
 

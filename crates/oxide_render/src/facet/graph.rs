@@ -485,6 +485,20 @@ mod tests {
     }
 
     #[test]
+    fn subsurface_and_weather_reach_the_facet_module() {
+        use crate::material_graph::core::{MaterialGraph, Value, WeatherResponse};
+        let mut graph = MaterialGraph::new_material();
+        assert!(super::module(&compile(graph.clone()), false).contains("const OXMAT_FACET_WEATHER: u32 = 0u;"));
+        for weather in [WeatherResponse::Ignored, WeatherResponse::Custom] {
+            graph.settings.weather = weather;
+            assert!(super::module(&compile(graph.clone()), false).contains("const OXMAT_FACET_WEATHER: u32 = 8u;"));
+        }
+        let output = graph.output_node().expect("a new material has its output").id;
+        graph.set_input(output, "subsurface", Value::Float(0.6));
+        assert!(super::module(&compile(graph), false).contains("surface.subsurface"));
+    }
+
+    #[test]
     fn the_modules_are_valid_with_and_without_virtual_textures() {
         for graph in [examples::stone(), examples::foliage()] {
             let compiled = compile(graph);

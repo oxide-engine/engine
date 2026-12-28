@@ -2,9 +2,9 @@
 //! compression (a normal map goes to linear BC5, a color to sRGB BC7, data
 //! such as roughness or occlusion to linear BC7).
 
-use super::graph::{MaterialGraph, Node, NodeId};
-use super::nodes;
-use super::types::Value;
+use crate::graph::{MaterialGraph, Node, NodeId};
+use crate::nodes;
+use crate::types::Value;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
