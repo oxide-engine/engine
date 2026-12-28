@@ -11,33 +11,14 @@
 
 [[release]]
 date = "2026-12-28"
-title = "Virtual textures"
-summary = "Paths, decals and rocks become part of the ground they are on, and a texture of any size takes only the memory of the part you see."
+title = "Agents that see, paths in the ground, and Git in the editor"
+summary = "Agents see, hear and choose where to go. Paths and decals become part of the ground, and huge textures take little memory. The editor commits your work to Git."
 also = [
     "New Materia Editor nodes: Blend with Ground, Runtime Virtual Texture Sample and Runtime Virtual Texture Output.",
     "Pictures named `skin.1001.png`, `skin.1002.png`… (UDIM) are imported as one texture.",
     "New view modes in the Virtual Texture group: Pages, Levels and Missing. The Profiler shows the memory of each kind and how much of it is in use.",
     "Projects with many large textures import several times faster.",
     "The valley of the Landscape template has two new trails, and its ground takes about half the time to draw on cliffs and seen from above.",
-]
-
-[[release.highlight]]
-title = "Paths and decals drawn in the ground"
-text = "Add > Landscape Path draws a road or a trail along a spline and keeps the plants off it. Add > Ground Decal lays leaves, mud or tracks on the ground and follows its shape. Rocks and plants that blend with the ground take the colors of the path they stand on. Settings: Landscape panel, Manage > Runtime Virtual Texture."
-media = "ground-path.webp"
-docs = "rendering/terrain"
-
-[[release.highlight]]
-title = "8K textures without the memory of 8K"
-text = "A texture of 8192 pixels or more is cut into tiles when you import it, and the game keeps on the graphics card only the tiles in view. It works on models, on material graphs and in packaged games. Turn it on or off for each texture in Import Settings > Virtual Texture, and choose the size in the Project Settings."
-media = "virtual-textures.webp"
-docs = "rendering/overview"
-
-[[release]]
-date = "2026-12-28"
-title = "Agents that see, and Git in the editor"
-summary = "Agents see, hear, remember and choose where to go, with windows that show why. And the editor says what is not committed, and commits it."
-also = [
     "Profiler: what the AI takes of each frame.",
     "The editor says when the graphics card cannot draw Virtual Geometry and the normal meshes are used instead.",
 ]
@@ -66,6 +47,18 @@ title = "Why did it do that?"
 text = "Window > AI Debugger (Shift+8) says what each agent sees, remembers and is doing, and how it chose. It keeps the last 20 seconds: pause, and go back to the moment."
 media = "ai-debugger.webp"
 docs = "gameplay/ai"
+
+[[release.highlight]]
+title = "Paths and decals drawn in the ground"
+text = "Add > Landscape Path draws a road or a trail along a spline and keeps the plants off it. Add > Ground Decal lays leaves, mud or tracks on the ground and follows its shape. Rocks and plants that blend with the ground take the colors of the path they stand on. Settings: Landscape panel, Manage > Runtime Virtual Texture."
+media = "ground-path.webp"
+docs = "rendering/terrain"
+
+[[release.highlight]]
+title = "8K textures without the memory of 8K"
+text = "A texture of 8192 pixels or more is cut into tiles when you import it, and the game keeps on the graphics card only the tiles in view. It works on models, on material graphs and in packaged games. Turn it on or off for each texture in Import Settings > Virtual Texture, and choose the size in the Project Settings."
+media = "virtual-textures.webp"
+docs = "rendering/overview"
 
 [[release.highlight]]
 title = "Git in the status bar"
