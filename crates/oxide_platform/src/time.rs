@@ -97,4 +97,31 @@ mod tests {
         assert!(days(here).abs_diff(days(there)) <= 4, "{here:?}, {there:?}");
         assert!((1..=12).contains(&here.month) && (1..=31).contains(&here.day) && here.hour < 24);
     }
+
+    /// The clock of the standard library panics in a browser, and the compiler does not say so.
+    #[test]
+    fn the_runtime_asks_this_clock() {
+        /// Only on Windows.
+        const NOT_IN_A_BROWSER: [&str; 1] = ["spout.rs"];
+        fn look(folder: &std::path::Path, wrong: &mut Vec<String>) {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    look(&path, wrong);
+                } else if path.extension().is_some_and(|extension| extension == "rs") && !NOT_IN_A_BROWSER.iter().any(|name| path.ends_with(name)) {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    // What follows is tests, which a browser does not run.
+                    let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+                    let asks = |line: &&str| line.contains("std::time::") && (line.contains("Instant") || line.contains("SystemTime::now"));
+                    wrong.extend(code.lines().filter(asks).map(|line| format!("{}: {}", path.display(), line.trim())));
+                }
+            }
+        }
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut wrong = Vec::new();
+        for name in ["animation", "audio", "gameplay", "live", "net", "physics", "remote", "render", "runtime", "terrain", "ui", "water"] {
+            look(&crates.join(format!("oxide_{name}/src")), &mut wrong);
+        }
+        assert!(wrong.is_empty(), "use oxide_platform::time:\n{}", wrong.join("\n"));
+    }
 }

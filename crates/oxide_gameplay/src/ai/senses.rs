@@ -516,7 +516,7 @@ pub(super) fn sense(
     mut sensed: MessageWriter<AiSensed>,
     mut places: Local<Vec<(Entity, Vec3)>>,
 ) {
-    let started = std::time::Instant::now();
+    let started = oxide_platform::time::Instant::now();
     let dt = time.delta_secs();
     if dt <= 0.0 {
         cost.micros = 0.0;

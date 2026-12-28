@@ -371,7 +371,7 @@ impl Terrains {
     /// mistaken for the current ones.
     fn next_generation(&mut self) -> u64 {
         if self.generation == 0 {
-            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_secs());
+            let now = oxide_platform::time::SystemTime::now().duration_since(oxide_platform::time::UNIX_EPOCH).map_or(1, |t| t.as_secs());
             self.generation = (now & 0xf_ffff) << 32;
         }
         self.generation += 1 << 32;

@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::ecs::component::ComponentId;

@@ -26,6 +26,7 @@ use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, block_on, futures
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 use oxide_axes::ground;
 use oxide_remote::EditorOnly;
+#[cfg(not(target_arch = "wasm32"))]
 use oxide_render::facet::core::{dag, encode, hierarchy};
 use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetUse, Foot, OnGround};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
@@ -486,7 +487,14 @@ fn top_of(local: Affine3A, min: Vec3, max: Vec3) -> f32 {
     local.translation.z + (row * min).max(row * max).element_sum()
 }
 
+/// In a browser nobody can build virtualized geometry, nor draw it: the mesh stays as it is.
+#[cfg(target_arch = "wasm32")]
+fn convert(_: &Mesh) -> Option<FacetAsset> {
+    None
+}
+
 /// The virtualized geometry of a mesh that does not have it from the import.
+#[cfg(not(target_arch = "wasm32"))]
 fn convert(mesh: &Mesh) -> Option<FacetAsset> {
     use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues as Values};
     if mesh.primitive_topology() != PrimitiveTopology::TriangleList {

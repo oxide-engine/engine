@@ -13,12 +13,12 @@ use bevy::platform::cell::SyncCell;
 use bevy::prelude::*;
 use kira::listener::ListenerId;
 use kira::sound::static_sound::StaticSoundSettings;
+#[cfg(not(target_arch = "wasm32"))]
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle, StreamingSoundSettings};
 use kira::sound::static_sound::StaticSoundHandle;
-use kira::sound::{FromFileError, PlaybackState};
+use kira::sound::PlaybackState;
 use kira::track::{SpatialTrackBuilder, SpatialTrackHandle, TrackHandle};
 use kira::{Decibels, Easing, PlaybackRate, Tween};
-use std::io::Cursor;
 use std::time::Duration;
 
 use crate::clip::{AudioClip, ClipData};
@@ -285,13 +285,16 @@ impl PlaySound {
 
 pub(crate) enum Voice {
     Static(StaticSoundHandle),
-    Streaming(StreamingSoundHandle<FromFileError>),
+    /// Not in a browser: there every clip is decoded whole.
+    #[cfg(not(target_arch = "wasm32"))]
+    Streaming(StreamingSoundHandle<kira::sound::FromFileError>),
 }
 
 impl Voice {
     pub fn state(&self) -> PlaybackState {
         match self {
             Self::Static(h) => h.state(),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Streaming(h) => h.state(),
         }
     }
@@ -303,6 +306,7 @@ impl Voice {
     fn set_volume(&mut self, db: f32, tween: Tween) {
         match self {
             Self::Static(h) => h.set_volume(Decibels(db), tween),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Streaming(h) => h.set_volume(Decibels(db), tween),
         }
     }
@@ -310,6 +314,7 @@ impl Voice {
     fn set_rate(&mut self, rate: f64, tween: Tween) {
         match self {
             Self::Static(h) => h.set_playback_rate(PlaybackRate(rate), tween),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Streaming(h) => h.set_playback_rate(PlaybackRate(rate), tween),
         }
     }
@@ -323,6 +328,7 @@ impl Voice {
     pub fn stop_with(&mut self, tween: Tween) {
         match self {
             Self::Static(h) => h.stop(tween),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Streaming(h) => h.stop(tween),
         }
     }
@@ -331,6 +337,7 @@ impl Voice {
     pub fn position(&self) -> f64 {
         match self {
             Self::Static(h) => h.position(),
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Streaming(h) => h.position(),
         }
     }
@@ -372,12 +379,13 @@ pub(crate) fn start_voice(
             }
             .map_err(|err| err.to_string())?)
         }
+        #[cfg(not(target_arch = "wasm32"))]
         ClipData::Streaming(bytes) => {
             let mut settings = StreamingSoundSettings::new().volume(volume).playback_rate(rate);
             if spec.looping {
                 settings = settings.loop_region(clip.looped());
             }
-            let data = StreamingSoundData::from_cursor(Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
+            let data = StreamingSoundData::from_cursor(std::io::Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
             Voice::Streaming(match &mut track {
                 Some(track) => track.play(data),
                 None => bus.play(data),

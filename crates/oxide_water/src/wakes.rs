@@ -98,7 +98,7 @@ pub(crate) fn step_wakes(
         inputs.sources.clear();
         return;
     }
-    let start = std::time::Instant::now();
+    let start = oxide_platform::time::Instant::now();
     let wakes = &mut *wakes;
     wakes.grid.recenter(camera.truncate());
     // The depths measured last frame, where the grid still covers them.

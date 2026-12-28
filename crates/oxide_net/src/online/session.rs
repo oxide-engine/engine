@@ -16,7 +16,7 @@ use bevy_replicon_renet2::netcode::{
 use bevy_replicon_renet2::renet2::{ConnectionConfig, RenetClient, RenetServer};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use oxide_platform::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::browse::{Inbox, KnownServers, Sign};
 use super::clock::NetClock;

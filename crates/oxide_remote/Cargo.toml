@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
+# The clock, on every system.
+oxide_platform.workspace = true
 oxide_protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

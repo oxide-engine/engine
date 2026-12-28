@@ -45,7 +45,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// Studios open at the same time: most of a thumbnail's time is spent
 /// waiting (assets, shaders), so several run side by side.

@@ -8276,6 +8276,7 @@ dependencies = [
  "oxide_axes",
  "oxide_net",
  "oxide_physics",
+ "oxide_platform",
  "oxide_protocol",
  "oxide_remote",
  "ron",
@@ -8293,6 +8294,7 @@ dependencies = [
  "mint",
  "oxide_axes",
  "oxide_cvar",
+ "oxide_platform",
  "oxide_protocol",
  "oxide_remote",
  "ron",
@@ -8426,13 +8428,13 @@ dependencies = [
  "oxide_axes",
  "oxide_net",
  "oxide_physics",
+ "oxide_platform",
  "oxide_protocol",
  "oxide_remote",
  "oxide_spline",
  "ron",
  "serde",
  "serde_json",
- "zstd",
 ]
 
 [[package]]
@@ -8489,6 +8491,7 @@ dependencies = [
  "bevy_replicon",
  "bevy_replicon_renet2",
  "oxide_physics",
+ "oxide_platform",
  "postcard",
  "serde",
  "windows 0.61.3",
@@ -8556,6 +8559,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "oxide_axes",
+ "oxide_platform",
  "oxide_protocol",
  "raw-window-handle",
  "resvg",
@@ -8664,13 +8668,13 @@ dependencies = [
  "image",
  "oxide_axes",
  "oxide_physics",
+ "oxide_platform",
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",
  "oxide_spline",
  "serde",
  "serde_json",
- "zstd",
 ]
 
 [[package]]
@@ -8694,6 +8698,7 @@ dependencies = [
  "bevy",
  "oxide_axes",
  "oxide_physics",
+ "oxide_platform",
  "oxide_protocol",
  "oxide_remote",
  "oxide_render",

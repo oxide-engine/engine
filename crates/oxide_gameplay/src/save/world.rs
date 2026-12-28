@@ -11,7 +11,7 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use oxide_platform::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bevy::ecs::change_detection::Tick;
 use bevy::ecs::component::ComponentId;
