@@ -14,7 +14,7 @@
 //! world of the same `Arc`.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 use bevy::diagnostic::{Diagnostic, DiagnosticPath, Diagnostics, DiagnosticsStore, RegisterDiagnostic};
 use bevy::prelude::*;

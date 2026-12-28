@@ -2,14 +2,14 @@
 
 use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::io;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
+use oxide_platform::background::Workers;
 
 use super::ktx2::level_size;
 use super::{StreamedFile, StreamingInput, StreamingShared, StreamingState, TextureState};
@@ -80,8 +80,7 @@ pub(crate) struct TextureStreamer {
     textures: HashMap<AssetId<Image>, Streamed>,
     /// What Facet saw since the last frame: see [`TextureStreamer::saw`].
     seen: Vec<(AssetId<Image>, f32)>,
-    jobs: Option<Sender<Job>>,
-    ready: Mutex<Receiver<Ready>>,
+    readers: Option<Workers<Job, Ready>>,
     filling: VecDeque<Filling>,
     reading: usize,
     frame: u32,
@@ -92,34 +91,18 @@ pub(crate) struct TextureStreamer {
 impl TextureStreamer {
     /// Without somewhere to read from, the textures stay as they loaded.
     pub(crate) fn new(source: Option<(Arc<dyn FacetPageReader>, RenderDevice)>) -> Self {
-        let (results, ready) = channel();
-        let jobs = source.map(|(source, device)| {
-            let (jobs, queue) = channel::<Job>();
-            let queue = Arc::new(Mutex::new(queue));
-            for k in 0..IO_THREADS {
-                let (queue, results, source, device) = (queue.clone(), results.clone(), source.clone(), device.clone());
-                // The threads end when the streamer (and with it `jobs`) goes away.
-                let spawned = std::thread::Builder::new().name(format!("texture-io-{k}")).spawn(move || {
-                    loop {
-                        let job = queue.lock().map_err(|_| ()).and_then(|queue| queue.recv().map_err(|_| ()));
-                        let Ok(job) = job else { break };
-                        let levels = read_levels(&job.file, job.level, &*source, &device);
-                        if results.send(Ready { id: job.id, age: job.age, level: job.level, levels }).is_err() {
-                            break;
-                        }
-                    }
-                });
-                if let Err(error) = spawned {
-                    error!("texture streaming: {error}");
-                }
-            }
-            jobs
+        let readers = source.and_then(|(source, device)| {
+            let read = move |job: Job| {
+                let levels = read_levels(&job.file, job.level, &*source, &device);
+                Ready { id: job.id, age: job.age, level: job.level, levels }
+            };
+            // The threads end when the streamer goes away.
+            Workers::new("texture-io", IO_THREADS, read).inspect_err(|error| error!("texture streaming: {error}")).ok()
         });
         Self {
             textures: HashMap::new(),
             seen: Vec::new(),
-            jobs,
-            ready: Mutex::new(ready),
+            readers,
             filling: VecDeque::new(),
             reading: 0,
             frame: 0,
@@ -211,7 +194,7 @@ impl TextureStreamer {
 
     /// Asks for what is missing: first what is furthest from what it should be.
     fn ask(&mut self, targets: Vec<(AssetId<Image>, u32)>) {
-        let Some(jobs) = &self.jobs else { return };
+        let Some(readers) = &self.readers else { return };
         let mut missing: Vec<_> = targets
             .into_iter()
             .filter_map(|(id, level)| {
@@ -227,7 +210,7 @@ impl TextureStreamer {
             let Some(texture) = self.textures.get_mut(&id) else { continue };
             texture.loading = Some(level);
             self.reading += 1;
-            let _ = jobs.send(Job { id, age: texture.age, file: texture.file.clone(), level });
+            readers.give(Job { id, age: texture.age, file: texture.file.clone(), level });
         }
     }
 
@@ -320,7 +303,7 @@ pub(crate) fn stream(
     streamer.note(&input);
 
     // What the threads have read.
-    let ready: Vec<Ready> = streamer.ready.lock().map(|ready| ready.try_iter().collect()).unwrap_or_default();
+    let ready = streamer.readers.as_ref().map(Workers::done).unwrap_or_default();
     for ready in ready {
         streamer.reading -= 1;
         let Some(texture) = streamer.textures.get_mut(&ready.id).filter(|texture| texture.age == ready.age) else { continue };

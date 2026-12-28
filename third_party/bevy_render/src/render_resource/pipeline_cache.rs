@@ -1335,6 +1335,7 @@ fn pipeline_error_context(cached_pipeline: &CachedPipeline) -> String {
 }
 
 /// Oxide: how a pipeline is made.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct Way {
     hurry: bool,
     /// The device, for a pipeline that may be impossible on this machine: an error is only an
@@ -1344,11 +1345,14 @@ struct Way {
 
 /// Oxide: one of the pipelines being made on the threads that the game shares with its other
 /// long tasks. They are two or little more: with a queue of pipelines, objects would appear
-/// one at a time for many seconds.
+/// one at a time for many seconds. A browser has no such threads.
+#[cfg(not(target_arch = "wasm32"))]
 struct Aside;
 
+#[cfg(not(target_arch = "wasm32"))]
 static ASIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Aside {
     /// How many can wait there.
     const FEW: usize = 4;
@@ -1363,6 +1367,7 @@ impl Aside {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Aside {
     // Also when the task is dropped before its end.
     fn drop(&mut self) {

@@ -73,6 +73,8 @@ pub(crate) fn aside(job: impl FnOnce() + Send + 'static) {
 pub(crate) fn submit(job: impl FnOnce() + Send + 'static) {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
+        // Where there may be Vulkan: without it, the end of the job counts.
+        #[cfg(not(target_vendor = "apple"))]
         let _ = wgpu::hal::vulkan::AFTER_SUBMIT.set(submitted);
     });
     NOT_SUBMITTED.fetch_add(1, Ordering::AcqRel);

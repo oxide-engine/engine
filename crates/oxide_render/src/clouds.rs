@@ -160,8 +160,14 @@ fn generate_noise(
         None => {
             // The weather of a level sky, or a zone, can turn them on too.
             if cameras.iter().any(|resolved| resolved.settings.clouds.enabled) {
-                let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1));
-                task.0 = Some(AsyncComputeTaskPool::get().spawn(async move { clouds_noise::generate(threads) }));
+                #[cfg(not(target_arch = "wasm32"))]
+                let made = {
+                    let threads = std::thread::available_parallelism().map_or(4, |n| (n.get() / 2).max(1));
+                    async move { clouds_noise::generate(threads) }
+                };
+                #[cfg(target_arch = "wasm32")]
+                let made = clouds_noise::generate_between_frames();
+                task.0 = Some(AsyncComputeTaskPool::get().spawn(made));
             }
         }
         Some(running) => {

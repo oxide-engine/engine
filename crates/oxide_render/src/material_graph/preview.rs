@@ -36,9 +36,8 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
-use bevy::platform::time::Instant;
 use bevy::window::WindowRef;
-use std::time::Duration;
+use oxide_platform::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// When still, every how many frames the preview is redrawn anyway (textures and
 /// shaders that finish loading).
@@ -596,11 +595,7 @@ fn collect_frame(
         return;
     }
     // From a number that grows even if the game restarts.
-    #[cfg(not(target_arch = "wasm32"))]
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
-    // A page has no clock of the system, and starts from nothing each time.
-    #[cfg(target_arch = "wasm32")]
-    let now = 0;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
     preview.serial = now.max(preview.serial + 1);
     *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }

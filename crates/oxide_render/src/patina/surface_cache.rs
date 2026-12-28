@@ -10,7 +10,7 @@
 //! shaders of its own.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 use bevy::asset::{RenderAssetUsages, UntypedAssetId};
 use bevy::camera::visibility::RenderLayers;

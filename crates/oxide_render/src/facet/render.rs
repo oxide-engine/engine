@@ -18,6 +18,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+use oxide_platform::time::Instant;
+
 use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::asset::{AssetEvent, AssetId, embedded_asset, load_embedded_asset};
 use bevy::core_pipeline::FullscreenShader;
@@ -874,7 +876,7 @@ pub(crate) fn update_streaming(
     mut feedback: ResMut<StreamingFeedback>,
     queue: Res<RenderQueue>,
 ) {
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     let gpu = &mut *gpu;
     let (Some(streaming), Some(buffers)) = (gpu.streaming.as_mut(), gpu.buffers.as_ref()) else {
         feedback.0.clear();
@@ -2326,7 +2328,7 @@ pub(crate) fn read_counters(
     mut gpu: ResMut<FacetGpuMeshes>,
     frame_stats: Res<FacetStats>,
     cache: Res<FacetViewBufferCache>,
-    mut last_log: Local<Option<std::time::Instant>>,
+    mut last_log: Local<Option<Instant>>,
 ) {
     if let Some((ring, _)) = readbacks.streaming.as_mut() {
         feedback.0.extend(ring.poll(&device));
@@ -2342,7 +2344,7 @@ pub(crate) fn read_counters(
         *counters = FacetCounters::from_args(&words[..ARGS_WORDS], &words[ARGS_WORDS..]);
     }
     if log.0 && last_log.is_none_or(|t| t.elapsed().as_secs_f32() > 2.0) {
-        *last_log = Some(std::time::Instant::now());
+        *last_log = Some(Instant::now());
         let c = *counters;
         info!(
             "Facet: clusters sw {}+{} hw {}+{} (pass 1+2), triangles {}, examined: instances {} in {} blocks, nodes {}+{}, leaves {}+{}, retested in pass 2: instances {} slots {} clusters {}, overflows {:?}",
