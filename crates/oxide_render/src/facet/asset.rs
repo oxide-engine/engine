@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use super::core::format::{FacetFile, FormatError, MeshData, verify_page};
@@ -180,21 +181,53 @@ impl FacetAsset {
 }
 
 impl FacetSources {
-    /// True when `mesh` is a glTF primitive that [`replace_gltf_meshes`] is about to
-    /// swap for a [`FacetMesh3d`] (or fallback mesh under `--facet-fallback`).
-    ///
-    /// Patina uses this to skip building transient full-resolution SDFs and RT BLASes
-    /// during the brief window between glTF load and Facet replacement.
-    pub fn will_replace(&self, mesh: &Handle<Mesh>) -> bool {
-        if self.0.is_empty() || facet_off() {
-            return false;
-        }
+    /// True when `mesh` is a primitive of one of these glTFs.
+    fn has_mesh(&self, mesh: &Handle<Mesh>) -> bool {
         let Some(path) = mesh.path() else { return false };
         if path.label().is_none() {
             return false;
         }
         let source = path.path().to_string_lossy().replace('\\', "/");
         self.0.contains(logical_path(&source))
+    }
+}
+
+/// Whether Facet draws in this game, and which models. Everybody who treats a mesh in
+/// another way because Facet will take its place asks here.
+#[derive(SystemParam)]
+pub struct FacetUse<'w> {
+    sources: Option<Res<'w, FacetSources>>,
+    /// Not there on a dedicated server, which has no graphics card to ask.
+    support: Option<Res<'w, super::FacetSupport>>,
+}
+
+impl FacetUse<'_> {
+    /// No on a graphics card without what Facet needs, and with `--facet-off`: then
+    /// everything is drawn as normal meshes.
+    pub fn is_on(&self) -> bool {
+        !facet_off() && self.support.as_ref().is_none_or(|support| support.supported())
+    }
+
+    /// Whether the model at this logical path is drawn by Facet.
+    pub fn draws(&self, path: &str) -> bool {
+        self.is_on() && self.sources.as_ref().is_some_and(|sources| sources.0.contains(path))
+    }
+
+    /// Where Facet does not draw: the file with the light version of `mesh`
+    /// ([`FacetAsset::fallback_mesh`]) and the name of the mesh in it.
+    pub fn light_version(&self, mesh: &Handle<Mesh>) -> Option<(String, String)> {
+        let has_one = !self.is_on() && self.sources.as_ref().is_some_and(|sources| sources.has_mesh(mesh));
+        let path = mesh.path().filter(|_| has_one)?;
+        Some((format!("{}.facet", path.path().to_string_lossy().replace('\\', "/")), path.label()?.to_owned()))
+    }
+
+    /// True when `mesh` is a glTF primitive that [`replace_gltf_meshes`] is about to
+    /// swap for a [`FacetMesh3d`] (or fallback mesh under `--facet-fallback`).
+    ///
+    /// Patina uses this to skip building transient full-resolution SDFs and RT BLASes
+    /// during the brief window between glTF load and Facet replacement.
+    pub fn will_replace(&self, mesh: &Handle<Mesh>) -> bool {
+        self.is_on() && self.sources.as_ref().is_some_and(|sources| !sources.0.is_empty() && sources.has_mesh(mesh))
     }
 }
 
@@ -243,7 +276,7 @@ enum GraphCheck {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replace_gltf_meshes(
     mut commands: Commands,
-    sources: Option<Res<FacetSources>>,
+    facet: FacetUse,
     added: Query<(Entity, &Mesh3d), Added<Mesh3d>>,
     graph_materials: Query<(
         &crate::material_graph::GraphMaterial,
@@ -257,8 +290,6 @@ pub(crate) fn replace_gltf_meshes(
     mut pending: ResMut<PendingReplacements>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
-    // `--facet-off`: normal meshes even where Facet exists, for comparison.
-    let off = std::env::args().any(|a| a == "--facet-off");
     let fallback = std::env::args().any(|a| a == "--facet-fallback");
     let check = |entity: Entity| -> GraphCheck {
         let Ok((source, material)) = graph_materials.get(entity) else { return GraphCheck::Facet };
@@ -274,24 +305,22 @@ pub(crate) fn replace_gltf_meshes(
             _ => GraphCheck::Wait,
         }
     };
-    if let Some(sources) = sources.filter(|s| !s.0.is_empty() && !off) {
-        for (entity, mesh) in &added {
-            let Some(path) = mesh.0.path() else { continue };
-            let Some(label) = path.label() else { continue };
-            // The path may carry the version of a reload (`@1/rocks/boulder.glb`): the
-            // lookup uses the logical path, the load keeps the version so the
-            // `.facet` comes fresh from disk too.
-            let source = path.path().to_string_lossy().replace('\\', "/");
-            if !sources.0.contains(logical_path(&source)) {
-                continue;
-            }
-            let handle = pending
-                .assets
-                .entry(source.clone())
-                .or_insert_with(|| asset_server.load(format!("{source}.facet")))
-                .clone();
-            pending.waiting.push((entity, handle, label.to_owned(), mesh.0.id()));
+    for (entity, mesh) in &added {
+        if !facet.will_replace(&mesh.0) {
+            continue;
         }
+        let Some(path) = mesh.0.path() else { continue };
+        let Some(label) = path.label() else { continue };
+        // The path may carry the version of a reload (`@1/rocks/boulder.glb`): the
+        // lookup uses the logical path, the load keeps the version so the
+        // `.facet` comes fresh from disk too.
+        let source = path.path().to_string_lossy().replace('\\', "/");
+        let handle = pending
+            .assets
+            .entry(source.clone())
+            .or_insert_with(|| asset_server.load(format!("{source}.facet")))
+            .clone();
+        pending.waiting.push((entity, handle, label.to_owned(), mesh.0.id()));
     }
     let mut still_waiting = Vec::new();
     // How many entities still use each mesh: the original is removed from
@@ -367,7 +396,49 @@ mod tests {
     fn will_replace_matches_labeled_gltf_primitives_only() {
         let mut sources = super::FacetSources::default();
         sources.0.insert("models/rock.glb".into());
-        let mem: bevy::asset::Handle<bevy::mesh::Mesh> = bevy::asset::Handle::default();
-        assert!(!sources.will_replace(&mem));
+        assert!(!sources.has_mesh(&bevy::asset::Handle::default()));
+    }
+
+    #[test]
+    fn a_card_without_the_features_keeps_the_normal_meshes() {
+        use super::super::{FacetPlugin, FacetSupport};
+        use super::*;
+        use bevy::render::settings::WgpuFeatures;
+        let mut app = App::new();
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<FacetAsset>()
+            .init_resource::<PendingReplacements>()
+            .insert_resource(FacetSources(HashSet::from(["models/rock.glb".to_owned()])))
+            .add_systems(Update, replace_gltf_meshes);
+        let mesh: Handle<Mesh> = app.world().resource::<AssetServer>().load("models/rock.glb#Mesh0/Primitive0");
+        let other: Handle<Mesh> = app.world().resource::<AssetServer>().load("models/tree.glb#Mesh0/Primitive0");
+        let card = |missing| FacetSupport {
+            adapter: String::new(),
+            missing,
+            max_buffer_size: 0,
+            max_storage_buffer_binding_size: 0,
+            max_compute_workgroups_per_dimension: 0,
+            max_binding_array_elements: super::super::material::MAX_ALPHA_TEXTURES,
+        };
+        let cases = [
+            (Some(card(WgpuFeatures::TEXTURE_INT64_ATOMIC)), 0),
+            (Some(FacetSupport { max_binding_array_elements: 0, ..card(WgpuFeatures::empty()) }), 0),
+            (Some(card(WgpuFeatures::empty())), 1),
+            // A dedicated server.
+            (None, 1),
+        ];
+        assert!(!FacetPlugin::required_features().is_empty());
+        for (support, waiting) in cases {
+            app.world_mut().remove_resource::<FacetSupport>();
+            if let Some(support) = support {
+                app.insert_resource(support);
+            }
+            app.world_mut().resource_mut::<PendingReplacements>().waiting.clear();
+            app.world_mut().spawn(Mesh3d(mesh.clone()));
+            app.world_mut().spawn(Mesh3d(other.clone()));
+            app.update();
+            assert_eq!(app.world().resource::<PendingReplacements>().waiting.len(), waiting);
+        }
     }
 }

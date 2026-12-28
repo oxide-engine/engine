@@ -105,7 +105,7 @@ pub(super) fn build(app: &mut App) {
     embedded_asset!(app, "shaders/lighting.wesl");
     app.init_resource::<PatinaLights>()
         .add_plugins(ExtractResourcePlugin::<PatinaLights>::default())
-        .add_systems(PostUpdate, gather_lights.after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, gather_lights.after(TransformSystems::Propagate).in_set(super::PatinaPrepares));
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
     render_app.add_systems(RenderStartup, init_lighting.after(super::sdf_gpu::init_sdf_gpu)).add_systems(
         RenderGraph,

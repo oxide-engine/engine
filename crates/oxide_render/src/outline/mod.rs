@@ -386,31 +386,37 @@ fn prepare_pipelines(
     shaders: Option<Res<OutlineShaders>>,
     mut pipelines: ResMut<OutlinePipelines>,
     pipeline_cache: Res<PipelineCache>,
+    facet: Option<Res<crate::facet::FacetSupport>>,
 ) {
     let Some(shaders) = shaders else { return };
+    // A card without 64-bit textures cannot even make this pipeline, and there every model is
+    // a normal mesh.
+    let with_facet = facet.is_some_and(|facet| facet.supported());
     for (target, msaa) in &views {
         let multisampled = msaa.is_some_and(|msaa| msaa.samples() > 1);
-        pipelines.facet.entry(multisampled).or_insert_with(|| {
-            pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
-                label: Some("outline_facet".into()),
-                layout: vec![shaders.facet_layout[multisampled as usize].clone()],
-                vertex: shaders.fullscreen.to_vertex_state(),
-                fragment: Some(FragmentState {
-                    shader: shaders.facet_shader.clone(),
-                    shader_defs: multisampled_defs(multisampled),
-                    targets: vec![Some(ColorTargetState { format: MASK_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
+        if with_facet {
+            pipelines.facet.entry(multisampled).or_insert_with(|| {
+                pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {
+                    label: Some("outline_facet".into()),
+                    layout: vec![shaders.facet_layout[multisampled as usize].clone()],
+                    vertex: shaders.fullscreen.to_vertex_state(),
+                    fragment: Some(FragmentState {
+                        shader: shaders.facet_shader.clone(),
+                        shader_defs: multisampled_defs(multisampled),
+                        targets: vec![Some(ColorTargetState { format: MASK_FORMAT, blend: None, write_mask: ColorWrites::ALL })],
+                        ..default()
+                    }),
+                    depth_stencil: Some(DepthStencilState {
+                        format: MASK_DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(CompareFunction::GreaterEqual),
+                        stencil: default(),
+                        bias: default(),
+                    }),
                     ..default()
-                }),
-                depth_stencil: Some(DepthStencilState {
-                    format: MASK_DEPTH_FORMAT,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(CompareFunction::GreaterEqual),
-                    stencil: default(),
-                    bias: default(),
-                }),
-                ..default()
-            })
-        });
+                })
+            });
+        }
         let format = target.main_texture_format();
         pipelines.outline.entry((format, multisampled)).or_insert_with(|| {
             pipeline_cache.queue_render_pipeline(RenderPipelineDescriptor {

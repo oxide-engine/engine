@@ -148,6 +148,23 @@ pub(crate) fn launch_args() -> LaunchArgs {
     LaunchArgs::parse_server(args)
 }
 
+/// What the device is created without, to try on a good graphics card what happens on
+/// another: `OXIDE_DISABLE_RAY_QUERY=1` takes away ray tracing (Patina with the distance
+/// fields alone), `OXIDE_DISABLE_FACET_FEATURES=1` what only virtual geometry uses (normal
+/// meshes everywhere).
+#[cfg(feature = "render")]
+fn without_features(asked: impl Fn(&str) -> bool) -> Option<bevy::render::settings::WgpuFeatures> {
+    use bevy::render::settings::WgpuFeatures;
+    let mut without = WgpuFeatures::empty();
+    if asked("OXIDE_DISABLE_RAY_QUERY") {
+        without |= WgpuFeatures::EXPERIMENTAL_RAY_QUERY;
+    }
+    if asked("OXIDE_DISABLE_FACET_FEATURES") {
+        without |= WgpuFeatures::TEXTURE_INT64_ATOMIC | WgpuFeatures::SHADER_INT64_ATOMIC_ALL_OPS | WgpuFeatures::SHADER_INT64_ATOMIC_MIN_MAX;
+    }
+    (!without.is_empty()).then_some(without)
+}
+
 impl OxidePlugins {
     pub fn new(title: impl Into<String>) -> Self {
         Self { title: title.into() }
@@ -235,17 +252,13 @@ impl PluginGroup for OxidePlugins {
             .add(oxide_physics::OxidePhysicsPlugin);
         #[cfg(feature = "render")]
         let plugins = plugins.add(render::RenderGluePlugin);
-        // `OXIDE_DISABLE_RAY_QUERY=1`: the device is created without ray query, as on
-        // a GPU without ray tracing (to try Patina with the distance fields alone).
         #[cfg(feature = "render")]
-        let plugins = if std::env::var_os("OXIDE_DISABLE_RAY_QUERY").is_some_and(|v| v != "0") {
-            use bevy::render::settings::{WgpuFeatures, WgpuSettings};
-            plugins.set(bevy::render::RenderPlugin {
-                render_creation: WgpuSettings { disabled_features: Some(WgpuFeatures::EXPERIMENTAL_RAY_QUERY), ..default() }.into(),
+        let plugins = match without_features(|name| std::env::var_os(name).is_some_and(|v| v != "0")) {
+            Some(features) => plugins.set(bevy::render::RenderPlugin {
+                render_creation: bevy::render::settings::WgpuSettings { disabled_features: Some(features), ..default() }.into(),
                 ..default()
-            })
-        } else {
-            plugins
+            }),
+            None => plugins,
         };
         let plugins = if server {
             use bevy::render::settings::WgpuSettings;

@@ -166,7 +166,7 @@ fn sync_raytracing_meshes(
     device: Option<Res<RenderDevice>>,
     material: Option<Res<RtMaterial>>,
     fallbacks: Res<FacetFallbackMeshes>,
-    facet_sources: Option<Res<crate::facet::FacetSources>>,
+    facet_use: crate::facet::FacetUse,
     mut mesh_events: MessageReader<AssetEvent<Mesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut copies: ResMut<RtMeshCopies>,
@@ -224,7 +224,7 @@ fn sync_raytracing_meshes(
     let mut active_proxies = 0;
     for (entity, mesh3d, facet, visibility, has_proxy) in &sources {
         let source_id = super::sdf::lit_mesh(mesh3d)
-            .filter(|m| !facet_sources.as_ref().is_some_and(|s| s.will_replace(m)))
+            .filter(|m| !facet_use.will_replace(m))
             .map(|m| m.id())
             .or_else(|| facet.and_then(|f| fallbacks.mesh_id(f.asset.id(), f.mesh)));
         // Translucents are not in the GI scene (see `SceneMaterials`).

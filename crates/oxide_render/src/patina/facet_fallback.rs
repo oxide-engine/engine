@@ -148,7 +148,8 @@ pub(super) fn build(app: &mut App) {
             PostUpdate,
             (sync_facet_fallbacks, sync_foliage_proxies)
                 .chain()
-                .before(TransformSystems::Propagate),
+                .before(TransformSystems::Propagate)
+                .in_set(super::PatinaPrepares),
         );
 }
 

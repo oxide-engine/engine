@@ -89,6 +89,8 @@ mod frame_commands;
 pub mod shader_preparation;
 #[cfg(feature = "bevy")]
 pub mod weather;
+#[cfg(feature = "bevy")]
+pub mod camera_memory;
 /// Vertex colours painted on one object of a level.
 #[cfg(feature = "bevy")]
 pub mod vertex_paint;
@@ -137,7 +139,7 @@ mod plugin {
             app.add_plugins((
                 crate::axes::AxesPlugin,
                 crate::visualize::VisualizePlugin,
-                (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin, crate::temporal_upscale::TemporalUpscalePlugin),
+                (crate::view_style::ViewStylePlugin, crate::view_resolution::ViewResolutionPlugin, crate::camera_memory::CameraMemoryPlugin, crate::temporal_upscale::TemporalUpscalePlugin),
                 (crate::settings::RenderSettingsPlugin, crate::height_fog::HeightFogPlugin, crate::film_grain::FilmGrainPlugin, crate::clouds::CloudsPlugin),
                 (crate::sky::SkyPlugin, crate::weather::WeatherPlugin, crate::lens_flare::LensFlarePlugin, crate::lens_wetness::LensWetnessPlugin),
                 (crate::water::WaterRenderPlugin, crate::foliage_sss::FoliageSubsurfacePlugin),

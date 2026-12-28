@@ -567,7 +567,7 @@ pub(super) fn build(app: &mut App) {
         .init_resource::<SurfaceCacheSnapshot>()
         .add_plugins(ExtractComponentPlugin::<CardCaptureCamera>::default())
         .add_plugins(bevy::render::extract_resource::ExtractResourcePlugin::<SurfaceCacheSnapshot>::default())
-        .add_systems(Startup, spawn_capture_cameras)
+        .add_systems(Startup, spawn_capture_cameras.in_set(super::PatinaPrepares))
         .add_systems(
             PostUpdate,
             // Before propagation: the capture camera must have the right
@@ -582,7 +582,8 @@ pub(super) fn build(app: &mut App) {
                 update_surface_cache,
             )
                 .chain()
-                .before(TransformSystems::Propagate),
+                .before(TransformSystems::Propagate)
+                .in_set(super::PatinaPrepares),
         );
 }
 

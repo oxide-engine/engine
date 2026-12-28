@@ -104,6 +104,7 @@ Streaming:
 | `--facet-pool-mib <n>` | the most the streaming page pool may take (default 768). The pool is as large as the pages of the models in the scene, up to this |
 | `--facet-deferred` | makes the 3D cameras deferred (Bevy's G-buffer and lighting) |
 | `--facet-off` | normal meshes even where Facet is present, for comparison |
+| `OXIDE_DISABLE_FACET_FEATURES=1` | an environment variable: the device is made without the features Facet needs, to see what an older graphics card shows |
 | `--facet-fallback` | fallback meshes in place of the originals ("Evaluate" view) |
 | `--facet-cpu-cut` | cut chosen by the CPU instead of the GPU |
 | `--facet-raster sw\|hw` | software raster only or hardware only |

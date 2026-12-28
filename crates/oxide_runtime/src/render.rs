@@ -310,6 +310,14 @@ impl Plugin for RenderGluePlugin {
                 app.insert_resource(oxide_remote::editor::VertexSources(vec![facet_vertices]));
             }
         }
+        app.add_systems(Startup, |support: Option<Res<oxide_render::facet::FacetSupport>>, mut commands: Commands| {
+            if support.is_some_and(|support| !support.supported()) {
+                commands.insert_resource(oxide_remote::WithoutVirtualGeometry);
+            }
+        });
+        app.add_observer(|added: On<Add<EditorCamera>>, mut commands: Commands| {
+            commands.entity(added.entity).try_insert(oxide_render::camera_memory::KeepsMemory);
+        });
         // The renderer does not know who plays: it is told which images are a part of the window.
         app.add_observer(|part: On<Add<PartOfWindow>>, mut commands: Commands| {
             commands.entity(part.entity).try_insert(ShownInWindow);

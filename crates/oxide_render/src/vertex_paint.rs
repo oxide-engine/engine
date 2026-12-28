@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 
-use crate::facet::{FacetMesh3d, FacetSources, StaysMesh};
+use crate::facet::{FacetMesh3d, FacetUse, StaysMesh};
 use crate::material_graph::tessellation::{TessellatedMesh, plain_mesh};
 
 /// A place on the grid of a mesh.
@@ -331,7 +331,7 @@ type Drawn = (
 pub(crate) fn paint_meshes(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    sources: Option<Res<FacetSources>>,
+    facet: FacetUse,
     painted: Query<Drawn, Without<FacetMesh3d>>,
     cleared: Query<(Entity, &Mesh3d, &PaintedMesh, Option<&TessellatedMesh>), Without<PaintedVertices>>,
     left: Query<Entity, (With<PaintedMesh>, Without<Mesh3d>)>,
@@ -344,7 +344,7 @@ pub(crate) fn paint_meshes(
         }
         let source = same.map_or(plain, |copy| &copy.source);
         // Facet is about to draw it.
-        if !stays && sources.as_ref().is_some_and(|sources| sources.will_replace(source)) {
+        if !stays && facet.will_replace(source) {
             continue;
         }
         let Some(original) = meshes.get(source) else { continue };
