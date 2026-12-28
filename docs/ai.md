@@ -9,7 +9,7 @@ They work with the behavior trees, the state machines and the navmesh of the [ga
 
 ## In five minutes
 
-1. **Add › AI Agent** puts in the level somebody who sees, hears and walks on the navmesh. Players are seen without doing anything: who has no `AiVisible` and no `AiTeam` gets them at Play, on the team `Players`.
+1. **Add › Actors › AI Agent** puts in the level somebody who sees, hears and walks on the navmesh. Players are seen without doing anything: who has no `AiVisible` and no `AiTeam` gets them at Play, on the team `Players`.
 2. Press Play, then **Window › AI Debugger** (`Shift+8`). Choose the agent: what it sees, what it remembers and how sure it is.
 3. In the Content Browser, **Create › AI Query**. The window shows the places it finds while you change it. Drag the file into the level and you have a **Query Tester**: move it, and the answer follows, without Play.
 
