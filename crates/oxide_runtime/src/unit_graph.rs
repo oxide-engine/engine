@@ -118,7 +118,7 @@ pub struct UnitGraph {
     values: [Option<Entity>; 4],
     /// The labels of the scale: top, 30 FPS and 60 FPS lines.
     labels: [Option<Entity>; 3],
-    last_text: Option<std::time::Instant>,
+    last_text: Option<oxide_platform::time::Instant>,
     /// The `UiScale` it was built for: the game may scale its interface,
     /// the graph keeps its size on screen.
     scale: f32,
@@ -240,7 +240,7 @@ pub fn update(world: &mut World, shown: Option<Layout>) {
             layout.display = if inside { Display::Flex } else { Display::None };
         }
     }
-    world.resource_mut::<UnitGraph>().last_text = Some(std::time::Instant::now());
+    world.resource_mut::<UnitGraph>().last_text = Some(oxide_platform::time::Instant::now());
 }
 
 fn build(world: &mut World, layout: Layout) {

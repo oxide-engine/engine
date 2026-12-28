@@ -15,7 +15,7 @@
 //! out).
 
 use std::path::PathBuf;
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::light::{NotShadowCaster, NotShadowReceiver, VolumetricLight};

@@ -63,6 +63,8 @@ bevy = { workspace = true, features = ["bevy_remote"] }
 tracy-client = { workspace = true, optional = true }
 tracy-client-sys = { workspace = true, optional = true }
 oxide_axes.workspace = true
+# The clock and the folders of the user, on every system.
+oxide_platform.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 serde.workspace = true
@@ -90,7 +92,7 @@ anyhow.workspace = true
 toml = "0.9"
 
 [target.'cfg(windows)'.dependencies]
-windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 # A server on Linux opens no window, but Bevy's windows are in the program: their library
 # is looked for only when one is opened, and nothing has to be installed for it.

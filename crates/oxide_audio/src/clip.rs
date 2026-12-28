@@ -3,7 +3,8 @@
 //! The loader runs in Bevy's asset threads: short sounds are decoded
 //! there once and for all (then playing them only costs copying an `Arc`), long
 //! ones (music) stay compressed in memory and are decoded in streaming
-//! in kira's decoding thread while they play.
+//! in kira's decoding thread while they play. A browser has no such thread: there
+//! the long ones are decoded whole too.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use bevy::asset::{AssetLoader, LoadContext};
 use bevy::prelude::*;
 use kira::sound::{EndPosition, FromFileError, Region};
 use kira::sound::static_sound::StaticSoundData;
+#[cfg(not(target_arch = "wasm32"))]
 use kira::sound::streaming::StreamingSoundData;
 use oxide_protocol::wave::{Cues, Marker, WaveEdit};
 
@@ -40,12 +42,13 @@ pub struct AudioClip {
 #[derive(Clone)]
 pub(crate) enum ClipData {
     Static(StaticSoundData),
+    #[cfg(not(target_arch = "wasm32"))]
     Streaming(Arc<[u8]>),
 }
 
 impl AudioClip {
     pub fn is_streaming(&self) -> bool {
-        matches!(self.data, ClipData::Streaming(_))
+        !matches!(self.data, ClipData::Static(_))
     }
 
     /// The markers of the clip, in order of time.
@@ -74,13 +77,13 @@ impl AudioClip {
     /// Decodes a clip from memory (the same work as the loader).
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, FromFileError> {
         let bytes: Arc<[u8]> = bytes.into();
+        #[cfg(not(target_arch = "wasm32"))]
         if bytes.len() > STREAM_ABOVE_BYTES {
             let probe = StreamingSoundData::from_cursor(Cursor::new(bytes.clone()))?;
-            Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes), analysis: None, cues: None })
-        } else {
-            let data = StaticSoundData::from_cursor(Cursor::new(bytes))?;
-            Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data), analysis: None, cues: None })
+            return Ok(Self { duration: probe.duration(), sample_rate: 0, channels: 2, data: ClipData::Streaming(bytes), analysis: None, cues: None });
         }
+        let data = StaticSoundData::from_cursor(Cursor::new(bytes))?;
+        Ok(Self { duration: data.duration(), sample_rate: data.sample_rate, channels: 2, data: ClipData::Static(data), analysis: None, cues: None })
     }
 
     /// A generated clip (tests, procedural sounds): stereo samples.

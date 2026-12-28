@@ -13,7 +13,7 @@
 //! overlay right away with `--oxide-stat unit|gpu`).
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use bevy::app::MainScheduleOrder;
 use bevy::ecs::schedule::{InternedScheduleLabel, ScheduleLabel};

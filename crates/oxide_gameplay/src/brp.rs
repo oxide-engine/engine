@@ -237,7 +237,7 @@ fn nav_info(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn nav_path(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let params: NavPathQuery = parse_params(params)?;
     let mesh = world.get_resource::<CurrentNavMesh>().ok_or_else(not_enabled)?.0.clone();
-    let started = std::time::Instant::now();
+    let started = oxide_platform::time::Instant::now();
     let path = mesh.find_path(Vec3::from_array(params.from), Vec3::from_array(params.to));
     let micros = started.elapsed().as_micros() as u64;
     Ok(match path {

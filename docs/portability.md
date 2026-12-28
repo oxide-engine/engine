@@ -1,7 +1,8 @@
 # Portability
 
-The runtime of a game runs on Windows, compiles for Linux, and its renderer (`oxide_render`) compiles for
-a browser (`wasm32-unknown-unknown`, WebGPU only). The editor is on Windows only. What is decided and what
+The runtime of a game runs on Windows and compiles for Linux. It compiles for a browser too
+(`wasm32-unknown-unknown`, WebGPU only) without `net` and `live`: nobody has played there yet, and what is
+missing is below. The editor is on Windows only. What is decided and what
 is still to do is in the issues #10 (Linux), #64 (browser) and #49 (Materia Editor).
 
 ## `oxide_platform`
@@ -35,17 +36,49 @@ something, on the thread that draws.
   there. A file made elsewhere can still be read.
 - **rayon's global pool**: never `build_global()`. It fails, and after that every `par_iter` panics.
 
-Facet asks for features that WebGPU does not have and turns itself off, as on an old graphics card.
+What is different there: Facet asks for features that WebGPU does not have and turns itself off, as on an
+old graphics card; long clips are decoded whole when they are loaded, because nobody decodes them while they
+play; the editor has nobody to talk to (`oxide_remote` does not listen).
+
+### What a game still misses in a browser
+
+It compiles, and that is all that was tried.
+
+- **Files that arrive in a while.** The pages of Facet and of the virtual textures, the package of a game
+  (`oxide_project::pack`), levels and terrains are read on the spot from the disk. From the network they have
+  to be waited for without stopping.
+- **A place for saves, settings and caches**: `folders::local_data` is `None`.
+- **`net`**: renet2 is there over UDP, and `oxide_net/src/online/browse.rs` has a thread. A browser needs
+  WebTransport or WebSocket, and a server that speaks it.
+- **`live`**: MIDI, OSC, Art-Net and windows on other screens. It is not meant for a browser.
+- **Threads that do not start there**: the line-in (it says so in the log) and the writing of the thumbnails
+  (only the editor asks for them).
+- **Textures `r16float` that a shader writes** (`global_sdf_compose.wesl`, `flow.wesl`): WebGPU has them only
+  with an optional feature.
 
 ## Checks
 
 ```powershell
+# The runtime and the games, for Linux, from Windows: zig compiles what is in C, and the libraries
+# for sound cards and gamepads are not looked for.
+cargo-zigbuild check --target x86_64-unknown-linux-gnu.2.28 `
+  --config "target.x86_64-unknown-linux-gnu.alsa.rustc-link-lib=['asound']" `
+  --config "target.x86_64-unknown-linux-gnu.libudev.rustc-link-lib=['udev']" `
+  -p oxide_runtime --features oxide_runtime/live `
+  -p sandbox -p facet_test -p gameplay_demo -p live_demo -p patina_test -p sponza -p terrain_demo
 # The renderer, for a browser.
 cargo check -p oxide_render --features bevy --target wasm32-unknown-unknown
+# The runtime, for a browser: everything but `net` and `live`.
+cargo check -p oxide_runtime --no-default-features `
+  --features physics,gameplay,render,audio,ui,animation,tarsia,terrain,water --target wasm32-unknown-unknown
 # What the browser does with the work in the background, run by node.
 $env:CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER = 'wasm-bindgen-test-runner'
 cargo test -p oxide_platform --target wasm32-unknown-unknown
 ```
 
+The job `portability` of `.gitlab-ci.yml` makes the first three, in the image of Rust, when something changes
+in the code: on Linux it needs `libasound2-dev`, `libudev-dev` and `pkg-config`.
+
+`zig` and `cargo-zigbuild` are the ones of the dedicated server (docs/multiplayer.md).
 `wasm-bindgen-test-runner` comes with `cargo install wasm-bindgen-cli`, at the version of `wasm-bindgen` in
 `Cargo.lock`.

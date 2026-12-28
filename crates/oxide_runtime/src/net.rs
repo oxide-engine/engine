@@ -441,7 +441,7 @@ pub(crate) fn open_play(world: &mut World, players: u32) -> Result<String, Strin
     let level = world.get_resource::<CurrentLevel>().and_then(|level| level.path.clone()).unwrap_or_else(|| "untitled".to_owned());
     let entities = crate::scene::scene_entities(world);
     let (text, _) = crate::scene::serialize(world)?;
-    let file = std::env::temp_dir().join(format!("oxide-play-{}.{}", std::process::id(), crate::scene::SCENE_EXTENSION));
+    let file = std::env::temp_dir().join(format!("oxide-play-{}.{}", oxide_platform::process_id(), crate::scene::SCENE_EXTENSION));
     std::fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
     // In the text the entities have the numbers they have here.
     name_level(world, &level, entities.into_iter().map(|entity| (entity, entity)));

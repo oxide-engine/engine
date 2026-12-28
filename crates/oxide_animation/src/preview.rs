@@ -24,7 +24,7 @@ use oxide_protocol::animation::PreviewShow;
 use oxide_protocol::shared_image::SharedImageWriter;
 use oxide_remote::{AssetPart, EditorOnly};
 use std::f32::consts::PI;
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The studio's render layer.
 pub const PREVIEW_LAYER: usize = 29;
@@ -129,7 +129,7 @@ fn new_target(world: &mut World, size: UVec2) -> Handle<Image> {
     let image = world.resource_mut::<Assets<Image>>().add(image);
     let mut preview = world.resource_mut::<AnimPreview>();
     preview.blocks += 1;
-    let name = format!("Local\\OxideAnimPreview-{}-{}", std::process::id(), preview.blocks);
+    let name = format!("Local\\OxideAnimPreview-{}-{}", oxide_platform::process_id(), preview.blocks);
     match SharedImageWriter::new(&name, size.x, size.y) {
         Ok(shared) => preview.shared = Some(shared),
         Err(err) => error!("the preview image cannot be shared with the editor: {err}"),

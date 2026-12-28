@@ -403,7 +403,7 @@ pub fn build(geometry: &NavGeometry, settings: &NavMeshSettings) -> NavMesh {
 /// Generates the navmesh recomputing only the columns touched by what has
 /// changed since the generation that filled `cache`.
 pub fn build_cached(geometry: &NavGeometry, settings: &NavMeshSettings, cache: &mut NavCache) -> NavMesh {
-    let started = std::time::Instant::now();
+    let started = oxide_platform::time::Instant::now();
     let (lo, hi) = if settings.auto_bounds {
         match geometry.aabb() {
             Some(bounds) => bounds,

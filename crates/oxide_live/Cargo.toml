@@ -21,8 +21,12 @@ ron = "0.12"
 # MIDI input (MIT) and OSC over UDP (MIT/Apache-2.0): redistributable.
 midir = "0.11"
 rosc = "0.11"
+# The clock, on every system.
+oxide_platform.workspace = true
+
 # Spout (shared D3D11 textures) and recording (Media Foundation): Windows
 # itself, nothing to ship.
+[target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
@@ -33,6 +37,5 @@ windows = { workspace = true, features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Memory",
-    "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }

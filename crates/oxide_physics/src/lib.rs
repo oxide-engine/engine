@@ -200,8 +200,11 @@ impl Plugin for OxidePhysicsPlugin {
 /// `docs/physics.md`). So one thread per physical core is used, estimated as
 /// half the logical processors from 8 units up. `RAYON_NUM_THREADS`
 /// remains the way to choose it by hand.
+///
+/// Not in a browser: there rayon goes on with the only thread there is, but not after somebody
+/// asked it for more.
 fn configure_rayon() {
-    if std::env::var_os("RAYON_NUM_THREADS").is_some() {
+    if cfg!(target_arch = "wasm32") || std::env::var_os("RAYON_NUM_THREADS").is_some() {
         return;
     }
     let logical = available_parallelism();

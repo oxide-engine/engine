@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
+# The clock and the compression of the files, on every system.
+oxide_platform.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 oxide_render = { workspace = true, features = ["bevy"] }
@@ -15,8 +17,6 @@ oxide_physics.workspace = true
 oxide_spline.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Binary terrain data (heights and weights).
-zstd = "0.13"
 # 16-bit PNG heightmaps. Same version Bevy uses for images.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # What the virtual texture of the ground sends to the GPU.

@@ -8,7 +8,8 @@
 //! through a last pass that warps it (four corners and a grid,
 //! [`warp`]) and fades its edges for overlapping projectors
 //! (`output.wesl`). The picture before warp and blend can also be shared
-//! with Spout ([`spout`]) and recorded to a video file ([`record`]).
+//! with Spout ([`spout`]) and recorded to a video file ([`record`]): these
+//! two only on Windows, elsewhere they answer with an error.
 //!
 //! The outputs belong to the project: `Content/live/outputs.ron`
 //! ([`oxide_protocol::outputs::OutputsFile`]), read and written here; the
@@ -19,7 +20,9 @@
 //! on its own render layer, so nothing else of the game draws there.
 
 pub mod brp;
+#[cfg_attr(not(windows), path = "record_none.rs")]
 pub mod record;
+#[cfg_attr(not(windows), path = "spout_none.rs")]
 pub mod spout;
 pub mod warp;
 

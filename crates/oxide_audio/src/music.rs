@@ -26,13 +26,13 @@
 //!
 //! In the editor, music started during Play stops with Play, like emitters.
 
-use std::io::Cursor;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::asset::LoadState;
 use bevy::prelude::*;
 use kira::sound::static_sound::StaticSoundSettings;
+#[cfg(not(target_arch = "wasm32"))]
 use kira::sound::streaming::{StreamingSoundData, StreamingSoundSettings};
 use kira::{Decibels, StartTime, Tween};
 pub use oxide_protocol::live::{MusicPlay, MusicState, MusicTrackState, Quantize};
@@ -537,13 +537,14 @@ fn start(
             }
             Voice::Static(bus.play(data.with_settings(settings)).map_err(|err| err.to_string())?)
         }
+        #[cfg(not(target_arch = "wasm32"))]
         ClipData::Streaming(bytes) => {
             let mut settings =
                 StreamingSoundSettings::new().volume(volume).start_time(start_time).start_position(position).fade_in_tween(fade);
             if request.looping {
                 settings = settings.loop_region(clip.looped());
             }
-            let data = StreamingSoundData::from_cursor(Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
+            let data = StreamingSoundData::from_cursor(std::io::Cursor::new(bytes.clone())).map_err(|err| err.to_string())?.with_settings(settings);
             Voice::Streaming(bus.play(data).map_err(|err| err.to_string())?)
         }
     };

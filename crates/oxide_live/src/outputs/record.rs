@@ -147,12 +147,6 @@ fn unique(path: &Path) -> PathBuf {
     (2..).map(|i| path.with_file_name(format!("{stem} ({i}).{ext}"))).find(|p| !p.exists()).unwrap_or_else(|| path.to_path_buf())
 }
 
-/// A file name that Windows accepts, from an output name.
-pub fn file_name(output: &str, stamp: &str) -> String {
-    let clean: String = output.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
-    format!("{} {stamp}.mp4", clean.trim())
-}
-
 fn pack(hi: u32, lo: u32) -> u64 {
     ((hi as u64) << 32) | lo as u64
 }
@@ -274,11 +268,6 @@ fn encode(path: PathBuf, size: (u32, u32), inbox: Receiver<(Frame, f64)>, stats:
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn file_names_are_safe() {
-        assert_eq!(file_name("Left: wall/1", "2026-12-08 21-00-00"), "Left_ wall_1 2026-12-08 21-00-00.mp4");
-    }
 
     /// Encodes half a second of frames and checks an MP4 came out.
     #[test]

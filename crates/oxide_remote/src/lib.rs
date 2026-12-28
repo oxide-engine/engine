@@ -8,6 +8,7 @@
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::remote::builtin_methods::BRP_MUTATE_COMPONENTS_METHOD;
+#[cfg(not(target_arch = "wasm32"))]
 use bevy::remote::http::RemoteHttpPlugin;
 use bevy::remote::{BrpError, BrpResult, RemotePlugin, error_codes};
 use bevy::window::{PrimaryWindow, RawHandleWrapper};
@@ -119,6 +120,8 @@ impl Plugin for OxideRemotePlugin {
             remote = register(remote);
         }
         app.add_plugins(remote);
+        // Nobody can listen in a browser: there the methods are for the page itself.
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(port) = self.port() {
             app.add_plugins(RemoteHttpPlugin::default().with_port(port));
         }

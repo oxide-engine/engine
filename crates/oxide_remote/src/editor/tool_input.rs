@@ -25,7 +25,7 @@ use oxide_protocol::editing::{InputStep, PlayInput, PlayInputState, Press};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// How long a tap lasts when nobody says: long enough for a game that looks at its
 /// keys in the fixed step.
