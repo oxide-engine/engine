@@ -14,13 +14,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Composed, ComposedShaders, PipelineCache, RecordedPipeline};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
+use oxide_platform::background::{self, Pending};
+use oxide_platform::time::{Duration, Instant};
+use oxide_platform::zstandard;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
 
 /// The file, in its folder and in the package of the game.
 pub const FILE: &str = "shaders.oxshaders";
@@ -138,7 +139,7 @@ impl Plugin for ShaderPreparationPlugin {
         };
         let link = Link(Arc::new(Mutex::new(Shared { hurry: true, ..default() })));
         let folder = files.folder.clone();
-        let reading = std::thread::Builder::new().name("Shaders file".into()).spawn(move || Kept::of(&files));
+        let reading = background::spawn("Shaders file", move || Kept::of(&files));
         render_app
             .insert_resource(link.clone())
             .insert_resource(Keeper { reading: reading.ok(), folder, ..default() })
@@ -230,7 +231,7 @@ impl Kept {
     fn read(bytes: &[u8], shipped: bool) -> std::io::Result<Self> {
         let broken = || std::io::Error::from(std::io::ErrorKind::InvalidData);
         let mut whole = Vec::new();
-        zstd::Decoder::new(bytes)?.read_to_end(&mut whole)?;
+        zstandard::reader(bytes)?.read_to_end(&mut whole)?;
         let (length, rest) = whole.split_first_chunk::<8>().ok_or_else(broken)?;
         let (head, mut texts) = rest.split_at_checked(u64::from_le_bytes(*length) as usize).ok_or_else(broken)?;
         let head: Head = serde_json::from_slice(head)?;
@@ -272,19 +273,18 @@ impl Kept {
             texts.extend_from_slice(composed.it.wgsl.as_bytes());
         }
         let head = serde_json::to_vec(&head)?;
-        let mut out = zstd::Encoder::new(Vec::new(), 3)?;
-        out.write_all(&(head.len() as u64).to_le_bytes())?;
-        out.write_all(&head)?;
-        out.write_all(&texts)?;
-        out.finish()
+        zstandard::compress_with(3, |out| {
+            out.write_all(&(head.len() as u64).to_le_bytes())?;
+            out.write_all(&head)?;
+            out.write_all(&texts)
+        })
     }
-
 }
 
 fn save_in(folder: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::create_dir_all(folder)?;
     // Two games of the same project can be open: each writes a whole file.
-    let new = folder.join(format!("{FILE}.{}", std::process::id()));
+    let new = folder.join(format!("{FILE}.{}", oxide_platform::process_id()));
     std::fs::write(&new, bytes)?;
     std::fs::rename(&new, folder.join(FILE))
 }
@@ -327,17 +327,17 @@ impl ComposedShaders for Store {
 
 #[derive(Resource, Default)]
 struct Keeper {
-    reading: Option<JoinHandle<Kept>>,
+    reading: Option<Pending<Kept>>,
     folder: Option<PathBuf>,
     store: Arc<Store>,
     /// Pipelines asked for, at the last save.
     saved: usize,
     last_save: Option<Instant>,
-    writing: Option<JoinHandle<()>>,
+    writing: Option<Pending<()>>,
 }
 
 fn start(mut keeper: ResMut<Keeper>, mut cache: ResMut<PipelineCache>) {
-    let Some(kept) = keeper.reading.take().and_then(|reading| reading.join().ok()) else { return };
+    let Some(kept) = keeper.reading.take().and_then(|reading| reading.wait().ok()) else { return };
     if !kept.pipelines.is_empty() {
         info!("shaders: {} to prepare, {} already put together", kept.pipelines.len(), kept.composed.len());
     }
@@ -369,7 +369,7 @@ fn save(keeper: &mut Keeper, cache: &PipelineCache, busy: bool) {
     let Some(folder) = keeper.folder.clone() else { return };
     let changed = cache.asked() != keeper.saved || keeper.store.lock().changed;
     let soon = keeper.last_save.is_some_and(|last| last.elapsed() < SAVE_EVERY);
-    if busy || soon || !changed || keeper.writing.as_ref().is_some_and(|writing| !writing.is_finished()) {
+    if busy || soon || !changed || keeper.writing.as_mut().is_some_and(|writing| writing.poll().is_none()) {
         return;
     }
     keeper.saved = cache.asked();
@@ -404,7 +404,7 @@ fn save(keeper: &mut Keeper, cache: &PipelineCache, busy: bool) {
             debug!("the shaders cannot be written in {}: {error}", folder.display());
         }
     };
-    keeper.writing = std::thread::Builder::new().name("Shaders file".into()).spawn(write).ok();
+    keeper.writing = background::spawn("Shaders file", write).ok();
 }
 
 // ---------------------------------------------------------------------------------------------

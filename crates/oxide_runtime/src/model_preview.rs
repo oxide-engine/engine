@@ -27,7 +27,7 @@ use oxide_remote::{EditorOnly, parse_params};
 use oxide_render::material_graph::preview::{PreviewCamera, environment_cubemap};
 use oxide_render::settings::RenderInternal;
 use serde_json::Value;
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The layer of the first studio; the others follow it.
 const FIRST_LAYER: usize = 56;
@@ -410,7 +410,7 @@ fn visible_edges(faces: &[[Vec3; 3]]) -> Vec<Vec3> {
 /// A new shared block, as big as the image.
 fn share(viewer: &mut Viewer, blocks: &mut u32) {
     *blocks += 1;
-    let name = format!("Local\\OxideModelPreview-{}-{}", std::process::id(), blocks);
+    let name = format!("Local\\OxideModelPreview-{}-{}", oxide_platform::process_id(), blocks);
     let [width, height] = viewer.params.size;
     match SharedImageWriter::new(&name, width, height) {
         Ok(shared) => viewer.shared = Some(shared),

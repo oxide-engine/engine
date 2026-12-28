@@ -23,7 +23,10 @@ pub mod pattern;
 pub mod sim;
 
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+// The date of a file is of the standard library.
+use std::time::SystemTime;
+
+use oxide_platform::time::Instant;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;

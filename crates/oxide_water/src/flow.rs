@@ -30,7 +30,7 @@ use oxide_water_core::flow::{Border, Borders, DRY, EdgeSample, EdgeWater, FlowSe
 use oxide_water_core::{Grid, WaterSample};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use crate::body::{BodyWaves, WaterLook, Waves};
 use crate::surface::{look_uniform, main_camera};

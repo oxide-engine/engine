@@ -22,8 +22,9 @@
 //!   spec's "fix-ups", recomputed instead of applied piecemeal.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use oxide_platform::background::Workers;
 
 use super::asset::FacetAsset;
 use super::core::format::{MeshData, NONE, PAGE_BYTES};
@@ -55,34 +56,14 @@ pub(crate) struct ReadJob {
 /// I/O threads, with the results collected at the next frame.
 pub(crate) enum Loader {
     Sync,
-    /// `results` in a `Mutex` only because Bevy resources must be `Sync`.
-    Threads { jobs: Sender<ReadJob>, results: Mutex<Receiver<ReadResult>> },
+    Threads(Workers<ReadJob, ReadResult>),
 }
 
 impl Loader {
     pub(crate) fn threads() -> Self {
-        let (jobs, job_receiver) = channel::<ReadJob>();
-        let (result_sender, results) = channel();
-        let job_receiver = Arc::new(Mutex::new(job_receiver));
-        for k in 0..IO_THREADS {
-            let job_receiver = job_receiver.clone();
-            let result_sender = result_sender.clone();
-            // The threads end when the `Streaming` (and with it `jobs`) goes away.
-            let spawned = std::thread::Builder::new().name(format!("facet-io-{k}")).spawn(move || {
-                loop {
-                    let job = job_receiver.lock().map_err(|_| ()).and_then(|r| r.recv().map_err(|_| ()));
-                    let Ok(job) = job else { break };
-                    let words = job.asset.page_words(job.index, job.page).map(|w| w.into_owned());
-                    if result_sender.send((job.mesh, job.page, words)).is_err() {
-                        break;
-                    }
-                }
-            });
-            if spawned.is_err() {
-                return Self::Sync;
-            }
-        }
-        Self::Threads { jobs, results: Mutex::new(results) }
+        // The threads end when the `Streaming` goes away.
+        let read = |job: ReadJob| (job.mesh, job.page, job.asset.page_words(job.index, job.page).map(|words| words.into_owned()));
+        Workers::new("facet-io", IO_THREADS, read).map_or(Self::Sync, Self::Threads)
     }
 }
 
@@ -305,14 +286,10 @@ impl Streaming {
 
     /// Collects the finished reads and installs the ready pages, parents first.
     pub(crate) fn poll(&mut self) {
-        let mut done = Vec::new();
-        if let Loader::Threads { results, .. } = &self.loader
-            && let Ok(results) = results.lock()
-        {
-            while let Ok(result) = results.try_recv() {
-                done.push(result);
-            }
-        }
+        let done = match &self.loader {
+            Loader::Threads(workers) => workers.done(),
+            Loader::Sync => Vec::new(),
+        };
         for (mesh, page, words) in done {
             self.in_flight -= 1;
             self.arrive(mesh, page, words);
@@ -435,8 +412,8 @@ impl Streaming {
                 self.in_flight -= 1;
                 self.arrive(mesh, page, words);
             }
-            Loader::Threads { jobs, .. } => {
-                if jobs.send(ReadJob { mesh, page, asset, index }).is_err() {
+            Loader::Threads(workers) => {
+                if !workers.give(ReadJob { mesh, page, asset, index }) {
                     self.in_flight -= 1;
                     self.cancel(mesh, page);
                     return false;

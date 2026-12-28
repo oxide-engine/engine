@@ -16,5 +16,9 @@ blake3 = { version = "1", features = ["mmap", "rayon"] }
 # it (editor, CLI, import, packaging), never the game.
 rusqlite = { version = "0.43", features = ["bundled"], optional = true }
 
+# In a browser the random numbers of a GUID come from the page.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
+
 [features]
 index = ["dep:rusqlite"]

@@ -75,6 +75,20 @@ there. Now a material gives it with a binding number beyond the last index of it
 (`split_shared_bindings`), and the bind group has it once. Without it each material with virtual
 textures was a draw of its own in every pass.
 
+## In a browser
+
+A browser gives the program one thread, that cannot wait, and WebGPU in the place of Vulkan.
+
+- The submission there is `src/renderer/submission_web.rs`: everything is done at once, and who
+  waits finds it done. The commands are finished one after the other (`finish_sequential`, of
+  Bevy), and the systems still share their encoders.
+- `AFTER_SUBMIT` is named only where wgpu has Vulkan.
+- The clock is the one of `bevy_platform`: the one of the standard library panics there.
+- The pipelines are made aside (`src/render_resource/pipeline_web.rs`): the browser compiles them
+  on threads of its own, several at once, and goes on drawing. As Bevy asks for them, each one
+  stops every page for as long as it takes, two or three seconds for a PBR material that the
+  browser has never seen. `block_on_render_pipeline` does not wait.
+
 ## Until when
 
 When the engine moves to another version of Bevy, look at `RenderContext`, `PipelineCache` and

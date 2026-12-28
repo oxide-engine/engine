@@ -111,6 +111,13 @@ pub struct GpuPrecipitationMap {
 
 /// A 1×1 map with nothing in it, for the shaders when the weather has none.
 pub fn empty_map(device: &RenderDevice) -> (TextureView, Buffer) {
+    let map = PrecipitationMapGpu::empty(device);
+    (map.view, map.uniform)
+}
+
+impl PrecipitationMapGpu {
+    /// [`empty_map`], where there is no weather at all.
+    pub(crate) fn empty(device: &RenderDevice) -> Self {
     let texture = device.create_texture(&TextureDescriptor {
         label: Some("precipitation_map_empty"),
         size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
@@ -130,7 +137,8 @@ pub fn empty_map(device: &RenderDevice) -> (TextureView, Buffer) {
         }),
         usage: BufferUsages::UNIFORM,
     });
-    (texture.create_view(&TextureViewDescriptor::default()), uniform)
+    Self { view: texture.create_view(&TextureViewDescriptor::default()), texture, uniform }
+    }
 }
 
 #[derive(Resource)]

@@ -27,7 +27,7 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::render::view::Msaa;
 use oxide_protocol::shared_image::SharedImageWriter;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The layer of the first studio; the others follow it.
 const FIRST_LAYER: usize = 40;
@@ -340,7 +340,7 @@ fn drive(
 /// A new shared block, as big as the image.
 fn share(preview: &mut Preview, blocks: &mut u32) {
     *blocks += 1;
-    let name = format!("Local\\OxideEffectPreview-{}-{}", std::process::id(), blocks);
+    let name = format!("Local\\OxideEffectPreview-{}-{}", oxide_platform::process_id(), blocks);
     let size = preview.view.size;
     match SharedImageWriter::new(&name, size.x, size.y) {
         Ok(shared) => preview.shared = Some(shared),

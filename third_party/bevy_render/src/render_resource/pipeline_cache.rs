@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+use super::pipeline_web::make as make_pipeline;
 use bevy_material::descriptor::{
     BindGroupLayoutDescriptor, CachedComputePipelineId, ComputePipelineDescriptor,
     MeshPipelineDescriptor, PipelineDescriptor, RenderPipelineDescriptor,
@@ -563,6 +565,8 @@ impl PipelineCache {
 
         // Oxide: it may be the same as another that is being made.
         let first = self.known.keys.get(&id.id()).and_then(|key| self.known.by_key.get(key)).copied();
+        // A browser cannot wait: who asks finds it in one of the next frames.
+        #[cfg(not(target_arch = "wasm32"))]
         for id in first.into_iter().chain([id.id()]) {
             let state = &mut self.pipelines[id].state;
             if let CachedPipelineState::Creating(task) = state {
@@ -835,9 +839,12 @@ impl PipelineCache {
                     cache: None,
                 };
 
-                Ok(Pipeline::RenderPipeline(
-                    device.create_render_pipeline(&descriptor),
-                ))
+                // Oxide: a browser makes it aside.
+                #[cfg(target_arch = "wasm32")]
+                let pipeline = make_pipeline(|| device.create_render_pipeline(&descriptor)).await?;
+                #[cfg(not(target_arch = "wasm32"))]
+                let pipeline = device.create_render_pipeline(&descriptor);
+                Ok(Pipeline::RenderPipeline(pipeline))
             },
             self.synchronous_pipeline_compilation,
             Way {
@@ -902,9 +909,11 @@ impl PipelineCache {
                     cache: None,
                 };
 
-                Ok(Pipeline::ComputePipeline(
-                    device.create_compute_pipeline(&descriptor),
-                ))
+                #[cfg(target_arch = "wasm32")]
+                let pipeline = make_pipeline(|| device.create_compute_pipeline(&descriptor)).await?;
+                #[cfg(not(target_arch = "wasm32"))]
+                let pipeline = device.create_compute_pipeline(&descriptor);
+                Ok(Pipeline::ComputePipeline(pipeline))
             },
             self.synchronous_pipeline_compilation,
             Way {
@@ -1335,6 +1344,7 @@ fn pipeline_error_context(cached_pipeline: &CachedPipeline) -> String {
 }
 
 /// Oxide: how a pipeline is made.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 struct Way {
     hurry: bool,
     /// The device, for a pipeline that may be impossible on this machine: an error is only an
@@ -1344,11 +1354,14 @@ struct Way {
 
 /// Oxide: one of the pipelines being made on the threads that the game shares with its other
 /// long tasks. They are two or little more: with a queue of pipelines, objects would appear
-/// one at a time for many seconds.
+/// one at a time for many seconds. A browser has no such threads.
+#[cfg(not(target_arch = "wasm32"))]
 struct Aside;
 
+#[cfg(not(target_arch = "wasm32"))]
 static ASIDE: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Aside {
     /// How many can wait there.
     const FEW: usize = 4;
@@ -1363,6 +1376,7 @@ impl Aside {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Aside {
     // Also when the task is dropped before its end.
     fn drop(&mut self) {
@@ -1370,6 +1384,7 @@ impl Drop for Aside {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 async fn checked(
     task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,
     device: Option<RenderDevice>,
@@ -1423,10 +1438,19 @@ fn create_pipeline_task(
     }
 }
 
-#[cfg(any(
-    target_arch = "wasm32",
-    target_os = "macos",
-    not(feature = "multi_threaded")
+/// Oxide: the errors come from the browser with the pipeline (`pipeline_web`).
+#[cfg(target_arch = "wasm32")]
+fn create_pipeline_task(
+    task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + 'static,
+    _sync: bool,
+    _way: Way,
+) -> CachedPipelineState {
+    CachedPipelineState::Creating(bevy_tasks::AsyncComputeTaskPool::get().spawn(task))
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(target_os = "macos", not(feature = "multi_threaded"))
 ))]
 fn create_pipeline_task(
     task: impl Future<Output = Result<Pipeline, ShaderCacheError>> + Send + 'static,

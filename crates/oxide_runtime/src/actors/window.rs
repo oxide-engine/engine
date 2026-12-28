@@ -41,7 +41,7 @@ use oxide_render::outline::{OutlineClass, SelectionOutline};
 use oxide_render::settings::RenderInternal;
 use serde_json::Value;
 use std::any::TypeId;
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The layer of the first window; the others follow it.
 /// After those of the thumbnails (`thumbnails`, 60–65).
@@ -799,7 +799,7 @@ fn draw(world: &mut World, view: &mut View, outline: &SelectionOutline) {
 /// A new shared block, as big as the image.
 fn share(view: &mut View, blocks: &mut u32) {
     *blocks += 1;
-    let name = format!("Local\\OxideActorWindow-{}-{}", std::process::id(), blocks);
+    let name = format!("Local\\OxideActorWindow-{}-{}", oxide_platform::process_id(), blocks);
     let [width, height] = view.params.size;
     match SharedImageWriter::new(&name, width, height) {
         Ok(shared) => view.shared = Some(shared),

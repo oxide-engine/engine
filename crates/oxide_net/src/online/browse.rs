@@ -240,7 +240,7 @@ pub fn wait_for_a_packet(world: &World, at_most: Duration) {
     /// What a wait costs, and the delay of an answer.
     const LOOK_EVERY: Duration = Duration::from_millis(4);
     let Some(sign) = world.get_resource::<Sign>() else { return };
-    let start = std::time::Instant::now();
+    let start = oxide_platform::time::Instant::now();
     while start.elapsed() < at_most {
         match sign.socket.peek_from(&mut [0]) {
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => std::thread::sleep(LOOK_EVERY),
@@ -663,7 +663,7 @@ mod tests {
         let at = socket.local_addr().unwrap();
         let mut world = World::new();
         let waited = |world: &World| {
-            let start = std::time::Instant::now();
+            let start = oxide_platform::time::Instant::now();
             wait_for_a_packet(world, Duration::from_millis(400));
             start.elapsed()
         };

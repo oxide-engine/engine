@@ -8,21 +8,22 @@ A material is drawn as a graph of nodes. The editor of materials, the **Materia 
 | `.oxmatfn` | a material function: a reusable sub-graph with inputs and outputs |
 | `.oxmatinst` | an instance: a parent (`.oxmat` or another instance) plus the parameters that change |
 
-All of them are RON, so they are versionable and readable. The code is in `crates/oxide_render/src/material_graph`:
+All of them are RON, so they are versionable and readable. The graph itself is the crate `oxide_material`, with no Bevy and no C libraries, so it runs in a browser too; what draws it is in `crates/oxide_render/src/material_graph`:
 
 | Part | File | Bevy |
 |---|---|---|
-| Pin types, values, conversions | `core/types.rs` | no |
-| Model and format, version, migration | `core/graph.rs` | no |
-| Node library | `core/nodes.rs`, `core/wgsl_lib.rs` | no |
-| Validation and code generation | `core/codegen.rs`, `core/wesl.rs` | no |
-| Instances | `core/instance.rs` | no |
-| Textures used by a graph (for the import) | `core/usage.rs` | no |
-| Template examples | `core/examples.rs` | no |
-| Asset, `GraphMaterial` component, Bevy material | `runtime.rs` | yes |
-| Preview for the editor | `preview.rs` | yes |
+| Pin types, values, conversions | `oxide_material`: `types.rs` | no |
+| Model and format, version, migration | `graph.rs` | no |
+| Node library | `nodes.rs`, `wgsl_lib.rs` | no |
+| Validation and code generation | `codegen.rs`, `wesl.rs` | no |
+| Instances | `instance.rs` | no |
+| Textures used by a graph (for the import) | `usage.rs` | no |
+| Template examples | `examples.rs` | no |
+| Asset, `GraphMaterial` component, Bevy material | `oxide_render`: `runtime.rs` | yes |
+| Preview for the editor, and its requests | `preview.rs`, `preview_desk.rs` | yes |
+| The graph materials without the rest of the renderer | `studio.rs` | yes |
 
-`core` does not depend on Bevy: the game, the import, the CLI and the editor all use it.
+The game, the import, the CLI and the editor all use `oxide_material`; inside the renderer its name is `material_graph::core`.
 
 ## Using it
 
@@ -442,6 +443,19 @@ C and F keep their own use (comment, frame); Node Preview moved from P to Shift+
 - **Reset to Default**: in Details a yellow arrow appears next to a property or an unconnected input whose value differs from the node library's default; a click puts the default back (one undo step). In an instance the arrow on an overridden parameter goes back to the parent's value.
 - **Document**: the tab shows ● with unsaved changes. **Save** and **Revert** are in the bar. When you close, it asks whether to save. Detaching the document into a window does not lose work in progress.
 
+### On the web
+
+The Materia Editor is one view with two hosts. The view is the crate `oxide_materia`: GPUI, no Bevy, nothing of Windows. What it needs from the program around it (files, who draws the preview, preferences, the eyedropper) goes through the trait `oxide_materia::host::Host`:
+
+| Host | Files | Preview |
+|---|---|---|
+| `oxide_editor` (`material/host.rs`) | the Content of the project | the game, `oxide.material.preview` over BRP |
+| `oxide_materia_web` | in memory; Save is a download | `oxide_materia_preview`, the other program of the page, with the same requests and replies |
+
+`oxide_materia_preview` is Bevy with `MaterialStudioPlugin` and no level. By itself it shows one live material on a canvas: that is what the documentation uses. Both are built with `tools/web/build.ps1` into the submodule `web-materia`, the site <https://materia.oxideengine.com>, whose README has the contract between the programs, the page and the component `<oxide-material>`. WebGPU only, computers only.
+
+A change to the view reaches both hosts: `cargo check --target wasm32-unknown-unknown -p oxide_materia_web` says whether the browser still has all it needs (no `std::fs`, no `std::time::Instant`: `oxide_materia::files` and `web_time`).
+
 ## Facet
 
 **Opaque and Masked** materials, **even with World Position Offset or Displacement**, are drawn in Facet: the primitive stays virtualized geometry and takes the graph material, like a `StandardMaterial`.
@@ -574,7 +588,7 @@ Editor on port 17841, `sandbox` game (debug), test project created with `oxide n
 
 | Test | Result |
 |---|---|
-| Every output of every node compiled and validated by naga (fragment and, where allowed, World Position Offset) | `cargo test -p oxide_render --no-default-features --lib material_graph` |
+| Every output of every node compiled and validated by naga (fragment and, where allowed, World Position Offset) | `cargo test -p oxide_material` |
 | The examples assigned to the scene meshes | all `ready`, no shader errors; deferred with shadows (`esempi-scena.png`) |
 | Offscreen preview of materials and instances (sphere, cube, plane) | `esempi-anteprima.png` |
 | Thumbnails of the lava nodes | grid of 6 cells: noise, threshold, normal from height, the lerps |

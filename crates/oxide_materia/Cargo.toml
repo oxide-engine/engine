@@ -1,0 +1,23 @@
+[package]
+name = "oxide_materia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The view of the Materia Editor: GPUI, no Bevy, no Win32. The desktop editor and the one
+# in the browser (`oxide_materia_web`) are its two hosts.
+[dependencies]
+gpui.workspace = true
+gpui-component.workspace = true
+oxide_material.workspace = true
+oxide_protocol.workspace = true
+oxide_project.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ron = "0.12"
+anyhow.workspace = true
+image = { version = "0.25", default-features = false }
+smallvec = "1"
+# `std::time::Instant` where there is one, and the clock of the page in a browser.
+web-time = "1.1"

@@ -302,10 +302,10 @@ minimum and maximum on storage buffers, meant for the visibility buffer of a sof
 visibility buffer in a buffer instead of a texture, and masks without arrays of textures. Not checked: whether wgpu has
 it, and the other browsers.
 
-**The rest of the web is not graphics.** Today nothing in the repository targets it: `windows` is a dependency without
-conditions in five crates that a game links or can link (`oxide_runtime`, `oxide_remote`, `oxide_physics`,
-`oxide_protocol`, `oxide_live`), and 36 files of the runtime crates name `std::thread` or `std::fs`. Bevy itself calls
-its WebGPU support experimental. The part about Linux is in #10, and so is the hard point of the editor, the viewport.
+**The rest of the web is not graphics.** The renderer compiles for a browser (`docs/portability.md`), where nothing was
+drawn yet. What a game needs besides it is in #64: files that arrive one at a time from the network, where today they are
+read and waited for, and a place for saves and settings. Bevy itself calls its WebGPU support experimental. The part
+about Linux is in #10, and so is the hard point of the editor, the viewport.
 
 **What follows for the renderer**
 

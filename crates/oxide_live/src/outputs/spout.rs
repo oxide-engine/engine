@@ -239,18 +239,19 @@ fn write_info(bytes: &mut [u8], info: SenderInfo) {
 }
 
 /// The senders of this computer.
-pub fn senders() -> Vec<oxide_protocol::outputs::SpoutSender> {
-    let Some(list) = SharedMemory::open(NAMES_MAP, NAME_LEN * MAX_SENDERS) else { return Vec::new() };
+pub fn senders() -> Result<Vec<oxide_protocol::outputs::SpoutSender>, String> {
+    let Some(list) = SharedMemory::open(NAMES_MAP, NAME_LEN * MAX_SENDERS) else { return Ok(Vec::new()) };
     let names = list.with(|bytes| read_names(bytes)).unwrap_or_default();
     let active = active_name();
     let ours = ours().lock().map(|o| o.clone()).unwrap_or_default();
-    names
+    let senders = names
         .into_iter()
         .map(|name| {
             let info = SharedMemory::open(&name, INFO_SIZE).and_then(|m| m.with(|b| read_info(b))).unwrap_or_default();
             oxide_protocol::outputs::SpoutSender { active: active.as_deref() == Some(name.as_str()), ours: ours.contains(&name), width: info.width, height: info.height, name }
         })
-        .collect()
+        .collect();
+    Ok(senders)
 }
 
 fn device() -> windows::core::Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -661,7 +662,7 @@ mod tests {
         }
         let name = format!("Oxide test {}", std::process::id());
         let mut sender = Sender::new(&name).expect("sender");
-        assert!(senders().iter().any(|s| s.name == name && s.ours));
+        assert!(senders().unwrap().iter().any(|s| s.name == name && s.ours));
         let mut rgba = vec![0u8; 64 * 32 * 4];
         for p in rgba.chunks_exact_mut(4) {
             p.copy_from_slice(&[200, 100, 50, 255]);
@@ -683,6 +684,6 @@ mod tests {
         assert_eq!(&image.data.as_ref().unwrap()[0..4], &[200, 100, 50, 255]);
         drop(sender);
         std::thread::sleep(Duration::from_millis(200));
-        assert!(!senders().iter().any(|s| s.name == name));
+        assert!(!senders().unwrap().iter().any(|s| s.name == name));
     }
 }

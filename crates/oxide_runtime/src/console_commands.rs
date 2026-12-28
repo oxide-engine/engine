@@ -99,7 +99,7 @@ fn save_screenshot(_: &mut World, _: PathBuf) -> Result<(), String> {
 
 /// `screenshot-2026-12-07-084512.png`, in ora UTC.
 fn default_screenshot_name() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let secs = oxide_platform::time::SystemTime::now().duration_since(oxide_platform::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (days, rest) = (secs / 86_400, secs % 86_400);
     let (year, month, day) = civil_from_days(days as i64);
     format!("screenshot-{year:04}-{month:02}-{day:02}-{:02}{:02}{:02}.png", rest / 3600, rest % 3600 / 60, rest % 60)

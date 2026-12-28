@@ -2,7 +2,7 @@
 //! `oxide.live.profiles`, `oxide.live.laser.*`), names and parameters in
 //! `oxide_protocol::stage`.
 
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use bevy::prelude::*;
 use bevy::remote::BrpResult;

@@ -61,6 +61,7 @@ use bevy::render::storage::GpuShaderBuffer;
 use bevy::render::renderer::RenderDevice;
 use bevy::render::texture::{FallbackImage, GpuImage};
 use crate::virtual_texture::stream::{FIRST_MATERIAL_BINDING, NoVirtualTextures, VirtualTextureBindings, VirtualTextures};
+use oxide_platform::time::Instant;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -590,6 +591,13 @@ impl GraphMaterials {
         self.status.get(&normalize(path))
     }
 
+    /// Whether the graphics card has all it needs to draw the material: its shader is not
+    /// only written ([`MaterialState::Ready`]) but compiled, for a mesh in view.
+    pub fn is_drawn(&self, path: &str) -> bool {
+        let path = normalize(path);
+        self.variants.iter().any(|(key, variant)| matches!(variant, Variant::Ready(_, shader) if key.0 == path && pipelines_ready(shader) == Some(true)))
+    }
+
     /// Throws away compiled shaders and materials: the files have changed.
     pub fn invalidate(&mut self) {
         self.variants.clear();
@@ -774,7 +782,7 @@ struct Built {
 struct Warm {
     twin: Entity,
     material: Handle<GraphMaterialAsset>,
-    since: std::time::Instant,
+    since: Instant,
 }
 
 /// How long a mesh in view keeps the old shader at most, waiting for the
@@ -908,7 +916,7 @@ fn build_graph_materials(
                 // a mesh until it is: meanwhile the mesh keeps the old one
                 // (edits in the Materia Editor stay visible) and a hidden
                 // twin with the new material makes Bevy compile it.
-                let since = warm.as_ref().filter(|w| w.material == material).map_or_else(std::time::Instant::now, |w| w.since);
+                let since = warm.as_ref().filter(|w| w.material == material).map_or_else(Instant::now, |w| w.since);
                 let shader_of = |handle: &Handle<GraphMaterialAsset>| materials.get(handle).and_then(|m| m.extension.shader.clone());
                 let keep = facet.is_none()
                     && current.is_some_and(|current| current.0 != material)

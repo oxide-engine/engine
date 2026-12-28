@@ -12,6 +12,8 @@ online = ["oxide_net/online"]
 [dependencies]
 bevy = { workspace = true, features = ["bevy_remote"] }
 oxide_axes.workspace = true
+# The clock and the compression of the saves, on every system.
+oxide_platform.workspace = true
 oxide_protocol.workspace = true
 oxide_remote.workspace = true
 # Who decides, and what the other players see (docs/multiplayer.md).
@@ -25,5 +27,3 @@ serde_json.workspace = true
 # Behavior trees, state machines and input bindings on file. Same
 # version as oxide_runtime (and Bevy's scenes).
 ron = "0.12"
-# Saved worlds.
-zstd = "0.13"

@@ -21,7 +21,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::time::Instant;
+use oxide_platform::time::Instant;
 
 use bevy::prelude::*;
 use oxide_protocol::stage::{DmxOutput, DmxPorts, UniverseValues};
@@ -192,7 +192,7 @@ pub struct Dmx {
 
 impl Default for Dmx {
     fn default() -> Self {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let nanos = oxide_platform::time::SystemTime::now().duration_since(oxide_platform::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let cid = (nanos ^ (u128::from(std::process::id()) << 64)).to_be_bytes();
         Self {
             inputs: BTreeMap::new(),

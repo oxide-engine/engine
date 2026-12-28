@@ -32,7 +32,7 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::{CachedPipelineState, PipelineCache, PipelineDescriptor};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::{ShaderCacheError, ShaderDefVal, load_shader_library};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// The complete material: `StandardMaterial` plus the shader data.
 pub type CustomMaterial = ExtendedMaterial<StandardMaterial, OxideShader>;
@@ -200,9 +200,14 @@ impl Plugin for CustomMaterialPlugin {
                 let (cost, coverage) = standard_material_cost(&m.base);
                 (cost, coverage, if m.base.double_sided { None } else { m.base.cull_mode })
             });
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.add_systems(Render, watch_pipelines.in_set(RenderSystems::Cleanup));
-        }
+        watch(app);
+    }
+}
+
+/// Learns which shaders of the Content do not compile ([`shader_failure`]).
+pub(crate) fn watch(app: &mut App) {
+    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        render_app.add_systems(Render, watch_pipelines.in_set(RenderSystems::Cleanup));
     }
 }
 

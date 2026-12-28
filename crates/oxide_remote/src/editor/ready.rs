@@ -7,7 +7,7 @@ use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 /// For how many frames in a row nothing must be compiling.
 const QUIET_FRAMES: u32 = 8;

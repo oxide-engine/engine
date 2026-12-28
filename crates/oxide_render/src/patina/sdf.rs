@@ -2,9 +2,9 @@
 //! disk cache and list of the instances to extract into the render world.
 //!
 //! The bake starts the first time a mesh appears in a world with at least one
-//! Patina camera. The result is saved in
-//! `%LOCALAPPDATA%\OxideEngine\patina-cache\<key>.psdf`, with the key taken from the
-//! contents of the mesh: the second time it is read from disk.
+//! Patina camera. The result is saved in `OxideEngine/patina-cache/<key>.psdf`, in the user's
+//! folder (`%LOCALAPPDATA%` on Windows), with the key taken from the contents of the mesh: the
+//! second time it is read from disk.
 //!
 //! The specification bakes at import; here it happens on first use because
 //! the identity of the meshes in the processed glTF is not yet exposed
@@ -17,7 +17,8 @@ use bevy::asset::{AssetId, RenderAssetUsages};
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use oxide_platform::background::{Pending, Pool};
+use oxide_platform::time::Instant;
 
 use super::core::cards::{self, Card, CardSettings};
 use super::core::chunks;
@@ -78,7 +79,7 @@ impl MeshData {
     }
 }
 
-type Bake = std::sync::Mutex<Receiver<Option<Arc<MeshData>>>>;
+type Bake = Pending<Option<Arc<MeshData>>>;
 
 /// What a mesh is in the scene, for its bake.
 #[derive(Clone, Copy)]
@@ -219,7 +220,7 @@ fn translucent_mode(mode: AlphaMode) -> bool {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OxideEngine").join("patina-cache"))
+    oxide_platform::folders::engine_cache("patina-cache")
 }
 
 fn mesh_triangles(mesh: &Mesh) -> Option<(Vec<[f32; 3]>, Vec<u32>)> {
@@ -367,9 +368,8 @@ pub(super) fn bake_again(library: &mut MeshSdfLibrary, id: AssetId<Mesh>, level:
 /// Distance field and cards of a mesh, in the background.
 fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) -> Bake {
     let Kind { unit, two_sided, foliage } = kind;
-    let (sender, receiver) = std::sync::mpsc::channel();
     bake_pool().spawn(move || {
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             // Chunks, voxels and cards are decided in metres, then go back to the mesh units.
             let settings = sdf_fit::coarser(if foliage { FOLIAGE_SDF } else { MeshSdfSettings::default() }, level);
             if unit != 1.0 {
@@ -385,7 +385,7 @@ fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) 
                 .par_iter()
                 .map(|part| bake_chunk(&part.positions, &part.indices, two_sided, parts.len() > 1, &settings))
                 .collect();
-            let result = baked.filter(|c| !c.is_empty()).map(|mut chunks| {
+            baked.filter(|c| !c.is_empty()).map(|mut chunks| {
                 if unit != 1.0 {
                     chunks.iter_mut().for_each(|chunk| chunk.rescale(1.0 / unit));
                 }
@@ -398,10 +398,8 @@ fn bake(mut positions: Vec<[f32; 3]>, indices: Vec<u32>, kind: Kind, level: u8) 
                     started.elapsed().as_secs_f64() * 1000.0
                 );
                 Arc::new(MeshData { chunks, level })
-            });
-            let _ = sender.send(result);
-    });
-    std::sync::Mutex::new(receiver)
+            })
+    })
 }
 
 /// Distance field and cards of a chunk, from the disk cache or computed.
@@ -458,26 +456,19 @@ fn write_cache(path: Option<&std::path::Path>, bytes: &[u8]) {
 /// Thread pool of the bakes: separate from Bevy's, which are needed by the frame
 /// (including the async completion of screenshots) and by physics. Half
 /// of the cores, at least 2.
-fn bake_pool() -> &'static rayon::ThreadPool {
-    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+fn bake_pool() -> &'static Pool {
+    static POOL: std::sync::OnceLock<Pool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
         let threads = (std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4) / 2).max(2);
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|i| format!("patina-bake-{i}"))
-            .build()
-            .expect("Patina bake pool")
+        Pool::new("patina-bake", threads).expect("Patina bake pool")
     })
 }
 
 fn collect_bakes(mut library: ResMut<MeshSdfLibrary>) {
     let mut changed = false;
     for entry in library.entries.values_mut() {
-        let arrived = |bake: &mut Bake| match bake.get_mut().map(|r| r.try_recv()).unwrap_or(Err(TryRecvError::Disconnected)) {
-            Ok(data) => Some(data),
-            Err(TryRecvError::Disconnected) => Some(None),
-            Err(TryRecvError::Empty) => None,
-        };
+        // A bake that was lost is one of a mesh that cannot be made.
+        let arrived = |bake: &mut Bake| bake.poll().map(|data| data.ok().flatten());
         match entry {
             Entry::Baking(bake, kind) => {
                 let Some(result) = arrived(bake) else { continue };

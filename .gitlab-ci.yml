@@ -1,0 +1,60 @@
+# OxideEngine: the checks that a Windows machine does not make by itself. The engine is built and
+# released by hand on Windows; here the runtime and the games are checked for Linux, and the
+# renderer and the runtime for a browser, so that they stay portable (docs/portability.md).
+
+stages:
+  - check
+
+portability:
+  stage: check
+  image: rust:1.100.1-bookworm
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH == "dev" || $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - .gitlab-ci.yml
+        - Cargo.lock
+        - Cargo.toml
+        - rust-toolchain.toml
+        - crates/**/*
+        - games/**/*
+        - sandbox/**/*
+        - third_party/**/*
+  # A newer push takes its place.
+  interruptible: true
+  variables:
+    GIT_DEPTH: "1"
+    # The assets of the templates are not needed to check the code.
+    GIT_LFS_SKIP_SMUDGE: "1"
+    # The one of the image, the same as in rust-toolchain.toml, without its Windows target.
+    RUSTUP_TOOLCHAIN: "1.100.1"
+    CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
+    # Smaller, and nobody debugs what comes out of here.
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: "0"
+    CARGO_TERM_COLOR: "always"
+    CACHE_COMPRESSION_LEVEL: "fastest"
+  cache:
+    - key: cargo-registry
+      paths:
+        - .cargo-home/registry/index
+        - .cargo-home/registry/cache
+    - key:
+        files:
+          - Cargo.lock
+        prefix: portability
+      paths:
+        - target
+  before_script:
+    # Sound cards and gamepads: the only libraries of the system that the crates look for.
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libasound2-dev libudev-dev pkg-config
+    - rustup target add wasm32-unknown-unknown
+  script:
+    # The runtime with its default features and Live, and the games.
+    - cargo check --locked -p oxide_runtime --features oxide_runtime/live -p sandbox -p facet_test -p gameplay_demo -p live_demo -p patina_test -p sponza -p terrain_demo
+    # The renderer in a browser, with WebGPU.
+    - cargo check --locked -p oxide_render --features bevy --target wasm32-unknown-unknown
+    # The runtime in a browser: everything but the network and Live.
+    - cargo check --locked -p oxide_runtime --no-default-features --features physics,gameplay,render,audio,ui,animation,tarsia,terrain,water --target wasm32-unknown-unknown
+    # What changes from a system to another.
+    - cargo test --locked -p oxide_platform

@@ -1085,24 +1085,7 @@ pub fn toggle_scale_lock(cx: &mut gpui::App) {
     crate::settings::update(cx, |settings| settings.scale_locked = !settings.scale_locked);
 }
 
-/// The Reset to Default arrow, yellow.
-pub(crate) fn reset_button(id: SharedString, hint: SharedString) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .size(px(20.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(3.))
-        .cursor_pointer()
-        .hover(|this| this.bg(rgb(0x3d3d3d)))
-        .child(crate::icons::icon("reset-default", RESET_COLOR, 12.))
-        .tooltip(ui::tooltip(hint))
-}
-
-/// The colour of the Reset to Default arrow.
-pub(crate) const RESET_COLOR: u32 = 0xe0a526;
+pub(crate) use crate::ui::{RESET_COLOR, reset_button};
 
 /// The elements of a list shown: beyond that, only how many there are is read.
 const LIST_SHOWN: usize = 64;

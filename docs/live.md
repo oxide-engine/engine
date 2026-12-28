@@ -185,7 +185,7 @@ block, not as nodes.
 - The CLI and the AI work on the text and need to know nothing about nodes.
 
 The node widget is the one from the material graph
-(`crates/oxide_editor/src/material/canvas.rs`), which today depends on the
+(`crates/oxide_materia/src/canvas.rs`), which today depends on the
 material types: it must be extracted into a generic component (nodes, typed pins, wires,
 search, comments, zoom) used by both materials and patches.
 
@@ -596,7 +596,7 @@ above; anything here can be revisited.
 
 ### Node canvas
 
-- `crates/oxide_editor/src/node_canvas.rs` is the generic canvas: an editor
+- `crates/oxide_materia/src/node_canvas.rs` is the generic canvas: an editor
   describes what it shows as a `Scene` (nodes with typed pins, wires,
   comments, decorations: colour swatch, thumbnail, code text, property
   rows, a live-value meter, a badge in the header) and gets back drawing,
@@ -952,6 +952,8 @@ Messages in `oxide_protocol::outputs`; editor control methods
 
 ### Spout
 
+Only on Windows. Elsewhere an output that is sent, or that shows a sender, has the error in its row.
+
 - Spout 2 written in Rust on `windows` (D3D11, DXGI, shared memory), no
   Spout SDK and no DLL: the protocol is the documented one (sender list
   `SpoutSenderNames`, per-sender shared memory with the texture handle,
@@ -996,6 +998,7 @@ Messages in `oxide_protocol::outputs`; editor control methods
 
 ### Recording
 
+- Only on Windows; elsewhere `live.outputs.record` answers with an error.
 - An output records to an **MP4 (H.264)** with Media Foundation's sink
   writer: the encoder of Windows, nothing to ship or license, the file
   plays everywhere. Rejected: an image sequence plus ffmpeg (huge files and

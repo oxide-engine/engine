@@ -269,9 +269,13 @@ mod tests {
         }
 
         fn run(&self, url: &str) -> Result<()> {
+            self.run_with(url, 8)
+        }
+
+        fn run_with(&self, url: &str, connections: usize) -> Result<()> {
             let path = self.dir.join("setup.part");
             let size = self.data.len() as u64;
-            Download { url, size, sha256: "sum", path: &path, received: &self.received, cancel: &self.cancel }.run_with(8, Duration::from_millis(1))
+            Download { url, size, sha256: "sum", path: &path, received: &self.received, cancel: &self.cancel }.run_with(connections, Duration::from_millis(1))
         }
 
         fn assert_whole(&self) {
@@ -313,7 +317,8 @@ mod tests {
     #[test]
     fn the_next_try_asks_only_for_what_is_missing() {
         let try_ = Try::new("again", PART * 12);
-        assert!(try_.run(&server(try_.data.clone(), Fault::Dies(6)).0).is_err());
+        // One at a time: the first that fails stops the others halfway, and how many were done would depend on the moment.
+        assert!(try_.run_with(&server(try_.data.clone(), Fault::Dies(6)).0, 1).is_err());
         let (url, sent) = server(try_.data.clone(), Fault::None);
         try_.run(&url).unwrap();
         try_.assert_whole();

@@ -1,14 +1,12 @@
 //! Graph materials (`oxide_render::material_graph`) for the editor: compile
 //! state, live graphs, preview and assignment, over BRP.
 
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::remote::{BrpError, BrpResult};
-use oxide_protocol::material::{self as protocol, DiagnosticRow, FrameData, MaterialState, PreviewReply};
+use oxide_protocol::material as protocol;
 use oxide_remote::{EditorOnly, OxideRemotePlugin, invalid_params, parse_params};
-use oxide_render::material_graph::core::codegen::Severity;
-use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance, PinRef};
-use oxide_render::material_graph::preview::{MAX_THUMBNAILS, MaterialPreview, PREVIEW_PREFIX, PreviewCamera, PreviewFrame, PreviewMesh, PreviewRequest};
+use oxide_render::material_graph::core::{MaterialGraph, MaterialInstance};
+use oxide_render::material_graph::preview_desk::{PreviewDesk, status_of};
 use oxide_render::material_graph::{self, GraphMaterial, GraphMaterials, LiveGraph};
 use serde_json::Value;
 
@@ -22,7 +20,6 @@ pub fn register(remote: OxideRemotePlugin) -> OxideRemotePlugin {
 }
 
 pub fn build(app: &mut App) {
-    app.init_resource::<PreviewSessions>();
     app.register_type::<ModelMaterials>().add_systems(PostUpdate, apply_model_materials);
     // Inside the editor, value changes must not recompile the shaders.
     // Animated materials keep moving there while the level is paused outside Play.
@@ -31,45 +28,6 @@ pub fn build(app: &mut App) {
         materials.live_values = in_editor;
         clock.realtime_when_paused = in_editor;
     });
-}
-
-/// What each preview session has already sent: the same graph is not
-/// recompiled on every request.
-#[derive(Resource, Default)]
-struct PreviewSessions {
-    signatures: HashMap<String, u64>,
-}
-
-fn status_of(state: &GraphMaterials, path: &str) -> protocol::MaterialStatus {
-    let live = state.is_live(path);
-    let Some(status) = state.status(path) else {
-        return protocol::MaterialStatus { live, ..Default::default() };
-    };
-    protocol::MaterialStatus {
-        state: match status.state {
-            material_graph::MaterialState::Pending => MaterialState::Pending,
-            material_graph::MaterialState::Ready => MaterialState::Ready,
-            material_graph::MaterialState::Failed => MaterialState::Failed,
-        },
-        error: status.error.clone(),
-        diagnostics: status
-            .diagnostics
-            .iter()
-            .map(|d| DiagnosticRow { node: d.node.map(|n| n.0), pin: d.pin.clone(), error: d.severity == Severity::Error, message: d.message.clone() })
-            .collect(),
-        shader: status.shader_hash.map(|hash| format!("{hash:016x}")),
-        parameters: status.parameters,
-        textures: status.textures,
-        uses_world_position_offset: status.uses_wpo,
-        users: Vec::new(),
-        live,
-        cost: status.cost.map(|cost| protocol::ShaderCost {
-            total: cost.total(),
-            instructions: cost.instructions,
-            texture_samples: cost.texture_samples,
-            fraction: cost.normalized(),
-        }),
-    }
 }
 
 /// `oxide.material.status`: how the material is doing and who uses it.
@@ -110,111 +68,11 @@ fn set_live_method(In(params): In<Option<Value>>, mut state: ResMut<GraphMateria
     Ok(Value::Null)
 }
 
-fn fnv(parts: &[&str]) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    for part in parts {
-        for byte in part.as_bytes().iter().chain(&[0u8]) {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
-    hash
-}
-
-fn frame_data(frame: &PreviewFrame) -> FrameData {
-    FrameData { width: frame.width, height: frame.height, serial: frame.serial, data: protocol::base64::encode(&frame.data) }
-}
-
 /// `oxide.material.preview`: updates what the preview shows and replies
 /// with the latest images.
-fn preview_method(
-    In(params): In<Option<Value>>,
-    mut state: ResMut<GraphMaterials>,
-    mut preview: ResMut<MaterialPreview>,
-    mut sessions: ResMut<PreviewSessions>,
-    mut cameras: Query<&mut GlobalTransform, With<PreviewCamera>>,
-    subjects: Query<&Mesh3d>,
-    meshes: Res<Assets<Mesh>>,
-) -> BrpResult {
+fn preview_method(In(params): In<Option<Value>>, mut desk: PreviewDesk) -> BrpResult {
     let request: protocol::PreviewParams = parse_params(params)?;
-    let session: String = request.session.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
-    let graph_key = format!("{PREVIEW_PREFIX}{session}.oxmat");
-    let instance_key = format!("{PREVIEW_PREFIX}{session}.oxmatinst");
-    let nodes_key = format!("{PREVIEW_PREFIX}{session}.nodes.oxmat");
-    let nodes: Vec<&protocol::PreviewNode> = request.nodes.iter().take(MAX_THUMBNAILS).collect();
-
-    // Graphs change only when what the editor sends changes.
-    let node_text: String = nodes.iter().map(|n| format!("{}:{};", n.node, n.pin)).collect();
-    let signature = fnv(&[request.graph.as_deref().unwrap_or(""), request.instance.as_deref().unwrap_or(""), &node_text]);
-    // A preview left without requests was torn down: its graphs are gone.
-    let lost = (request.graph.is_some() && !state.is_live(&graph_key)) || (request.instance.is_some() && !state.is_live(&instance_key));
-    if sessions.signatures.get(&session) != Some(&signature) || lost {
-        sessions.signatures.insert(session.clone(), signature);
-        match &request.graph {
-            Some(text) => {
-                let graph = MaterialGraph::from_ron(text).map_err(|e| invalid_params(e.to_string()))?;
-                let previews: Vec<PinRef> = nodes.iter().map(|node| PinRef::new(material_graph::core::NodeId(node.node), &node.pin)).collect();
-                state.set_live(&nodes_key, (!previews.is_empty()).then(|| LiveGraph { graph: graph.clone(), previews }));
-                state.set_live(&graph_key, Some(LiveGraph { graph, previews: Vec::new() }));
-            }
-            None => {
-                state.set_live(&nodes_key, None);
-                state.set_live(&graph_key, None);
-            }
-        }
-        match &request.instance {
-            Some(text) => {
-                let instance = MaterialInstance::from_ron(text).map_err(|e| invalid_params(e.to_string()))?;
-                state.set_live_instance(&instance_key, Some(instance));
-            }
-            None => state.set_live_instance(&instance_key, None),
-        }
-    }
-
-    let material = if request.instance.is_some() {
-        instance_key
-    } else if request.graph.is_some() {
-        graph_key
-    } else {
-        request.material.clone().unwrap_or_default()
-    };
-    state.set_preview_unlit(request.unlit);
-    preview.request(PreviewRequest {
-        unlit: request.unlit,
-        material: material.clone(),
-        mesh: PreviewMesh::from_name(&request.mesh),
-        size: request.size,
-        yaw: request.yaw,
-        pitch: request.pitch,
-        distance: request.distance,
-        thumbnails: nodes_key,
-        thumbnail_count: if request.graph.is_some() { nodes.len() } else { 0 },
-        thumbnail_size: request.thumbnail_size,
-    });
-
-    if let Some((camera, pose)) = preview.camera()
-        && let Ok(mut current) = cameras.get_mut(camera)
-    {
-        *current = pose;
-    }
-
-    let reply = PreviewReply {
-        status: status_of(&state, &material),
-        frame: preview.frame.as_ref().filter(|f| f.serial != request.have_frame).map(frame_data),
-        thumbnails: preview
-            .thumbnails
-            .as_ref()
-            .filter(|f| !request.skip_thumbnails && f.serial != request.have_thumbnails)
-            .map(frame_data),
-        thumbnail_columns: preview.thumbnail_columns,
-        frame_serial: preview.frame.as_ref().map_or(0, |f| f.serial),
-        thumbnails_serial: preview.thumbnails.as_ref().map_or(0, |f| f.serial),
-        triangles: preview
-            .subject()
-            .and_then(|subject| subjects.get(subject).ok())
-            .and_then(|mesh| meshes.get(mesh)?.indices())
-            .map(|indices| (indices.len() / 3) as u64),
-    };
+    let reply = desk.answer(&request).map_err(invalid_params)?;
     serde_json::to_value(reply).map_err(BrpError::internal)
 }
 

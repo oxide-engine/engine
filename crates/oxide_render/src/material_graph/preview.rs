@@ -27,20 +27,27 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{ImageRenderTarget, RenderTarget, ScalingMode};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{GeneratedEnvironmentMapLight, NotShadowCaster};
 use bevy::pbr::wireframe::NoWireframe;
 use bevy::pbr::{ScreenSpaceTransmission, ScreenSpaceTransmissionQuality};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{Readback, ReadbackComplete};
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension};
 use bevy::render::view::Msaa;
-use std::time::{Duration, Instant};
+use bevy::window::WindowRef;
+use oxide_platform::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// When still, every how many frames the preview is redrawn anyway (textures and
 /// shaders that finish loading).
 const IDLE_FRAMES: u32 = 48;
 /// And for how many frames in a row.
 const IDLE_BURST: u32 = 6;
+/// Where every shader has somebody waiting for it: how many frames the studio is empty at
+/// first. The light of its surroundings comes with the second or the third, and a material
+/// drawn before then would be compiled without it too, for nothing.
+const UNSEEN_FRAMES: u32 = 4;
 /// How many frames to let pass after a material change before reading
 /// the image: the first ones may still show the previous one.
 const WARM_FRAMES: u32 = 3;
@@ -129,6 +136,14 @@ pub struct MaterialPreview {
     pub thumbnails: Option<PreviewFrame>,
     /// Columns of the thumbnail grid.
     pub thumbnail_columns: u32,
+    /// The studio is drawn in the window and not in an image to read back: a page that
+    /// only shows a material. To set before the first request.
+    pub on_screen: bool,
+    /// There is no game around, only this ([`super::MaterialStudioPlugin`]), and here is the
+    /// backdrop to use.
+    pub(super) alone: Option<Handle<super::studio::Checkers>>,
+    /// With `on_screen`: out of sight, nothing is drawn and everything is kept.
+    pub still: bool,
     studio: Option<Studio>,
     grid: Option<Grid>,
     environment: Option<Handle<Image>>,
@@ -146,6 +161,11 @@ pub struct MaterialPreview {
 }
 
 impl MaterialPreview {
+    /// The material asked for last.
+    pub fn material(&self) -> Option<&str> {
+        self.request.as_ref().map(|request| request.material.as_str())
+    }
+
     /// Asks for (or renews) the preview. It must be called again at intervals: with no
     /// requests the preview turns off.
     pub fn request(&mut self, request: PreviewRequest) {
@@ -188,6 +208,8 @@ struct Studio {
     mesh: PreviewMesh,
     shape: Handle<Mesh>,
     unlit: bool,
+    /// Frames drawn before the subject is shown ([`UNSEEN_FRAMES`]).
+    unseen: u32,
 }
 
 /// With the light the image is the game's; without it, the color of the material
@@ -230,6 +252,7 @@ pub struct PreviewCamera;
 
 pub(super) fn build(app: &mut App) {
     app.init_resource::<MaterialPreview>()
+        .init_resource::<super::preview_desk::PreviewSessions>()
         .add_observer(collect_frame)
         .add_systems(First, bury)
         .add_systems(PostUpdate, update_preview.before(super::runtime::MaterialGraphSystems));
@@ -295,12 +318,6 @@ fn update_preview(
     }
     if preview.studio.is_none() {
         let environment = preview.environment.get_or_insert_with(|| images.add(environment_cubemap())).clone();
-        let backdrop = preview
-            .backdrop
-            .get_or_insert_with(|| {
-                standard.add(StandardMaterial { base_color_texture: Some(images.add(checker_image())), unlit: true, ..default() })
-            })
-            .clone();
         let image = images.add(target_image(size, size));
         let layer = RenderLayers::layer(PREVIEW_LAYER);
         let mesh = match request.mesh {
@@ -325,7 +342,7 @@ fn update_preview(
                 RenderTarget::Image(ImageRenderTarget::from(image.clone())),
                 // From the first frame: added a moment later, the glass would be drawn
                 // once without the depth it looks for behind itself.
-                (Msaa::Off, DepthPrepass, DeferredPrepass),
+                (Msaa::Off, DepthPrepass),
                 tonemapping(request.unlit),
                 Projection::Perspective(PerspectiveProjection { fov: 30f32.to_radians(), aspect_ratio: 1.0, near: 0.05, ..default() }),
                 GeneratedEnvironmentMapLight { environment_map: environment, intensity: 600.0, ..default() },
@@ -333,18 +350,33 @@ fn update_preview(
                 ChildOf(root),
             ))
             .id();
+        if preview.on_screen {
+            // The window is the picture, and the page around it the backdrop.
+            commands.entity(camera).insert(RenderTarget::Window(WindowRef::Primary));
+        }
+        if preview.alone.is_none() {
+            commands.entity(camera).insert(DeferredPrepass);
+        }
         // Checkered backdrop behind the subject, child of the camera.
-        commands.spawn((
+        let mut backdrop = commands.spawn((
             Name::new("Material Preview Backdrop"),
             RenderInternal,
-            Mesh3d(meshes.add(Rectangle::new(8.0, 8.0))),
-            MeshMaterial3d(backdrop),
+            Mesh3d(meshes.add(backdrop_mesh(if preview.on_screen { 4.0 } else { 1.0 }))),
             Transform::from_xyz(0.0, 0.0, -9.0),
             NotShadowCaster,
             NoWireframe,
             layer.clone(),
             ChildOf(camera),
         ));
+        match &preview.alone {
+            Some(checkers) => backdrop.insert(MeshMaterial3d(checkers.clone())),
+            None => {
+                let checkers = preview.backdrop.get_or_insert_with(|| {
+                    standard.add(StandardMaterial { base_color_texture: Some(images.add(checker_image())), unlit: true, ..default() })
+                });
+                backdrop.insert(MeshMaterial3d(checkers.clone()))
+            }
+        };
         // Where the lights go, in the frame of the studio: the key from the
         // right, above and in front of the mesh.
         for (name, illuminance, direction) in [("Key", 6000.0, Vec3::new(-0.6, -0.8, -0.5)), ("Fill", 1500.0, Vec3::new(0.8, -0.2, 0.3))] {
@@ -359,9 +391,14 @@ fn update_preview(
         }
         let reader = Reader::spawn(&mut commands, root);
         let material = request.material.clone();
-        preview.studio = Some(Studio { root, camera, subject, material, image, reader, size, mesh: request.mesh, shape: mesh, unlit: request.unlit });
+        preview.studio = Some(Studio { root, camera, subject, material, image, reader, size, mesh: request.mesh, shape: mesh, unlit: request.unlit, unseen: 0 });
     }
     if let Some(studio) = &mut preview.studio {
+        if preview.alone.is_some() && studio.unseen <= UNSEEN_FRAMES {
+            let seen = if studio.unseen < UNSEEN_FRAMES { Visibility::Hidden } else { Visibility::Inherited };
+            commands.entity(studio.subject).insert(seen);
+            studio.unseen += 1;
+        }
         if studio.unlit != request.unlit {
             studio.unlit = request.unlit;
             commands.entity(studio.camera).insert(tonemapping(request.unlit));
@@ -378,6 +415,7 @@ fn update_preview(
             preview.graveyard.extend([studio.subject, studio.reader.entity]);
             studio.material = request.material.clone();
             studio.subject = spawn_subject(&mut commands, studio.root, studio.shape.clone(), &request.material);
+            studio.unseen = studio.unseen.min(UNSEEN_FRAMES);
             studio.reader = Reader::spawn(&mut commands, studio.root);
             preview.frame = None;
         }
@@ -431,7 +469,7 @@ fn update_preview(
             Camera3d::default(),
             Camera { order: -91, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
             RenderTarget::Image(ImageRenderTarget::from(image.clone())),
-            (Msaa::Off, DepthPrepass, DeferredPrepass),
+            (Msaa::Off, DepthPrepass),
             Tonemapping::None,
             DebandDither::Disabled,
             Projection::Orthographic(OrthographicProjection {
@@ -444,6 +482,9 @@ fn update_preview(
             layer.clone(),
             ChildOf(root),
         )).id();
+        if preview.alone.is_none() {
+            commands.entity(camera).insert(DeferredPrepass);
+        }
         let reader = Reader::spawn(&mut commands, root);
         preview.grid = Some(Grid { root, camera, material: request.thumbnails.clone(), image, reader, cells, cell_size, columns, rows });
     }
@@ -470,20 +511,51 @@ fn update_preview(
     if !same_nodes || !same_materials {
         preview.grid_fresh = IDLE_BURST;
     }
+    // A browser compiles a shader in a second or more. Until then there is a hole in the
+    // picture: who asked keeps the one before, and has the new one as soon as it is there.
+    let compiling = |path: &str| {
+        preview.alone.is_some() && !materials_state.is_drawn(path) && materials_state.status(path).is_some_and(|status| status.state == super::MaterialState::Ready)
+    };
+    let (studio_waits, grid_waits) = (compiling(&request.material), compiling(&request.thumbnails));
+    if studio_waits {
+        preview.studio_fresh = preview.studio_fresh.max(IDLE_BURST);
+    }
+    if grid_waits {
+        preview.grid_fresh = preview.grid_fresh.max(IDLE_BURST);
+    }
     preview.frames = preview.frames.wrapping_add(1);
     // Animated materials move while the material clock runs (always, inside the editor).
     let animated = clock.is_some_and(|clock| clock.running()) && materials_state.status(&request.material).is_some_and(|status| status.animated);
-    let studio_now = preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST;
+    let studio_now = if preview.on_screen { !preview.still } else { preview.studio_fresh > 0 || animated || preview.frames % IDLE_FRAMES < IDLE_BURST };
     // The thumbnails not in the same frame as the studio, when still.
     let grid_now = preview.grid_fresh > 0 || (preview.frames + IDLE_FRAMES / 2) % IDLE_FRAMES < IDLE_BURST;
     preview.studio_fresh = preview.studio_fresh.saturating_sub(1);
     preview.grid_fresh = preview.grid_fresh.saturating_sub(1);
     if let Some(studio) = &mut preview.studio {
+        if preview.on_screen || studio_waits {
+            // Nobody reads it back, or not yet.
+            studio.reader.warm = WARM_FRAMES;
+        }
         wake(&mut commands, &mut cameras, studio.camera, &mut studio.reader, &studio.image, studio_now);
     }
     if let Some(grid) = &mut preview.grid {
+        if grid_waits {
+            grid.reader.warm = WARM_FRAMES;
+        }
         wake(&mut commands, &mut cameras, grid.camera, &mut grid.reader, &grid.image, grid_now);
     }
+}
+
+/// The checkers behind the subject, 8 m high and `aspect` times as wide: a window can be
+/// much wider than an image of the preview.
+fn backdrop_mesh(aspect: f32) -> Mesh {
+    let mut mesh = Rectangle::new(8.0 * aspect, 8.0).mesh().build();
+    if let Some(VertexAttributeValues::Float32x2(uvs)) = mesh.attribute_mut(Mesh::ATTRIBUTE_UV_0) {
+        for uv in uvs {
+            uv[0] *= aspect;
+        }
+    }
+    mesh
 }
 
 fn spawn_subject(commands: &mut Commands, root: Entity, mesh: Handle<Mesh>, material: &str) -> Entity {
@@ -566,7 +638,7 @@ fn collect_frame(
         return;
     }
     // From a number that grows even if the game restarts.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
     preview.serial = now.max(preview.serial + 1);
     *slot = Some(PreviewFrame { width: width as u32, height: height as u32, data, serial: preview.serial });
 }
@@ -629,6 +701,7 @@ fn f32_to_f16(value: f32) -> u16 {
     }
 }
 
+/// It repeats: the backdrop of a wide window shows it more than once.
 fn checker_image() -> Image {
     const SIZE: usize = 64;
     let mut data = Vec::with_capacity(SIZE * SIZE * 4);
@@ -639,13 +712,15 @@ fn checker_image() -> Image {
             data.extend_from_slice(&[value, value, value + 2, 255]);
         }
     }
-    Image::new(
+    let mut image = Image::new(
         Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 },
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
-    )
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor { address_mode_u: ImageAddressMode::Repeat, ..default() });
+    image
 }
 
 #[cfg(test)]

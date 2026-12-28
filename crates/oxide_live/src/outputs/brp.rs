@@ -8,6 +8,7 @@ use bevy::window::{Monitor, PrimaryMonitor};
 use oxide_protocol::outputs::{
     Calibrate, OUTPUTS_FILE, OutputAdd, OutputConfig, OutputRef, OutputRow, OutputScreenshot, OutputSet, OutputUndo, OutputWindow, OutputsOpen, OutputsState, Record, ShowMode, WarpEdit, merge_json, methods,
 };
+use oxide_platform::time::LocalTime;
 use oxide_remote::{OxideRemotePlugin, internal_error, invalid_params, parse_params};
 use serde_json::Value;
 
@@ -295,7 +296,7 @@ fn record_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
             Some(path) => std::path::PathBuf::from(path),
             None => {
                 let dir = dir.ok_or_else(|| invalid_params("the project is not known: give a `path`"))?;
-                dir.join(record::file_name(&request.output, &stamp()))
+                dir.join(recording_name(&request.output, &stamp()))
             }
         };
         let recorder = record::Recorder::start(&path, t).map_err(internal_error)?;
@@ -318,12 +319,16 @@ fn record_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     answer(world)
 }
 
+/// A file name that every system accepts, from an output name.
+fn recording_name(output: &str, stamp: &str) -> String {
+    let clean: String = output.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect();
+    format!("{} {stamp}.mp4", clean.trim())
+}
+
 /// Local date and time for file names, `2026-12-08 21-04-55`.
 fn stamp() -> String {
-    use windows::Win32::System::SystemInformation::GetLocalTime;
-    // SAFETY: plain call that fills a struct.
-    let t = unsafe { GetLocalTime() };
-    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    let t = LocalTime::now();
+    format!("{:04}-{:02}-{:02} {:02}-{:02}-{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second)
 }
 
 fn show(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -334,7 +339,7 @@ fn show(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 fn spout_senders(In(_): In<Option<Value>>, _world: &mut World) -> BrpResult {
-    serde_json::to_value(spout::senders()).map_err(|err| internal_error(err.to_string()))
+    serde_json::to_value(spout::senders().map_err(internal_error)?).map_err(|err| internal_error(err.to_string()))
 }
 
 #[cfg(test)]
@@ -350,6 +355,11 @@ mod tests {
 
     fn call(world: &mut World, f: fn(In<Option<Value>>, &mut World) -> BrpResult, params: Value) -> Result<OutputsState, String> {
         f(In(Some(params)), world).map(|v| serde_json::from_value(v).unwrap()).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn recordings_have_safe_names() {
+        assert_eq!(recording_name("Left: wall/1", "2026-12-08 21-00-00"), "Left_ wall_1 2026-12-08 21-00-00.mp4");
     }
 
     #[test]

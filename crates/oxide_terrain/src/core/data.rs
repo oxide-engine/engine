@@ -1,6 +1,7 @@
 //! Heights, layer weights and painted plants, with their binary format.
 
 use bevy::math::{IVec2, UVec2, Vec2, Vec3};
+use oxide_platform::zstandard;
 use oxide_protocol::terrain::{CHUNK_QUADS, MAX_CHUNKS, MAX_LAYERS, TerrainDef};
 use std::collections::BTreeMap;
 
@@ -219,7 +220,7 @@ impl TerrainData {
         out.extend(self.size.x.to_le_bytes());
         out.extend(self.size.y.to_le_bytes());
         out.extend((raw.len() as u64).to_le_bytes());
-        out.extend(zstd::bulk::compress(&raw, 3).expect("in-memory compression"));
+        out.extend(zstandard::compress(&raw, 3).expect("in-memory compression"));
         out
     }
 
@@ -237,13 +238,11 @@ impl TerrainData {
         if size.min_element() < CHUNK_QUADS + 1 || size.max_element() > max || (size - UVec2::ONE) % CHUNK_QUADS != UVec2::ZERO {
             return Err(format!("invalid terrain size: {}×{}", size.x, size.y));
         }
-        let length = u64::from_le_bytes(head.take(8)?.try_into().unwrap()) as usize;
+        let length = u64::from_le_bytes(head.take(8)?.try_into().unwrap());
         // Plants have no natural ceiling: a wide limit only prevents
         // a damaged file from asking for all the memory.
-        if length > 4 << 30 {
-            return Err("terrain data too large".into());
-        }
-        let raw = zstd::bulk::decompress(head.0, length).map_err(|e| e.to_string())?;
+        let length = usize::try_from(length).ok().filter(|_| length <= 4 << 30).ok_or("terrain data too large")?;
+        let raw = zstandard::decompress(head.0, length).map_err(|e| e.to_string())?;
         let mut r = Reader(&raw);
         let count = (size.x * size.y) as usize;
         let (low, high) = (r.take(count)?, r.take(count)?);

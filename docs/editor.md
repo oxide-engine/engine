@@ -207,7 +207,7 @@ Every action is also available from `oxide editor`; `oxide editor command.list` 
 
 ## Preferences and language
 
-The interface is in English, with support for other languages (`crates/oxide_editor/src/i18n.rs`: the English text is the key, a language is a JSON table of translations). There are no translations yet. The font is Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), embedded in the executable.
+The interface is in English, with support for other languages (`crates/oxide_materia/src/i18n.rs`: the English text is the key, a language is a JSON table of translations). There are no translations yet. The font is Roboto 3 (SIL OFL 1.1, in `crates/oxide_editor/assets/fonts`), embedded in the executable.
 
 **Edit › Editor Preferences…** is a window of its own: the sections on the left (Appearance, Viewport, Build, Startup, Region & Language, Keyboard Shortcuts) under a search over every setting, the settings of the chosen section on the right, each with its title, description and control. A setting changed from its default has a yellow dot and a Reset to Default arrow; the footer resets the section or everything. Saved in `%APPDATA%\OxideEngine\editor_settings.json`.
 

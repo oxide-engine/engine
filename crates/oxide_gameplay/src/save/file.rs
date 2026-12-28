@@ -6,6 +6,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use bevy::prelude::*;
+use oxide_platform::zstandard;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -133,9 +134,7 @@ pub(super) fn write(directory: &Path, file: &SaveFile) -> Result<SlotInfo, Strin
     bytes.extend((header.len() as u32).to_le_bytes());
     bytes.extend(header);
     // Fast, and a tenth of the size: the names of the types repeat.
-    let mut world = zstd::Encoder::new(&mut bytes, 3).map_err(|err| err.to_string())?;
-    serde_json::to_writer(&mut world, file).map_err(|err| err.to_string())?;
-    world.finish().map_err(|err| err.to_string())?;
+    bytes.extend(zstandard::compress_with(3, |out| serde_json::to_writer(out, file).map_err(Into::into)).map_err(|err| err.to_string())?);
     write_atomic(&path, &bytes).map_err(|err| format!("{}: {err}", path.display()))?;
     info.bytes = bytes.len() as u64;
     Ok(info)
@@ -167,7 +166,7 @@ fn open(path: &Path) -> Result<(SlotInfo, std::io::BufReader<std::fs::File>), St
 
 pub(super) fn read(path: &Path) -> Result<SaveFile, String> {
     let (_, file) = open(path)?;
-    let world = zstd::Decoder::with_buffer(file).map_err(|err| format!("{}: {err}", path.display()))?;
+    let world = zstandard::reader(file).map_err(|err| format!("{}: {err}", path.display()))?;
     serde_json::from_reader(std::io::BufReader::new(world.take(BIGGEST_WORLD))).map_err(|err| format!("{}: {err}", path.display()))
 }
 

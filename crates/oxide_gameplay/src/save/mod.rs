@@ -29,7 +29,7 @@ mod world;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use bevy::reflect::TypePath;

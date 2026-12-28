@@ -6,7 +6,7 @@
 //! on the game, on the level and on the machine, so it is measured: now and then the two ways
 //! take turns for some frames, and the faster one stays.
 
-use std::time::{Duration, Instant};
+use oxide_platform::time::{Duration, Instant};
 
 use bevy::app::{FixedMainScheduleOrder, MainScheduleOrder};
 use bevy::ecs::error::{BevyError, ErrorContext};
