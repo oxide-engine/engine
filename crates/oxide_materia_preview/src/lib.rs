@@ -87,6 +87,8 @@ fn studio(canvas: &str, base: &str) -> App {
         fit_canvas_to_parent: true,
         // The wheel and the keys stay with the page.
         prevent_default_event_handling: false,
+        // Taking the focus at the start would scroll the page down to here.
+        focused: false,
         ..default()
     };
     let gpu = WgpuSettings { backends: Some(Backends::BROWSER_WEBGPU), ..default() };

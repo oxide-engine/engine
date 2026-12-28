@@ -43,7 +43,7 @@ use oxide_material::codegen::Severity;
 use oxide_material::nodes::{self, NodeDef, PropKind};
 use oxide_material::{BlendMode, GraphKind, MaterialGraph, NodeId, PinRef, PinType, ShadingModel, Value, WeatherResponse};
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use web_time::{Duration, Instant};
 
@@ -111,6 +111,8 @@ pub enum Target {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideTab {
+    /// Only where there is one column of panels: elsewhere the details have their own place.
+    Details,
     Parameters,
     Palette,
     Problems,
@@ -253,6 +255,8 @@ pub struct MaterialEditor {
     pressed_swatch: Option<NodeId>,
     fields: Fields<Target>,
     side_tab: SideTab,
+    /// The selection the details were last opened for.
+    detailed: BTreeSet<NodeId>,
     palette_query: String,
     pub preview: Preview,
     /// Edits go straight to the scene meshes that use the material.
@@ -303,6 +307,7 @@ impl MaterialEditor {
             pressed_swatch: None,
             fields: Fields::default(),
             side_tab: SideTab::Parameters,
+            detailed: BTreeSet::new(),
             palette_query: String::new(),
             preview: Preview::default(),
             live: true,
@@ -1051,7 +1056,10 @@ impl MaterialEditor {
     fn after_parameter_change<T>(&mut self, result: &Result<T, String>, cx: &mut Context<Self>) {
         match result {
             // The new parameter is in the Parameters tab.
-            Ok(_) => self.side_tab = SideTab::Parameters,
+            Ok(_) => {
+                self.side_tab = SideTab::Parameters;
+                self.detailed = self.doc.selection.clone();
+            }
             Err(problem) => self.toast(tr_dyn(problem), true, cx),
         }
         cx.notify();
@@ -1775,8 +1783,17 @@ impl MaterialEditor {
             .into_any_element()
     }
 
-    fn side_panel(&mut self, stacked: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let tab = self.side_tab;
+    /// The panel with the tabs. With `details` they are a tab too: it is the only column.
+    fn side_panel(&mut self, details: Option<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let stacked = details.is_some();
+        if stacked && self.detailed != self.doc.selection {
+            // Who selects a node wants to see what is in it.
+            self.detailed = self.doc.selection.clone();
+            if !self.detailed.is_empty() {
+                self.side_tab = SideTab::Details;
+            }
+        }
+        let tab = if !stacked && self.side_tab == SideTab::Details { SideTab::Parameters } else { self.side_tab };
         let problems = self.doc.validation.diagnostics.len();
         let tab_button = |id: &'static str, label: SharedString, which: SideTab, cx: &mut Context<Self>| {
             ui::tool_button(
@@ -1791,16 +1808,19 @@ impl MaterialEditor {
         };
         let tabs = div()
             .flex()
+            .flex_wrap()
             .gap_1()
             .px_2()
             .py_1()
             .bg(rgb(ui::HEADER_BG))
             .border_b_1()
             .border_color(rgb(ui::BORDER))
+            .when(stacked, |tabs| tabs.child(tab_button("mat-tab-details", tr("Details"), SideTab::Details, cx)))
             .child(tab_button("mat-tab-params", tr("Parameters"), SideTab::Parameters, cx))
             .child(tab_button("mat-tab-palette", tr("Nodes"), SideTab::Palette, cx))
             .child(tab_button("mat-tab-problems", if problems > 0 { trf("Problems ({count})", &[("count", &problems)]).into() } else { tr("Problems") }, SideTab::Problems, cx));
         let body = match tab {
+            SideTab::Details => details.unwrap_or_else(|| div().into_any_element()),
             SideTab::Parameters => self.parameters_panel(window, cx),
             SideTab::Palette => self.palette_panel(window, cx),
             SideTab::Problems => self.problems_panel(cx),
@@ -2172,10 +2192,13 @@ impl Render for MaterialEditor {
         let preview_panel = self.preview_panel(window, cx);
         let details = self.details(window, cx);
         // Without room for a column on the right (an editor inside a page) its panel
-        // goes on the left, over the details.
-        let narrow = window.viewport_size().width < px(NARROW);
-        let side = self.side_panel(narrow, window, cx);
-        let (stacked, side) = if narrow { (Some(side), None) } else { (None, Some(side)) };
+        // goes on the left, and the details are one of its tabs.
+        let (column, side) = if window.viewport_size().width < px(NARROW) {
+            (self.side_panel(Some(details.into_any_element()), window, cx), None)
+        } else {
+            let details = div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(details);
+            (details.into_any_element(), Some(self.side_panel(None, window, cx)))
+        };
         let graph_canvas = self.render_canvas(window, cx);
         let graph_area = div()
             .id("mat-canvas")
@@ -2270,8 +2293,7 @@ impl Render for MaterialEditor {
                             .border_r_1()
                             .border_color(rgb(ui::BORDER))
                             .child(preview_panel)
-                            .children(stacked)
-                            .child(div().id("mat-details").flex_1().min_h(px(0.)).overflow_y_scrollbar().child(details)),
+                            .child(column),
                     )
                     .child(graph_area)
                     .children(side),
