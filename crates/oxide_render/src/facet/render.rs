@@ -1190,8 +1190,6 @@ pub(crate) struct FacetViewResources {
     blocks: InstanceBlocks,
     /// Whether this view draws bulk foliage instances (for shadow culling).
     uses_bulk: bool,
-    /// There is vegetation among them.
-    plants: bool,
     /// `(first, count)` of this view's dynamic `FacetMesh3d` instances.
     dynamic_range: (u32, u32),
     /// How many of them move: the last ones.
@@ -1455,7 +1453,6 @@ pub(crate) fn prepare_views(
         let Some(instances) = bulk.buffer().cloned() else { continue };
         queue.write_buffer(&instances, base as u64 * size_of::<GpuInstance>() as u64, bytemuck::cast_slice(&view_instances));
         let uses_bulk = bulk_count > 0;
-        let plants = uses_bulk && bulk.has_plants();
         let dynamic_range = (base, view_instances.len() as u32);
         let mut ranges = if uses_bulk {
             bulk.visible_ranges(clip_from_world, 5, view.world_from_view.translation(), false)
@@ -1496,7 +1493,6 @@ pub(crate) fn prepare_views(
             previous_instances,
             blocks,
             uses_bulk,
-            plants,
             dynamic_range,
             moving,
             visbuffer,
@@ -2886,6 +2882,8 @@ pub(crate) struct FacetShadowBuffers {
     /// largest light view. Always zero between two light views: the resolve
     /// clears what it copies.
     depth: Option<(UVec2, TextureView)>,
+    /// It is as large as every light view of this frame: the software raster can write in it.
+    software: bool,
     /// The arguments of each light view after its culling, for the counters.
     stats: Buffer,
 }
@@ -2917,6 +2915,7 @@ impl FacetShadowBuffers {
                 mapped_at_creation: false,
             }),
             depth: None,
+            software: false,
             stats: device.create_buffer(&BufferDescriptor {
                 label: Some("facet_shadow_stats"),
                 size: MAX_SHADOW_STATS * ARGS_BYTES,
@@ -3080,12 +3079,14 @@ pub(crate) fn prepare_shadow_bind_groups(
         return;
     }
     // Without the software raster the texture is only bound, never written.
-    let software = match options.raster {
+    shadow.software = match options.raster {
         2 => false,
-        SHADOW_RASTER_BY_CONTENT => cameras.iter().any(|(_, _, res, _)| res.plants),
+        // No light can see more than there are.
+        SHADOW_RASTER_BY_CONTENT => cameras.iter().any(|(_, _, res, _)| res.dynamic_range.0 + res.dynamic_range.1 > MANY_CASTERS),
         _ => true,
     };
-    shadow.ensure_depth(&device, if software { largest } else { UVec2::ONE });
+    let size = if shadow.software { largest } else { UVec2::ONE };
+    shadow.ensure_depth(&device, size);
     let shadow = &*shadow;
     let Some((_, depth)) = shadow.depth.as_ref() else { return };
     let b = &shadow.buffers;
@@ -3386,7 +3387,7 @@ impl ShadowContext<'_> {
         let [perspective, orthographic] = p.shadow;
         // Software raster for the small clusters when asked for (and once its
         // resolve is compiled: until then everything goes to the hardware).
-        let resolve = self.cache.get_render_pipeline(self.pipelines.shadow_resolve).filter(|_| self.options.raster != 2);
+        let resolve = self.cache.get_render_pipeline(self.pipelines.shadow_resolve).filter(|_| self.shadow.software);
         let Some(far_copy) = self.cache.get_render_pipeline(self.pipelines.far_shadow) else { return };
         let shadow = self.shadow;
         let b = &shadow.buffers;

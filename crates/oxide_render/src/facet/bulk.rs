@@ -240,11 +240,6 @@ impl BulkInstances {
         self.batches.is_empty() && self.settled.is_empty()
     }
 
-    /// There is vegetation among what stays.
-    pub(crate) fn has_plants(&self) -> bool {
-        !self.batches.is_empty()
-    }
-
     /// An instance that stands still is written once. False: it does not fit.
     pub(crate) fn settle(&mut self, still: super::settled::Still) -> bool {
         let mut end = self.mirror.len() as u32;
