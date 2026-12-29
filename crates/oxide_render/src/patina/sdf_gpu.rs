@@ -15,6 +15,8 @@ use std::sync::Arc;
 use bevy::asset::AssetId;
 use bevy::asset::{embedded_asset, load_embedded_asset};
 use bevy::camera::Camera3d;
+use bevy::pbr::generate::RenderEnvironmentMap;
+use bevy::pbr::{MeshPipelineKey, ViewKeyCache};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
@@ -23,7 +25,7 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::camera::ExtractedCamera;
 use bevy::render::extract_resource::ExtractResourcePlugin;
 use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only_sized, texture_2d, texture_3d, texture_storage_3d, uniform_buffer_sized,
+    sampler, storage_buffer_read_only_sized, texture_2d, texture_3d, texture_cube, texture_storage_3d, uniform_buffer_sized,
 };
 use bevy::render::render_resource::*;
 use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, RenderGraph, RenderGraphSystems, RenderQueue};
@@ -66,6 +68,33 @@ struct GpuGlobalInfo {
     clipmaps: [[f32; 4]; GLOBAL_CLIPMAPS],
     /// x: resolution; y: number of clipmaps; z: mask of the valid clipmaps.
     params: [f32; 4],
+}
+
+/// `SkyInfo` in `sdf_scene.wesl`.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct GpuSkyInfo {
+    /// Rotation of the environment map, world to cubemap (quaternion).
+    rotation: [f32; 4],
+    /// The ambient light (`PatinaLights::sky`).
+    ambient: [f32; 4],
+    /// x: intensity of the environment map (0: none); y: pre-exposure of the cache;
+    /// z: `PatinaSettings::crown_openness`.
+    values: [f32; 4],
+}
+
+/// The environment map that is the sky of Patina's scene. The scene and its caches are one
+/// for all the views, so it is the map of one of them: a view that draws now, with Patina,
+/// that Bevy would light with an environment map (its key says so: the component of a map
+/// that was turned off stays on the view).
+pub(super) type SkyViews<'w, 's> = Query<'w, 's, (&'static ExtractedView, &'static RenderEnvironmentMap), (With<Patina>, With<ExtractedCamera>)>;
+
+pub(super) fn scene_sky<'a>(views: &'a SkyViews, keys: &ViewKeyCache) -> Option<&'a RenderEnvironmentMap> {
+    views
+        .iter()
+        .filter(|(view, _)| keys.get(&view.retained_view_entity).is_some_and(|key| key.contains(MeshPipelineKey::ENVIRONMENT_MAP)))
+        .min_by_key(|(view, _)| view.retained_view_entity.main_entity.id())
+        .map(|(_, environment)| environment)
 }
 
 #[repr(C)]
@@ -164,6 +193,12 @@ pub struct SdfGpu {
     pub scene_bind_group_no_lighting: Option<BindGroup>,
     pub scene_bind_group_final_only: Option<BindGroup>,
     pub global_bind_group: Option<BindGroup>,
+    /// The sky of the scene, in the global bind group: its sampler, the black map that stands
+    /// in when no view has an environment map, its parameters and the map bound now.
+    sky_sampler: Sampler,
+    no_sky: TextureView,
+    sky_info: Buffer,
+    sky_map: Option<TextureViewId>,
     /// Object grid of each clipmap.
     grids: Vec<ObjectGrid>,
     grid_cells_buffer: Buffer,
@@ -293,9 +328,43 @@ pub(super) fn init_sdf_gpu(
                 // Object grid per clipmap (to find the object at a hit).
                 storage_buffer_read_only_sized(false, None),
                 storage_buffer_read_only_sized(false, None),
+                // The sky a ray reaches when nothing stops it (`sky_light` in `sdf_scene.wesl`).
+                texture_cube(TextureSampleType::Float { filterable: true }),
+                sampler(SamplerBindingType::Filtering),
+                uniform_buffer_sized(false, None),
             ),
         ),
     );
+    let sky_sampler = device.create_sampler(&SamplerDescriptor {
+        label: Some("patina_sky_sampler"),
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Linear,
+        ..default()
+    });
+    let no_sky = device
+        .create_texture_with_data(
+            &queue,
+            &TextureDescriptor {
+                label: Some("patina_no_sky"),
+                size: Extent3d { width: 1, height: 1, depth_or_array_layers: 6 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            TextureDataOrder::default(),
+            &[0; 8 * 6],
+        )
+        .create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+    let sky_info = device.create_buffer(&BufferDescriptor {
+        label: Some("patina_sky_info"),
+        size: size_of::<GpuSkyInfo>() as u64,
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let cull_layout = BindGroupLayoutDescriptor::new(
         "patina_sdf_cull_layout",
         &BindGroupLayoutEntries::sequential(
@@ -414,6 +483,10 @@ pub(super) fn init_sdf_gpu(
         scene_bind_group_no_lighting: None,
         scene_bind_group_final_only: None,
         global_bind_group: None,
+        sky_sampler,
+        no_sky,
+        sky_info,
+        sky_map: None,
         grids: vec![ObjectGrid::default(); GLOBAL_CLIPMAPS],
         grid_cells_buffer: storage_buffer(&device, "patina_global_sdf_grid_cells", 1024),
         grid_objects_buffer: storage_buffer(&device, "patina_global_sdf_grid_objects", 1024),
@@ -904,13 +977,38 @@ fn prepare_sdf_scene(
     queue.write_buffer(&gpu.global_info, 0, bytemuck::bytes_of(&info));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare_sdf_bind_groups(
     mut gpu: ResMut<SdfGpu>,
     surface: Option<Res<SurfaceCacheGpu>>,
     device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
+    sky_views: SkyViews,
+    view_keys: Option<Res<ViewKeyCache>>,
+    lights: Option<Res<super::lighting::PatinaLights>>,
+    settings: Option<Res<super::settings::PatinaSettings>>,
 ) {
     let gpu = gpu.as_mut();
+    // The sky: its numbers at every frame, its map when it is another one.
+    let sky = view_keys.as_deref().and_then(|keys| scene_sky(&sky_views, keys));
+    let sky_map = sky.map(|sky| sky.specular_map.texture_view.id());
+    if gpu.sky_map != sky_map {
+        gpu.sky_map = sky_map;
+        gpu.global_bind_group = None;
+    }
+    let ambient = lights.as_ref().map(|lights| lights.sky).unwrap_or_default();
+    let info = GpuSkyInfo {
+        rotation: sky.map(|sky| sky.rotation.inverse()).unwrap_or(Quat::IDENTITY).into(),
+        ambient: [ambient[0], ambient[1], ambient[2], 0.0],
+        values: [
+            sky.map_or(0.0, |sky| sky.intensity),
+            settings.as_ref().map_or(1.0 / 16.0, |settings| settings.cached_lighting_pre_exposure()),
+            settings.as_ref().map_or(0.0, |settings| settings.crown_openness.clamp(0.0, 1.0)),
+            0.0,
+        ],
+    };
+    queue.write_buffer(&gpu.sky_info, 0, bytemuck::bytes_of(&info));
     let Some(surface) = surface else { return };
     if surface.has_atlases() != gpu.scene_has_atlases {
         gpu.scene_has_atlases = surface.has_atlases();
@@ -956,6 +1054,9 @@ fn prepare_sdf_bind_groups(
                 gpu.global_info.as_entire_binding(),
                 gpu.grid_cells_buffer.as_entire_binding(),
                 gpu.grid_objects_buffer.as_entire_binding(),
+                sky.map(|sky| &sky.specular_map.texture_view).unwrap_or(&gpu.no_sky),
+                &gpu.sky_sampler,
+                gpu.sky_info.as_entire_binding(),
             )),
         ));
     }

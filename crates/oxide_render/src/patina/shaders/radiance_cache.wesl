@@ -13,9 +13,9 @@ import package::patina::shaders::radiance_cache_common::{
     rc_square_to_sphere, rc_sphere_to_square,
 };
 
-import package::patina::shaders::sdf_scene::{trace_global_sdf, shade_global_hit};
+import package::patina::shaders::sdf_scene::{trace_global_sdf, sample_global_hit, sky_light, light_of_hit};
 @if(HARDWARE_RT)
-import package::patina::shaders::hardware_rt::{hw_trace, hw_shade};
+import package::patina::shaders::hardware_rt::{hw_trace, hw_sample};
 
 @group(0) @binding(0) var<uniform> params: CacheParams;
 
@@ -282,7 +282,8 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     let dir = rc_square_to_sphere((vec2<f32>(local.xy) + 0.5) / f32(RC_RES));
     // Irradiance field: the probes are read directly, so from their centre.
     let t_min = select(rc_probe_t_min(clipmap.w), 0.0, (params.info.z & RC_FLAG_IRRADIANCE) != 0u);
-    var radiance = params.sky.rgb * params.values.x;
+    // A texel of a probe stands for a wide part of the sky: read as such (see `sky_light`).
+    var radiance = sky_light(dir, 0.4);
     var distance = 1e30;
     var hardware = false;
     // 1 while the ray reaches the sky: who reads the probe knows how much of the
@@ -295,8 +296,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
         if hardware {
             let hit = hw_trace(center, dir, t_min, params.values.y);
             if hit.hit {
-                let shaded = hw_shade(hit);
-                radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+                radiance = light_of_hit(hw_sample(hit), dir, 0.4);
                 distance = hit.t;
                 sky = 0.0;
             }
@@ -305,8 +305,7 @@ fn trace(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_id) 
     if !hardware {
         let hit = trace_global_sdf(center, dir, t_min, params.values.y);
         if hit.hit {
-            let shaded = shade_global_hit(hit.clipmap, center + dir * hit.t, hit.normal);
-            radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            radiance = light_of_hit(sample_global_hit(hit.clipmap, center + dir * hit.t, hit.normal), dir, 0.4);
             distance = hit.t;
             sky = 0.0;
         }

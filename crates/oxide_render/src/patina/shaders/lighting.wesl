@@ -4,7 +4,7 @@
 
 import package::patina::shaders::sdf_scene::{
     cards, card_axes, sdf_objects, cache_depth, cache_normal, cache_albedo, cache_emissive,
-    cache_final, trace_global_sdf, shade_global_hit, global_voxel_size,
+    cache_final, trace_global_sdf, sample_global_hit, global_voxel_size, sky_light, light_of_hit,
     rgb9e5_to_vec3, vec3_to_rgb9e5,
 };
 
@@ -214,10 +214,12 @@ fn radiosity(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_
         let dir = cosine_direction(t.n, block_sample(vec2<u32>(t.atlas), params.counts.z));
         let bias = params.values.y;
         let hit = trace_global_sdf(t.p + t.n * bias, dir, 0.0, params.values.z);
-        var radiance = params.sky.rgb * params.values.x;
+        // The sky lights the surfaces of the cache too, where nothing is in the way: what
+        // they send on is the light of a room with a window, and of the shade outdoors.
+        // One ray per texel, so each reads a wide part of the sky (see `sky_light`).
+        var radiance = sky_light(dir, 0.7);
         if hit.hit {
-            let shaded = shade_global_hit(hit.clipmap, t.p + t.n * bias + dir * hit.t, hit.normal);
-            radiance = select(vec3(0.0), shaded.rgb, shaded.w > 0.0);
+            radiance = light_of_hit(sample_global_hit(hit.clipmap, t.p + t.n * bias + dir * hit.t, hit.normal), dir, 0.7);
         }
         // Limit on the ray intensity (R04-17), relative to the pre-exposure.
         let peak = max(max(radiance.r, radiance.g), radiance.b);

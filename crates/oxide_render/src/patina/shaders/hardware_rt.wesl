@@ -92,11 +92,10 @@ fn hw_sample(hit: HwHit) -> HitSample {
             return sample_global_hit(clipmap, hit.position, hit.normal);
         }
     }
-    return HitSample(vec3(0.0), vec3(0.0), 0.0);
+    return HitSample(vec3(0.0), vec3(0.0), 0.0, 0.0);
 }
 
-// Only the light; `w` = weight. Who shows the hit in a picture (reflections) takes
-// `hw_sample` and adds the environment light, which the cache does not have.
+// Only the light; `w` = weight.
 fn hw_shade(hit: HwHit) -> vec4<f32> {
     let s = hw_sample(hit);
     return vec4(s.lighting, s.weight);

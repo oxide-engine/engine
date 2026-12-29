@@ -190,15 +190,16 @@ pub struct PatinaSettings {
         @CvarHelp("Maximum number of nearby Facet foliage instances tracked by Patina GI and hardware RT.")
     )]
     pub foliage_rt_max_instances: u32,
-    /// How much the scene hides the sky. The light of the sky comes from the
-    /// view's environment map, the same on every surface; the final gather knows
-    /// which of its rays reach the sky and takes away the share that does not
-    /// (under a tree, in a gorge, indoors). 0 leaves the sky as it is.
+    /// The share of the sky that the crown of a tree lets through to what is under it.
+    /// The trees of the foliage are in Patina's scene as solid shapes with the outline of
+    /// their crowns: a ray that ends in one would bring no sky at all, and the ground of a
+    /// wood, which no ray leaves without meeting a crown, would be black. A real crown has
+    /// gaps. 0 makes the crowns solid.
     #[reflect(
         @CvarRange::new(0.0, 1.0),
-        @CvarHelp("How much trees, hills and walls shade the light of the sky (0 is off).")
+        @CvarHelp("How much of the light of the sky gets through the crown of a tree to what is under it (0: the crowns are solid).")
     )]
-    pub sky_occlusion: f32,
+    pub crown_openness: f32,
 }
 
 impl Default for PatinaSettings {
@@ -212,7 +213,7 @@ impl Default for PatinaSettings {
             screen_probe_spatial_filter_passes: 3,
             screen_probe_max_frames_accumulated: 20.0,
             screen_probe_denoise: 2.0,
-            sky_occlusion: 0.9,
+            crown_openness: 0.2,
             reflections_max_frames_accumulated: 32.0,
             reflections_denoise: 1.0,
             foliage_rt_distance: 70.0,

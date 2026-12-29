@@ -24,6 +24,7 @@ pub(super) struct GpuObject {
     world_to_volume: [f32; 16],
     volume_to_world: [f32; 16],
     sphere: [f32; 4],
+    /// x: asset; y: first card; z: cards; w: 1 for the crown of a tree (`MeshData::foliage`).
     info: [u32; 4],
     scale: [f32; 4],
 }
@@ -269,7 +270,7 @@ impl SceneLists {
                     world_to_volume: inverse.to_cols_array(),
                     volume_to_world: m.to_cols_array(),
                     sphere: sphere.to_array(),
-                    info: [asset_index, first_card, card_count, 0],
+                    info: [asset_index, first_card, card_count, mesh.data.foliage as u32],
                     scale: [scale.min_element(), scale.max_element(), 0.0, 0.0],
                 };
                 self.spheres[object as usize] = sphere;
@@ -685,7 +686,7 @@ mod tests {
             let (mut assets, mut meshes) = (Vec::new(), Vec::new());
             for pieces in 1..4 {
                 let chunks = (0..pieces).map(|piece| ChunkData { sdf: tetrahedron(1.0 + piece as f32), cards: vec![card] }).collect();
-                let data = Arc::new(MeshData { chunks, level: 0 });
+                let data = Arc::new(MeshData { chunks, level: 0, foliage: false });
                 assets.extend(data.chunks.iter().map(|chunk| asset(&chunk.sdf)));
                 meshes.push(data);
             }
