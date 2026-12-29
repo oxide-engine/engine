@@ -638,7 +638,7 @@ struct Applied {
     structure: Vec<u8>,
     /// Whether the physical sky (when there is one) was ready.
     sky: bool,
-    /// Whether the camera drew with Patina.
+    /// Whether the camera drew with Patina: Bevy's screen-space reflections depend on it.
     patina: bool,
 }
 
@@ -1003,7 +1003,7 @@ fn apply(
         }
         set_anti_aliasing(camera, s.anti_aliasing);
     }
-    post::apply(camera, s, deferred);
+    post::apply(camera, s, deferred, patina.is_some());
     camera.insert((s.tonemapping, s.color_grading.to_bevy(), Exposure { ev100: s.exposure.ev100 }));
     match patina {
         Some(patina) => camera.insert(patina),
