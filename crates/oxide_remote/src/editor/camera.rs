@@ -101,6 +101,7 @@ pub(super) fn frame(
     for (entity, part) in parts.iter().filter(|(_, part)| state.selection.contains(&part.0)) {
         parts_of.entry(part.0).or_default().push(entity);
     }
+    let mut only_areas = true;
     for &root in &state.selection {
         let mut volume = false;
         let parts = parts_of.remove(&root).unwrap_or_default();
@@ -108,11 +109,13 @@ pub(super) fn frame(
             let Ok((place, mesh, area)) = places.get(entity) else { continue };
             let Some(aabb) = mesh.or(area.map(|area| &area.0)) else { continue };
             volume = true;
+            only_areas &= mesh.is_none();
             for corner in 0..8 {
                 let side = Vec3::new(sign(corner, 1), sign(corner, 2), sign(corner, 4));
                 grow(place.transform_point(Vec3::from(aabb.center) + Vec3::from(aabb.half_extents) * side));
             }
         }
+        only_areas &= volume;
         if !volume && let Ok((place, ..)) = places.get(root) {
             let half = Vec3::splat(POINT_RADIUS / 3f32.sqrt());
             grow(place.translation() - half);
@@ -120,13 +123,23 @@ pub(super) fn frame(
         }
     }
     let Some((min, max)) = bounds else { return Ok(serde_json::Value::Null) };
-    let place = framing((min + max) / 2.0, (max - min).length() / 2.0, *transform, projection);
+    let from = if only_areas { from_above(*transform) } else { *transform };
+    let place = framing((min + max) / 2.0, (max - min).length() / 2.0, from, projection);
     camera.look_from(&mut transform, place);
     Ok(serde_json::Value::Null)
 }
 
 fn sign(corner: u32, bit: u32) -> f32 {
     if corner & bit == 0 { -1.0 } else { 1.0 }
+}
+
+/// How much one looks down at least on what covers a piece of ground (rad): from lower the hills
+/// around it are in the way, or one is inside them.
+const ON_AN_AREA: f32 = 0.8;
+
+fn from_above(camera: Transform) -> Transform {
+    let (yaw, pitch) = angles_of(camera.rotation);
+    camera.with_rotation(look_angles(yaw, pitch.min(-ON_AN_AREA)))
 }
 
 /// From where the camera, turned as it is, sees the whole sphere.
@@ -891,14 +904,19 @@ mod tests {
         let area = super::super::FramedAs(bevy::camera::primitives::Aabb::from_min_max(Vec3::splat(-50.0), Vec3::splat(50.0)));
         let wood = world.spawn((GlobalTransform::from_translation(at), area)).id();
         let point = world.spawn(GlobalTransform::from_translation(at)).id();
-        let camera = world.spawn((EditorCamera::default(), Transform::default(), Projection::default())).id();
-        let mut how_far = |entity: Entity| {
+        // It looks at the horizon.
+        let camera = world.spawn((EditorCamera::default(), Transform::from_rotation(look_angles(0.3, 0.0)), Projection::default())).id();
+        let mut from = |entity: Entity| {
             world.insert_resource(super::super::EditorState { selection: vec![entity].into(), ..default() });
             world.run_system_cached_with(frame, None).unwrap().unwrap();
-            world.get::<Transform>(camera).unwrap().translation.distance(at)
+            world.get::<Transform>(camera).unwrap().translation - at
         };
-        assert!(how_far(wood) > 50.0 * 3f32.sqrt());
-        assert!(how_far(point) < 10.0);
+        // As the camera is turned.
+        let near = from(point);
+        assert!(near.length() < 10.0 && near.z.abs() < 0.01, "{near}");
+        // From above: around it there may be hills.
+        let far = from(wood);
+        assert!(far.length() > 50.0 * 3f32.sqrt() && far.z > 0.6 * far.length(), "{far}");
     }
 
     /// The level of a game arrives after the editor camera.

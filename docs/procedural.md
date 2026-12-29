@@ -72,7 +72,7 @@ viewport. The object has:
 
 What a graph makes is not an object of the level: it is not in the Outliner and it is not saved. A
 click on a tree selects the object that made it. The file of the level has one object, however many
-trees there are.
+trees there are. **F** frames the whole area, from above.
 
 It is drawn by Facet as copies of a few meshes, so what counts is what is on the screen. In a
 [large world](large-worlds.md) the object belongs to the whole level and is always there; what it
