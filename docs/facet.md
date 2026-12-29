@@ -94,6 +94,7 @@ Streaming:
 - A page that was read is installed only when its parents are resident, even if the reads finish out of order.
 - Prefetch: slots with projected error between 0.5 and 1 pixel (they would be needed with the camera up to twice as close) are traversed only to ask for their pages, with negative priority. The CPU serves them after all the others, only with free slots, and never frees pages for them; prefetch does not stamp use, so its pages are the first to give up their place.
 - Page table and group availability are recomputed at every change.
+- When a model is added or goes away the pool is made again, and the pages of the others are copied from the old one: they do not go back to their root pages, nor to the disk.
 
 ## Command-line options
 
@@ -193,6 +194,8 @@ The enlarged pieces are new vertices, added to the `SourceMesh` (which is why `b
 ## Objects that stand still
 
 An ordinary object with virtual geometry is an entity, and until December 2026 every frame wrote all of them again for the GPU: with the hundred thousand placed objects of a [large world](large-worlds.md) that alone was several milliseconds. Now an instance that has not moved for a few frames gets a place of its own in the buffer that the plants use (`facet/settled.rs`), and is not looked at again until something happens to it: it moves, its material or its mesh changes, somebody paints it, it is removed. A frame writes only what came, went or moved, so what a still city costs the processor does not depend on how large it is.
+
+Which materials are drawn is known from the same places, and the bind group of a material is made again only when something in it changed.
 
 What only some views see, what is painted and what moves stays in the list that is written each frame. Selection outlines, the shadows and the ray tracing fallback of Patina find the entity of an instance in both places.
 

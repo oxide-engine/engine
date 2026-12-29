@@ -37,7 +37,7 @@ pub struct SdfSceneSnapshot {
     pub meshes: Arc<Vec<(AssetId<Mesh>, Arc<MeshData>)>>,
     /// Changes when [`Self::meshes`] changes.
     pub library_revision: u64,
-    pub places: Arc<Vec<Place>>,
+    pub places: Places,
     /// Changes when some place changes; a place has the revision of its last change.
     pub revision: u64,
     /// At least one camera uses Patina.
@@ -54,6 +54,59 @@ pub struct Place {
     pub changed: u64,
 }
 
+/// The places, shared in parts: what moves copies those next to it, not the tens of thousands of
+/// a town.
+#[derive(Clone, Debug, Default)]
+pub struct Places(Vec<Arc<Vec<Place>>>);
+
+/// Places in a part.
+const PART: usize = 256;
+
+impl Places {
+    pub fn len(&self) -> usize {
+        self.0.last().map_or(0, |last| (self.0.len() - 1) * PART + last.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Place> {
+        self.0.get(index / PART)?.get(index % PART)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &Place> {
+        self.0.iter().flat_map(|part| part.iter())
+    }
+
+    fn push(&mut self, place: Place) {
+        match self.0.last_mut().filter(|last| last.len() < PART) {
+            Some(last) => Arc::make_mut(last).push(place),
+            None => self.0.push(Arc::new(vec![place])),
+        }
+    }
+
+    fn set(&mut self, index: usize, place: Place) {
+        Arc::make_mut(&mut self.0[index / PART])[index % PART] = place;
+    }
+}
+
+impl std::ops::Index<usize> for Places {
+    type Output = Place;
+
+    fn index(&self, index: usize) -> &Place {
+        &self.0[index / PART][index % PART]
+    }
+}
+
+impl FromIterator<Place> for Places {
+    fn from_iter<I: IntoIterator<Item = Place>>(places: I) -> Self {
+        let mut all = Self::default();
+        places.into_iter().for_each(|place| all.push(place));
+        all
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SdfInstance {
     pub entity: Entity,
@@ -68,9 +121,8 @@ impl SdfSceneSnapshot {
 
     /// The places that changed after `revision`, with their number.
     pub fn changed_since(&self, revision: u64) -> impl Iterator<Item = (usize, Option<&SdfInstance>)> {
-        let nothing = revision == self.revision;
-        let places = if nothing { &[][..] } else { &self.places[..] };
-        places.iter().enumerate().filter(move |(_, place)| place.changed > revision).map(|(index, place)| (index, place.instance.as_ref()))
+        let places = (revision != self.revision).then_some(&self.places);
+        places.into_iter().flat_map(Places::iter).enumerate().filter(move |(_, place)| place.changed > revision).map(|(index, place)| (index, place.instance.as_ref()))
     }
 }
 
@@ -126,7 +178,7 @@ impl Follower {
         if instance.is_some() || place.is_some() {
             let write = |snapshot: &mut SdfSceneSnapshot, place: u32| {
                 if snapshot.places[place as usize].instance != instance {
-                    Arc::make_mut(&mut snapshot.places)[place as usize] = Place { instance, changed: revision };
+                    snapshot.places.set(place as usize, Place { instance, changed: revision });
                     snapshot.revision = revision;
                 }
             };
@@ -139,7 +191,7 @@ impl Follower {
                 }
                 (None, _) => {
                     let at = self.free.pop().unwrap_or_else(|| {
-                        Arc::make_mut(&mut snapshot.places).push(Place::default());
+                        snapshot.places.push(Place::default());
                         snapshot.places.len() as u32 - 1
                     });
                     write(snapshot, at);
@@ -331,7 +383,7 @@ mod tests {
         // Nothing is different: not even the list is copied.
         let list = snapshot.places.clone();
         follower.set(&mut snapshot, 2, a, Some((mesh(1), at(0.0))));
-        assert!(snapshot.revision == 1 && Arc::ptr_eq(&list, &snapshot.places));
+        assert!(snapshot.revision == 1 && Arc::ptr_eq(&list.0[0], &snapshot.places.0[0]));
         follower.set(&mut snapshot, 3, b, Some((mesh(1), at(2.0))));
         assert_eq!(snapshot.changed_since(1).map(|(place, instance)| (place, instance.unwrap().entity)).collect::<Vec<_>>(), [(1, b)]);
         // Hidden: its mesh stays in use, its place goes to the next one.
@@ -344,6 +396,19 @@ mod tests {
         follower.set(&mut snapshot, 6, b, None);
         assert!(!follower.users.contains_key(&mesh(1)) && follower.users_changed);
         assert_eq!(snapshot.instances().count(), 1);
+    }
+
+    #[test]
+    fn one_that_moves_does_not_copy_the_others() {
+        let place = |id: u32| Place { instance: Some(SdfInstance { entity: Entity::from_raw_u32(id).unwrap(), mesh: mesh(1), world_from_local: Mat4::IDENTITY }), changed: 1 };
+        let mut places: Places = (1..=1000).map(place).collect();
+        assert_eq!((places.len(), places.iter().count(), Places::default().len()), (1000, 1000, 0));
+        assert!((0..1000).all(|index| places[index] == place(index as u32 + 1)));
+        let before = places.clone();
+        places.set(300, Place::default());
+        assert!(places[300] == Place::default() && before[300] == place(301) && places[299] == place(300));
+        let same = |part: usize| Arc::ptr_eq(&places.0[part], &before.0[part]);
+        assert_eq!([0, 1, 2, 3].map(same), [true, false, true, true]);
     }
 
     /// The whole system, on what happens to the objects of a game.

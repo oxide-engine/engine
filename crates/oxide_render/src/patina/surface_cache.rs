@@ -1310,7 +1310,7 @@ mod tests {
             instance: Some(SdfInstance { entity, mesh, world_from_local: Mat4::IDENTITY }),
             changed,
         };
-        let mut scene = SdfSceneSnapshot { places: Arc::new(vec![place(a, 1), place(b, 1)]), revision: 1, ..default() };
+        let mut scene = SdfSceneSnapshot { places: [place(a, 1), place(b, 1)].into_iter().collect(), revision: 1, ..default() };
         let look = |scene: &SdfSceneSnapshot, cache: &mut SurfaceCache, snapshot: &mut SurfaceCacheSnapshot| {
             cache.follow(scene);
             for entity in std::mem::take(&mut cache.visit) {
@@ -1332,7 +1332,7 @@ mod tests {
         look(&scene, &mut cache, &mut snapshot);
         assert_eq!(snapshot.revision, seen);
         // One leaves, and the other takes its place in the same frame.
-        scene.places = Arc::new(vec![place(b, 2), super::super::scene::Place { instance: None, changed: 2 }]);
+        scene.places = [place(b, 2), super::super::scene::Place { instance: None, changed: 2 }].into_iter().collect();
         scene.revision = 2;
         look(&scene, &mut cache, &mut snapshot);
         assert!(!cache.cards.contains_key(&a) && cache.cards.contains_key(&b));

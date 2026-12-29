@@ -153,19 +153,28 @@ pub(super) fn build(app: &mut App) {
         );
 }
 
+type InScene = (Without<crate::settings::RenderInternal>, Without<PatinaInternal>);
+
 /// Builds and caches fallback `Mesh` assets for every `FacetMesh3d` and
 /// `FacetInstances` referenced in the scene, and evicts stale entries when a
-/// `FacetAsset` is modified or removed.
+/// `FacetAsset` is modified or removed. Looks only at what is new, and at everything when an
+/// asset arrives.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn sync_facet_fallbacks(
     mut fallbacks: ResMut<FacetFallbackMeshes>,
     mut events: MessageReader<AssetEvent<FacetAsset>>,
     facets: Option<Res<Assets<FacetAsset>>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    facet_meshes: Query<&FacetMesh3d, (Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
-    facet_instances: Query<&FacetInstances, (Without<FarCopies>, Without<crate::settings::RenderInternal>, Without<PatinaInternal>)>,
+    all_meshes: Query<&FacetMesh3d, InScene>,
+    all_instances: Query<&FacetInstances, (Without<FarCopies>, InScene)>,
+    new_meshes: Query<&FacetMesh3d, (Changed<FacetMesh3d>, InScene)>,
+    new_instances: Query<&FacetInstances, (Changed<FacetInstances>, Without<FarCopies>, InScene)>,
     cameras: Query<(), With<Patina>>,
+    mut looked: Local<bool>,
 ) {
+    let mut everything = !*looked;
     for event in events.read() {
+        everything = true;
         match event {
             AssetEvent::Modified { id } | AssetEvent::Removed { id } => {
                 fallbacks.meshes.retain(|(asset, _), _| asset != id);
@@ -174,15 +183,18 @@ fn sync_facet_fallbacks(
             _ => {}
         }
     }
-    if cameras.is_empty() {
-        return;
+    *looked = !cameras.is_empty();
+    let Some(facets) = facets.filter(|_| *looked) else { return };
+    let mut used: HashSet<(AssetId<FacetAsset>, u32)> = HashSet::default();
+    if everything {
+        used.extend(all_meshes.iter().map(|facet| (facet.asset.id(), facet.mesh)));
+        used.extend(all_instances.iter().map(|batch| (batch.asset.id(), batch.mesh)));
+    } else {
+        used.extend(new_meshes.iter().map(|facet| (facet.asset.id(), facet.mesh)));
+        used.extend(new_instances.iter().map(|batch| (batch.asset.id(), batch.mesh)));
     }
-    let Some(facets) = facets else { return };
-    for facet in &facet_meshes {
-        fallbacks.ensure(facet.asset.id(), facet.mesh, &facets, &mut meshes);
-    }
-    for batch in &facet_instances {
-        fallbacks.ensure(batch.asset.id(), batch.mesh, &facets, &mut meshes);
+    for (asset, mesh) in used {
+        fallbacks.ensure(asset, mesh, &facets, &mut meshes);
     }
 }
 
@@ -491,6 +503,37 @@ mod tests {
         // Evicting on asset modification drops the cached entry.
         cache.meshes.retain(|(asset, _), _| *asset != id);
         assert!(cache.mesh_id(id, 0).is_none());
+    }
+
+    /// The object before its asset, the asset before its object, and a camera that comes last.
+    #[test]
+    fn every_mesh_has_its_simple_one_whoever_comes_first() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default())).init_asset::<FacetAsset>().init_asset::<Mesh>();
+        app.init_resource::<FacetFallbackMeshes>().add_systems(PostUpdate, sync_facet_fallbacks);
+        let has = |app: &App, asset: &Handle<FacetAsset>| app.world().resource::<FacetFallbackMeshes>().mesh_id(asset.id(), 0).is_some();
+        let late = app.world().resource::<Assets<FacetAsset>>().reserve_handle();
+        let early = app.world_mut().resource_mut::<Assets<FacetAsset>>().add(sample_facet_asset());
+        for asset in [&late, &early] {
+            app.world_mut().spawn(FacetMesh3d { asset: asset.clone(), mesh: 0 });
+        }
+        app.update();
+        assert!(!has(&app, &early), "nobody looks");
+        app.world_mut().spawn(Patina::default());
+        app.update();
+        assert!(has(&app, &early) && !has(&app, &late));
+        app.world_mut().resource_mut::<Assets<FacetAsset>>().insert(late.id(), sample_facet_asset()).unwrap();
+        app.update();
+        app.update();
+        assert!(has(&app, &late));
+        let other = app.world_mut().resource_mut::<Assets<FacetAsset>>().add(sample_facet_asset());
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(!has(&app, &other));
+        app.world_mut().spawn(FacetMesh3d { asset: other.clone(), mesh: 0 });
+        app.update();
+        assert!(has(&app, &other));
     }
 
     #[test]

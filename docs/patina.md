@@ -356,7 +356,10 @@ Differences from the specification (to review when needed):
 - **What arrives goes to the GPU a part at a time** (`patina::sdf_gpu`): at most 2,000 places of
   objects in a frame, the rest in the next ones, and when the field of a shape is ready only the
   objects that have that shape are listed again. Without this, the frame in which a city of
-  fourteen thousand objects arrived was 131 ms long.
+  fourteen thousand objects arrived was 131 ms long. Who looked at a shape that goes away does not
+  wait for its turn: its place in the atlas is somebody else's at once.
+- **The list of what is in the scene** (`patina::scene`) is shared with the render world in parts
+  of 256 places: one object that moves copies its part, not the list of a whole city.
 - **Moving objects**: a changed transform recomposes the clipmaps
   that touch the old or the new bound. The specification separates static and movable caches; to do if a game
   with lots of physics needs it.
