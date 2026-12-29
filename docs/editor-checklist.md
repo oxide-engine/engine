@@ -47,7 +47,7 @@ Outcome: ✅ works, 🔧 was broken and is fixed, ⚠️ works with a limit, ➖
 | Duplicate, copy, paste, rename, edit a field with undo and redo | ✅ on the three projects | API |
 | View mode and all the Visualize items | ✅ | API |
 | Show menu (colliders, navmesh, grid, gizmo) | ✅ | API |
-| File > New Scene: light and camera, with the save prompt if needed | 🔧 it was missing | click |
+| File > New Scene: a window with the empty scenes and those of the templates; light and camera, with the save prompt if needed | 🔧 it was missing | click |
 | Frame Selected (F): from the viewport and from the Outliner; not while typing in a field, not during Play | 🔧 it was missing | click |
 | Save the scene, modify it, reload it, compare it | 🔧 glTFs created by the game code (Sponza) came back invisible | API, screenshot, test |
 | Play and Stop five times, the scene returns as it was | ✅ on the three projects | API |

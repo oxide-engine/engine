@@ -330,8 +330,13 @@ Differences from the specification (to review when needed):
 - **Sign** from the normal of the closest triangle (pseudo-normal on
   edges/vertices), not from counting rays on back faces. Open meshes
   and vegetation have noisy signs: it shows on the Megascans plants.
-- **Bake at first use**, not at import: the import does not yet expose the identity
-  of the meshes in the processed glTF.
+- **Bake at first use** while a game is developed, **with the package** for who plays it
+  (`core::made`, `oxide_import::fields`): the archive has one file (`oxide/patina.oxfields`: a table
+  and then the fields and the cards, read one by one) with those of the models with virtual
+  geometry, at the finest detail, both as placed by hand and as scattered by a terrain. They are
+  found by the triangles they were made from, so nothing has to match but those. What
+  depends on the scene the game still makes by itself: a coarser field when the atlas is full, a
+  model without virtual geometry, a material of another kind on a model.
 - **Global SDF clipmaps dense, not paged**, recomposed in full:
   - when the camera moves out by 1/8 of the extent from the center, or when an
     object that touches it changes (old and new bounds);
@@ -343,7 +348,15 @@ Differences from the specification (to review when needed):
   test against the depth hierarchy (R05-05 SHOULD).
 - **Clipmap object grid** on the CPU, its layers shared among the threads, sampling the mesh's
   SDF at the cell center: an object enters only if its
-  surface is within half a cell diagonal plus the band.
+  surface is within half a cell diagonal plus the band. The grid is not made again when something
+  changes (`patina::lists`): a clipmap that moves does it by whole cells and keeps the lists of
+  those it still covers, and an object that arrives, leaves or moves goes in and out of the cells
+  it touches. When many change together (a part of a large world that arrives) all the threads
+  look for them.
+- **What arrives goes to the GPU a part at a time** (`patina::sdf_gpu`): at most 2,000 places of
+  objects in a frame, the rest in the next ones, and when the field of a shape is ready only the
+  objects that have that shape are listed again. Without this, the frame in which a city of
+  fourteen thousand objects arrived was 131 ms long.
 - **Moving objects**: a changed transform recomposes the clipmaps
   that touch the old or the new bound. The specification separates static and movable caches; to do if a game
   with lots of physics needs it.

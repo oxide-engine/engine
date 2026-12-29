@@ -147,6 +147,8 @@ The editor and the game are **separate processes**. The editor starts the game a
 | `oxide_render` | The renderer: Facet, Patina, material graph, effects, painted vertex colors (`docs/vertex-paint.md`). |
 | `oxide_physics`, `oxide_gameplay`, `oxide_audio`, `oxide_ui`, `oxide_animation`, `oxide_terrain`, `oxide_cvar` | Engine subsystems, each behind a feature of `oxide_runtime`. |
 | `oxide_zones`, `oxide_spline` | Zones that change values of the level by place (a sphere, a region drawn with a spline), and splines edited in the viewport. See `docs/zones.md`. |
+| `oxide_mosaic` | Large worlds: a level in tiles and cells, what each contains, which are needed around who looks at them. No Bevy, no GPUI. See `docs/large-worlds.md`. |
+| `oxide_procedural` | Procedural content: graphs of nodes that say where models go (woods, orchards, lamps along a road), worked out a square at a time. No Bevy, no GPUI. See `docs/procedural.md`. |
 | `oxide_curve` | Easing curves with their presets, shared by the components and by the curve editor. No Bevy, no GPUI. See `docs/curves.md`. |
 | `oxide_platform` | What changes from a system to another, for the crates of the runtime: the clock, work in the background, the user's folders, Zstandard. No Bevy, no GPUI. See `docs/portability.md`. |
 | `oxide_water`, `oxide_water_core` | Water: oceans, lakes and rivers with FFT waves, Flow domains of real shallow water (Live, Baked, Baked + local), buoyancy, the camera under water. See `docs/water.md`. |
@@ -154,7 +156,7 @@ The editor and the game are **separate processes**. The editor starts the game a
 | `oxide_live` | The Live module, behind the `live` feature of `oxide_runtime`. |
 | `oxide_project`, `oxide_import`, `oxide_beat`, `oxide_wave` | Project format and asset database, asset import, offline analysis of music tracks, edits and measures of audio clips. No Bevy. |
 | `oxide_devloop`, `oxide_build`, `oxide_cli` | Game builds with structured diagnostics and hot restart, Windows packaging, the `oxide` command. No Bevy. |
-| `sandbox`, `games/*` | Test and demo games: `live_demo`, `gameplay_demo`, `terrain_demo`, `sponza`, `facet_test`, `patina_test`. |
+| `sandbox`, `games/*` | Test and demo games: `live_demo`, `gameplay_demo`, `terrain_demo`, `sponza`, `facet_test`, `patina_test`, `large_world`. |
 | `templates/<id>` | Project templates, read from disk when a project is created. Adding a template is adding a folder. |
 
 ## Documentation

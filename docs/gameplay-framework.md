@@ -45,10 +45,11 @@ Both input crates work. Why we do not use them:
 
 ### Navmesh
 
-No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing the geometry extraction was needed anyway. At that point the generation was written too: it is the first half of Recast (heightfield, walkable surfaces, agent-radius erosion) on a regular grid. So:
+No crate generates a navmesh from Rapier colliders with Bevy 0.20, and writing the geometry extraction was needed anyway. At that point the generation was written too: it is the first half of Recast (heightfield, walkable surfaces, agent-radius erosion) on a regular grid, a square of the world at a time. So:
 
 - the navmesh understands slopes, steps, several overlapping floors and trimesh meshes;
-- generation is a per-column computation, trivial to parallelize;
+- what changes costs the squares it touches, and the squares are made in parallel;
+- a way across a world of kilometres is found from square to square, also where nothing is loaded ([large-worlds.md](large-worlds.md));
 - the path comes out already shortened to straight lines.
 
 The limit is memory: one node per surface per cell. A 200 × 200 m level with 25 cm cells is 640,000 columns. It is fine up to a few hundred meters per side. Beyond that you need a hierarchy of regions (HPA\*) or real polygons (`polyanya`); see "What is missing".
@@ -187,15 +188,17 @@ commands.spawn((Name::new("Chest 7"), Saveable::default(), Health(80.0)));
   - `max_slope_degrees` (40);
   - automatic or fixed bounds;
   - `auto_rebuild`;
+  - `memory_mb` (192): the most memory for the ground known step by step;
   - `debug_draw`.
-- **Generation.** It is described in `nav/build.rs`. The game does nothing:
-  1. the geometry is copied on the main thread;
-  2. the computation runs in the async pool, and the rows of columns run in parallel on the compute pool;
-  3. it regenerates by itself when a static collider changes, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
-  4. the `RebuildNavMesh` message forces it;
-  5. until the new one is ready, the old one applies.
-- **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP.
-- **Paths.** `mesh.find_path(from, to)` can be called from any thread. It runs an 8-direction A\* on the surfaces and then shortens to straight lines where the navmesh allows. Two points in different regions are rejected immediately.
+- **Generation.** The navmesh is made of squares of 128 × 128 cells, 32 m at the usual size (`nav/tile.rs`). The game does nothing:
+  1. the main thread only writes down which static colliders came, changed or went away, and so which squares they touch (`nav/register.rs`);
+  2. the squares are made aside, in parallel, the nearest to who walks first (`nav/build.rs`);
+  3. it follows the static colliders by itself, after 0.25 s of quiet, so dragging a wall in the editor does not regenerate every frame; when the changes never stop it waits 2 s at most (0.5 s for the first map of a level);
+  4. the `RebuildNavMesh` message makes all of it again;
+  5. until the new squares are ready, the old ones apply.
+- **Near and far.** Of every square two things are known. The *ground* is every place where one can stand, a quarter of a megabyte: it is kept around who walks, as much as fits in `memory_mb`, and made again when somebody gets there. The *outline* says which parts of the square are joined and where they go on in the next one, a few hundred bytes: it is kept for the whole level. A level of a few hundred metres has the ground of all of it.
+- **`CurrentNavMesh`** is the current navmesh (`Arc`, immutable). `NavMeshStatus` summarizes its state for the inspector and BRP: the squares that are known, and how many of them step by step.
+- **Paths.** `mesh.find_path(from, to)` can be called from any thread. It goes from square to square by their outlines, which says at once whether there is a way and through where; then an 8-direction A\* runs on the ground near who walks, inside those squares, and the way is shortened to straight lines where the navmesh allows. What is farther is a line through the squares (`Route::sure` says how many of the points are certain): the agent looks at the way again before it gets there.
 - **Agents.** `NavAgent { speed, destination, arrive_distance, repath_secs, face_movement, height_offset }`.
   - Paths are computed in parallel (`par_iter_mut`) when the destination or the navmesh changes.
   - If the entity has a character controller, the agent writes the velocity into its `CharacterInput`, and physics does the rest. Otherwise it moves the `Transform`.
@@ -262,7 +265,7 @@ In the inspector:
 
 | work | where it runs |
 |---|---|
-| navmesh generation | async pool; columns split on the compute pool (`par_chunk_map`) |
+| navmesh generation | async pool, one task per square |
 | agent paths | `par_iter_mut` on the compute pool |
 | behavior trees and state machines | `par_iter_mut`, one agent per task |
 | saves and bindings | encoding, I/O, decoding and migrations in the IO pool |
@@ -384,6 +387,6 @@ The demo tests use the full app (`App::finish`) with real physics and framework.
 
 ## What is missing
 
-- **Large navmeshes.** For levels beyond a few hundred meters per side you need a hierarchy of regions or real polygons with `polyanya`. You also need tile-based regeneration (today everything is regenerated) and dynamic obstacles (crates) as costs instead of part of the geometry.
+- **Obstacles that move.** Crates that are pushed around are not in the navmesh: they should be a cost, or something to walk around, instead of part of the geometry.
 - **Debug draw in the editor.** The navmesh drawing is in the game (gizmos). A drawing in the editor panel can use `oxide.nav.info` with `polygons: true`.
 - **Behavior trees.** The `Parallel` node and subtrees by name are missing. RON definitions are loaded with `include_str!` or from files; an `AssetLoader` with hot reload is a later step.
