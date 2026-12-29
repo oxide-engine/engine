@@ -1302,6 +1302,23 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
             let request = oxide_protocol::mosaic::GoTo { at: [axis("x")?, axis("y")?] };
             Ok(Step::Offload { work: Box::new(move || client.call(oxide_protocol::mosaic::methods::GO, Some(serde_json::to_value(request)?))), after: None })
         }
+        methods::WORLD_MAP => {
+            let panel = cx.global::<crate::panels::Panels>().large_world.clone();
+            let zoom = params.get("zoom").map(|zoom| zoom.as_f64().filter(|zoom| *zoom > 0.0).context("`zoom` must be a number above 0")).transpose()?;
+            let shown = panel.update(cx, |panel, cx| {
+                match params.get("show").and_then(Value::as_str) {
+                    None => {}
+                    Some("whole") => panel.show_whole(cx),
+                    Some("camera") => panel.show_camera(cx),
+                    Some(other) => anyhow::bail!("`show` is \"whole\" or \"camera\", not {other:?}"),
+                }
+                if let Some(zoom) = zoom {
+                    panel.zoom(zoom as f32, None, cx);
+                }
+                anyhow::Ok(panel.shown())
+            })?;
+            done(shown)
+        }
         methods::ZONE_ADD_OVERRIDE | methods::ZONE_REMOVE_OVERRIDE => {
             let client = client(cx)?;
             let mut request: oxide_protocol::zones::OverrideParams = serde_json::from_value(params.clone()).context("entity and field required")?;

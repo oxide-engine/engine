@@ -33,7 +33,15 @@ fn state_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 pub(crate) fn state(world: &mut World, cells: bool) -> WorldState {
     let away = world.query_filtered::<(), With<Away>>().iter(world).len();
+    #[cfg(feature = "terrain")]
+    let ground = grounds(world);
+    #[cfg(not(feature = "terrain"))]
+    let ground = Vec::new();
     let Some(mosaic) = world.get_resource::<Mosaic>() else { return WorldState::default() };
+    let sight_of = |entity: Entity| {
+        let (at, projection) = (world.get::<GlobalTransform>(entity)?, world.get::<Projection>(entity)?);
+        Some(sight(at.rotation(), projection))
+    };
     let (cells_loaded, cells_arriving, cells_leaving) = mosaic.stream.count();
     let phase = |cell| match mosaic.stream.state(cell) {
         0 => CellPhase::Away,
@@ -75,10 +83,62 @@ pub(crate) fn state(world: &mut World, cells: bool) -> WorldState {
                 at: around.source.at,
                 range: around.source.range,
                 speed: around.source.velocity[0].hypot(around.source.velocity[1]),
+                sight: sight_of(around.entity).unwrap_or_default(),
             })
             .collect(),
+        ground,
         map,
     }
+}
+
+/// Where the landscapes end.
+#[cfg(feature = "terrain")]
+fn grounds(world: &mut World) -> Vec<[[f32; 2]; 4]> {
+    let mut found = world.query::<(&oxide_terrain::Terrain, &GlobalTransform)>();
+    let Some(terrains) = world.get_resource::<oxide_terrain::Terrains>() else { return Vec::new() };
+    let corners = |(terrain, at): (&oxide_terrain::Terrain, &GlobalTransform)| {
+        let half = Vec2::from(terrains.get(&terrain.asset)?.def().extent()) / 2.0;
+        let corners = [Vec2::new(-1.0, -1.0), Vec2::new(1.0, -1.0), Vec2::new(1.0, 1.0), Vec2::new(-1.0, 1.0)];
+        Some(corners.map(|corner| at.transform_point((corner * half).extend(0.0)).truncate().into()))
+    };
+    found.iter(world).filter_map(corners).collect()
+}
+
+/// What a camera sees within a distance of 1, from above ([`LoadedAround::sight`]).
+fn sight(rotation: Quat, projection: &Projection) -> Vec<[f32; 2]> {
+    /// Points along each side of the picture: what is as far is an arc.
+    const STEPS: usize = 8;
+    let Projection::Perspective(lens) = projection else { return Vec::new() };
+    let up = (lens.fov / 2.0).tan();
+    let half = Vec2::new(up * lens.aspect_ratio, up);
+    let mut points = vec![Vec2::ZERO];
+    for step in 0..STEPS {
+        let part = 2.0 * step as f32 / STEPS as f32 - 1.0;
+        for corner in [Vec2::new(part, -1.0), Vec2::new(1.0, part), Vec2::new(-part, 1.0), Vec2::new(-1.0, -part)] {
+            points.push((rotation * (corner * half).extend(-1.0).normalize()).truncate());
+        }
+    }
+    outline(points).into_iter().map(Into::into).collect()
+}
+
+/// The smallest figure without hollows around some points.
+fn outline(mut points: Vec<Vec2>) -> Vec<Vec2> {
+    points.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
+    points.dedup_by(|a, b| a.distance_squared(*b) < 1e-10);
+    let half = |points: &mut dyn Iterator<Item = Vec2>| {
+        let mut line: Vec<Vec2> = Vec::new();
+        for point in points {
+            while line.len() > 1 && (line[line.len() - 1] - line[line.len() - 2]).perp_dot(point - line[line.len() - 1]) <= 0.0 {
+                line.pop();
+            }
+            line.push(point);
+        }
+        line.pop();
+        line
+    };
+    let mut around = half(&mut points.iter().copied());
+    around.extend(half(&mut points.iter().rev().copied()));
+    around
 }
 
 /// How far above the ground the camera stops, and how much it looks down.
@@ -194,4 +254,38 @@ fn bring_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let entities: Vec<Entity> = request.entities.iter().filter_map(|bits| entity_in(world, *bits).ok()).collect();
     let objects = stream::bring(world, &entities).map_err(internal_error)?;
     json(Brought { objects })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::PerspectiveProjection;
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    fn seen(yaw: f32, pitch: f32) -> Vec<Vec2> {
+        let lens = Projection::Perspective(PerspectiveProjection { fov: 2.0 * 0.5f32.atan(), aspect_ratio: 2.0, ..default() });
+        sight(oxide_axes::look_angles(yaw, pitch), &lens).into_iter().map(Vec2::from).collect()
+    }
+
+    /// A lens twice as wide as high that sees 45 degrees to each side.
+    #[test]
+    fn what_a_camera_sees_is_the_angle_of_its_lens() {
+        for yaw in [0.0, 1.0, FRAC_PI_2, PI, -2.0] {
+            let forward = Vec2::from_angle(yaw);
+            let figure = seen(yaw, 0.0);
+            assert!(figure.iter().any(|point| point.length() < 1e-5), "it begins at the camera: {figure:?}");
+            let widest = figure.iter().filter(|point| point.length() > 0.5).map(|point| forward.angle_to(*point).abs()).fold(0.0, f32::max);
+            assert!((widest - FRAC_PI_2 / 2.0).abs() < 1e-3, "{widest}");
+            let farthest = figure.iter().map(|point| point.dot(forward)).fold(0.0, f32::max);
+            assert!(farthest > 0.85 && farthest <= 1.0, "{farthest}");
+        }
+    }
+
+    #[test]
+    fn who_looks_down_sees_what_is_around() {
+        let down = seen(0.0, -FRAC_PI_2 + 0.001);
+        assert!(down.iter().any(|point| point.x > 0.3) && down.iter().any(|point| point.x < -0.3), "{down:?}");
+        assert!(down.iter().all(|point| point.length() < 0.8));
+        assert!(sight(Quat::IDENTITY, &Projection::Orthographic(OrthographicProjection::default_3d())).is_empty());
+    }
 }

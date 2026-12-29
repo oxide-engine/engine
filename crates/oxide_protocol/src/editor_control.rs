@@ -718,6 +718,10 @@ pub mod methods {
     pub const WORLD_LOAD: &str = "world.load";
     /// `{ "x", "y" }`: takes the camera of the viewport above a point of the level, in metres.
     pub const WORLD_GO: &str = "world.go";
+    /// `{ "show"?: "whole" | "camera", "zoom"?: number }`: the map of the Large World panel. The
+    /// whole level, or the camera in the middle with the same zoom; then `zoom` times as large.
+    /// Replies `{ center, metres_per_pixel, whole, camera_in_view }`.
+    pub const WORLD_MAP: &str = "world.map";
     /// The Camera Rails of the level (`entity.create kind=camera_rail`):
     /// `{ rails: [{ entity, name, playing, time, seconds, distance, length,
     /// position, rotation }] }`. The rail is the `Spline` of the entity above
@@ -1682,6 +1686,7 @@ pub mod methods {
         (WORLD_WHY, r#"{ "entity": <id> } | { "name": string }"#),
         (WORLD_LOAD, r#"{ "entities": [<id>] }"#),
         (WORLD_GO, r#"{ "x": m, "y": m }"#),
+        (WORLD_MAP, r#"{ "show"?: "whole" | "camera", "zoom"?: number }"#),
         (ZONE_ADD_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density", "value"?: number | bool | <choice> | [x, y, z] | [r, g, b, a] }"#),
         (ZONE_REMOVE_OVERRIDE, r#"{ "entity": <id>, "field": "RenderSettings.height_fog.density" }"#),
         (WEATHER_STATE, r#"{ "position"?: [x, y, z] (default: the camera; `here` in the answer is the weather there, zones included) }"#),

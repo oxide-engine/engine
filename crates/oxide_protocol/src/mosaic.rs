@@ -71,6 +71,9 @@ pub struct WorldState {
     pub cell_size: f32,
     pub tile_size: f32,
     pub around: Vec<LoadedAround>,
+    /// The corners of the landscapes along the ground, one after the other: beyond them there
+    /// is only the horizon.
+    pub ground: Vec<[[f32; 2]; 4]>,
     /// Only when asked for.
     pub map: Vec<CellState>,
 }
@@ -85,6 +88,10 @@ pub struct LoadedAround {
     pub range: f32,
     /// Metres per second.
     pub speed: f32,
+    /// For a camera, what is in its picture as far as one goes, seen from above: the corners of
+    /// a figure around it, clockwise, where 1 is as far. It is short for one that looks down.
+    #[serde(default)]
+    pub sight: Vec<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]

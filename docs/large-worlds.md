@@ -32,6 +32,10 @@ and those of the templates (*Landscape Large World* is the valley of the Landsca
 | `cell_size` | 64 m | The side of the smallest cells |
 | `tile_size` | 256 m | The side of the squares the level is written in |
 
+The map of the *Large World* panel shows the level from above: what is loaded, where the landscape ends (beyond that line
+there is only the horizon, where nothing can be placed on the ground), the cameras with their name and what they see. It is
+dragged and zoomed; a click takes the camera there, and so does the menu of the right button.
+
 Nothing else changes in how a level is made. Taking the component away brings the level back to one file.
 
 ## The files
@@ -304,5 +308,6 @@ oxide editor world.state cells=true     how many objects are loaded, around what
 oxide editor world.why name="House 12"  why an object is loaded, or is not
 oxide editor world.load entities=[…]    loads objects
 oxide editor world.go x=1200 y=-300     takes the camera there
+oxide editor world.map show=camera      the map of the panel: the camera in the middle (or show=whole), zoom=2
 oxide editor world.set on=true          makes the open level a Large World
 ```
