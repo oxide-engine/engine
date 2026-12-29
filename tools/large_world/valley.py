@@ -1014,12 +1014,17 @@ def root(world, seed):
     first houses."""
     before = set(world.objects)
     text = (LANDSCAPE / "levels/main.scn.ron").read_text(encoding="utf-8")
-    blocks = re.findall(r"^    \d+: \(\n      components: \{\n(.*?)^      \},\n    \),\n", text, re.S | re.M)
+    blocks = re.findall(r"^    (\d+): \(\n      components: \{\n(.*?)^      \},\n    \),\n", text, re.S | re.M)
+    numbers = {was: world.number() for was, _ in blocks}
     name, cx, cy, reach, _ = VILLAGES[0]
     x, y, yaw = lookout(world, f"Villages/{name}", cx, cy, reach)
-    for block in blocks:
+    for was, block in blocks:
         rows = dict(re.findall(r'^        "([^"]+)": (.*?),\n(?=        "|\Z)', block, re.S | re.M))
         rows = {key: re.sub(r"\n\s*", " ", value) for key, value in rows.items()}
+        # A child names its parent, and that is all that is written of a hierarchy.
+        rows.pop("bevy_ecs::hierarchy::Children", None)
+        if parent := rows.get("bevy_ecs::hierarchy::ChildOf"):
+            rows["bevy_ecs::hierarchy::ChildOf"] = f"({numbers[parent.strip('()')]})"
         called = json.loads(rows.get("bevy_ecs::name::Name", '""'))
         if called == "Player":
             rows[TRANSFORM] = f"(translation: ({n(x)}, {n(y)}, {n(world.terrain.at(x, y) + 1.1)}), rotation: ({', '.join(repr(float(v)) for v in upright(yaw))}), scale: (1.0, 1.0, 1.0))"
@@ -1031,7 +1036,13 @@ def root(world, seed):
             # The mist of the Landscape template lies where the villages are.
             sky = re.sub(r'weather: "[^"]*"', 'weather: "weather/clear_valley.oxweather"', rows["oxide_render::sky::Sky"])
             rows["oxide_render::sky::Sky"] = re.sub(r"time_of_day: [\d.]+", "time_of_day: 9.5", sky)
-        world.objects[world.number()] = rows
+        if called == "Flyover Camera":
+            # There is no mist here.
+            rows["oxide_gameplay::camera_tour::CameraTour"] = rows["oxide_gameplay::camera_tour::CameraTour"].replace('"Sea of mist"', '"The gorge"')
+        if called in ("Valley Flyover", "Valley View"):
+            # The flight over the valley starts from wherever one is.
+            rows["oxide_runtime::mosaic::AlwaysLoaded"] = "()"
+        world.objects[numbers[was]] = rows
     number = world.number()
     world.objects[number] = {
         "bevy_camera::visibility::Visibility": "Inherited", "bevy_ecs::name::Name": '"Large World"',

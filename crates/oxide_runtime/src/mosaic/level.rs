@@ -469,6 +469,14 @@ fn read_from(world: &mut World, on_disk: &str, level: &str, tiles: Option<Tiles>
             warn!("{level}: {} ({number}) is also in {name}: the first one stays", name_of(number));
         }
     }
+    // A merge can take an object away from under another.
+    let mut behind: Vec<&str> = index.left_behind().map(|object| object.name.as_deref().unwrap_or("an object without a name")).collect();
+    if !behind.is_empty() {
+        behind.sort_unstable();
+        let more = behind.len().saturating_sub(5);
+        let more = if more > 0 { format!(" and {more} more") } else { String::new() };
+        warn!("{level}: what they hang from is not in the level any more, and they are on their own: {}{more}", behind[..behind.len().min(5)].join(", "));
+    }
     // The same text is kept once.
     for tile in index.tiles().map(Some).chain([None]) {
         if let (Some(old), Some(text)) = (disk.get_mut(&tile), index.text(tile))

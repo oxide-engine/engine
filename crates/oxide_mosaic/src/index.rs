@@ -225,6 +225,12 @@ impl Index {
         self.objects.values().filter(|object| object.parent.is_none_or(|parent| !self.objects.contains_key(&parent)))
     }
 
+    /// Those that hang from an object that is not there: a merge took it away from under them.
+    /// They count as if they hung from nothing.
+    pub fn left_behind(&self) -> impl Iterator<Item = &Object> {
+        self.objects.values().filter(|object| object.parent.is_some_and(|parent| !self.objects.contains_key(&parent)))
+    }
+
     /// `number` and all that hangs from it, parents first.
     pub fn with_descendants(&self, number: u64) -> Vec<u64> {
         let mut out = vec![number];
@@ -518,6 +524,35 @@ mod tests {
         let mut index = Index::default();
         index.set(None, file(&[object(1, "Floor", [0.0; 3], "\"oxide_runtime::primitives::Shape\": Cuboid(size: (30.0, 1.0e1, 0.5))"), object(2, "Point", [0.0; 3], "")])).unwrap();
         assert_eq!([1, 2].map(|number| index.get(number).unwrap().size), [30.0, 0.0]);
+    }
+
+    #[test]
+    fn who_hangs_from_nobody_is_known() {
+        let mut index = Index::default();
+        let hung = |number, name, from: u64| object(number, name, [0.0; 3], &format!("\"{PARENT}\": ({from})"));
+        index.set(None, file(&[object(1, "House", [0.0; 3], ""), hung(2, "Door", 1), hung(3, "Lamp", 9)])).unwrap();
+        assert_eq!(index.left_behind().map(|object| object.name.as_deref()).collect::<Vec<_>>(), [Some("Lamp")]);
+        assert_eq!(index.root_of(3), 3);
+    }
+
+    /// The sample is written by `tools/large_world/valley.py`, and not by the editor.
+    #[test]
+    fn the_large_world_sample_is_in_order() {
+        let level = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../templates/large_world/Content/levels/main.scn.ron");
+        let mut index = Index::default();
+        let read = |file: &std::path::Path| Arc::<str>::from(std::fs::read_to_string(file).unwrap());
+        assert!(index.set(None, read(&level)).unwrap().is_empty());
+        for entry in std::fs::read_dir(level.with_file_name("main.tiles")).unwrap() {
+            let entry = entry.unwrap();
+            let tile = Tile::from_file(&entry.file_name().to_string_lossy(), 256.0).expect("a tile of 256 m");
+            assert!(index.set(Some(tile), read(&entry.path())).unwrap().is_empty(), "every object is there once");
+        }
+        assert!(index.len() > 4000);
+        assert_eq!(index.left_behind().map(|object| object.name.clone()).collect::<Vec<_>>(), []);
+        for object in index.roots().filter(|object| object.tile.is_some()) {
+            let at = index.place(object).translation;
+            assert_eq!(object.tile, Some(Tile::at([at[0], at[1]], 256.0)), "{:?}", object.name);
+        }
     }
 
     #[test]

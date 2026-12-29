@@ -45,7 +45,8 @@ levels/city.tiles/x0_y-256.oxtile
 A tile is the same RON of a level, with the same objects in it. An object keeps, for ever, the **number** it is written
 with: random numbers of 53 bits, so two people who add an object each do not choose the same one. The objects of a file are
 sorted by their number and every component is on lines of its own: two edits of two objects of the same tile **merge in git
-without a conflict**. The children of an object are not written (each names its parent).
+without a conflict**. The children of an object are not written (each names its parent). What hangs from an object that
+somebody else has deleted stays in the level, on its own, and the log names it.
 
 An object is in the tile where it stands. What hangs from it goes with it: a hierarchy is never cut. In the file of the
 level is what belongs to all of it:
