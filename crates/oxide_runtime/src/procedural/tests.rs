@@ -80,6 +80,7 @@ fn made(app: &App) -> [Vec<Placed>; 2] {
 fn systems_have_no_access_conflicts() {
     IntoSystem::into_system(notice).initialize(&mut World::new());
     IntoSystem::into_system(outline).initialize(&mut World::new());
+    IntoSystem::into_system(how_large).initialize(&mut World::new());
     IntoSystem::into_system(points::draw_points).initialize(&mut World::new());
 }
 
@@ -178,6 +179,32 @@ fn the_points_of_a_node_are_shown_where_one_looks() {
     assert_eq!(shown(&mut app, Some(2)), points, "and the node that places them is about the same");
     assert!(shown(&mut app, Some(3)).len() > points.len(), "the bushes are more");
     assert_eq!(shown(&mut app, None), []);
+}
+
+/// The area, or the spline as soon as there is one, and the area again without it.
+#[test]
+fn an_object_with_a_graph_says_how_large_it_is() {
+    let mut app = App::new();
+    app.add_systems(Update, how_large);
+    let wood = app.world_mut().spawn(ProceduralContent { size: Vec2::new(300.0, 200.0), ..default() }).id();
+    let mut size = |change: &dyn Fn(&mut EntityWorldMut)| {
+        change(&mut app.world_mut().entity_mut(wood));
+        app.update();
+        let area = app.world().get::<FramedAs>(wood).unwrap().0;
+        (Vec3::from(area.center), Vec3::from(area.half_extents) * 2.0)
+    };
+    assert_eq!(size(&|_| ()), (Vec3::ZERO, Vec3::new(300.0, 200.0, 0.0)));
+    let round = Spline::outline([Vec3::ZERO, Vec3::new(40.0, 0.0, 2.0), Vec3::new(20.0, 30.0, 0.0)]);
+    let of_the_spline = (Vec3::new(20.0, 15.0, 1.0), Vec3::new(40.0, 30.0, 2.0));
+    let with_it = |wood: &mut EntityWorldMut| {
+        wood.insert(round.clone());
+    };
+    assert_eq!(size(&with_it), of_the_spline);
+    assert_eq!(size(&|wood| wood.get_mut::<ProceduralContent>().unwrap().size.x = 100.0), of_the_spline);
+    let without_it = |wood: &mut EntityWorldMut| {
+        wood.remove::<Spline>();
+    };
+    assert_eq!(size(&without_it).1, Vec3::new(100.0, 200.0, 0.0));
 }
 
 #[test]

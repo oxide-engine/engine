@@ -84,7 +84,7 @@ const FRAME_MARGIN: f32 = 1.15;
 pub(super) fn frame(
     In(_): In<Option<serde_json::Value>>,
     state: Res<super::EditorState>,
-    places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>)>,
+    places: Query<(&GlobalTransform, Option<&bevy::camera::primitives::Aabb>, Option<&super::FramedAs>)>,
     children: Query<&Children>,
     parts: Query<(Entity, &super::FramedWith)>,
     mut camera: Query<(&mut Transform, &mut EditorCamera, &Projection)>,
@@ -105,14 +105,15 @@ pub(super) fn frame(
         let mut volume = false;
         let parts = parts_of.remove(&root).unwrap_or_default();
         for entity in std::iter::once(root).chain(children.iter_descendants(root)).chain(parts) {
-            let Ok((place, Some(aabb))) = places.get(entity) else { continue };
+            let Ok((place, mesh, area)) = places.get(entity) else { continue };
+            let Some(aabb) = mesh.or(area.map(|area| &area.0)) else { continue };
             volume = true;
             for corner in 0..8 {
                 let side = Vec3::new(sign(corner, 1), sign(corner, 2), sign(corner, 4));
                 grow(place.transform_point(Vec3::from(aabb.center) + Vec3::from(aabb.half_extents) * side));
             }
         }
-        if !volume && let Ok((place, _)) = places.get(root) {
+        if !volume && let Ok((place, ..)) = places.get(root) {
             let half = Vec3::splat(POINT_RADIUS / 3f32.sqrt());
             grow(place.translation() - half);
             grow(place.translation() + half);
@@ -880,6 +881,24 @@ mod tests {
         assert_eq!(drag.step(Gesture::Fly, false, Some(true)), DRAGGING);
         assert_eq!(drag.step(Gesture::Fly, false, Some(false)), DragStep::Ended { lost_release: false });
         assert!(drag.gesture.is_none());
+    }
+
+    /// A wood that a graph makes is an area, a point is a point.
+    #[test]
+    fn an_area_is_framed_whole() {
+        let mut world = World::new();
+        let at = Vec3::new(100.0, 0.0, 0.0);
+        let area = super::super::FramedAs(bevy::camera::primitives::Aabb::from_min_max(Vec3::splat(-50.0), Vec3::splat(50.0)));
+        let wood = world.spawn((GlobalTransform::from_translation(at), area)).id();
+        let point = world.spawn(GlobalTransform::from_translation(at)).id();
+        let camera = world.spawn((EditorCamera::default(), Transform::default(), Projection::default())).id();
+        let mut how_far = |entity: Entity| {
+            world.insert_resource(super::super::EditorState { selection: vec![entity].into(), ..default() });
+            world.run_system_cached_with(frame, None).unwrap().unwrap();
+            world.get::<Transform>(camera).unwrap().translation.distance(at)
+        };
+        assert!(how_far(wood) > 50.0 * 3f32.sqrt());
+        assert!(how_far(point) < 10.0);
     }
 
     /// The level of a game arrives after the editor camera.

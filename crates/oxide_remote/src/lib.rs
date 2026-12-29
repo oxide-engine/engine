@@ -29,7 +29,7 @@ pub mod host_window;
 mod keyboard;
 mod mutate;
 
-pub use editor::{AssetPart, Away, EditorOnly, FramedWith};
+pub use editor::{AssetPart, Away, EditorOnly, FramedAs, FramedWith};
 
 type MethodRegistration = Box<dyn FnOnce(RemotePlugin) -> RemotePlugin + Send + Sync>;
 

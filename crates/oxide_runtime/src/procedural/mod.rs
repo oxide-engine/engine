@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bevy::asset::{AssetLoader, LoadContext, LoadState, io::Reader};
+use bevy::camera::primitives::Aabb;
 use bevy::ecs::entity::{EntityHashMap, EntityHashSet};
 use bevy::ecs::system::RunSystemOnce;
 use bevy::math::Affine3A;
@@ -22,7 +23,7 @@ use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_cvar::{CvarAppExt, CvarHelp, CvarRange};
 use oxide_procedural::{Area, EXTENSION, Graph, Ground, Made, Models, NodeId, NodeReport, Path, Placed, Plan, Problem, Setup, Shape};
 use oxide_protocol::icon_colors;
-use oxide_remote::EditorOnly;
+use oxide_remote::{EditorOnly, FramedAs};
 use oxide_remote::editor::{EditorState, Volume, VolumeShape, VolumeSystems, Volumes};
 use oxide_render::facet::BulkInstance;
 use oxide_spline::{MeasuredSpline, Spline};
@@ -111,7 +112,8 @@ pub(crate) fn plugin(app: &mut App) {
         .init_resource::<Procedural>()
         .init_resource::<ProceduralSettings>()
         .register_cvars::<ProceduralSettings>("procedural")
-        .add_systems(PostUpdate, ((notice, follow, points::draw_points.run_if(resource_exists::<EditorState>)).chain(), outline.before(VolumeSystems)).after(TransformSystems::Propagate));
+        .add_systems(PostUpdate, ((notice, follow, points::draw_points.run_if(resource_exists::<EditorState>)).chain(), outline.before(VolumeSystems)).after(TransformSystems::Propagate))
+        .add_systems(Update, how_large.run_if(resource_exists::<EditorState>));
     app.world_mut().get_resource_or_init::<oxide_remote::editor::SurfaceRaycasts>().0.push(cast);
 }
 
@@ -128,6 +130,22 @@ fn outline(editor: Option<Res<EditorState>>, volumes: Option<ResMut<Volumes>>, c
             let shape = VolumeShape::Box { size: content.size.extend(HEIGHT) };
             volumes.offer(Volume { entity, shape, place: *place, color: icon_colors::PROCEDURAL, selected });
         }
+    }
+}
+
+/// What Frame Selected shows of an object with a graph: its area, or its spline.
+fn how_large(
+    contents: Query<(&ProceduralContent, Option<&Spline>)>,
+    changed: Query<Entity, (With<ProceduralContent>, Or<(Changed<ProceduralContent>, Changed<Spline>)>)>,
+    mut without: RemovedComponents<Spline>,
+    mut commands: Commands,
+) {
+    for entity in changed.iter().chain(without.read()) {
+        let Ok((content, spline)) = contents.get(entity) else { continue };
+        let points = spline.into_iter().flat_map(|spline| &spline.points).map(|point| point.position);
+        let half = content.size.extend(0.0) / 2.0;
+        let area = Aabb::enclosing(points).unwrap_or_else(|| Aabb::from_min_max(-half, half));
+        commands.entity(entity).try_insert(FramedAs(area));
     }
 }
 
@@ -250,6 +268,8 @@ pub(crate) struct Procedural {
     viewers: Vec<Vec3>,
     /// `None`: not asked yet.
     draws: Option<bool>,
+    /// The [`ProceduralSettings::distance_scale`] with which the squares are drawn.
+    scale: f32,
     solid: solid::Solid,
     /// The points that are shown, by the graph of their node.
     looked: BTreeMap<String, points::Looked>,
@@ -298,12 +318,35 @@ fn follow(world: &mut World) {
     procedural.look_again(world);
     if !procedural.contents.is_empty() {
         procedural.follow_ground(world);
+        let scale = world.resource::<ProceduralSettings>().distance_scale;
+        if std::mem::replace(&mut procedural.scale, scale) != scale {
+            procedural.draw_again();
+        }
         procedural.choose(world);
         procedural.start(world);
         procedural.draw(world);
     }
     procedural.look_at_points(world);
     procedural.follow_solid(world);
+    world.insert_resource(procedural);
+}
+
+/// Models were imported again: the graphs are drawn with those of before until the new ones
+/// are there.
+pub(crate) fn models_changed(world: &mut World) {
+    let copies: Vec<Entity> = world.query_filtered::<Entity, With<ProceduralModel>>().iter(world).collect();
+    let Some(mut procedural) = world.remove_resource::<Procedural>() else { return };
+    procedural.looks.clear();
+    procedural.models = ModelPieces::default();
+    for copy in copies {
+        world.despawn(copy);
+    }
+    let mut contents = std::mem::take(&mut procedural.contents);
+    for layer in contents.values_mut().flat_map(|content| &mut content.layers) {
+        layer.looks = layer.models.models.iter().map(|model| procedural.look(world, &model.model)).collect();
+    }
+    procedural.contents = contents;
+    procedural.draw_again();
     world.insert_resource(procedural);
 }
 
@@ -367,6 +410,14 @@ impl oxide_procedural::World for Level {
 }
 
 impl Procedural {
+    /// The squares stay where they are, and look another way.
+    fn draw_again(&mut self) {
+        for layer in self.contents.values_mut().flat_map(|content| &mut content.layers) {
+            layer.unsure = true;
+            layer.squares.values_mut().for_each(|square| square.undrawn = true);
+        }
+    }
+
     /// The objects that changed get their plans.
     fn look_again(&mut self, world: &mut World) {
         // A graph that is on its way is asked about in every frame: it can fail too.
@@ -685,8 +736,8 @@ impl Procedural {
             return;
         }
         let draws = *self.draws.get_or_insert_with(|| model_pieces::are_drawn(world));
-        if draws {
-            self.models.follow(world);
+        if draws && self.models.follow(world) {
+            self.draw_again();
         }
         let begun = Instant::now();
         let Self { contents, models, .. } = self;

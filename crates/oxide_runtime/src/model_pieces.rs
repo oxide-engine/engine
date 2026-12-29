@@ -16,10 +16,10 @@ use bevy::reflect::PartialReflect;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use oxide_remote::EditorOnly;
 use oxide_render::facet::core::format::MeshData;
-use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetUse, OnGround};
+use oxide_render::facet::{BulkInstance, FacetAsset, FacetInstances, FacetMesh3d, FacetUse, OnGround, StaysMesh};
 use oxide_render::material_graph::{GraphMaterial, GraphMaterialAsset, GraphMaterials, MaterialState};
 
-/// A model that is not whole by now is taken as it is, in seconds.
+/// A model with nothing left to read that is not whole by now is taken as it is, in seconds.
 const WAIT: f32 = 20.0;
 /// Frames in which nothing of a model changes, before it is taken.
 const CALM: u32 = 3;
@@ -31,10 +31,24 @@ pub(crate) struct Piece {
     mesh: u32,
     material: Handle<StandardMaterial>,
     graph: Option<Handle<GraphMaterialAsset>>,
+    /// The part of the hidden copy it was taken from, when its material is made with nodes: who
+    /// edits it makes another.
+    edited: Option<Entity>,
     radius: f32,
 }
 
 impl Piece {
+    /// Somebody edited its material, and the hidden copy has another one by now.
+    fn is_another(&self, world: &World) -> bool {
+        let Some(part) = self.edited.and_then(|part| world.get_entity(part).ok()) else { return false };
+        match (part.get::<MeshMaterial3d<GraphMaterialAsset>>(), part.get::<MeshMaterial3d<StandardMaterial>>()) {
+            (Some(graph), _) => self.graph.as_ref() != Some(&graph.0),
+            (None, Some(material)) => self.graph.is_some() || self.material != material.0,
+            // It is about to have one.
+            (None, None) => false,
+        }
+    }
+
     /// How far it reaches from its origin, when that is there.
     pub fn radius_at(&self, at: &Affine3A) -> f32 {
         self.radius * longest(at)
@@ -66,7 +80,8 @@ enum Made {
 enum Model {
     /// A hidden copy, from which its pieces are taken.
     Waiting { copy: Entity, since: f32, made: HashMap<Entity, Made>, calm: (usize, u32) },
-    Ready(Arc<[Piece]>),
+    /// The copy is still there when a piece can become another ([`Piece::edited`]).
+    Ready { pieces: Arc<[Piece]>, copy: Option<Entity> },
 }
 
 /// Some models and their pieces, by number.
@@ -101,7 +116,7 @@ impl ModelPieces {
     /// The pieces of a model, none when it cannot be drawn. `None`: they are not known yet.
     pub fn of(&self, model: usize) -> Option<&Arc<[Piece]>> {
         match &self.0[model] {
-            Model::Ready(pieces) => Some(pieces),
+            Model::Ready { pieces, .. } => Some(pieces),
             Model::Waiting { .. } => None,
         }
     }
@@ -110,20 +125,34 @@ impl ModelPieces {
         self.0.is_empty()
     }
 
-    /// Takes the pieces of the models that are ready.
-    pub fn follow(&mut self, world: &mut World) {
-        if !self.0.iter().any(|model| matches!(model, Model::Waiting { .. })) {
-            return;
-        }
+    /// Takes the pieces of the models that are ready. Whether one that was ready is another now:
+    /// who draws its pieces does it again when they are there.
+    pub fn follow(&mut self, world: &mut World) -> bool {
         let now = world.resource::<Time<Real>>().elapsed_secs();
+        let mut others = false;
+        for model in &mut self.0 {
+            if let Model::Ready { pieces, copy: Some(copy) } = model
+                && pieces.iter().any(|piece| piece.is_another(world))
+            {
+                *model = Model::Waiting { copy: *copy, since: now, made: HashMap::new(), calm: (0, 0) };
+                others = true;
+            }
+        }
+        if !self.0.iter().any(|model| matches!(model, Model::Waiting { .. })) {
+            return others;
+        }
         let mut facet_use = SystemState::<FacetUse>::new(world);
         for model in &mut self.0 {
             let Model::Waiting { copy, since, made, calm } = model else { continue };
-            let late = now - *since > WAIT;
-            let pieces = {
+            let Look { pieces, whole, comes } = {
                 let Ok(facet) = facet_use.get(world) else { continue };
-                pieces_of(world, &facet, *copy, made)
+                look_at(world, &facet, *copy, made)
             };
+            // With many of them at once, one can wait a long time for its turn.
+            if comes || is_being_read(world, *copy) {
+                *since = now;
+            }
+            let late = now - *since > WAIT;
             // Those made now become assets.
             for made in made.values_mut() {
                 if let Made::Now(task) = made
@@ -132,37 +161,50 @@ impl ModelPieces {
                     *made = Made::Done(done.map(|asset| world.resource_mut::<Assets<FacetAsset>>().add(asset)));
                 }
             }
-            let pieces = match pieces {
-                Some(pieces) => {
-                    // What a frame puts on the parts of a model (their materials) comes a little
-                    // after them.
-                    *calm = if calm.0 == pieces.len() { (calm.0, calm.1 + 1) } else { (pieces.len(), 0) };
-                    if (pieces.is_empty() || calm.1 < CALM) && !late {
-                        continue;
-                    }
-                    pieces
-                }
-                None if late => Vec::new(),
-                None => continue,
-            };
+            if whole {
+                // What a frame puts on the parts of a model (their materials) comes a little
+                // after them.
+                *calm = if calm.0 == pieces.len() { (calm.0, calm.1 + 1) } else { (pieces.len(), 0) };
+            }
+            if (!whole || pieces.is_empty() || calm.1 < CALM) && !late {
+                continue;
+            }
             let copy = *copy;
-            *model = Model::Ready(pieces.into());
-            if let Ok(copy) = world.get_entity_mut(copy) {
+            let stays = pieces.iter().any(|piece| piece.edited.is_some());
+            *model = Model::Ready { pieces: pieces.into(), copy: stays.then_some(copy) };
+            if !stays && let Ok(copy) = world.get_entity_mut(copy) {
                 copy.despawn();
             }
         }
+        others
     }
 }
 
-/// What the copy of a model is made of. `None`: something of it is still on its way.
-fn pieces_of(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<Entity, Made>) -> Option<Vec<Piece>> {
+/// The file of the model, or one that it names, has not arrived yet.
+fn is_being_read(world: &World, copy: Entity) -> bool {
+    use bevy::asset::RecursiveDependencyLoadState::{Loading, NotLoaded};
+    let Some(server) = world.get_resource::<AssetServer>() else { return false };
+    let model = world.get::<bevy::world_serialization::WorldAssetRoot>(copy);
+    model.is_some_and(|model| matches!(server.get_recursive_dependency_load_state(&model.0), Some(Loading | NotLoaded)))
+}
+
+/// What the copy of a model is made of.
+struct Look {
+    pieces: Vec<Piece>,
+    /// Those are all.
+    whole: bool,
+    /// Something of it is on its way.
+    comes: bool,
+}
+
+fn look_at(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<Entity, Made>) -> Look {
     let assets = world.resource::<Assets<FacetAsset>>();
     let meshes = world.get_resource::<Assets<Mesh>>();
     let graphs = world.get_resource::<Assets<GraphMaterialAsset>>();
     let standard = world.get_resource::<Assets<StandardMaterial>>();
     let mut pieces = Vec::new();
     let mut all = vec![copy];
-    let mut whole = true;
+    let (mut whole, mut comes) = (true, false);
     while let Some(entity) = all.pop() {
         let Ok(part) = world.get_entity(entity) else { continue };
         all.extend(part.get::<Children>().into_iter().flat_map(|children| children.iter()));
@@ -183,8 +225,15 @@ fn pieces_of(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<E
             },
             (Some(source), None) => {
                 let status = world.get_resource::<GraphMaterials>().and_then(|graphs| graphs.status(&source.material));
-                whole &= status.is_some_and(|status| status.state == MaterialState::Failed);
-                continue;
+                match status.map(|status| &status.state) {
+                    // It has the material of what is broken, as from near.
+                    Some(MaterialState::Failed) => None,
+                    state => {
+                        whole = false;
+                        comes |= matches!(state, Some(MaterialState::Pending));
+                        continue;
+                    }
+                }
             }
         };
         let Some(material) = part.get::<MeshMaterial3d<StandardMaterial>>().map(|material| material.0.clone()).or_else(|| graph.as_ref().map(|_| Handle::default())) else {
@@ -203,15 +252,15 @@ fn pieces_of(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<E
         }
         let (asset, index) = match (drawn, mesh) {
             (Some(drawn), _) => (drawn.asset.clone(), drawn.mesh),
-            (None, Some(mesh)) if facet.will_replace(&mesh.0) => {
-                whole = false;
+            (None, Some(mesh)) if facet.will_replace(&mesh.0) && !part.contains::<StaysMesh>() => {
+                (whole, comes) = (false, true);
                 continue;
             }
             (None, Some(mesh)) => match made.get(&entity) {
                 Some(Made::Done(Some(asset))) => (asset.clone(), 0),
                 Some(Made::Done(None)) => continue,
                 Some(Made::Now(_)) => {
-                    whole = false;
+                    (whole, comes) = (false, true);
                     continue;
                 }
                 None => {
@@ -230,9 +279,10 @@ fn pieces_of(world: &World, facet: &FacetUse, copy: Entity, made: &mut HashMap<E
         };
         let local = part.get::<GlobalTransform>().map(GlobalTransform::affine).unwrap_or_default();
         let reach = Vec3::from(data.aabb_min).abs().max(Vec3::from(data.aabb_max).abs()).length();
-        pieces.push(Piece { local, asset, mesh: index, material, graph, radius: reach });
+        let edited = part.contains::<GraphMaterial>().then_some(entity);
+        pieces.push(Piece { local, asset, mesh: index, material, graph, edited, radius: reach });
     }
-    whole.then_some(pieces)
+    Look { pieces, whole, comes }
 }
 
 fn longest(at: &Affine3A) -> f32 {
@@ -345,6 +395,24 @@ mod tests {
         assert_eq!(crosses(Vec3::ZERO, Vec3::X * 2.0, triangle), Some(1.0));
         assert_eq!(crosses(Vec3::new(4.0, 0.0, 0.0), Vec3::NEG_X, triangle), Some(2.0), "from behind");
         assert_eq!(crosses(Vec3::new(0.0, 2.0, 2.0), Vec3::X, triangle), None);
+    }
+
+    #[test]
+    fn a_material_that_somebody_edits_is_another() {
+        let mut world = World::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let [one, other] = [0.1, 0.9].map(|roughness| materials.add(StandardMaterial { perceptual_roughness: roughness, ..default() }));
+        let part = world.spawn(MeshMaterial3d(one.clone())).id();
+        let piece = |edited| Piece { local: Affine3A::IDENTITY, asset: Handle::default(), mesh: 0, material: one.clone(), graph: None, edited, radius: 1.0 };
+        let (edited, plain) = (piece(Some(part)), piece(None));
+        assert!(!edited.is_another(&world));
+        // While the new one is made there is none.
+        world.entity_mut(part).remove::<MeshMaterial3d<StandardMaterial>>();
+        assert!(!edited.is_another(&world));
+        world.entity_mut(part).insert(MeshMaterial3d(other));
+        assert!(edited.is_another(&world) && !plain.is_another(&world));
+        world.despawn(part);
+        assert!(!edited.is_another(&world));
     }
 
     #[test]

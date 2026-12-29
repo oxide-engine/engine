@@ -86,6 +86,11 @@ pub struct AssetPart {
 #[derive(Component, Clone, Copy)]
 pub struct FramedWith(pub Entity);
 
+/// What Frame Selected frames of an entity that draws nothing by itself, an area for example: a
+/// box in its space.
+#[derive(Component, Clone, Copy)]
+pub struct FramedAs(pub bevy::camera::primitives::Aabb);
+
 /// Editor state on the runtime side.
 #[derive(Resource, Default)]
 pub struct EditorState {

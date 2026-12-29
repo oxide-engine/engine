@@ -495,6 +495,8 @@ fn reload_method(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
     #[cfg(feature = "render")]
     if manifest {
         crate::mosaic::far::models_changed(world);
+        #[cfg(feature = "terrain")]
+        crate::procedural::models_changed(world);
     }
     let server = world.resource::<AssetServer>().clone();
     let mut reloaded = Vec::new();
