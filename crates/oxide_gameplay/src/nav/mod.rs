@@ -117,12 +117,23 @@ pub struct NavMesh {
     pub settings: NavMeshSettings,
     squares: Vec<Square>,
     slots: HashMap<IVec2, u32>,
-    /// How many parts of the world are joined to no other, counted the first time somebody asks.
-    parts: OnceLock<usize>,
+    /// What is joined to what, looked at the first time somebody asks.
+    parts: OnceLock<Parts>,
     /// The time the last squares took to be made (ms).
     pub build_ms: f32,
     /// Grows with every new navmesh: agents look whether their path is still good.
     pub generation: u64,
+}
+
+/// Which parts of the squares one can walk to from which.
+#[derive(Clone)]
+struct Parts {
+    /// How many parts of the world are joined to no other.
+    count: usize,
+    /// Where those of each square begin in `of`.
+    first: Vec<usize>,
+    /// Two that are joined have the same number.
+    of: Vec<usize>,
 }
 
 impl NavMesh {
@@ -219,7 +230,19 @@ impl NavMesh {
 
     /// How many parts of the world one cannot leave on foot.
     pub fn region_count(&self) -> usize {
-        *self.parts.get_or_init(|| {
+        self.parts().count
+    }
+
+    /// Whether one can walk from a part of a square to one of another. `None`: nobody has looked
+    /// yet, and it takes a while.
+    fn is_joined(&self, a: (u32, u16), b: (u32, u16)) -> Option<bool> {
+        let parts = self.parts.get()?;
+        let of = |(square, region): (u32, u16)| parts.of.get(parts.first[square as usize] + region as usize);
+        Some(of(a) == of(b))
+    }
+
+    fn parts(&self) -> &Parts {
+        self.parts.get_or_init(|| {
             let mut first = Vec::with_capacity(self.squares.len());
             let mut count = 0;
             for square in &self.squares {
@@ -249,7 +272,8 @@ impl NavMesh {
                     }
                 }
             }
-            parts
+            let of = (0..count).map(|part| top(&mut joined, part)).collect();
+            Parts { count: parts, first, of }
         })
     }
 
@@ -355,6 +379,9 @@ pub struct NavPath {
     /// The squares it goes through, and when they were made.
     #[reflect(ignore)]
     through: Vec<(IVec2, u64)>,
+    /// For how long it has been waiting for the ground under who walks (s).
+    #[reflect(ignore)]
+    waited: f32,
 }
 
 impl NavPath {
@@ -363,14 +390,23 @@ impl NavPath {
         self.through.iter().all(|(at, made)| mesh.made(*at) == Some(*made))
     }
 
-    /// The part that is made of steps is about to end.
-    fn wants_more(&self) -> bool {
-        self.sure < self.points.len() && self.next + 1 >= self.sure
+    /// Who walks is somewhere else: they were put there, or pushed.
+    fn is_lost(&self, here: Vec3) -> bool {
+        let Some(&[from, to]) = self.next.checked_sub(1).and_then(|before| self.points.get(before..=self.next)?.first_chunk()) else { return false };
+        let (here, way) = (ground(here - from), ground(to - from));
+        let along = (here.dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
+        here.distance(way * along) > LOST
+    }
+
+    /// The part that is made of steps is about to end: there are `near` metres of it, at most.
+    fn wants_more(&self, here: Vec3, near: f32) -> bool {
+        let last = || self.points.get(self.sure.wrapping_sub(1));
+        self.sure < self.points.len() && self.next + 1 >= self.sure && last().is_none_or(|last| ground(*last - here).length() < near)
     }
 
     fn take(&mut self, route: Option<Route>, goal: Vec3, generation: u64) {
         self.goal = goal;
-        self.age_secs = 0.0;
+        (self.age_secs, self.waited) = (0.0, 0.0);
         self.generation = generation;
         self.status = if route.is_some() { NavPathStatus::Following } else { NavPathStatus::Unreachable };
         let route = route.unwrap_or_default();
@@ -399,9 +435,17 @@ struct NavBuild {
     look: EntityHashSet,
     /// Who was not loaded and is again, since when: if it has no shape by now, it has none.
     back: EntityHashMap<f32>,
-    /// Around whom the last squares were made.
-    interests: Vec<Interest>,
+    /// What the last look at what there is to do was for, and [`Register::news`] at that time.
+    looked: Option<Looked>,
+    news: u64,
     generation: u64,
+}
+
+#[derive(PartialEq)]
+struct Looked {
+    interests: Vec<Interest>,
+    everywhere: bool,
+    settings: NavMeshSettings,
 }
 
 impl NavBuild {
@@ -673,7 +717,8 @@ fn follow_shapes(
     if build.asked {
         register.hurry();
     }
-    if register.changes() > 0 && build.again == Again::WhenSomethingChanges {
+    // Those that changed before, and were left for when somebody is near, are not news.
+    if register.news() != build.news && build.again == Again::WhenSomethingChanges {
         build.again = Again::Soon;
     }
 }
@@ -721,29 +766,33 @@ fn start_build(time: Res<Time<Real>>, settings: Res<NavMeshSettings>, somebody: 
     if build.task.is_some() || !(settings.auto_rebuild || build.asked) {
         return;
     }
-    let interests = somebody.interests(tile::length(&settings));
-    if build.again == Again::WhenSomethingChanges && build.interests == interests && mesh.settings == *settings {
+    let look = Looked {
+        interests: somebody.interests(tile::length(&settings)),
+        everywhere: !somebody.agents.is_empty() || far.0.load(Ordering::Relaxed),
+        settings: settings.clone(),
+    };
+    if build.again == Again::WhenSomethingChanges && build.looked.as_ref() == Some(&look) {
         return;
     }
-    build.interests = interests.clone();
     let job = Job {
         mesh: mesh.0.clone(),
-        settings: settings.clone(),
+        settings: look.settings.clone(),
         register: build.register.clone(),
-        interests,
-        everywhere: !somebody.agents.is_empty() || far.0.load(Ordering::Relaxed),
+        interests: look.interests.clone(),
+        everywhere: look.everywhere,
         now: time.elapsed_secs(),
         patience: PATIENCE,
     };
+    build.looked = Some(look);
     build.task = Some(job.start());
     status.set_if_neq(NavMeshStatus { building: true, ..status.clone() });
 }
 
 fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>, mut status: ResMut<NavMeshStatus>) {
     let Some(task) = build.task.as_mut() else { return };
-    let Some(Done { mesh, again }) = block_on(future::poll_once(task)) else { return };
+    let Some(Done { mesh, again, news }) = block_on(future::poll_once(task)) else { return };
     build.task = None;
-    build.again = again;
+    (build.again, build.news) = (again, news);
     build.asked &= again == Again::Now;
     let building = again != Again::WhenSomethingChanges;
     let Some(mut mesh) = mesh else {
@@ -760,7 +809,7 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
         detailed: mesh.detailed(),
         walkable: mesh.walkable_nodes(),
         // Counting them takes a while in a large world: it is done when it is complete.
-        regions: mesh.parts.get().copied().unwrap_or(status.regions),
+        regions: mesh.parts.get().map_or(status.regions, |parts| parts.count),
         build_ms: mesh.build_ms,
     };
     debug!(
@@ -773,37 +822,53 @@ fn finish_build(mut build: ResMut<NavBuild>, mut current: ResMut<CurrentNavMesh>
 /// Beyond this distance, in metres, the way is looked for aside: the frame does not wait for it.
 const FAR: f32 = 120.0;
 
+/// How much the goal can have moved while a way to it was looked for aside, for how far it is.
+const MOVED: f32 = 0.1;
+
+/// How far from their way somebody can be before it is looked for again from where they are (m).
+const LOST: f32 = 5.0;
+
+/// How long the ground under who has just arrived is waited for, in seconds, before saying that
+/// they can go nowhere: when nobody is making it, and when somebody is.
+const GROUND: [f32; 2] = [2.0, 10.0];
+
 /// Computes the paths of the agents that need them, in parallel.
 fn plan_paths(
     time: Res<Time>,
     mesh: Res<CurrentNavMesh>,
+    status: Res<NavMeshStatus>,
     far: Res<NavFar>,
     physics: PhysicsQuery,
     mut plans: ResMut<NavPlans>,
-    mut agents: Query<(Entity, &NavAgent, &mut NavPath, &GlobalTransform)>,
+    mut agents: Query<(Entity, &NavAgent, &mut NavPath, Ref<GlobalTransform>)>,
 ) {
     let dt = time.delta_secs();
     let mesh = mesh.0.clone();
     plans.0.retain(|entity, plan| {
-        let Ok((_, agent, mut path, _)) = agents.get_mut(*entity) else { return false };
+        let Ok((_, agent, mut path, global)) = agents.get_mut(*entity) else { return false };
         let Some((goal, generation, route)) = block_on(future::poll_once(plan)) else { return true };
-        // It may have changed its mind in the meantime.
-        if agent.destination.is_some_and(|now| now.distance(goal) <= agent.arrive_distance.max(0.25)) {
+        // It may have changed its mind in the meantime. Towards somebody who runs away the way is
+        // the right one all the same, and its end is looked for again on the way.
+        let little = agent.arrive_distance.max(0.25).max(goal.distance(global.translation()) * MOVED);
+        if agent.destination.is_some_and(|now| now.distance(goal) <= little) {
             path.take(route, goal, generation);
         }
         false
     });
     let looking = &plans.0;
+    let near = mesh.length();
+    let patience = GROUND[usize::from(status.building)];
     let mut aside: Parallel<Vec<(Entity, Vec3, NavNode, Vec3)>> = Parallel::default();
     agents.par_iter_mut().for_each_init(|| aside.borrow_local_mut(), |aside, (entity, agent, mut path, global)| {
         path.age_secs += dt;
         let Some(goal) = agent.destination else {
-            if path.status != NavPathStatus::Idle {
+            if path.status != NavPathStatus::Idle || path.waited > 0.0 {
                 *path = NavPath { generation: path.generation, ..default() };
             }
             return;
         };
-        if mesh.squares.is_empty() || looking.contains_key(&entity) {
+        // Where who was made in this frame is, is known at the end of it.
+        if mesh.squares.is_empty() || looking.contains_key(&entity) || global.is_added() {
             return;
         }
         let moved = goal.distance(path.goal) > agent.arrive_distance.max(0.25);
@@ -815,7 +880,8 @@ fn plan_paths(
                 if another && !stale {
                     path.generation = mesh.generation;
                 }
-                stale || (moved && path.age_secs >= agent.repath_secs) || (path.wants_more() && path.age_secs >= 0.1)
+                let here = global.translation();
+                stale || path.is_lost(here) || (moved && path.age_secs >= agent.repath_secs) || (path.age_secs >= 0.1 && path.wants_more(here, near))
             }
             // Not at each new square of a world that is loading.
             NavPathStatus::Unreachable => (moved && path.age_secs >= agent.repath_secs) || (another && path.age_secs >= 0.2) || path.age_secs >= 1.0,
@@ -838,6 +904,8 @@ fn plan_paths(
         };
         match mesh.start_of(from, reaches) {
             Some(start) if from.distance_squared(goal) > FAR * FAR => aside.push((entity, from, start, goal)),
+            // It has just arrived, and the ground under it is about to be made.
+            None if path.status == NavPathStatus::Idle && path.waited < patience && !mesh.has_ground(mesh.square_of(from.xy())) => path.waited += dt,
             start => path.take(start.and_then(|start| mesh.find_route(from, start, goal)), goal, mesh.generation),
         }
     });
@@ -1046,7 +1114,8 @@ mod tests {
     fn run(app: &mut App, secs: f32) {
         for _ in 0..(secs * 60.0) as usize {
             app.update();
-            while app.world().resource::<NavBuild>().task.as_ref().is_some_and(|task| !task.is_finished()) {
+            let builds = |app: &App| app.world().resource::<NavBuild>().task.as_ref().is_some_and(|task| !task.is_finished());
+            while builds(app) || app.world().resource::<NavPlans>().0.values().any(|plan| !plan.is_finished()) {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -1055,6 +1124,96 @@ mod tests {
     fn map(app: &App) -> (u64, NavMesh) {
         let mesh = &app.world().resource::<CurrentNavMesh>().0;
         (mesh.generation, NavMesh::clone(mesh))
+    }
+
+    /// Two kilometres of ground, more than what is known step by step.
+    fn wide_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, oxide_physics::OxidePhysicsPlugin))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 60.0)));
+        plugin(&mut app);
+        app.insert_resource(NavMeshSettings { cell_size: 0.5, memory_mb: 16, ..default() });
+        app.world_mut().spawn((Collider::Cuboid { size: Vec3::new(2044.0, 252.0, 1.0) }, Transform::from_xyz(1024.0, 128.0, -0.5)));
+        app
+    }
+
+    #[test]
+    fn without_news_nobody_works() {
+        let mut app = wide_app();
+        run(&mut app, 1.5);
+        let working = |app: &App| app.world().resource::<NavBuild>().task.is_some();
+        assert!(!working(&app) && !app.world().resource::<NavMeshStatus>().building);
+        assert!(app.world().resource::<NavBuild>().register().changes() > 0, "nobody is near, and nobody walks");
+        for change in [|_: &mut NavMeshSettings| {}, |settings: &mut NavMeshSettings| settings.debug_draw = true, |settings: &mut NavMeshSettings| settings.memory_mb = 17] {
+            change(&mut app.world_mut().resource_mut::<NavMeshSettings>());
+            run(&mut app, 0.2);
+            for _ in 0..5 {
+                app.update();
+                assert!(!working(&app));
+            }
+        }
+        // Something falls far away: that is news.
+        app.world_mut().spawn((Collider::Cuboid { size: Vec3::ONE }, Transform::from_xyz(1500.0, 100.0, 0.5)));
+        let looks = (0..3).any(|_| {
+            app.update();
+            working(&app)
+        });
+        assert!(looks);
+    }
+
+    /// The place it arrives in was not known, and it does not say that it cannot go.
+    #[test]
+    fn who_arrives_waits_for_the_ground() {
+        let mut app = wide_app();
+        app.world_mut().spawn((oxide_physics::CharacterController::default(), Transform::from_xyz(20.0, 20.0, 1.0)));
+        run(&mut app, 1.0);
+        let from = Vec3::new(1500.0, 100.0, 0.9);
+        assert!(!map(&app).1.has(map(&app).1.square_of(from.xy())));
+        let spawn = |app: &mut App, from: Vec3| app.world_mut().spawn((NavAgent { destination: Some(from + Vec3::X * 20.0), ..default() }, Transform::from_translation(from))).id();
+        let agent = spawn(&mut app, from);
+        let status = |app: &App, agent: Entity| app.world().get::<NavPath>(agent).unwrap().status;
+        for _ in 0..120 {
+            run(&mut app, 1.0 / 60.0);
+            assert_ne!(status(&app, agent), NavPathStatus::Unreachable);
+        }
+        assert_eq!(status(&app, agent), NavPathStatus::Following);
+        // Where there is no ground nobody waits for ever.
+        let lost = spawn(&mut app, Vec3::new(1500.0, 3000.0, 0.9));
+        run(&mut app, GROUND[0] + 1.0);
+        assert_eq!(status(&app, lost), NavPathStatus::Unreachable);
+    }
+
+    /// Also for who has just been made, and for who is put somewhere else.
+    #[test]
+    fn a_way_begins_where_one_is() {
+        let mut app = wide_app();
+        run(&mut app, 0.5);
+        let agent = app.world_mut().spawn((NavAgent { destination: Some(Vec3::new(1900.0, 100.0, 0.0)), speed: 0.0, ..default() }, Transform::from_xyz(600.0, 100.0, 0.9))).id();
+        for from in [600.0, 1200.0, 1203.0] {
+            app.world_mut().get_mut::<Transform>(agent).unwrap().translation.x = from;
+            run(&mut app, 1.5);
+            let path = app.world().get::<NavPath>(agent).unwrap();
+            assert_eq!((path.status, path.points[0].x), (NavPathStatus::Following, from.min(1200.0)), "a few metres are not another place");
+        }
+    }
+
+    #[test]
+    fn who_runs_after_a_car_finds_a_way() {
+        let mut app = wide_app();
+        let car = |at: f32| Vec3::new(400.0 + at * 25.0, 100.0, 0.0);
+        let agent = app.world_mut().spawn((NavAgent { destination: Some(car(0.0)), speed: 5.0, ..default() }, Transform::from_xyz(20.0, 100.0, 0.9))).id();
+        run(&mut app, 1.0);
+        for frame in 0..180 {
+            app.world_mut().get_mut::<NavAgent>(agent).unwrap().destination = Some(car(frame as f32 / 60.0));
+            run(&mut app, 1.0 / 60.0);
+        }
+        let path = app.world().get::<NavPath>(agent).unwrap();
+        assert!(path.status == NavPathStatus::Following && path.goal.distance(car(3.0)) < 40.0, "{path:?}");
+        assert!(app.world().get::<Transform>(agent).unwrap().translation.x > 30.0);
+        // Over open ground it is one step that goes far: the rest is not looked for until its end is near.
+        assert!(path.sure < path.points.len());
+        let last = path.points[path.sure - 1];
+        assert!(!path.wants_more(last - Vec3::X * 100.0, 32.0) && path.wants_more(last - Vec3::X * 20.0, 32.0));
     }
 
     /// Something that moved at every frame put the map off for ever (#126).

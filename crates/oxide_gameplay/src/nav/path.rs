@@ -329,7 +329,7 @@ impl NavMesh {
         Some(Route { points, sure, through, off })
     }
 
-    fn region(&self, node: NavNode) -> u16 {
+    pub(super) fn region(&self, node: NavNode) -> u16 {
         self.ground(node).regions[self.index(node)]
     }
 
@@ -391,7 +391,7 @@ impl NavMesh {
 
     /// The passages from a part of a square to another: the square one leaves by each of them.
     fn find_passages(&self, start: (u32, u16), from: Vec3, goal: (u32, u16), to: Vec3) -> Option<Vec<(u32, &Passage)>> {
-        if self.is_shut(goal, start) {
+        if !self.is_joined(start, goal).unwrap_or_else(|| !self.is_shut(goal, start)) {
             return None;
         }
         /// A passage, by its square and its place among those of the square.

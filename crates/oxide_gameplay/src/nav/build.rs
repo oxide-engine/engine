@@ -79,6 +79,8 @@ pub(super) struct Done {
     /// `None`: the one there was is still good.
     pub mesh: Option<NavMesh>,
     pub again: Again,
+    /// [`Register::news`] when it was looked at.
+    pub news: u64,
 }
 
 /// A look at what there is to do, and some of it done.
@@ -144,13 +146,13 @@ impl Job {
         let wanted: HashSet<IVec2> = nearest(near.iter().flat_map(|at| around(*at, NEAR)).collect()).take(most * 3 / 4).collect();
 
         let mut todo = Vec::new();
-        let (small, waiting) = {
+        let (small, waiting, news) = {
             let mut register = self.register.lock().unwrap_or_else(PoisonError::into_inner);
             register.take_all_changed(old.squares(), self.now, self.patience);
             let small = register.squares().count().max(old.count()) <= most;
-            let ready = register.ready(self.now, self.patience, |at| old.has(at));
-            let waiting = register.changes() > ready.len();
-            todo.extend(ready.into_iter().filter(|at| small || self.everywhere || old.has(*at) || within(*at, HOLD)));
+            let mut ready = 0;
+            todo.extend(register.ready(self.now, self.patience, |at| old.has(at)).inspect(|_| ready += 1).filter(|at| small || self.everywhere || old.has(*at) || within(*at, HOLD)));
+            let waiting = register.changes() > ready;
             // What stands everywhere is in no list of squares, and in a large world the ground
             // that was let go is made again when somebody comes back.
             let mut look = |at: IVec2, ground: bool| {
@@ -169,7 +171,7 @@ impl Job {
                     }
                 }
             }
-            (small, waiting)
+            (small, waiting, register.news())
         };
         let calm = if waiting { Again::Soon } else { Again::WhenSomethingChanges };
 
@@ -188,7 +190,7 @@ impl Job {
         }
         todo.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         if todo.is_empty() && same {
-            return Done { mesh: None, again: calm };
+            return Done { mesh: None, again: calm, news };
         }
 
         let pool = AsyncComputeTaskPool::get();
@@ -226,7 +228,7 @@ impl Job {
         if again != Again::Now || mesh.count() <= 1024 {
             mesh.region_count();
         }
-        Done { mesh: Some(mesh), again }
+        Done { mesh: Some(mesh), again, news }
     }
 }
 
@@ -319,6 +321,8 @@ mod tests {
         }
         work(&mut mesh, &register, &[], false);
         assert_eq!((mesh.count(), mesh.region_count()), (16, 2), "the floor and the top of the block");
+        let part = |x: f32, z: f32| mesh.nearest_node(Vec3::new(x, 16.0, z), 1.0).map(|node| (node.square, mesh.region(node))).unwrap();
+        assert_eq!((mesh.is_joined(part(8.0, 0.0), part(100.0, 0.0)), mesh.is_joined(part(8.0, 0.0), part(50.0, 2.0))), (Some(true), Some(false)));
         assert!(!mesh.is_on_mesh(Vec3::new(50.0, 16.0, 0.0)));
         let made = |mesh: &NavMesh| mesh.squares().map(|at| ((at.x, at.y), mesh.made(at).unwrap())).collect::<std::collections::BTreeMap<_, _>>();
         let before = made(&mesh);

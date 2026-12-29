@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use bevy::ecs::entity::EntityHashMap;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use super::NavMeshSettings;
@@ -64,6 +64,8 @@ pub(super) struct Register {
     changed: HashMap<IVec2, Changed>,
     /// What reaches everywhere changed: the squares that were made, whichever they are, are old.
     all_changed: Option<Changed>,
+    /// How many times something changed.
+    news: u64,
 }
 
 /// How long who makes the squares waits before one that changes.
@@ -141,6 +143,7 @@ impl Register {
     }
 
     fn touch(&mut self, reach: Reach, now: f32) {
+        self.news += 1;
         let again = |changed: &mut Changed| changed.last = now;
         if reach.count() > i64::from(EVERYWHERE) {
             self.all_changed.get_or_insert(Changed { first: now, last: now }).last = now;
@@ -164,6 +167,11 @@ impl Register {
         self.changed.len() + usize::from(self.all_changed.is_some())
     }
 
+    /// A number that is another when something has changed.
+    pub fn news(&self) -> u64 {
+        self.news
+    }
+
     /// Whether something reaches more squares than it is worth writing it in.
     pub fn is_somewhere_endless(&self) -> bool {
         !self.everywhere.is_empty()
@@ -171,6 +179,7 @@ impl Register {
 
     /// What changed does not wait for calm any more.
     pub fn hurry(&mut self) {
+        self.news += 1;
         self.changed.values_mut().chain(&mut self.all_changed).for_each(|changed| (changed.first, changed.last) = (f32::MIN, f32::MIN));
     }
 
@@ -196,12 +205,12 @@ impl Register {
     }
 
     /// The squares that changed and have been waited for long enough.
-    pub fn ready(&self, now: f32, patience: Patience, made: impl Fn(IVec2) -> bool) -> HashSet<IVec2> {
-        let ready = |(at, changed): &(&IVec2, &Changed)| {
+    pub fn ready(&self, now: f32, patience: Patience, made: impl Fn(IVec2) -> bool) -> impl Iterator<Item = IVec2> {
+        let ready = move |(at, changed): &(&IVec2, &Changed)| {
             let longest = if made(**at) { patience.longest } else { patience.longest_first };
             now - changed.last >= patience.calm || now - changed.first >= longest
         };
-        self.changed.iter().filter(ready).map(|(at, _)| *at).collect()
+        self.changed.iter().filter(ready).map(|(at, _)| *at)
     }
 
     /// The shapes a square is made from, which from now on is not to be made again.
@@ -216,6 +225,7 @@ impl Register {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::platform::collections::HashSet;
 
     const PATIENCE: Patience = Patience { calm: 0.25, longest: 2.0, longest_first: 0.5 };
 
@@ -235,14 +245,14 @@ mod tests {
         let [a, b] = [1, 2].map(|index| Entity::from_raw_u32(index).unwrap());
         assert!(register.set(a, block(Vec3::new(10.0, 10.0, 0.0), 1.0), 0.0));
         register.set(b, block(Vec3::new(32.0, 10.0, 0.0), 1.0), 0.0);
-        let all = |register: &Register| register.ready(1.0, PATIENCE, |_| true);
+        let all = |register: &Register| register.ready(1.0, PATIENCE, |_| true).collect::<HashSet<_>>();
         assert_eq!(all(&register), HashSet::from_iter([IVec2::ZERO, IVec2::X]), "the second is on the border");
         assert_eq!((register.take(IVec2::ZERO).len(), register.take(IVec2::X).len()), (2, 1));
         assert_eq!(register.changes(), 0);
         // The same again, and the same said with other digits.
         assert!(!register.set(a, block(Vec3::new(10.0002, 10.0, 0.0), 1.0), 1.0) && register.changes() == 0);
         register.set(a, block(Vec3::new(10.0, 80.0, 0.0), 1.0), 1.0);
-        assert_eq!(register.ready(2.0, PATIENCE, |_| true), HashSet::from_iter([IVec2::ZERO, IVec2::new(0, 2)]));
+        assert_eq!(register.ready(2.0, PATIENCE, |_| true).collect::<HashSet<_>>(), HashSet::from_iter([IVec2::ZERO, IVec2::new(0, 2)]));
         assert!(register.remove(b, 1.0) && !register.remove(b, 1.0));
         assert!(!register.has(IVec2::X) && !register.has(IVec2::ZERO) && register.has(IVec2::new(0, 2)));
         assert!(register.take(IVec2::X).is_empty(), "nothing is left there: that too has to be known");
@@ -255,12 +265,12 @@ mod tests {
         for step in 0..10 {
             register.set(a, block(Vec3::new(10.0 + step as f32 * 0.1, 10.0, 0.0), 1.0), step as f32 * 0.1);
         }
-        assert!(register.ready(0.9, PATIENCE, |_| true).is_empty(), "somebody is dragging it");
-        assert_eq!(register.ready(0.9, PATIENCE, |_| false).len(), 1, "nobody walks there without a first one");
-        assert_eq!(register.ready(1.2, PATIENCE, |_| true).len(), 1);
+        assert_eq!(register.ready(0.9, PATIENCE, |_| true).count(), 0, "somebody is dragging it");
+        assert_eq!(register.ready(0.9, PATIENCE, |_| false).count(), 1, "nobody walks there without a first one");
+        assert_eq!(register.ready(1.2, PATIENCE, |_| true).count(), 1);
         register.set(a, block(Vec3::new(20.0, 10.0, 0.0), 1.0), 5.0);
         register.hurry();
-        assert_eq!(register.ready(5.0, PATIENCE, |_| true).len(), 1);
+        assert_eq!(register.ready(5.0, PATIENCE, |_| true).count(), 1);
     }
 
     #[test]
@@ -275,8 +285,8 @@ mod tests {
         // It moves: the squares that were made are old.
         register.remove(a, 1.0);
         register.take_all_changed([IVec2::ZERO, IVec2::new(900, 0)].into_iter(), 1.1, PATIENCE);
-        assert!(register.changes() > 3 && register.ready(1.1, PATIENCE, |_| true).len() == 3, "the four around the origin, but for the one that was made");
+        assert!(register.changes() > 3 && register.ready(1.1, PATIENCE, |_| true).count() == 3, "the four around the origin, but for the one that was made");
         register.take_all_changed([IVec2::ZERO, IVec2::new(900, 0)].into_iter(), 2.0, PATIENCE);
-        assert!(register.ready(2.0, PATIENCE, |_| true).contains(&IVec2::new(900, 0)));
+        assert!(register.ready(2.0, PATIENCE, |_| true).any(|at| at == IVec2::new(900, 0)));
     }
 }
