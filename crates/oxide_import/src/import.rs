@@ -545,6 +545,7 @@ pub fn import(
                 | AssetKind::Climate
                 | AssetKind::AiQuery
                 | AssetKind::Actor
+                | AssetKind::ProceduralGraph
         )
     }) {
         if record.kind == AssetKind::Audio {

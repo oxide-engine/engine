@@ -799,6 +799,25 @@ pub mod methods {
     pub const GIT_IGNORE: &str = "git.ignore";
     /// No parameters: makes a git repository of the project ("Start Version Control").
     pub const GIT_START: &str = "git.start";
+    /// No parameters: the nodes of the procedural graphs (`docs/procedural.md`), each with its
+    /// inputs, properties and what comes out of it: `{ nodes }`.
+    pub const PROCEDURAL_NODES: &str = "procedural.nodes";
+    /// `{ "path" }`: a procedural graph (`.oxproc`): `{ graph, text, problems, parameters }`.
+    pub const PROCEDURAL_GET: &str = "procedural.get";
+    /// `{ "path", "graph" }`: writes a graph, given as JSON or as the text of the file; a new
+    /// file is made. The level that uses it follows at once.
+    pub const PROCEDURAL_SET: &str = "procedural.set";
+    /// `{ "path", "edits" }`: changes some nodes and links, all of them or none; a new file is
+    /// made. `add` can give a node a name (`as`) for the edits after it; answers as
+    /// `procedural.get`, and `names`, the numbers of those nodes.
+    pub const PROCEDURAL_EDIT: &str = "procedural.edit";
+    /// No parameters: what every object with a graph has made in the level: `{ contents,
+    /// splines, layers }`, with the models, the parts that wait, the problems, and the points
+    /// and the milliseconds of each node.
+    pub const PROCEDURAL_STATE: &str = "procedural.state";
+    /// `{ "entity" }`: Convert to Objects, with undo: in the place of an object with a graph an
+    /// ordinary object for each model that the graph puts in its area. Answers at once.
+    pub const PROCEDURAL_CONVERT: &str = "procedural.convert";
     /// `{ "path" }`: an AI query (`.oxquery`, `docs/ai.md`): `{ query, text }`, as JSON and
     /// as the text of its file.
     pub const AI_QUERY_GET: &str = "ai.query.get";
@@ -1678,6 +1697,12 @@ pub mod methods {
         (GIT_DISCARD, r#"{ "paths": [<file or folder of the project>] }"#),
         (GIT_IGNORE, r#"{ "apply"?: bool }"#),
         (GIT_START, "{}"),
+        (PROCEDURAL_NODES, "{}"),
+        (PROCEDURAL_GET, r#"{ "path": <.oxproc> }"#),
+        (PROCEDURAL_SET, r#"{ "path": <.oxproc>, "graph": <text of the file> | { "nodes": […], "links": […] } }"#),
+        (PROCEDURAL_EDIT, r#"{ "path": <.oxproc>, "edits": [{ "add": { "kind": "scatter", "as"?: name, "at"?: [x, y], "set"?: { "spacing": 6 } } } | { "set": { "node": n | name, "spacing": 6 } } | { "reset": { "node", "name" } } | { "link": { "from", "to", "output"?, "input"? } } | { "unlink": { "node", "input" } } | { "remove": { "node" } } | { "move": { "node", "to": [x, y] } } | { "describe": { "text" } }] }"#),
+        (PROCEDURAL_STATE, "{}"),
+        (PROCEDURAL_CONVERT, r#"{ "entity": id }"#),
         (AI_QUERY_GET, r#"{ "path": <.oxquery> }"#),
         (AI_QUERY_SET, r#"{ "path": <.oxquery>, "query": <text of the file> | { "generators": […], "tests": […], "pick": "Best" } }"#),
         (AI_QUERY_RUN, r#"{ "path"?: <.oxquery>, "query"?: <text> | {…}, "entity"?: id (default: the selected one), "at"?: [x, y, z], "target"?: id, "limit"?: n }"#),

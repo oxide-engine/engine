@@ -109,6 +109,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("patch-graph", include_bytes!("../assets/icons/patch-graph.svg")),
     ("level-patches", include_bytes!("../assets/icons/level-patches.svg")),
     ("level-settings", include_bytes!("../assets/icons/level-settings.svg")),
+    ("large-world", include_bytes!("../assets/icons/large-world.svg")),
     ("midi-learn", include_bytes!("../assets/icons/midi-learn.svg")),
     ("script", include_bytes!("../assets/icons/script.svg")),
     ("code", include_bytes!("../assets/icons/code.svg")),
@@ -173,6 +174,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("ai-memory", include_bytes!("../assets/icons/ai-memory.svg")),
     ("ai-noise", include_bytes!("../assets/icons/ai-noise.svg")),
     ("ai-query", include_bytes!("../assets/icons/ai-query.svg")),
+    ("procedural-graph", include_bytes!("../assets/icons/procedural-graph.svg")),
     ("ai-senses", include_bytes!("../assets/icons/ai-senses.svg")),
     ("ai-smoke", include_bytes!("../assets/icons/ai-smoke.svg")),
     ("git-branch", include_bytes!("../assets/icons/git-branch.svg")),
@@ -386,6 +388,8 @@ pub enum EntityIcon {
     Animated,
     Terrain,
     LandscapePath,
+    /// What a graph places in an area (`ProceduralContent`).
+    Procedural,
     /// Asks an AI query from where it stands (`AiQueryTester`).
     QueryTester,
     /// Root of the game UI.
@@ -420,7 +424,7 @@ impl EntityIcon {
     /// "main" types (camera, lights, volumes, decal, mesh), then those that
     /// are usually added to an object (sound, particles): a cube with an
     /// Audio Emitter stays a cube, with the sound as a badge next to the name.
-    pub const DETECTED: [EntityIcon; 39] = [
+    pub const DETECTED: [EntityIcon; 40] = [
         Self::Actor,
         Self::LevelSettings,
         Self::CameraRail,
@@ -441,6 +445,7 @@ impl EntityIcon {
         Self::Decal,
         Self::Terrain,
         Self::LandscapePath,
+        Self::Procedural,
         Self::QueryTester,
         Self::UiRoot,
         Self::Fixture,
@@ -493,6 +498,7 @@ impl EntityIcon {
             Self::Scene => &["SceneRoot", "WorldAssetRoot", "ImportedScene", "AssetInstance"],
             Self::Terrain => &["Terrain"],
             Self::LandscapePath => &["LandscapeSpline"],
+            Self::Procedural => &["ProceduralContent"],
             Self::QueryTester => &["AiQueryTester"],
             Self::UiRoot => &["UiRoot"],
             Self::LevelSettings => &["LevelMusic", "LevelPatches", "LargeWorld"],
@@ -535,6 +541,7 @@ impl EntityIcon {
             Self::Animated => "animation",
             Self::Terrain => "terrain",
             Self::LandscapePath => "landscape-path",
+            Self::Procedural => "procedural-graph",
             Self::QueryTester => "ai-query",
             Self::UiRoot => "ui",
             Self::LevelSettings => "level-settings",
@@ -577,6 +584,7 @@ impl EntityIcon {
             Self::Splat => colors::SPLAT,
             Self::Animated => colors::ANIMATED,
             Self::Terrain | Self::LandscapePath => colors::TERRAIN,
+            Self::Procedural => colors::PROCEDURAL,
             Self::QueryTester => colors::AI,
             Self::UiRoot => colors::UI,
             Self::LevelSettings => colors::LEVEL_SETTINGS,
@@ -614,6 +622,7 @@ impl EntityIcon {
             Self::Animated => "Animated Character",
             Self::Terrain => "Terrain",
             Self::LandscapePath => "Landscape Path",
+            Self::Procedural => "Procedural Content",
             Self::QueryTester => "AI Query Tester",
             Self::UiRoot => "UI Root",
             Self::LevelSettings => "Level Settings",
@@ -735,9 +744,18 @@ mod tests {
             let name = crate::component_info::icon(component).unwrap();
             assert!(ICONS.iter().any(|(embedded, _)| *embedded == name), "{component}");
         }
+        for kind in crate::panels::PanelKind::ALL {
+            assert!(ICONS.iter().any(|(name, _)| *name == kind.icon()), "the panel {}", kind.title());
+        }
         for (name, bytes) in ICONS {
             let text = std::str::from_utf8(bytes).unwrap();
             assert!(text.contains("<svg"), "{name}");
+        }
+        // One that is in the folder and not in the list is never seen, and nobody says it.
+        for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons")).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            assert!(path.extension().is_none_or(|kind| kind != "svg") || ICONS.iter().any(|(embedded, _)| *embedded == name), "{name}");
         }
     }
 

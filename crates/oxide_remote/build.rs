@@ -20,6 +20,7 @@ const ICONS: &[&str] = &[
     "decal",
     "probe",
     "fog",
+    "procedural-graph",
     "sky",
     "zone-sphere",
     "zone-region",

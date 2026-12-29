@@ -45,13 +45,8 @@ impl Picker<'_, '_> {
     /// asset (the entity is then the instance).
     fn cast_part(&mut self, ray: Ray3d) -> Option<(Entity, f32, Option<Entity>)> {
         let (hit, distance) = self.cast(ray).map(|(entity, hit)| (entity, hit.distance))?;
-        // A piece of an asset (a mesh of a glTF): the whole instance is selected.
-        // The asset may be itself a piece of something: the outermost.
-        let mut owner = hit;
-        while let Ok(part) = self.parts.get(owner) {
-            owner = part.instance;
-        }
-        Some((owner, distance, (owner != hit).then_some(hit)))
+        let (owner, part) = whole(hit, |piece| self.parts.get(piece).ok().map(|part| part.instance));
+        Some((owner, distance, part))
     }
 
     fn cast(&mut self, ray: Ray3d) -> Option<(Entity, RayMeshHit)> {
@@ -77,7 +72,19 @@ pub struct MeshUnderCursor {
     pub normal: Vec3,
 }
 
-/// Rays against surfaces that are not meshes (the terrain): the entity and the distance.
+/// What is selected with a mesh that was hit: when it is a piece of an asset (a mesh of a glTF)
+/// the whole instance, and then the piece too. The asset may be itself a piece of something:
+/// the outermost.
+fn whole(hit: Entity, instance_of: impl Fn(Entity) -> Option<Entity>) -> (Entity, Option<Entity>) {
+    let mut owner = hit;
+    while let Some(instance) = instance_of(owner) {
+        owner = instance;
+    }
+    (owner, (owner != hit).then_some(hit))
+}
+
+/// Rays against what Bevy's does not find (the terrain, the models with virtual geometry): the
+/// entity, which can be a piece of an asset, and the distance.
 #[derive(Resource, Default, Clone)]
 pub struct SurfaceRaycasts(pub Vec<fn(&World, Ray3d) -> Option<(Entity, f32)>>);
 
@@ -98,11 +105,12 @@ pub fn pick(world: &mut World, logical: Vec2) -> Option<Entity> {
 /// mesh of it under the point.
 pub fn pick_part(world: &mut World, logical: Vec2) -> Option<(Entity, Option<Entity>)> {
     let (ray, mesh) = world.run_system_cached_with(pick_mesh, logical).ok()??;
-    let surface = SurfaceRaycasts::cast(world, ray);
-    match (mesh, surface) {
-        (Some(mesh), Some(surface)) if surface.1 < mesh.1 => Some((surface.0, None)),
+    let surface_hit = SurfaceRaycasts::cast(world, ray);
+    let surface = |(hit, _): (Entity, f32)| whole(hit, |piece| world.get::<AssetPart>(piece).map(|part| part.instance));
+    match (mesh, surface_hit) {
+        (Some(mesh), Some(hit)) if hit.1 < mesh.1 => Some(surface(hit)),
         (Some(mesh), _) => Some((mesh.0, mesh.2)),
-        (None, surface) => surface.map(|hit| (hit.0, None)),
+        (None, hit) => hit.map(surface),
     }
 }
 

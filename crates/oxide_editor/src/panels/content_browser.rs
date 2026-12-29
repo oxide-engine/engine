@@ -1636,6 +1636,7 @@ pub fn kind_color(kind: AssetKind) -> u32 {
         AssetKind::WeatherPreset | AssetKind::Climate => oxide_protocol::icon_colors::SKY,
         AssetKind::AiQuery => oxide_protocol::icon_colors::AI,
         AssetKind::Actor => crate::icons::ACTOR_COLOR,
+        AssetKind::ProceduralGraph => oxide_protocol::icon_colors::PROCEDURAL,
     }
 }
 
@@ -1667,6 +1668,7 @@ pub fn kind_icon_name(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "climate",
         AssetKind::AiQuery => "ai-query",
         AssetKind::Actor => "actor",
+        AssetKind::ProceduralGraph => "procedural-graph",
     }
 }
 

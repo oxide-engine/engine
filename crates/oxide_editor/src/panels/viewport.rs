@@ -953,10 +953,10 @@ fn physical_point(bounds: gpui::Bounds<gpui::Pixels>, position: gpui::Point<gpui
 
 /// Assets a drop on the viewport places in the level: glTFs become
 /// instances, sounds Audio Emitters, splats Gaussian Splats, UI documents
-/// widgets, AI queries Query Testers.
+/// widgets, AI queries Query Testers, procedural graphs what they make.
 pub fn places(kind: oxide_project::AssetKind) -> bool {
     use oxide_project::AssetKind;
-    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat | AssetKind::Actor | AssetKind::AiQuery)
+    matches!(kind, AssetKind::Gltf | AssetKind::Audio | AssetKind::Ui | AssetKind::Splat | AssetKind::Actor | AssetKind::AiQuery | AssetKind::ProceduralGraph)
 }
 
 /// Whether the viewport takes this asset: one it places, or a material it

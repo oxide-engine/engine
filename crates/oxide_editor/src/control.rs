@@ -298,6 +298,10 @@ fn dispatch(method: &str, params: Value, cx: &mut App) -> Result<Step> {
     if let Some(step) = crate::control_ai::dispatch(method, &params, cx) {
         return step;
     }
+    // Procedural graphs: their nodes, their files, what the level made of them.
+    if let Some(step) = crate::control_procedural::dispatch(method, &params, cx) {
+        return step;
+    }
     // The weather: the level's Sky, gameplay's weather, presets and the preview.
     if let Some(step) = crate::control_weather::dispatch(method, &params, cx) {
         return step;

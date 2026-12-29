@@ -45,6 +45,7 @@ pub fn kinds(component: &str, path: &str, value: &str, cx: &App) -> Option<Vec<A
         (true, "ReflectionProbe", ".cubemap") => &[AssetKind::HdrTexture],
         (true, "ParticleEffect", ".effect") => &[AssetKind::Effect],
         (true, "AiQueryTester", ".query") => &[AssetKind::AiQuery],
+        (true, "ProceduralContent", ".graph") => &[AssetKind::ProceduralGraph],
         (true, "GaussianSplat", ".splat") => &[AssetKind::Splat],
         (true, "Animator", ".graph") => &[AssetKind::AnimGraph],
         (true, "AudioEmitter", ".clip") => &[AssetKind::Audio],

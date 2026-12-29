@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>procedural</title>
+  <rect x="4" y="24" width="18" height="18" rx="4" fill="#ffffff"/>
+  <path d="M22 33 H29 M29 17 V49 M29 17 H34 M29 49 H34" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M47 3 L59 21 H50 V29 H44 V21 H35 Z" fill="#ffffff"/>
+  <path d="M47 35 L59 53 H50 V61 H44 V53 H35 Z" fill="#ffffff" opacity="0.6"/>
+</svg>

@@ -104,6 +104,9 @@ fn of_the_level() -> &'static bevy::platform::collections::HashSet<&'static str>
             oxide_terrain::Terrain,
             #[cfg(feature = "terrain")]
             oxide_terrain::LandscapeSpline,
+            // What it makes comes by itself, around who looks.
+            #[cfg(feature = "terrain")]
+            crate::procedural::ProceduralContent,
             #[cfg(feature = "water")]
             oxide_water::WaterBody,
             #[cfg(feature = "water")]

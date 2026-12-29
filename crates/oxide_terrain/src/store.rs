@@ -128,6 +128,8 @@ pub struct TerrainState {
     own_saves: HashSet<u64>,
     /// Changed since the last recovery copy.
     uncopied: bool,
+    /// How many times it was changed.
+    edits: u64,
 }
 
 /// A terrain as it was at a given moment, to put back with [`TerrainState::restore`].
@@ -159,6 +161,7 @@ impl TerrainState {
             generation,
             own_saves: HashSet::default(),
             uncopied: true,
+            edits: 0,
         }
     }
 
@@ -186,6 +189,11 @@ impl TerrainState {
     /// longer be undone.
     pub fn epoch(&self) -> u64 {
         self.generation >> 32
+    }
+
+    /// Another pair of numbers when something of it changed: its life and the edits of it.
+    pub fn version(&self) -> (u64, u64) {
+        (self.epoch(), self.edits)
     }
 
     /// `true` if it changed since the last time it was asked.
@@ -292,6 +300,7 @@ impl TerrainState {
             return;
         }
         self.uncopied = true;
+        self.edits += 1;
         self.pending.merge(dirty);
         let Some(rect) = dirty.heights else { return };
         let (data, scale, chunks) = (&*self.content.data, &self.scale, self.content.data.chunks());

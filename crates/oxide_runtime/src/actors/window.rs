@@ -499,6 +499,10 @@ fn has_picture(world: &World, copy: Entity) -> bool {
         || entity.contains::<oxide_render::decals::Decal>()
 }
 
+fn parent_of(world: &World, entity: Entity) -> Option<Entity> {
+    world.get::<ChildOf>(entity).map(ChildOf::parent)
+}
+
 /// The object under a point of the picture (0..1). Of an actor inside, all of it.
 fn pick_object(world: &mut World, session: &str, at: [f32; 2]) -> Option<Entity> {
     let view = world.resource::<ActorWindows>().open.get(session)?.view.as_ref()?;
@@ -510,8 +514,10 @@ fn pick_object(world: &mut World, session: &str, at: [f32; 2]) -> Option<Entity>
         std::iter::once(entity).chain(parents.iter_ancestors(entity)).any(|entity| shown.contains(entity)) && parents.root_ancestor(entity) == root
     };
     let settings = MeshRayCastSettings::default().with_visibility(RayCastVisibility::Any).with_filter(&filter);
-    let hit = cast.cast_ray(ray, &settings).first().map(|(entity, _)| *entity)?;
-    let object = std::iter::once(hit).chain(parents.iter_ancestors(hit)).find_map(|entity| shown.get(entity).ok())?.0;
+    let mesh = cast.cast_ray(ray, &settings).first().map(|(entity, hit)| (*entity, hit.distance));
+    let drawn = crate::model_pieces::hit_mesh(world, ray, |entity| std::iter::successors(Some(entity), |entity| parent_of(world, *entity)).last() == Some(root));
+    let hit = mesh.into_iter().chain(drawn).min_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    let object = std::iter::successors(Some(hit), |entity| parent_of(world, *entity)).find_map(|entity| world.get::<ShownObject>(entity))?.0;
     // The root of a variant is an instance too: its objects are chosen one by one.
     let mut chosen = object;
     let mut current = object;

@@ -340,6 +340,15 @@ fn game_cameras(world: &mut World) -> Vec<(Entity, String, Vec3)> {
         .collect()
 }
 
+/// Where the world is looked at from: the camera of the editor, or those of the game.
+#[cfg(feature = "terrain")]
+pub(crate) fn viewers(world: &mut World) -> Vec<Vec3> {
+    if world.get_resource::<EditorState>().is_some_and(|state| !state.playing || state.ejected) {
+        return world.query_filtered::<&Transform, With<EditorCamera>>().iter(world).map(|at| at.translation).collect();
+    }
+    game_cameras(world).into_iter().map(|(.., at)| at).collect()
+}
+
 /// Who the world is loaded around now. `all`: the level is about to be one like the others,
 /// and all of it is wanted.
 fn find_around(world: &mut World, mosaic: &mut Mosaic, now: f32, all: bool) {

@@ -44,6 +44,9 @@ pub const WATER: u32 = 0x3d97e8;
 /// The landscape: green.
 pub const TERRAIN: u32 = 0x8cc86a;
 
+/// What a graph places: lime, near the green of the landscape it stands on.
+pub const PROCEDURAL: u32 = 0xc5d85a;
+
 /// Sound, particles and splats: the violet family.
 pub const AUDIO: u32 = 0xa98bf5;
 pub const PARTICLES: u32 = 0xd98af0;

@@ -238,6 +238,8 @@ pub struct Session {
     pub empty_folders: std::collections::BTreeSet<String>,
     /// The main entity of the selection (gizmo, Details).
     pub selected: Option<u64>,
+    /// When it became the selected one.
+    selected_at: Instant,
     /// The whole selection, main one included (last).
     pub selection: Vec<u64>,
     /// Play-In-Editor in corso.
@@ -317,6 +319,9 @@ pub struct Session {
     /// Every hot reload on its way to the game holds a copy
     /// (see [`Session::is_reloading`]).
     reloads: Arc<()>,
+    /// What an import changed while the game was starting: it may have read the list of the
+    /// assets before that.
+    missed: (Vec<String>, Vec<(String, String)>),
     /// `undo.changes()` at the last save or load of the scene.
     saved_changes: u64,
     /// Revisions read since the last runtime poll.
@@ -554,6 +559,7 @@ impl Session {
                 game_override: None,
                 cvar_overrides: crate::cli::get().cvars.iter().cloned().collect(),
                 reloads: Arc::default(),
+                missed: Default::default(),
                 build: None,
                 level: Default::default(),
                 pending_launch: None,
@@ -578,6 +584,7 @@ impl Session {
                 compile_toast_percent: None,
                 empty_folders: Default::default(),
                 selected: None,
+                selected_at: Instant::now(),
                 selection: Vec::new(),
                 playing: false,
                 show_pending: false,
@@ -822,6 +829,7 @@ impl Session {
                 self.output = Some(receiver);
                 self.game = Some(game);
                 self.state = GameState::Starting;
+                self.missed = Default::default();
                 self.connect(cx);
             }
             Err(err) => {
@@ -939,6 +947,10 @@ impl Session {
                 this.loading = Loading::Scene;
                 this.failures = 0;
                 this.log.editor(Level::Info, tr("Connected to the game").to_string());
+                let (paths, moved) = std::mem::take(&mut this.missed);
+                if !paths.is_empty() || !moved.is_empty() {
+                    this.reload_assets(paths, moved, cx);
+                }
                 // The runtime starts with the simulation paused.
                 this.paused = true;
                 this.restore_level(cx);
@@ -1080,12 +1092,7 @@ impl Session {
             let selection = if poll.selection.is_empty() { poll.selected.into_iter().collect() } else { poll.selection };
             if self.selection != selection {
                 self.selection = selection;
-                let primary = self.selection.last().copied();
-                if self.selected != primary {
-                    self.selected = primary;
-                    self.details = None;
-                    self.refresh_details(cx);
-                }
+                self.selection_changed(cx);
                 changed = true;
             }
         }
@@ -1188,7 +1195,8 @@ impl Session {
         let generation = self.generation;
         self.entities_stale = false;
         self.entities_reading = true;
-        self.entities_read = Some(Instant::now());
+        let begun = Instant::now();
+        self.entities_read = Some(begun);
         let revision = self.large_world.map(|world| world.revision);
         let known = self.known_objects.clone().filter(|(at, _)| Some(*at) == revision);
         let detect = crate::icons::detection_types(self.schema.component_paths());
@@ -1232,7 +1240,10 @@ impl Session {
                         let old = std::mem::replace(&mut this.entities, entities);
                         let known = std::mem::replace(&mut this.known_objects, known);
                         cx.background_executor().spawn(async move { drop((old, known)) }).detach();
+                        // The list of a large world takes a while: what was created and selected
+                        // meanwhile is not in it.
                         if let Some(selected) = this.selected
+                            && this.selected_at < begun
                             && !this.entities.iter().any(|row| row.id == selected)
                         {
                             this.selected = None;
@@ -1312,7 +1323,7 @@ impl Session {
                     Err(err) => {
                         this.log.editor(Level::Error, format!("{}: {err:#}", tr(what)));
                         // The others are visible by themselves: the command had no effect.
-                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Change Mesh" | "Play" | "Add Terrain" | "Import Heightmap") {
+                        if matches!(what, "Saving the scene" | "Loading the scene" | "New Scene" | "New scene" | "Save Effect" | "Place Asset" | "Assign Material" | "Change Mesh" | "Convert to Objects" | "Play" | "Add Terrain" | "Import Heightmap") {
                             Toast::error(trf("{what} failed", &[("what", &tr(what))])).text(format!("{err:#}")).show_log().show(cx);
                         }
                         cx.notify();
@@ -1689,6 +1700,10 @@ impl Session {
         self.undo.follow_moves(&moved);
         self.copy_follows_moves(&moved);
         if !self.state.is_connected() {
+            if matches!(self.state, GameState::Starting) {
+                self.missed.0.extend(paths);
+                self.missed.1.extend(moved);
+            }
             return;
         }
         let count = paths.len();
@@ -1796,14 +1811,20 @@ impl Session {
             return;
         }
         self.selection = unique.clone();
-        let primary = unique.last().copied();
+        self.selection_changed(cx);
+        self.run_brp("Selection", cx, move |client| client.select_many(&unique), |_, _, _| {});
+        cx.notify();
+    }
+
+    /// The last of the selection is the main one.
+    fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        let primary = self.selection.last().copied();
         if self.selected != primary {
             self.selected = primary;
+            self.selected_at = Instant::now();
             self.details = None;
             self.refresh_details(cx);
         }
-        self.run_brp("Selection", cx, move |client| client.select_many(&unique), |_, _, _| {});
-        cx.notify();
     }
 
 
@@ -1993,6 +2014,21 @@ impl Session {
                 });
                 this.refresh_entities(cx);
                 this.set_selection(created, cx);
+            },
+        );
+    }
+
+    /// In the place of an object with a graph, an object for each model that the graph puts in its area.
+    pub fn convert_procedural(&mut self, entity: u64, cx: &mut Context<Self>) {
+        self.run_brp(
+            "Convert to Objects",
+            cx,
+            move |client| client.call_as::<oxide_protocol::actors::Replaced>(oxide_protocol::procedural::methods::CONVERT, oxide_protocol::editing::EntityId { entity }),
+            |this, done, cx| {
+                let count = crate::panels::large_world::grouped(done.after.roots.len());
+                this.set_selection(Vec::new(), cx);
+                this.actor_replaced(tr("Convert to Objects").to_string(), done, cx);
+                Toast::success(trf("{count} objects in the level", &[("count", &count)])).show(cx);
             },
         );
     }

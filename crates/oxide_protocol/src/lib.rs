@@ -19,6 +19,7 @@ pub mod gameplay;
 pub mod live;
 pub mod outputs;
 pub mod paint;
+pub mod procedural;
 pub mod profiler;
 #[cfg_attr(not(windows), path = "shared_image_none.rs")]
 pub mod shared_image;

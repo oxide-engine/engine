@@ -242,8 +242,9 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     let ui = is_ui_document(&request.path);
     let splat = is_splat(&request.path);
     let query = request.path.ends_with(".oxquery");
-    if !is_instantiable(&request.path) && !sound && !ui && !splat && !query {
-        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents, Gaussian splats and AI queries can be placed in the level", request.path));
+    let graph = request.path.ends_with(".oxproc");
+    if !is_instantiable(&request.path) && !sound && !ui && !splat && !query && !graph {
+        return Err(format!("{}: only actors, glTF scenes, sounds, UI documents, Gaussian splats, AI queries and procedural graphs can be placed in the level", request.path));
     }
     // A splat is imported to `<source>.oxsplat`.
     let imported = if splat { format!("{}.oxsplat", request.path) } else { request.path.clone() };
@@ -276,6 +277,16 @@ fn spawn_object(world: &mut World, request: &SpawnAsset, inside: Option<Entity>)
     #[cfg(not(feature = "gameplay"))]
     if query {
         return Err("gameplay is not enabled in this game".to_owned());
+    }
+    // A graph becomes the object that fills an area with what it makes.
+    #[cfg(feature = "terrain")]
+    if graph {
+        let content = crate::procedural::ProceduralContent { graph: request.path.clone(), ..Default::default() };
+        return Ok(world.spawn((Name::new(name), Transform::from_translation(position), Visibility::default(), content)).id());
+    }
+    #[cfg(not(feature = "terrain"))]
+    if graph {
+        return Err("procedural content is not enabled in this game".to_owned());
     }
     // A splat source becomes a Gaussian Splat with that file.
     #[cfg(feature = "render")]
@@ -420,7 +431,7 @@ fn with_facet_models(mut paths: Vec<String>, toggled: &[String]) -> Vec<String> 
     paths
 }
 
-fn file_stem(path: &str) -> String {
+pub(crate) fn file_stem(path: &str) -> String {
     let file = path.rsplit('/').next().unwrap_or(path);
     file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_owned()
 }

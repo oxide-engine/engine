@@ -132,7 +132,7 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
     };
     #[cfg(feature = "terrain")]
     let ground = match kind {
-        EntityKind::GroundDecal | EntityKind::LandscapePath if parent.is_none() => {
+        EntityKind::GroundDecal | EntityKind::LandscapePath | EntityKind::Procedural if parent.is_none() => {
             Some(ground.unwrap_or_else(|| on_the_terrain(world, world_position)))
         }
         _ => ground,
@@ -317,6 +317,12 @@ pub fn create_all(world: &mut World, kind: EntityKind, parent: Option<Entity>, g
                 }
                 entity.insert((oxide_terrain::LandscapeSpline::default(), oxide_render::zones::Spline::path(points)));
             }
+        }
+        // Without a graph: it is chosen in Details (or a `.oxproc` dragged from the Content
+        // Browser creates the object with its graph).
+        EntityKind::Procedural => {
+            #[cfg(feature = "terrain")]
+            entity.insert(crate::procedural::ProceduralContent::default());
         }
         // Without a clip: it is chosen in the inspector (or a sound is dragged from the
         // Content Browser, which creates the emitter already with the clip).

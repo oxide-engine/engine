@@ -37,6 +37,7 @@ mod animator;
 mod camera_rail;
 mod live;
 mod material_params;
+mod procedural;
 mod script;
 mod weather;
 mod zone;
@@ -61,6 +62,8 @@ enum Slot {
     ColorChannel(String),
     /// A numeric parameter of an `Animator`: the list is rewritten.
     AnimParam(String),
+    /// A parameter of a `ProceduralContent`, with its limits: the others stay as they are.
+    GraphNumber(String, Option<(f64, f64)>),
     /// The number of an override of a `Zone` (its place in the list).
     ZoneNumber(usize),
     /// One axis of the vector of an override of a `Zone`.
@@ -116,6 +119,8 @@ pub struct DetailsPanel {
     scroll: ScrollHandle,
     /// The animation graph of the `Animator` shown.
     anim_graph: Option<animator::LoadedGraph>,
+    /// The parameters of the procedural graph shown.
+    graph_parameters: Option<procedural::LoadedParameters>,
     /// The quick search: filters components and rows by name.
     search: Option<(Entity<InputState>, Subscription)>,
     /// There is a search: the closed groups open to show the rows found.
@@ -247,6 +252,7 @@ impl DetailsPanel {
             scrub: None,
             scroll: ScrollHandle::new(),
             anim_graph: None,
+            graph_parameters: None,
             search: None,
             searching: false,
             pending_search: None,
@@ -850,6 +856,7 @@ impl DetailsPanel {
                 for child in children {
                     let row = match component {
                         animator::ANIMATOR if child.path == ".params" => self.animator_params(entity, &field.raw, child, window, cx),
+                        procedural::PROCEDURAL_CONTENT if child.path == ".parameters" => self.procedural_parameters(entity, &field.raw, child, window, cx),
                         oxide_protocol::zones::ZONE if child.path == ".overrides" => self.zone_overrides(entity, child, window, cx),
                         // The weather preset: a grid of icons, the engine's and the project's
                         // (the path itself would read as a missing asset for an engine preset).
@@ -1167,9 +1174,11 @@ const TIES: &[&str] = &[
     "oxide_runtime::actors::ActorState",
 ];
 
-/// Components computed by Bevy: they are shown closed and read-only,
-/// like the advanced properties of another engine.
+/// Components computed by Bevy, and the numbers by which the level knows its objects: they are
+/// shown closed and read-only, like the advanced properties of another engine.
 const DERIVED: &[&str] = &[
+    "oxide_net::id::ObjectId",
+    "oxide_runtime::numbers::LevelObject",
     "bevy_transform::components::global_transform::GlobalTransform",
     "bevy_transform::components::transform::TransformTreeChanged",
     "bevy_ecs::hierarchy::Children",
@@ -1224,6 +1233,7 @@ fn number_value(binding: &Binding, v: f64) -> Option<Value> {
         }
         Slot::ColorChannel(channel) => reflect::color_with_channel(&binding.raw, channel, v),
         Slot::AnimParam(name) => Some(animator::with_param(&binding.raw, name, Some(json!({ "Float": v })))),
+        Slot::GraphNumber(name, _) => Some(procedural::with_parameter(&binding.raw, name, Some(v))),
         Slot::ZoneNumber(index) => Some(zone::with_number(&binding.raw, *index, v)),
         Slot::ZoneVector(index, axis, values) => Some(zone::with_axis(&binding.raw, *index, *axis, *values, v)),
     }
@@ -1263,7 +1273,7 @@ fn scrub_step(slot: &Slot, start: f64) -> f64 {
 fn gauge(slot: &Slot) -> Gauge {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) => Gauge::Angle,
-        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => Gauge::bar(Some(*min), Some(*max), 1.),
+        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } | Slot::GraphNumber(_, Some((min, max))) => Gauge::bar(Some(*min), Some(*max), 1.),
         // The color channels: the bar goes from 0 to 1 (beyond, HDR, it is typed);
         // the hue of the HSL/HSV spaces in degrees.
         Slot::ColorChannel(channel) if channel == "hue" => Gauge::bar(Some(0.), Some(360.), 1.),
@@ -1275,7 +1285,7 @@ fn gauge(slot: &Slot) -> Gauge {
 /// The limits that dragging does not pass.
 fn limits(slot: &Slot) -> (Option<f64>, Option<f64>) {
     match slot {
-        Slot::Radians(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => (Some(*min), Some(*max)),
+        Slot::Radians(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } | Slot::GraphNumber(_, Some((min, max))) => (Some(*min), Some(*max)),
         Slot::ColorChannel(_) | Slot::ScriptColor(..) => (Some(0.), None),
         _ => (None, None),
     }
@@ -1387,7 +1397,7 @@ fn expression_vars(slot: &Slot) -> Vec<(&'static str, f64)> {
 fn arrow_step(slot: &Slot) -> f64 {
     match slot {
         Slot::Euler(..) | Slot::Radians(_) | Slot::Int | Slot::ScriptNumber { integer: true, .. } => 1.,
-        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } => ((max - min) / 100.).max(1e-4),
+        Slot::Float(Some((min, max))) | Slot::ScriptNumber { range: Some((min, max)), .. } | Slot::GraphNumber(_, Some((min, max))) => ((max - min) / 100.).max(1e-4),
         Slot::ColorChannel(_) | Slot::ScriptColor(..) => 0.01,
         _ => 0.1,
     }

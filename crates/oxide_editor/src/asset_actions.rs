@@ -36,12 +36,15 @@ pub enum NewAsset {
     AiQuery,
     /// Objects to place many times (`.oxactor`, `docs/actors.md`).
     Actor,
+    /// Where things go in a level (`.oxproc`, `docs/procedural.md`).
+    ProceduralGraph,
 }
 
 impl NewAsset {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Level,
         Self::Actor,
+        Self::ProceduralGraph,
         Self::Script,
         Self::Patch,
         Self::Material,
@@ -73,6 +76,7 @@ impl NewAsset {
             Self::Climate => AssetKind::Climate,
             Self::AiQuery => AssetKind::AiQuery,
             Self::Actor => AssetKind::Actor,
+            Self::ProceduralGraph => AssetKind::ProceduralGraph,
         }
     }
 
@@ -94,6 +98,7 @@ impl NewAsset {
             Self::Climate => ("Climate", "Which weather each season brings, for a weather that changes by itself."),
             Self::AiQuery => (oxide_protocol::ai::QUERY_LABEL, "Finds the best place for a character: cover, a way around the enemy, where to come back into the game."),
             Self::Actor => (oxide_protocol::actors::LABEL, "Objects made once and placed many times: change the actor and all of them change."),
+            Self::ProceduralGraph => ("Procedural Graph", "Woods, rocks, lamps along a road: rules, made by connecting nodes, that fill an area of the level."),
         }
     }
 
@@ -113,6 +118,7 @@ impl NewAsset {
             Self::Climate => "oxclimate",
             Self::AiQuery => oxide_protocol::ai::QUERY_EXTENSION,
             Self::Actor => oxide_protocol::actors::EXTENSION,
+            Self::ProceduralGraph => oxide_procedural::EXTENSION,
         }
     }
 
@@ -133,6 +139,7 @@ impl NewAsset {
             Self::Climate => "NewClimate",
             Self::AiQuery => "NewQuery",
             Self::Actor => "NewActor",
+            Self::ProceduralGraph => "NewGraph",
         }
     }
 
@@ -164,6 +171,7 @@ impl NewAsset {
             Self::Locale => include_str!("../assets/new/language.oxloc").to_owned(),
             Self::WeatherPreset => oxide_weather_core::WeatherPreset { name: name.to_string(), ..Default::default() }.to_ron() + "\n",
             Self::Actor => crate::actors::new_text(name, parent),
+            Self::ProceduralGraph => oxide_procedural::Graph::example().to_ron(),
             Self::AiQuery => oxide_protocol::ai::AiQuery::example().to_ron() + "\n",
             Self::Climate => {
                 let mut climate = oxide_weather_core::engine_climate("temperate").context("no climate")?;

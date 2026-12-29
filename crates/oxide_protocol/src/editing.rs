@@ -500,6 +500,8 @@ pub enum EntityKind {
     GroundDecal,
     /// A path on the terrain along a spline (`LandscapeSpline`).
     LandscapePath,
+    /// What a graph places in an area (`ProceduralContent`).
+    Procedural,
     /// Sound source (`AudioEmitter`), spatial.
     AudioEmitter,
     /// Particle effect.
@@ -549,7 +551,7 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub const ALL: [EntityKind; 43] = [
+    pub const ALL: [EntityKind; 44] = [
         Self::Empty,
         Self::Cube,
         Self::Sphere,
@@ -572,6 +574,7 @@ impl EntityKind {
         Self::Decal,
         Self::GroundDecal,
         Self::LandscapePath,
+        Self::Procedural,
         Self::AudioEmitter,
         Self::ParticleEffect,
         Self::UiRoot,
@@ -620,6 +623,7 @@ impl EntityKind {
             Self::Decal => "Decal",
             Self::GroundDecal => "Ground Decal",
             Self::LandscapePath => "Landscape Path",
+            Self::Procedural => "Procedural Content",
             Self::AudioEmitter => "Audio Emitter",
             Self::ParticleEffect => "Particle Effect",
             Self::UiRoot => "UI Root",
@@ -669,6 +673,7 @@ impl EntityKind {
             Self::Decal => "decal",
             Self::GroundDecal => "ground_decal",
             Self::LandscapePath => "landscape_path",
+            Self::Procedural => "procedural",
             Self::AudioEmitter => "audio_emitter",
             Self::ParticleEffect => "particle_effect",
             Self::UiRoot => "ui_root",

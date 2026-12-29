@@ -197,6 +197,13 @@ pub fn fill_area(area: &Entity<DockArea>, path: &str, kind: AssetKind, window: &
         area.update(cx, |area, cx| area.set_center(layout, window, cx));
         return;
     }
+    // Procedural graphs: the nodes, with the viewport showing what they make.
+    if kind == AssetKind::ProceduralGraph {
+        let editor = panel_handle(cx.new(|cx| crate::procedural_editor::ProceduralPanel::new(path.to_owned(), cx)));
+        let layout = DockLayout::tabs().panel_view(editor, cx);
+        area.update(cx, |area, cx| area.set_center(layout, window, cx));
+        return;
+    }
     // Audio clips: the waveform editor.
     if kind == AssetKind::Audio {
         let editor = panel_handle(cx.new(|cx| crate::waveform::WaveformPanel::new(path.to_owned(), cx)));
@@ -553,6 +560,7 @@ fn preview<T: 'static>(path: &str, cx: &mut Context<T>) -> AnyElement {
         | AssetKind::Climate
         | AssetKind::AiQuery
         | AssetKind::Actor
+        | AssetKind::ProceduralGraph
         | AssetKind::Script => source_view(&source),
         AssetKind::Font => message(tr("Font used by the game UI: themes and styles refer to it by path.")),
         AssetKind::MaterialFunction => source_view(&source),

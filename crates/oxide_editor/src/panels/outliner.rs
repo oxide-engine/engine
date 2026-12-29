@@ -688,6 +688,15 @@ impl OutlinerPanel {
                     )));
                 }
                 items.push(None);
+                if session.entities.iter().any(|row| row.id == entity && row.kinds.contains(&crate::icons::EntityIcon::Procedural)) {
+                    items.push(Some((
+                        "unpack",
+                        tr("Convert to Objects"),
+                        !session.playing,
+                        Rc::new(move |_, _, cx| Session::global(cx).update(cx, |session, cx| session.convert_procedural(entity, cx))),
+                        Some(tr("Puts its models in the level one by one, in the place of this object: they do not follow the graph any more.")),
+                    )));
+                }
                 items.extend(actor_items(entity, cx));
                 items.push(None);
                 items.push(Some((

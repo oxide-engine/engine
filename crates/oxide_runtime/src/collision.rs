@@ -56,7 +56,7 @@ pub(crate) fn ahead(world: &mut World, models: impl IntoIterator<Item = String>)
 
 impl ModelCollisions {
     /// The collision of a model. `None`: it is still being read.
-    #[cfg(feature = "gameplay")]
+    #[cfg(any(feature = "gameplay", feature = "terrain"))]
     pub(crate) fn of(&self, assets: &ProjectAssets, model: &str) -> Option<Option<Arc<ModelCollision>>> {
         let Some(blob) = assets.blob(&collision_path(model)) else { return Some(None) };
         self.ready.get(&blob).cloned()

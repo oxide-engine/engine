@@ -29,6 +29,8 @@ pub mod used_assets;
 pub mod play;
 mod recover;
 pub mod primitives;
+#[cfg(feature = "terrain")]
+pub mod procedural;
 pub mod profiler;
 mod unit_graph;
 #[cfg(feature = "physics")]
@@ -43,6 +45,8 @@ pub mod material;
 pub mod render;
 #[cfg(feature = "render")]
 mod editor_quality;
+#[cfg(feature = "render")]
+mod model_pieces;
 #[cfg(feature = "render")]
 pub mod model_preview;
 #[cfg(feature = "render")]
@@ -187,6 +191,8 @@ impl PluginGroup for OxidePlugins {
         diagnostics::init(&self.title, hosted || server);
         let remote = change_mesh::register(used_assets::register(recover::register(play::register(actors::methods::register(instances::register(editing::register(scene::register(OxideRemotePlugin::new(launch.clone()).closed_by_default(cvars::shipping())))))))));
         let remote = mosaic::methods::register(level::register(remote));
+        #[cfg(feature = "terrain")]
+        let remote = procedural::methods::register(remote);
         #[cfg(feature = "net")]
         let remote = net::register(remote);
         let remote = profiler::register(remote);
@@ -371,7 +377,9 @@ struct TerrainGluePlugin;
 
 #[cfg(feature = "terrain")]
 impl Plugin for TerrainGluePlugin {
-    fn build(&self, _app: &mut App) {}
+    fn build(&self, app: &mut App) {
+        procedural::plugin(app);
+    }
 
     fn finish(&self, app: &mut App) {
         let Some(assets) = app.world().get_resource::<assets::ProjectAssets>().cloned() else { return };

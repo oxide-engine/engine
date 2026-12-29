@@ -46,6 +46,7 @@ const FAMILIES: &[(&str, &str, &[EntityKind])] = &[
             EntityKind::Decal,
             EntityKind::GroundDecal,
             EntityKind::LandscapePath,
+            EntityKind::Procedural,
         ],
     ),
     (

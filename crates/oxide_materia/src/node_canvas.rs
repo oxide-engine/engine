@@ -38,8 +38,11 @@ pub const COMMENT_HANDLE: f32 = 16.;
 pub const LINK_GRAB: f32 = 6.;
 pub const MIN_ZOOM: f32 = 0.15;
 pub const MAX_ZOOM: f32 = 2.5;
-/// Below this zoom the text of the nodes cannot be read: it is not drawn.
-const TEXT_ZOOM: f32 = 0.42;
+/// Below this zoom the text of the nodes cannot be read: only the titles are drawn, of a size
+/// that does not follow the zoom.
+const TEXT_ZOOM: f32 = 0.55;
+/// Below this one there is no room for the titles either.
+const TITLE_ZOOM: f32 = 0.24;
 pub const SELECTED: u32 = 0xf2a33a;
 const NODE_BG: u32 = 0x2b2b2b;
 
@@ -392,6 +395,7 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
     let [view_w, view_h] = camera.view_size();
     let (view_w, view_h) = (view_w.max(1.), view_h.max(1.));
     let show_text = zoom >= TEXT_ZOOM;
+    let show_titles = !show_text && zoom >= TITLE_ZOOM;
     let visible = |pos: Point, extent: Point| {
         let (x, y) = (pos[0] * zoom + pan[0], pos[1] * zoom + pan[1]);
         x < view_w + 40. && y < view_h + 40. && x + extent[0] * zoom > -40. && y + extent[1] * zoom > -40.
@@ -520,6 +524,10 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
                         .when(show_text, |handle| handle.child("◢")),
                 ),
         );
+        if show_titles {
+            let title = div().absolute().left(at.x).top(at.y - px(17.)).w(px(comment.size[0] * zoom));
+            layer = layer.child(title.overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.)).text_color(rgb(0xd0d0d0)).child(comment.title.clone()));
+        }
     }
 
     // ----- nodes
@@ -584,7 +592,15 @@ pub fn render(scene: &Scene, camera: &Camera, overlay: &Overlay) -> AnyElement {
                             .children(node.badge.clone().map(|(text, color)| div().flex_none().text_size(px(10. * zoom)).text_color(rgb(color)).child(text)))
                             .when(node.error, |header| header.child(div().text_color(rgb(0xffd0c8)).child("✕")))
                     }),
-            );
+            )
+            .when(show_titles, |element| {
+                let line = || div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_center();
+                // The second line where there is room for it.
+                let badge = node.badge.clone().filter(|_| (extent[1] - HEADER) * zoom > 26.);
+                let titles = div().absolute().left_0().right_0().bottom_0().top(px(HEADER * zoom)).px(px(5.)).flex().flex_col().items_center().justify_center();
+                let titles = titles.text_size(px(10.)).line_height(px(12.)).text_color(rgb(if node.error { 0xffb0a0 } else { 0xe0e0e0 }));
+                element.child(titles.child(line().child(node.title.clone())).children(badge.map(|(text, color)| line().text_color(rgb(color)).child(text))))
+            });
         // Pin labels.
         if show_text {
             for pin in &node.inputs {

@@ -10,6 +10,41 @@
 # of its first frame beside it. `docs` is a page of oxideengine.org.
 
 [[release]]
+date = "2026-12-29"
+title = "Large Worlds"
+summary = "Levels of kilometres with a hundred thousand objects: the game and the editor load what is around who looks. New scenes start from a preset."
+also = [
+    "New template: Large World Sample, a valley of four kilometres with seventeen villages, farms, orchards, ruins and camps.",
+    "The Outliner lists all the objects of a Large World, dimmed when they are not loaded: select one to load it, press F to go to it.",
+    "Why Is It Loaded?, in the menu of an object of a Large World, says why it is there, or is not.",
+    "Saving a Large World writes only the files of the places that changed, and Git merges the work of two people in the same place.",
+    "In a match each machine loads what is around who plays there, and is told only of that: two players can be at the two ends of the world.",
+    "What play did to a place is still so when you come back to it, and it is in the saves.",
+    "AI agents find their way across a Large World, through places that are not loaded.",
+    "Levels with thousands of copies of the same models take less of each frame.",
+    "A packaged game brings what global illumination needs of its models: the first start no longer waits for it.",
+]
+fixed = [
+    "Opening another level, the view starts from its camera instead of staying where it was in the one before.",
+    "A click in the viewport selects the models with Virtual Geometry too, and a material can be dropped on them.",
+]
+
+[[release.highlight]]
+title = "A world of kilometres"
+text = "Window > Large World turns the open level into one, or shows its map: what is loaded, what is arriving, and around whom. Click on the map to go there. Nothing appears or disappears at the end of what is loaded: models with Virtual Geometry are drawn as far as you can see."
+media = "large-world.webp"
+
+[[release.highlight]]
+title = "Woods, orchards and avenues from rules"
+text = "New > Procedural Graph draws with nodes where things go: trees in groves, not where it is steep, not on the road, stones around each rock. Drop it in the level and it fills an area, a closed spline or both sides of a road. Change a rule and everything follows; Convert to Objects when you want to go on by hand."
+media = "procedural.webp"
+
+[[release.highlight]]
+title = "New scenes from a preset"
+text = "File > New Scene (Ctrl+N) starts from an empty level, an empty Large World, or one of the sample landscapes. The sample comes into your project with everything it is made of."
+media = "new-scene.webp"
+
+[[release]]
 date = "2026-12-28"
 title = "The Materia Editor in your browser"
 summary = "Draw a material on materia.oxideengine.com without installing anything, download it, and use it in your game."

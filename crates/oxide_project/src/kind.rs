@@ -69,6 +69,9 @@ pub enum AssetKind {
     /// Actor (`.oxactor`, RON): objects made once and placed in the levels many
     /// times (`docs/actors.md`).
     Actor,
+    /// Procedural graph (`.oxproc`, RON): where things go in a level
+    /// (`docs/procedural.md`).
+    ProceduralGraph,
 }
 
 /// The files that go with an asset, if its kind has any: the data of a
@@ -120,7 +123,7 @@ impl AssetKind {
         use AssetKind::*;
         matches!(
             self,
-            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | AiQuery | Actor
+            Scene | Material | MaterialInstance | MaterialFunction | Effect | Ui | UiTheme | Locale | AnimGraph | AudioMixer | Terrain | Script | Shader | WeatherPreset | Climate | AiQuery | Actor | ProceduralGraph
         )
     }
 
@@ -155,6 +158,7 @@ impl AssetKind {
             "oxclimate" => Self::Climate,
             "oxquery" => Self::AiQuery,
             "oxactor" => Self::Actor,
+            "oxproc" => Self::ProceduralGraph,
             _ => return None,
         })
     }

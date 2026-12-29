@@ -165,9 +165,10 @@ pub fn file_name(path: &str) -> &str {
 }
 
 /// All the asset types, in the order of the filters.
-pub const ALL_KINDS: [AssetKind; 25] = [
+pub const ALL_KINDS: [AssetKind; 26] = [
     AssetKind::Scene,
     AssetKind::Actor,
+    AssetKind::ProceduralGraph,
     AssetKind::Terrain,
     AssetKind::Gltf,
     AssetKind::Material,
@@ -221,6 +222,7 @@ pub fn kind_label(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "Climate",
         AssetKind::AiQuery => oxide_protocol::ai::QUERY_LABEL,
         AssetKind::Actor => oxide_protocol::actors::LABEL,
+        AssetKind::ProceduralGraph => "Procedural Graph",
     }
 }
 
@@ -252,6 +254,7 @@ pub fn kind_key(kind: AssetKind) -> &'static str {
         AssetKind::Climate => "climate",
         AssetKind::AiQuery => "ai_query",
         AssetKind::Actor => "actor",
+        AssetKind::ProceduralGraph => "procedural_graph",
     }
 }
 
