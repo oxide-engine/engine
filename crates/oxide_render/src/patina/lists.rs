@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::ecs::entity::EntityHashMap;
-use bevy::platform::collections::HashMap;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::tasks::ComputeTaskPool;
 use bytemuck::{Pod, Zeroable};
@@ -116,6 +116,7 @@ impl Room {
 /// An entity that is in the lists.
 struct Listed {
     entity: Entity,
+    mesh: AssetId<Mesh>,
     world_from_local: Mat4,
     data: Arc<MeshData>,
     objects: Range<u32>,
@@ -160,6 +161,12 @@ impl SceneLists {
         self.place_of.get(&entity).map(|place| *place as usize)
     }
 
+    /// The places written with one of these meshes, whatever is in them now.
+    pub fn places_with(&self, meshes: &HashSet<AssetId<Mesh>>) -> impl Iterator<Item = usize> {
+        let has = |listed: &Option<Listed>| listed.as_ref().is_some_and(|listed| meshes.contains(&listed.mesh));
+        self.places.iter().enumerate().filter(move |(_, listed)| has(listed)).map(|(place, _)| place)
+    }
+
     pub fn is_wasteful(&self) -> bool {
         self.object_room.is_wasteful() || self.card_room.is_wasteful()
     }
@@ -185,7 +192,9 @@ impl SceneLists {
         }
         let (objects, cards, before) = match self.places[place].take() {
             Some(listed) => {
-                let still = listed.world_from_local == instance.world_from_local && Arc::ptr_eq(&listed.data, mesh.data);
+                // A mesh that left the atlas and is back has other assets there.
+                let same_assets = listed.objects.clone().zip(mesh.assets).all(|(object, asset)| self.objects[object as usize].info[0] == *asset);
+                let still = listed.world_from_local == instance.world_from_local && Arc::ptr_eq(&listed.data, mesh.data) && same_assets;
                 (listed.objects, listed.cards, Some((listed.min, listed.max, still)))
             }
             None => {
@@ -282,6 +291,7 @@ impl SceneLists {
         }
         self.places[place] = Some(Listed {
             entity: instance.entity,
+            mesh: instance.mesh,
             world_from_local: instance.world_from_local,
             data: mesh.data.clone(),
             objects,
@@ -658,6 +668,8 @@ mod tests {
     struct Scene {
         assets: Vec<GpuAsset>,
         meshes: Vec<Arc<MeshData>>,
+        /// The asset that the first piece has.
+        first: u32,
     }
 
     impl Scene {
@@ -671,7 +683,7 @@ mod tests {
                 assets.extend(data.chunks.iter().map(|chunk| asset(&chunk.sdf)));
                 meshes.push(data);
             }
-            Self { assets, meshes }
+            Self { assets, meshes, first: 0 }
         }
 
         fn put(&self, lists: &mut SceneLists, place: usize, entity: u32, mesh: usize, at: Vec3, captured: bool) {
@@ -681,7 +693,7 @@ mod tests {
                 world_from_local: Mat4::from_translation(at),
             };
             let data = &self.meshes[mesh];
-            let first = [0, 1, 3][mesh];
+            let first = self.first + [0, 1, 3][mesh];
             let assets: Vec<u32> = (first..first + data.chunks.len() as u32).collect();
             let rect = AtlasRect { x: 8, y: 16, w: 16, h: 8 };
             let states: Vec<(Card, CardState)> = data
@@ -727,6 +739,20 @@ mod tests {
         scene.put(&mut lists, 0, 7, 0, Vec3::Y, true);
         assert_eq!(lists.objects.len(), 6);
         assert_eq!(lists.spheres.iter().filter(|sphere| sphere.w > 0.0).count(), 4);
+    }
+
+    #[test]
+    fn a_mesh_that_is_back_in_the_atlas_has_other_assets_there() {
+        let (mut scene, mut lists) = (Scene::new(), SceneLists::default());
+        scene.put(&mut lists, 1, 1, 1, Vec3::ZERO, true);
+        assert_eq!(lists.places_with(&HashSet::from_iter([AssetId::default()])).collect::<Vec<_>>(), [1]);
+        assert_eq!(lists.places_with(&HashSet::default()).count(), 0);
+        lists.take_changes();
+        scene.assets.extend_from_within(..);
+        scene.first = 6;
+        scene.put(&mut lists, 1, 1, 1, Vec3::ZERO, true);
+        assert_eq!(lists.objects.iter().map(|object| object.info[0]).collect::<Vec<_>>(), [7, 8]);
+        assert_eq!(lists.take_changes().objects, vec![0..2]);
     }
 
     #[test]

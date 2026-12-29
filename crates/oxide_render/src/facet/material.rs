@@ -23,6 +23,7 @@
 //! and without the offset, because the graph's materials pass
 //! rebuilds the moved triangles and would not match the common raster.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use bevy::asset::AssetId;
@@ -244,31 +245,34 @@ impl ExtractedMaterials {
     }
 }
 
+/// The materials of the instances, as they are now. After `extract_instances` and
+/// `extract_bulk`, that know which are in use: a hundred for twenty thousand instances, and
+/// asking each of these took a millisecond at every frame.
 pub(crate) fn extract_materials(
-    instances: Extract<Query<&MeshMaterial3d<StandardMaterial>, With<super::FacetMesh3d>>>,
-    graph_instances: Extract<Query<&MeshMaterial3d<GraphMaterialAsset>, With<super::FacetMesh3d>>>,
-    bulk: Extract<Query<&super::FacetInstances>>,
+    instances: Res<super::render::ExtractedInstances>,
+    bulk: Res<super::bulk::BulkInstances>,
     assets: Extract<Res<Assets<StandardMaterial>>>,
     graph_assets: Extract<Option<Res<Assets<GraphMaterialAsset>>>>,
     mut materials: ResMut<ExtractedMaterials>,
 ) {
     materials.standard.clear();
     materials.graph.clear();
-    for id in instances.iter().map(|h| h.id()).chain(bulk.iter().map(|b| b.material.id())) {
-        if let Some(material) = assets.get(id) {
-            materials.standard.entry(id).or_insert_with(|| ExtractedMaterial::new(material));
-        }
-    }
-    if let Some(graph_assets) = graph_assets.as_deref() {
-        for id in graph_instances
-            .iter()
-            .map(|h| h.id())
-            .chain(bulk.iter().filter_map(|b| b.graph_material.as_ref().map(|h| h.id())))
-        {
-            if !materials.graph.contains_key(&id)
-                && let Some(material) = graph_assets.get(id).and_then(ExtractedGraphMaterial::new)
-            {
-                materials.graph.insert(id, material);
+    for material in instances.materials().chain(bulk.materials()) {
+        match material {
+            InstanceMaterial::Fallback => {}
+            InstanceMaterial::Standard(id) => {
+                if let Entry::Vacant(new) = materials.standard.entry(id)
+                    && let Some(material) = assets.get(id)
+                {
+                    new.insert(ExtractedMaterial::new(material));
+                }
+            }
+            InstanceMaterial::Graph(id) => {
+                if let Entry::Vacant(new) = materials.graph.entry(id)
+                    && let Some(material) = graph_assets.as_deref().and_then(|assets| assets.get(id)).and_then(ExtractedGraphMaterial::new)
+                {
+                    new.insert(material);
+                }
             }
         }
     }
@@ -325,6 +329,26 @@ pub(crate) struct RasterBin {
     pub(crate) pipelines: [CachedRenderPipelineId; 3],
 }
 
+/// What the bind group of a standard material is made with.
+type StandardParts = (GpuMaterial, [TextureViewId; 5]);
+
+/// What that of a graph material is made with: its own textures and that of the weather, the
+/// buffers of the weather.
+type GraphParts = ([Vec4; MAX_PARAMS], [u32; MAX_TEXTURES], [TextureViewId; MAX_TEXTURES + 1], [BufferId; 2]);
+
+/// Bind groups, each with what it was made with.
+type Made<I, W> = HashMap<I, (W, BindGroup)>;
+
+/// The bind group of `id`: the one there was, if it was made with the same things.
+fn made_with<I: Eq + std::hash::Hash, W: PartialEq>(made: &mut Made<I, W>, id: I, with: W, make: impl FnOnce(&W) -> BindGroup) -> BindGroup {
+    if let Some((_, there)) = made.get(&id).filter(|(was, _)| *was == with) {
+        return there.clone();
+    }
+    let bind_group = make(&with);
+    made.insert(id, (with, bind_group.clone()));
+    bind_group
+}
+
 /// Materials in use in this frame, in the order of the indices that the shaders
 /// find in the instances.
 #[derive(Resource, Default)]
@@ -339,6 +363,10 @@ pub(crate) struct FacetMaterials {
     graph_pipelines: HashMap<AssetId<Shader>, GraphPipelines>,
     /// Graph shaders that do not compile in Facet (already in the log).
     graph_failures: HashSet<AssetId<Shader>>,
+    /// The bind groups of the materials of the last frame: most are the same.
+    made: Made<InstanceMaterial, StandardParts>,
+    made_graphs: Made<AssetId<GraphMaterialAsset>, GraphParts>,
+    made_alpha: Made<(), (Vec<GpuAlphaMaterial>, Vec<TextureViewId>)>,
     /// Group 1 of the raster: alpha test per slot and color texture (always
     /// [`MAX_ALPHA_TEXTURES`], the free ones with the fallback one).
     pub(crate) alpha: Option<BindGroup>,
@@ -520,7 +548,8 @@ pub(crate) fn prepare_material_bind_groups(
             });
     }
     let graph_layout = pipeline_cache.get_bind_group_layout(pipelines.graph_layout());
-    let graph_draw = |id: &AssetId<GraphMaterialAsset>, failures: &mut HashSet<AssetId<Shader>>| -> Option<GraphDraw> {
+    let mut made_graphs = std::mem::take(&mut materials.made_graphs);
+    let mut graph_draw = |id: &AssetId<GraphMaterialAsset>, failures: &mut HashSet<AssetId<Shader>>| -> Option<GraphDraw> {
         let graph = extracted.graph.get(id)?;
         let (weather, weather_map) = (weather.as_ref()?, weather_map.as_ref()?);
         let shader = graph.shader.id();
@@ -537,42 +566,43 @@ pub(crate) fn prepare_material_bind_groups(
             }
             return None;
         }
-        let views: Vec<&TextureView> = graph
-            .textures
-            .iter()
-            .map(|texture| texture.and_then(|id| images.get(id)).map_or(&fallback.d2.texture_view, |image| &image.texture_view))
-            .collect();
-        let uniform = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: Some("facet_graph_params"),
-            contents: bytemuck::cast_slice(&graph.params),
-            usage: BufferUsages::UNIFORM,
+        let views: [&TextureView; MAX_TEXTURES] =
+            graph.textures.map(|texture| texture.and_then(|id| images.get(id)).map_or(&fallback.d2.texture_view, |image| &image.texture_view));
+        let of_views = std::array::from_fn(|slot| views.get(slot).copied().unwrap_or(&weather_map.view).id());
+        let with = (graph.params, graph.virtual_textures, of_views, [weather.buffer.id(), weather_map.uniform.id()]);
+        let bind_group = made_with(&mut made_graphs, *id, with, |_| {
+            let uniform = device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("facet_graph_params"),
+                contents: bytemuck::cast_slice(&graph.params),
+                usage: BufferUsages::UNIFORM,
+            });
+            let virtual_textures = device.create_buffer_with_data(&BufferInitDescriptor {
+                label: Some("facet_graph_virtual_textures"),
+                contents: bytemuck::cast_slice(&graph.virtual_textures),
+                usage: BufferUsages::UNIFORM,
+            });
+            device.create_bind_group(
+                "facet_graph_material",
+                &graph_layout,
+                &BindGroupEntries::with_indices((
+                    (110, uniform.as_entire_binding()),
+                    (111, views[0]),
+                    (112, views[1]),
+                    (113, views[2]),
+                    (114, views[3]),
+                    (115, views[4]),
+                    (116, views[5]),
+                    (117, views[6]),
+                    (118, views[7]),
+                    (119, virtual_textures.as_entire_binding()),
+                    (120, &graph_samplers.0),
+                    (122, &graph_samplers.1),
+                    (123, weather.buffer.as_entire_binding()),
+                    (124, &weather_map.view),
+                    (125, weather_map.uniform.as_entire_binding()),
+                )),
+            )
         });
-        let virtual_textures = device.create_buffer_with_data(&BufferInitDescriptor {
-            label: Some("facet_graph_virtual_textures"),
-            contents: bytemuck::cast_slice(&graph.virtual_textures),
-            usage: BufferUsages::UNIFORM,
-        });
-        let bind_group = device.create_bind_group(
-            "facet_graph_material",
-            &graph_layout,
-            &BindGroupEntries::with_indices((
-                (110, uniform.as_entire_binding()),
-                (111, views[0]),
-                (112, views[1]),
-                (113, views[2]),
-                (114, views[3]),
-                (115, views[4]),
-                (116, views[5]),
-                (117, views[6]),
-                (118, views[7]),
-                (119, virtual_textures.as_entire_binding()),
-                (120, &graph_samplers.0),
-                (122, &graph_samplers.1),
-                (123, weather.buffer.as_entire_binding()),
-                (124, &weather_map.view),
-                (125, weather_map.uniform.as_entire_binding()),
-            )),
-        );
         Some(GraphDraw { pipelines: ids.material, bind_group, flags: graph.flags, raster: ids.raster, displaced: graph.displaced })
     };
     let mut failures = std::mem::take(&mut materials.graph_failures);
@@ -585,6 +615,8 @@ pub(crate) fn prepare_material_bind_groups(
         })
         .collect();
     materials.graph_failures = failures;
+    made_graphs.retain(|id, _| materials.index.contains_key(&InstanceMaterial::Graph(*id)));
+    materials.made_graphs = made_graphs;
 
     // Masked graphs or those with offset with the raster pipelines ready: one group per slot.
     materials.bins.clear();
@@ -678,23 +710,26 @@ pub(crate) fn prepare_material_bind_groups(
         alpha.push(bytemuck::Zeroable::zeroed());
     }
     alpha_views.resize(MAX_ALPHA_TEXTURES as usize, fallback.d2.texture_view.clone());
-    let alpha_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
-        label: Some("facet_alpha_materials"),
-        contents: bytemuck::cast_slice(&alpha),
-        usage: BufferUsages::STORAGE,
-    });
-    let alpha_views: Vec<&WgpuTextureView> = alpha_views.iter().map(|v| &**v).collect();
-    materials.alpha = Some(device.create_bind_group(
-        "facet_alpha",
-        &pipeline_cache.get_bind_group_layout(pipelines.alpha_layout()),
-        &BindGroupEntries::with_indices((
-            (30, alpha_buffer.as_entire_binding()),
-            (31, &alpha_views[..]),
-            (32, &sampler),
-        )),
-    ));
+    let with = (alpha, alpha_views.iter().map(TextureView::id).collect());
+    materials.alpha = Some(made_with(&mut materials.made_alpha, (), with, |(alpha, _)| {
+        let alpha_buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+            label: Some("facet_alpha_materials"),
+            contents: bytemuck::cast_slice(alpha),
+            usage: BufferUsages::STORAGE,
+        });
+        let alpha_views: Vec<&WgpuTextureView> = alpha_views.iter().map(|v| &**v).collect();
+        device.create_bind_group(
+            "facet_alpha",
+            &pipeline_cache.get_bind_group_layout(pipelines.alpha_layout()),
+            &BindGroupEntries::with_indices((
+                (30, alpha_buffer.as_entire_binding()),
+                (31, &alpha_views[..]),
+                (32, &sampler),
+            )),
+        )
+    }));
 
-
+    let mut made = std::mem::take(&mut materials.made);
     materials.draws = materials
         .slots
         .iter()
@@ -708,11 +743,9 @@ pub(crate) fn prepare_material_bind_groups(
             let numbers = material.textures.map(|texture| texture.map_or(0, number));
             material.params.virtual_textures = crate::virtual_texture::stream::pack(numbers);
             let bits = [BASE_TEXTURE, METALLIC_ROUGHNESS_TEXTURE, NORMAL_TEXTURE, EMISSIVE_TEXTURE, OCCLUSION_TEXTURE];
-            let views: Vec<&TextureView> = material
-                .textures
-                .iter()
-                .zip(bits)
-                .map(|(texture, bit)| match texture.and_then(|id| images.get(id)) {
+            let mut of_texture = |place: usize| {
+                let bit = bits[place];
+                match material.textures[place].and_then(|id| images.get(id)) {
                     Some(image) => {
                         material.params.flags |= bit;
                         if bit == NORMAL_TEXTURE
@@ -726,26 +759,29 @@ pub(crate) fn prepare_material_bind_groups(
                         &image.texture_view
                     }
                     None => &fallback.d2.texture_view,
-                })
-                .collect();
-            let uniform = device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("facet_material"),
-                contents: bytemuck::bytes_of(&material.params),
-                usage: BufferUsages::UNIFORM,
+                }
+            };
+            let views: [&TextureView; 5] = std::array::from_fn(&mut of_texture);
+            let bind_group = made_with(&mut made, *slot, (material.params, views.map(TextureView::id)), |_| {
+                let uniform = device.create_buffer_with_data(&BufferInitDescriptor {
+                    label: Some("facet_material"),
+                    contents: bytemuck::bytes_of(&material.params),
+                    usage: BufferUsages::UNIFORM,
+                });
+                device.create_bind_group(
+                    "facet_material",
+                    &layout,
+                    &BindGroupEntries::sequential((
+                        uniform.as_entire_binding(),
+                        views[0],
+                        views[1],
+                        views[2],
+                        views[3],
+                        views[4],
+                        &sampler,
+                    )),
+                )
             });
-            let bind_group = device.create_bind_group(
-                "facet_material",
-                &layout,
-                &BindGroupEntries::sequential((
-                    uniform.as_entire_binding(),
-                    views[0],
-                    views[1],
-                    views[2],
-                    views[3],
-                    views[4],
-                    &sampler,
-                )),
-            );
             let tiled = numbers.iter().any(|&number| number != 0);
             if tiled {
                 pipelines.queue_tiled(&pipeline_cache);
@@ -753,6 +789,8 @@ pub(crate) fn prepare_material_bind_groups(
             MaterialDraw { bind_group, graph, tiled }
         })
         .collect();
+    made.retain(|slot, _| materials.index.contains_key(slot));
+    materials.made = made;
 }
 
 #[cfg(test)]

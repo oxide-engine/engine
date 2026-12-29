@@ -717,6 +717,10 @@ pub(crate) struct ExtractedInstances {
 }
 
 impl ExtractedInstances {
+    pub(crate) fn materials(&self) -> impl Iterator<Item = super::material::InstanceMaterial> + '_ {
+        self.live.values().map(|live| live.instance.material)
+    }
+
     /// In every view the moving ones come last, as a range of their own.
     fn in_order(&self) -> Vec<&ExtractedInstance> {
         let mut all: Vec<&ExtractedInstance> = self.live.values().map(|live| &live.instance).collect();
@@ -903,15 +907,27 @@ pub(crate) fn prepare_meshes(
     // Never larger than one binding of this GPU, the root pages included.
     let binding = device.limits().max_storage_buffer_binding_size as u64;
     let slots = pool.slots().min((binding * 9 / 10 / PAGE_BYTES as u64) as u32);
-    let streaming = Streaming::new(sources, slots, loader);
+    let mut streaming = Streaming::new(sources, slots, loader);
     let pages = device.create_buffer(&BufferDescriptor {
         label: Some("facet_pages"),
         size: streaming.total_words().max(1) * 4,
-        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        usage: BufferUsages::STORAGE | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
     for (word, data) in streaming.root_uploads() {
         queue.write_buffer(&pages, word as u64 * 4, bytemuck::cast_slice(&data));
+    }
+    // What was already there of the other meshes is copied from where it was.
+    if let (Some(before), Some(buffers)) = (&gpu.streaming, &gpu.buffers) {
+        let moved = streaming.take_over(before);
+        streaming.poll();
+        if !moved.is_empty() {
+            let mut encoder = device.create_command_encoder(&CommandEncoderDescriptor { label: Some("facet_pages_stay") });
+            for (from, to) in moved {
+                encoder.copy_buffer_to_buffer(&buffers.pages, from as u64 * 4, &pages, to as u64 * 4, PAGE_BYTES as u64);
+            }
+            queue.submit([encoder.finish()]);
+        }
     }
     let mut info = Vec::new();
     let mut nodes: Vec<GpuSlot> = Vec::new();

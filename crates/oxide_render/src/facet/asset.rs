@@ -385,9 +385,12 @@ pub(crate) fn replace_gltf_meshes(
                         continue;
                     }
                 }
-                if let Some(mesh) = asset.mesh_index(&label)
-                    && let Ok(mut e) = commands.get_entity(entity)
-                {
+                let Some(mesh) = asset.mesh_index(&label) else {
+                    // The import left it out: a face that changes expression, a line.
+                    commands.entity(entity).try_insert(StaysMesh);
+                    continue;
+                };
+                if let Ok(mut e) = commands.get_entity(entity) {
                     if fallback {
                         // `--facet-fallback`: the fallback mesh in place of the original,
                         // to see it (and compare it with Facet).

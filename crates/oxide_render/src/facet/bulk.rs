@@ -255,6 +255,13 @@ impl BulkInstances {
         self.settled.lift(entity, &mut self.free)
     }
 
+    /// The materials in use, with those that have just come. Some may be there more than once,
+    /// or for nobody any more.
+    pub(crate) fn materials(&self) -> impl Iterator<Item = InstanceMaterial> + '_ {
+        let new = self.changed.iter().filter_map(|id| self.batches.get(id)).map(|batch| batch.source.instance_material());
+        self.materials.iter().chain(&self.settled.new_materials).copied().chain(new)
+    }
+
     /// Room for a material among those that stay.
     fn keep_material(&mut self, material: InstanceMaterial) {
         if self.materials.contains(&material) {

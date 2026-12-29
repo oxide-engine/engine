@@ -127,6 +127,8 @@ pub struct SdfGpu {
     loading: VecDeque<LoadingMesh>,
     /// Meshes that are whole now, or went away: their objects do not say so yet.
     unlisted: HashSet<AssetId<Mesh>>,
+    /// Of those, the ones that went away in this frame: their bricks go to others at once.
+    gone: HashSet<AssetId<Mesh>>,
     assets: Vec<GpuAsset>,
     free_assets: Vec<u32>,
     indirection: Vec<u32>,
@@ -378,6 +380,7 @@ pub(super) fn init_sdf_gpu(
         meshes: HashMap::default(),
         loading: VecDeque::new(),
         unlisted: HashSet::default(),
+        gone: HashSet::default(),
         assets: Vec::new(),
         free_assets: Vec::new(),
         indirection: Vec::new(),
@@ -589,6 +592,7 @@ impl SdfGpu {
 
     fn remove_mesh(&mut self, id: AssetId<Mesh>) {
         self.unlisted.insert(id);
+        self.gone.insert(id);
         self.loading.retain(|loading| loading.mesh != id);
         if let Some(mesh) = self.meshes.remove(&id) {
             self.remove_chunks(mesh.assets, mesh.bricks);
@@ -629,6 +633,16 @@ const BRICKS_PER_COPY: usize = 32;
 const FRAMES_PER_LIST: u64 = 16;
 /// Places written in a frame, at most: a city that comes, or its last shape, is spread over some.
 const PLACES_PER_FRAME: usize = 2000;
+
+/// The places to write in this frame, and those that wait for the next ones: `at_once` all of
+/// them, then the ones that wait already, then those that changed now.
+fn in_turn(at_once: Vec<usize>, late: Vec<usize>, now: Vec<usize>, most: usize) -> (Vec<usize>, Vec<usize>) {
+    let count = at_once.len().max(most);
+    let mut seen = HashSet::new();
+    let mut places: Vec<usize> = at_once.into_iter().chain(late).chain(now).filter(|place| seen.insert(*place)).collect();
+    let late = places.split_off(count.min(places.len()));
+    (places, late)
+}
 
 /// How many bricks, from the first, have places one after the other in a row of the atlas.
 /// They are a single copy: one `write_texture` per brick (512 bytes) with Sponza meant
@@ -710,19 +724,21 @@ impl SdfGpu {
             let has = |place: &Place| place.instance.is_some_and(|instance| reshaped.contains(&instance.mesh));
             places.extend(snapshot.places.iter().enumerate().filter(|(_, place)| has(place)).map(|(index, _)| index));
         }
-        places.extend(self.late.drain(..).filter(|place| *place < snapshot.places.len()));
-        // Those that are left first: what comes finds their room, and an entity that has
-        // another place now is not taken for one that went away.
+        // Those that are left first: what comes finds their room.
         places.sort_unstable_by_key(|&place| (snapshot.places[place].instance.is_some(), place));
-        places.dedup();
-        if places.len() > PLACES_PER_FRAME {
-            self.late = places.split_off(PLACES_PER_FRAME);
-        }
+        // Who still looks at bricks that somebody else has now does not wait.
+        let gone = std::mem::take(&mut self.gone);
+        let at_once = if gone.is_empty() { Vec::new() } else { self.lists.places_with(&gone).collect() };
+        let (places, late) = in_turn(at_once, std::mem::take(&mut self.late), places, PLACES_PER_FRAME);
+        self.late = late;
         (self.scene_revision, self.surface_revision) = (snapshot.revision, surface_revision);
         self.write_places(snapshot, surface, &places);
         let mut changes = self.lists.take_changes();
         if self.lists.is_wasteful() {
-            self.late.clear();
+            // The global field learns here also of those that wait.
+            let late = std::mem::take(&mut self.late);
+            self.write_places(snapshot, surface, &late);
+            changes.boxes.extend(self.lists.take_changes().boxes);
             self.lists = SceneLists::default();
             self.grids.fill(ObjectGrid::default());
             self.write_places(snapshot, surface, &(0..snapshot.places.len()).collect::<Vec<_>>());
@@ -772,9 +788,6 @@ fn prepare_sdf_scene(
         return;
     }
     let gpu = gpu.as_mut();
-    // Whether the objects of the meshes that changed say so in this frame.
-    let mut at_once = false;
-
     if gpu.library_revision != snapshot.library_revision || gpu.atlas_layers != snapshot.atlas_layers {
         if gpu.atlas_layers != snapshot.atlas_layers {
             // Another size: everything is loaded again.
@@ -784,7 +797,6 @@ fn prepare_sdf_scene(
             gpu.next_brick = 0;
             gpu.atlas = None;
             gpu.atlas_layers = snapshot.atlas_layers;
-            at_once = true;
         }
         gpu.ensure_atlas(&device);
         let wanted: HashMap<AssetId<Mesh>, &Arc<super::sdf::MeshData>> =
@@ -795,8 +807,6 @@ fn prepare_sdf_scene(
             .filter(|(id, mesh)| wanted.get(*id).is_none_or(|data| !Arc::ptr_eq(data, &mesh.data)))
             .map(|(id, _)| *id)
             .collect();
-        // Their bricks go to others at once: no object may look at them any longer.
-        at_once |= !stale.is_empty();
         for id in stale {
             gpu.remove_mesh(id);
         }
@@ -824,7 +834,7 @@ fn prepare_sdf_scene(
         gpu.load_bricks(&queue);
     }
     // While shapes keep arriving the objects follow every few frames, not at every step.
-    let now = at_once || gpu.loading.is_empty() || gpu.frame.is_multiple_of(FRAMES_PER_LIST);
+    let now = !gpu.gone.is_empty() || gpu.loading.is_empty() || gpu.frame.is_multiple_of(FRAMES_PER_LIST);
     let reshaped = if now { std::mem::take(&mut gpu.unlisted) } else { HashSet::default() };
 
     let changes = gpu.list_objects(&snapshot, surface.as_deref(), &reshaped);
@@ -1194,6 +1204,14 @@ mod tests {
         // A row of the atlas ends there.
         let last = ATLAS_BRICKS[0] - 1;
         assert_eq!(side_by_side(&[last - 1, last, last + 1]), 2);
+    }
+
+    #[test]
+    fn who_waits_to_be_written_has_its_turn() {
+        // All that cannot wait, then the ones that waited already, each once.
+        assert_eq!(in_turn(vec![], vec![9, 3], vec![1, 3, 4], 3), (vec![9, 3, 1], vec![4]));
+        assert_eq!(in_turn(vec![5, 6, 7], vec![6, 2], vec![1], 2), (vec![5, 6, 7], vec![2, 1]));
+        assert_eq!(in_turn(vec![], vec![], vec![1], 2), (vec![1], vec![]));
     }
 
     #[test]
