@@ -27,7 +27,7 @@ fixed = [
 
 [[release.highlight]]
 title = "A filmic tone curve"
-text = "A level that does not choose a tone curve now gets AcesFitted: shadows go dark, the sun stays bright, and the distance between the two is the one of the light. Tonemapping in the Render Settings still has TonyMcMapface, the neutral curve that keeps the hues of saturated lights: the Live stage and the night camp of the Co-op sample use it. A level of yours gets darker where the sun does not reach: for rooms, set Exposure to Auto."
+text = "A level that does not choose a tone curve now gets AcesFitted: shadows go dark and the sun stays bright. TonyMcMapface, the neutral curve that keeps the hues of saturated lights, is still in the Render Settings. A level of yours gets darker where the sun does not reach: for rooms, set Exposure to Auto."
 media = "tone-curve.webp"
 docs = "rendering/overview"
 
