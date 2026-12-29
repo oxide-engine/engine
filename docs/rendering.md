@@ -215,7 +215,9 @@ works on a picture as large as the window:
 - every frame samples the scene in another place of the pixel, with a sequence of Halton that is longer the fewer the pixels
   drawn; the textures are read as sharp as the window wants them (`MipBias` + log2 of the scale);
 - `temporal_upscale` takes the place of Bevy's `taa`, at full resolution too, where Bevy's lets woods in the wind flicker: each pixel of the window takes the samples around it by how near they
-  fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now;
+  fall, and adds them to its history, followed along the motion vectors and kept within the colours that are around it now.
+  Where the picture runs (more than six pixels in a frame) the history counts for less: over a wood, at speed, the near leaves
+  pass in front of the far ones, and left a trail;
 - Bevy makes the picture of a camera as large as the camera. `prepare_output` has it make a second one, as large as the
   window, and the pass puts it in the place of the first halfway through the frame: no pass before or after it knows;
 - the camera must be alone on the window and fill it. Otherwise Bevy's `taa` does its work; then, and with the other kinds of
